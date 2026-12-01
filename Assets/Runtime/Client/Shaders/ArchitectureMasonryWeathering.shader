@@ -30,7 +30,6 @@ Shader "Ninth Age/Architecture Masonry Weathering"
         _DetailAlbedoMapScale("Detail Base Scale", Range(0,2)) = 1
         [Normal] _DetailNormalMap("Detail Normal Map", 2D) = "bump" {}
         _DetailNormalMapScale("Detail Normal Scale", Range(0,2)) = 1
-        [Toggle(_AGING_ON)] _UseAging("Use Aging", Float) = 0
         [NoScaleOffset] _WeatheringMask("Weathering Mask (R Damage, G Cavity, B Biology, A Grime)", 2D) = "black" {}
         _DamageColor("Damage Color", Color) = (1,1,1,1)
         [Normal][NoScaleOffset] _DamageNormalMap("Damage Normal", 2D) = "bump" {}
@@ -117,7 +116,6 @@ Shader "Ninth Age/Architecture Masonry Weathering"
             #pragma shader_feature_local_fragment _OCCLUSIONMAP
             #pragma shader_feature_local_fragment _DIRT_ON
             #pragma shader_feature_local_fragment _MOSS_ON
-            #pragma shader_feature_local_fragment _AGING_ON
             #pragma shader_feature_local_fragment _WETNESS_ON
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
@@ -199,7 +197,6 @@ Shader "Ninth Age/Architecture Masonry Weathering"
             #pragma shader_feature_local _ _DETAIL_MULX2 _DETAIL_SCALED
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma shader_feature_local_fragment _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A
-            #pragma shader_feature_local_fragment _AGING_ON
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_instancing
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
@@ -223,7 +220,6 @@ Shader "Ninth Age/Architecture Masonry Weathering"
             #pragma shader_feature_local_fragment _METALLICSPECGLOSSMAP
             #pragma shader_feature_local_fragment _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A
             #pragma shader_feature_local_fragment _OCCLUSIONMAP
-            #pragma shader_feature_local_fragment _AGING_ON
             #define ARCHITECTURE_META_PASS
             #include "ArchitectureMasonryWeatheringInput.hlsl"
             ENDHLSL

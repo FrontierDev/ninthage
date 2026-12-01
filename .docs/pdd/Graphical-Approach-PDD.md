@@ -387,6 +387,14 @@ Typical kit components include:
 - decorative trims;
 - faction-specific attachments.
 
+### Masonry material authoring and terrain binding
+
+Architecture Masonry Weathering derives broad macro variation from its Base Map. The Base Map must tile in both UV axes, use Repeat wrap mode and mipmaps, support repeated explicit-mip sampling, and exclude unique whole-building features that would look incorrect when reused in triplanar projection.
+
+Meshes using this shader must follow a consistent UV0 texel-density convention: base stone, dirt and moss base/normal textures, the Weathering Mask, and the Damage Normal depend on authored UV scale. Use one Weathering Mask per masonry material or texture family, not a placement-specific mask.
+
+Terrain-aware architecture uses `MaterialPropertyBlock` for the heightmap, object-to-Terrain transform, Terrain size and enabled state. Renderers using this binding path do not participate in the SRP Batcher; the shader's consistent `UnityPerMaterial` layout does not change that. This tradeoff is accepted pending profiling.
+
 ### 9.1 Architectural Style
 
 Architecture must use grounded proportions with selective exaggeration for readability.

@@ -37,7 +37,8 @@ half _Surface;
 UNITY_TEXTURE_STREAMING_DEBUG_VARS;
 CBUFFER_END
 
-float4 _NAWeatheringOffset;
+float4x4 _NATerrainObjectToTerrain;
+float _NATerrainBlendEnabled;
 
 TEXTURE2D(_MetallicGlossMap); SAMPLER(sampler_MetallicGlossMap);
 TEXTURE2D(_ParallaxMap); SAMPLER(sampler_ParallaxMap);
@@ -55,9 +56,7 @@ TEXTURE2D(_RunoffMap); SAMPLER(sampler_RunoffMap);
 
 #if defined(ARCHITECTURE_FORWARD_PASS)
 TEXTURE2D(_NATerrainHeightmap);
-float4x4 _NATerrainObjectToTerrain;
 float4 _NATerrainSize;
-float _NATerrainBlendEnabled;
 #endif
 
 void ApplyPerPixelDisplacement(half3 viewDirTS, inout float2 uv)
@@ -103,15 +102,32 @@ float GroundContactFromDistance(float verticalDistance, float fullHeight, float 
 
 half3 ApplyDamageNormal(float2 uv, half3 normalTS, half damageMask)
 {
-#if defined(_AGING_ON)
     half3 damageNormal = UnpackNormalScale(SAMPLE_TEXTURE2D(_DamageNormalMap, sampler_DamageNormalMap, uv), _DamageNormalScale);
     return normalize(lerp(normalTS, BlendNormalRNM(normalTS, damageNormal), damageMask));
-#else
-    return normalTS;
-#endif
 }
 
 #if defined(ARCHITECTURE_FORWARD_PASS) || defined(ARCHITECTURE_META_PASS)
+float3 GetWeatheringPosition(float3 positionOS)
+{
+    if (_NATerrainBlendEnabled >= 0.5)
+        return mul(_NATerrainObjectToTerrain, float4(positionOS, 1.0)).xyz;
+    return positionOS;
+}
+
+// Transform the geometric normal into the same space as the projection coordinates.
+float3 GetWeatheringNormal(float3 normalOS)
+{
+    if (_NATerrainBlendEnabled >= 0.5)
+    {
+        float3 axisX = mul(_NATerrainObjectToTerrain, float4(1, 0, 0, 0)).xyz;
+        float3 axisY = mul(_NATerrainObjectToTerrain, float4(0, 1, 0, 0)).xyz;
+        float3 axisZ = mul(_NATerrainObjectToTerrain, float4(0, 0, 1, 0)).xyz;
+        return normalize(cross(axisY, axisZ) * normalOS.x
+            + cross(axisZ, axisX) * normalOS.y + cross(axisX, axisY) * normalOS.z);
+    }
+    return normalize(normalOS);
+}
+
 void InitializeArchitectureSurface(float2 uv, float2 dirtUV, float3 positionOS, float3 normalOS, float3 normalWS, out SurfaceData surface)
 {
     surface = (SurfaceData)0;
@@ -148,27 +164,64 @@ void InitializeArchitectureSurface(float2 uv, float2 dirtUV, float3 positionOS, 
     surface.albedo *= LerpWhiteTo(detail, detailMask);
     surface.normalTS = ApplyDetailNormal(detailUV, surface.normalTS, detailMask);
 #endif
-    float3 weatheringPositionOS = positionOS + _NAWeatheringOffset.xyz;
-    float tileSize = max(_MacroTileSize, 0.001);
-    float3 macroPosition = weatheringPositionOS / tileSize;
-    float3 weights = pow(abs(normalize(normalOS)), max(_MacroBlendSharpness, 1.0));
-    weights /= max(weights.x + weights.y + weights.z, 0.0001);
-    float3 macroRGB = SAMPLE_TEXTURE2D_LOD(_BaseMap, sampler_BaseMap, macroPosition.zy, _MacroMip).rgb * weights.x
-        + SAMPLE_TEXTURE2D_LOD(_BaseMap, sampler_BaseMap, macroPosition.xz, _MacroMip).rgb * weights.y
-        + SAMPLE_TEXTURE2D_LOD(_BaseMap, sampler_BaseMap, macroPosition.xy, _MacroMip).rgb * weights.z;
-    float macroSignal = saturate(dot(macroRGB, float3(0.2126, 0.7152, 0.0722)));
-    float centeredMacro = macroSignal * 2.0 - 1.0;
+    float3 weatheringPositionOS = GetWeatheringPosition(positionOS);
+    float centeredMacro = 0.0;
+    float weatheringBreakup = 1.0;
+    bool needsMacro = _MacroAlbedoVariation > 0.0 || _MacroSmoothnessVariation > 0.0;
+#if defined(ARCHITECTURE_FORWARD_PASS)
+#if defined(_DIRT_ON)
+    needsMacro = needsMacro || _GroundDirtStrength > 0.0 || _CavityDirtStrength > 0.0 || _GrimeDirtStrength > 0.0;
+#endif
+#if defined(_WETNESS_ON)
+    needsMacro = needsMacro || (_WetnessStrength > 0.0 && _WetCavityInfluence > 0.0);
+#endif
+#if defined(_MOSS_ON)
+    needsMacro = needsMacro || _MossStrength > 0.0;
+#endif
+#endif
+    [branch] if (needsMacro)
+    {
+        float tileSize = max(_MacroTileSize, 0.001);
+        float3 macroPosition = weatheringPositionOS / tileSize;
+        float3 weights = pow(abs(GetWeatheringNormal(normalOS)), max(_MacroBlendSharpness, 1.0));
+        weights /= max(weights.x + weights.y + weights.z, 0.0001);
+        float3 macroX = SAMPLE_TEXTURE2D_LOD(_BaseMap, sampler_BaseMap, macroPosition.zy, _MacroMip).rgb;
+        float3 macroY = SAMPLE_TEXTURE2D_LOD(_BaseMap, sampler_BaseMap, macroPosition.xz, _MacroMip).rgb;
+        float3 macroZ = SAMPLE_TEXTURE2D_LOD(_BaseMap, sampler_BaseMap, macroPosition.xy, _MacroMip).rgb;
+        float3 luminance = float3(0.2126, 0.7152, 0.0722);
+        float macroXSignal = dot(macroX, luminance);
+        float macroYSignal = dot(macroY, luminance);
+        float macroZSignal = dot(macroZ, luminance);
+        float macroSignal = macroXSignal * weights.x + macroYSignal * weights.y + macroZSignal * weights.z;
+        float macroReference = max((macroXSignal + macroYSignal + macroZSignal) / 3.0, 0.001);
+        centeredMacro = clamp((macroSignal - macroReference) / macroReference, -1.0, 1.0);
+        float breakupSignal = saturate(centeredMacro * 0.5 + 0.5);
+        weatheringBreakup = lerp(1.0, breakupSignal, _WeatheringBreakupInfluence);
+    }
     surface.albedo *= 1.0 + centeredMacro * _MacroAlbedoVariation;
     surface.smoothness = saturate(surface.smoothness + centeredMacro * _MacroSmoothnessVariation);
-    float weatheringBreakup = saturate(lerp(1.0, macroSignal, _WeatheringBreakupInfluence));
-    half4 weatheringMask = 0;
-#if defined(_AGING_ON)
-    weatheringMask = SAMPLE_TEXTURE2D(_WeatheringMask, sampler_WeatheringMask, uv);
-    half damageMask = saturate(weatheringMask.r * _DamageStrength);
-    surface.albedo = lerp(surface.albedo, surface.albedo * _DamageColor.rgb, damageMask);
-    surface.smoothness = saturate(surface.smoothness + _DamageSmoothnessOffset * damageMask);
-    surface.normalTS = ApplyDamageNormal(uv, surface.normalTS, damageMask);
+    bool needsWeatheringMask = _DamageStrength > 0.0;
+#if defined(ARCHITECTURE_FORWARD_PASS)
+#if defined(_DIRT_ON)
+    needsWeatheringMask = needsWeatheringMask || _CavityDirtStrength > 0.0 || _GrimeDirtStrength > 0.0;
 #endif
+#if defined(_WETNESS_ON)
+    needsWeatheringMask = needsWeatheringMask || (_WetnessStrength > 0.0 && _WetCavityInfluence > 0.0);
+#endif
+#if defined(_MOSS_ON)
+    needsWeatheringMask = needsWeatheringMask || _MossStrength > 0.0;
+#endif
+#endif
+    half4 weatheringMask = 0;
+    [branch] if (needsWeatheringMask)
+        weatheringMask = SAMPLE_TEXTURE2D(_WeatheringMask, sampler_WeatheringMask, uv);
+    [branch] if (_DamageStrength > 0.0)
+    {
+        half damageMask = saturate(weatheringMask.r * _DamageStrength);
+        surface.albedo = lerp(surface.albedo, surface.albedo * _DamageColor.rgb, damageMask);
+        surface.smoothness = saturate(surface.smoothness + _DamageSmoothnessOffset * damageMask);
+        surface.normalTS = ApplyDamageNormal(uv, surface.normalTS, damageMask);
+    }
 #if defined(ARCHITECTURE_FORWARD_PASS)
     float wetness = 0.0;
 #if defined(_DIRT_ON) || defined(_WETNESS_ON)
@@ -185,7 +238,8 @@ void InitializeArchitectureSurface(float2 uv, float2 dirtUV, float3 positionOS, 
 #endif
     [branch] if (needsRunoff)
     {
-        float2 sideWeights = abs(normalize(normalOS).xz);
+        float3 weatheringNormal = GetWeatheringNormal(normalOS);
+        float2 sideWeights = abs(weatheringNormal.xz);
         sideWeights /= max(sideWeights.x + sideWeights.y, 0.0001);
         float2 runoffUVX = weatheringPositionOS.zy * _RunoffTiling.xy + _RunoffOffset.xy;
         float2 runoffUVZ = weatheringPositionOS.xy * _RunoffTiling.xy + _RunoffOffset.xy;
@@ -202,7 +256,9 @@ void InitializeArchitectureSurface(float2 uv, float2 dirtUV, float3 positionOS, 
     wetness = saturate((1.0 - (1.0 - groundWetness) * (1.0 - runoffWetness) * (1.0 - cavityWetness)) * _WetnessStrength);
 #endif
 #if defined(_DIRT_ON)
-    float groundDirt = saturate((hasTerrainDistance ? GroundContactFromDistance(verticalDistance, _GroundDirtFullHeight, _GroundDirtFadeHeight) : 0.0) * weatheringBreakup * _GroundDirtStrength);
+    float groundContact = hasTerrainDistance ? GroundContactFromDistance(verticalDistance, _GroundDirtFullHeight, _GroundDirtFadeHeight) : 0.0;
+    float groundBreakup = lerp(weatheringBreakup, 1.0, groundContact);
+    float groundDirt = saturate(groundContact * groundBreakup * _GroundDirtStrength);
     float cavityDirt = saturate(weatheringMask.g * weatheringBreakup * _CavityDirtStrength);
     float runoffDirt = saturate(runoffTexture * verticalMask * _RunoffDirtStrength);
     float surfaceGrime = saturate(weatheringMask.a * weatheringBreakup * _GrimeDirtStrength);
@@ -217,7 +273,7 @@ void InitializeArchitectureSurface(float2 uv, float2 dirtUV, float3 positionOS, 
     surface.smoothness = lerp(surface.smoothness, _DirtSmoothness, dirtMask);
     surface.normalTS = normalize(lerp(surface.normalTS, dirtNormal, dirtMask));
 #endif
-#if defined(_MOSS_ON) && defined(_AGING_ON)
+#if defined(_MOSS_ON)
     float2 mossUV = dirtUV * _MossTiling.xy + _MossOffset.xy;
     half4 mossBase = SAMPLE_TEXTURE2D(_MossBaseMap, sampler_MossBaseMap, mossUV);
     float upwardMask = smoothstep(saturate(_MossStartNormalY), max(saturate(_MossStartNormalY) + 0.001, saturate(_MossFullNormalY)), saturate(normalize(normalWS).y));
@@ -232,7 +288,8 @@ void InitializeArchitectureSurface(float2 uv, float2 dirtUV, float3 positionOS, 
 #endif
 #if defined(_WETNESS_ON)
     surface.albedo *= lerp(1.0, _WetAlbedoMultiplier, wetness);
-    surface.smoothness = lerp(surface.smoothness, _WetSmoothness, wetness);
+    half wetTargetSmoothness = max(surface.smoothness, _WetSmoothness);
+    surface.smoothness = lerp(surface.smoothness, wetTargetSmoothness, wetness);
     surface.normalTS = normalize(lerp(surface.normalTS, half3(0, 0, 1), wetness * _WetNormalFlattening));
 #endif
 #endif
@@ -469,10 +526,11 @@ void MasonryDepthNormalsFragment(MasonryDepthVaryings input, out half4 outNormal
     float2 detailUV = uv * _DetailAlbedoMap_ST.xy + _DetailAlbedoMap_ST.zw;
     normalTS = ApplyDetailNormal(detailUV, normalTS, detailMask);
 #endif
-#if defined(_AGING_ON)
-    half damageMask = saturate(SAMPLE_TEXTURE2D(_WeatheringMask, sampler_WeatheringMask, uv).r * _DamageStrength);
-    normalTS = ApplyDamageNormal(uv, normalTS, damageMask);
-#endif
+    [branch] if (_DamageStrength > 0.0)
+    {
+        half damageMask = saturate(SAMPLE_TEXTURE2D(_WeatheringMask, sampler_WeatheringMask, uv).r * _DamageStrength);
+        normalTS = ApplyDamageNormal(uv, normalTS, damageMask);
+    }
     half3 bitangent = input.tangentWS.w * cross(input.normalWS, input.tangentWS.xyz);
     half3 normalWS = NormalizeNormalPerPixel(TransformTangentToWorld(normalTS, half3x3(input.tangentWS.xyz, bitangent, input.normalWS)));
 #if defined(_GBUFFER_NORMALS_OCT)
