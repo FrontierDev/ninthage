@@ -567,8 +567,9 @@ Within the selected race/sex presentation, character creation should support app
 - body build;
 - face;
 - skin tone;
+- lip colour (independent of skin tone and lip shape);
 - hairstyle;
-- hair colour;
+- hair colour and greying;
 - eye colour;
 - facial hair where applicable;
 - scars;
@@ -629,6 +630,8 @@ An initial art/content target is approximately:
 
 The exact count is not a gameplay contract.
 
+Mouth/lip shape is a facial feature defined by authored mesh blend shapes on the continuous skin topology; it is independent of pigmentation. Lip colour is a separate race-appropriate authored swatch applied in the body material using an authored coverage mask, not a separate runtime mesh/material. Cosmetic selection must remain independent of runtime material consolidation. Eyebrows and stubble are intended body-material overlays; their exact catalogue and overlay contracts remain deferred.
+
 ---
 
 ## 36. Hair Customisation
@@ -638,13 +641,13 @@ An initial art/content target is approximately:
 - **15–25 hairstyles** per compatible race/sex presentation;
 - a curated set of appropriate hair colours.
 
-Hair colour should use authored swatches unless a race explicitly supports unrestricted/unusual colouration.
+Hair colour should use authored swatches unless a race explicitly supports unrestricted/unusual colouration. Sculpted scalp and facial hair share a shader and compatible atlas sets; greying is continuous within approved appearance ranges, with independently configurable scalp/facial pigmentation and greying where applicable. Source components remain independent for selection even when compatible runtime meshes are combined.
 
 ---
 
-## 37. Skin and Eye Colours
+## 37. Skin, Lip and Eye Colours
 
-Skin and eye colours are race-specific authored swatches.
+Skin, lip and eye colours are race-specific authored swatches. The primary skin swatch is modulated by authored anatomical variation; lips retain independent colour and surface response via the body material. Colour and shape remain independent. See [Graphical Approach PDD §10.5](Graphical-Approach-PDD.md#105-humanoid-material-and-runtime-mesh-architecture) for runtime representation.
 
 The system should not expose setting-inappropriate colours merely because a shader technically permits them.
 
@@ -1198,8 +1201,9 @@ Appearance authoring should support stable IDs/categories for:
 - build presets;
 - faces;
 - skin swatches;
+- lip swatches and mouth-shape options;
 - hairstyles;
-- hair colours;
+- hair colours and greying ranges;
 - eyes;
 - facial hair;
 - markings;
@@ -1418,7 +1422,7 @@ The Character Creation and Identity system satisfies this PDD when all of the fo
 
 ### 70.8 Appearance
 
-- Character can select race-valid presentation/appearance options.
+- Character can select race-valid presentation/appearance options. Lip shape, lip pigmentation and skin pigmentation remain independently selectable; scalp/facial hair colour and greying follow approved appearance ranges. Distance LOD or runtime mesh consolidation must not change the selected appearance data.
 - Appearance does not alter stats, hitbox, reach or movement.
 - Appearance persists through relog/world transfer/restart.
 - Invalid race/appearance combinations are rejected.
