@@ -51,11 +51,11 @@ The world must also not pursue photorealism. Photogrammetry-style rocks, scan-de
 
 ### 2.2 Fidelity Position
 
-The intended visual position is between strongly stylised low-poly fantasy and high-detail realistic fantasy, but closer to grounded realism in proportion, material behaviour and atmosphere.
+The world retains its grounded mid-poly fantasy direction. For characters, mid-poly is a deliberately stylised, artist-directed allocation of form and surface detail, not a realistic generator mesh with fewer details. The current character calibration target is Dragonwilds; the final Ninth Age character language will be established only after an original benchmark prototype is approved.
 
 Useful reference boundaries are:
 
-- **RuneScape: Dragonwilds** — too overtly low-poly/stylised to be the Ninth Age target;
+- **RuneScape: Dragonwilds** — the current character-art fidelity and stylisation benchmark for the Eldani male proof of concept. Match its broad anatomical forms, designed proportions and readable surface planes before establishing a distinct Ninth Age interpretation. This is a character-specific calibration reference, not a decision to copy its assets, characters, world style or intellectual property;
 - **AION and modern high-detail fantasy MMOs/RPGs** — higher raw asset fidelity than Ninth Age should target;
 - **WoW: Forever** — useful as a reference for how relatively economical world geometry can be elevated by lighting, atmosphere, colour and composition, but not a direct art-style target.
 
@@ -424,20 +424,17 @@ Unique buildings are appropriate for landmarks, major civic structures, dungeons
 
 Characters are a higher-priority fidelity class than most environment assets, but they remain part of the same visual language.
 
-### 10.1 Character Geometry
+### 10.1 Character geometry — visual reset
 
-Characters should use:
+**Status:** All previous character models, texture trials and approvals are superseded as production-art evidence. The immediate target is an original Eldani male body prototype calibrated against the supplied RuneScape: Dragonwilds references. The reference is for visual language and fidelity, not for extraction, copying meshes/textures, or reproduction of proprietary characters. Do not start the female body, other races, hair catalogue, production facial variants, equipment, texture catalogue, rigging or LOD production until the owner approves the reference-quality body form.
 
-- grounded anatomy;
-- realistic or near-realistic proportions;
-- clean body and equipment silhouettes;
-- broad clothing folds;
-- readable armour segmentation;
-- restrained micro-geometry;
-- simplified but expressive faces;
-- efficient hair solutions such as sculpted clumps/cards rather than strand-heavy systems by default.
+Design the visible geometry deliberately: a strong silhouette; clear shoulder girdle, chest, rib cage, waist and pelvis; economical yet distinct arm and leg masses; broad, subtly angular anatomical planes with coherent curvature; simplified expressive facial forms; clean shading and deformation-friendly topology. Avoid default generator silhouettes, waxy smoothness, random faceting, exaggerated bodybuilding detail, noisy microgeometry and embossed muscle pads. The target is a designed stylised human, not a photoreal body simplified after the fact. Geometry must own appreciable form, muscle volume and profile; normal maps may support residual shallow detail, never compensate for an unapproved silhouette or invent the major anatomy.
 
-A character should look intentionally modelled, not decimated.
+MPFB or another source can be evaluated as an editable scaffold, not the automatically approved runtime mesh. Preserve recoverable source and existing slider knowledge outside production; topology, UV layout, vertex count and shape-key count are not locked for the prototype. Prefer correspondence where compatible with art quality; if a new topology is necessary, re-author or transfer and validate the shape system after approval. No promise of automatic transfer. Continuous external skin and independently authored appearance features remain the production objective, not a constraint that forces retention of a rejected mesh.
+
+**Approval gates:** (1) reference interpretation and neutral-grey silhouette/form prototype; (2) primary/medium-scale anatomical geometry in matching front, side, rear and three-quarter views, including gameplay distance and neutral directional lighting, with visual comparison to the reference; (3) owner-approved distinct Ninth Age refinement; (4) topology, UV, body/facial morph correspondence and deformation validation; (5) artist-directed material proof on approved geometry, then runtime export and Unity lighting/quality/performance validation. Do not progress automatically between gates. Technical success or a difference in render pixels is not visual approval. No fixed prototype iteration count or polygon budget is implied; stop when the approach fails repeatedly and report the blocker.
+
+See the art repository's [Character Art Direction and Production](https://github.com/FrontierDev/ninthage-art/blob/dev/docs/Character_Art_Direction_and_Production.md) for the authoring workflow.
 
 ### 10.2 Equipment
 
@@ -446,6 +443,8 @@ Weapons and armour should prioritise silhouette and recognisability.
 Small engravings, stitching and surface decoration should usually be baked or textured. Geometry should be reserved for details that materially affect silhouette, animation, attachment or close-range readability.
 
 Slight exaggeration of weapon thickness, guards, armour plates or iconic shapes is acceptable where it materially improves readability while preserving the grounded tone.
+
+Eldani is the canonical equipment-authoring reference after both human bodies and fitting semantics are approved. Author one master equipment design, preserve editable geometry/UV/material source, generate and validate offline fitted variants for sex/build and later races where proportional correspondence permits. Clothing, leather and rigid plates require appropriate deformation constraints; use rigid skeletal sockets for compatible attachments. Anatomy profiles describe landmarks, core skeleton and optional extensions, coverage regions, fit compatibility and clearances. Nonhuman heads/snout, horns, ears, tails, digitigrade limbs, hands and feet may require dedicated geometry variants; never assume human body regions or bone counts. Coverage is anatomy-aware (covering pelvis does not automatically hide a tail). Mechanical slots and item identity remain independent of fitted visual representations. Do not produce an equipment catalogue before a simple human fitting proof is accepted.
 
 ### 10.3 Rigging
 
@@ -491,7 +490,7 @@ For AI-generated characters, automatic rigging may be useful for previewing moti
 
 ### 10.5 Humanoid material and runtime mesh architecture
 
-Keep the continuous external skin topology and its facial/physique morph correspondence. Editable Blender components need not map one-to-one to Unity renderers or material slots. Independent cosmetic choices alone do not justify another material/submesh, draw submission or shader pass.
+Production targets continuous external skin and validated facial/physique morph correspondence on the approved stylised base. These are future integration requirements, not approval of any previous MPFB mesh. Editable Blender components need not map one-to-one to Unity renderers or material slots. Independent cosmetic choices alone do not justify another material/submesh, draw submission or shader pass.
 
 | Shader family | Runtime responsibility |
 | --- | --- |
@@ -501,7 +500,7 @@ Keep the continuous external skin topology and its facial/physique morph corresp
 | Ninth Age/Eyelash | Small alpha-clipped, double-sided strips; primarily close-range representation. |
 | Ninth Age/Oral | Proposed shared teeth/tongue material family; precise contract deferred. |
 
-The body uses two aligned UV0 textures: a linear RGBA regional mask (R darkening, G lightening, B redness, A independent lip coverage) and an anatomical tangent-space normal atlas that also includes restrained lip detail. The skin material evaluates regional skin pigmentation, then blends to an independently authored lip colour and lip smoothness using A. Lip shape is a facial morph, not a shader operation. No separate lip material, render pass, submesh or detached lip geometry. Body remains opaque. Eyebrow/stubble overlay contracts require separate specification and sampling-cost review; do not repurpose the existing mask channels.
+The existing body shader contract is retained as a provisional runtime capability, not a mandate to author textures before geometry approval. Revalidate it against the approved stylised body; changes require a separate design decision. The body uses two aligned UV0 textures: a linear RGBA regional mask (R darkening, G lightening, B redness, A independent lip coverage) and a tangent-space normal atlas for residual, shallow surface detail (including restrained lip detail). Major anatomy is geometry-owned. Do not derive relief from guide polygon boundaries, baked directional lighting, generic Gaussian muscle shapes or repeatedly guessed procedural height fields. The skin material evaluates regional skin pigmentation, then blends to an independently authored lip colour and lip smoothness using A. Lip shape is a facial morph, not a shader operation. No separate lip material, render pass, submesh or detached lip geometry. Body remains opaque. Eyebrow/stubble overlay contracts require separate specification and sampling-cost review; do not repurpose the existing mask channels.
 
 Prefer one skin material slot per body LOD. Combine compatible left/right eyes into one runtime renderer where gaze/rigging permits; scalp and sculpted facial hair may share a runtime mesh/material when UVs, attachment/deformation, visibility and material parameters are compatible. Preserve independent editable source, selectable appearance and independent hair pigmentation/greying when required; do not force a merge that breaks these. Keep texture sets shared across compatible UV layouts and swatches. Equipment has its own visibility/attachment requirements; avoid speculative universal mesh merging. SRP Batcher eligibility is not evidence of merged draw calls or skinned GPU instancing.
 
@@ -967,7 +966,7 @@ LOD changes should not obviously alter the character of an object.
 
 ### Humanoid distance policy
 
-The following is the initial **validation target**, not measured distance thresholds, hard budgets or a requirement to implement all tiers immediately. Use screen coverage and measured cost to select transitions. Preserve appearance identity and gameplay readability; LOD is presentation only.
+After the visual reset gates, the following is the initial **validation target**, not measured distance thresholds, hard budgets or a requirement to implement all tiers immediately. Use screen coverage and measured cost to select transitions. Preserve appearance identity and gameplay readability; LOD is presentation only.
 
 | Feature | LOD0 | LOD1 | LOD2 | LOD3/distant where appropriate |
 | --- | --- | --- | --- | --- |
