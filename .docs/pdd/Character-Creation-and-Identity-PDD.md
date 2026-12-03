@@ -559,6 +559,10 @@ It must not alter combat geometry or player power.
 
 ---
 
+### 31.1 Character-art reset and baseline
+
+The first production-art gate is an original neutral-grey Eldani male body prototype calibrated to the supplied RuneScape: Dragonwilds style reference, followed by an approved distinct Ninth Age interpretation. The prior MPFB-derived visual bases and texture drafts are not approved production assets. Body/facial customisation remains a product requirement; previous mesh topology, UVs, exact shape-key counts, catalogue sizes and tools are implementation details, not the art acceptance standard. Preserve recoverable technical work where available, but re-establish correspondence, morphs and deformation on the approved base. Defer female and additional racial bodies, production texture work, equipment fitting and catalogues until the appropriate visual gate. See Graphical Approach PDD §10 and the art repository character production standard.
+
 ## 32. Appearance Categories
 
 Within the selected race/sex presentation, character creation should support appropriate options such as:
@@ -577,7 +581,7 @@ Within the selected race/sex presentation, character creation should support app
 - tattoos/paint where culturally appropriate;
 - race-specific features.
 
-Race-specific features may include things such as ears, horns, eye effects or other authored anatomy where relevant.
+Race-specific features may include ears, horns, tusks, nonhuman heads/snout, tails, eye effects, nonhuman hand/foot and limb anatomy or other authored anatomy. Use anatomy-aware representation and race-specific option compatibility; a common humanoid core does not imply identical skeletons, body coverage or equipment fit.
 
 ---
 
@@ -604,7 +608,7 @@ Cosmetic height must not alter:
 
 ## 34. Body Build
 
-Body build should use a constrained authored model rather than arbitrary skeletal deformation.
+Body build should use a constrained authored model rather than arbitrary skeletal deformation. Independent muscularity and weight controls or their authored equivalents must be validated individually and in combination on the approved stylised body; major anatomy belongs to geometry, not a shared fixed muscle normal map.
 
 An initial content target is approximately five broad presentations such as:
 
@@ -622,17 +626,9 @@ Build is cosmetic only.
 
 ## 35. Face Customisation
 
-Prefer authored face presets with limited controlled adjustments rather than unrestricted face sculpting.
+Prefer independently selectable authored facial feature presets (nose, ears where applicable, mouth/lips, eyes/eyelids, jaw/chin) using composable controlled morphs on the approved continuous skin mesh, rather than unrestricted sculpting or a mandatory fixed whole-face preset. Optional curated whole-face combinations may provide defaults. Exact catalogue counts, topology and morph implementation are deferred until the character style is approved. Verify combined morphs, eyelid/eye and mouth/oral alignment, expression and skin continuity; avoid cracks, overlaps and incoherent combinations.
 
-An initial art/content target is approximately:
-
-**12–20 face presets per race/sex presentation**, where production scope supports it.
-
-The exact count is not a gameplay contract.
-
-Mouth/lip shape is a facial feature defined by authored mesh blend shapes on the continuous skin topology; it is independent of pigmentation. Lip colour is a separate race-appropriate authored swatch applied in the body material using an authored coverage mask, not a separate runtime mesh/material. Cosmetic selection must remain independent of runtime material consolidation. Eyebrows and stubble are intended body-material overlays; their exact catalogue and overlay contracts remain deferred.
-
----
+Mouth/lip shape is independent of pigmentation. Retain the existing independent race-appropriate lip swatch and shared body-material coverage contract provisionally; validate after geometry approval. No separate lip renderer by default. Eyebrows and stubble remain prospective overlays pending separate approval.
 
 ## 36. Hair Customisation
 
@@ -1198,8 +1194,8 @@ Appearance authoring should support stable IDs/categories for:
 
 - race/sex body model;
 - height range;
-- build presets;
-- faces;
+- build presets and controlled weight/muscularity choices;
+- independent facial feature presets and compatible combinations;
 - skin swatches;
 - lip swatches and mouth-shape options;
 - hairstyles;
@@ -1221,7 +1217,7 @@ The following are initial production targets rather than permanent hard minimums
 
 - approximately ±5% cosmetic height range where appropriate;
 - approximately 5 body-build presets;
-- approximately 12–20 face presets per race/sex presentation;
+- curated independently selectable facial feature presets per race/sex presentation (counts after prototype approval);
 - approximately 15–25 hairstyles per compatible race/sex presentation;
 - curated race-appropriate colour swatches.
 
@@ -1426,6 +1422,7 @@ The Character Creation and Identity system satisfies this PDD when all of the fo
 - Appearance does not alter stats, hitbox, reach or movement.
 - Appearance persists through relog/world transfer/restart.
 - Invalid race/appearance combinations are rejected.
+- Approved body form is validated before production morphs/materials; combined morphology preserves the approved style, seams, anatomy and deformation without changing authoritative combat geometry. Race-specific anatomical compatibility is validated for visual equipment and appearance.
 
 ### 70.9 Names
 

@@ -889,6 +889,10 @@ Random appearance selection must not silently alter stats or gameplay unless an 
 
 ---
 
+Humanoid appearance content should reuse the approved character-art language and compatible rig/anatomy profiles rather than rejected prototype meshes. Nonhuman creatures may use distinct anatomy and skeletal structures; classification or shared gameplay data does not require identical geometry. The initial Eldani male style proof does not authorize bulk NPC/creature mesh production. See Graphical Approach PDD §10 and Character Creation and Identity PDD §31.1.
+
+---
+
 ## 26. Unity Editor Authoring
 
 NPC/creature authoring must have a purpose-built Unity Editor workflow.

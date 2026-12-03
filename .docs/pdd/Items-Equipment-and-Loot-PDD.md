@@ -1415,6 +1415,12 @@ Availability of cosmetic options/accessories does **not** need to be displayed i
 
 ---
 
+### 27.6 Anatomy-aware equipment appearance (future production)
+
+The approved Eldani male and female bodies form the first equipment fitting reference. Mechanical equipment slots, item definitions, stats and cosmetic ownership remain unchanged by visual variants. Resolve a compatible authored appearance variant using race/anatomy, sex, build and equipment coverage/attachment requirements; appearance overrides are still cosmetic. Author reusable master equipment, transfer proportional fittings offline where appropriate, and validate body morph extremes. Do not deform rigid pieces indiscriminately. Nonhuman heads, horns, snouts, tails, digitigrade legs, and different hands/feet may require modular alternative geometry rather than automatic fitting. Use anatomy-specific coverage and skeletal sockets, not assumptions that a covered human region hides nonhuman appendages. Exact schemas and client replication are deferred to a separate implementation design after the human body and a simple fitting proof are approved. No production armour catalogue before that gate.
+
+---
+
 ## 28. Item Tooltips
 
 The RPE2 item-tooltip hierarchy is the presentation baseline, extended for Ninth Age-specific systems.
