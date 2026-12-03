@@ -2,17 +2,18 @@ Shader "Ninth Age/Humanoid Body"
 {
     Properties
     {
-        // UV0 maps must align: base RGB is an sRGB, tint-neutral multiplier;
-        // the normal map is tangent-space anatomical relief. Both alpha channels are unused.
-        // White base and flat normal defaults allow diagnosis before authored maps arrive.
+        // Linear RGBA UV0: R darkening, G lightening, B redness, A lip coverage.
+        // Preserve alpha and mipmaps; disable sRGB, alpha-is-transparency and premultiplication.
+        // Align with the tangent-space normal map; enable lips only for an authored RGBA map.
         [MainColor] _BaseColor("Skin Colour", Color) = (1,1,1,1)
-        [MainTexture] _BaseMap("Skin Base Map", 2D) = "white" {}
+        [MainTexture][NoScaleOffset] _SkinVariationMap("Skin Variation Map", 2D) = "black" {}
+        _LipColor("Lip Colour", Color) = (0.60,0.30,0.25,1)
+        _LipSmoothness("Lip Smoothness", Range(0,1)) = 0.45
+        _LipCoverageEnabled("Lip Coverage Enabled", Float) = 0
         [Normal][NoScaleOffset] _BumpMap("Anatomical Normal Map", 2D) = "bump" {}
         _BumpScale("Normal Strength", Range(0,2)) = 1
         _Smoothness("Skin Smoothness", Range(0,1)) = 0.30
-        [HideInInspector] _Metallic("Metallic", Float) = 0
         [HideInInspector] _Surface("Surface", Float) = 0
-        [HideInInspector] _Cutoff("Cutoff", Float) = 0.5
         [HideInInspector][NoScaleOffset] unity_Lightmaps("unity_Lightmaps", 2DArray) = "" {}
         [HideInInspector][NoScaleOffset] unity_LightmapsInd("unity_LightmapsInd", 2DArray) = "" {}
         [HideInInspector][NoScaleOffset] unity_ShadowMasks("unity_ShadowMasks", 2DArray) = "" {}
@@ -63,16 +64,7 @@ Shader "Ninth Age/Humanoid Body"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ProbeVolumeVariants.hlsl"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
             #define _NORMALMAP
-            #define InitializeStandardLitSurfaceData InitializeUrpLitSurfaceData
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
-            #undef InitializeStandardLitSurfaceData
-            void InitializeStandardLitSurfaceData(float2 uv, out SurfaceData surfaceData)
-            {
-                InitializeUrpLitSurfaceData(uv, surfaceData);
-                surfaceData.alpha = 1.0;
-                surfaceData.metallic = 0.0;
-                surfaceData.smoothness = saturate(_Smoothness);
-            }
+            #include "HumanoidBodyInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/LitForwardPass.hlsl"
             ENDHLSL
         }
@@ -89,7 +81,7 @@ Shader "Ninth Age/Humanoid Body"
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #pragma multi_compile_instancing
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
+            #include "HumanoidBodyInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/ShadowCasterPass.hlsl"
             ENDHLSL
         }
@@ -105,7 +97,7 @@ Shader "Ninth Age/Humanoid Body"
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_instancing
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
+            #include "HumanoidBodyInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthOnlyPass.hlsl"
             ENDHLSL
         }
@@ -123,7 +115,7 @@ Shader "Ninth Age/Humanoid Body"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
             #define _NORMALMAP
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
+            #include "HumanoidBodyInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/LitDepthNormalsPass.hlsl"
             ENDHLSL
         }
@@ -135,7 +127,7 @@ Shader "Ninth Age/Humanoid Body"
             HLSLPROGRAM
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma shader_feature_local_vertex _ADD_PRECOMPUTED_VELOCITY
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
+            #include "HumanoidBodyInput.hlsl"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ObjectMotionVectors.hlsl"
             ENDHLSL
         }
