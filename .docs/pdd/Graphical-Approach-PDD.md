@@ -497,6 +497,24 @@ For AI-generated characters, automatic rigging may be useful for previewing moti
 
 ---
 
+### 10.5 Humanoid material and runtime mesh architecture
+
+Keep the continuous external skin topology and its facial/physique morph correspondence. Editable Blender components need not map one-to-one to Unity renderers or material slots. Independent cosmetic choices alone do not justify another material/submesh, draw submission or shader pass.
+
+| Shader family | Runtime responsibility |
+| --- | --- |
+| Ninth Age/Humanoid Body | Skin and independent lip pigmentation/surface response on the same continuous skin material; future eyebrow and stubble overlays on that material. |
+| Ninth Age/Hair | Opaque scalp and sculpted facial hair; shared directional atlases and greying. |
+| Ninth Age/Eye | Separate opaque eyeballs; shared iris/sclera tint masks. |
+| Ninth Age/Eyelash | Small alpha-clipped, double-sided strips; primarily close-range representation. |
+| Ninth Age/Oral | Proposed shared teeth/tongue material family; precise contract deferred. |
+
+The body uses two aligned UV0 textures: a linear RGBA regional mask (R darkening, G lightening, B redness, A independent lip coverage) and an anatomical tangent-space normal atlas that also includes restrained lip detail. The skin material evaluates regional skin pigmentation, then blends to an independently authored lip colour and lip smoothness using A. Lip shape is a facial morph, not a shader operation. No separate lip material, render pass, submesh or detached lip geometry. Body remains opaque. Eyebrow/stubble overlay contracts require separate specification and sampling-cost review; do not repurpose the existing mask channels.
+
+Prefer one skin material slot per body LOD. Combine compatible left/right eyes into one runtime renderer where gaze/rigging permits; scalp and sculpted facial hair may share a runtime mesh/material when UVs, attachment/deformation, visibility and material parameters are compatible. Preserve independent editable source, selectable appearance and independent hair pigmentation/greying when required; do not force a merge that breaks these. Keep texture sets shared across compatible UV layouts and swatches. Equipment has its own visibility/attachment requirements; avoid speculative universal mesh merging. SRP Batcher eligibility is not evidence of merged draw calls or skinned GPU instancing.
+
+---
+
 ## 11. Props, Weapons and Interactables
 
 Props follow the same silhouette-first rule.
@@ -955,6 +973,23 @@ Priority order when reducing detail:
 
 LOD changes should not obviously alter the character of an object.
 
+### Humanoid distance policy
+
+The following is the initial **validation target**, not measured distance thresholds, hard budgets or a requirement to implement all tiers immediately. Use screen coverage and measured cost to select transitions. Preserve appearance identity and gameplay readability; LOD is presentation only.
+
+| Feature | LOD0 | LOD1 | LOD2 | LOD3/distant where appropriate |
+| --- | --- | --- | --- | --- |
+| Skin normal relief | Full | Full | Simplified | Off |
+| Lip pigmentation | Full | Full | Retained | Baked or simplified |
+| Eyes | Full | Full | Simplified | Baked representation where feasible |
+| Eyelashes | Present | Optional | Omit | Omit |
+| Hair directional specular | Anisotropic | Anisotropic | Isotropic | Isotropic/simplified |
+| Greying | Full | Full | Simplified | Simplified |
+| Facial animation | Full | Reduced | Minimal | Off |
+| Skeletal animation | Full | Reduced | Reduced | Minimal |
+
+Keep reduced LOD geometry, material and animation policies distinct. Setting anisotropy to zero alone does not guarantee the cheaper implementation; measure a genuinely simplified lighting path before selecting it. No mandatory runtime LOD manager or new shader variants in the initial shader tasks. Avoid abrupt colour/silhouette changes and visible loss of essential identity; distant baking is optional and must not require unique texture assets per character swatch without justification.
+
 ---
 
 ## 21. Performance as an Art Requirement
@@ -979,6 +1014,8 @@ Artists and asset-generation tools must consider:
 The project should prefer many well-composed economical assets over a small number of extremely expensive assets that constrain world density or player count.
 
 A scene that only performs well because almost nothing else is present is not a valid performance test for an MMORPG.
+
+Before scaling production to the full humanoid catalogue, benchmark 1, 20, 50, 100 and 200 simultaneously visible, fully equipped and animated characters in Unity Forward+, with representative shadows, local lighting and combat VFX. This is a client rendering probe for intended large battles, not an FPS promise or server population cap. Reuse the fixture/telemetry principles in [Phase 1 Performance Stress Profiles](../Plans/Phase-1-Performance-Stress-Profiles.md). Fix and record hardware, resolution, quality, camera and actual visible count; record main/render/GPU frame-time percentiles, per-pass draw submissions, renderer/submesh counts, skinning/animation and blend shape cost, triangles, shadow casters, texture memory, and LOD distribution. Compare equivalent close/distant representations and single-material body to separate-material cost where feasible; retain actual timings and visual evidence. Establish budgets and final LOD thresholds from evidence and owner approval rather than arbitrary polygon/material limits.
 
 ---
 
