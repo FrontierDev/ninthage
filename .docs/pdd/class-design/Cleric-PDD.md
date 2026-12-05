@@ -2,7 +2,7 @@
 
 **Status:** Active class design baseline — named level 1–10 spells and specialisation milestones agreed; mechanics and values not yet fully specified or implemented  
 **Project:** Ninth Age  
-**Last updated:** 2026-10-17  
+**Last updated:** 2026-12-05  
 **Scope:** Cleric class fantasy, Interventions, Sermons, agreed level 1–10 spell roster, specialisation healing identities and milestone talents
 
 ## 1. Authority and design status
@@ -18,6 +18,12 @@ This document is subordinate to the [Class Design PDD](../Class-Design-PDD.md) a
 A direct practitioner of divine, soul and mind magic. A Cleric works on lives and consciousness rather than expressing belief through armed combat. Three distinct spiritual approaches must read as one coherent class without turning Holy, Spirit and Mind into unrelated casters.
 
 **Design boundary:** Unlike the Exemplar, the Cleric solves problems through spellcasting, preservation and spiritual intervention. Unlike an Occultist, power does not primarily come from bargaining with outside patrons; unlike a Sorcerer, power does not push primordial field limits.
+
+### Cast Pressure and combat proficiency (agreed 2026-12-05)
+
+Accumulated Cast Pressure reduces raw healing and damage magnitude on resolution, without changing cast duration. Reduced raw healing also reduces the Injury removed through Healing Rating. Healing Rating governs Injury removal only; Healing governs magnitude. Sermons and Interventions retain their existing identities.
+
+Use the shared [Combat System PDD](../Combat-System-PDD.md): eligible incoming attacks add one percentage point per second of their own unmodified base swing/cast duration, not their damage magnitude; add contributions within the active cast and reset on completion, cancellation or interruption. Conversion and caps are tuneable. No equipment Haste or Pressure Resistance rating. Class/talent effects may modify surplus Attack Rating-to-critical conversion and Pressure consequences; player criticals generate Injury subject to target-wide diminishing returns and NPC caps.
 
 ## 3. Class mechanic and expected combat loop
 

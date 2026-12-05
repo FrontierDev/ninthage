@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Ability acquisition, spell ranks, active specialisation, specialisation ability ownership, talent trees, talent ranks, talent allocation, respecialisation, known-ability state and action-bar expectations  
-**Last updated:** 2026-10-15
+**Last updated:** 2026-12-05
 
 ---
 
@@ -1194,6 +1194,9 @@ Level does not determine how the player's talent points are distributed among th
 ---
 
 ## 56. Interaction with Combat
+
+The [Combat System PDD](Combat-System-PDD.md) owns opposed Attack/Defence Rating, critical conversion, Injury and Cast Pressure. Talents and abilities may modify surplus Attack Rating-to-critical conversion, Injury generation/removal or class-specific Cast Pressure consequences using reusable effects. Haste is a flat percentage from abilities, auras or talents only, independent of level; it is not an equipment rating. Author Pressure contribution from the attacking action's unmodified base duration (one percentage point per second), with explicit contributions for instant attacks and overrides as appropriate. Do not introduce generic cast pushback or a Pressure Resistance equipment stat. Exact timing applicability and channel handling remain open.
+
 
 Abilities granted by any source ultimately resolve through the shared Combat system.
 

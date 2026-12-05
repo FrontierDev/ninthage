@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Item identity, item power, equipment, weapons, armour, item requirements, special effects, sets, sockets, gems, enchanting, consumables, durability, loot generation and distribution, binding, storage, transfer, vendors and item presentation  
-**Last updated:** 2026-10-04
+**Last updated:** 2026-12-05
 
 ---
 
@@ -186,7 +186,7 @@ Where:
 - **Required Level** provides the baseline character-level power reference.
 - **Rarity Bonus** represents power associated with the item's rarity/source class.
 - **Craftsmanship Bonus** represents additional power associated with crafted quality.
-- **Raid Tier Bonus** permits successive endgame raid tiers at the same character-level requirement.
+- **Raid Tier Bonus** permits successive endgame raid tiers at the same character-level requirement. Prioritise Attack/Defence/Healing Rating progression with modest magnitude increases; item level is a budget descriptor, not a mandatory raid-entry gate. Critical Damage and other magnitude/utility stats support build differentiation.
 
 Ordinary non-crafted drops have no craftsmanship contribution.
 
@@ -395,7 +395,7 @@ A shield may allocate appropriate combinations of:
 - Block Rating;
 - Parry Rating;
 - Dodge Rating;
-- Critical Resistance;
+- Defence Rating;
 - elemental/magical resistances;
 - appropriate offensive or primary stats.
 
@@ -431,42 +431,19 @@ There is no generic adaptive "main stat" that changes according to the equipping
 
 ### 10.2 Offensive stat families
 
-The three-way offensive split is retained.
+- Melee Damage and Melee Attack Rating;
+- Ranged Damage and Ranged Attack Rating;
+- Spell Damage and Spell Attack Rating;
+- Critical Damage (critical magnitude).
 
-**Melee**
-
-- Melee Attack Power
-- Melee Hit Rating
-- Melee Critical Rating
-- derived Melee Critical Chance
-
-**Ranged**
-
-- Ranged Attack Power
-- Ranged Hit Rating
-- Ranged Critical Rating
-- derived Ranged Critical Chance
-
-**Spell**
-
-- Spell Power
-- Spell Hit Rating
-- Spell Critical Rating
-- derived Spell Critical Chance
-
-Spell Power applies to damaging spell effects rather than healing.
-
-The separate Melee, Ranged and Spell Hit/Critical families are intentional. They help equipment communicate intended use and preserve meaningful hit requirements for different attack modes.
+Hit and critical probabilities derive from opposed Attack/Defence Ratings, not independent itemised Hit or Critical Strike Rating. Spell Damage applies to damaging spells, not healing. Classes/talents can modify surplus-to-critical conversion. Rating progression is intentionally a soft gear requirement for later raid tiers; surplus yields diminishing benefits in older content.
 
 ### 10.3 Healing statistics
 
-The intended healing-specific statistics are:
+- Healing (raw healing magnitude);
+- Healing Rating (fraction of raw healing converted into Injury removal, not extra healing magnitude).
 
-- **Healing Power**
-- **Healing Critical Rating**
-- derived **Healing Critical Chance**
-
-These may require additions to the current actor-stat implementation.
+No independent itemised Healing Critical Rating. Authored healing critical rules remain open.
 
 ### 10.4 Defensive statistics
 
@@ -476,7 +453,7 @@ Normal defensive itemisation may use:
 - Dodge Rating
 - Parry Rating
 - Block Rating
-- Critical Resistance
+- Defence Rating
 - Air Resistance
 - Earth Resistance
 - Fire Resistance
@@ -484,13 +461,12 @@ Normal defensive itemisation may use:
 - Light Resistance
 - Shadow Resistance
 
-There is no generic Defence or Resilience catch-all stat.
+Defence Rating opposes hostile Attack Rating and suppresses hits/criticals; it is not generic damage mitigation or a separate Resilience stat. Whether Defence is universal or split by attack family remains open.
 
 ### 10.5 Resource and utility statistics
 
 Normal equipment may use appropriate resource-oriented statistics such as:
 
-- Haste Rating;
 - HP Regeneration;
 - Mana Regeneration;
 - Resource Regeneration where a class/resource supports it;
@@ -507,7 +483,7 @@ The following can exist as gameplay statistics or authored special effects but s
 - Control Resistance;
 - Resource Cost Reduction.
 
-These are reserved for deliberate special items/effects rather than ordinary stat allocation.
+These are reserved for deliberate special items/effects rather than ordinary stat allocation. Haste is explicitly **not an equipment statistic** (including gems, enchants and item stat budgets); abilities, auras and talents may grant flat percentage Haste independent of level. No substitute attack-speed/cast-speed rating.
 
 ### 10.6 Few hard stat/slot restrictions
 
@@ -1839,7 +1815,7 @@ The Items, Equipment and Loot system can be considered correctly implemented whe
 
 - Primary attributes are explicit rather than adaptive.
 - Melee, Ranged and Spell offensive stat families remain distinct.
-- Healing Power and Healing Critical Rating/Chance can be represented.
+- Healing and Healing Rating can be represented separately; no itemised Hit Rating, Critical Strike Rating, Healing Critical Rating, Critical Resistance or Haste Rating.
 - Deflection is represented as an intrinsic shield property.
 - Slot-specific special-effect restrictions are enforced.
 - Item stat tooltip formatting is driven by stat-definition metadata.

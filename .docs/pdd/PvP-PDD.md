@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Open-world faction PvP, server PvP rulesets, PvP flagging, Free-For-All PvP, duels, contest-zone objectives, structured PvP support, PvP death, seasonal rank progression, Honor, rewards and PvP-specific balance boundaries  
-**Last updated:** 2026-10-06
+**Last updated:** 2026-12-05
 
 ---
 
@@ -928,6 +928,13 @@ Exact treatment of durability from non-death PvP damage can be implemented consi
 ---
 
 ## 65. PvP Balance
+
+### Relative proficiency and attrition
+
+Use the shared [Combat System PDD](Combat-System-PDD.md) model in PvP. Defence Rating is valuable for every role: it suppresses incoming hit and critical probability and therefore critical Injury pressure. Player critical strikes generate damage-proportional Injury; Injury reduces healing received by Injury / maximum Health, persists during combat, and can reach 100% on players. Healing Rating removes Injury from raw healing even at 100% suppression. As healers exhaust resources, removal falls behind, creating player-driven anti-stalemate pressure rather than requiring a global dampening timer.
+
+Injury-generation diminishing returns operate on total target Injury, not each attacker, to limit stacking crit classes. Crit specialists still exert greater anti-sustain pressure. Test concentrated attacks, equal-rating critical baseline, mana sustainability and defensive rating disparities at small and large PvP scales. Diminishing returns do not guarantee that focused large groups cannot reach the cap quickly. Cast Pressure provides immediate class-specific disruption based on incoming attack timing, not cast-time knockback. Haste is not equipment-itemised. Dedicated PvP rating or blanket dampening is not required by the core model; existing PvP-specific tuning mechanisms remain available if demonstrated necessary.
+
 
 PvP uses the normal class/ability/combat system.
 

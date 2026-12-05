@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Character levels, experience, stat progression, primary and derived statistics, resources, ratings, weapon skills, talent-point cadence, maximum-level progression, Legacy progression and long-term character power structure  
-**Last updated:** 2026-10-06
+**Last updated:** 2026-12-05
 
 ---
 
@@ -490,7 +490,7 @@ Its primary mechanical role is to contribute to:
 
 Potential derived relationships may include:
 
-- Melee Attack Power;
+- Melee Damage;
 - Block-related power/rating;
 - Parry-related power/rating.
 
@@ -508,14 +508,14 @@ Its primary mechanical role is to contribute to:
 
 - ranged offensive power;
 - finesse melee power;
-- selected avoidance/critical ratings where appropriate.
+- selected avoidance/Attack Ratings where appropriate.
 
 Potential derived relationships may include:
 
-- Ranged Attack Power;
-- finesse Melee Attack Power;
+- Ranged Damage;
+- finesse Melee Damage;
 - Dodge Rating;
-- melee/ranged critical rating.
+- Melee/Ranged Attack Rating.
 
 Dexterity must not become universally dominant simply by contributing full-strength values to every offensive and defensive martial stat.
 
@@ -548,7 +548,7 @@ Its core roles include:
 
 Potential derived relationships include:
 
-- Spell Power;
+- Spell Damage;
 - maximum Mana.
 
 The exact coefficients remain balance data.
@@ -569,7 +569,7 @@ Its intended identity is primarily:
 
 Potential relationships include:
 
-- Healing Power;
+- Healing;
 - Mana regeneration;
 - selected magical defensive ratings.
 
@@ -594,7 +594,7 @@ DerivedStat =
 This allows designs such as:
 
 ```text
-Melee Attack Power =
+Melee Damage =
     Strength contribution
   + Dexterity contribution
 ```
@@ -850,66 +850,27 @@ The Items PDD remains authoritative for item-level and stat-budget rules.
 
 ## 37. Combat Ratings
 
-Raw combat ratings and final percentage outcomes are distinct concepts.
+The principal proficiency ratings are Melee Attack Rating, Ranged Attack Rating, Spell Attack Rating, Defence Rating and Healing Rating. Offensive ratings oppose the target's Defence Rating: below parity hit chance decreases, at parity ordinary hit chance caps, and surplus rating contributes diminishing critical chance. Defensive advantage also has diminishing returns. Class/talent modifiers can change surplus-to-crit conversion. No independent itemised Hit Rating, Critical Rating, Critical Resistance or Haste Rating.
 
-Examples may include:
+Healing Rating controls the fraction of raw healing that removes Injury, not healing magnitude. Removal is bounded by existing Injury; the precise rating conversion remains balance work. Magnitude stats (Melee Damage, Ranged Damage, Spell Damage, Healing, Critical Damage, Health and mitigation) remain distinct. Defence is useful to all players in PvP. Whether Defence is universal or split remains open.
 
-- Hit Rating;
-- Critical Rating;
-- Dodge Rating;
-- Parry Rating;
-- Block Rating;
-- Haste Rating;
-- Critical Resistance;
-- school-specific resistance ratings where the combat system uses them.
-
-The same raw rating should not necessarily produce the same percentage at every character level.
+Dodge, Parry, Block and school-specific resistance ratings retain their separate mechanics unless deliberately revised. Existing primary attributes and their data-driven mappings remain in scope; whether to remove them entirely is not decided by this revision.
 
 ---
 
-## 38. Level-Relative Rating Conversion
+## 38. Relative Proficiency and Level-Relative Ratings
 
-Ninth Age uses a level-relative rating conversion model.
+NPCs have authored level-relative baseline Attack and Defence Ratings, with rank/encounter overrides. Bosses have higher proficiency than ordinary NPCs; later raid tiers at level 70 can raise ratings rather than substantially inflate Health/damage. Players gain ratings through progression, equipment and modifiers. This is a deliberate soft gear requirement; surplus proficiency offers diminishing benefits against older content.
 
-The permanent reference level is:
-
-**70**
-
-This is especially suitable because the character level cap is not intended to increase.
-
-Conceptually:
-
-```text
-percentage =
-    rating / ratingRequiredPerPercent(level)
-```
-
-The exact rating curve remains data/balance.
+The opposed hit/crit model does not use an independent rating-to-hit-percent conversion or an additional level difference penalty. For remaining independent ratings where appropriate, level-relative conversion may use the permanent reference level 70; exact curves remain provisional.
 
 ---
 
-## 39. Current Combat-Rating Formula
+## 39. Rating Formula Status
 
-The current implementation uses a level-60 reference; the target reference is 70:
+The current level-60 reference and exponent 1.5 formula is a prototype for independent percentage ratings. Its reference can migrate to 70 for remaining applicable mechanics, but it is not the hit/crit formula for the new opposed system. A ratio of Attack to Defence is a candidate; exact hit/crit curves, minimum and maximum probabilities, critical baseline, Healing Rating removal curve and NPC baseline progression are unresolved numerical work.
 
-```text
-ratingPerPercent =
-    baseRatingPerPercent
-  × (level / 60)^1.5
-```
-
-with a minimum rating requirement.
-
-This is a useful prototype and preserves the correct design principle.
-
-The reference level must be migrated to 70; the exponent `1.5` is **not locked by this PDD**.
-
-The final curve should be calibrated against:
-
-- level-appropriate item budgets;
-- level-70 gear progression;
-- desired hit/crit/avoidance values;
-- low-level usability.
+Calibrate against level-appropriate budgets, raid progression, older-content longevity, PvP and healer/tank Injury equilibrium. Higher boss ratings cause greater early-progression Injury pressure even with unchanged damage-to-Injury coefficients. Appropriately geared tanks may reduce this pressure; higher healer requirements are not mathematically guaranteed.
 
 ---
 
@@ -927,8 +888,8 @@ where the design intends a true percentage effect.
 
 The distinction is:
 
-- **rating-derived percentages** scale according to level;
-- **explicit percentage modifiers** mean exactly the authored percentage unless their system says otherwise.
+- **independent rating-derived percentages** may scale according to level; opposed attack outcomes depend on the target;
+- **explicit percentage modifiers** mean exactly the authored percentage unless their system says otherwise. Haste is a flat percentage from abilities, auras or talents only, with the same proportional effect at all levels; equipment does not grant it.
 
 ---
 
@@ -1516,9 +1477,9 @@ The following are locked by this PDD:
 23. Special class resources do not automatically scale like Health/Mana.
 24. Equipment contributes substantially to endgame power but does not replace intrinsic level/class progression.
 25. Combat ratings are distinct from final percentage outcomes.
-26. Rating conversion is level-relative.
-27. Level 70 is the permanent rating reference level.
-28. The current `1.5` rating exponent is provisional rather than locked.
+26. Attack/Defence use opposed ratings and diminishing returns; Healing Rating removes Injury; independent ratings may use level-relative conversion.
+27. Level 70 is the permanent reference for applicable independent level-relative ratings; no separate level-difference hit penalty.
+28. The current `1.5` rating exponent is provisional for applicable independent ratings only; Haste is never a rating.
 29. Weapon skills are character-specific progression tracks.
 30. Weapon-skill level cannot exceed character level.
 31. Weapon skills should progress faster than full character levelling.

@@ -2,7 +2,7 @@
 
 **Status:** Draft / Preliminary Toolkit Design — **not an implementation specification**  
 **Project:** Ninth Age  
-**Last updated:** 2026-10-14  
+**Last updated:** 2026-12-05  
 **Scope:** Ranger class fantasy, baseline combat loop, provisional capabilities, progression, specialisations and outstanding authoring decisions
 
 ## 1. Authority and design status
@@ -18,6 +18,12 @@ This document is subordinate to the [Class Design PDD](../Class-Design-PDD.md) a
 A martial hunter relying on preparation, tracking, range management, terrain and prey knowledge rather than becoming a nature spellcaster.
 
 **Design boundary:** Ranger uses **knowledge of nature**; Naturalist channels **nature's power**. The Ranger's traps, quarry analysis and pursuit should not feel like a renamed magical totem kit.
+
+### Cast Pressure and combat proficiency (agreed 2026-12-05)
+
+Accumulated Cast Pressure adds miss probability on cast resolution, independently of ordinary Attack/Defence Rating hit cap. It does not extend aiming/cast time.
+
+Use the shared [Combat System PDD](../Combat-System-PDD.md): eligible incoming attacks add one percentage point per second of their own unmodified base swing/cast duration, not their damage magnitude; add contributions within the active cast and reset on completion, cancellation or interruption. Conversion and caps are tuneable. No equipment Haste or Pressure Resistance rating. Class/talent effects may modify surplus Attack Rating-to-critical conversion and Pressure consequences; player criticals generate Injury subject to target-wide diminishing returns and NPC caps.
 
 ## 3. Class mechanic and expected combat loop
 

@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Core real-time combat, targeting, spatial execution, casting, auto-attacks, hit/avoidance/mitigation, healing, auras, buffs/debuffs, crowd control, threat, death and combat feedback  
-**Last updated:** 2026-10-05
+**Last updated:** 2026-12-05
 
 ---
 
@@ -245,13 +245,9 @@ Starting meaningful movement during such a cast interrupts it.
 
 The implementation may use small movement tolerances to avoid cancelling casts because of network/physics jitter.
 
-### 5.3 No damage pushback
+### 5.3 Cast Pressure, not damage pushback
 
-Taking ordinary damage does **not** increase cast time or create classic damage-based spell pushback/concentration loss.
-
-If an attack is intended to disrupt casting, it should use an explicit interrupt, control, displacement or other authored mechanic.
-
----
+Incoming attacks never extend cast times. Successful eligible attacks against an active cast accumulate class-specific Cast Pressure (see §8.5). Explicit interrupts, displacement and control remain separate.
 
 ## 6. Facing
 
@@ -392,13 +388,22 @@ Abilities may be authored as:
 
 Interrupt design should produce encounter mechanics rather than every cast being solved identically.
 
-### 8.5 No generic concentration mechanic
+### 8.5 Cast Pressure
 
-There is no universal concentration score or damage-pushback system.
+Cast Pressure is server-authoritative, transient, per active cast; it is not a persistent resource, generic concentration stat or cast-time knockback. It begins at zero, accumulates additively from eligible incoming attacks while casting and resets on resolution, cancellation or interruption.
 
-Any mechanic that causes a cast to fail must be explicitly authored.
+The **incoming attack** determines its Pressure contribution, not damage magnitude, critical outcome, recipient Health or recipient cast time. Baseline contribution is one percentage point per second of the attack's unmodified authored duration: a 3-second weapon swing contributes 3 percentage points; a 4.5-second spell cast contributes 4.5. Abilities may author explicit overrides. Instant attacks require authored contributions; misses contribute zero; crits do not inherently add extra Pressure; periodic damage contributes none by default unless authored. Haste shortens actual timings but does not reduce the base contribution.
 
----
+| Recipient class | Effect on cast resolution |
+|---|---|
+| Sorcerer | Additional miscast probability |
+| Cleric | Reduced damage/healing magnitude |
+| Occultist | Increased resource cost on resolution |
+| Naturalist | Reduced damage/healing magnitude (provisional) |
+| Ranger | Additional miss probability, independent of ordinary hit cap |
+| All other classes | No Cast Pressure penalty |
+
+Default conversion is 1:1 (e.g. 11.1% accumulated Pressure gives 11.1 percentage points of miscast/miss probability, or 11.1% reduced output/increased cost), subject to class-specific coefficients and caps to be tuned. Accumulate linearly; no diminishing-return curve is required initially. A Sorcerer miscast consumes normal cost but produces no effect; an Occultist must be able to pay the increased final cost or the cast fails. Cleric/Naturalist pressure reduces raw healing before Injury removal and Health restoration. Instant recipient actions are unaffected; channel handling, exact caps, cost/cooldown details and multi-target/absorption edge cases require explicit design. Talents/auras may modify Pressure; no equipment Pressure Resistance stat.
 
 ## 9. Global Cooldown and Individual Cooldowns
 
@@ -420,7 +425,7 @@ Abilities that do not trigger the GCD must be intentionally designed as such.
 
 Abilities may have individual cooldowns.
 
-Cooldowns may optionally scale with Haste where authored.
+Haste is a flat percentage modifier from abilities, auras or talents, never equipment or a level-scaled rating. Where applicable, timing = base timing / (1 + Haste). Individual cooldowns, GCD and periodic timing are separate authored decisions, not automatically modified by Haste.
 
 ### 9.3 Charges
 
@@ -478,52 +483,25 @@ For example, an ability may be:
 
 ## 12. Hit Resolution
 
-The offensive hit-stat families defined by itemisation remain distinct.
+Melee, Ranged and Spell attacks use their corresponding Attack Rating versus the target's applicable Defence Rating. This opposed comparison replaces independent Hit Ratings and separate level-difference hit penalties. NPCs have level-appropriate authored baseline Defence Ratings; elites and bosses can exceed that baseline. Later raid tiers can raise ratings without raising NPC levels.
 
-### Melee
+Below parity, hit probability decreases with diminishing defensive returns; at parity the ordinary hit cap is reached; above parity, surplus Attack Rating increases critical probability with diminishing returns. Exact curves, bounds, baseline critical probability and whether Defence is universal or split by attack family remain balance/design decisions. A ratio comparison is a candidate, not a locked formula. Undergearing is an intentional soft combat requirement, not an automatic entry restriction.
 
-- Melee Hit Rating → Melee Hit Chance
+### 12.1 Always-hit effects
 
-### Ranged
+An effect may explicitly bypass the normal hit roll. This must be authored. Essential utility such as taunts and interrupts should not automatically inherit damage hit rolls; exact eligibility is authored.
 
-- Ranged Hit Rating → Ranged Hit Chance
+### 12.2 Successful-hit sequence
 
-### Spell
+1. Validate target, range, facing and line of sight.
+2. Resolve miss/hit and applicable avoidance.
+3. Resolve critical outcome using relative ratings.
+4. Calculate damage, apply Armour/resistances, Block/Deflection and absorption.
+5. Apply final Health damage, then eligible Injury generation.
+6. Accumulate eligible Cast Pressure on active recipient casts.
+7. Emit combat events and threat from the resolved outcome.
 
-- Spell Hit Rating → Spell Hit Chance
-
-### 12.1 Base miss
-
-The existing implementation currently uses:
-
-- 5% base miss;
-- +1 percentage point miss per target level above the attacker;
-- a configurable maximum miss chance.
-
-These are acceptable current balance defaults but remain tuning parameters rather than immutable design constants.
-
-### 12.2 Always-hit effects
-
-An effect may explicitly bypass the normal hit roll.
-
-This must be authored and should not be inferred merely because an effect is beneficial or special.
-
-### 12.3 Successful-hit sequence
-
-A normal damaging attack should conceptually resolve in stages:
-
-1. validate target, range, facing and line of sight as required;
-2. resolve miss/hit;
-3. resolve applicable avoidance;
-4. resolve critical outcome;
-5. calculate damage;
-6. apply Armour/resistance mitigation;
-7. apply Block/Deflection where applicable;
-8. consume absorption/shields;
-9. apply the remaining health damage;
-10. generate combat events and threat from the resolved outcome.
-
-The implementation may optimise this sequence internally, but player-visible results must remain equivalent.
+Separate Dodge, Parry, Block and school mitigation retain their existing authored mechanics; their interaction with the opposed rating curve must be balanced.
 
 ---
 
@@ -552,7 +530,7 @@ They are not normally Parried.
 
 Ordinary spell attacks are not normally Dodged, Parried or Blocked.
 
-They use Spell Hit for accuracy and damage-school mitigation for damage reduction.
+They use Spell Attack Rating versus Defence Rating for accuracy and damage-school mitigation for damage reduction.
 
 Specific abilities may explicitly opt into other behaviour.
 
@@ -588,21 +566,9 @@ That implementation is provisional and must be replaced by resolution consistent
 
 ## 14. Critical Hits
 
-Melee, Ranged and Spell critical chance remain separate offensive families.
+Melee, Ranged and Spell critical probability is derived principally from surplus applicable Attack Rating above the defender's Defence Rating. Classes, specialisations, talents and effects can modify surplus-to-critical conversion; surplus benefits diminish. There is no independently itemised Critical Strike Rating or Critical Resistance rating: Defence Rating suppresses incoming criticals. Critical Damage is itemisable and determines critical magnitude. Baseline crit chance at parity, exact multiplier and special authored critical effects remain balance decisions.
 
-The target's **Critical Resistance** reduces incoming critical chance.
-
-The current configuration uses:
-
-- 5% base critical chance;
-- -1 percentage point critical chance per target level above the attacker;
-- 1.5× critical damage.
-
-These are current balance defaults and may be tuned in the Stats/Progression design.
-
-Critical outcome must remain available to combat events so talents, auras and other authored mechanics can react to it.
-
-Healing uses its separate Healing Critical Rating / Healing Critical Chance model rather than Spell Critical Chance.
+Critical probability is conditional on an eligible successful hit. Critical outcome must remain available to combat events and Injury generation. Healing does not use hostile Attack Rating; eligibility and probability of authored healing criticals remain open, without an independent itemised Healing Critical Rating.
 
 ---
 
@@ -671,34 +637,37 @@ Absorbed damage does not count as health damage dealt.
 
 ---
 
-## 17. Healing
+## 17. Healing and Injury
 
-Healing is resolved separately from damaging Spell Power.
+Healing magnitude is determined by Healing rather than damaging Spell Damage. Healing Rating determines Injury removal only, not raw healing magnitude.
 
-The item/stat system defines:
+### 17.1 Injury generation and cap
 
-- Healing Power;
-- Healing Critical Rating;
-- Healing Critical Chance;
-- Healing Received where used by authored effects.
+Injury is an absolute accumulated quantity in Health units. Players generate Injury on critical strikes; NPCs may author an Injury coefficient (including zero for ordinary enemies). An illustrative coefficient is 25% of damage taken. Use post-mitigation Health damage as the baseline; shield/absorption and overkill edge cases remain open. Damage avoided generates no Injury.
 
-### 17.1 Effective healing
+Candidate diminishing-return rule (0.9 and 25% are provisional):
 
-The combat engine must distinguish:
+```text
+InjuryCap = MaxHealth * AuthoredCapFraction
+AddedInjury = min(InjuryCap - Injury,
+                  DamageTaken * InjuryCoefficient * (1 - 0.9 * Injury / InjuryCap))
+```
 
-- raw healing;
-- effective healing actually restored;
-- overhealing.
+Apply diminishing returns to the target's total existing Injury, not per source; handle zero cap as no Injury. Players can reach 100% of maximum Health; NPCs have individually authored caps to protect healing-dependent encounters. A nonzero generation factor near the cap permits players to reach 100%. Injury does not decay in combat; it decays outside combat. Exact decay, death/reset/disconnect handling and maximum-Health changes remain open.
 
-Threat and mechanics that explicitly reference healing done should use whichever of these the mechanic specifies.
+### 17.2 Healing resolution
 
-Default healing threat uses **effective healing**, not overhealing.
+```text
+HealingReduction = Injury / MaxHealth
+HealthHealing = RawHealing * (1 - HealingReduction)
+InjuryRemoved = min(Injury, RawHealing * RemovalCoefficient(HealingRating))
+```
 
-### 17.2 Healing criticals
+Raw healing includes applicable output modifiers (including Cast Pressure) but is measured before Injury suppression and Health overhealing. Injury removal must still function at 100% Injury. Candidate ordering: restore Health using pre-heal Injury, then remove Injury; exact ordering and overhealing eligibility remain open. Healing Rating does not increase Health healing directly; removal cannot exceed current Injury. Do not apply Injury-generation diminishing returns to removal. Distinguish raw healing, Injury-suppressed healing, actual Health restored, overhealing and Injury removed. Default healing threat uses actual effective Health healing. Healing critical eligibility/multiplier, shields, self-healing and periodic effects require consistent rules.
 
-Healing effects may critically heal where authored/eligible.
+### 17.3 Progression and sustained pressure
 
-The exact healing-critical multiplier is a balance value.
+Higher boss Attack Rating naturally generates more hits, criticals, damage and Injury against undergeared tanks. The Injury coefficient need not rise between tiers. Insufficient Healing Rating may cause progressive healing suppression during a fight; better tank Defence reduces the burden. At full tank parity, unchanged coefficients and damage do not guarantee a higher healer rating requirement; simulate and tune encounter demand. In PvP, crit builds generate greater anti-sustain pressure, Defence counters it and exhausted healers cannot sustain Injury removal. Target-wide diminishing returns and authored NPC caps limit crit stacking; test concentrated large-scale PvP.
 
 ---
 
@@ -1812,8 +1781,8 @@ The remaining open work is primarily tuning or dependent-system detail.
 - exact miss/hit curves;
 - exact critical curves;
 - exact critical-damage/healing multipliers;
-- level-difference penalties;
-- Haste relationships;
+- opposed rating curves, hit caps and critical baseline (no separate level-difference hit penalty);
+- Haste relationships (flat percentage effects only); Injury conversion, caps, decay and removal curves; Cast Pressure caps and channel rules;
 - exact GCD tuning if changed from the current 1.0-second baseline.
 
 ### 49.2 Facing
@@ -1879,7 +1848,7 @@ The Combat system can be considered correctly implemented when the following are
 
 - Each cast/channel can author whether movement is allowed.
 - Moving interrupts only abilities that require stationary casting.
-- Ordinary incoming damage does not cause cast pushback.
+- Incoming attacks never extend casts; eligible attacks accumulate per-cast Pressure from authored base timings, resolving only the recipient class's penalty.
 - Explicit interrupts stop interruptible casts.
 
 ### 50.3 Facing/range
@@ -1902,18 +1871,18 @@ The Combat system can be considered correctly implemented when the following are
 
 ### 50.5 Hit and damage
 
-- Melee/Ranged/Spell use their correct hit and critical stat families.
+- Melee/Ranged/Spell compare the correct Attack Rating against Defence Rating; excess rating produces bounded critical benefits.
 - Melee supports Dodge/Parry/Block.
 - Ranged supports Dodge/Block.
-- Spell attacks use Spell Hit and school mitigation rather than generic melee avoidance.
+- Spell attacks use Spell Attack Rating versus Defence Rating and school mitigation rather than generic melee avoidance.
 - Block reduces damage through Deflection instead of acting as automatic full avoidance.
 - Armour and per-school resistances are applied consistently.
 - Absorption reports pre-absorb, absorbed and final Health damage.
 
 ### 50.6 Healing
 
-- Healing uses Healing Power rather than damaging Spell Power by default.
-- Healing criticals use Healing Critical Chance.
+- Healing uses its own magnitude stat; Healing Rating only removes Injury.
+- Eligible healing criticals use authored rules, not itemised critical rating; Injury suppresses Health restoration but cannot prevent raw-heal-based removal at 100% Injury.
 - Effective healing and overhealing are distinguishable.
 
 ### 50.7 Auras
@@ -1963,7 +1932,7 @@ The combat model deliberately avoids action-MMO assumptions:
 
 - no universal dodge roll;
 - no frame-perfect block/parry requirement;
-- no damage-based cast pushback;
+- no damage-based cast pushback; class-specific Cast Pressure instead;
 - no weapon-category melee-reach micro-management.
 
 Instead, tactical depth comes from:

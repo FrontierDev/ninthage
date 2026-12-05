@@ -3,7 +3,7 @@
 **Status:** Authoritative design index and project-level design baseline  
 **Project:** Ninth Age  
 **Scope:** Product-wide MMORPG design, subsystem ownership, PDD hierarchy, cross-system principles and unresolved product decisions  
-**Last updated:** 2026-10-28
+**Last updated:** 2026-12-05
 
 ---
 
@@ -294,6 +294,8 @@ Several class mechanics remain intentionally unresolved and must not be implemen
 
 ## 6.2 Combat System PDD — Existing
 
+Core combat now includes damage-proportional Injury, capped by target and subject to diminishing generation; healing reduction equals Injury / maximum Health, and Healing Rating removes Injury from raw healing. Player criticals generate Injury; NPCs may author Injury generation or zero. Players can reach 100% Injury; NPC caps protect encounter mechanics. No in-combat natural decay. Class-specific Cast Pressure replaces conventional cast pushback: incoming attacks contribute one percentage point per second of base duration; Sorcerer miscast, Cleric output reduction, Occultist increased resolution cost, Naturalist provisional output reduction, Ranger additional miss. Other classes are exempt. Exact curves and caps are provisional.
+
 **Document:**
 
 - [Combat System PDD](pdd/Combat-System-PDD.md)
@@ -345,7 +347,7 @@ This document defines:
 - multi-source derived statistics;
 - intrinsic versus effective resource maxima;
 - Health/Mana hybrid progression;
-- level-relative combat ratings with permanent level-70 reference;
+- opposed Melee/Ranged/Spell Attack Rating versus Defence Rating; surplus converts to diminishing critical chance with class/talent modifiers; Healing Rating removes Injury; independent rating conversions may retain the permanent level-70 reference;
 - weapon-skill progression;
 - talent-point entitlement from level 10 through 70;
 - maximum-level progression without further character levels;
@@ -380,6 +382,8 @@ Class-specific talent trees and ability lists may receive subordinate content do
 ---
 
 ## 6.5 Items, Equipment and Loot PDD — Existing
+
+Equipment progression prioritises Attack, Defence and Healing Rating with modest magnitude gains. Critical Damage is itemisable; independent Hit/Critical/Haste Ratings are not. Haste exists only as a flat percentage ability/aura/talent modifier independent of level, never an item stat.
 
 **Document:**
 
@@ -548,6 +552,8 @@ This should define:
 ---
 
 ## 7.6 Dungeon and Group Content PDD — Existing
+
+Progress later raid tiers at the permanent level-70 cap mainly through higher boss Attack and Defence Rating rather than large Health/damage inflation. Injury provides natural sustained pressure on tanks and healers; damage-to-Injury coefficients need not rise each tier. No mandatory item-level gate is implied by functional rating requirements. Diminishing returns preserve older content; verify healer requirements with tanks at parity.
 
 **Document:**
 
@@ -750,6 +756,8 @@ This document defines:
 ---
 
 ## 9.4 PvP PDD — Existing
+
+Defence Rating matters for all PvP roles; critical-hit Injury and Healing Rating provide player-driven attrition and counterplay, with target-wide diminishing generation to mitigate crit stacking. Cast Pressure adds class-specific tactical disruption without extending cast duration.
 
 **Document:**
 

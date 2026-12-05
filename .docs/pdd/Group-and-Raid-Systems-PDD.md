@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Party and raid formation, logical group identity, membership, leadership, roles, permissions, subgroups, markers, group visibility, shared quest credit, group-owned instances, disconnect/rejoin behaviour, cross-world grouping requirements, raid lockouts and world-boss participation eligibility  
-**Last updated:** 2026-10-06
+**Last updated:** 2026-12-05
 
 ---
 
@@ -417,6 +417,9 @@ A ready check is informational and does not itself start an encounter.
 
 ## 18. Role Checks
 
+Raid readiness is principally a functional combat proficiency requirement, not an automatic item-level gate: damage dealers need Attack Rating, tanks Defence Rating and healers Healing Rating to manage Injury. Role checks remain declarations of intended roles, not enforcement of a minimum rating.
+
+
 Role checks are distinct from ready checks.
 
 They may be initiated by:
@@ -483,6 +486,9 @@ They are organisational markers, not persistent world objects.
 ---
 
 ## 21. Group UI Data Contract
+
+Group and raid combat presentation should make member Injury/healing suppression legible to healers alongside Health and relevant resources. The [Combat System PDD](Combat-System-PDD.md) owns Injury, healing removal and Pressure resolution; the [UI and UX PDD](UI-and-UX-PDD.md) owns presentation. Exact display/replication format remains implementation design.
+
 
 The group system must expose enough authoritative/member state for the client to present, where relevant:
 

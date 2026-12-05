@@ -603,7 +603,7 @@ Voidbrand stealth is not Duellist stealth: Duellist uses stealth mainly as an op
 | Level | Spell | Function |
 |---|---|---|
 | **1** | **Chaos Bolt** | Ranged Chaos damage, generates Instability (Cataclyst-themed). |
-| **2** | **Brand** | Weapon-scaled melee Chaos damage, -Attack Power debuff for 6 sec, generates Instability; 6-sec cooldown (Voidbrand-themed). |
+| **2** | **Brand** | Weapon-scaled melee Chaos damage, -damage magnitude debuff (applicable damage family TBD) for 6 sec, generates Instability; 6-sec cooldown (Voidbrand-themed). |
 | **4** | **Crystallise** | 1-sec cast, 6-sec cooldown; costs Mana, reduces Instability, small shield (Fluxweaver-themed). Fluxweaver talents can accelerate the cast and improve absorption. |
 | **6** | **Winds of Wisdom** | Party Intelligence buff (utility). |
 | **8** | **Nullify** | Moderate-range interrupt, 15-sec cooldown, Voidbrand-themed. Fifteen seconds is the standard interrupt cooldown. |
@@ -944,6 +944,22 @@ This table is **not yet an implementation specification**.
 ---
 
 # 14. Cross-Class Design Questions
+
+## Class-specific Cast Pressure and proficiency
+
+The [Combat System PDD](Combat-System-PDD.md) defines the shared per-cast Pressure accumulation rule. Incoming successful attacks contribute according to their own base duration, not damage. Cast durations are never extended by Pressure.
+
+| Class | Consequence at resolution |
+|---|---|
+| Sorcerer | Miscast probability |
+| Cleric | Reduced healing/damage output |
+| Occultist | Increased resource cost |
+| Naturalist | Reduced healing/damage output (provisional) |
+| Ranger | Additional miss chance |
+| Exemplar, Fighter, Duellist, Ascetic | None |
+
+Class/specialisation/talent modifiers may change Pressure conversion and the diminishing conversion of surplus Attack Rating into critical chance. Critical strikes by players generate Injury; crit-specialised classes can exert greater sustained healing pressure, subject to target-wide Injury diminishing returns and NPC caps. Defence Rating is useful across all PvP roles. Healing Rating removes Injury; healing magnitude remains separate. Haste is a flat percentage ability/aura/talent modifier, never an equipment stat. The exact class conversion factors, Pressure caps, and critical baseline remain open. Existing class-specific systems such as Instability remain distinct.
+
 
 Several decisions need to be made at the system level rather than class-by-class.
 

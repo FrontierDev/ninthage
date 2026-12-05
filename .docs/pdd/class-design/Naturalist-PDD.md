@@ -2,7 +2,7 @@
 
 **Status:** Draft / Preliminary Toolkit Design — **not an implementation specification**  
 **Project:** Ninth Age  
-**Last updated:** 2026-10-14  
+**Last updated:** 2026-12-05  
 **Scope:** Naturalist class fantasy, baseline combat loop, provisional capabilities, progression, specialisations and outstanding authoring decisions
 
 ## 1. Authority and design status
@@ -18,6 +18,12 @@ This document is subordinate to the [Class Design PDD](../Class-Design-PDD.md) a
 A channel for growth, decay, weather and natural balance. Naturalists engage with nature as interconnected systems rather than simply casting spells that happen to be green or blue.
 
 **Design boundary:** Ranger uses knowledge, skill and traps; Naturalist works with primal energies, attunements, restorative cycles and transformations. The Naturalist should not be a conventional Shaman or Druid copy.
+
+### Cast Pressure and combat proficiency (agreed 2026-12-05)
+
+The provisional Cast Pressure consequence is the same as Cleric: reduced healing and damage output on resolution, affecting raw healing before Injury removal. No cast-duration extension. A distinct Naturalist consequence remains open.
+
+Use the shared [Combat System PDD](../Combat-System-PDD.md): eligible incoming attacks add one percentage point per second of their own unmodified base swing/cast duration, not their damage magnitude; add contributions within the active cast and reset on completion, cancellation or interruption. Conversion and caps are tuneable. No equipment Haste or Pressure Resistance rating. Class/talent effects may modify surplus Attack Rating-to-critical conversion and Pressure consequences; player criticals generate Injury subject to target-wide diminishing returns and NPC caps.
 
 ## 3. Class mechanic and expected combat loop
 
