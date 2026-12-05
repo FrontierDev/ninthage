@@ -497,6 +497,8 @@ Player count must not dynamically reduce boss health, enemy count or mechanic re
 
 # 21. Raid Scaling
 
+Base-game content includes two introductory 10-player raids accessible from level 60, each with an independent weekly lockout and substantial below-cap boss XP. The provisional clear-duration target is 60–90 minutes per raid. They are intended to give time-constrained players an efficient weekly alternative to ordinary levelling. Group size and lockout ownership remain with the Group and Raid Systems PDD; the Character Stats and Progression PDD owns XP pacing.
+
 Raids may support player-count scaling.
 
 A raid must nevertheless define a **minimum required player count**.
@@ -766,6 +768,8 @@ Low-level dungeons should still teach group combat concepts, but requirements sh
 
 # 36. Mid- and High-Level Dungeon Design
 
+High-level dungeons must support concurrent experience gain and pre-raid best-in-slot acquisition during levels 63–70. Selected rewards should be equippable before the cap and remain desirable at level 70. Late-game dungeons should remain useful after the cap; avoid making all sub-cap loot obsolete upon reaching 70.
+
 As classes gain fuller toolkits, dungeon encounters may increasingly expect:
 
 - tank positioning;
@@ -982,11 +986,11 @@ The following remain deliberately unspecified:
 - future difficulty-mode names;
 - future difficulty scaling;
 - future difficulty rewards;
-- raid size;
+- raid sizes other than the two established 10-player introductory raids;
 - raid maximum size;
 - raid scaling range;
 - raid role composition;
-- raid lockout duration;
+- raid lockout durations other than the weekly introductory-raid lockouts;
 - raid loot quantities;
 - detailed loot-distribution system;
 - detailed resurrection behaviour;

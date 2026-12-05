@@ -1267,7 +1267,7 @@ The PvP design is correctly implemented when:
 2. A Normal-world player can deliberately enable PvP.
 3. A recent/active PvP participant cannot instantly clear their flag to avoid retaliation.
 4. A PvP-world player is always ordinarily PvP-eligible in the open world.
-5. A Level 60 character can legally attack a much lower-level enemy character on a PvP world.
+5. A Level 70 character can legally attack a much lower-level enemy character on a PvP world.
 6. Entering a city on a PvP world does not create player-vs-player immunity.
 7. City guards can still react through normal NPC hostility.
 8. Opposing-faction PvP-eligible players can attack each other.

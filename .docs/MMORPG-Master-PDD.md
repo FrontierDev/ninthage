@@ -112,6 +112,8 @@ The following principles form the current high-level product baseline.
 
 ### 4.1 MMORPG Structure
 
+The permanent character cap is **70**. Future patches add meaningful zones and alternative progression routes across lower and higher level brackets, rather than routinely raising the cap. Ordinary levelling has rapid early progression, a sustained plateau and terminal acceleration over levels 63–70. Level 60 is a soft endgame threshold: the base game includes two 10-player introductory raids with independent weekly lockouts and substantial experience rewards for below-cap players. Level 70 remains the true endgame. The Character Stats and Progression PDD owns numerical pacing targets.
+
 Ninth Age is a persistent multiplayer role-playing game built around:
 
 - player characters;
@@ -335,17 +337,17 @@ The project still needs explicit decisions on the exact baseline combat model be
 
 This document defines:
 
-- level 1–60 character progression;
-- the permanent level-60 cap;
+- level 1–70 character progression;
+- the permanent level-70 cap;
 - the RPE2-derived initial + (level - 1) × per-level progression architecture;
 - race and class stat/resource progression;
 - Strength, Dexterity, Stamina, Intelligence and Willpower;
 - multi-source derived statistics;
 - intrinsic versus effective resource maxima;
 - Health/Mana hybrid progression;
-- level-relative combat ratings with permanent level-60 reference;
+- level-relative combat ratings with permanent level-70 reference;
 - weapon-skill progression;
-- talent-point entitlement from level 10 through 60;
+- talent-point entitlement from level 10 through 70;
 - maximum-level progression without further character levels;
 - account-wide Legacy progression constraints.
 
@@ -1229,8 +1231,7 @@ The project still needs a locked definition of:
 The project still needs explicit decisions on:
 
 - level structure;
-- level cap;
-- experience pacing;
+- final experience pacing and reward balance within the locked level-70 cap and saturating/terminal-acceleration model;
 - primary and secondary statistics;
 - endgame progression;
 - respecialisation.

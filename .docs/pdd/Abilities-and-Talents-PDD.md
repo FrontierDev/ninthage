@@ -84,7 +84,7 @@ Talents may:
 
 The talent system is not limited to passive stat bonuses.
 
-**Capstone design rule:** The culmination of a talent tree should meaningfully **change the specialisation's combat rotation**, not merely grant a numerically stronger spell. A class/spec must be functional before the capstone; capstones transform an established loop. Talent mastery follows tree progression rather than a required gameplay breakthrough every ten levels, while spell ranks remain relevant through level 60.
+**Capstone design rule:** The culmination of a talent tree should meaningfully **change the specialisation's combat rotation**, not merely grant a numerically stronger spell. A class/spec must be functional before the capstone; capstones transform an established loop. Talent mastery follows tree progression rather than a required gameplay breakthrough every ten levels, while spell ranks remain relevant through level 70.
 
 ### 2.5 Spell ranks are real progression
 
@@ -172,8 +172,8 @@ The term "spell" in current code is implementation terminology and includes mart
 The Character Stats and Progression PDD defines:
 
 - talent points begin at level 10;
-- one talent point is gained per level from 10 through 60;
-- a level-60 character has 51 total talent points.
+- one talent point is gained per level from 10 through 70;
+- a level-70 character has 61 total talent points.
 
 This PDD consumes that entitlement.
 
@@ -242,15 +242,15 @@ There is no mandatory minimum percentage of points that must be spent in the act
 
 ## 9. Example Mixed Build
 
-A level-60 character with 51 points may legally use a distribution such as:
+A level-70 character with 61 points may legally use a distribution such as:
 
 ```text
 Active Specialisation: Guardian
 
-Guardian:     31
+Guardian:     41
 Battlemaster: 15
 Slayer:        5
-Total:        51
+Total:        61
 ```
 
 The exact names above are examples only where the Class Design PDD has not locked them.
@@ -1399,7 +1399,7 @@ The talent build remains flexible:
 ```text
 one active specialisation
 + freely mixed investment across three trees
-+ 51 total points at level 60
++ 61 total points at level 70
 ```
 
 Class abilities remain part of the world through class trainers.

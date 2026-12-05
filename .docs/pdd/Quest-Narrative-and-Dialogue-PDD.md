@@ -459,6 +459,8 @@ Rewards are granted only after authoritative turn-in succeeds.
 
 ## 14. Quest Rewards
 
+Major late-game storyline chains, particularly during levels 63–70, should contribute substantial experience and relevant equipment towards pre-raid preparation. Their rewards should make completing the story a meaningful alternative to ordinary grinding while the level-time curve deliberately accelerates. The exact quest XP budget remains authored and calibrated against the Character Stats and Progression PDD. Future quest chains can also create alternative routes at lower level brackets.
+
 Quest definitions may provide:
 
 - experience;

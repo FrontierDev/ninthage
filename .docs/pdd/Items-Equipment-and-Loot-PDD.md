@@ -636,6 +636,8 @@ Inactive equipment does not contribute to set thresholds.
 
 ### 13.2 Pre-raid sets
 
+Pre-raid gearing begins before level 70: selected high-level dungeon and major storyline rewards should be genuine pre-raid best-in-slot candidates and may be equipped below the cap. The two level-60 introductory raids should provide relevant levelling gear; exact item budgets and eligibility are provisional. Level 70 must not automatically obsolete all earlier late-game rewards. Preserve authored requirements and existing raid-tier item-budget principles.
+
 Pre-raid set bonuses should remain comparatively generic and limited.
 
 Appropriate examples include:

@@ -259,6 +259,8 @@ Terrain compartmentalisation should be used where it improves the region rather 
 
 ## 6. Progression and Zone Access
 
+The permanent character cap is 70. Future content releases should add meaningful alternative routes and zones at lower, middle and upper level brackets, not just maximum-level territories. Existing zone ranges above the new cap, if any, require separate authoring review rather than automatic renumbering. Level 60 introduces two introductory 10-player raids and endgame-adjacent content; levels 63–70 deliberately overlap major storyline quests, high-level dungeons and pre-raid gearing. The exact geographic assignments and zone-level ranges remain content-authoring decisions.
+
 Zones may eventually have intended progression ranges.
 
 Those ranges are **not defined by this PDD**.
@@ -977,7 +979,7 @@ This PDD depends on or constrains:
 - **Open-World Events PDD** — public content placement;
 - **Factions and Reputation PDD** — political geography and hostile/friendly regions;
 - **Crafting and profession design** — resource distribution and profession-specific world opportunities;
-- **Character Stats and Progression PDD** — level progression through the world under the permanent level-60 model.
+- **Character Stats and Progression PDD** — level progression through the world under the permanent level-70 model.
 
 ---
 

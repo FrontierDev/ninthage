@@ -1384,6 +1384,8 @@ Replace ad hoc JSON field compatibility as the main production strategy with dat
 
 ## 58. Data Integrity Requirements
 
+Persistent character levels must accept 1–70 inclusive, with level 60 still eligible for ordinary XP. Weapon-skill levels retain their character-level ceiling. World-server validation, master-server record validation, checkpoint ingestion and relational constraints must agree on the permanent character cap. Existing level-60 database constraints require a forward schema migration; historical applied migrations must not be rewritten. Introductory raid lockout/reward eligibility is character-persistent and independent per raid.
+
 The persistence layer must enforce integrity through database/application constraints.
 
 Examples:

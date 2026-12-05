@@ -204,6 +204,8 @@ The leader must explicitly convert the party to a raid first.
 
 ## 8. Raid Capacity
 
+The base game contains two introductory raids with an authored intended group size of **10 players** and minimum character level **60**. These are an optional casual-friendly weekly progression route towards the permanent level-70 cap, not a replacement for maximum-level raids. The content should remain accessible at 70. Encounter counts, exact minimum group size, scaling rules, attunements and loot tables remain to be authored.
+
 Raid size is **authored per raid/content definition**.
 
 There is no single universal player count that every raid must use.
@@ -931,6 +933,8 @@ Normal five-player dungeons have no lockout, as defined by the Dungeon PDD.
 Raids use authored lockouts.
 
 ### 43.1 Per-raid duration
+
+Both level-60 introductory raids have independent weekly (seven-day) lockouts. Award meaningful character XP per eligible boss completion to characters below level 70, subject to the raid's server-authoritative reward/lockout rules; no repeat XP farming within the same weekly eligibility window. The provisional full-clear XP budget per raid is equivalent to 2.5 hours of ordinary level-60 progression. Actual boss allocations, reset timing and binding semantics remain authored decisions. This specific weekly cadence does not impose a global weekly reset on other raids.
 
 Each raid definition authors an integer lockout duration:
 

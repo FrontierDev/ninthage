@@ -67,6 +67,8 @@ A server must know which content and database state it is running.
 
 ### 3.2 Content hotfixing is a first-class architecture
 
+Product content releases must preserve the permanent level-70 character cap. New zones, quests and dungeons can expand any level bracket, including lower-level alternatives, alongside new maximum-level content. Do not treat cap increases or automatic obsolescence of earlier zones as the default patch model. Progression and itemisation changes remain governed by their respective PDDs.
+
 Balance data and presentation assets should be patchable without rebuilding executable code when the existing runtime already understands their schema.
 
 ### 3.3 Production artifacts are immutable

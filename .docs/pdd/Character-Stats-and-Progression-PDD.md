@@ -25,7 +25,7 @@ It is authoritative for:
 - combat-rating level scaling;
 - weapon-skill progression;
 - talent-point acquisition cadence;
-- progression after level 60;
+- progression after level 70;
 - the high-level account-wide Legacy progression contract;
 - the relationship between intrinsic character power and equipment power.
 
@@ -51,7 +51,7 @@ The stat and resource progression architecture used by **RPEngine2** is the prim
 
 RPE2 has already been exercised across:
 
-- level-60 character progression;
+- level-60 character progression (RPE2 reference, not the Ninth Age cap);
 - multiple classes;
 - race and class stat contributions;
 - Health and Mana progression;
@@ -72,7 +72,7 @@ Ninth Age does **not** inherit RPE2's exact numerical coefficients simply becaus
 RPE2 was deliberately balanced around a WoW-like stat scale. Ninth Age may choose different:
 
 - level-1 values;
-- level-60 values;
+- level-70 values;
 - Health/Mana coefficients;
 - class growth rates;
 - rating requirements;
@@ -84,7 +84,7 @@ RPE2 was deliberately balanced around a WoW-like stat scale. Ninth Age may choos
 
 ### 3.1 Permanent level cap
 
-Level 60 is a permanent foundational cap.
+Level 70 is a permanent foundational cap.
 
 Future content does not require raising the level cap.
 
@@ -121,7 +121,7 @@ Endgame progression develops the established character through:
 - mastery;
 - Legacy.
 
-Level 60 should not become the start of an infinite replacement level system.
+Level 70 should not become the start of an infinite replacement level system.
 
 ### 3.5 Account progression must not invalidate fresh characters
 
@@ -139,7 +139,7 @@ Ninth Age has three distinct long-term progression layers.
 
 Character-specific progression includes:
 
-- level 1–60;
+- level 1–70;
 - experience;
 - race/class stat growth;
 - weapon skills;
@@ -148,7 +148,7 @@ Character-specific progression includes:
 
 ### 4.2 Maximum-level character progression
 
-At level 60, progression continues through systems such as:
+At level 70, progression continues through systems such as:
 
 - equipment;
 - raid and dungeon progression;
@@ -182,7 +182,7 @@ Characters begin at:
 
 The maximum character level is:
 
-**Level 60**
+**Level 70**
 
 A character's level is persistent and server-authoritative.
 
@@ -191,13 +191,13 @@ Levels are integer values.
 A character cannot:
 
 - fall below level 1;
-- exceed level 60 through ordinary progression.
+- exceed level 70 through ordinary progression.
 
 ---
 
-## 6. Permanent Level-60 Cap
+## 6. Permanent Level-70 Cap
 
-Level 60 is not merely the launch cap.
+Level 70 is not merely the launch cap.
 
 It is the intended permanent character-level ceiling for Ninth Age.
 
@@ -205,8 +205,8 @@ Future expansions/content updates should use other progression systems rather th
 
 There is no planned:
 
-- level 70 expansion;
 - level 80 expansion;
+- further character-level expansions;
 - prestige level reset;
 - infinite paragon level;
 - post-cap stat level.
@@ -217,7 +217,7 @@ A future design change to the level cap would therefore be a major product revis
 
 ## 7. Experience State
 
-Before level 60, a character stores:
+Before level 70, a character stores:
 
 - current level;
 - experience earned within that level.
@@ -237,42 +237,47 @@ This allows one reward to cause multiple level-ups where legitimate.
 
 ## 8. Experience Curve
 
-The XP requirement increases with level.
+The authoritative design target is expected **time per level**, independently of numerical XP requirements and XP acquisition rates. The curve is cap-independent in shape: rapid early progression, smooth saturation towards a long plateau, and accelerating duration over the final 10% of level transitions. At the permanent cap of 70, the final seven transitions are levels 63–70.
 
-The current ExperienceCalculator already provides an accelerating 1–60 curve and is a valid implementation foundation.
+A suitable provisional design model is exponential saturation plus a quadratic terminal acceleration; the exact coefficients and integer XP thresholds remain balance data. Derive required XP from the target duration multiplied by expected XP/hour for level-appropriate ordinary content. Reward scaling is a separate balance curve. The existing ExperienceCalculator is a generated 1–60 prototype, not the approved final pacing model. No ordinary character XP is required at 70.
 
-The exact per-level XP table remains balance data.
-
-The design requirements are:
-
-- early levels progress relatively quickly;
-- requirements rise smoothly;
-- later levels require materially more play;
-- there should be no unexplained discontinuities;
-- level 60 requires no further ordinary character XP.
-
-The XP curve should be validated against real authored content rather than treated as correct solely because the mathematical curve looks plausible.
+Late acceleration is deliberate: the final levels should encourage substantial storyline completion and repeated dungeon participation for pre-raid best-in-slot equipment rather than merely delaying endgame. Level 60 is a soft endgame threshold, not a second character cap.
 
 ---
 
 ## 9. Levelling Pace
 
-Ninth Age is intended to have a substantial levelling journey rather than a short tutorial before endgame.
+The initial first-character balancing target is **192.675 hours (about 8.03 days /played)** from level 1 to 70. Level 60 is reached at 143.675 hours (about 5.99 days); levels 60–70 take 49 hours, and levels 63–70 take 40.6 hours (about 21.1% of total playtime).
 
-The exact target hours for a normal first character remain a tuning decision.
+The following design-time checkpoints give hours to advance from the listed current level; interpolate linearly between listed levels and sum the 69 transitions for the total.
 
-The earlier working direction of a long-form, Classic-style journey remains useful for testing, but the PDD does not lock an exact hour count before enough world/quest content exists to measure it.
+| Current level | Hours to next level |
+|---:|---:|
+| 1 | 0.25 |
+| 5 | 1.20 |
+| 10 | 2.00 |
+| 15 | 2.40 |
+| 20 | 2.60 |
+| 25 | 2.70 |
+| 30 | 2.75 |
+| 35 | 2.77 |
+| 40 | 2.79 |
+| 45 | 2.80 |
+| 50 | 2.80 |
+| 55 | 2.80 |
+| 60 | 2.80 |
+| 62 | 2.80 |
+| 63 | 2.95 |
+| 64 | 3.40 |
+| 65 | 4.15 |
+| 66 | 5.20 |
+| 67 | 6.55 |
+| 68 | 8.20 |
+| 69 | 10.15 |
 
-Levelling pace must be measured using:
+These are provisional balancing targets, not measured durations or final XP thresholds. Measure ordinary questing, open-world combat, dungeon participation, travel, exploration and realistic downtime. Do not tune solely against uninterrupted theoretical XP/hour.
 
-- normal questing;
-- open-world combat;
-- dungeon participation;
-- travel time;
-- exploration;
-- realistic player downtime.
-
-It must not be tuned solely against theoretical uninterrupted XP/hour.
+Two base-game 10-player raids become available at level 60, with independent weekly lockouts and substantial boss XP for eligible characters below 70. They provide a time-efficient weekly progression option for casual players; they remain optional and must not be mandatory prerequisites for level 70. A provisional budget is XP equivalent to 2.5 hours of ordinary level-60 progression per full raid (five hours for both), with a provisional 60–90 minute clear target per raid. Actual XP is fixed to the authored level-60 reward budget, not a fixed percentage of each recipient's current level; calendar weeks to cap cannot be specified until reward scaling is calibrated. The Group and Raid Systems PDD owns lockout rules.
 
 ---
 
@@ -351,7 +356,7 @@ Therefore:
 Level 1 = initialValue
 Level 2 = initialValue + perLevelValue
 ...
-Level 60 = initialValue + (59 × perLevelValue)
+Level 70 = initialValue + (69 × perLevelValue)
 ```
 
 This semantic applies wherever a progression entry is authored as:
@@ -450,7 +455,7 @@ Designers may author the per-level value directly, but tools should make it easy
 
 - level 1;
 - representative mid-level values;
-- level 60.
+- level 70.
 
 This prevents apparently small per-level differences from producing unintended endgame totals.
 
@@ -723,7 +728,7 @@ The exact:
 
 - direct Health progression;
 - Health-per-Stamina coefficient;
-- class level-60 Health targets;
+- class level-70 Health targets;
 
 remain balance values.
 
@@ -746,7 +751,7 @@ The exact:
 
 - direct Mana progression;
 - Mana-per-Intelligence coefficient;
-- class level-60 Mana targets;
+- class level-70 Mana targets;
 
 remain balance values.
 
@@ -828,9 +833,9 @@ where an ability needs that distinction.
 
 Equipment adds to the character's authored intrinsic progression rather than replacing it.
 
-A naked level-60 character should be materially stronger than a low-level character because level/class/race progression is real.
+A naked level-70 character should be materially stronger than a low-level character because level/class/race progression is real.
 
-At the same time, equipment should be a substantial source of practical level-60 combat power.
+At the same time, equipment should be a substantial source of practical level-70 combat power.
 
 The exact percentage split between:
 
@@ -868,7 +873,7 @@ Ninth Age uses a level-relative rating conversion model.
 
 The permanent reference level is:
 
-**60**
+**70**
 
 This is especially suitable because the character level cap is not intended to increase.
 
@@ -885,7 +890,7 @@ The exact rating curve remains data/balance.
 
 ## 39. Current Combat-Rating Formula
 
-The current implementation uses:
+The current implementation uses a level-60 reference; the target reference is 70:
 
 ```text
 ratingPerPercent =
@@ -897,12 +902,12 @@ with a minimum rating requirement.
 
 This is a useful prototype and preserves the correct design principle.
 
-The exponent `1.5` is **not locked by this PDD**.
+The reference level must be migrated to 70; the exponent `1.5` is **not locked by this PDD**.
 
 The final curve should be calibrated against:
 
 - level-appropriate item budgets;
-- level-60 gear progression;
+- level-70 gear progression;
 - desired hit/crit/avoidance values;
 - low-level usability.
 
@@ -946,7 +951,7 @@ A newly learned/untrained weapon skill may begin at level 1 unless the class/rac
 
 Weapon skills should increase materially faster than full character levelling.
 
-Their purpose is to make proficiency and weapon familiarity matter, not to require replaying the entire 1–60 levelling journey for each weapon.
+Their purpose is to make proficiency and weapon familiarity matter, not to require replaying the entire 1–70 levelling journey for each weapon.
 
 The implementation should support catch-up behaviour when:
 
@@ -986,7 +991,7 @@ Talent points begin at:
 
 The character gains:
 
-**1 talent point per character level from level 10 through level 60**
+**1 talent point per character level from level 10 through level 70**
 
 Therefore:
 
@@ -995,9 +1000,9 @@ Maximum Talent Points =
     max(level - 9, 0)
 ```
 
-At level 60:
+At level 70:
 
-**51 total talent points**
+**61 total talent points**
 
 This PDD owns the entitlement cadence.
 
@@ -1008,7 +1013,7 @@ The Abilities and Talents PDD owns:
 - rank costs;
 - respec;
 - specialisation rules;
-- how the 51 points may be allocated.
+- how the 61 points may be allocated.
 
 ---
 
@@ -1038,7 +1043,7 @@ At minimum, balance review should inspect:
 - early-game checkpoint;
 - mid-game checkpoint;
 - late-game checkpoint;
-- level 60.
+- level 70.
 
 For each class, inspect at least:
 
@@ -1052,24 +1057,24 @@ Exact class endpoint tables remain a balance artefact and are not locked in this
 
 ---
 
-## 47. No Post-60 Character Levels
+## 47. No Post-70 Character Levels
 
-At level 60:
+At level 70:
 
 - normal level XP progression stops;
-- XP does not create level 61;
+- XP does not create level 71;
 - XP does not automatically convert into permanent combat stats;
 - XP does not automatically create paragon/prestige levels.
 
 The level bar may cease to be a primary progression surface at cap.
 
-The game should not create a hidden level system that functionally defeats the permanent level-60 decision.
+The game should not create a hidden level system that functionally defeats the permanent level-70 decision.
 
 ---
 
 ## 48. Maximum-Level Progression Philosophy
 
-A veteran level-60 character should feel more established than a fresh level-60 character without requiring endless character levels.
+A veteran level-70 character should feel more established than a fresh level-70 character without requiring endless character levels.
 
 Progression may come from:
 
@@ -1130,7 +1135,7 @@ Legacy exists primarily to:
 Potential Legacy milestones may include:
 
 - reaching character-level milestones with different classes;
-- reaching level 60;
+- reaching level 70;
 - profession accomplishments;
 - exploration;
 - dungeon/raid achievements;
@@ -1271,7 +1276,7 @@ The current repository already contains useful foundations.
 Current behaviour already supports:
 
 - level 1 minimum;
-- level 60 maximum;
+- current level 60 maximum (must be migrated to 70);
 - per-level XP thresholds;
 - carry-over XP;
 - no further XP requirement at cap.
@@ -1312,7 +1317,7 @@ These are useful foundations.
 Current rating conversion already uses:
 
 - actor level;
-- permanent level-60 reference;
+- current hardcoded level-60 reference (must be migrated to the permanent level-70 design reference);
 - data-provided rating-per-percent input.
 
 The exact curve remains balanceable.
@@ -1335,11 +1340,13 @@ Current PlayerTalents already uses:
 max(level - 9, 0)
 ```
 
-which matches the intended 1-point-per-level cadence from 10–60.
+which matches the intended 1-point-per-level cadence from 10–70.
 
 ---
 
 ## 58. Required Implementation Changes
+
+The cap migration must align character XP, weapon-skill bounds, rating reference, talent entitlement, client cap presentation and master-server persistence constraints with level 70. Retain existing historical database migrations; introduce a forward migration for live constraints. Replace the prototype XP curve only after the reward and pacing budgets are authored. Level 60 remains an ordinary XP-bearing level.
 
 ### 58.1 Fix level-growth semantics
 
@@ -1427,7 +1434,7 @@ Designers need data-driven control over:
 - weapon-skill progression tuning;
 - Legacy milestones/perks once designed.
 
-Authoring tools should display resolved checkpoint values, especially level 1 and level 60.
+Authoring tools should display resolved checkpoint values, especially level 1 and level 70.
 
 ---
 
@@ -1436,8 +1443,8 @@ Authoring tools should display resolved checkpoint values, especially level 1 an
 The player-facing character/progression UI should clearly communicate:
 
 - character level;
-- XP progress before level 60;
-- level cap at 60;
+- XP progress before level 70;
+- level cap at 70;
 - primary stats;
 - important derived stats;
 - effective resource maxima;
@@ -1445,7 +1452,7 @@ The player-facing character/progression UI should clearly communicate:
 - available talent points;
 - major sources of stat changes where practical.
 
-At level 60, the UI should not imply that level 61 is pending.
+At level 70, the UI should not imply that level 71 is pending.
 
 Legacy should be presented as account-wide progression, not ordinary character XP.
 
@@ -1456,11 +1463,11 @@ Legacy should be presented as account-wide progression, not ordinary character X
 The following remain deliberately tuneable:
 
 - exact XP required per level;
-- target first-character 1–60 playtime;
+- final first-character pacing calibration against the initial 192.675-hour design target;
 - exact rested-XP rules;
 - exact race starting values;
 - exact class level-1 values;
-- exact class level-60 targets;
+- exact class level-70 targets;
 - exact per-level class coefficients;
 - exact Health-per-Stamina coefficient;
 - exact Mana-per-Intelligence coefficient;
@@ -1468,7 +1475,7 @@ The following remain deliberately tuneable:
 - exact Willpower-derived formulas;
 - exact regeneration formulas;
 - exact rating conversion curve/exponent;
-- exact level-60 rating budgets;
+- exact level-70 rating budgets;
 - exact weapon-skill XP curve and catch-up rate;
 - exact intrinsic-vs-equipment power split;
 - exact Legacy milestone catalogue;
@@ -1485,10 +1492,10 @@ These values do not block the architecture defined by this document.
 The following are locked by this PDD:
 
 1. Characters begin at level 1.
-2. Level 60 is the permanent character-level cap.
+2. Level 70 is the permanent character-level cap.
 3. Future content is not expected to raise the level cap.
-4. Normal XP progression ends at level 60.
-5. Post-60 XP does not automatically create permanent combat-stat levels.
+4. Normal XP progression ends at level 70.
+5. Post-70 XP does not automatically create permanent combat-stat levels. Progression saturates before accelerating through levels 63–70; level 60 introduces optional weekly introductory raiding.
 6. The RPE2 stat/resource progression architecture is the default reference for Ninth Age.
 7. Ninth Age uses its own balance targets rather than copying RPE2's WoW-like coefficients.
 8. Ordinary linear progression uses `initialValue + ((level - 1) × perLevelValue)`.
@@ -1510,17 +1517,17 @@ The following are locked by this PDD:
 24. Equipment contributes substantially to endgame power but does not replace intrinsic level/class progression.
 25. Combat ratings are distinct from final percentage outcomes.
 26. Rating conversion is level-relative.
-27. Level 60 is the permanent rating reference level.
+27. Level 70 is the permanent rating reference level.
 28. The current `1.5` rating exponent is provisional rather than locked.
 29. Weapon skills are character-specific progression tracks.
 30. Weapon-skill level cannot exceed character level.
 31. Weapon skills should progress faster than full character levelling.
 32. Weapon-skill catch-up must be supportable.
 33. Talent points begin at level 10.
-34. Characters gain one talent point per level from 10 through 60.
-35. A level-60 character therefore has 51 talent points before any future explicit system changes.
+34. Characters gain one talent point per level from 10 through 70.
+35. A level-70 character therefore has 61 talent points before any future explicit system changes.
 36. Level-scaled NPC baselines use the same level-1/per-level semantic.
-37. Level 60 progression continues through equipment, content, professions, reputation, access, mastery and convenience rather than new character levels.
+37. Level 70 progression continues through equipment, content, professions, reputation, access, mastery and convenience rather than new character levels.
 38. Maximum-level convenience/world-mastery unlocks are an intended progression direction.
 39. Legacy is a separate account-wide progression concept.
 40. Legacy exists primarily to reward account breadth and encourage alternate characters.
@@ -1559,17 +1566,17 @@ This PDD directly depends on or constrains:
 The Character Stats and Progression system satisfies this PDD when:
 
 1. New characters begin at level 1.
-2. No ordinary progression can raise a character above level 60.
-3. A level-60 character no longer accumulates ordinary character levels.
+2. No ordinary progression can raise a character above level 70.
+3. A level-70 character no longer accumulates ordinary character levels.
 4. Experience carries correctly across one or multiple level-ups.
-5. Level 60 cannot roll into level 61.
+5. Level 70 cannot roll into level 71.
 6. A progression entry with initial 100/per-level 10 resolves to 100 at level 1.
 7. The same entry resolves to 110 at level 2.
-8. The same entry resolves to 690 at level 60.
+8. The same entry resolves to 790 at level 70.
 9. Fractional per-level progression resolves without premature integer truncation.
 10. Race and class contributions can be inspected separately.
 11. A race may provide a level-1-only contribution using per-level 0.
-12. Class progression can define distinct level-60 stat profiles.
+12. Class progression can define distinct level-70 stat profiles.
 13. Player progression and level-scaled NPC progression use the same level-1/per-level semantic.
 14. Derived stats can depend on more than one source stat.
 15. Derived-stat cycles are rejected or surfaced rather than silently producing invalid values.
@@ -1581,20 +1588,20 @@ The Character Stats and Progression system satisfies this PDD when:
 21. An effect based on base Mana does not accidentally scale from temporary +Mana where it should not.
 22. Special fixed-cap resources can remain independent of primary-stat level scaling.
 23. Rating conversion changes with character level according to the configured curve.
-24. Level 60 uses the permanent rating reference.
+24. Level 70 uses the permanent rating reference.
 25. The rating curve can be tuned without rewriting combat-resolution code.
 26. Weapon-skill level cannot exceed character level.
 27. A newly increased character level raises the weapon-skill cap without automatically granting the skill level.
 28. Weapon-skill progression can use a dedicated/catch-up tuning path rather than being inseparably tied to character XP.
 29. Level 9 grants no talent points.
 30. Level 10 grants one total talent point.
-31. Level 60 grants 51 total talent points.
+31. Level 70 grants 61 total talent points.
 32. Server state, not client requests, determines awarded XP and level changes.
 33. Recalculating the same unchanged stat state multiple times produces the same result.
 34. Recalculation does not duplicate equipment/effect modifiers.
-35. A level-60 character can continue progressing through non-level systems.
+35. A level-70 character can continue progressing through non-level systems.
 36. Legacy progress persists at account scope separately from character level/XP.
-37. Legacy benefits cannot raise the character above level 60.
+37. Legacy benefits cannot raise the character above level 70.
 38. The system can support Legacy conveniences without requiring permanent universal combat-stat inflation.
-39. Authoring tools can display level-1 and level-60 outcomes for progression entries.
+39. Authoring tools can display level-1 and level-70 outcomes for progression entries.
 40. Current class progression no longer applies one extra per-level increment at level 1.

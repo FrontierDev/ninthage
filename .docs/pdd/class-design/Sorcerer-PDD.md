@@ -133,7 +133,7 @@ Locus is initially **one marked ally**, potentially including the caster; exact 
 
 ## 5. Specialisation milestone philosophy
 
-The level-10 spells are **introductions**, not talent-tree culminations. Do **not** mandate new conceptual milestones every 10 character levels: each tree advances from **introduction → advanced mastery → rotation-transforming culmination**, while ability **ranks** continue to be learned through level 60.
+The level-10 spells are **introductions**, not talent-tree culminations. Do **not** mandate new conceptual milestones every 10 character levels: each tree advances from **introduction → advanced mastery → rotation-transforming culmination**, while ability **ranks** continue to be learned through level 70.
 
 **Cataclyst:** (1) learn to generate Instability quickly; (2) gain power from high Instability; (3) push magical limits and survive, with a fundamentally altered high-risk rotation.
 
@@ -225,7 +225,7 @@ Phase 2's **Core Playable Vertical Slice** should demonstrate the **Sorcerer lev
 6. Verify the authoritative server owns Instability changes, health/shield events, time-window damage history (when Rewind is implemented), cast interrupt validation and visibility/stealth eligibility.
 7. Verify level-10 play is engaging **before** advanced talents, and no class-specific group utility becomes mandatory.
 
-Later talent-tree spells are *design targets*, **not Phase 2 prerequisites**. Character spell ranks continue through level 60, independently of when talent mastery culminates.
+Later talent-tree spells are *design targets*, **not Phase 2 prerequisites**. Character spell ranks continue through level 70, independently of when talent mastery culminates.
 
 ## 10. Open design decisions
 
