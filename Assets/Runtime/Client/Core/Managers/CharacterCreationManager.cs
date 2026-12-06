@@ -167,20 +167,58 @@ namespace Game.Client
 
             if (!rosterReady)
             {
-                Debug.Error(
-                    "Character creation was persisted, but its created identity or refreshed roster is unavailable. "
-                    + "Reconnect is required before continuing; do not retry character creation.");
-                if (ClientConnectionManager.Initialized && ClientConnectionManager.Instance.IsPreWorldConnected)
-                    ClientConnectionManager.Instance.LogoutToMainMenu();
+                HandleAcceptedCharacterCreationUnavailable(
+                    "Character creation was persisted, but its created identity or refreshed roster is unavailable.");
+                return;
+            }
+
+            if (!CharacterSelectionManager.TrySetCreatedCharacterSelection(characterGUID))
+            {
+                HandleAcceptedCharacterCreationUnavailable(
+                    $"Character creation was persisted, but created character '{characterGUID}' could not be selected.");
                 return;
             }
 
             // Unload the character creation screen 
             // and load the character selection screen, which should now have the new character in the list.
-            SceneManager.UnloadSceneAsync("CharacterCreation");
-            SceneManager.LoadSceneAsync("CharacterSelection", LoadSceneMode.Additive);
+            AsyncOperation selectionLoadOperation;
+            try
+            {
+                SceneManager.UnloadSceneAsync("CharacterCreation");
+                selectionLoadOperation = SceneManager.LoadSceneAsync("CharacterSelection", LoadSceneMode.Additive);
+            }
+            catch (Exception exception)
+            {
+                FailCharacterSelectionTransition(exception.Message);
+                return;
+            }
+
+            if (selectionLoadOperation == null)
+            {
+                FailCharacterSelectionTransition("Unity returned no load operation.");
+                return;
+            }
+
             UI.UI_Manager.Instance.HideWindow("CharacterCreation");
             UI.UI_Manager.Instance.ShowWindow("CharacterSelect");
+        }
+
+        private void HandleAcceptedCharacterCreationUnavailable(string reason)
+        {
+            Debug.Error(
+                $"{reason} Reconnect is required before continuing; do not retry character creation.");
+            if (ClientConnectionManager.Initialized && ClientConnectionManager.Instance.IsPreWorldConnected)
+                ClientConnectionManager.Instance.LogoutToMainMenu();
+        }
+
+        private void FailCharacterSelectionTransition(string reason)
+        {
+            Debug.Error(
+                $"Character creation was persisted, but loading Character Selection failed ({reason}). "
+                + "Reconnect is required; do not retry character creation.");
+            CharacterSelectionManager.EndCharacterPresentation();
+            if (ClientConnectionManager.Initialized && ClientConnectionManager.Instance.IsPreWorldConnected)
+                ClientConnectionManager.Instance.LogoutToMainMenu();
         }
     }
 }

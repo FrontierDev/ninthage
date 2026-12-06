@@ -37,8 +37,10 @@ namespace Game.Client
         private static string _loadedCharacterBackgroundScenePath;
         private static AsyncOperation _characterBackgroundOperation;
         private static CinemachineCamera _characterBackgroundCamera;
+        private static string _pendingCreatedCharacterGUID;
 
         private CharacterData _selectedCharacter;
+        private bool _hasReconciledInitialRoster;
 
         private void Awake()
         {
@@ -168,7 +170,71 @@ namespace Game.Client
         {
             _desiredCharacterBackgroundScenePath = null;
             _characterBackgroundCamera = null;
+            _pendingCreatedCharacterGUID = null;
             SettleCharacterBackground();
+        }
+
+        internal static bool TrySetCreatedCharacterSelection(string characterGUID)
+        {
+            _pendingCreatedCharacterGUID = null;
+            if (!Guid.TryParseExact(characterGUID, "D", out Guid parsedGUID) ||
+                parsedGUID == Guid.Empty ||
+                !string.Equals(parsedGUID.ToString("D"), characterGUID, StringComparison.Ordinal))
+            {
+                Debug.Error($"Cannot select created character: '{characterGUID}' is not a canonical GUID.");
+                return false;
+            }
+
+            if (!ClientConnectionManager.Initialized || !ClientConnectionManager.Instance.IsPreWorldConnected)
+            {
+                Debug.Error("Cannot select created character outside a connected pre-world session.");
+                return false;
+            }
+
+            if (!ClientAccountManager.TryGetCharacterList(out List<CharacterData> characters))
+            {
+                Debug.Error(
+                    $"Cannot select created character '{characterGUID}' because the current character roster is unavailable.");
+                return false;
+            }
+
+            int matchingCharacterCount = 0;
+            foreach (CharacterData character in characters)
+            {
+                if (character != null &&
+                    string.Equals(character.GUID, characterGUID, StringComparison.Ordinal))
+                {
+                    matchingCharacterCount++;
+                }
+            }
+
+            if (matchingCharacterCount != 1)
+            {
+                Debug.Error(
+                    $"Cannot select created character '{characterGUID}': the current roster contains "
+                    + $"{matchingCharacterCount} matching entries; exactly one is required.");
+                return false;
+            }
+
+            _pendingCreatedCharacterGUID = characterGUID;
+            return true;
+        }
+
+        private static string ConsumeCreatedCharacterSelection()
+        {
+            string characterGUID = _pendingCreatedCharacterGUID;
+            _pendingCreatedCharacterGUID = null;
+
+            if (string.IsNullOrEmpty(characterGUID))
+                return null;
+
+            if (!ClientConnectionManager.Initialized || !ClientConnectionManager.Instance.IsPreWorldConnected)
+            {
+                Debug.Warning("Discarding the pending created-character selection outside a connected pre-world session.");
+                return null;
+            }
+
+            return characterGUID;
         }
 
         internal static void RegisterCharacterBackgroundCamera(CinemachineCamera camera)
@@ -611,12 +677,37 @@ namespace Game.Client
         {
             _characterSelectionWindow.PopulateCharacterList(characters);
 
-            CharacterData selectedCharacter = null;
-            if (_selectedCharacter != null)
-                selectedCharacter = FindCharacterByGUID(characters, _selectedCharacter.GUID);
+            bool hasInitialRoster = !_hasReconciledInitialRoster && characters != null;
+            if (hasInitialRoster)
+                _hasReconciledInitialRoster = true;
 
-            if (selectedCharacter == null && characters != null && characters.Count > 0)
-                selectedCharacter = characters[0];
+            CharacterData selectedCharacter = null;
+            string createdCharacterGUID = hasInitialRoster
+                ? ConsumeCreatedCharacterSelection()
+                : null;
+            if (!string.IsNullOrEmpty(createdCharacterGUID))
+            {
+                selectedCharacter = FindCharacterByGUID(characters, createdCharacterGUID);
+                if (selectedCharacter == null)
+                {
+                    Debug.Error(
+                        $"Created character '{createdCharacterGUID}' is missing from the initial selection roster.");
+                    _selectedCharacter = null;
+                    SelectCharacterBackground(_sceneCamera, null);
+                    _characterSelectionWindow.onCharacterSelected?.Invoke(null);
+                    if (ClientConnectionManager.Initialized && ClientConnectionManager.Instance.IsPreWorldConnected)
+                        ClientConnectionManager.Instance.LogoutToMainMenu();
+                    return;
+                }
+            }
+            else
+            {
+                if (_selectedCharacter != null)
+                    selectedCharacter = FindCharacterByGUID(characters, _selectedCharacter.GUID);
+
+                if (selectedCharacter == null && characters != null && characters.Count > 0)
+                    selectedCharacter = characters[0];
+            }
 
             _selectedCharacter = selectedCharacter;
             SelectCharacterBackground(_sceneCamera, _selectedCharacter?.RaceID);
