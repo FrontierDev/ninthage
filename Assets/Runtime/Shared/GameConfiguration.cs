@@ -148,6 +148,13 @@ namespace Game.Shared
         /// <summary>Gets or sets the public Master Server base URL used by the game client.</summary>
         public string MasterServerURL = "http://127.0.0.1:5080";
 
+        [Header("Character Presentation")]
+        [SerializeField]
+        private string _defaultCharacterBackgroundScenePath;
+
+        /// <summary>Gets the default local background before a character-creation race is selected.</summary>
+        public string DefaultCharacterBackgroundScenePath => _defaultCharacterBackgroundScenePath;
+
         /// <summary>Validates the fixed shared 256 metre origin, network and authored environment grid.</summary>
         /// <exception cref="InvalidOperationException">Thrown when <see cref="ChunkSize"/> is not exactly 256.</exception>
         public void ValidateWorldGridConfiguration()

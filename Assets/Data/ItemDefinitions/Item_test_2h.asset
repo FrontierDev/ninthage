@@ -12,34 +12,39 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9334440df8eeda5429fdfdc21f7b395d, type: 3}
   m_Name: Item_NewItem
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ItemDefinition
-  definitionId: test_2h
-  displayName: Iron Greatsword
-  quality: 2
-  icon: {fileID: 21300000, guid: 1a6384f6b94d5c94993e366e3c4f9f5d, type: 3}
-  description: 
-  itemSetKey: 
-  uniqueFlag: 0
-  bindingFlag: 0
-  canStack: 0
-  maxStackSize: 99
-  canTrade: 1
-  canSell: 1
-  sellPrice: 16
-  canDisenchant: 0
-  itemType: 1
-  weaponType: 1
-  armorWeight: 0
-  isTwoHanded: 1
-  damagePerSecond: 4
-  swingTimer: 3.4
-  damageSchool: {fileID: 11400000, guid: ddb6f7b526f51d040a75c74efba6fa4a, type: 2}
-  validSlots: 0b000000
-  stats:
-  - stat: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
-    value: 2
-  - stat: {fileID: 11400000, guid: bf3b98b0d0749db4c9c8026287687381, type: 2}
-    value: 20
-  conditions: []
+  _definitionID: test_2h
+  _displayName: Iron Greatsword
+  _quality: 2
+  _icon: {fileID: 21300000, guid: 1a6384f6b94d5c94993e366e3c4f9f5d, type: 3}
+  _description: 
+  _itemSetKey: 
+  _uniqueFlag: 0
+  _bindingFlag: 0
+  _canStack: 0
+  _maxStackSize: 99
+  _canTrade: 1
+  _canSell: 1
+  _sellPrice: 16
+  _canDisenchant: 0
+  _itemType: 1
+  _weaponType: 1
+  _armorWeight: 0
+  _isTwoHanded: 1
+  _damagePerSecond: 4
+  _swingTimer: 3.4
+  _damageSchool: {fileID: 11400000, guid: ddb6f7b526f51d040a75c74efba6fa4a, type: 2}
+  _validSlots: 0b000000
+  _stats:
+  - _stat: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
+    _value: 2
+  - _stat: {fileID: 11400000, guid: bf3b98b0d0749db4c9c8026287687381, type: 2}
+    _value: 20
+  _conditions:
+  - rid: 8657688841039904849
   references:
     version: 2
-    RefIds: []
+    RefIds:
+    - rid: 8657688841039904849
+      type: {class: Condition_ActorLevel, ns: Game.Shared.Data.Conditions, asm: Game.Shared}
+      data:
+        _requiredLevel: 13
