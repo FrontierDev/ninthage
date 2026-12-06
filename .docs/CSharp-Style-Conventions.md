@@ -673,6 +673,28 @@ An operation that claims to perform work must either perform it or surface failu
 The project preference is **one clear failure at the responsible boundary**, not many defensive branches downstream.
 
 
+### 23.11 Avoid implicit state machines; use explicit state only where warranted
+
+An implicit state machine exists when an operation's current phase, permitted actions and next transition have to be reconstructed from combinations of mutable fields, flags, nullable references, pending operations, callbacks or historical events. The problem is not the presence of those fields individually; it is using them collectively as an undocumented substitute for a lifecycle.
+
+**Avoid implicit state machines wherever practical. Do not turn every conditional operation into a formal state machine.**
+
+Choose the simplest representation that makes the actual behaviour unambiguous:
+
+- Use ordinary sequential code, early returns, conditionals and structured `try`/`finally` or asynchronous continuations when the operation has a clear local flow.
+- A single boolean representing an independent binary fact, a nullable reference representing ownership or absence, or an operation handle representing the outstanding operation is appropriate when it completely describes that fact. Do not add a separate enum or duplicate flag merely to restate it.
+- Do not accumulate mutually dependent flags or sentinel values to encode mutually exclusive lifecycle phases. If a reader must infer whether an operation is starting, active, stopping, cancelled or completed from several fields, first simplify the flow and remove redundant state. When genuinely distinct phases remain and govern legal transitions, represent them explicitly.
+- Prefer a small enum and straightforward transition methods or a switch within the existing owner for a necessary explicit state machine. State names describe meaningful phases, not individual statements, callbacks or implementation steps. Use the existing authoritative state representation where one already exists.
+- Keep the current phase in one authoritative representation. Derived predicates should read that representation rather than store parallel truth. Keep independent facts independent: do not combine orthogonal state dimensions into a combinatorial enum.
+- Define legal transitions, their initiating events, side-effect order and the handling of rejected, repeated, failed, cancelled and stale asynchronous requests where relevant. Establish a transition at the owning boundary and revalidate only facts that can legitimately change after suspension or reentrancy (§§23.5–23.7).
+- Do not introduce a generic state-machine framework, transition registry, state class hierarchy, additional manager, event bus or per-frame state dispatcher unless the existing owner demonstrably cannot express the required behaviour with simpler code.
+
+For example, separate `_isStarting`, `_isRunning` and `_isStopping` flags used to describe one mutually exclusive lifecycle are usually inferior to one explicitly owned phase such as `Stopped`, `Starting`, `Running` or `Stopping`. Conversely, a single outstanding `AsyncOperation` that completely identifies whether a simple load is pending does not require an additional `LoadingState` enum.
+
+During implementation and review, identify any real lifecycle encoded across fields or callbacks. Prefer eliminating the unnecessary lifecycle or expressing its remaining phases directly. Require an explicit state machine only when meaningful multi-phase behaviour remains and direct control flow or existing state cannot express its transition contract clearly. Do not classify every boolean, null check, asynchronous method, enum or switch as a state machine or a defect. Existing working implementations are not blanket refactor targets; use the evidence-based scope rules in §§23.1–23.4.
+
+See [C# Architecture Design §2.2](CSharp-Architecture.md#22-state-ownership-and-lifecycle-representation) for the corresponding architectural ownership rules.
+
 ## 24. Numeric Types and Precision
 
 Choose numeric types according to **value semantics, range, required precision, and storage/transfer cost**. Do not routinely select the smallest or largest type, and do not change an existing serialized, networked, persisted, or gameplay-facing value type without an explicitly scoped compatibility review.
@@ -717,6 +739,7 @@ Choose numeric types according to **value semantics, range, required precision, 
 | Public API documentation | XML documentation required |
 | Invariants | Establish once at the owning boundary; stable internal consumers trust them |
 | Dynamic/async state | Revalidate only where state can legitimately change or after suspension/reentrancy |
+| State representation | Avoid implicit lifecycle phases; prefer direct flow and existing state; use explicit state machines only for genuine multi-phase contracts |
 | Singleton lifecycle | Publish after initialization; duplicate creation fails; only the registered instance tears down |
 | Actor teardown | Retire authoritative gameplay state before network despawn; `OnDestroy` is a one-shot fallback |
 | Hot-path lookup | Use existing owner mappings/references; avoid scans and repeated rediscovery |

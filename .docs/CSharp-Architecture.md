@@ -65,6 +65,35 @@ The project-wide numeric-type selection guidance (including size, precision, and
 
 These are type-selection boundaries, not a mandate to rewrite existing serialized fields, ECS components, persistence formats, or network contracts.
 
+### 2.2 State Ownership and Lifecycle Representation
+
+The architecture must make lifecycle ownership and transitions explicit without imposing a state-machine pattern on every subsystem. The implementation guidance is defined in [C# Style and Naming Conventions §23.11](CSharp-Style-Conventions.md#2311-avoid-implicit-state-machines-use-explicit-state-only-where-warranted).
+
+A lifecycle is a sequence of meaningful states whose current phase determines which operations are permitted and which transition can occur next. Avoid implicit lifecycles in which multiple mutable flags, null/non-null references, pending work and callback history collectively encode the current phase without an explicit transition contract.
+
+**Prefer the smallest correct model:**
+
+| Behaviour | Preferred representation |
+|---|---|
+| A synchronous operation or straightforward asynchronous sequence | Direct control flow and the existing operation/completion boundary |
+| An independent binary fact, optional resource or single pending operation | A boolean, owned reference or operation handle, as appropriate |
+| A mode or phase already represented by an authoritative runtime value | Reuse that value; derive queries rather than duplicate state |
+| A genuine multi-phase lifecycle with differing legal actions, interruption or asynchronous transitions | A small explicit state representation and owner-local transition logic |
+
+Connection/session admission, actor registration and retirement, scene transitions, and interruptible combat operations may have meaningful lifecycle phases, but the choice must follow their actual contracts. These examples do not require new enums or a redesign of existing implementations. An operation that can be represented clearly by one existing handle and its completion should not gain a parallel phase solely because it is asynchronous.
+
+**Ownership and transitions:**
+
+- Each lifecycle has one authoritative owner at the appropriate architectural layer. Existing managers, services and components retain responsibility for the state they own; presentation, networking and simulation must not take over one another's lifecycle merely to centralise implementation.
+- When explicit states are justified, define the valid phases and initiating events, legal transitions, ordered side effects, completion/cancellation/failure semantics and any externally observable notification boundary. Keep the transition logic at the owner; downstream code consumes the established result rather than reconstructing the phase or maintaining a second state machine.
+- Distinguish the lifecycle phase from independent data such as desired resources, loaded resources, ownership handles and request payloads. Represent those facts separately when their values can legitimately vary independently. Do not combine unrelated subsystem state into a product of every possible phase.
+- At asynchronous completion and reentrant callbacks, verify the completion still belongs to the current operation before committing the transition. A stale completion must not publish a retired state, overwrite a newer request or release another owner's resources. Use the existing operation identity or ownership boundary where sufficient; do not introduce redundant generation counters, queues or flags without a demonstrated requirement.
+- A state machine does not replace the ordered lifecycle and authority contracts in §§11.4 and 12.4. Entering a phase must establish its required invariants; leaving it must settle its owned work and resources as required by the contract.
+
+Do not create a global state machine, framework or separate state-machine manager by default. Local enum-based transitions within the existing owner are sufficient for most genuine finite lifecycles. Keep simple operations simple, avoid distributed implicit state machines, and introduce explicit state only when it reduces ambiguity rather than adding another representation of the same facts.
+
+This is guidance for new and modified code, not an instruction to perform a repository-wide state-machine migration. Existing code is changed only within an approved scope and with evidence that the change improves its owned invariant or lifecycle contract.
+
 ## 3. Source Layout
 
 At this revision, the project contains 451 C# files under `Assets`.
