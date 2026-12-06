@@ -37,6 +37,7 @@ namespace Game.Client
     {
         private const float CONNECTION_ESTABLISHED_PROGRESS = 0.50f;
         private const float CHARACTER_LIST_READY_PROGRESS = 0.75f;
+        private const float CHARACTER_BACKGROUNDS_READY_PROGRESS = 0.95f;
         private const float UNITY_SCENE_LOAD_READY_PROGRESS = 0.90f;
         private const int MASTER_REQUEST_TIMEOUT_SECONDS = 10;
         private const string CHARACTER_SELECTION_SCENE_PATH =
@@ -1037,6 +1038,51 @@ namespace Game.Client
                     yield break;
                 LoadingScreen.Instance.SetProgress(CHARACTER_LIST_READY_PROGRESS);
 
+                while (CharacterSelectionManager.IsCharacterBackgroundReleaseInProgress)
+                {
+                    if (_connectionState != ConnectionState.Connected)
+                        yield break;
+
+                    yield return null;
+                }
+
+                if (_connectionState != ConnectionState.Connected)
+                    yield break;
+
+                if (!CharacterSelectionManager.BeginCharacterBackgroundPreload())
+                {
+                    Debug.Error("Character-background preload could not start for this pre-world session.");
+                    if (_connectionState == ConnectionState.Connected)
+                        LogoutToMainMenu();
+                    yield break;
+                }
+
+                while (CharacterSelectionManager.IsCharacterBackgroundPreloadInProgress)
+                {
+                    if (_connectionState != ConnectionState.Connected)
+                        yield break;
+
+                    float loadingProgress = Mathf.Lerp(
+                        CHARACTER_LIST_READY_PROGRESS,
+                        CHARACTER_BACKGROUNDS_READY_PROGRESS,
+                        CharacterSelectionManager.CharacterBackgroundPreloadProgress);
+                    LoadingScreen.Instance.SetProgress(loadingProgress);
+                    yield return null;
+                }
+
+                if (_connectionState != ConnectionState.Connected)
+                    yield break;
+
+                if (!CharacterSelectionManager.AreCharacterBackgroundsReady)
+                {
+                    Debug.Error("Character-background preload failed before the character screen could open.");
+                    if (_connectionState == ConnectionState.Connected)
+                        LogoutToMainMenu();
+                    yield break;
+                }
+
+                LoadingScreen.Instance.SetProgress(CHARACTER_BACKGROUNDS_READY_PROGRESS);
+
                 string connectionUISceneName;
                 bool hasCharacters =
                     ClientAccountManager.TryGetCharacterList(out var characterList)
@@ -1071,7 +1117,7 @@ namespace Game.Client
                     float normalizedProgress = Mathf.Clamp01(
                         sceneLoadOperation.progress / UNITY_SCENE_LOAD_READY_PROGRESS);
                     float loadingProgress = Mathf.Lerp(
-                        CHARACTER_LIST_READY_PROGRESS,
+                        CHARACTER_BACKGROUNDS_READY_PROGRESS,
                         1f,
                         normalizedProgress);
                     LoadingScreen.Instance.SetProgress(loadingProgress);

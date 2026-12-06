@@ -21,6 +21,15 @@ namespace Game.Client
         private const string CHARACTER_SELECTION_SCENE_PATH = "Assets/Scenes/CharacterSelection.unity";
         private const string CHARACTER_CREATION_SCENE_PATH = "Assets/Scenes/CharacterCreation.unity";
 
+        private enum CharacterBackgroundPhase
+        {
+            Idle,
+            Preloading,
+            Ready,
+            Releasing,
+            ReleaseFailed
+        }
+
         private static CharacterSelectionManager _instance;
         /// <summary>
         /// Gets the shared client-side instance.
@@ -33,8 +42,11 @@ namespace Game.Client
         [FormerlySerializedAs("sceneCamera")]
         [SerializeField] private CinemachineCamera _sceneCamera;
 
-        private static string _desiredCharacterBackgroundScenePath;
-        private static string _loadedCharacterBackgroundScenePath;
+        private static CharacterBackgroundPhase _characterBackgroundPhase;
+        private static readonly Dictionary<string, (Scene Scene, GameObject Root, Transform CameraMarker)>
+            CHARACTER_BACKGROUNDS = new(StringComparer.Ordinal);
+        private static List<string> _characterBackgroundPreloadPaths;
+        private static string _activeCharacterBackgroundScenePath;
         private static AsyncOperation _characterBackgroundOperation;
         private static CinemachineCamera _characterBackgroundCamera;
         private static string _pendingCreatedCharacterGUID;
@@ -84,14 +96,17 @@ namespace Game.Client
 
         internal static void SelectCharacterBackground(CinemachineCamera camera, string raceID)
         {
-            if (!CanAcceptCharacterBackgroundRequest(camera, nameof(SelectCharacterBackground)))
-                return;
-
             if (string.IsNullOrEmpty(raceID))
             {
+                if (!CanAcceptCharacterBackgroundRequest(camera, nameof(SelectCharacterBackground), false))
+                    return;
+
                 ClearCharacterSelectionBackground();
                 return;
             }
+
+            if (!CanAcceptCharacterBackgroundRequest(camera, nameof(SelectCharacterBackground), true))
+                return;
 
             if (!TryGetCharacterSelectionBackgroundScenePath(raceID, out string scenePath))
             {
@@ -99,26 +114,18 @@ namespace Game.Client
                 return;
             }
 
-            _desiredCharacterBackgroundScenePath = scenePath;
-            SettleCharacterBackground();
+            ActivateCharacterBackground(scenePath, camera);
         }
 
         internal static void SelectDefaultCharacterBackground(CinemachineCamera camera)
         {
-            if (!CanAcceptCharacterBackgroundRequest(camera, nameof(SelectDefaultCharacterBackground)))
+            if (!CanAcceptCharacterBackgroundRequest(camera, nameof(SelectDefaultCharacterBackground), true))
                 return;
 
-            if (!GameConfigurationManager.IsInitialized)
-            {
-                Debug.Error("Cannot request default character background before game configuration is initialized.");
-                ClearCharacterSelectionBackground();
-                return;
-            }
-
-            string authoredScenePath;
+            string scenePath;
             try
             {
-                authoredScenePath = GameConfigurationManager.Config.DefaultCharacterBackgroundScenePath;
+                scenePath = GameConfigurationManager.Config.DefaultCharacterBackgroundScenePath;
             }
             catch (Exception exception)
             {
@@ -128,22 +135,13 @@ namespace Game.Client
                 return;
             }
 
-            if (!TryValidateCharacterBackgroundScenePath(
-                    authoredScenePath,
-                    "Default character background",
-                    out string scenePath))
-            {
-                ClearCharacterSelectionBackground();
-                return;
-            }
-
-            _desiredCharacterBackgroundScenePath = scenePath;
-            SettleCharacterBackground();
+            ActivateCharacterBackground(scenePath, camera);
         }
 
         private static bool CanAcceptCharacterBackgroundRequest(
             CinemachineCamera camera,
-            string requestName)
+            string requestName,
+            bool requireReadyBackgrounds)
         {
             if (!IsCharacterBackgroundCamera(camera))
             {
@@ -157,21 +155,173 @@ namespace Game.Client
                 return false;
             }
 
+            if (requireReadyBackgrounds && !AreCharacterBackgroundsReady)
+            {
+                Debug.Error($"Ignoring {requestName} before character backgrounds are ready.");
+                return false;
+            }
+
             return true;
         }
 
         internal static void ClearCharacterSelectionBackground()
         {
-            _desiredCharacterBackgroundScenePath = null;
-            SettleCharacterBackground();
+            DeactivateActiveCharacterBackground();
         }
 
         internal static void EndCharacterPresentation()
         {
-            _desiredCharacterBackgroundScenePath = null;
+            DeactivateActiveCharacterBackground();
             _characterBackgroundCamera = null;
             _pendingCreatedCharacterGUID = null;
-            SettleCharacterBackground();
+            _characterBackgroundPreloadPaths = null;
+
+            if (_characterBackgroundPhase == CharacterBackgroundPhase.Idle &&
+                CHARACTER_BACKGROUNDS.Count == 0 &&
+                _characterBackgroundOperation == null)
+            {
+                return;
+            }
+
+            _characterBackgroundPhase = CharacterBackgroundPhase.Releasing;
+            if (_characterBackgroundOperation == null)
+                ReleaseNextCharacterBackground();
+        }
+
+        internal static bool IsCharacterBackgroundPreloadInProgress =>
+            _characterBackgroundPhase == CharacterBackgroundPhase.Preloading;
+
+        internal static bool AreCharacterBackgroundsReady =>
+            _characterBackgroundPhase == CharacterBackgroundPhase.Ready;
+
+        internal static bool IsCharacterBackgroundReleaseInProgress =>
+            _characterBackgroundPhase == CharacterBackgroundPhase.Releasing;
+
+        internal static float CharacterBackgroundPreloadProgress
+        {
+            get
+            {
+                if (_characterBackgroundPhase == CharacterBackgroundPhase.Ready)
+                    return 1f;
+                if (_characterBackgroundPhase != CharacterBackgroundPhase.Preloading ||
+                    _characterBackgroundPreloadPaths == null ||
+                    _characterBackgroundPreloadPaths.Count == 0)
+                {
+                    return 0f;
+                }
+
+                float currentLoadProgress = _characterBackgroundOperation == null
+                    ? 0f
+                    : Mathf.Clamp01(_characterBackgroundOperation.progress / 0.9f);
+                return Mathf.Clamp01(
+                    (CHARACTER_BACKGROUNDS.Count + currentLoadProgress) /
+                    _characterBackgroundPreloadPaths.Count);
+            }
+        }
+
+        internal static bool BeginCharacterBackgroundPreload()
+        {
+            if (_characterBackgroundPhase != CharacterBackgroundPhase.Idle)
+            {
+                Debug.Error(
+                    $"Cannot begin character-background preload while phase is {_characterBackgroundPhase}.");
+                return false;
+            }
+
+            if (!ClientConnectionManager.Initialized || !ClientConnectionManager.Instance.IsPreWorldConnected)
+            {
+                Debug.Error("Cannot preload character backgrounds outside a connected pre-world session.");
+                return false;
+            }
+
+            if (CHARACTER_BACKGROUNDS.Count != 0 || _characterBackgroundOperation != null)
+            {
+                Debug.Error("Cannot preload character backgrounds before previous owned state is released.");
+                return false;
+            }
+
+            List<string> preloadPaths = new();
+            HashSet<string> distinctPaths = new(StringComparer.Ordinal);
+            string defaultScenePath;
+            try
+            {
+                defaultScenePath = GameConfigurationManager.Config.DefaultCharacterBackgroundScenePath;
+            }
+            catch (Exception exception)
+            {
+                Debug.Error(
+                    $"Cannot resolve default character background for preload: "
+                    + $"{exception.GetType().Name}: {exception.Message}");
+                return false;
+            }
+
+            if (!TryValidateCharacterBackgroundScenePath(
+                    defaultScenePath,
+                    "Default character background",
+                    out string validatedDefaultScenePath))
+            {
+                return false;
+            }
+
+            distinctPaths.Add(validatedDefaultScenePath);
+            preloadPaths.Add(validatedDefaultScenePath);
+
+            IReadOnlyList<RaceDefinition> raceDefinitions;
+            try
+            {
+                raceDefinitions = RaceDefinitionLibrary.Instance.GetAllDefinitions();
+            }
+            catch (Exception exception)
+            {
+                Debug.Error(
+                    $"Cannot resolve playable race backgrounds for preload: "
+                    + $"{exception.GetType().Name}: {exception.Message}");
+                return false;
+            }
+
+            if (raceDefinitions == null)
+            {
+                Debug.Error("Cannot preload character backgrounds because the race definition list is unavailable.");
+                return false;
+            }
+
+            List<string> raceScenePaths = new();
+            foreach (RaceDefinition raceDefinition in raceDefinitions)
+            {
+                if (raceDefinition == null || !raceDefinition.IsPlayable)
+                    continue;
+
+                if (!TryValidateCharacterBackgroundScenePath(
+                        raceDefinition.CharacterSelectionBackgroundScenePath,
+                        $"Race '{raceDefinition.DefinitionID}' character background",
+                        out string raceScenePath))
+                {
+                    return false;
+                }
+
+                if (distinctPaths.Add(raceScenePath))
+                    raceScenePaths.Add(raceScenePath);
+            }
+
+            raceScenePaths.Sort(StringComparer.Ordinal);
+            preloadPaths.AddRange(raceScenePaths);
+
+            foreach (string scenePath in preloadPaths)
+            {
+                Scene loadedScene = SceneManager.GetSceneByPath(scenePath);
+                if (loadedScene.IsValid() && loadedScene.isLoaded)
+                {
+                    Debug.Error(
+                        $"Cannot preload character background '{scenePath}' because it is already loaded "
+                        + "by an unowned scene operation.");
+                    return false;
+                }
+            }
+
+            _characterBackgroundPreloadPaths = preloadPaths;
+            _characterBackgroundPhase = CharacterBackgroundPhase.Preloading;
+            PreloadNextCharacterBackground();
+            return true;
         }
 
         internal static bool TrySetCreatedCharacterSelection(string characterGUID)
@@ -263,33 +413,23 @@ namespace Game.Client
             }
 
             _characterBackgroundCamera = camera;
-            string desiredScenePath = _desiredCharacterBackgroundScenePath;
-            if (_characterBackgroundOperation != null ||
-                string.IsNullOrEmpty(desiredScenePath) ||
-                !string.Equals(
-                    desiredScenePath,
-                    _loadedCharacterBackgroundScenePath,
-                    StringComparison.Ordinal))
+            if (_characterBackgroundPhase != CharacterBackgroundPhase.Ready ||
+                string.IsNullOrEmpty(_activeCharacterBackgroundScenePath))
+                return;
+
+            if (!CHARACTER_BACKGROUNDS.TryGetValue(
+                    _activeCharacterBackgroundScenePath,
+                    out (Scene Scene, GameObject Root, Transform CameraMarker) background) ||
+                !IsCharacterBackgroundLive(background))
             {
+                Debug.Error(
+                    $"Cannot hand off character-background camera because active background "
+                    + $"'{_activeCharacterBackgroundScenePath}' is no longer available.");
+                ClearCharacterSelectionBackground();
                 return;
             }
 
-            Scene desiredScene = SceneManager.GetSceneByPath(desiredScenePath);
-            if (!desiredScene.IsValid() || !desiredScene.isLoaded)
-                return;
-
-            if (!TryApplyCharacterBackgroundCameraPose(desiredScene))
-            {
-                if (string.Equals(
-                        _desiredCharacterBackgroundScenePath,
-                        desiredScenePath,
-                        StringComparison.Ordinal))
-                {
-                    _desiredCharacterBackgroundScenePath = null;
-                }
-
-                SettleCharacterBackground();
-            }
+            ApplyCharacterBackgroundCameraPose(camera, background.CameraMarker);
         }
 
         internal static void UnregisterCharacterBackgroundCamera(CinemachineCamera camera)
@@ -303,276 +443,361 @@ namespace Game.Client
             return camera != null && ReferenceEquals(_characterBackgroundCamera, camera);
         }
 
-        private static bool TryApplyCharacterBackgroundCameraPose(Scene scene)
+        private static void ApplyCharacterBackgroundCameraPose(
+            CinemachineCamera camera,
+            Transform marker)
         {
-            if (!scene.IsValid() || !scene.isLoaded)
-            {
-                Debug.Error(
-                    $"Cannot apply character-background camera pose from invalid or unloaded scene '{scene.path}'.");
-                return false;
-            }
-
-            Transform marker = null;
-            int markerCount = 0;
-            foreach (GameObject root in scene.GetRootGameObjects())
-            {
-                foreach (Transform transform in root.GetComponentsInChildren<Transform>(true))
-                {
-                    if (!transform.CompareTag(BACKGROUND_SCENE_CAMERA_TAG))
-                        continue;
-
-                    marker = transform;
-                    markerCount++;
-                }
-            }
-
-            if (markerCount == 0)
-            {
-                Debug.Error(
-                    $"Character-background scene '{scene.path}' has no '{BACKGROUND_SCENE_CAMERA_TAG}' marker.");
-                return false;
-            }
-
-            if (markerCount > 1)
-            {
-                Debug.Error(
-                    $"Character-background scene '{scene.path}' has {markerCount} '{BACKGROUND_SCENE_CAMERA_TAG}' markers; exactly one is required.");
-                return false;
-            }
-
-            if (!marker.gameObject.activeInHierarchy)
-            {
-                Debug.Error(
-                    $"Character-background scene '{scene.path}' has an inactive '{BACKGROUND_SCENE_CAMERA_TAG}' marker.");
-                return false;
-            }
-
-            if (marker.TryGetComponent<Camera>(out _) ||
-                marker.TryGetComponent<AudioListener>(out _) ||
-                marker.TryGetComponent<CinemachineCamera>(out _))
-            {
-                Debug.Error(
-                    $"Character-background scene '{scene.path}' marker '{BACKGROUND_SCENE_CAMERA_TAG}' must not contain a Camera, AudioListener, or CinemachineCamera component.");
-                return false;
-            }
-
-            if (_characterBackgroundCamera == null)
-                return true;
-
-            _characterBackgroundCamera.transform.SetPositionAndRotation(marker.position, marker.rotation);
-            _characterBackgroundCamera.ForceCameraPosition(marker.position, marker.rotation);
-            _characterBackgroundCamera.PreviousStateIsValid = false;
-            return true;
-        }
-
-        private static void SettleCharacterBackground()
-        {
-            if (_characterBackgroundOperation != null)
+            if (camera == null || marker == null)
                 return;
 
-            while (true)
+            camera.transform.SetPositionAndRotation(marker.position, marker.rotation);
+            camera.ForceCameraPosition(marker.position, marker.rotation);
+            camera.PreviousStateIsValid = false;
+        }
+
+        private static bool IsCharacterBackgroundLive(
+            (Scene Scene, GameObject Root, Transform CameraMarker) background)
+        {
+            return background.Scene.IsValid() && background.Scene.isLoaded &&
+                background.Root != null && background.CameraMarker != null &&
+                background.Root.scene == background.Scene &&
+                background.CameraMarker.gameObject.scene == background.Scene;
+        }
+
+        private static void PreloadNextCharacterBackground()
+        {
+            if (_characterBackgroundPhase != CharacterBackgroundPhase.Preloading ||
+                _characterBackgroundOperation != null)
             {
-                bool isPreWorldConnected =
-                    ClientConnectionManager.Initialized && ClientConnectionManager.Instance.IsPreWorldConnected;
-                if (!isPreWorldConnected)
-                    _desiredCharacterBackgroundScenePath = null;
+                return;
+            }
 
-                string desiredScenePath = _desiredCharacterBackgroundScenePath;
-                string loadedScenePath = _loadedCharacterBackgroundScenePath;
+            if (!ClientConnectionManager.Initialized || !ClientConnectionManager.Instance.IsPreWorldConnected)
+            {
+                EndCharacterPresentation();
+                return;
+            }
 
-                if (!string.IsNullOrEmpty(loadedScenePath) &&
-                    !string.Equals(loadedScenePath, desiredScenePath, StringComparison.Ordinal))
+            if (_characterBackgroundPreloadPaths == null)
+            {
+                Debug.Error("Character-background preload lost its ordered path plan.");
+                EndCharacterPresentation();
+                return;
+            }
+
+            if (CHARACTER_BACKGROUNDS.Count == _characterBackgroundPreloadPaths.Count)
+            {
+                _characterBackgroundPreloadPaths = null;
+                _characterBackgroundPhase = CharacterBackgroundPhase.Ready;
+                return;
+            }
+
+            string scenePath = _characterBackgroundPreloadPaths[CHARACTER_BACKGROUNDS.Count];
+            AsyncOperation loadOperation;
+            try
+            {
+                loadOperation = SceneManager.LoadSceneAsync(scenePath, LoadSceneMode.Additive);
+            }
+            catch (Exception exception)
+            {
+                Debug.Error(
+                    $"Failed to start character-background preload for '{scenePath}': "
+                    + $"{exception.GetType().Name}: {exception.Message}");
+                EndCharacterPresentation();
+                return;
+            }
+
+            if (loadOperation == null)
+            {
+                Debug.Error($"Failed to start character-background preload for '{scenePath}': no load operation was returned.");
+                EndCharacterPresentation();
+                return;
+            }
+
+            _characterBackgroundOperation = loadOperation;
+            loadOperation.completed += completedOperation =>
+            {
+                if (!ReferenceEquals(completedOperation, loadOperation) ||
+                    !ReferenceEquals(_characterBackgroundOperation, loadOperation))
                 {
-                    Scene scene = SceneManager.GetSceneByPath(loadedScenePath);
-                    if (!scene.IsValid() || !scene.isLoaded)
-                    {
-                        _loadedCharacterBackgroundScenePath = null;
-                        continue;
-                    }
+                    return;
+                }
 
-                    AsyncOperation unloadOperation;
+                _characterBackgroundOperation = null;
+                Scene loadedScene = SceneManager.GetSceneByPath(scenePath);
+                bool sceneLoaded = loadedScene.IsValid() && loadedScene.isLoaded;
+                GameObject root = null;
+                Transform cameraMarker = null;
+                bool presentationValid = false;
+                if (sceneLoaded)
+                {
                     try
                     {
-                        unloadOperation = SceneManager.UnloadSceneAsync(scene);
+                        presentationValid = TryGetCharacterBackgroundPresentation(
+                            loadedScene,
+                            out root,
+                            out cameraMarker);
                     }
                     catch (Exception exception)
                     {
                         Debug.Error(
-                            $"Failed to unload character background '{loadedScenePath}': "
+                            $"Character-background scene '{scenePath}' presentation validation threw "
                             + $"{exception.GetType().Name}: {exception.Message}");
-                        return;
                     }
+                }
 
-                    if (unloadOperation == null)
-                    {
-                        Debug.Error($"Failed to request unload for character background '{loadedScenePath}'.");
-                        return;
-                    }
+                if (sceneLoaded)
+                    CHARACTER_BACKGROUNDS[scenePath] = (loadedScene, root, cameraMarker);
 
-                    _characterBackgroundOperation = unloadOperation;
-                    unloadOperation.completed += completedOperation =>
-                    {
-                        if (!ReferenceEquals(completedOperation, unloadOperation) ||
-                            !ReferenceEquals(_characterBackgroundOperation, unloadOperation))
-                        {
-                            return;
-                        }
+                if (root != null && root.activeSelf)
+                    root.SetActive(false);
 
-                        _characterBackgroundOperation = null;
-                        Scene unloadedScene = SceneManager.GetSceneByPath(loadedScenePath);
-                        if (unloadedScene.IsValid() && unloadedScene.isLoaded)
-                        {
-                            Debug.Error(
-                                $"Character background '{loadedScenePath}' remained loaded after its unload completed.");
-                            return;
-                        }
-
-                        if (string.Equals(
-                                _loadedCharacterBackgroundScenePath,
-                                loadedScenePath,
-                                StringComparison.Ordinal))
-                        {
-                            _loadedCharacterBackgroundScenePath = null;
-                        }
-
-                        SettleCharacterBackground();
-                    };
+                if (_characterBackgroundPhase != CharacterBackgroundPhase.Preloading)
+                {
+                    ReleaseNextCharacterBackground();
                     return;
                 }
 
-                if (string.IsNullOrEmpty(desiredScenePath))
-                    return;
-
-                if (string.Equals(loadedScenePath, desiredScenePath, StringComparison.Ordinal))
+                if (!ClientConnectionManager.Initialized || !ClientConnectionManager.Instance.IsPreWorldConnected)
                 {
-                    Scene loadedScene = SceneManager.GetSceneByPath(desiredScenePath);
-                    if (!loadedScene.IsValid() || !loadedScene.isLoaded)
-                    {
-                        Debug.Error(
-                            $"Owned character background '{desiredScenePath}' is no longer loaded.");
-                        _loadedCharacterBackgroundScenePath = null;
-                        if (string.Equals(
-                                _desiredCharacterBackgroundScenePath,
-                                desiredScenePath,
-                                StringComparison.Ordinal))
-                        {
-                            _desiredCharacterBackgroundScenePath = null;
-                        }
-
-                        continue;
-                    }
-
-                    if (!TryApplyCharacterBackgroundCameraPose(loadedScene))
-                    {
-                        if (string.Equals(
-                                _desiredCharacterBackgroundScenePath,
-                                desiredScenePath,
-                                StringComparison.Ordinal))
-                        {
-                            _desiredCharacterBackgroundScenePath = null;
-                        }
-
-                        continue;
-                    }
-
+                    EndCharacterPresentation();
                     return;
                 }
 
-                Scene existingScene = SceneManager.GetSceneByPath(desiredScenePath);
-                if (existingScene.IsValid() && existingScene.isLoaded)
+                if (!sceneLoaded)
                 {
-                    _loadedCharacterBackgroundScenePath = desiredScenePath;
-                    continue;
+                    Debug.Error($"Character-background scene '{scenePath}' did not finish loading.");
+                    EndCharacterPresentation();
+                    return;
                 }
 
-                _loadedCharacterBackgroundScenePath = desiredScenePath;
-                AsyncOperation loadOperation;
-                try
+                if (!presentationValid)
                 {
-                    loadOperation = SceneManager.LoadSceneAsync(desiredScenePath, LoadSceneMode.Additive);
-                }
-                catch (Exception exception)
-                {
-                    Debug.Error(
-                        $"Failed to load character background '{desiredScenePath}': "
-                        + $"{exception.GetType().Name}: {exception.Message}");
-                    if (string.Equals(
-                            _loadedCharacterBackgroundScenePath,
-                            desiredScenePath,
-                            StringComparison.Ordinal))
-                    {
-                        _loadedCharacterBackgroundScenePath = null;
-                    }
-
-                    if (string.Equals(
-                            _desiredCharacterBackgroundScenePath,
-                            desiredScenePath,
-                            StringComparison.Ordinal))
-                    {
-                        _desiredCharacterBackgroundScenePath = null;
-                    }
-
-                    continue;
+                    Debug.Error($"Character-background scene '{scenePath}' has invalid presentation structure.");
+                    EndCharacterPresentation();
+                    return;
                 }
 
-                if (loadOperation == null)
-                {
-                    Debug.Error($"Failed to start character background load for '{desiredScenePath}'.");
-                    if (string.Equals(
-                            _loadedCharacterBackgroundScenePath,
-                            desiredScenePath,
-                            StringComparison.Ordinal))
-                    {
-                        _loadedCharacterBackgroundScenePath = null;
-                    }
+                PreloadNextCharacterBackground();
+            };
+        }
 
-                    if (string.Equals(
-                            _desiredCharacterBackgroundScenePath,
-                            desiredScenePath,
-                            StringComparison.Ordinal))
-                    {
-                        _desiredCharacterBackgroundScenePath = null;
-                    }
-
-                    continue;
-                }
-
-                _characterBackgroundOperation = loadOperation;
-                loadOperation.completed += completedOperation =>
-                {
-                    if (!ReferenceEquals(completedOperation, loadOperation) ||
-                        !ReferenceEquals(_characterBackgroundOperation, loadOperation))
-                    {
-                        return;
-                    }
-
-                    _characterBackgroundOperation = null;
-                    Scene loadedResult = SceneManager.GetSceneByPath(desiredScenePath);
-                    if (!loadedResult.IsValid() || !loadedResult.isLoaded)
-                    {
-                        Debug.Error(
-                            $"Character background '{desiredScenePath}' did not finish loading.");
-                        if (string.Equals(
-                                _loadedCharacterBackgroundScenePath,
-                                desiredScenePath,
-                                StringComparison.Ordinal))
-                        {
-                            _loadedCharacterBackgroundScenePath = null;
-                        }
-
-                        if (string.Equals(
-                                _desiredCharacterBackgroundScenePath,
-                                desiredScenePath,
-                                StringComparison.Ordinal))
-                        {
-                            _desiredCharacterBackgroundScenePath = null;
-                        }
-                    }
-
-                    SettleCharacterBackground();
-                };
+        private static void ReleaseNextCharacterBackground()
+        {
+            if (_characterBackgroundPhase != CharacterBackgroundPhase.Releasing ||
+                _characterBackgroundOperation != null)
+            {
                 return;
             }
+
+            if (CHARACTER_BACKGROUNDS.Count == 0)
+            {
+                _characterBackgroundPreloadPaths = null;
+                _activeCharacterBackgroundScenePath = null;
+                _characterBackgroundPhase = CharacterBackgroundPhase.Idle;
+                return;
+            }
+
+            string scenePath = null;
+            (Scene Scene, GameObject Root, Transform CameraMarker) background = default;
+            foreach (KeyValuePair<string, (Scene Scene, GameObject Root, Transform CameraMarker)> entry
+                     in CHARACTER_BACKGROUNDS)
+            {
+                scenePath = entry.Key;
+                background = entry.Value;
+                break;
+            }
+
+            if (background.Root != null && background.Root.activeSelf)
+                background.Root.SetActive(false);
+
+            Scene currentScene = SceneManager.GetSceneByPath(scenePath);
+            if (!currentScene.IsValid() || !currentScene.isLoaded || currentScene.handle != background.Scene.handle)
+            {
+                CHARACTER_BACKGROUNDS.Remove(scenePath);
+                ReleaseNextCharacterBackground();
+                return;
+            }
+
+            AsyncOperation unloadOperation;
+            try
+            {
+                unloadOperation = SceneManager.UnloadSceneAsync(background.Scene);
+            }
+            catch (Exception exception)
+            {
+                Debug.Error(
+                    $"Failed to unload owned character-background scene '{scenePath}': "
+                    + $"{exception.GetType().Name}: {exception.Message}");
+                _characterBackgroundPhase = CharacterBackgroundPhase.ReleaseFailed;
+                return;
+            }
+
+            if (unloadOperation == null)
+            {
+                Debug.Error($"Failed to request unload for owned character-background scene '{scenePath}'.");
+                _characterBackgroundPhase = CharacterBackgroundPhase.ReleaseFailed;
+                return;
+            }
+
+            _characterBackgroundOperation = unloadOperation;
+            unloadOperation.completed += completedOperation =>
+            {
+                if (!ReferenceEquals(completedOperation, unloadOperation) ||
+                    !ReferenceEquals(_characterBackgroundOperation, unloadOperation))
+                {
+                    return;
+                }
+
+                _characterBackgroundOperation = null;
+                Scene remainingScene = SceneManager.GetSceneByPath(scenePath);
+                if (remainingScene.IsValid() && remainingScene.isLoaded &&
+                    remainingScene.handle == background.Scene.handle)
+                {
+                    Debug.Error(
+                        $"Owned character-background scene '{scenePath}' remained loaded after unload completed.");
+                    _characterBackgroundPhase = CharacterBackgroundPhase.ReleaseFailed;
+                    return;
+                }
+
+                CHARACTER_BACKGROUNDS.Remove(scenePath);
+                ReleaseNextCharacterBackground();
+            };
+        }
+
+        private static bool TryGetCharacterBackgroundPresentation(
+            Scene scene,
+            out GameObject root,
+            out Transform cameraMarker)
+        {
+            root = null;
+            cameraMarker = null;
+            if (!scene.IsValid() || !scene.isLoaded)
+            {
+                Debug.Error(
+                    $"Cannot validate character-background presentation for invalid or unloaded scene '{scene.path}'.");
+                return false;
+            }
+
+            GameObject[] roots = scene.GetRootGameObjects();
+            if (roots.Length != 1)
+            {
+                Debug.Error(
+                    $"Character-background scene '{scene.path}' has {roots.Length} roots; exactly one is required.");
+                return false;
+            }
+
+            root = roots[0];
+            int markerCount = 0;
+            foreach (Transform transform in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (!transform.CompareTag(BACKGROUND_SCENE_CAMERA_TAG))
+                    continue;
+
+                cameraMarker = transform;
+                markerCount++;
+            }
+
+            if (markerCount != 1)
+            {
+                Debug.Error(
+                    $"Character-background scene '{scene.path}' has {markerCount} "
+                    + $"'{BACKGROUND_SCENE_CAMERA_TAG}' markers; exactly one is required.");
+                cameraMarker = null;
+                return false;
+            }
+
+            Transform ancestor = cameraMarker;
+            while (ancestor != null && ancestor != root.transform)
+            {
+                if (!ancestor.gameObject.activeSelf)
+                {
+                    Debug.Error(
+                        $"Character-background scene '{scene.path}' has an inactive ancestor below its root "
+                        + $"for '{BACKGROUND_SCENE_CAMERA_TAG}'.");
+                    cameraMarker = null;
+                    return false;
+                }
+
+                ancestor = ancestor.parent;
+            }
+
+            if (ancestor != root.transform)
+            {
+                Debug.Error(
+                    $"Character-background scene '{scene.path}' marker '{BACKGROUND_SCENE_CAMERA_TAG}' "
+                    + "is not a descendant of its environment root.");
+                cameraMarker = null;
+                return false;
+            }
+
+            if (cameraMarker.TryGetComponent<Camera>(out _) ||
+                cameraMarker.TryGetComponent<AudioListener>(out _) ||
+                cameraMarker.TryGetComponent<CinemachineCamera>(out _))
+            {
+                Debug.Error(
+                    $"Character-background scene '{scene.path}' marker '{BACKGROUND_SCENE_CAMERA_TAG}' "
+                    + "must not contain a Camera, AudioListener, or CinemachineCamera component.");
+                cameraMarker = null;
+                return false;
+            }
+
+            return true;
+        }
+
+        private static void ActivateCharacterBackground(string scenePath, CinemachineCamera camera)
+        {
+            if (string.IsNullOrEmpty(scenePath))
+            {
+                Debug.Error("Cannot activate a character background without an authored scene path.");
+                ClearCharacterSelectionBackground();
+                return;
+            }
+
+            if (!CHARACTER_BACKGROUNDS.TryGetValue(
+                    scenePath,
+                    out (Scene Scene, GameObject Root, Transform CameraMarker) background) ||
+                !IsCharacterBackgroundLive(background))
+            {
+                Debug.Error(
+                    $"Character background '{scenePath}' is not resident and valid in this pre-world session.");
+                ClearCharacterSelectionBackground();
+                return;
+            }
+
+            if (string.Equals(
+                    _activeCharacterBackgroundScenePath,
+                    scenePath,
+                    StringComparison.Ordinal))
+            {
+                if (!background.Root.activeSelf)
+                    background.Root.SetActive(true);
+
+                ApplyCharacterBackgroundCameraPose(camera, background.CameraMarker);
+                return;
+            }
+
+            DeactivateActiveCharacterBackground();
+            background.Root.SetActive(true);
+            _activeCharacterBackgroundScenePath = scenePath;
+            ApplyCharacterBackgroundCameraPose(camera, background.CameraMarker);
+        }
+
+        private static void DeactivateActiveCharacterBackground()
+        {
+            if (string.IsNullOrEmpty(_activeCharacterBackgroundScenePath))
+                return;
+
+            if (CHARACTER_BACKGROUNDS.TryGetValue(
+                    _activeCharacterBackgroundScenePath,
+                    out (Scene Scene, GameObject Root, Transform CameraMarker) background) &&
+                background.Root != null &&
+                background.Root.activeSelf)
+            {
+                background.Root.SetActive(false);
+            }
+
+            _activeCharacterBackgroundScenePath = null;
         }
 
         private static bool TryGetCharacterSelectionBackgroundScenePath(
@@ -600,10 +825,8 @@ namespace Game.Client
                 return false;
             }
 
-            return TryValidateCharacterBackgroundScenePath(
-                raceDefinition.CharacterSelectionBackgroundScenePath,
-                $"Race '{raceID}' character background",
-                out scenePath);
+            scenePath = raceDefinition.CharacterSelectionBackgroundScenePath;
+            return true;
         }
 
         private static bool TryValidateCharacterBackgroundScenePath(
