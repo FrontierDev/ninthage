@@ -1,5 +1,6 @@
 using Debug = Game.Shared.Utility.FormattedDebug;
 using Game.Client.UI;
+using Game.Shared;
 using Game.Shared.Data;
 using Game.Shared.Persistence;
 using System;
@@ -66,8 +67,6 @@ namespace Game.Client
             if (!ReferenceEquals(_instance, this))
                 return;
 
-            if (IsCharacterBackgroundCamera(_sceneCamera))
-                ClearCharacterSelectionBackground();
             UnregisterCharacterBackgroundCamera(_sceneCamera);
 
             Game.Shared.Networking.AccountEndpoint.onCharacterListReceived -= OnCharacterListReceived;
@@ -81,8 +80,11 @@ namespace Game.Client
                 _sceneCamera.Prioritize();
         }
 
-        internal static void SelectCharacterSelectionBackground(string raceID)
+        internal static void SelectCharacterBackground(CinemachineCamera camera, string raceID)
         {
+            if (!CanAcceptCharacterBackgroundRequest(camera, nameof(SelectCharacterBackground)))
+                return;
+
             if (string.IsNullOrEmpty(raceID))
             {
                 ClearCharacterSelectionBackground();
@@ -91,20 +93,69 @@ namespace Game.Client
 
             if (!TryGetCharacterSelectionBackgroundScenePath(raceID, out string scenePath))
             {
-                _desiredCharacterBackgroundScenePath = null;
-                SettleCharacterBackground();
-                return;
-            }
-
-            if (!ClientConnectionManager.Initialized || !ClientConnectionManager.Instance.IsPreWorldConnected)
-            {
-                _desiredCharacterBackgroundScenePath = null;
-                SettleCharacterBackground();
+                ClearCharacterSelectionBackground();
                 return;
             }
 
             _desiredCharacterBackgroundScenePath = scenePath;
             SettleCharacterBackground();
+        }
+
+        internal static void SelectDefaultCharacterBackground(CinemachineCamera camera)
+        {
+            if (!CanAcceptCharacterBackgroundRequest(camera, nameof(SelectDefaultCharacterBackground)))
+                return;
+
+            if (!GameConfigurationManager.IsInitialized)
+            {
+                Debug.Error("Cannot request default character background before game configuration is initialized.");
+                ClearCharacterSelectionBackground();
+                return;
+            }
+
+            string authoredScenePath;
+            try
+            {
+                authoredScenePath = GameConfigurationManager.Config.DefaultCharacterBackgroundScenePath;
+            }
+            catch (Exception exception)
+            {
+                Debug.Error(
+                    $"Cannot resolve default character background: {exception.GetType().Name}: {exception.Message}");
+                ClearCharacterSelectionBackground();
+                return;
+            }
+
+            if (!TryValidateCharacterBackgroundScenePath(
+                    authoredScenePath,
+                    "Default character background",
+                    out string scenePath))
+            {
+                ClearCharacterSelectionBackground();
+                return;
+            }
+
+            _desiredCharacterBackgroundScenePath = scenePath;
+            SettleCharacterBackground();
+        }
+
+        private static bool CanAcceptCharacterBackgroundRequest(
+            CinemachineCamera camera,
+            string requestName)
+        {
+            if (!IsCharacterBackgroundCamera(camera))
+            {
+                Debug.Warning($"Ignoring {requestName} from a camera that is not the registered character-screen camera.");
+                return false;
+            }
+
+            if (!ClientConnectionManager.Initialized || !ClientConnectionManager.Instance.IsPreWorldConnected)
+            {
+                Debug.Warning($"Ignoring {requestName} while the client is not connected before world entry.");
+                return false;
+            }
+
+            return true;
         }
 
         internal static void ClearCharacterSelectionBackground()
@@ -483,11 +534,21 @@ namespace Game.Client
                 return false;
             }
 
-            string authoredScenePath = raceDefinition.CharacterSelectionBackgroundScenePath;
+            return TryValidateCharacterBackgroundScenePath(
+                raceDefinition.CharacterSelectionBackgroundScenePath,
+                $"Race '{raceID}' character background",
+                out scenePath);
+        }
+
+        private static bool TryValidateCharacterBackgroundScenePath(
+            string authoredScenePath,
+            string context,
+            out string scenePath)
+        {
+            scenePath = null;
             if (string.IsNullOrWhiteSpace(authoredScenePath))
             {
-                Debug.Error(
-                    $"Playable race '{raceID}' has no authored character-selection background scene path.");
+                Debug.Error($"{context} has no authored scene path.");
                 return false;
             }
 
@@ -497,8 +558,8 @@ namespace Game.Client
                 || !authoredScenePath.EndsWith(".unity", StringComparison.Ordinal))
             {
                 Debug.Error(
-                    $"Race '{raceID}' has invalid character-selection background scene path '{authoredScenePath}'. "
-                    + $"The path must be under '{RaceDefinition.CHARACTER_SELECTION_BACKGROUND_SCENE_DIRECTORY}' and end with '.unity'.");
+                    $"{context} has invalid scene path '{authoredScenePath}'. The path must be under "
+                    + $"'{RaceDefinition.CHARACTER_SELECTION_BACKGROUND_SCENE_DIRECTORY}' and end with '.unity'.");
                 return false;
             }
 
@@ -509,8 +570,8 @@ namespace Game.Client
                     StringComparison.Ordinal))
             {
                 Debug.Error(
-                    $"Race '{raceID}' has character-selection background scene path '{authoredScenePath}', "
-                    + "which is missing, disabled, or not the canonical Build Settings path.");
+                    $"{context} scene path '{authoredScenePath}' is missing, disabled, "
+                    + "or not the canonical Build Settings path.");
                 return false;
             }
 
@@ -526,7 +587,7 @@ namespace Game.Client
             if (character == null)
             {
                 _selectedCharacter = null;
-                ClearCharacterSelectionBackground();
+                SelectCharacterBackground(_sceneCamera, null);
                 _characterSelectionWindow.onCharacterSelected?.Invoke(null);
                 return;
             }
@@ -542,7 +603,7 @@ namespace Game.Client
                 return;
 
             _selectedCharacter = currentCharacter;
-            SelectCharacterSelectionBackground(currentCharacter.RaceID);
+            SelectCharacterBackground(_sceneCamera, currentCharacter.RaceID);
             _characterSelectionWindow.onCharacterSelected?.Invoke(currentCharacter);
         }
 
@@ -558,7 +619,7 @@ namespace Game.Client
                 selectedCharacter = characters[0];
 
             _selectedCharacter = selectedCharacter;
-            SelectCharacterSelectionBackground(_selectedCharacter?.RaceID);
+            SelectCharacterBackground(_sceneCamera, _selectedCharacter?.RaceID);
             _characterSelectionWindow.onCharacterSelected?.Invoke(_selectedCharacter);
         }
 

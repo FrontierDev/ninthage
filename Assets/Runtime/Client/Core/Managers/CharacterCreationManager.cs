@@ -1,5 +1,6 @@
 using Debug = Game.Shared.Utility.FormattedDebug;
 using Game.Shared.Data;
+using System;
 using Unity.Cinemachine;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -40,6 +41,9 @@ namespace Game.Client
             _instance = this;
 
             CharacterSelectionManager.RegisterCharacterBackgroundCamera(_sceneCamera);
+            _selectedRaceID = string.Empty;
+            _selectedClassID = string.Empty;
+            CharacterSelectionManager.SelectDefaultCharacterBackground(_sceneCamera);
 
             _characterCreationWindow = UI.UI_CharacterCreationWindow.Instance;
             _characterCreationWindow.ShowImmediate();
@@ -53,6 +57,7 @@ namespace Game.Client
             if (!ReferenceEquals(_instance, this))
                 return;
 
+            CharacterSelectionManager.UnregisterCharacterBackgroundCamera(_sceneCamera);
             Game.Shared.Networking.AccountEndpoint.onCharacterCreated -= OnCharacterCreated;
             _instance = null;
         }
@@ -83,8 +88,35 @@ namespace Game.Client
         /// </summary>
         public void SelectRace(RaceDefinition def)
         {
-            Debug.Log($"Selecteed race: {def.DefinitionID}");
+            if (def == null)
+            {
+                Debug.Warning("Cannot select a null race definition.");
+                return;
+            }
+
+            RaceDefinition currentDefinition;
+            try
+            {
+                currentDefinition = RaceDefinitionLibrary.Instance.GetDefinition(def.DefinitionID);
+            }
+            catch (Exception exception)
+            {
+                Debug.Warning(
+                    $"Cannot select race '{def.DefinitionID}' because the current race library is unavailable: "
+                    + $"{exception.GetType().Name}: {exception.Message}");
+                return;
+            }
+
+            if (!def.IsPlayable || !ReferenceEquals(def, currentDefinition))
+            {
+                Debug.Warning(
+                    $"Cannot select race '{def.DefinitionID}': the choice is not a playable definition from the current race library.");
+                return;
+            }
+
             _selectedRaceID = def.DefinitionID;
+            CharacterSelectionManager.SelectCharacterBackground(_sceneCamera, def.DefinitionID);
+            Debug.Log($"Selected race: {def.DefinitionID}");
             _characterCreationWindow.onRaceSelected?.Invoke(def);
         }
 
