@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Gold, economic sources and sinks, NPC vendors, direct player trade, mail, the global player exchange, restricted marketplace channels, work orders, market access, transaction authority, economic telemetry and anti-exploit requirements  
-**Last updated:** 2026-10-06
+**Last updated:** 2026-12-06
 
 ---
 
@@ -301,6 +301,8 @@ Vendor stock may include:
 Vendors should not use one universal catalogue.
 
 Settlement, culture, faction and NPC identity may all affect available stock.
+
+The ordinary vendor/crafting supply network must support early levelling proficiency upgrades and slow natural Health/Mana Recovery. Basic equipment, food and drink should be accessible at appropriate progression points; medical consumables that remove Injury or grant Injury Recovery must be accessible where ordinary content generates Injury. Injury has no intrinsic decay even outside combat. Keep supply and price tuning compatible with intended levelling pace, without requiring high-rarity equipment for baseline functionality. Exact prices, stock and regional distributions remain content decisions.
 
 ---
 

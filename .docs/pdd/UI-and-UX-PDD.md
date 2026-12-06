@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Radiant Slate visual system, UI design tokens, shader-driven components, HUD, action bars, unit frames, nameplates, inventory, character sheet, talents, quest/reputation presentation, maps, tooltips, combat feedback, contextual tips, window behaviour, interaction conventions, scaling and UI-state persistence  
-**Last updated:** 2026-10-15
+**Last updated:** 2026-12-06
 
 ---
 
@@ -1140,6 +1140,9 @@ The goal is a strong horizontal information strip rather than an oversized panel
 
 ## 48. Health and Resource Bars
 
+Expose Injury and resulting healing suppression on relevant player, target and group/raid frames so healers can distinguish missing Health from accumulated Injury. Injury is measured in Health units and displayed meaningfully relative to maximum Health/cap; exact visual treatment is open. Do not present it as permanent Health loss.
+
+
 Standard bar heights:
 
 - ordinary resource/cast bar: **20–24 px**;
@@ -1194,6 +1197,9 @@ The resource definition or presentation mapping should determine its colour.
 ---
 
 ## 50. Cast Bars
+
+Cast Pressure never moves the scheduled cast completion time. For affected classes, communicate accumulated Pressure and class-specific resolution consequences without conflating them with explicit interruption. Exact visual treatment is open.
+
 
 Cast bars exist for:
 
@@ -1365,6 +1371,9 @@ Critical gameplay information must remain available elsewhere when FCT is disabl
 
 ## 59. Combat Log UI
 
+Distinguish Defended (contact without damage), miss, Dodge, Parry, Block, critical and miscast outcomes, Injury generated/removed, Injury-suppressed healing, actual Health restored, and class-specific Pressure penalties where relevant. Preserve source and target provenance; exact log formatting is open.
+
+
 CombatLogEntry already exists as a gameplay/event foundation.
 
 A readable combat-log interface should exist.
@@ -1522,6 +1531,9 @@ Equipment comparison follows the Items PDD.
 ---
 
 ## 66. Character Window
+
+Present Melee/Ranged/Spell Attack and Power, universal and bonus family Defence, creature-specific Attack/Defence, Healing Power and Injury Healing, seven same-scale Resistances, active Dodge preservation/Parry remaining-swing reduction/flat Block, Critical Damage and Health/Mana/Injury Recovery. Show Recovery per five seconds, with intrinsic and equipment contributions and state-dependent rates where appropriate; no intrinsic Injury Recovery. Stat rarity is authoring metadata, not a mandatory item-tooltip colour. No legacy Armour stat or shield Deflection. Show weapon damage/speed derived without double-counting Power. Hit and critical probabilities depend on the target rather than being universal static character percentages; target-relative combat estimates are a possible presentation, not a committed layout. Haste is displayed as a percentage modifier when active, not as an item rating. Item comparisons must not show obsolete independent Hit, Critical or Haste Ratings as item stats.
+
 
 The existing Character window/tab concept is retained.
 

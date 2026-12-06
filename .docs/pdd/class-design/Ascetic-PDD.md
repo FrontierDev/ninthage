@@ -2,8 +2,14 @@
 
 **Status:** Draft / Preliminary Toolkit Design — **not an implementation specification**  
 **Project:** Ninth Age  
-**Last updated:** 2026-10-14  
+**Last updated:** 2026-12-06  
 **Scope:** Ascetic class fantasy, baseline combat loop, provisional capabilities, progression, specialisations and outstanding authoring decisions
+
+### Shared stat and equipment contract
+
+Use the [Character Stats and Progression PDD](../Character-Stats-and-Progression-PDD.md), [Combat System PDD](../Combat-System-PDD.md) and [Items, Equipment and Loot PDD](../Items-Equipment-and-Loot-PDD.md) for the direct Attack/Power, Defence, Resistance and Recovery catalogue and the Common/Uncommon/Rare equipment allowances. Class identity is expressed through authored base ability magnitudes, resource progression, talents, opportunity frequency and conversion efficiency rather than separate itemised hit/crit/haste ratings or passive avoidance. If this class uses Mana, ordinary substantive spells target 8–10% intrinsic Mana and the reference level-70 Mana split is 60% intrinsic/40% equipment. Intrinsic Recovery is class-authored by combat state; Injury Recovery has no intrinsic source. Active Dodge/Parry/Block use guaranteed eligible opportunities, not passive avoidance chances. Crit-specialised builds should not normally attain ~20% crit against contemporary targets until acquiring level-70 gear; exact conversion factors and rotation sustainability remain tuning. Existing class-specific mechanics and Cast Pressure rules remain distinct.
+
+---
 
 ## 1. Authority and design status
 
@@ -59,7 +65,7 @@ At level 10 a player chooses an active specialisation, but talent points may be 
 
 | Specialisation | Candidate role | Theme | Mechanical direction |
 |---|---|---|---|
-| Bulwark | Tank | Deflection, redirection and reactive defence | Survives and holds threat without relying on heavy armour or twitch-perfect parries. |
+| Bulwark | Tank | Active Block, redirection and reactive defence | Survives and holds threat without relying on heavy armour or twitch-perfect parries. |
 | Pugilist | Melee DPS | Combination pressure and speed | Uses Flow for offensive sequencing and finishing techniques. |
 | Harmonist | Support / possible healer hybrid | Balance and restorative Flow | Share rhythm and healing/mitigation; whether it can serve as main healer remains open. |
 

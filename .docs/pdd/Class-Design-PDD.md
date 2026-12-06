@@ -603,7 +603,7 @@ Voidbrand stealth is not Duellist stealth: Duellist uses stealth mainly as an op
 | Level | Spell | Function |
 |---|---|---|
 | **1** | **Chaos Bolt** | Ranged Chaos damage, generates Instability (Cataclyst-themed). |
-| **2** | **Brand** | Weapon-scaled melee Chaos damage, -Attack Power debuff for 6 sec, generates Instability; 6-sec cooldown (Voidbrand-themed). |
+| **2** | **Brand** | Weapon-scaled melee Chaos damage, -damage magnitude debuff (applicable damage family TBD) for 6 sec, generates Instability; 6-sec cooldown (Voidbrand-themed). |
 | **4** | **Crystallise** | 1-sec cast, 6-sec cooldown; costs Mana, reduces Instability, small shield (Fluxweaver-themed). Fluxweaver talents can accelerate the cast and improve absorption. |
 | **6** | **Winds of Wisdom** | Party Intelligence buff (utility). |
 | **8** | **Nullify** | Moderate-range interrupt, 15-sec cooldown, Voidbrand-themed. Fifteen seconds is the standard interrupt cooldown. |
@@ -620,7 +620,7 @@ These spells belong to the **base class** even when associated with a particular
 | **Fluxweaver** | **Dissipate** (channel Instability reduction and minor pulses healing allies); **Rewind** (restore damage suffered in previous **4 sec**, by drawing down Instability). | Master Instability-backed shields and group healing; ultimately reverse recent **health damage**, not statuses or full world state. |
 | **Voidbrand** | **Control Rift: Riftwalk** (teleport to active rift); **Superposition** (for **5 sec**, count as stealthed for **stealth-only abilities** but remain **visible/targetable**). | Extradimensional repositioning and strikes; culminate in more freely interleaved stealth-state combat. |
 
-The final talent(s) of a tree should **meaningfully alter the rotation**, not simply be a larger spell. Exact talent placement/capstones remain open. Spell ranks can continue through level 60 independent of tree culmination.
+The final talent(s) of a tree should **meaningfully alter the rotation**, not simply be a larger spell. Exact talent placement/capstones remain open. Spell ranks can continue through level 70 independent of tree culmination.
 
 ## 9.5 Outstanding design and implementation gaps
 
@@ -869,7 +869,7 @@ Themes:
 
 - Redirection
 - Counters
-- Deflection
+- Active Block, absorption and redirection
 - Defensive stance
 - Using enemy force against them
 
@@ -944,6 +944,22 @@ This table is **not yet an implementation specification**.
 ---
 
 # 14. Cross-Class Design Questions
+
+## Class-specific Cast Pressure and proficiency
+
+The [Combat System PDD](Combat-System-PDD.md) defines the shared per-cast Pressure accumulation rule. Incoming successful attacks contribute according to their own base duration, not damage. Cast durations are never extended by Pressure.
+
+| Class | Consequence at resolution |
+|---|---|
+| Sorcerer | Miscast probability |
+| Cleric | Reduced healing/damage output |
+| Occultist | Increased resource cost |
+| Naturalist | Reduced healing/damage output (provisional) |
+| Ranger | Additional miss chance |
+| Exemplar, Fighter, Duellist, Ascetic | None |
+
+Class/specialisation/talent modifiers may change Pressure conversion and the diminishing conversion of surplus Attack into critical chance. Critical strikes by players generate Injury; crit-specialised classes can exert greater sustained healing pressure, subject to target-wide Injury diminishing returns and NPC caps. Defence is useful across all PvP roles. Injury Healing removes Injury; healing magnitude remains separate. Haste is a flat percentage ability/aura/talent modifier, never an equipment stat. Baseline crit is 4%, with a 40% soft ceiling; class conversion factors and Pressure caps remain tunable. Standard endgame crit is ~10%; specialists reach 20–30% with level-70 equipment, not during ordinary levelling. Mana-using classes target 60% intrinsic/40% equipment at 70, standard casts 8–10% intrinsic Mana; class-specific intrinsic Health/Mana Recovery has separate combat/rest rates (reference 0.25%/0.75% per second). No intrinsic Injury Recovery. Use guaranteed active defensive opportunities rather than passive avoidance or shield Deflection. Use direct item stats and authored ability base magnitude; legacy primary attributes are not routine item stats. Existing class-specific systems such as Instability remain distinct.
+
 
 Several decisions need to be made at the system level rather than class-by-class.
 
@@ -1170,7 +1186,7 @@ The following principles are established design direction for all nine classes; 
 9. **Design in order:** (a) shared class + specialisation ability toolkit and interactions, (b) magical school(s) / Physical as appropriate, (c) ability names, icons, animation, visual effects and audio effects. Neither school themes nor presentation should determine the initial mechanical toolkit. **Once authored, every spell icon must conform to the [Radiant Slate Spell Icon Art Direction PDD](Spell-Icon-Art-Direction-PDD.md): a legible, distinctive, fully opaque, edge-to-edge painted square without baked UI frames or transparent backgrounds.**
 10. **Level-10 playable identity:** use roughly **5–7 learned combat abilities (including learnable combat passives) plus 1–2 learned utilities (including utility passives)** through level 10 as a flexible budget, excluding ranks and inherent class mechanics. Before choosing a specialisation, the base class must be mechanically enjoyable. Selecting an active specialisation at **level 10** grants an immediate identity-defining spell without talent investment. Balance cumulative trainer costs across classes so more passives or skills do not unfairly penalise early gold expenditure.
 11. **No early pull-deleting abilities:** lengthy cast / high-burst spells are principally mid-to-late progression tools. Balance against normal NPC health, not solely bosses. Establish meaningful gameplay decisions before introducing overwhelming opening attacks.
-12. **Talent mastery without artificial ten-level milestones:** talent trees build from their level-10 introduction toward advanced mastery and a **rotation-transforming culmination**, rather than simply granting a high-number nuke at the end. Fundamental role viability must precede the capstone; spell ranks continue through level 60.
+12. **Talent mastery without artificial ten-level milestones:** talent trees build from their level-10 introduction toward advanced mastery and a **rotation-transforming culmination**, rather than simply granting a high-number nuke at the end. Fundamental role viability must precede the capstone; spell ranks continue through level 70.
 
 The [Abilities and Talents PDD](Abilities-and-Talents-PDD.md) remains authoritative for how class abilities, automatic active-specialisation abilities and talent-granted abilities are acquired and persisted.
 

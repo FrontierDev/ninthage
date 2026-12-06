@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Party and raid formation, logical group identity, membership, leadership, roles, permissions, subgroups, markers, group visibility, shared quest credit, group-owned instances, disconnect/rejoin behaviour, cross-world grouping requirements, raid lockouts and world-boss participation eligibility  
-**Last updated:** 2026-10-06
+**Last updated:** 2026-12-06
 
 ---
 
@@ -203,6 +203,8 @@ The leader must explicitly convert the party to a raid first.
 ---
 
 ## 8. Raid Capacity
+
+The base game contains two introductory raids with an authored intended group size of **10 players** and minimum character level **60**. These are an optional casual-friendly weekly progression route towards the permanent level-70 cap, not a replacement for maximum-level raids. The content should remain accessible at 70. Encounter counts, exact minimum group size, scaling rules, attunements and loot tables remain to be authored.
 
 Raid size is **authored per raid/content definition**.
 
@@ -415,6 +417,9 @@ A ready check is informational and does not itself start an encounter.
 
 ## 18. Role Checks
 
+Raid readiness is principally a functional combat proficiency requirement, not an automatic item-level gate: damage dealers need Attack, tanks Defence and healers Injury Healing to manage Injury. Role checks remain declarations of intended roles, not enforcement of a minimum stat. Contemporary full-set Attack, Defence and Injury Healing reference progression is +10 per raid tier, with modest additive magnitude growth (prototype 2%). Validate sustainable Mana and Injury Healing under real rotations, limited Injury Recovery and active defensive opportunities; no automatic Injury decay when combat ends. Situational creature-type/attack-family Defence and school Resistance support encounter-specific gearing without compulsory item-level gates.
+
+
 Role checks are distinct from ready checks.
 
 They may be initiated by:
@@ -481,6 +486,9 @@ They are organisational markers, not persistent world objects.
 ---
 
 ## 21. Group UI Data Contract
+
+Group and raid combat presentation should make member Injury/healing suppression legible to healers alongside Health and relevant resources. The [Combat System PDD](Combat-System-PDD.md) owns Injury, healing removal and Pressure resolution; the [UI and UX PDD](UI-and-UX-PDD.md) owns presentation. Exact display/replication format remains implementation design.
+
 
 The group system must expose enough authoritative/member state for the client to present, where relevant:
 
@@ -931,6 +939,8 @@ Normal five-player dungeons have no lockout, as defined by the Dungeon PDD.
 Raids use authored lockouts.
 
 ### 43.1 Per-raid duration
+
+Both level-60 introductory raids have independent weekly (seven-day) lockouts. Award meaningful character XP per eligible boss completion to characters below level 70, subject to the raid's server-authoritative reward/lockout rules; no repeat XP farming within the same weekly eligibility window. The provisional full-clear XP budget per raid is equivalent to 2.5 hours of ordinary level-60 progression. Actual boss allocations, reset timing and binding semantics remain authored decisions. This specific weekly cadence does not impose a global weekly reset on other raids.
 
 Each raid definition authors an integer lockout duration:
 

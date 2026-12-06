@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Player-facing world structure, zones, settlements, routes, wilderness, exploration, barriers, points of interest and the relationship between geography and traversal  
-**Last updated:** 2026-10-05
+**Last updated:** 2026-12-06
 
 ---
 
@@ -259,6 +259,8 @@ Terrain compartmentalisation should be used where it improves the region rather 
 
 ## 6. Progression and Zone Access
 
+The permanent character cap is 70. Future content releases should add meaningful alternative routes and zones at lower, middle and upper level brackets, not just maximum-level territories. Existing zone ranges above the new cap, if any, require separate authoring review rather than automatic renumbering. Level 60 introduces two introductory 10-player raids and endgame-adjacent content; levels 63–70 deliberately overlap major storyline quests, high-level dungeons and pre-raid gearing. The exact geographic assignments and zone-level ranges remain content-authoring decisions.
+
 Zones may eventually have intended progression ranges.
 
 Those ranges are **not defined by this PDD**.
@@ -277,6 +279,8 @@ The consequences should normally arise from the actual world:
 - lack of nearby services.
 
 Where progression-gated access exists, it should have an in-world justification.
+
+Early progression routes should provide dependable access to basic weapon and defensive proficiency upgrades through quests, ordinary vendors or crafting. The Character Stats and Progression PDD owns the 10-to-20-second ordinary encounter TTK reference and resource-recovery model. Tune encounter density and nearby services against actual Health/Mana downtime; ensure access to food, drink and Injury-removing services or consumables where enemies generate Injury. Injury does not naturally disappear between encounters. These requirements do not prescribe new zone boundaries or mandatory level gates.
 
 ---
 
@@ -977,7 +981,7 @@ This PDD depends on or constrains:
 - **Open-World Events PDD** — public content placement;
 - **Factions and Reputation PDD** — political geography and hostile/friendly regions;
 - **Crafting and profession design** — resource distribution and profession-specific world opportunities;
-- **Character Stats and Progression PDD** — level progression through the world under the permanent level-60 model.
+- **Character Stats and Progression PDD** — level progression through the world under the permanent level-70 model.
 
 ---
 

@@ -3,7 +3,7 @@
 **Status:** Authoritative design index and project-level design baseline  
 **Project:** Ninth Age  
 **Scope:** Product-wide MMORPG design, subsystem ownership, PDD hierarchy, cross-system principles and unresolved product decisions  
-**Last updated:** 2026-10-28
+**Last updated:** 2026-12-06
 
 ---
 
@@ -111,6 +111,8 @@ When documents overlap, the following rules apply:
 The following principles form the current high-level product baseline.
 
 ### 4.1 MMORPG Structure
+
+The permanent character cap is **70**. Future patches add meaningful zones and alternative progression routes across lower and higher level brackets, rather than routinely raising the cap. Ordinary levelling has rapid early progression, a sustained plateau and terminal acceleration over levels 63–70. Level 60 is a soft endgame threshold: the base game includes two 10-player introductory raids with independent weekly lockouts and substantial experience rewards for below-cap players. Level 70 remains the true endgame. The Character Stats and Progression PDD owns numerical pacing targets.
 
 Ninth Age is a persistent multiplayer role-playing game built around:
 
@@ -292,6 +294,8 @@ Several class mechanics remain intentionally unresolved and must not be implemen
 
 ## 6.2 Combat System PDD — Existing
 
+Core combat now includes damage-proportional Injury, capped by target and subject to diminishing generation; healing reduction equals Injury / maximum Health, and Injury Healing removes Injury from raw healing. Player criticals generate Injury; NPCs may author Injury generation or zero. Players can reach 100% Injury; NPC caps protect encounter mechanics. No intrinsic Injury decay in either combat state: Injury Recovery comes only from equipment, talents and consumables. Class-specific Cast Pressure replaces conventional cast pushback: incoming attacks contribute one percentage point per second of base duration; Sorcerer miscast, Cleric output reduction, Occultist increased resolution cost, Naturalist provisional output reduction, Ranger additional miss. Other classes are exempt. Exact curves and caps are provisional.
+
 **Document:**
 
 - [Combat System PDD](pdd/Combat-System-PDD.md)
@@ -335,17 +339,17 @@ The project still needs explicit decisions on the exact baseline combat model be
 
 This document defines:
 
-- level 1–60 character progression;
-- the permanent level-60 cap;
+- level 1–70 character progression;
+- the permanent level-70 cap;
 - the RPE2-derived initial + (level - 1) × per-level progression architecture;
 - race and class stat/resource progression;
 - Strength, Dexterity, Stamina, Intelligence and Willpower;
 - multi-source derived statistics;
 - intrinsic versus effective resource maxima;
 - Health/Mana hybrid progression;
-- level-relative combat ratings with permanent level-60 reference;
+- opposed Melee/Ranged/Spell Attack versus Defence (including attack-family and creature-type bonuses); 100% parity hit, 4% base crit and diminishing surplus towards 40%, with class-specific conversion efficiency; Injury Healing removes Injury; seven equal-scale Resistances; guaranteed active Dodge/Parry/Block;
 - weapon-skill progression;
-- talent-point entitlement from level 10 through 60;
+- talent-point entitlement from level 10 through 70;
 - maximum-level progression without further character levels;
 - account-wide Legacy progression constraints.
 
@@ -378,6 +382,8 @@ Class-specific talent trees and ability lists may receive subordinate content do
 ---
 
 ## 6.5 Items, Equipment and Loot PDD — Existing
+
+Equipment progression uses direct Attack, Power, Defence, Injury Healing and other canonical stats; Common/Uncommon/Rare stat allowances constrain authoring independently of item rarity. Equipment supplies most Health; Mana targets 60% intrinsic/40% gear. Standard spells cost 8–10% of intrinsic Mana. Weapons cannot grant Health. Critical Damage is itemisable; independent Hit/Critical/Haste Ratings are not. Haste exists only as a flat percentage ability/aura/talent modifier independent of level, never an item stat.
 
 **Document:**
 
@@ -546,6 +552,8 @@ This should define:
 ---
 
 ## 7.6 Dungeon and Group Content PDD — Existing
+
+Progress later raid tiers at the permanent level-70 cap through +10 boss and contemporary full-set proficiency per tier, with provisional 2% additive magnitude growth; no automatic vertical growth of horizontal specialisation stats. Ordinary levelling TTK grows from ~10s to ~20s at level 20, then plateaus. Injury provides natural sustained pressure on tanks and healers; damage-to-Injury coefficients need not rise each tier. No mandatory item-level gate is implied by functional rating requirements. Diminishing returns preserve older content; verify healer requirements with tanks at parity.
 
 **Document:**
 
@@ -748,6 +756,8 @@ This document defines:
 ---
 
 ## 9.4 PvP PDD — Existing
+
+Defence matters for all PvP roles; critical-hit Injury and Injury Healing provide player-driven attrition and counterplay, with target-wide diminishing generation to mitigate crit stacking. Cast Pressure adds class-specific tactical disruption without extending cast duration.
 
 **Document:**
 
@@ -1229,8 +1239,7 @@ The project still needs a locked definition of:
 The project still needs explicit decisions on:
 
 - level structure;
-- level cap;
-- experience pacing;
+- final experience pacing and reward balance within the locked level-70 cap and saturating/terminal-acceleration model;
 - primary and secondary statistics;
 - endgame progression;
 - respecialisation.

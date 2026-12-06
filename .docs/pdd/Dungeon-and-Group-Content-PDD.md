@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Dungeons, five-player group content, encounter structure, dungeon pacing, difficulty modes, instance ownership, recovery, rewards, raids at a high level, and the relationship between instanced and open-world boss content  
-**Last updated:** 2026-10-05
+**Last updated:** 2026-12-06
 
 ---
 
@@ -497,6 +497,15 @@ Player count must not dynamically reduce boss health, enemy count or mechanic re
 
 # 21. Raid Scaling
 
+### Proficiency-led tier progression
+
+At the permanent level-70 cap, raise boss Attack and Defence by +10 per raid tier, with provisional 2% additive raw attack and resistance growth. Derive boss Health from target encounter duration and sustainable expected raid throughput rather than a fixed Health inflation rule. Attack is an intentional soft gearing requirement: undergeared damage dealers miss more and crit less. Undergeared tanks take more hits/crits and generate greater Injury on themselves from eligible incoming damage; healers need enough Injury Healing and sustainable Mana to remove it before sustained healing suppression overwhelms them. NPC Injury coefficients need not increase across tiers (25% is an illustrative baseline for eligible attacks). Not all enemies generate Injury.
+
+Injury accumulation can act as a natural soft enrage, while target-wide diminishing returns and individually authored NPC Injury caps prevent crit-heavy compositions from invalidating boss healing mechanics. Excess offensive/defensive rating has diminishing benefits in older content; Injury removal cannot exceed existing Injury. Do not substitute mandatory item-level gates for the intended combat proficiency requirement. Simulate fully geared and early-progression groups: if tank parity restores the same incoming damage, constant Injury coefficients do not guarantee rising healer requirements. Preserve existing introductory level-60 raid and pre-raid gearing plans. Limited Injury Recovery may support tanks but is never intrinsic. Use actual active-defence frequency, attack family and creature-type bonus Defence and relevant Resistance when balancing encounters. Validate 2–4 minute dungeon and 5–10 minute raid boss targets as provisional ranges.
+
+
+Base-game content includes two introductory 10-player raids accessible from level 60, each with an independent weekly lockout and substantial below-cap boss XP. The provisional clear-duration target is 60–90 minutes per raid. They are intended to give time-constrained players an efficient weekly alternative to ordinary levelling. Group size and lockout ownership remain with the Group and Raid Systems PDD; the Character Stats and Progression PDD owns XP pacing.
+
 Raids may support player-count scaling.
 
 A raid must nevertheless define a **minimum required player count**.
@@ -766,6 +775,8 @@ Low-level dungeons should still teach group combat concepts, but requirements sh
 
 # 36. Mid- and High-Level Dungeon Design
 
+High-level dungeons must support concurrent experience gain and pre-raid best-in-slot acquisition during levels 63–70. Selected rewards should be equippable before the cap and remain desirable at level 70. Late-game dungeons should remain useful after the cap; avoid making all sub-cap loot obsolete upon reaching 70.
+
 As classes gain fuller toolkits, dungeon encounters may increasingly expect:
 
 - tank positioning;
@@ -982,11 +993,11 @@ The following remain deliberately unspecified:
 - future difficulty-mode names;
 - future difficulty scaling;
 - future difficulty rewards;
-- raid size;
+- raid sizes other than the two established 10-player introductory raids;
 - raid maximum size;
 - raid scaling range;
 - raid role composition;
-- raid lockout duration;
+- raid lockout durations other than the weekly introductory-raid lockouts;
 - raid loot quantities;
 - detailed loot-distribution system;
 - detailed resurrection behaviour;

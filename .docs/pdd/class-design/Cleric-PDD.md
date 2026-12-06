@@ -2,8 +2,14 @@
 
 **Status:** Active class design baseline — named level 1–10 spells and specialisation milestones agreed; mechanics and values not yet fully specified or implemented  
 **Project:** Ninth Age  
-**Last updated:** 2026-10-17  
+**Last updated:** 2026-12-06  
 **Scope:** Cleric class fantasy, Interventions, Sermons, agreed level 1–10 spell roster, specialisation healing identities and milestone talents
+
+### Shared stat and equipment contract
+
+Use the [Character Stats and Progression PDD](../Character-Stats-and-Progression-PDD.md), [Combat System PDD](../Combat-System-PDD.md) and [Items, Equipment and Loot PDD](../Items-Equipment-and-Loot-PDD.md) for the direct Attack/Power, Defence, Resistance and Recovery catalogue and the Common/Uncommon/Rare equipment allowances. Class identity is expressed through authored base ability magnitudes, resource progression, talents, opportunity frequency and conversion efficiency rather than separate itemised hit/crit/haste ratings or passive avoidance. If this class uses Mana, ordinary substantive spells target 8–10% intrinsic Mana and the reference level-70 Mana split is 60% intrinsic/40% equipment. Intrinsic Recovery is class-authored by combat state; Injury Recovery has no intrinsic source. Active Dodge/Parry/Block use guaranteed eligible opportunities, not passive avoidance chances. Crit-specialised builds should not normally attain ~20% crit against contemporary targets until acquiring level-70 gear; exact conversion factors and rotation sustainability remain tuning. Existing class-specific mechanics and Cast Pressure rules remain distinct.
+
+---
 
 ## 1. Authority and design status
 
@@ -18,6 +24,12 @@ This document is subordinate to the [Class Design PDD](../Class-Design-PDD.md) a
 A direct practitioner of divine, soul and mind magic. A Cleric works on lives and consciousness rather than expressing belief through armed combat. Three distinct spiritual approaches must read as one coherent class without turning Holy, Spirit and Mind into unrelated casters.
 
 **Design boundary:** Unlike the Exemplar, the Cleric solves problems through spellcasting, preservation and spiritual intervention. Unlike an Occultist, power does not primarily come from bargaining with outside patrons; unlike a Sorcerer, power does not push primordial field limits.
+
+### Cast Pressure and combat proficiency (agreed 2026-12-05)
+
+Accumulated Cast Pressure reduces raw healing and damage magnitude on resolution, without changing cast duration. Reduced raw healing also reduces the Injury removed through Injury Healing. Injury Healing governs active Injury removal only; Healing Power governs magnitude. Sermons and Interventions retain their existing identities.
+
+Use the shared [Combat System PDD](../Combat-System-PDD.md): eligible incoming attacks add one percentage point per second of their own unmodified base swing/cast duration, not their damage magnitude; add contributions within the active cast and reset on completion, cancellation or interruption. Conversion and caps are tuneable. No equipment Haste or Pressure Resistance rating. Class/talent effects may modify surplus Attack-to-critical conversion and Pressure consequences; player criticals generate Injury subject to target-wide diminishing returns and NPC caps.
 
 ## 3. Class mechanic and expected combat loop
 

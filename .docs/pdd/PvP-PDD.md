@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Open-world faction PvP, server PvP rulesets, PvP flagging, Free-For-All PvP, duels, contest-zone objectives, structured PvP support, PvP death, seasonal rank progression, Honor, rewards and PvP-specific balance boundaries  
-**Last updated:** 2026-10-06
+**Last updated:** 2026-12-06
 
 ---
 
@@ -929,6 +929,13 @@ Exact treatment of durability from non-death PvP damage can be implemented consi
 
 ## 65. PvP Balance
 
+### Relative proficiency and attrition
+
+Use the shared [Combat System PDD](Combat-System-PDD.md) model in PvP. Defence is valuable for every role; bonus attack-family Defence supports situational specialisation: it suppresses incoming hit and critical probability and therefore critical Injury pressure. Player critical strikes generate damage-proportional Injury; Injury reduces healing received by Injury / maximum Health, persists across combat states without intrinsic decay, and can reach 100% on players. Injury Healing removes Injury from raw healing even at 100% suppression. Injury Recovery from equipment, talents and consumables provides limited passive removal. As healers exhaust resources, removal falls behind, creating player-driven anti-stalemate pressure rather than requiring a global dampening timer.
+
+Injury-generation diminishing returns operate on total target Injury, not each attacker, to limit stacking crit classes. Crit specialists still exert greater anti-sustain pressure. Test concentrated attacks, equal-rating critical baseline, mana sustainability and defensive rating disparities at small and large PvP scales. Diminishing returns do not guarantee that focused large groups cannot reach the cap quickly. Cast Pressure provides immediate class-specific disruption based on incoming attack timing, not cast-time knockback. Haste is not equipment-itemised. Health/Mana intrinsic recovery reference is 0.25% per second in combat and 0.75% outside combat; equipment recovery remains flat. Combat-state grace must prevent rapid PvP resource resets. Test low-Defence non-tanks, crit-focused builds, active defence and persistent Injury. Dedicated PvP rating or blanket dampening is not required by the core model; existing PvP-specific tuning mechanisms remain available if demonstrated necessary.
+
+
 PvP uses the normal class/ability/combat system.
 
 Ninth Age does not maintain an entirely unrelated PvP-only class kit by default.
@@ -1267,7 +1274,7 @@ The PvP design is correctly implemented when:
 2. A Normal-world player can deliberately enable PvP.
 3. A recent/active PvP participant cannot instantly clear their flag to avoid retaliation.
 4. A PvP-world player is always ordinarily PvP-eligible in the open world.
-5. A Level 60 character can legally attack a much lower-level enemy character on a PvP world.
+5. A Level 70 character can legally attack a much lower-level enemy character on a PvP world.
 6. Entering a city on a PvP world does not create player-vs-player immunity.
 7. City guards can still react through normal NPC hostility.
 8. Opposing-faction PvP-eligible players can attack each other.

@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Production release identity, client/server compatibility, network protocol versioning, gameplay-content revisioning, Addressables/CDN content delivery, asset-bundle architecture, hotfixes, persistent-data migrations, live-content activation, maintenance, rollback and release validation  
-**Last updated:** 2026-10-31
+**Last updated:** 2026-12-06
 
 ---
 
@@ -66,6 +66,8 @@ A client must know whether it is compatible with the world it is attempting to e
 A server must know which content and database state it is running.
 
 ### 3.2 Content hotfixing is a first-class architecture
+
+Product content releases must preserve the permanent level-70 character cap. New zones, quests and dungeons can expand any level bracket, including lower-level alternatives, alongside new maximum-level content. Do not treat cap increases or automatic obsolescence of earlier zones as the default patch model. Progression and itemisation changes remain governed by their respective PDDs.
 
 Balance data and presentation assets should be patchable without rebuilding executable code when the existing runtime already understands their schema.
 
@@ -565,6 +567,8 @@ Examples include:
 - item stats;
 - NPC stats;
 - recipe/loot values.
+
+For the revised combat-stat system, growth curves, conversion constants, reference budget prices/allowances and authored NPC/item/ability magnitudes are balance data where the runtime already supports them. New stat identities, creature-type qualification, guaranteed active defence semantics and Injury persistence are executable/schema changes wherever unsupported; do not deliver them solely through a content hotfix. Preserve stable definition identities and validate affected saved items, resources and client/server compatibility through the existing release rules. Reference budgets are authoring metadata, not client-authoritative combat values.
 
 ---
 

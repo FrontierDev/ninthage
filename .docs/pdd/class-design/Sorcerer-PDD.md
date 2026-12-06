@@ -2,8 +2,14 @@
 
 **Status:** Active design baseline — agreed level 1–10 kit and specialisation identity; values not yet fully balanced or implemented  
 **Project:** Ninth Age  
-**Last updated:** 2026-10-16  
+**Last updated:** 2026-12-06  
 **Scope:** Class-first Sorcerer toolkit, Instability, level-10 playable slice, roles, specialisation talent milestones and unresolved balance
+
+### Shared stat and equipment contract
+
+Use the [Character Stats and Progression PDD](../Character-Stats-and-Progression-PDD.md), [Combat System PDD](../Combat-System-PDD.md) and [Items, Equipment and Loot PDD](../Items-Equipment-and-Loot-PDD.md) for the direct Attack/Power, Defence, Resistance and Recovery catalogue and the Common/Uncommon/Rare equipment allowances. Class identity is expressed through authored base ability magnitudes, resource progression, talents, opportunity frequency and conversion efficiency rather than separate itemised hit/crit/haste ratings or passive avoidance. If this class uses Mana, ordinary substantive spells target 8–10% intrinsic Mana and the reference level-70 Mana split is 60% intrinsic/40% equipment. Intrinsic Recovery is class-authored by combat state; Injury Recovery has no intrinsic source. Active Dodge/Parry/Block use guaranteed eligible opportunities, not passive avoidance chances. Crit-specialised builds should not normally attain ~20% crit against contemporary targets until acquiring level-70 gear; exact conversion factors and rotation sustainability remain tuning. Existing class-specific mechanics and Cast Pressure rules remain distinct.
+
+---
 
 ## 1. Authority and implementation status
 
@@ -31,6 +37,12 @@ Instability generation, natural decay, current value and self-damage should be p
 
 **Surge is not a second resource.** The earlier resource/stat of that name is deprecated in the intended design; **Surge** is now a Cataclyst talent spell.
 
+### Cast Pressure and combat proficiency (agreed 2026-12-05)
+
+Accumulated Cast Pressure gives additional miscast probability on resolution; a miscast consumes ordinary resources and produces no spell effect. This is separate from Instability and does not change cast duration. Fluxweaver shielding/indirect healing and Rewind retain their authored identities; interaction with Injury for absorption and special healing is unresolved.
+
+Use the shared [Combat System PDD](../Combat-System-PDD.md): eligible incoming attacks add one percentage point per second of their own unmodified base swing/cast duration, not their damage magnitude; add contributions within the active cast and reset on completion, cancellation or interruption. Conversion and caps are tuneable. No equipment Haste or Pressure Resistance rating. Class/talent effects may modify surplus Attack-to-critical conversion and Pressure consequences; player criticals generate Injury subject to target-wide diminishing returns and NPC caps.
+
 ## 3. Level 1–10 shared class toolkit
 
 All seven of these are **class-wide spells**, available to Cataclyst, Fluxweaver and Voidbrand. The specialisation association describes the theme, **not** a spell-use restriction. Level-10 spells are learned as shared class abilities; specialisation-only spells are listed separately below. Exact trainer costs, ranks, unconfirmed cooldowns/ranges and effect coefficients are not yet fixed.
@@ -38,7 +50,7 @@ All seven of these are **class-wide spells**, available to Cataclyst, Fluxweaver
 | Level | Spell | Theme | Mechanical design / known parameters |
 |---|---|---|---|
 | **1** | **Chaos Bolt** | Cataclyst | Baseline ranged **Chaos** damage; generates Instability. First resource-building offensive spell. |
-| **2** | **Brand** | Voidbrand | **Melee-range Chaos** damage based on weapon damage; reduces target **Attack Power for 6 sec**, generates Instability; **6-sec cooldown**. From level 10, receives an **additional damage effect when cast while Phase Shift or Superposition is active**; baseline effect remains available to every Sorcerer. Magnitude TBD. |
+| **2** | **Brand** | Voidbrand | **Melee-range Chaos** damage based on weapon damage; reduces target **damage magnitude (applicable damage family TBD) for 6 sec**, generates Instability; **6-sec cooldown**. From level 10, receives an **additional damage effect when cast while Phase Shift or Superposition is active**; baseline effect remains available to every Sorcerer. Magnitude TBD. |
 | **4** | **Crystallise** | Fluxweaver | **1-sec cast**, **6-sec cooldown**; costs Mana, reduces Instability and grants a **small absorption shield**. |
 | **6** | **Winds of Wisdom** | General class utility | **Party-wide Intelligence buff**; exact magnitude, duration and cost undecided. |
 | **8** | **Nullify** | Voidbrand | **Interrupt**, **moderate range**, **15-sec cooldown** (the common interrupt cadence). Precise range and any lockout duration undecided. |
@@ -50,7 +62,7 @@ Level-10 shared kit: **six active combat spells and one party utility**. After t
 ### 3.1 Placeholder spell descriptions
 
 - **Chaos Bolt:** "Hurl unstable Chaos energy at an enemy, dealing damage and generating Instability."
-- **Brand:** "Strike an enemy in melee range with chaotic magic, dealing weapon-scaled Chaos damage and reducing its Attack Power for 6 seconds. Generates Instability."
+- **Brand:** "Strike an enemy in melee range with chaotic magic, dealing weapon-scaled Chaos damage and reducing its damage magnitude (applicable damage family TBD) for 6 seconds. Generates Instability."
 - **Crystallise:** "Crystallise unstable magic into a protective barrier, reducing your Instability and absorbing a small amount of damage."
 - **Winds of Wisdom:** "Call forth a gentle current of magical wind that sharpens the minds of your party, increasing their Intelligence."
 - **Nullify:** "Disrupt a target's spellcasting, interrupting its current cast."
@@ -63,7 +75,7 @@ Crystallise **talents** may reduce its cast time and increase shield absorption;
 
 ### 3.2 Initial shared combat loop
 
-Start with Chaos Bolt for ranged pressure and Instability generation; use Brand when close-quarters action and Attack Power suppression are advantageous. Choose when to cast Crystallise to reduce Instability and absorb damage. Use Nullify for enemy casts. At level 10, create a rift and decide when to sacrifice it using Control Rift: Nova.
+Start with Chaos Bolt for ranged pressure and Instability generation; use Brand when close-quarters action and damage magnitude (applicable damage family TBD) suppression are advantageous. Choose when to cast Crystallise to reduce Instability and absorb damage. Use Nullify for enemy casts. At level 10, create a rift and decide when to sacrifice it using Control Rift: Nova.
 
 No level-1–10 ability should be tuned as an opening nuke that removes most of a normal enemy's health; high-powered burst/very long casts belong later in progression. A meaningful early toolkit is preferable to an overloaded one.
 
@@ -117,7 +129,7 @@ Locus is initially **one marked ally**, potentially including the caster; exact 
 
 **Design principle (approved):** Voidbrand's repeated stealth-state combat should **modify selected shared Sorcerer spells**, not depend exclusively on new spec-locked attack buttons. An ability identified with the Voidbrand theme may be learned by *every* Sorcerer, preserve its full baseline effects for Cataclyst and Fluxweaver, and gain an additional authored effect **while the caster has actual Phase Shift invisibility or the stealth-qualifying Superposition state**. The conditional effects are part of the Voidbrand combat identity; they are **not** restrictions on acquiring the class-wide spell.
 
-**Confirmed first example — Brand:** When cast from **Phase Shift or Superposition**, Brand deals **additional damage**, on top of its normal weapon-scaled Chaos damage, six-second Attack Power reduction and Instability generation. The extra damage coefficient or formula is undecided. This interaction must be available with **Phase Shift at level 10**; it must **not require a later talent** to make Voidbrand's first ten levels feel complete. Superposition provides a later alternate way to access that same conditional bonus while **remaining visible**.
+**Confirmed first example — Brand:** When cast from **Phase Shift or Superposition**, Brand deals **additional damage**, on top of its normal weapon-scaled Chaos damage, six-second damage magnitude (applicable damage family TBD) reduction and Instability generation. The extra damage coefficient or formula is undecided. This interaction must be available with **Phase Shift at level 10**; it must **not require a later talent** to make Voidbrand's first ten levels feel complete. Superposition provides a later alternate way to access that same conditional bonus while **remaining visible**.
 
 **Spell-state contract:**
 
@@ -133,7 +145,7 @@ Locus is initially **one marked ally**, potentially including the caster; exact 
 
 ## 5. Specialisation milestone philosophy
 
-The level-10 spells are **introductions**, not talent-tree culminations. Do **not** mandate new conceptual milestones every 10 character levels: each tree advances from **introduction → advanced mastery → rotation-transforming culmination**, while ability **ranks** continue to be learned through level 60.
+The level-10 spells are **introductions**, not talent-tree culminations. Do **not** mandate new conceptual milestones every 10 character levels: each tree advances from **introduction → advanced mastery → rotation-transforming culmination**, while ability **ranks** continue to be learned through level 70.
 
 **Cataclyst:** (1) learn to generate Instability quickly; (2) gain power from high Instability; (3) push magical limits and survive, with a fundamentally altered high-risk rotation.
 
@@ -225,7 +237,7 @@ Phase 2's **Core Playable Vertical Slice** should demonstrate the **Sorcerer lev
 6. Verify the authoritative server owns Instability changes, health/shield events, time-window damage history (when Rewind is implemented), cast interrupt validation and visibility/stealth eligibility.
 7. Verify level-10 play is engaging **before** advanced talents, and no class-specific group utility becomes mandatory.
 
-Later talent-tree spells are *design targets*, **not Phase 2 prerequisites**. Character spell ranks continue through level 60, independently of when talent mastery culminates.
+Later talent-tree spells are *design targets*, **not Phase 2 prerequisites**. Character spell ranks continue through level 70, independently of when talent mastery culminates.
 
 ## 10. Open design decisions
 

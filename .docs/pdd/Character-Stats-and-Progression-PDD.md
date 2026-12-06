@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Character levels, experience, stat progression, primary and derived statistics, resources, ratings, weapon skills, talent-point cadence, maximum-level progression, Legacy progression and long-term character power structure  
-**Last updated:** 2026-10-06
+**Last updated:** 2026-12-06
 
 ---
 
@@ -25,7 +25,7 @@ It is authoritative for:
 - combat-rating level scaling;
 - weapon-skill progression;
 - talent-point acquisition cadence;
-- progression after level 60;
+- progression after level 70;
 - the high-level account-wide Legacy progression contract;
 - the relationship between intrinsic character power and equipment power.
 
@@ -51,7 +51,7 @@ The stat and resource progression architecture used by **RPEngine2** is the prim
 
 RPE2 has already been exercised across:
 
-- level-60 character progression;
+- level-60 character progression (RPE2 reference, not the Ninth Age cap);
 - multiple classes;
 - race and class stat contributions;
 - Health and Mana progression;
@@ -72,7 +72,7 @@ Ninth Age does **not** inherit RPE2's exact numerical coefficients simply becaus
 RPE2 was deliberately balanced around a WoW-like stat scale. Ninth Age may choose different:
 
 - level-1 values;
-- level-60 values;
+- level-70 values;
 - Health/Mana coefficients;
 - class growth rates;
 - rating requirements;
@@ -84,7 +84,7 @@ RPE2 was deliberately balanced around a WoW-like stat scale. Ninth Age may choos
 
 ### 3.1 Permanent level cap
 
-Level 60 is a permanent foundational cap.
+Level 70 is a permanent foundational cap.
 
 Future content does not require raising the level cap.
 
@@ -121,7 +121,7 @@ Endgame progression develops the established character through:
 - mastery;
 - Legacy.
 
-Level 60 should not become the start of an infinite replacement level system.
+Level 70 should not become the start of an infinite replacement level system.
 
 ### 3.5 Account progression must not invalidate fresh characters
 
@@ -139,7 +139,7 @@ Ninth Age has three distinct long-term progression layers.
 
 Character-specific progression includes:
 
-- level 1–60;
+- level 1–70;
 - experience;
 - race/class stat growth;
 - weapon skills;
@@ -148,7 +148,7 @@ Character-specific progression includes:
 
 ### 4.2 Maximum-level character progression
 
-At level 60, progression continues through systems such as:
+At level 70, progression continues through systems such as:
 
 - equipment;
 - raid and dungeon progression;
@@ -182,7 +182,7 @@ Characters begin at:
 
 The maximum character level is:
 
-**Level 60**
+**Level 70**
 
 A character's level is persistent and server-authoritative.
 
@@ -191,13 +191,13 @@ Levels are integer values.
 A character cannot:
 
 - fall below level 1;
-- exceed level 60 through ordinary progression.
+- exceed level 70 through ordinary progression.
 
 ---
 
-## 6. Permanent Level-60 Cap
+## 6. Permanent Level-70 Cap
 
-Level 60 is not merely the launch cap.
+Level 70 is not merely the launch cap.
 
 It is the intended permanent character-level ceiling for Ninth Age.
 
@@ -205,8 +205,8 @@ Future expansions/content updates should use other progression systems rather th
 
 There is no planned:
 
-- level 70 expansion;
 - level 80 expansion;
+- further character-level expansions;
 - prestige level reset;
 - infinite paragon level;
 - post-cap stat level.
@@ -217,7 +217,7 @@ A future design change to the level cap would therefore be a major product revis
 
 ## 7. Experience State
 
-Before level 60, a character stores:
+Before level 70, a character stores:
 
 - current level;
 - experience earned within that level.
@@ -237,42 +237,47 @@ This allows one reward to cause multiple level-ups where legitimate.
 
 ## 8. Experience Curve
 
-The XP requirement increases with level.
+The authoritative design target is expected **time per level**, independently of numerical XP requirements and XP acquisition rates. The curve is cap-independent in shape: rapid early progression, smooth saturation towards a long plateau, and accelerating duration over the final 10% of level transitions. At the permanent cap of 70, the final seven transitions are levels 63–70.
 
-The current ExperienceCalculator already provides an accelerating 1–60 curve and is a valid implementation foundation.
+A suitable provisional design model is exponential saturation plus a quadratic terminal acceleration; the exact coefficients and integer XP thresholds remain balance data. Derive required XP from the target duration multiplied by expected XP/hour for level-appropriate ordinary content. Reward scaling is a separate balance curve. The existing ExperienceCalculator is a generated 1–60 prototype, not the approved final pacing model. No ordinary character XP is required at 70.
 
-The exact per-level XP table remains balance data.
-
-The design requirements are:
-
-- early levels progress relatively quickly;
-- requirements rise smoothly;
-- later levels require materially more play;
-- there should be no unexplained discontinuities;
-- level 60 requires no further ordinary character XP.
-
-The XP curve should be validated against real authored content rather than treated as correct solely because the mathematical curve looks plausible.
+Late acceleration is deliberate: the final levels should encourage substantial storyline completion and repeated dungeon participation for pre-raid best-in-slot equipment rather than merely delaying endgame. Level 60 is a soft endgame threshold, not a second character cap.
 
 ---
 
 ## 9. Levelling Pace
 
-Ninth Age is intended to have a substantial levelling journey rather than a short tutorial before endgame.
+The initial first-character balancing target is **192.675 hours (about 8.03 days /played)** from level 1 to 70. Level 60 is reached at 143.675 hours (about 5.99 days); levels 60–70 take 49 hours, and levels 63–70 take 40.6 hours (about 21.1% of total playtime).
 
-The exact target hours for a normal first character remain a tuning decision.
+The following design-time checkpoints give hours to advance from the listed current level; interpolate linearly between listed levels and sum the 69 transitions for the total.
 
-The earlier working direction of a long-form, Classic-style journey remains useful for testing, but the PDD does not lock an exact hour count before enough world/quest content exists to measure it.
+| Current level | Hours to next level |
+|---:|---:|
+| 1 | 0.25 |
+| 5 | 1.20 |
+| 10 | 2.00 |
+| 15 | 2.40 |
+| 20 | 2.60 |
+| 25 | 2.70 |
+| 30 | 2.75 |
+| 35 | 2.77 |
+| 40 | 2.79 |
+| 45 | 2.80 |
+| 50 | 2.80 |
+| 55 | 2.80 |
+| 60 | 2.80 |
+| 62 | 2.80 |
+| 63 | 2.95 |
+| 64 | 3.40 |
+| 65 | 4.15 |
+| 66 | 5.20 |
+| 67 | 6.55 |
+| 68 | 8.20 |
+| 69 | 10.15 |
 
-Levelling pace must be measured using:
+These are provisional balancing targets, not measured durations or final XP thresholds. Measure ordinary questing, open-world combat, dungeon participation, travel, exploration and realistic downtime. Do not tune solely against uninterrupted theoretical XP/hour.
 
-- normal questing;
-- open-world combat;
-- dungeon participation;
-- travel time;
-- exploration;
-- realistic player downtime.
-
-It must not be tuned solely against theoretical uninterrupted XP/hour.
+Two base-game 10-player raids become available at level 60, with independent weekly lockouts and substantial boss XP for eligible characters below 70. They provide a time-efficient weekly progression option for casual players; they remain optional and must not be mandatory prerequisites for level 70. A provisional budget is XP equivalent to 2.5 hours of ordinary level-60 progression per full raid (five hours for both), with a provisional 60–90 minute clear target per raid. Actual XP is fixed to the authored level-60 reward budget, not a fixed percentage of each recipient's current level; calendar weeks to cap cannot be specified until reward scaling is calibrated. The Group and Raid Systems PDD owns lockout rules.
 
 ---
 
@@ -351,7 +356,7 @@ Therefore:
 Level 1 = initialValue
 Level 2 = initialValue + perLevelValue
 ...
-Level 60 = initialValue + (59 × perLevelValue)
+Level 70 = initialValue + (69 × perLevelValue)
 ```
 
 This semantic applies wherever a progression entry is authored as:
@@ -443,20 +448,22 @@ For any linear progression:
 
 ```text
 perLevelValue =
-    (targetAt60 - initialValue) / 59
+    (targetAt70 - initialValue) / 69
 ```
 
 Designers may author the per-level value directly, but tools should make it easy to inspect at least:
 
 - level 1;
 - representative mid-level values;
-- level 60.
+- level 70.
 
 This prevents apparently small per-level differences from producing unintended endgame totals.
 
 ---
 
 ## 18. Primary Statistics
+
+**Legacy architecture under review:** Sections 18–25 describe the existing primary/derived-stat model. They do not authorise ordinary primary-attribute itemisation or override the explicit Attack, Defence, Power and resource contracts in §§35–39. Full removal of intrinsic primary attributes remains open.
 
 The core primary statistics are:
 
@@ -485,7 +492,7 @@ Its primary mechanical role is to contribute to:
 
 Potential derived relationships may include:
 
-- Melee Attack Power;
+- Melee Power;
 - Block-related power/rating;
 - Parry-related power/rating.
 
@@ -503,14 +510,14 @@ Its primary mechanical role is to contribute to:
 
 - ranged offensive power;
 - finesse melee power;
-- selected avoidance/critical ratings where appropriate.
+- selected active-defence or Attack modifiers only where consistent with the explicit new stat contract.
 
 Potential derived relationships may include:
 
-- Ranged Attack Power;
-- finesse Melee Attack Power;
-- Dodge Rating;
-- melee/ranged critical rating.
+- Ranged Power;
+- finesse Melee Power;
+- Dodge preservation;
+- Melee/Ranged Attack.
 
 Dexterity must not become universally dominant simply by contributing full-strength values to every offensive and defensive martial stat.
 
@@ -564,8 +571,8 @@ Its intended identity is primarily:
 
 Potential relationships include:
 
-- Healing Power;
-- Mana regeneration;
+- Healing;
+- Mana Recovery;
 - selected magical defensive ratings.
 
 The exact derived-stat mapping remains subject to class/combat balance, but Willpower must retain a distinct mechanical purpose from Intelligence.
@@ -589,7 +596,7 @@ DerivedStat =
 This allows designs such as:
 
 ```text
-Melee Attack Power =
+Melee Power =
     Strength contribution
   + Dexterity contribution
 ```
@@ -723,7 +730,7 @@ The exact:
 
 - direct Health progression;
 - Health-per-Stamina coefficient;
-- class level-60 Health targets;
+- class level-70 Health targets;
 
 remain balance values.
 
@@ -746,7 +753,7 @@ The exact:
 
 - direct Mana progression;
 - Mana-per-Intelligence coefficient;
-- class level-60 Mana targets;
+- class level-70 Mana targets;
 
 remain balance values.
 
@@ -803,108 +810,96 @@ A resource should not gain per-level scaling merely because Health and Mana do.
 
 ---
 
-## 35. Resource Regeneration
+## 35. Resource Recovery
 
-Regeneration may be:
+Health Recovery and Mana Recovery have class-authored intrinsic in-combat and out-of-combat rates based on intrinsic resource capacity, plus additive equipment/talent/consumable contributions. The reference rates are 0.25% intrinsic capacity per second in combat and 0.75% outside combat (three times the intrinsic combat rate). Equipment Recovery is expressed as resource units per five seconds and is equally effective in both states. Actual tick scheduling is implementation detail. Other class resources may author their own recovery or decay behaviour.
 
-- fixed;
-- derived from one or more stats;
-- modified by equipment/talents/effects.
+Injury Recovery has **no intrinsic contribution in either state**. It comes only from equipment, talents and consumables; Injury Healing is the separate active removal mechanism. No automatic out-of-combat or offline Injury decay. Death/reset and offline treatment of explicitly granted Recovery remain open. Health Recovery is provisionally subject to Injury's healing penalty and does not remove Injury. Avoid rapid combat resets in PvP; consumables and active healing remain important.
 
-Willpower is expected to be an important source for magical/resource sustain where appropriate.
-
-Exact regeneration formulas remain balance data.
-
-Resource regeneration must distinguish between:
-
-- intrinsic/base regeneration;
-- temporary modifiers;
-
-where an ability needs that distinction.
+Reference equipment at level 70: 50 Health Recovery and 20 Mana Recovery per five seconds. Injury Recovery is Rare: ordinarily zero, moderate investment 2, focused 5, dedicated 10, extreme 15 per five seconds (not caps). At level 70, 2700 intrinsic/9000 total Health and 3600 intrinsic/6000 total Mana yield 16.75/30.25 HP/s and 13/31 Mana/s in/out of combat including reference equipment. Full-pool recovery outside combat is approximately 298 s and 194 s respectively, before Injury or other effects.
 
 ---
 
-## 36. Equipment Contributions
+## 36. Equipment Contributions and Reference Growth
 
-Equipment adds to the character's authored intrinsic progression rather than replacing it.
+Health is predominantly equipment-derived: provisional standard level-70 target 2700 intrinsic + 6300 equipment = 9000; tank reference 3260 + 8740 = 12000. Mana uses **60% intrinsic, 40% equipment** at the standard level-70 reference: 3600 + 2400 = 6000. Normal spell costs are authored as percentages of intrinsic Mana unless explicitly specified otherwise; standard substantive casts target 8–10% (efficient/expensive abilities can differ). Equipment capacity does not increase intrinsic costs or intrinsic Recovery.
 
-A naked level-60 character should be materially stronger than a low-level character because level/class/race progression is real.
+Use linear proficiency and accelerating magnitude during levelling. The following is a provisional authoring reference, not a runtime dependency on Health. Let x=(L-1)/69, H_intrinsic=100+2600*x^2, M_intrinsic=180+3420*x^1.65. Interpolate total Health between checkpoints; g(L)=(H_target-H_intrinsic)/6300. Existing linear progression entries retain level-one semantics; support authored nonlinear resource curves rather than changing the meaning of perLevelValue.
 
-At the same time, equipment should be a substantial source of practical level-60 combat power.
+| Level | Standard total Health | Reference ordinary NPC TTK (seconds) |
+|---:|---:|---:|
+| 1 | 100 | 10 |
+| 10 | 450 | ~15 |
+| 20 | 1100 | 20 |
+| 30 | 2000 | 20 |
+| 40 | 3300 | 20 |
+| 50 | 4900 | 20 |
+| 60 | 6800 | 20 |
+| 70 | 9000 | 20 |
 
-The exact percentage split between:
+Magnitude equipment reference at level L = level-70 reference times g(L). At 70: 600 relevant Power; 2400 Mana; 250/500/1000 Physical Resistance for Light/Medium/Heavy Armour; 250/500/750/1000 for moderate/focused/dedicated/extreme individual resistance specialisation; 250 Block on a reference shield tank. Ordinary non-physical Resistance is typically 0–100 per school. Baseline Injury Healing 800, provisionally scaled by g(L). Recovery values in §35 use g(L). Starter items need authored minimum values despite zero magnitude reference at level 1.
 
-- intrinsic character power;
-- equipment power;
+Provisional reference raw throughput Q=8+352*x^1.65+240*g(L), reaching 600 at 70 (360 authored ability throughput plus 240 equipment contribution). This is a normalised throughput benchmark, not a sustainable rotation guarantee. Calibrate actual rotations, weapon/ability coefficients, resource expenditure and downtime independently.
 
-is an item/combat balance decision.
+For ordinary NPCs use provisional smoothstep TTK: u=min(1,(L-1)/19), TTK=10+10*(3*u^2-2*u^3). Author NPC durability from expected effective player DPS times target duration; NPC outgoing damage is independently tuned. Preserve existing XP/time-to-level targets by calibrating rewards against actual encounter and recovery duration. Early equipment deficits are particularly punitive: guarantee access to adequate starter and early proficiency equipment, and rapid weapon-skill catch-up. The Items PDD owns budgets.
 
-The Items PDD remains authoritative for item-level and stat-budget rules.
+### 36.1 Numerical authoring checkpoints (provisional)
 
----
+Values evaluated directly from the reference equations, rounded only for display. Martial/Spell Attack columns show equipment contribution assuming trained weapon skill and standard surplus; Recovery columns include reference equipment and show in-combat/out-of-combat units per second. These are independent role references, not a single equipment set. At level 1 explicit starter minimums still apply.
 
-## 37. Combat Ratings
+| Level | Intrinsic Health | Total Mana | Equipment Power | Equipment Martial/Spell Attack | Injury Healing | Raw DPS/HPS | TTK (s) | Health/s IC/OOC | Mana/s IC/OOC |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 100 | 180 | 0 | 3/2 | 0 | 8.0 | 10.0 | 0.25/0.75 | 0.45/1.35 |
+| 10 | 144 | 415 | 29 | 33/23 | 39 | 31.9 | 14.6 | 0.85/1.57 | 0.94/2.43 |
+| 20 | 297 | 893 | 76 | 66/46 | 102 | 80.5 | 20.0 | 2.02/3.50 | 1.98/4.91 |
+| 30 | 559 | 1547 | 137 | 98/68 | 183 | 147.1 | 20.0 | 3.69/6.48 | 3.41/8.40 |
+| 40 | 931 | 2417 | 226 | 131/91 | 301 | 235.6 | 20.0 | 6.09/10.74 | 5.29/12.86 |
+| 50 | 1411 | 3453 | 332 | 164/114 | 443 | 341.0 | 20.0 | 9.07/16.12 | 7.53/18.15 |
+| 60 | 2001 | 4650 | 457 | 197/137 | 609 | 462.7 | 20.0 | 12.62/22.62 | 10.10/24.21 |
+| 70 | 2700 | 6000 | 600 | 230/160 | 800 | 600.0 | 20.0 | 16.75/30.25 | 13.00/31.00 |
 
-Raw combat ratings and final percentage outcomes are distinct concepts.
-
-Examples may include:
-
-- Hit Rating;
-- Critical Rating;
-- Dodge Rating;
-- Parry Rating;
-- Block Rating;
-- Haste Rating;
-- Critical Resistance;
-- school-specific resistance ratings where the combat system uses them.
-
-The same raw rating should not necessarily produce the same percentage at every character level.
-
----
-
-## 38. Level-Relative Rating Conversion
-
-Ninth Age uses a level-relative rating conversion model.
-
-The permanent reference level is:
-
-**60**
-
-This is especially suitable because the character level cap is not intended to increase.
-
-Conceptually:
-
-```text
-percentage =
-    rating / ratingRequiredPerPercent(level)
-```
-
-The exact rating curve remains data/balance.
+At level 70, 9% intrinsic Mana costs 324 per cast. Continuous 2.5-second casting spends 129.6 Mana/s; with 13 Mana/s reference combat Recovery the net cost is 116.6 Mana/s, giving approximately 51.5 seconds of continuous expenditure from a full 6000 Mana pool. This is a continuous approximation, not a sustainable raid rotation. Test actual class rotations, efficient/free actions, class restoration and consumables before declaring the 600 raw HPS benchmark sustainable.
 
 ---
 
-## 39. Current Combat-Rating Formula
+## 37. Canonical Combat Statistics
 
-The current implementation uses:
+The ordinary equipment catalogue is defined in the Items PDD: Melee/Ranged/Spell Attack; Melee/Ranged/Spell Power; Healing Power; Injury Healing; Defence and Bonus Melee/Ranged/Spell Defence; Health, Mana; Physical/Air/Earth/Fire/Water/Light/Shadow Resistance; Dodge, Parry, Block; Critical Damage; Health/Mana/Injury Recovery; Attack and Defence bonuses against authored creature types.
 
-```text
-ratingPerPercent =
-    baseRatingPerPercent
-  × (level / 60)^1.5
-```
+Attack is offensive proficiency; Power is equipment magnitude. Abilities retain authored base damage/healing. Defence is universal plus attack-family and creature-type bonuses. Attack-family and damage-school identity are independent. No standalone Hit, Critical Strike, Healing Critical, Critical Resistance or Haste item rating. Haste is a flat authored ability/aura/talent percentage only.
 
-with a minimum rating requirement.
+Intrinsic Martial Attack = 2 times relevant weapon skill for Melee or Ranged; intrinsic Spell Attack = 3 times character level for all classes. No intrinsic Defence or Injury Healing. Power comes from equipment and explicit modifiers, not a mandatory intrinsic stat; ability base magnitude is separate. Dodge/Parry/Block modify guaranteed active opportunities, never passive avoidance probabilities. Block replaces Deflection. All seven Resistances share the same scale and conversion.
 
-This is a useful prototype and preserves the correct design principle.
+The existing primary attributes and derived-stat engine remain legacy architecture under review; the new routine equipment catalogue uses direct combat statistics, not primary-attribute proxies. Removal of primary attributes from all intrinsic character data has not been approved; do not let legacy derived relationships double-count or contradict the explicit intrinsic values and equipment reference targets above.
 
-The exponent `1.5` is **not locked by this PDD**.
+---
 
-The final curve should be calibrated against:
+## 38. Relative Proficiency and Raid Progression
 
-- level-appropriate item budgets;
-- level-60 gear progression;
-- desired hit/crit/avoidance values;
-- low-level usability.
+Ordinary NPC Attack and Defence reference = 5 * actual level, with authored encounter overrides. At 70, baseline NPC proficiency is 350. Standard player Attack reference reaches NPC Defence +20 (370); a standard martial set contributes 230 (140 intrinsic) and spell set 160 (210 intrinsic). A reference tank has Defence 370 from equipment. During levelling interpolate the standard surplus from 0 at level 1 to +20 at 70, using appropriate integer authoring. Critical specialists acquire class/talent conversion gradually and should not normally reach ~20% crit against contemporary enemies until acquiring level-70 gear; standard endgame target ~10%, dedicated critical builds 20–30%. Against weaker enemies probabilities may be higher.
+
+Raid tier T=0 denotes level-70 pre-raid equipment. Target boss Attack/Defence and contemporary full-set Attack, Defence and Injury Healing increase by +10 per tier (not +10 per item or per bonus subtype); boss reference 350+10*T. Reference equipment magnitudes and boss raw attack magnitude grow modestly; prototype additive factor f=1+0.02*T relative to tier 0. Intrinsic resource capacity and costs are unchanged. Boss Health is derived from intended encounter duration and expected raid throughput. Do not automatically scale Critical Damage, Dodge, Parry or creature-type bonus proficiency with tier. Bonus attack-family Defence redistributes baseline Defence. Resistance and Recovery magnitudes, including Block, use modest additive growth. Exact tier growth and encounter calibration remain provisional; no new character levels or compulsory item-level gate.
+
+### 38.1 Raid-tier reference checkpoints (provisional)
+
+Tier 30 is a long-horizon sensitivity check, not a content limit. Equipment Power, Heavy Physical Resistance, standard maximum Health/Mana and Recovery follow the additive magnitude reference; tank Defence follows the standard Attack column, not the standard Health column. Injury removal assumes continuous reference raw HPS, existing Injury and no overhealing/eligibility restriction; it is a capacity estimate, not guaranteed sustainable output. Last column is full-pool out-of-combat recovery in seconds (Health / Mana), ignoring Injury.
+
+| Tier | Boss proficiency | Standard player Attack / tank Defence | Injury Healing | Standard Health | Mana | Equipment Power | Heavy Physical Resistance | Raw DPS/HPS | Injury removal/min | Recovery seconds HP / Mana |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 350 | 370 | 800 | 9000 | 6000 | 600 | 1000 | 600.0 | 600.0 | 297.5 / 193.5 |
+| 1 | 360 | 380 | 810 | 9126 | 6048 | 612 | 1020 | 604.8 | 611.1 | 299.7 / 194.6 |
+| 5 | 400 | 420 | 850 | 9630 | 6240 | 660 | 1100 | 624.0 | 656.2 | 308.2 / 198.7 |
+| 10 | 450 | 470 | 900 | 10260 | 6480 | 720 | 1200 | 648.0 | 714.1 | 318.1 / 203.8 |
+| 20 | 550 | 570 | 1000 | 11520 | 6960 | 840 | 1400 | 696.0 | 835.2 | 336.4 / 213.5 |
+| 30 | 650 | 670 | 1100 | 12780 | 7440 | 960 | 1600 | 744.0 | 962.8 | 352.6 / 222.8 |
+
+Tier-entry validation: a standard T0 attacker with Attack 370 has 10% conditional crit against Defence 350, 7.27% against 360 and 4% against 370; the prototype critical specialist with Attack 390 and conversion 3.5 has 25%, 22.44%, 18.82%, 13.33% and 4% against Defence 350, 360, 370, 380 and 390 respectively, remaining hit-capped throughout. These are target-relative, not character-sheet universal probabilities. Check tiers behind and ahead, old-content longevity, low-Defence PvP, and the tendency for a fixed +10 proficiency step to become a smaller relative hit penalty as absolute ratings increase.
+
+---
+
+## 39. Conversion Reference
+
+Combat System PDD owns the actual resolution rules and prototype formulas. Hit is 100% at parity; critical baseline 4%, diminishing surplus conversion approaches 40%, with class-specific efficiency applied before conversion. Resistance conversion is shared across schools, with provisional K=1500 at 70; during levelling K(L)=1500*max(0.015,g(L)) based on actual attacker level (not effective raid proficiency). No additional level-difference hit penalty. Previous independent rating exponent is not the new combat formula. Fixed endgame constants do not rise with raid tier. Injury Healing uses the provisional 0.10*R/(R+4000) conversion. All candidate constants and item costs must be validated against rotation-level, raid, PvP and levelling models.
 
 ---
 
@@ -922,8 +917,8 @@ where the design intends a true percentage effect.
 
 The distinction is:
 
-- **rating-derived percentages** scale according to level;
-- **explicit percentage modifiers** mean exactly the authored percentage unless their system says otherwise.
+- **independent rating-derived percentages** may scale according to level; opposed attack outcomes depend on the target;
+- **explicit percentage modifiers** mean exactly the authored percentage unless their system says otherwise. Haste is a flat percentage from abilities, auras or talents only, with the same proportional effect at all levels; equipment does not grant it.
 
 ---
 
@@ -946,7 +941,7 @@ A newly learned/untrained weapon skill may begin at level 1 unless the class/rac
 
 Weapon skills should increase materially faster than full character levelling.
 
-Their purpose is to make proficiency and weapon familiarity matter, not to require replaying the entire 1–60 levelling journey for each weapon.
+Their purpose is to make proficiency and weapon familiarity matter, not to require replaying the entire 1–70 levelling journey for each weapon.
 
 The implementation should support catch-up behaviour when:
 
@@ -986,7 +981,7 @@ Talent points begin at:
 
 The character gains:
 
-**1 talent point per character level from level 10 through level 60**
+**1 talent point per character level from level 10 through level 70**
 
 Therefore:
 
@@ -995,9 +990,9 @@ Maximum Talent Points =
     max(level - 9, 0)
 ```
 
-At level 60:
+At level 70:
 
-**51 total talent points**
+**61 total talent points**
 
 This PDD owns the entitlement cadence.
 
@@ -1008,7 +1003,7 @@ The Abilities and Talents PDD owns:
 - rank costs;
 - respec;
 - specialisation rules;
-- how the 51 points may be allocated.
+- how the 61 points may be allocated.
 
 ---
 
@@ -1038,7 +1033,7 @@ At minimum, balance review should inspect:
 - early-game checkpoint;
 - mid-game checkpoint;
 - late-game checkpoint;
-- level 60.
+- level 70.
 
 For each class, inspect at least:
 
@@ -1052,24 +1047,24 @@ Exact class endpoint tables remain a balance artefact and are not locked in this
 
 ---
 
-## 47. No Post-60 Character Levels
+## 47. No Post-70 Character Levels
 
-At level 60:
+At level 70:
 
 - normal level XP progression stops;
-- XP does not create level 61;
+- XP does not create level 71;
 - XP does not automatically convert into permanent combat stats;
 - XP does not automatically create paragon/prestige levels.
 
 The level bar may cease to be a primary progression surface at cap.
 
-The game should not create a hidden level system that functionally defeats the permanent level-60 decision.
+The game should not create a hidden level system that functionally defeats the permanent level-70 decision.
 
 ---
 
 ## 48. Maximum-Level Progression Philosophy
 
-A veteran level-60 character should feel more established than a fresh level-60 character without requiring endless character levels.
+A veteran level-70 character should feel more established than a fresh level-70 character without requiring endless character levels.
 
 Progression may come from:
 
@@ -1130,7 +1125,7 @@ Legacy exists primarily to:
 Potential Legacy milestones may include:
 
 - reaching character-level milestones with different classes;
-- reaching level 60;
+- reaching level 70;
 - profession accomplishments;
 - exploration;
 - dungeon/raid achievements;
@@ -1271,7 +1266,7 @@ The current repository already contains useful foundations.
 Current behaviour already supports:
 
 - level 1 minimum;
-- level 60 maximum;
+- current level 60 maximum (must be migrated to 70);
 - per-level XP thresholds;
 - carry-over XP;
 - no further XP requirement at cap.
@@ -1312,7 +1307,7 @@ These are useful foundations.
 Current rating conversion already uses:
 
 - actor level;
-- permanent level-60 reference;
+- current hardcoded level-60 reference (must be migrated to the permanent level-70 design reference);
 - data-provided rating-per-percent input.
 
 The exact curve remains balanceable.
@@ -1335,11 +1330,13 @@ Current PlayerTalents already uses:
 max(level - 9, 0)
 ```
 
-which matches the intended 1-point-per-level cadence from 10–60.
+which matches the intended 1-point-per-level cadence from 10–70.
 
 ---
 
 ## 58. Required Implementation Changes
+
+The cap migration must align character XP, weapon-skill bounds, rating reference, talent entitlement, client cap presentation and master-server persistence constraints with level 70. Retain existing historical database migrations; introduce a forward migration for live constraints. Replace the prototype XP curve only after the reward and pacing budgets are authored. Level 60 remains an ordinary XP-bearing level.
 
 ### 58.1 Fix level-growth semantics
 
@@ -1427,7 +1424,7 @@ Designers need data-driven control over:
 - weapon-skill progression tuning;
 - Legacy milestones/perks once designed.
 
-Authoring tools should display resolved checkpoint values, especially level 1 and level 60.
+Authoring tools should display resolved checkpoint values, especially level 1 and level 70.
 
 ---
 
@@ -1436,8 +1433,8 @@ Authoring tools should display resolved checkpoint values, especially level 1 an
 The player-facing character/progression UI should clearly communicate:
 
 - character level;
-- XP progress before level 60;
-- level cap at 60;
+- XP progress before level 70;
+- level cap at 70;
 - primary stats;
 - important derived stats;
 - effective resource maxima;
@@ -1445,7 +1442,7 @@ The player-facing character/progression UI should clearly communicate:
 - available talent points;
 - major sources of stat changes where practical.
 
-At level 60, the UI should not imply that level 61 is pending.
+At level 70, the UI should not imply that level 71 is pending.
 
 Legacy should be presented as account-wide progression, not ordinary character XP.
 
@@ -1456,21 +1453,21 @@ Legacy should be presented as account-wide progression, not ordinary character X
 The following remain deliberately tuneable:
 
 - exact XP required per level;
-- target first-character 1–60 playtime;
+- final first-character pacing calibration against the initial 192.675-hour design target;
 - exact rested-XP rules;
 - exact race starting values;
 - exact class level-1 values;
-- exact class level-60 targets;
+- exact class level-70 targets;
 - exact per-level class coefficients;
 - exact Health-per-Stamina coefficient;
 - exact Mana-per-Intelligence coefficient;
 - exact Strength/Dexterity offensive coefficients;
 - exact Willpower-derived formulas;
-- exact regeneration formulas;
+- exact class-specific Recovery rates within the established combat/rest architecture;
 - exact rating conversion curve/exponent;
-- exact level-60 rating budgets;
+- exact level-70 rating budgets;
 - exact weapon-skill XP curve and catch-up rate;
-- exact intrinsic-vs-equipment power split;
+- exact class-specific Health targets and equipment magnitude curves (retain the agreed Mana split);
 - exact Legacy milestone catalogue;
 - exact Legacy perk catalogue;
 - exact Legacy point/allocation structure;
@@ -1485,10 +1482,10 @@ These values do not block the architecture defined by this document.
 The following are locked by this PDD:
 
 1. Characters begin at level 1.
-2. Level 60 is the permanent character-level cap.
+2. Level 70 is the permanent character-level cap.
 3. Future content is not expected to raise the level cap.
-4. Normal XP progression ends at level 60.
-5. Post-60 XP does not automatically create permanent combat-stat levels.
+4. Normal XP progression ends at level 70.
+5. Post-70 XP does not automatically create permanent combat-stat levels. Progression saturates before accelerating through levels 63–70; level 60 introduces optional weekly introductory raiding.
 6. The RPE2 stat/resource progression architecture is the default reference for Ninth Age.
 7. Ninth Age uses its own balance targets rather than copying RPE2's WoW-like coefficients.
 8. Ordinary linear progression uses `initialValue + ((level - 1) × perLevelValue)`.
@@ -1497,7 +1494,7 @@ The following are locked by this PDD:
 11. Race and class progression are separate.
 12. Stat and resource progression are conceptually separate.
 13. Race primarily establishes starting identity; class is the main long-term authored progression source.
-14. Primary stats are Strength, Dexterity, Stamina, Intelligence and Willpower.
+14. Existing intrinsic primary-stat definitions remain under review; routine equipment uses the direct combat-stat catalogue in the Items PDD.
 15. Stamina's core identity includes maximum Health.
 16. Intelligence's core identity includes maximum Mana and offensive/technical magic.
 17. Willpower has a distinct support/sustain/healing identity rather than duplicating Intelligence.
@@ -1507,20 +1504,20 @@ The following are locked by this PDD:
 21. Health and Mana use hybrid direct-resource + primary-stat-derived progression.
 22. Intrinsic/base resource maximum is distinct from effective maximum.
 23. Special class resources do not automatically scale like Health/Mana.
-24. Equipment contributes substantially to endgame power but does not replace intrinsic level/class progression.
+24. Equipment provides most reference level-70 Health; Mana targets 60% intrinsic/40% equipment; standard spells cost 8–10% of intrinsic Mana.
 25. Combat ratings are distinct from final percentage outcomes.
-26. Rating conversion is level-relative.
-27. Level 60 is the permanent rating reference level.
-28. The current `1.5` rating exponent is provisional rather than locked.
+26. Opposed Attack/Defence uses parity hit cap, 4% baseline crit and diminishing surplus toward 40%; Injury Healing removes Injury. Active defence is guaranteed when eligible; Injury Recovery has no intrinsic source.
+27. Level 70 is the permanent reference for applicable independent level-relative ratings; no separate level-difference hit penalty.
+28. Haste is never an equipment rating; reference conversion constants and cost curves are provisional.
 29. Weapon skills are character-specific progression tracks.
 30. Weapon-skill level cannot exceed character level.
 31. Weapon skills should progress faster than full character levelling.
 32. Weapon-skill catch-up must be supportable.
 33. Talent points begin at level 10.
-34. Characters gain one talent point per level from 10 through 60.
-35. A level-60 character therefore has 51 talent points before any future explicit system changes.
+34. Characters gain one talent point per level from 10 through 70.
+35. A level-70 character therefore has 61 talent points before any future explicit system changes.
 36. Level-scaled NPC baselines use the same level-1/per-level semantic.
-37. Level 60 progression continues through equipment, content, professions, reputation, access, mastery and convenience rather than new character levels.
+37. Level 70 progression continues through equipment, content, professions, reputation, access, mastery and convenience rather than new character levels.
 38. Maximum-level convenience/world-mastery unlocks are an intended progression direction.
 39. Legacy is a separate account-wide progression concept.
 40. Legacy exists primarily to reward account breadth and encourage alternate characters.
@@ -1559,17 +1556,17 @@ This PDD directly depends on or constrains:
 The Character Stats and Progression system satisfies this PDD when:
 
 1. New characters begin at level 1.
-2. No ordinary progression can raise a character above level 60.
-3. A level-60 character no longer accumulates ordinary character levels.
+2. No ordinary progression can raise a character above level 70.
+3. A level-70 character no longer accumulates ordinary character levels.
 4. Experience carries correctly across one or multiple level-ups.
-5. Level 60 cannot roll into level 61.
+5. Level 70 cannot roll into level 71.
 6. A progression entry with initial 100/per-level 10 resolves to 100 at level 1.
 7. The same entry resolves to 110 at level 2.
-8. The same entry resolves to 690 at level 60.
+8. The same entry resolves to 790 at level 70.
 9. Fractional per-level progression resolves without premature integer truncation.
 10. Race and class contributions can be inspected separately.
 11. A race may provide a level-1-only contribution using per-level 0.
-12. Class progression can define distinct level-60 stat profiles.
+12. Class progression can define distinct level-70 stat profiles.
 13. Player progression and level-scaled NPC progression use the same level-1/per-level semantic.
 14. Derived stats can depend on more than one source stat.
 15. Derived-stat cycles are rejected or surfaced rather than silently producing invalid values.
@@ -1580,21 +1577,21 @@ The Character Stats and Progression system satisfies this PDD when:
 20. The system can expose intrinsic/base maximum Health/Mana separately from effective maximum.
 21. An effect based on base Mana does not accidentally scale from temporary +Mana where it should not.
 22. Special fixed-cap resources can remain independent of primary-stat level scaling.
-23. Rating conversion changes with character level according to the configured curve.
-24. Level 60 uses the permanent rating reference.
+23. Only level-dependent conversions change with actual character level; fixed conversion constants remain fixed.
+24. Level 70 uses the permanent rating reference.
 25. The rating curve can be tuned without rewriting combat-resolution code.
 26. Weapon-skill level cannot exceed character level.
 27. A newly increased character level raises the weapon-skill cap without automatically granting the skill level.
 28. Weapon-skill progression can use a dedicated/catch-up tuning path rather than being inseparably tied to character XP.
 29. Level 9 grants no talent points.
 30. Level 10 grants one total talent point.
-31. Level 60 grants 51 total talent points.
+31. Level 70 grants 61 total talent points.
 32. Server state, not client requests, determines awarded XP and level changes.
 33. Recalculating the same unchanged stat state multiple times produces the same result.
 34. Recalculation does not duplicate equipment/effect modifiers.
-35. A level-60 character can continue progressing through non-level systems.
+35. A level-70 character can continue progressing through non-level systems.
 36. Legacy progress persists at account scope separately from character level/XP.
-37. Legacy benefits cannot raise the character above level 60.
+37. Legacy benefits cannot raise the character above level 70.
 38. The system can support Legacy conveniences without requiring permanent universal combat-stat inflation.
-39. Authoring tools can display level-1 and level-60 outcomes for progression entries.
+39. Authoring tools can display level-1 and level-70 outcomes for progression entries.
 40. Current class progression no longer applies one extra per-level increment at level 1.
