@@ -869,7 +869,7 @@ Themes:
 
 - Redirection
 - Counters
-- Deflection
+- Active Block, absorption and redirection
 - Defensive stance
 - Using enemy force against them
 
@@ -958,7 +958,7 @@ The [Combat System PDD](Combat-System-PDD.md) defines the shared per-cast Pressu
 | Ranger | Additional miss chance |
 | Exemplar, Fighter, Duellist, Ascetic | None |
 
-Class/specialisation/talent modifiers may change Pressure conversion and the diminishing conversion of surplus Attack Rating into critical chance. Critical strikes by players generate Injury; crit-specialised classes can exert greater sustained healing pressure, subject to target-wide Injury diminishing returns and NPC caps. Defence Rating is useful across all PvP roles. Healing Rating removes Injury; healing magnitude remains separate. Haste is a flat percentage ability/aura/talent modifier, never an equipment stat. The exact class conversion factors, Pressure caps, and critical baseline remain open. Existing class-specific systems such as Instability remain distinct.
+Class/specialisation/talent modifiers may change Pressure conversion and the diminishing conversion of surplus Attack into critical chance. Critical strikes by players generate Injury; crit-specialised classes can exert greater sustained healing pressure, subject to target-wide Injury diminishing returns and NPC caps. Defence is useful across all PvP roles. Injury Healing removes Injury; healing magnitude remains separate. Haste is a flat percentage ability/aura/talent modifier, never an equipment stat. Baseline crit is 4%, with a 40% soft ceiling; class conversion factors and Pressure caps remain tunable. Standard endgame crit is ~10%; specialists reach 20–30% with level-70 equipment, not during ordinary levelling. Mana-using classes target 60% intrinsic/40% equipment at 70, standard casts 8–10% intrinsic Mana; class-specific intrinsic Health/Mana Recovery has separate combat/rest rates (reference 0.25%/0.75% per second). No intrinsic Injury Recovery. Use guaranteed active defensive opportunities rather than passive avoidance or shield Deflection. Use direct item stats and authored ability base magnitude; legacy primary attributes are not routine item stats. Existing class-specific systems such as Instability remain distinct.
 
 
 Several decisions need to be made at the system level rather than class-by-class.

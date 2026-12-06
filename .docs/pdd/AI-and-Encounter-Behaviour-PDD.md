@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** NPC perception, aggro, threat, target selection, movement and positioning, group behaviour, ability use, disengagement, resets, reusable behaviour definitions, encounter state and open-world encounter-area readiness  
-**Last updated:** 2026-12-05
+**Last updated:** 2026-12-06
 
 ---
 
@@ -840,7 +840,7 @@ Long-lived world-event or narrative state may opt into persistence through the a
 
 ## 37. Boss and Encounter Phases
 
-Encounter scripts must respect shared combat proficiency and Injury rules rather than introduce parallel hit or healing suppression systems. Bosses may author Injury-producing attacks and an Injury cap; higher Attack Rating already increases pressure on undergeared tanks through additional hits and criticals. Preserve healing-dependent mechanics by choosing suitable NPC Injury caps. Cast Pressure is separate from explicit interrupts and does not alter cast durations. Exact Injury reset semantics on evade/wipe and special encounter recovery remain to be defined in the Combat PDD; do not assume a brief disengagement instantly removes player Injury.
+Encounter scripts must respect shared combat proficiency and Injury rules rather than introduce parallel hit or healing suppression systems. Bosses may author Injury-producing attacks and an Injury cap; higher Attack already increases pressure on undergeared tanks through additional hits and criticals. Preserve healing-dependent mechanics by choosing suitable NPC Injury caps. Cast Pressure is separate from explicit interrupts and does not alter cast durations. Exact Injury reset semantics on evade/wipe and special encounter recovery remain to be defined in the Combat PDD; disengagement never intrinsically removes player Injury. Injury Recovery comes only from equipment, talents and consumables; active removal uses Injury Healing. Balance NPC attacks against guaranteed eligible active defensive opportunities, shared school Resistance, limited passive recovery and sustainable player rotations.
 
 
 The AI framework must support generic encounter phase transitions.

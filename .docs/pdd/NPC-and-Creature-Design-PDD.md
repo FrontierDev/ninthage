@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** NPC and creature taxonomy, factions and disposition, difficulty classifications, population roles, spawning, variants, reusable unit authoring, interaction capabilities, world populations, rares, bosses and content-authoring requirements  
-**Last updated:** 2026-12-05
+**Last updated:** 2026-12-06
 
 ---
 
@@ -503,7 +503,7 @@ Ambient populations should also respect the roleplaying spaces defined by the Wo
 
 ## 12. Creature Level
 
-Combat NPCs have level-appropriate baseline Attack and Defence Ratings with authored difficulty/individual overrides. Bosses have higher ratings than ordinary enemies, and successive raid tiers can raise ratings at the same level. Injury generation is individually authored (zero is valid); eligible NPCs convert a fraction of damage taken by their victim into Injury, with 25% as a provisional example, not a universal requirement. Each NPC has an authored Injury cap relative to maximum Health; encounter designers must preserve healing-dependent mechanics. The [Combat System PDD](Combat-System-PDD.md) owns resolution and the [Character Stats and Progression PDD](Character-Stats-and-Progression-PDD.md) owns progression curves.
+Combat NPCs have baseline Attack and Defence reference 5 times actual level with authored difficulty/individual overrides. Ordinary NPC durability targets ~10 seconds at the earliest levels, increasing to ~20 seconds by level 20 and remaining near 20 seconds thereafter against contemporary gear; derive Health from effective DPS, independently tune outgoing damage and downtime. Bosses use +10 proficiency per raid tier at the permanent cap; 2% additive magnitude growth is a prototype. Creature type is an authored classification used for Rare creature-specific Attack/Defence bonuses; attack category and damage school remain independent. Bosses have higher ratings than ordinary enemies, and successive raid tiers can raise ratings at the same level. Injury generation is individually authored (zero is valid); eligible NPCs convert a fraction of damage taken by their victim into Injury, with 25% as a provisional example, not a universal requirement. Each NPC has an authored Injury cap relative to maximum Health; encounter designers must preserve healing-dependent mechanics. The [Combat System PDD](Combat-System-PDD.md) owns resolution and the [Character Stats and Progression PDD](Character-Stats-and-Progression-PDD.md) owns progression curves.
 
 
 NPCs and creatures may have explicit character/combat levels where the progression system requires them.
@@ -1079,7 +1079,7 @@ Explicit event or quest content may use such a space temporarily where deliberat
 
 ## 33. Content Authoring Requirements
 
-Expose baseline/override Attack and Defence Ratings, an Injury-generation coefficient (including zero), and an NPC Injury cap for combat content. The default Pressure contribution of attacks comes from their authored base timing; explicit overrides belong to the attack/ability definition.
+Expose baseline/override Attack and Defence, authored creature type, attack category and damage-school Resistance, an Injury-generation coefficient (including zero), and an NPC Injury cap for combat content. The default Pressure contribution of attacks comes from their authored base timing; explicit overrides belong to the attack/ability definition.
 
 
 A designer should be able to create a new reusable creature without writing gameplay code.

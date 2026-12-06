@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Gathering, professions, recipe progression, cooperative crafting, item-quality progression, binding rules, social gathering activities, crafting economy and related UX  
-**Last updated:** 2026-10-04
+**Last updated:** 2026-12-06
 
 ---
 
@@ -657,7 +657,7 @@ Implementation may represent these concepts differently provided the behaviour r
 
 A recipe should not require four unrelated duplicated definitions merely because Standard, Superior, Masterwork and Legendary variants exist.
 
-The implementation should preserve the conceptual identity of one recipe with multiple quality/mastery states unless there is a strong technical or design reason to separate them.
+The implementation should preserve the conceptual identity of one recipe with multiple quality/mastery states unless there is a strong technical or design reason to separate them. Crafted equipment, gems and enchants must respect the Items PDD direct-stat catalogue, Common/Uncommon/Rare allowances, slot/profile bounds and craftsmanship premiums. Craftsmanship remains separate from item rarity; it is not permission for unrestricted Rare stats. Provide accessible Injury-removing medical consumables where Injury is generated; no natural Injury decay. Food/drink remain useful with slow intrinsic Health/Mana Recovery.
 
 The exact data model remains to be designed.
 

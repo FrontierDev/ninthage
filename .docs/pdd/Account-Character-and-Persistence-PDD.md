@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Account ownership, character records, character-slot limits, home-world ownership, naming identity, sessions, login/logout, disconnect recovery, world transfer, persisted gameplay state, transactional persistence, deletion/recovery, persistence-neutral gameplay boundaries, relational database direction and migration from the current JSON persistence prototype  
-**Last updated:** 2026-10-28
+**Last updated:** 2026-12-06
 
 ---
 
@@ -555,7 +555,7 @@ Logout, reconnect, transfer and server restart must not refill Health.
 
 A character who leaves a valid persistence boundary at a given current Health returns with that Health unless another explicit gameplay system legitimately changes it.
 
-There is no implicit offline healing merely because the player disconnected or logged out.
+There is no implicit offline healing merely because the player disconnected or logged out. Injury is distinct from missing Health and has no intrinsic recovery or decay inside or outside combat. Logout, transfer, reconnect and restart must not implicitly erase accumulated Injury. Preserve authoritative Injury state at the applicable character checkpoint; explicit death/reset and offline treatment of granted Injury Recovery remain gameplay decisions, not a persistence-layer inference. No speculative schema changes are authorised by this PDD revision.
 
 Current Health must be bounded against the reconstructed effective maximum Health on load.
 

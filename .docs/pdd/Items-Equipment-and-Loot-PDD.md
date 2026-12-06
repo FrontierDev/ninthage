@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Item identity, item power, equipment, weapons, armour, item requirements, special effects, sets, sockets, gems, enchanting, consumables, durability, loot generation and distribution, binding, storage, transfer, vendors and item presentation  
-**Last updated:** 2026-12-05
+**Last updated:** 2026-12-06
 
 ---
 
@@ -175,71 +175,61 @@ Detailed profession ownership of crafted categories remains defined by the Craft
 
 ### 4.1 Explicit item level
 
-Every equippable item has an explicit item level.
+Item Level = Required Level + Rarity Bonus + Craftsmanship Bonus + Raid Tier Bonus. Keep these separate inputs: the item-level descriptor does not imply identical stat growth curves or a compulsory raid entry gate. Ordinary non-crafted drops have no craftsmanship contribution.
 
-The canonical relationship is:
+### 4.2 Reference profiles and three stat budgets
 
-> **Item Level = Required Level + Rarity Bonus + Craftsmanship Bonus + Raid Tier Bonus**
+Derive available power from required level, slot, equipment/role profile, quality and raid tier. Fundamental proficiency grows linearly during levelling; magnitude grows nonlinearly; specialisation availability develops separately. At level 70, +10 proficiency per contemporary full set per tier, with provisional +2% additive magnitude growth relative to pre-raid; do not automatically inflate horizontal stats. Use role-specific reference profiles initially, not an assumed universal scalar allowance. Slot weights and exact rarity/craftsmanship premiums require full-set calibration.
 
-Where:
+Budget currency is one point of Power. Sum authored stat quantities times reference-level costs plus effect costs. Separate Common, Uncommon and Rare stat allowances within total item power. Higher-rarity allowances may purchase lower-rarity stats, not vice versa. No mandatory rare stat on a high-quality item. For total B and provisional fractions c,u,r, enforce total spend<=B, Rare spend<=r*B and Uncommon+Rare spend<=(u+r)*B. Individual stat bounds, profile minimums and slot eligibility still apply; budgets are not character stat caps. All validation is authoring-time; runtime consumes authored stats/effects.
 
-- **Required Level** provides the baseline character-level power reference.
-- **Rarity Bonus** represents power associated with the item's rarity/source class.
-- **Craftsmanship Bonus** represents additional power associated with crafted quality.
-- **Raid Tier Bonus** permits successive endgame raid tiers at the same character-level requirement. Prioritise Attack/Defence/Healing Rating progression with modest magnitude increases; item level is a budget descriptor, not a mandatory raid-entry gate. Critical Damage and other magnitude/utility stats support build differentiation.
+| Item rarity | Common | Uncommon | Rare |
+|---|---:|---:|---:|
+| Common | 100% | 0% | 0% |
+| Uncommon | 85% | 15% | 0% |
+| Rare | 75% | 20% | 5% |
+| Epic | 65% | 25% | 10% |
+| Legendary | 55% | 30% | 15% |
+| Artifact | TBD | TBD | TBD |
 
-Ordinary non-crafted drops have no craftsmanship contribution.
+Artifact is still a distinct prestige rarity; its allocation is open (use Legendary proportions for a provisional test only). Item rarity and stat rarity are independent of craftsmanship. The proportions above are initial candidates, not final power premiums. Apply level-dependent availability to higher-rarity allowances and transfer unavailable capacity to Common. Prototype Uncommon availability at levels 1/10/20/30/40/50/60/69/70: 0/25/50/70/85/100/100/100/100%; Rare: 0/0/0/10/25/40/60/75/100%. Interpolate; do not automatically increase rarity fractions by raid tier. Any explicit unique-item exception must be validated.
 
-### 4.2 Item budget
+### 4.3 Reference slot distribution
 
-The working budget model is:
+Two-handed items use combined Main Hand and Off Hand reference allocations. Weapons do not grant Health; they may grant Mana. Trinkets are primarily effect-oriented. Physical Resistance is inherent to armour category and can be traded modestly for non-physical Resistance. Bonus attack-family Defence normally replaces some universal Defence; creature-specific bonuses replace general-purpose power. Do not allow all fundamental proficiency to be exchanged away without deliberate profile validation.
 
-> **Item power budget derives primarily from Item Level × Slot Weight.**
+Provisional full-set Health and Attack weights (percentages; exact rounding and profile differences remain tuning):
+| Slot | Health | Attack |
+|---|---:|---:|
+| Head | 12 | 8 |
+| Shoulders | 8 | 6 |
+| Chest | 18 | 10 |
+| Back | 5 | 3 |
+| Hands | 7 | 5 |
+| Waist | 6 | 4 |
+| Legs | 18 | 10 |
+| Feet | 8 | 5 |
+| Neck | 5 | 3 |
+| Ring (each) | 4 | 3 |
+| Trinket | 5 | 0 |
+| Main Hand | 0 | 20 |
+| Off Hand | 0 | 20 |
 
-The exact function and slot coefficients are intentionally unresolved until the character-stat progression curves are defined.
+Two-handed martial weapon prototype at level 70: +92 Melee Attack and +240 Melee Power, cost 562. Hand slots contribute roughly 40% of applicable Attack and Power; weapon magnitude display must not double-count Power. Example heavy chest: 180 Physical Resistance, 1573 Health, 37 Defence; cost 621.45. Alternative: 160 Physical Resistance +30 Fire Resistance, same other stats; same cost, subject to Uncommon allowance. Alternative: 31 Defence +10 Bonus Spell Defence; same cost, subject to Uncommon allowance.
 
-The budget may be consumed by:
+### 4.4 Provisional per-unit costs
 
-- primary attributes;
-- secondary attributes;
-- armour;
-- weapon damage;
-- shield properties;
-- passive effects;
-- procs;
-- active effects.
+| Stat | L10 | L20 | L30 | L40 | L50 | L60 | L70 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Applicable Attack | .50 | .75 | 1 | 1.5 | 2.25 | 2.75 | 3.5 |
+| Defence | 2.5 | 3 | 4 | 4.5 | 5.5 | 6.5 | 7.5 |
+| Bonus attack-family Defence | 1.5 | 1.8 | 2.4 | 2.7 | 3.3 | 3.9 | 4.5 |
+| Dodge | .02 | .05 | .09 | .15 | .22 | .30 | .40 |
+| Parry | .003 | .007 | .012 | .020 | .028 | .039 | .050 |
 
-Special effects consume item budget. They are not free additions on top of an otherwise fully budgeted item.
+Interpolate reference-level costs; starter-level costs and minimum allocations require calibration. Other initial costs: applicable Power 1; Injury Healing 1.25; Health .15; Mana .25; Physical Resistance .60; each other Resistance .40; Block .20; Critical Damage 3 per percentage point; Health Recovery .75, Mana Recovery 15, Injury Recovery 25 (each per unit/5s). Creature-specific Attack and Defence cost 40% of corresponding general cost (L70 1.4/3). Recovery and specialisation costs at low levels are provisional, not final. Price narrower resistances/defences according to encounter prevalence, not different mitigation conversion. Costs are assigned by item authoring reference, never recalculated when equipped.
 
-### 4.3 Intrinsic properties
-
-Some properties are intrinsic to an equipment category rather than ordinary generic secondary stats.
-
-Examples include:
-
-- weapon damage on weapons;
-- armour on armour;
-- Deflection on shields.
-
-A two-handed weapon should broadly carry the expected combined hand-slot power rather than behaving like a one-handed item that merely blocks the off hand.
-
-The single Trinket slot is deliberately more effect-oriented than an ordinary generic stat-stick slot.
-
-### 4.4 Open numerical decisions
-
-The following remain unresolved:
-
-- exact rarity bonuses to item level;
-- exact craftsmanship bonuses to item level;
-- exact raid-tier bonuses;
-- stat-budget curve by item level;
-- slot weights;
-- armour scaling;
-- weapon damage/DPS/attack-speed budget relationships;
-- special-effect budget conversion;
-- shield Deflection scaling.
-
-These are balance decisions, not blockers to the item-system architecture.
+Special effects, procs, sockets and set bonuses consume appropriate allocated power; retain existing slot-effect restrictions and enhancement rules. Avoid double-charging derived tooltip values. Exact effect costing, rarity/craftsmanship premiums, role/slot limits and complete set budgets remain balance work. Rare stats are scarce by availability and budget, not necessarily higher marginal per-point power.
 
 ---
 
@@ -378,123 +368,44 @@ The exact combat behaviour of Wand and Spellbook belongs to the Combat and Abili
 
 ### 8.5 Parry and weapon stats
 
-Weapons may carry Parry Rating.
+Weapons may carry Parry; weapons cannot grant Health but may grant Mana.
 
 The item system should avoid unnecessary stat/slot prohibitions unless a restriction exists for a clear mechanical reason.
 
 ---
 
-## 9. Shields, Block and Deflection
+## 9. Shields and Block
 
-Shields have a deliberately specialised tanking budget.
-
-A shield may allocate appropriate combinations of:
-
-- Stamina;
-- Armour;
-- Block Rating;
-- Parry Rating;
-- Dodge Rating;
-- Defence Rating;
-- elemental/magical resistances;
-- appropriate offensive or primary stats.
-
-### 9.1 Block Rating
-
-**Block Rating** controls the chance that an incoming eligible attack is blocked.
-
-### 9.2 Deflection
-
-**Deflection** controls how much a successful block reduces the attack.
-
-Deflection is an intrinsic shield property, not a generic secondary stat intended for allocation across unrelated equipment.
-
-Shields may be authored to trade Block Rating against Deflection.
-
-The exact mathematical representation of Deflection, including whether its final reduction is flat, percentage-based or hybrid, remains open.
+Shields use an appropriate defensive profile, including Physical Resistance, Defence, Block and other eligible stats. Block is a flat prevention magnitude per eligible guaranteed active Block, not a passive chance. No separate Deflection. Shield category may make Block a fundamental authored allocation, with its Uncommon-stat allowance treatment to be calibrated. A shield is off-hand equipment rather than a weapon; whether it grants Health is still to be resolved with the hand-slot allocation rule. See Combat System PDD for order and eligibility.
 
 ---
 
 ## 10. Itemisable Character Statistics
 
-### 10.1 Primary attributes
+The canonical routine equipment stat catalogue is direct combat statistics:
 
-Equipment uses explicit primary attributes:
+| Common | Uncommon | Rare |
+|---|---|---|
+| Health | Bonus Melee Defence | Critical Damage |
+| Mana | Bonus Ranged Defence | Injury Recovery |
+| Melee Attack | Bonus Spell Defence | Attack vs Creature Type |
+| Ranged Attack | Air Resistance | Defence vs Creature Type |
+| Spell Attack | Earth Resistance | |
+| Defence | Fire Resistance | |
+| Melee Power | Water Resistance | |
+| Ranged Power | Light Resistance | |
+| Spell Power | Shadow Resistance | |
+| Healing Power | Health Recovery | |
+| Injury Healing | Mana Recovery | |
+| Physical Resistance | Dodge | |
+| | Parry | |
+| | Block | |
 
-- Strength
-- Dexterity
-- Intelligence
-- Willpower
-- Stamina
+Stat rarity is availability/allocation, not item rarity or a mandatory tooltip colour. Common stats are fundamental for appropriate roles. Injury Healing is Common on healer profiles. No generic adaptive main stat; previous primary-attribute itemisation is superseded by direct ordinary equipment stats; removal of intrinsic legacy primary attributes remains separately open. Creature-specific stat definitions must carry an authored creature type; bonus Attack applies to all attack categories against that type and participates in surplus crit conversion, bonus Defence adds to universal and applicable attack-family Defence against that attacker. Do not automatically scale each subtype per tier.
 
-There is no generic adaptive "main stat" that changes according to the equipping character.
+All seven Resistances share the same numerical scale (reference 250–1000 specialised values at 70) and formula. Ordinary non-physical resistances typically 0–100 per school. Physical Resistance commonly appears on armour; Light/Medium/Heavy full sets target 250/500/1000. Non-physical Resistance on armour normally trades some Physical Resistance, not an unbudgeted extra. Bonus attack-family Defence generally trades general Defence. Dodge/Parry/Block modify active opportunities; no passive avoidance ratings or Deflection.
 
-### 10.2 Offensive stat families
-
-- Melee Damage and Melee Attack Rating;
-- Ranged Damage and Ranged Attack Rating;
-- Spell Damage and Spell Attack Rating;
-- Critical Damage (critical magnitude).
-
-Hit and critical probabilities derive from opposed Attack/Defence Ratings, not independent itemised Hit or Critical Strike Rating. Spell Damage applies to damaging spells, not healing. Classes/talents can modify surplus-to-critical conversion. Rating progression is intentionally a soft gear requirement for later raid tiers; surplus yields diminishing benefits in older content.
-
-### 10.3 Healing statistics
-
-- Healing (raw healing magnitude);
-- Healing Rating (fraction of raw healing converted into Injury removal, not extra healing magnitude).
-
-No independent itemised Healing Critical Rating. Authored healing critical rules remain open.
-
-### 10.4 Defensive statistics
-
-Normal defensive itemisation may use:
-
-- Armour
-- Dodge Rating
-- Parry Rating
-- Block Rating
-- Defence Rating
-- Air Resistance
-- Earth Resistance
-- Fire Resistance
-- Water Resistance
-- Light Resistance
-- Shadow Resistance
-
-Defence Rating opposes hostile Attack Rating and suppresses hits/criticals; it is not generic damage mitigation or a separate Resilience stat. Whether Defence is universal or split by attack family remains open.
-
-### 10.5 Resource and utility statistics
-
-Normal equipment may use appropriate resource-oriented statistics such as:
-
-- HP Regeneration;
-- Mana Regeneration;
-- Resource Regeneration where a class/resource supports it;
-- Resource Generation where a class/resource supports it.
-
-The following can exist as gameplay statistics or authored special effects but should **not** normally consume routine equipment stat budget:
-
-- Cooldown Recovery;
-- Movement Speed;
-- Threat Generation;
-- Threat Reduction;
-- Life Steal / Leech;
-- Healing Received;
-- Control Resistance;
-- Resource Cost Reduction.
-
-These are reserved for deliberate special items/effects rather than ordinary stat allocation. Haste is explicitly **not an equipment statistic** (including gems, enchants and item stat budgets); abilities, auras and talents may grant flat percentage Haste independent of level. No substitute attack-speed/cast-speed rating.
-
-### 10.6 Few hard stat/slot restrictions
-
-The item system should not maintain an unnecessarily large matrix of allowed stat/slot combinations.
-
-Examples explicitly permitted include:
-
-- Parry Rating on weapons;
-- Armour on rings.
-
-Authored identity and budget should do most of the work.
+Healing Power increases raw healing, Injury Healing removes Injury during qualifying healing, Injury Recovery passively removes Injury; no intrinsic Injury Recovery. Health and Mana Recovery are Uncommon, measured per five seconds; Injury Recovery is Rare. No independent Hit/Critical/Healing Critical/Critical Resistance/Haste item stats. Haste only from abilities, auras, talents; no general item cooldown reduction. Movement Speed, Threat Generation/Reduction, Leech, Healing Received, Control Resistance, Resource Cost Reduction and class-specific utility may be explicit special effects rather than routine stat allocations. Preserve slot restrictions, weapon Health prohibition and authored class/resource applicability.
 
 ---
 
@@ -618,7 +529,7 @@ Pre-raid set bonuses should remain comparatively generic and limited.
 
 Appropriate examples include:
 
-- primary attributes;
+- eligible direct combat statistics;
 - secondary stats;
 - resistances;
 - regeneration;
@@ -815,6 +726,8 @@ There is no general rule preventing a high-craftsmanship enchantment from being 
 ---
 
 ## 18. Consumables
+
+Medical consumables must provide accessible Injury removal/recovery where Injury is generated. Injury Recovery has no intrinsic source; it may be supplied only by equipment, talents and consumables. Food and drink remain important because natural Health/Mana recovery is slow.
 
 Consumable craftsmanship depends on expected lifetime.
 
@@ -1454,8 +1367,8 @@ Required display modes should cover the equivalent of:
 
 Examples:
 
-- +20 Strength
-- 125 Armour
+- +20 Melee Power
+- 125 Physical Resistance
 - +4% appropriate percentage stat
 - Equip: ... where the stat/effect definition requires that presentation
 
@@ -1502,11 +1415,9 @@ The comparison UI should present net changes rather than simply duplicating the 
 
 Where meaningful, show net differences for values such as:
 
-- primary attributes;
-- secondary attributes;
-- Armour;
-- Deflection;
-- resistances;
+- direct combat statistics;
+- all seven resistances;
+- Block;
 - weapon damage;
 - other numeric intrinsic properties.
 
@@ -1622,7 +1533,8 @@ ActorStatDefinition authoring should expose item-tooltip presentation fields for
 
 - display mode;
 - priority;
-- colour.
+- colour;
+- stat rarity, reference-level cost and eligibility metadata for authoring validation.
 
 ### 32.4 Loot tables
 
@@ -1722,8 +1634,8 @@ The remaining open work is primarily numerical balance or detailed UX/implementa
 
 ### 35.2 Shields
 
-- exact Deflection units and formula;
-- exact relationship between Deflection, Block Rating and item level.
+- shield Block allocation and opportunity frequency;
+- shield Health eligibility and off-hand profile calibration.
 
 ### 35.3 Sets
 
@@ -1800,7 +1712,7 @@ The Items, Equipment and Loot system can be considered correctly implemented whe
 - Every equippable item exposes item level.
 - The item-level model can represent required-level, rarity, craftsmanship and raid-tier contributions.
 - Two-handed equipment can be budgeted against both hand slots.
-- Special effects consume item budget.
+- Special effects consume item budget. Common/Uncommon/Rare spending obeys cumulative rarity allowances, level/profile bounds and slot eligibility; higher allowances can fund lower stats.
 
 ### 36.3 Requirements
 
@@ -1813,10 +1725,10 @@ The Items, Equipment and Loot system can be considered correctly implemented whe
 
 ### 36.4 Statistics and effects
 
-- Primary attributes are explicit rather than adaptive.
+- Routine items use direct combat statistics, never adaptive primary-stat proxies.
 - Melee, Ranged and Spell offensive stat families remain distinct.
-- Healing and Healing Rating can be represented separately; no itemised Hit Rating, Critical Strike Rating, Healing Critical Rating, Critical Resistance or Haste Rating.
-- Deflection is represented as an intrinsic shield property.
+- Healing Power and Injury Healing are distinct; no itemised Hit Rating, Critical Strike Rating, Healing Critical Rating, Critical Resistance or Haste Rating.
+- Block is flat prevention on an active Block; no separate Deflection or passive Block.
 - Slot-specific special-effect restrictions are enforced.
 - Item stat tooltip formatting is driven by stat-definition metadata.
 

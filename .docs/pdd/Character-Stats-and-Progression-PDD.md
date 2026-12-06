@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Character levels, experience, stat progression, primary and derived statistics, resources, ratings, weapon skills, talent-point cadence, maximum-level progression, Legacy progression and long-term character power structure  
-**Last updated:** 2026-12-05
+**Last updated:** 2026-12-06
 
 ---
 
@@ -448,7 +448,7 @@ For any linear progression:
 
 ```text
 perLevelValue =
-    (targetAt60 - initialValue) / 59
+    (targetAt70 - initialValue) / 69
 ```
 
 Designers may author the per-level value directly, but tools should make it easy to inspect at least:
@@ -462,6 +462,8 @@ This prevents apparently small per-level differences from producing unintended e
 ---
 
 ## 18. Primary Statistics
+
+**Legacy architecture under review:** Sections 18–25 describe the existing primary/derived-stat model. They do not authorise ordinary primary-attribute itemisation or override the explicit Attack, Defence, Power and resource contracts in §§35–39. Full removal of intrinsic primary attributes remains open.
 
 The core primary statistics are:
 
@@ -490,7 +492,7 @@ Its primary mechanical role is to contribute to:
 
 Potential derived relationships may include:
 
-- Melee Damage;
+- Melee Power;
 - Block-related power/rating;
 - Parry-related power/rating.
 
@@ -508,14 +510,14 @@ Its primary mechanical role is to contribute to:
 
 - ranged offensive power;
 - finesse melee power;
-- selected avoidance/Attack Ratings where appropriate.
+- selected active-defence or Attack modifiers only where consistent with the explicit new stat contract.
 
 Potential derived relationships may include:
 
-- Ranged Damage;
-- finesse Melee Damage;
-- Dodge Rating;
-- Melee/Ranged Attack Rating.
+- Ranged Power;
+- finesse Melee Power;
+- Dodge preservation;
+- Melee/Ranged Attack.
 
 Dexterity must not become universally dominant simply by contributing full-strength values to every offensive and defensive martial stat.
 
@@ -548,7 +550,7 @@ Its core roles include:
 
 Potential derived relationships include:
 
-- Spell Damage;
+- Spell Power;
 - maximum Mana.
 
 The exact coefficients remain balance data.
@@ -570,7 +572,7 @@ Its intended identity is primarily:
 Potential relationships include:
 
 - Healing;
-- Mana regeneration;
+- Mana Recovery;
 - selected magical defensive ratings.
 
 The exact derived-stat mapping remains subject to class/combat balance, but Willpower must retain a distinct mechanical purpose from Intelligence.
@@ -594,7 +596,7 @@ DerivedStat =
 This allows designs such as:
 
 ```text
-Melee Damage =
+Melee Power =
     Strength contribution
   + Dexterity contribution
 ```
@@ -808,69 +810,64 @@ A resource should not gain per-level scaling merely because Health and Mana do.
 
 ---
 
-## 35. Resource Regeneration
+## 35. Resource Recovery
 
-Regeneration may be:
+Health Recovery and Mana Recovery have class-authored intrinsic in-combat and out-of-combat rates based on intrinsic resource capacity, plus additive equipment/talent/consumable contributions. The reference rates are 0.25% intrinsic capacity per second in combat and 0.75% outside combat (three times the intrinsic combat rate). Equipment Recovery is expressed as resource units per five seconds and is equally effective in both states. Actual tick scheduling is implementation detail. Other class resources may author their own recovery or decay behaviour.
 
-- fixed;
-- derived from one or more stats;
-- modified by equipment/talents/effects.
+Injury Recovery has **no intrinsic contribution in either state**. It comes only from equipment, talents and consumables; Injury Healing is the separate active removal mechanism. No automatic out-of-combat or offline Injury decay. Death/reset and offline treatment of explicitly granted Recovery remain open. Health Recovery is provisionally subject to Injury's healing penalty and does not remove Injury. Avoid rapid combat resets in PvP; consumables and active healing remain important.
 
-Willpower is expected to be an important source for magical/resource sustain where appropriate.
-
-Exact regeneration formulas remain balance data.
-
-Resource regeneration must distinguish between:
-
-- intrinsic/base regeneration;
-- temporary modifiers;
-
-where an ability needs that distinction.
+Reference equipment at level 70: 50 Health Recovery and 20 Mana Recovery per five seconds. Injury Recovery is Rare: ordinarily zero, moderate investment 2, focused 5, dedicated 10, extreme 15 per five seconds (not caps). At level 70, 2700 intrinsic/9000 total Health and 3600 intrinsic/6000 total Mana yield 16.75/30.25 HP/s and 13/31 Mana/s in/out of combat including reference equipment. Full-pool recovery outside combat is approximately 298 s and 194 s respectively, before Injury or other effects.
 
 ---
 
-## 36. Equipment Contributions
+## 36. Equipment Contributions and Reference Growth
 
-Equipment adds to the character's authored intrinsic progression rather than replacing it.
+Health is predominantly equipment-derived: provisional standard level-70 target 2700 intrinsic + 6300 equipment = 9000; tank reference 3260 + 8740 = 12000. Mana uses **60% intrinsic, 40% equipment** at the standard level-70 reference: 3600 + 2400 = 6000. Normal spell costs are authored as percentages of intrinsic Mana unless explicitly specified otherwise; standard substantive casts target 8–10% (efficient/expensive abilities can differ). Equipment capacity does not increase intrinsic costs or intrinsic Recovery.
 
-A naked level-70 character should be materially stronger than a low-level character because level/class/race progression is real.
+Use linear proficiency and accelerating magnitude during levelling. The following is a provisional authoring reference, not a runtime dependency on Health. Let x=(L-1)/69, H_intrinsic=100+2600*x^2, M_intrinsic=180+3420*x^1.65. Interpolate total Health between checkpoints; g(L)=(H_target-H_intrinsic)/6300. Existing linear progression entries retain level-one semantics; support authored nonlinear resource curves rather than changing the meaning of perLevelValue.
 
-At the same time, equipment should be a substantial source of practical level-70 combat power.
+| Level | Standard total Health | Reference ordinary NPC TTK (seconds) |
+|---:|---:|---:|
+| 1 | 100 | 10 |
+| 10 | 450 | ~15 |
+| 20 | 1100 | 20 |
+| 30 | 2000 | 20 |
+| 40 | 3300 | 20 |
+| 50 | 4900 | 20 |
+| 60 | 6800 | 20 |
+| 70 | 9000 | 20 |
 
-The exact percentage split between:
+Magnitude equipment reference at level L = level-70 reference times g(L). At 70: 600 relevant Power; 2400 Mana; 250/500/1000 Physical Resistance for Light/Medium/Heavy Armour; 250/500/750/1000 for moderate/focused/dedicated/extreme individual resistance specialisation; 250 Block on a reference shield tank. Ordinary non-physical Resistance is typically 0–100 per school. Baseline Injury Healing 800, provisionally scaled by g(L). Recovery values in §35 use g(L). Starter items need authored minimum values despite zero magnitude reference at level 1.
 
-- intrinsic character power;
-- equipment power;
+Provisional reference raw throughput Q=8+352*x^1.65+240*g(L), reaching 600 at 70 (360 authored ability throughput plus 240 equipment contribution). This is a normalised throughput benchmark, not a sustainable rotation guarantee. Calibrate actual rotations, weapon/ability coefficients, resource expenditure and downtime independently.
 
-is an item/combat balance decision.
-
-The Items PDD remains authoritative for item-level and stat-budget rules.
-
----
-
-## 37. Combat Ratings
-
-The principal proficiency ratings are Melee Attack Rating, Ranged Attack Rating, Spell Attack Rating, Defence Rating and Healing Rating. Offensive ratings oppose the target's Defence Rating: below parity hit chance decreases, at parity ordinary hit chance caps, and surplus rating contributes diminishing critical chance. Defensive advantage also has diminishing returns. Class/talent modifiers can change surplus-to-crit conversion. No independent itemised Hit Rating, Critical Rating, Critical Resistance or Haste Rating.
-
-Healing Rating controls the fraction of raw healing that removes Injury, not healing magnitude. Removal is bounded by existing Injury; the precise rating conversion remains balance work. Magnitude stats (Melee Damage, Ranged Damage, Spell Damage, Healing, Critical Damage, Health and mitigation) remain distinct. Defence is useful to all players in PvP. Whether Defence is universal or split remains open.
-
-Dodge, Parry, Block and school-specific resistance ratings retain their separate mechanics unless deliberately revised. Existing primary attributes and their data-driven mappings remain in scope; whether to remove them entirely is not decided by this revision.
+For ordinary NPCs use provisional smoothstep TTK: u=min(1,(L-1)/19), TTK=10+10*(3*u^2-2*u^3). Author NPC durability from expected effective player DPS times target duration; NPC outgoing damage is independently tuned. Preserve existing XP/time-to-level targets by calibrating rewards against actual encounter and recovery duration. Early equipment deficits are particularly punitive: guarantee access to adequate starter and early proficiency equipment, and rapid weapon-skill catch-up. The Items PDD owns budgets.
 
 ---
 
-## 38. Relative Proficiency and Level-Relative Ratings
+## 37. Canonical Combat Statistics
 
-NPCs have authored level-relative baseline Attack and Defence Ratings, with rank/encounter overrides. Bosses have higher proficiency than ordinary NPCs; later raid tiers at level 70 can raise ratings rather than substantially inflate Health/damage. Players gain ratings through progression, equipment and modifiers. This is a deliberate soft gear requirement; surplus proficiency offers diminishing benefits against older content.
+The ordinary equipment catalogue is defined in the Items PDD: Melee/Ranged/Spell Attack; Melee/Ranged/Spell Power; Healing Power; Injury Healing; Defence and Bonus Melee/Ranged/Spell Defence; Health, Mana; Physical/Air/Earth/Fire/Water/Light/Shadow Resistance; Dodge, Parry, Block; Critical Damage; Health/Mana/Injury Recovery; Attack and Defence bonuses against authored creature types.
 
-The opposed hit/crit model does not use an independent rating-to-hit-percent conversion or an additional level difference penalty. For remaining independent ratings where appropriate, level-relative conversion may use the permanent reference level 70; exact curves remain provisional.
+Attack is offensive proficiency; Power is equipment magnitude. Abilities retain authored base damage/healing. Defence is universal plus attack-family and creature-type bonuses. Attack-family and damage-school identity are independent. No standalone Hit, Critical Strike, Healing Critical, Critical Resistance or Haste item rating. Haste is a flat authored ability/aura/talent percentage only.
+
+Intrinsic Martial Attack = 2 times relevant weapon skill for Melee or Ranged; intrinsic Spell Attack = 3 times character level for all classes. No intrinsic Defence or Injury Healing. Power comes from equipment and explicit modifiers, not a mandatory intrinsic stat; ability base magnitude is separate. Dodge/Parry/Block modify guaranteed active opportunities, never passive avoidance probabilities. Block replaces Deflection. All seven Resistances share the same scale and conversion.
+
+The existing primary attributes and derived-stat engine remain legacy architecture under review; the new routine equipment catalogue uses direct combat statistics, not primary-attribute proxies. Removal of primary attributes from all intrinsic character data has not been approved; do not let legacy derived relationships double-count or contradict the explicit intrinsic values and equipment reference targets above.
 
 ---
 
-## 39. Rating Formula Status
+## 38. Relative Proficiency and Raid Progression
 
-The current level-60 reference and exponent 1.5 formula is a prototype for independent percentage ratings. Its reference can migrate to 70 for remaining applicable mechanics, but it is not the hit/crit formula for the new opposed system. A ratio of Attack to Defence is a candidate; exact hit/crit curves, minimum and maximum probabilities, critical baseline, Healing Rating removal curve and NPC baseline progression are unresolved numerical work.
+Ordinary NPC Attack and Defence reference = 5 * actual level, with authored encounter overrides. At 70, baseline NPC proficiency is 350. Standard player Attack reference reaches NPC Defence +20 (370); a standard martial set contributes 230 (140 intrinsic) and spell set 160 (210 intrinsic). A reference tank has Defence 370 from equipment. During levelling interpolate the standard surplus from 0 at level 1 to +20 at 70, using appropriate integer authoring. Critical specialists acquire class/talent conversion gradually and should not normally reach ~20% crit against contemporary enemies until acquiring level-70 gear; standard endgame target ~10%, dedicated critical builds 20–30%. Against weaker enemies probabilities may be higher.
 
-Calibrate against level-appropriate budgets, raid progression, older-content longevity, PvP and healer/tank Injury equilibrium. Higher boss ratings cause greater early-progression Injury pressure even with unchanged damage-to-Injury coefficients. Appropriately geared tanks may reduce this pressure; higher healer requirements are not mathematically guaranteed.
+Raid tier T=0 denotes level-70 pre-raid equipment. Target boss Attack/Defence and contemporary full-set Attack, Defence and Injury Healing increase by +10 per tier (not +10 per item or per bonus subtype); boss reference 350+10*T. Reference equipment magnitudes and boss raw attack magnitude grow modestly; prototype additive factor f=1+0.02*T relative to tier 0. Intrinsic resource capacity and costs are unchanged. Boss Health is derived from intended encounter duration and expected raid throughput. Do not automatically scale Critical Damage, Dodge, Parry or creature-type bonus proficiency with tier. Bonus attack-family Defence redistributes baseline Defence. Resistance and Recovery magnitudes, including Block, use modest additive growth. Exact tier growth and encounter calibration remain provisional; no new character levels or compulsory item-level gate.
+
+---
+
+## 39. Conversion Reference
+
+Combat System PDD owns the actual resolution rules and prototype formulas. Hit is 100% at parity; critical baseline 4%, diminishing surplus conversion approaches 40%, with class-specific efficiency applied before conversion. Resistance conversion is shared across schools, with provisional K=1500 at 70; during levelling K(L)=1500*max(0.015,g(L)) based on actual attacker level (not effective raid proficiency). No additional level-difference hit penalty. Previous independent rating exponent is not the new combat formula. Fixed endgame constants do not rise with raid tier. Injury Healing uses the provisional 0.10*R/(R+4000) conversion. All candidate constants and item costs must be validated against rotation-level, raid, PvP and levelling models.
 
 ---
 
@@ -1434,11 +1431,11 @@ The following remain deliberately tuneable:
 - exact Mana-per-Intelligence coefficient;
 - exact Strength/Dexterity offensive coefficients;
 - exact Willpower-derived formulas;
-- exact regeneration formulas;
+- exact class-specific Recovery rates within the established combat/rest architecture;
 - exact rating conversion curve/exponent;
 - exact level-70 rating budgets;
 - exact weapon-skill XP curve and catch-up rate;
-- exact intrinsic-vs-equipment power split;
+- exact class-specific Health targets and equipment magnitude curves (retain the agreed Mana split);
 - exact Legacy milestone catalogue;
 - exact Legacy perk catalogue;
 - exact Legacy point/allocation structure;
@@ -1465,7 +1462,7 @@ The following are locked by this PDD:
 11. Race and class progression are separate.
 12. Stat and resource progression are conceptually separate.
 13. Race primarily establishes starting identity; class is the main long-term authored progression source.
-14. Primary stats are Strength, Dexterity, Stamina, Intelligence and Willpower.
+14. Existing intrinsic primary-stat definitions remain under review; routine equipment uses the direct combat-stat catalogue in the Items PDD.
 15. Stamina's core identity includes maximum Health.
 16. Intelligence's core identity includes maximum Mana and offensive/technical magic.
 17. Willpower has a distinct support/sustain/healing identity rather than duplicating Intelligence.
@@ -1475,11 +1472,11 @@ The following are locked by this PDD:
 21. Health and Mana use hybrid direct-resource + primary-stat-derived progression.
 22. Intrinsic/base resource maximum is distinct from effective maximum.
 23. Special class resources do not automatically scale like Health/Mana.
-24. Equipment contributes substantially to endgame power but does not replace intrinsic level/class progression.
+24. Equipment provides most reference level-70 Health; Mana targets 60% intrinsic/40% equipment; standard spells cost 8–10% of intrinsic Mana.
 25. Combat ratings are distinct from final percentage outcomes.
-26. Attack/Defence use opposed ratings and diminishing returns; Healing Rating removes Injury; independent ratings may use level-relative conversion.
+26. Opposed Attack/Defence uses parity hit cap, 4% baseline crit and diminishing surplus toward 40%; Injury Healing removes Injury. Active defence is guaranteed when eligible; Injury Recovery has no intrinsic source.
 27. Level 70 is the permanent reference for applicable independent level-relative ratings; no separate level-difference hit penalty.
-28. The current `1.5` rating exponent is provisional for applicable independent ratings only; Haste is never a rating.
+28. Haste is never an equipment rating; reference conversion constants and cost curves are provisional.
 29. Weapon skills are character-specific progression tracks.
 30. Weapon-skill level cannot exceed character level.
 31. Weapon skills should progress faster than full character levelling.
@@ -1548,7 +1545,7 @@ The Character Stats and Progression system satisfies this PDD when:
 20. The system can expose intrinsic/base maximum Health/Mana separately from effective maximum.
 21. An effect based on base Mana does not accidentally scale from temporary +Mana where it should not.
 22. Special fixed-cap resources can remain independent of primary-stat level scaling.
-23. Rating conversion changes with character level according to the configured curve.
+23. Only level-dependent conversions change with actual character level; fixed conversion constants remain fixed.
 24. Level 70 uses the permanent rating reference.
 25. The rating curve can be tuned without rewriting combat-resolution code.
 26. Weapon-skill level cannot exceed character level.

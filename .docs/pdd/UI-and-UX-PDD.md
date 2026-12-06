@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Radiant Slate visual system, UI design tokens, shader-driven components, HUD, action bars, unit frames, nameplates, inventory, character sheet, talents, quest/reputation presentation, maps, tooltips, combat feedback, contextual tips, window behaviour, interaction conventions, scaling and UI-state persistence  
-**Last updated:** 2026-12-05
+**Last updated:** 2026-12-06
 
 ---
 
@@ -1371,7 +1371,7 @@ Critical gameplay information must remain available elsewhere when FCT is disabl
 
 ## 59. Combat Log UI
 
-Distinguish miss/critical/miscast outcomes, Injury generated/removed, Injury-suppressed healing, actual Health restored, and class-specific Pressure penalties where relevant. Preserve source and target provenance; exact log formatting is open.
+Distinguish Defended (contact without damage), miss, Dodge, Parry, Block, critical and miscast outcomes, Injury generated/removed, Injury-suppressed healing, actual Health restored, and class-specific Pressure penalties where relevant. Preserve source and target provenance; exact log formatting is open.
 
 
 CombatLogEntry already exists as a gameplay/event foundation.
@@ -1532,7 +1532,7 @@ Equipment comparison follows the Items PDD.
 
 ## 66. Character Window
 
-Present Attack Rating by attack family, Defence Rating, Healing Rating and separate magnitude stats. Hit and critical probabilities depend on the target rather than being universal static character percentages; target-relative combat estimates are a possible presentation, not a committed layout. Haste is displayed as a percentage modifier when active, not as an item rating. Item comparisons must not show obsolete independent Hit, Critical or Haste Ratings as item stats.
+Present Melee/Ranged/Spell Attack and Power, universal and bonus family Defence, creature-specific Attack/Defence, Healing Power and Injury Healing, seven same-scale Resistances, active Dodge preservation/Parry remaining-swing reduction/flat Block, Critical Damage and Health/Mana/Injury Recovery. Show Recovery per five seconds, with intrinsic and equipment contributions and state-dependent rates where appropriate; no intrinsic Injury Recovery. Stat rarity is authoring metadata, not a mandatory item-tooltip colour. No legacy Armour stat or shield Deflection. Show weapon damage/speed derived without double-counting Power. Hit and critical probabilities depend on the target rather than being universal static character percentages; target-relative combat estimates are a possible presentation, not a committed layout. Haste is displayed as a percentage modifier when active, not as an item rating. Item comparisons must not show obsolete independent Hit, Critical or Haste Ratings as item stats.
 
 
 The existing Character window/tab concept is retained.

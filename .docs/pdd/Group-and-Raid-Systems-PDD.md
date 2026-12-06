@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Party and raid formation, logical group identity, membership, leadership, roles, permissions, subgroups, markers, group visibility, shared quest credit, group-owned instances, disconnect/rejoin behaviour, cross-world grouping requirements, raid lockouts and world-boss participation eligibility  
-**Last updated:** 2026-12-05
+**Last updated:** 2026-12-06
 
 ---
 
@@ -417,7 +417,7 @@ A ready check is informational and does not itself start an encounter.
 
 ## 18. Role Checks
 
-Raid readiness is principally a functional combat proficiency requirement, not an automatic item-level gate: damage dealers need Attack Rating, tanks Defence Rating and healers Healing Rating to manage Injury. Role checks remain declarations of intended roles, not enforcement of a minimum rating.
+Raid readiness is principally a functional combat proficiency requirement, not an automatic item-level gate: damage dealers need Attack, tanks Defence and healers Injury Healing to manage Injury. Role checks remain declarations of intended roles, not enforcement of a minimum stat. Contemporary full-set Attack, Defence and Injury Healing reference progression is +10 per raid tier, with modest additive magnitude growth (prototype 2%). Validate sustainable Mana and Injury Healing under real rotations, limited Injury Recovery and active defensive opportunities; no automatic Injury decay when combat ends. Situational creature-type/attack-family Defence and school Resistance support encounter-specific gearing without compulsory item-level gates.
 
 
 Role checks are distinct from ready checks.
