@@ -39,6 +39,8 @@ namespace Game.Client
             }
             _instance = this;
 
+            CharacterSelectionManager.RegisterCharacterBackgroundCamera(_sceneCamera);
+
             _characterCreationWindow = UI.UI_CharacterCreationWindow.Instance;
             _characterCreationWindow.ShowImmediate();
 
@@ -57,7 +59,8 @@ namespace Game.Client
 
         private void Start()
         {
-            _sceneCamera.Prioritize();
+            if (CharacterSelectionManager.IsCharacterBackgroundCamera(_sceneCamera))
+                _sceneCamera.Prioritize();
         }
 
         /// <summary>
