@@ -21,12 +21,12 @@ namespace Game.Shared.Networking
         public static Action onEnteredWorld;
         /// <summary>Raised when the client is preparing to reclaim a live character actor.</summary>
         public static Action<CharacterData> onPreparingCharacterReclaim;
+        /// <summary>Raised with persistence acceptance, canonical created GUID (or null), and refreshed-roster readiness.</summary>
+        public static Action<bool, string, bool> onCharacterCreationResult;
 
         // Server callbacks
         /// <summary>Raised when the server receives a character creation request.</summary>
         public static Action<PlayerID, Game.Shared.Persistence.NewCharacterData> onCharacterCreationRequest;
-        /// <summary>Raised when character creation succeeds.</summary>
-        public static Action onCharacterCreated;
         /// <summary>Raised when the server receives an enter-world request.</summary>
         public static Action<PlayerID, string> onEnterWorldRequest;
         /// <summary>Raised when the server receives a request to leave the current character world.</summary>
@@ -53,19 +53,56 @@ namespace Game.Shared.Networking
         }
 
         [TargetRpc]
-        /// <summary>Notifies a client of the character creation result.</summary>
-        public static void Client_NotifyCharacterCreationResult(PlayerID target, bool success, string message, RPCInfo rpcInfo = default)
+        /// <summary>Notifies a client of the character creation result and refreshed roster.</summary>
+        /// <param name="target">The client receiving the result.</param>
+        /// <param name="success">Whether persistence accepted character creation.</param>
+        /// <param name="message">The result message to log.</param>
+        /// <param name="characterGUID">The canonical GUID of the created character, or null when unavailable.</param>
+        /// <param name="refreshedRoster">The refreshed authoritative roster, or null when unavailable.</param>
+        /// <param name="rpcInfo">RPC metadata.</param>
+        public static void Client_NotifyCharacterCreationResult(
+            PlayerID target,
+            bool success,
+            string message,
+            string characterGUID,
+            List<CharacterData> refreshedRoster,
+            RPCInfo rpcInfo = default)
         {
             NetworkingPerformanceMetrics.RecordRpcHandlerInvocation(
                 NetworkingPerformanceMetrics.RPC_ACCOUNT_CLIENT_NOTIFY_CHARACTER_CREATION_RESULT_HANDLER_INVOCATION_COUNT);
             if (success)
             {
                 Debug.Log($"Character creation successful: {message}");
-                onCharacterCreated?.Invoke();
+
+                int matchingCharacterCount = 0;
+                if (!string.IsNullOrEmpty(characterGUID) && refreshedRoster != null)
+                {
+                    foreach (CharacterData character in refreshedRoster)
+                    {
+                        if (character != null &&
+                            string.Equals(character.GUID, characterGUID, StringComparison.Ordinal))
+                        {
+                            matchingCharacterCount++;
+                        }
+                    }
+                }
+
+                if (matchingCharacterCount != 1)
+                {
+                    Debug.Error(
+                        $"character created but refreshed roster is unavailable. Message: '{message}', "
+                        + $"GUID: '{characterGUID ?? "<null>"}'.");
+                    onCharacterCreationResult?.Invoke(true, characterGUID, false);
+                    return;
+                }
+
+                onCharacterListReceived?.Invoke(refreshedRoster);
+                onCharacterCreationResult?.Invoke(true, characterGUID, true);
             }
             else
             {
                 Debug.Warning($"Character creation failed: {message}");
+                onCharacterCreationResult?.Invoke(false, null, false);
             }
         }
 

@@ -31,6 +31,8 @@ namespace Game.Client
         [FormerlySerializedAs("_selectedRaceId")]
         [SerializeField] private string _selectedRaceID;
 
+        private bool _creationRequestPending;
+
         private void Awake()
         {
             if (_instance != null)
@@ -49,7 +51,7 @@ namespace Game.Client
             _characterCreationWindow.ShowImmediate();
 
             // Subscribe to character creation-related events.
-            Game.Shared.Networking.AccountEndpoint.onCharacterCreated += OnCharacterCreated;
+            Game.Shared.Networking.AccountEndpoint.onCharacterCreationResult += OnCharacterCreationResult;
         }
 
         private void OnDestroy()
@@ -58,7 +60,7 @@ namespace Game.Client
                 return;
 
             CharacterSelectionManager.UnregisterCharacterBackgroundCamera(_sceneCamera);
-            Game.Shared.Networking.AccountEndpoint.onCharacterCreated -= OnCharacterCreated;
+            Game.Shared.Networking.AccountEndpoint.onCharacterCreationResult -= OnCharacterCreationResult;
             _instance = null;
         }
 
@@ -130,12 +132,19 @@ namespace Game.Client
         /// </summary>
         public void CreateCharacter(string firstName, string lastName)
         {
+            if (_creationRequestPending)
+            {
+                Debug.Warning("Character creation is already pending.");
+                return;
+            }
+
             if (string.IsNullOrEmpty(_selectedClassID) || string.IsNullOrEmpty(_selectedRaceID))
             {
                 Debug.Error("Cannot create character: Class or Race not selected.");
                 return;
             }
 
+            _creationRequestPending = true;
             Game.Shared.Networking.AccountEndpoint.Server_TryCreateCharacter(new Game.Shared.Persistence.NewCharacterData
             {
                 FirstName = firstName,
@@ -145,8 +154,27 @@ namespace Game.Client
             });
         }
 
-        private void OnCharacterCreated()
+        private void OnCharacterCreationResult(bool success, string characterGUID, bool rosterReady)
         {
+            if (!ReferenceEquals(_instance, this) || !_creationRequestPending)
+                return;
+
+            if (!success)
+            {
+                _creationRequestPending = false;
+                return;
+            }
+
+            if (!rosterReady)
+            {
+                Debug.Error(
+                    "Character creation was persisted, but its created identity or refreshed roster is unavailable. "
+                    + "Reconnect is required before continuing; do not retry character creation.");
+                if (ClientConnectionManager.Initialized && ClientConnectionManager.Instance.IsPreWorldConnected)
+                    ClientConnectionManager.Instance.LogoutToMainMenu();
+                return;
+            }
+
             // Unload the character creation screen 
             // and load the character selection screen, which should now have the new character in the list.
             SceneManager.UnloadSceneAsync("CharacterCreation");

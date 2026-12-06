@@ -259,7 +259,10 @@ namespace Game.Server.Services
             catch (Exception exception)
             {
                 Debug.Error($"Character creation failed for player {playerID}: {exception.Message}");
-                NotifyFailure(playerID, "character creation temporarily unavailable");
+                NotifyFailureIfCurrentSession(
+                    playerID,
+                    accountContext,
+                    "character creation temporarily unavailable");
                 yield break;
             }
 
@@ -271,7 +274,10 @@ namespace Game.Server.Services
                     $"Character creation for player {playerID} returned session result "
                     + $"{sessionMutationResponse?.SessionResult} and persistence result "
                     + $"{sessionMutationResponse?.PersistenceResponse?.Result}.");
-                NotifyFailure(playerID, "character creation temporarily unavailable");
+                NotifyFailureIfCurrentSession(
+                    playerID,
+                    accountContext,
+                    "character creation temporarily unavailable");
                 yield break;
             }
 
@@ -281,31 +287,41 @@ namespace Game.Server.Services
                 case MasterPersistenceProtocol.PersistenceResult.Accepted:
                     break;
                 case MasterPersistenceProtocol.PersistenceResult.InvalidRequest:
-                    NotifyFailure(playerID, "invalid character request");
+                    NotifyFailureIfCurrentSession(playerID, accountContext, "invalid character request");
                     yield break;
                 case MasterPersistenceProtocol.PersistenceResult.CharacterLimitReached:
-                    NotifyFailure(playerID, "active character limit reached");
+                    NotifyFailureIfCurrentSession(playerID, accountContext, "active character limit reached");
                     yield break;
                 case MasterPersistenceProtocol.PersistenceResult.NameConflict:
-                    NotifyFailure(playerID, "full name already in use");
+                    NotifyFailureIfCurrentSession(playerID, accountContext, "full name already in use");
                     yield break;
                 case MasterPersistenceProtocol.PersistenceResult.AccountNotFound:
-                    NotifyFailure(playerID, "account unavailable");
+                    NotifyFailureIfCurrentSession(playerID, accountContext, "account unavailable");
                     yield break;
                 case MasterPersistenceProtocol.PersistenceResult.PersistenceUnavailable:
-                    NotifyFailure(playerID, "character creation temporarily unavailable");
+                    NotifyFailureIfCurrentSession(
+                        playerID,
+                        accountContext,
+                        "character creation temporarily unavailable");
                     yield break;
                 default:
                     Debug.Error($"Character creation for player {playerID} returned unhandled result {response.Result}.");
-                    NotifyFailure(playerID, "character creation failed");
+                    NotifyFailureIfCurrentSession(playerID, accountContext, "character creation failed");
                     yield break;
             }
 
             string displayName = $"{characterData.FirstName} {characterData.LastName}";
-            Game.Shared.Networking.AccountEndpoint.Client_NotifyCharacterCreationResult(
-                playerID,
-                true,
-                $"Character '{displayName}' created successfully.");
+            string successMessage = $"Character '{displayName}' created successfully.";
+            string characterGUID = response.CharacterID.HasValue && response.CharacterID.Value != Guid.Empty
+                ? response.CharacterID.Value.ToString("D")
+                : null;
+            if (characterGUID == null)
+            {
+                Debug.Error(
+                    $"Character creation for player {playerID} was accepted, but the created character GUID is unavailable.");
+                NotifyAcceptedResult(playerID, accountContext, successMessage, null, null);
+                yield break;
+            }
 
             Task<MasterSessionProtocol.CharacterRosterResponse> rosterTask;
             try
@@ -318,6 +334,14 @@ namespace Game.Server.Services
             catch (Exception exception)
             {
                 Debug.Error($"Could not refresh the character roster for player {playerID}: {exception.Message}");
+                NotifyAcceptedResult(playerID, accountContext, successMessage, characterGUID, null);
+                yield break;
+            }
+
+            if (rosterTask == null)
+            {
+                Debug.Error($"Could not refresh the character roster for player {playerID}: no task was returned.");
+                NotifyAcceptedResult(playerID, accountContext, successMessage, characterGUID, null);
                 yield break;
             }
 
@@ -332,6 +356,7 @@ namespace Game.Server.Services
             catch (Exception exception)
             {
                 Debug.Error($"Character roster refresh failed for player {playerID}: {exception.Message}");
+                NotifyAcceptedResult(playerID, accountContext, successMessage, characterGUID, null);
                 yield break;
             }
 
@@ -345,6 +370,7 @@ namespace Game.Server.Services
                     $"Character roster refresh for player {playerID} returned session result "
                     + $"{sessionRosterResponse?.SessionResult} and persistence result "
                     + $"{sessionRosterResponse?.PersistenceResponse?.Result}; creation remains successful.");
+                NotifyAcceptedResult(playerID, accountContext, successMessage, characterGUID, null);
                 yield break;
             }
 
@@ -356,27 +382,98 @@ namespace Game.Server.Services
             catch (Exception exception)
             {
                 Debug.Error($"Character roster projection failed for player {playerID}: {exception.Message}");
+                NotifyAcceptedResult(playerID, accountContext, successMessage, characterGUID, null);
                 yield break;
             }
 
-            if (!ServerConnectionManager.Instance.IsPlayerConnected(playerID)
-                || !ServerConnectionManager.Instance.TryGetAccountContext(
-                    playerID,
-                    out ConnectedAccountContext currentAccountContext)
-                || currentAccountContext.GameplaySessionID != accountContext.GameplaySessionID)
+            if (roster == null)
+            {
+                Debug.Error($"Character roster projection returned no roster for player {playerID}.");
+                NotifyAcceptedResult(playerID, accountContext, successMessage, characterGUID, null);
+                yield break;
+            }
+
+            int matchingCharacterCount = 0;
+            foreach (CharacterData character in roster)
+            {
+                if (character != null &&
+                    string.Equals(character.GUID, characterGUID, StringComparison.Ordinal))
+                {
+                    matchingCharacterCount++;
+                }
+            }
+
+            if (matchingCharacterCount != 1)
+            {
+                Debug.Error(
+                    $"Character creation for player {playerID} was accepted, but the refreshed roster does not "
+                    + $"contain exactly one row with created GUID '{characterGUID}'.");
+                NotifyAcceptedResult(playerID, accountContext, successMessage, characterGUID, null);
+                yield break;
+            }
+
+            NotifyAcceptedResult(playerID, accountContext, successMessage, characterGUID, roster);
+        }
+
+        private static void NotifyAcceptedResult(
+            PlayerID playerID,
+            ConnectedAccountContext accountContext,
+            string message,
+            string characterGUID,
+            List<CharacterData> refreshedRoster)
+        {
+            if (!IsCurrentCreationSession(playerID, accountContext))
             {
                 Debug.Warning(
-                    $"Player {playerID} disconnected or changed gameplay session before the refreshed character roster "
-                    + "could be sent.");
-                yield break;
+                    $"Player {playerID} disconnected or changed gameplay session before the accepted character "
+                    + "creation result could be sent.");
+                return;
             }
 
-            Game.Shared.Networking.AccountEndpoint.Client_UpdateCharacterList(playerID, roster);
+            Game.Shared.Networking.AccountEndpoint.Client_NotifyCharacterCreationResult(
+                playerID,
+                true,
+                message,
+                characterGUID,
+                refreshedRoster);
+        }
+
+        private static bool IsCurrentCreationSession(
+            PlayerID playerID,
+            ConnectedAccountContext accountContext)
+        {
+            ServerConnectionManager connectionManager = ServerConnectionManager.Instance;
+            return connectionManager.IsPlayerConnected(playerID)
+                && connectionManager.TryGetAccountContext(
+                    playerID,
+                    out ConnectedAccountContext currentAccountContext)
+                && currentAccountContext.GameplaySessionID == accountContext.GameplaySessionID;
+        }
+
+        private static void NotifyFailureIfCurrentSession(
+            PlayerID playerID,
+            ConnectedAccountContext accountContext,
+            string message)
+        {
+            if (!IsCurrentCreationSession(playerID, accountContext))
+            {
+                Debug.Warning(
+                    $"Player {playerID} disconnected or changed gameplay session before the character creation "
+                    + "failure could be sent.");
+                return;
+            }
+
+            NotifyFailure(playerID, message);
         }
 
         private static void NotifyFailure(PlayerID playerID, string message)
         {
-            Game.Shared.Networking.AccountEndpoint.Client_NotifyCharacterCreationResult(playerID, false, message);
+            Game.Shared.Networking.AccountEndpoint.Client_NotifyCharacterCreationResult(
+                playerID,
+                false,
+                message,
+                null,
+                null);
         }
     }
 }
