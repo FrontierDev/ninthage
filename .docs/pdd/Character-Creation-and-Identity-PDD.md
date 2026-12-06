@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Character creation flow, race/class selection, names, appearance, sex/body presentation, starting state, starting locations, starting equipment, contextual onboarding tips, character-selection presentation, renaming, appearance changes and permanent identity boundaries  
-**Last updated:** 2026-10-06
+**Last updated:** 2026-12-06
 
 ---
 
@@ -338,6 +338,8 @@ Starter equipment should be equivalent to ordinary:
 It should establish class silhouette/fantasy without making early equipment rewards irrelevant.
 
 Exact item definitions are class/content data.
+
+Starter equipment uses the direct statistic catalogue and Common stat budget in the [Items, Equipment and Loot PDD](Items-Equipment-and-Loot-PDD.md). Starter weapons must supply appropriate authored minimum Attack and functional weapon/ability magnitude despite the provisional magnitude growth curve starting at zero; weapons do not grant Health. Validate a new character against ordinary level-1 enemies (reference TTK ~10 seconds), with relevant starting weapon skill and base abilities, without assuming jewellery, rare stats or exceptional consumables. A level-1 kit need not match the complete-set reference Health distribution used at higher levels.
 
 ---
 

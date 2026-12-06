@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Narrative delivery, quests, objectives, quest chains, dialogue, branching consequences, rewards, shared progress, markers, narrative state and persistence  
-**Last updated:** 2026-10-05
+**Last updated:** 2026-12-06
 
 ---
 
@@ -475,6 +475,8 @@ Item rewards may support:
 - allowing the player to choose from authored rewards.
 
 Detailed item creation, inventory overflow and binding behaviour belongs to the Items, Equipment and Loot PDD.
+
+Early quest equipment rewards must give reasonable access to contemporary Attack and defensive equipment, particularly during levels 1–20 where a few outdated levels have a disproportionately large impact on proficiency and survivability. Ordinary encounter TTK rises from approximately 10 seconds to 20 seconds by level 20 and then plateaus; calibrate XP, kill counts and expected travel/recovery downtime against the established levelling-time targets rather than simply doubling quest duration. Item rewards use the Items PDD Common/Uncommon/Rare stat budgets and direct-stat catalogue. Where quest enemies can inflict Injury, ensure accessible Injury removal or medical consumables rather than assuming natural recovery.
 
 Reward granting is server-authoritative.
 

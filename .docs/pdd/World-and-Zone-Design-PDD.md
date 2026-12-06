@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Player-facing world structure, zones, settlements, routes, wilderness, exploration, barriers, points of interest and the relationship between geography and traversal  
-**Last updated:** 2026-10-05
+**Last updated:** 2026-12-06
 
 ---
 
@@ -279,6 +279,8 @@ The consequences should normally arise from the actual world:
 - lack of nearby services.
 
 Where progression-gated access exists, it should have an in-world justification.
+
+Early progression routes should provide dependable access to basic weapon and defensive proficiency upgrades through quests, ordinary vendors or crafting. The Character Stats and Progression PDD owns the 10-to-20-second ordinary encounter TTK reference and resource-recovery model. Tune encounter density and nearby services against actual Health/Mana downtime; ensure access to food, drink and Injury-removing services or consumables where enemies generate Injury. Injury does not naturally disappear between encounters. These requirements do not prescribe new zone boundaries or mandatory level gates.
 
 ---
 

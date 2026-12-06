@@ -231,6 +231,12 @@ Interpolate reference-level costs; starter-level costs and minimum allocations r
 
 Special effects, procs, sockets and set bonuses consume appropriate allocated power; retain existing slot-effect restrictions and enhancement rules. Avoid double-charging derived tooltip values. Exact effect costing, rarity/craftsmanship premiums, role/slot limits and complete set budgets remain balance work. Rare stats are scarce by availability and budget, not necessarily higher marginal per-point power.
 
+### 4.5 Budget validation checkpoints (provisional)
+
+At L70, a 600-point Epic item reserves up to 60 points for Rare stats and up to 210 total for Uncommon plus Rare stats; unused specialised allowance can fund Common. A 60-point Rare allocation could theoretically buy 20 percentage points of Critical Damage, 2.4 Injury Recovery, 42.86 Attack vs a creature type or 20 Defence vs a creature type. These are independent theoretical alternatives, not permitted per-slot maxima. Explicit per-stat/slot bounds and full-set checks are required. An equal-cost substitution must satisfy rarity limits as well as total spend. The heavy-chest examples in §4.3 trade 20 Physical Resistance for 30 Fire Resistance (12 budget points), or 6 Defence for 10 Bonus Spell Defence (45 points). These trades do not change total cost, but require the applicable Uncommon allowance.
+
+Reference role profiles must be tested with actual available item rarities and slots. In particular, Recovery and Block cannot be presumed available on a full Common-only set. Do not hide foundational stats inside a rare-drop requirement. Benchmark Recovery costs against useful rather than theoretical restored amounts: +1 Health Recovery equals 12 HP/min before penalties, +1 Mana Recovery equals 12 Mana/min, and +1 Injury Recovery equals 12 Injury/min only while Injury exists. At the current costs, equal-budget Health capacity vs Recovery breaks even at 25 seconds of useful recovery; Mana capacity vs Recovery at 300 seconds. Long-fight Recovery dominance and excessively cheap Parry allocations remain tuning risks. The current prices and rarity fractions are reference candidates, not fixed universal exchange rates.
+
 ---
 
 ## 5. Rarity and Craftsmanship

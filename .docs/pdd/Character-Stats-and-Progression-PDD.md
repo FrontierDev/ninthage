@@ -843,6 +843,23 @@ Provisional reference raw throughput Q=8+352*x^1.65+240*g(L), reaching 600 at 70
 
 For ordinary NPCs use provisional smoothstep TTK: u=min(1,(L-1)/19), TTK=10+10*(3*u^2-2*u^3). Author NPC durability from expected effective player DPS times target duration; NPC outgoing damage is independently tuned. Preserve existing XP/time-to-level targets by calibrating rewards against actual encounter and recovery duration. Early equipment deficits are particularly punitive: guarantee access to adequate starter and early proficiency equipment, and rapid weapon-skill catch-up. The Items PDD owns budgets.
 
+### 36.1 Numerical authoring checkpoints (provisional)
+
+Values evaluated directly from the reference equations, rounded only for display. Martial/Spell Attack columns show equipment contribution assuming trained weapon skill and standard surplus; Recovery columns include reference equipment and show in-combat/out-of-combat units per second. These are independent role references, not a single equipment set. At level 1 explicit starter minimums still apply.
+
+| Level | Intrinsic Health | Total Mana | Equipment Power | Equipment Martial/Spell Attack | Injury Healing | Raw DPS/HPS | TTK (s) | Health/s IC/OOC | Mana/s IC/OOC |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 100 | 180 | 0 | 3/2 | 0 | 8.0 | 10.0 | 0.25/0.75 | 0.45/1.35 |
+| 10 | 144 | 415 | 29 | 33/23 | 39 | 31.9 | 14.6 | 0.85/1.57 | 0.94/2.43 |
+| 20 | 297 | 893 | 76 | 66/46 | 102 | 80.5 | 20.0 | 2.02/3.50 | 1.98/4.91 |
+| 30 | 559 | 1547 | 137 | 98/68 | 183 | 147.1 | 20.0 | 3.69/6.48 | 3.41/8.40 |
+| 40 | 931 | 2417 | 226 | 131/91 | 301 | 235.6 | 20.0 | 6.09/10.74 | 5.29/12.86 |
+| 50 | 1411 | 3453 | 332 | 164/114 | 443 | 341.0 | 20.0 | 9.07/16.12 | 7.53/18.15 |
+| 60 | 2001 | 4650 | 457 | 197/137 | 609 | 462.7 | 20.0 | 12.62/22.62 | 10.10/24.21 |
+| 70 | 2700 | 6000 | 600 | 230/160 | 800 | 600.0 | 20.0 | 16.75/30.25 | 13.00/31.00 |
+
+At level 70, 9% intrinsic Mana costs 324 per cast. Continuous 2.5-second casting spends 129.6 Mana/s; with 13 Mana/s reference combat Recovery the net cost is 116.6 Mana/s, giving approximately 51.5 seconds of continuous expenditure from a full 6000 Mana pool. This is a continuous approximation, not a sustainable raid rotation. Test actual class rotations, efficient/free actions, class restoration and consumables before declaring the 600 raw HPS benchmark sustainable.
+
 ---
 
 ## 37. Canonical Combat Statistics
@@ -862,6 +879,21 @@ The existing primary attributes and derived-stat engine remain legacy architectu
 Ordinary NPC Attack and Defence reference = 5 * actual level, with authored encounter overrides. At 70, baseline NPC proficiency is 350. Standard player Attack reference reaches NPC Defence +20 (370); a standard martial set contributes 230 (140 intrinsic) and spell set 160 (210 intrinsic). A reference tank has Defence 370 from equipment. During levelling interpolate the standard surplus from 0 at level 1 to +20 at 70, using appropriate integer authoring. Critical specialists acquire class/talent conversion gradually and should not normally reach ~20% crit against contemporary enemies until acquiring level-70 gear; standard endgame target ~10%, dedicated critical builds 20–30%. Against weaker enemies probabilities may be higher.
 
 Raid tier T=0 denotes level-70 pre-raid equipment. Target boss Attack/Defence and contemporary full-set Attack, Defence and Injury Healing increase by +10 per tier (not +10 per item or per bonus subtype); boss reference 350+10*T. Reference equipment magnitudes and boss raw attack magnitude grow modestly; prototype additive factor f=1+0.02*T relative to tier 0. Intrinsic resource capacity and costs are unchanged. Boss Health is derived from intended encounter duration and expected raid throughput. Do not automatically scale Critical Damage, Dodge, Parry or creature-type bonus proficiency with tier. Bonus attack-family Defence redistributes baseline Defence. Resistance and Recovery magnitudes, including Block, use modest additive growth. Exact tier growth and encounter calibration remain provisional; no new character levels or compulsory item-level gate.
+
+### 38.1 Raid-tier reference checkpoints (provisional)
+
+Tier 30 is a long-horizon sensitivity check, not a content limit. Equipment Power, Heavy Physical Resistance, standard maximum Health/Mana and Recovery follow the additive magnitude reference; tank Defence follows the standard Attack column, not the standard Health column. Injury removal assumes continuous reference raw HPS, existing Injury and no overhealing/eligibility restriction; it is a capacity estimate, not guaranteed sustainable output. Last column is full-pool out-of-combat recovery in seconds (Health / Mana), ignoring Injury.
+
+| Tier | Boss proficiency | Standard player Attack / tank Defence | Injury Healing | Standard Health | Mana | Equipment Power | Heavy Physical Resistance | Raw DPS/HPS | Injury removal/min | Recovery seconds HP / Mana |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 350 | 370 | 800 | 9000 | 6000 | 600 | 1000 | 600.0 | 600.0 | 297.5 / 193.5 |
+| 1 | 360 | 380 | 810 | 9126 | 6048 | 612 | 1020 | 604.8 | 611.1 | 299.7 / 194.6 |
+| 5 | 400 | 420 | 850 | 9630 | 6240 | 660 | 1100 | 624.0 | 656.2 | 308.2 / 198.7 |
+| 10 | 450 | 470 | 900 | 10260 | 6480 | 720 | 1200 | 648.0 | 714.1 | 318.1 / 203.8 |
+| 20 | 550 | 570 | 1000 | 11520 | 6960 | 840 | 1400 | 696.0 | 835.2 | 336.4 / 213.5 |
+| 30 | 650 | 670 | 1100 | 12780 | 7440 | 960 | 1600 | 744.0 | 962.8 | 352.6 / 222.8 |
+
+Tier-entry validation: a standard T0 attacker with Attack 370 has 10% conditional crit against Defence 350, 7.27% against 360 and 4% against 370; the prototype critical specialist with Attack 390 and conversion 3.5 has 25%, 22.44%, 18.82%, 13.33% and 4% against Defence 350, 360, 370, 380 and 390 respectively, remaining hit-capped throughout. These are target-relative, not character-sheet universal probabilities. Check tiers behind and ahead, old-content longevity, low-Defence PvP, and the tendency for a fixed +10 proficiency step to become a smaller relative hit penalty as absolute ratings increase.
 
 ---
 
