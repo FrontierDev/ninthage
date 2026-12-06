@@ -18,6 +18,11 @@ namespace Game.Editor.Windows
         private Vector2 leftScrollPosition;
         protected Vector2 rightScrollPosition;
         private TDefinition selected;
+        private UnityEngine.Object _detailTarget;
+        private SerializedObject _detailSerializedObject;
+        private Type _definitionLayoutType;
+        private DefinitionEditorLayout _definitionLayout;
+        private string _selectedTabName = "General";
         private TLibrary library;
         private List<TDefinition> definitions;
         private string searchFilter = "";
@@ -56,10 +61,42 @@ namespace Game.Editor.Windows
         }
 
         /// <summary>
-        /// Draw type-specific fields in the right detail panel.
-        /// Called after the base fields (ID, Display Name) are drawn.
+        /// Draws a field using a stable renderer key when the base window does not handle it.
         /// </summary>
-        protected abstract void DrawDefinitionFields(SerializedObject serializedObject);
+        /// <param name="renderer">The renderer key declared by the field metadata.</param>
+        /// <param name="property">The current serialized field property.</param>
+        /// <param name="label">The resolved field label and tooltip.</param>
+        /// <returns>Whether this window drew the field.</returns>
+        protected virtual bool DrawCustomDefinitionField(string renderer, SerializedProperty property, GUIContent label)
+        {
+            if (renderer != "DefinitionID")
+                return false;
+
+            EditorGUILayout.PropertyField(property, new GUIContent($"{DefinitionTypeName} ID", label.tooltip), includeChildren: true);
+            return true;
+        }
+
+        /// <summary>Draws custom controls before the selected definition tab's fields.</summary>
+        /// <param name="tab">The selected tab name.</param>
+        /// <param name="serializedObject">The current selected definition's serialized object.</param>
+        protected virtual void DrawBeforeDefinitionTab(string tab, SerializedObject serializedObject) { }
+
+        /// <summary>Draws custom controls after the selected definition tab's fields.</summary>
+        /// <param name="tab">The selected tab name.</param>
+        /// <param name="serializedObject">The current selected definition's serialized object.</param>
+        protected virtual void DrawAfterDefinitionTab(string tab, SerializedObject serializedObject) { }
+
+        /// <summary>Invalidates UI state that holds properties for the previously selected definition.</summary>
+        protected virtual void OnDefinitionDetailSelectionChanged() { }
+
+        /// <summary>Draws deferred controls after the detail panel has applied serialized changes.</summary>
+        protected virtual void DrawAfterDefinitionPanel() { }
+
+        /// <summary>
+        /// Retained for legacy derived windows. The shared detail panel now draws serialized fields from metadata.
+        /// </summary>
+        /// <param name="serializedObject">The selected definition's serialized object.</param>
+        protected virtual void DrawDefinitionFields(SerializedObject serializedObject) { }
 
         /// <summary>
         /// Override to add type-specific search matching beyond ID and display name.
@@ -105,7 +142,16 @@ namespace Game.Editor.Windows
         protected TDefinition Selected
         {
             get => selected;
-            set => selected = value;
+            set
+            {
+                if (ReferenceEquals(selected, value))
+                    return;
+
+                OnDefinitionDetailSelectionChanged();
+                selected = value;
+                _detailTarget = value;
+                _detailSerializedObject = value == null ? null : new SerializedObject(value);
+            }
         }
         protected TLibrary Library => library;
 
@@ -210,7 +256,7 @@ namespace Game.Editor.Windows
                 library = newLibrary;
                 useInstanceFallback = (library == null);
                 RefreshLibrary();
-                selected = null;
+                Selected = null;
             }
             EditorGUILayout.EndHorizontal();
 
@@ -413,53 +459,34 @@ namespace Game.Editor.Windows
                 EditorGUILayout.LabelField($"{DefinitionTypeName} Details", EditorStyles.boldLabel);
                 EditorGUILayout.Space();
 
-                rightScrollPosition = EditorGUILayout.BeginScrollView(rightScrollPosition);
+                EnsureDetailSerializedObject();
+                _detailSerializedObject.Update();
+                EnsureDefinitionLayout();
 
-                var serializedDef = new SerializedObject(selected);
+                foreach (string error in _definitionLayout.Errors)
+                    EditorGUILayout.HelpBox(error, MessageType.Error);
 
-                // Base fields
-                EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.LabelField($"{DefinitionTypeName} ID:", GUILayout.Width(120));
-                EditorGUILayout.PropertyField(serializedDef.FindProperty("_definitionID"), GUIContent.none);
-                EditorGUILayout.EndHorizontal();
-
-                EditorGUILayout.Space();
-
-                EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.LabelField("Display Name:", GUILayout.Width(120));
-                EditorGUILayout.PropertyField(serializedDef.FindProperty("_displayName"), GUIContent.none);
-                EditorGUILayout.EndHorizontal();
-
-                EditorGUILayout.Space();
-
-                // Type-specific fields
-                DrawDefinitionFields(serializedDef);
-
-                EditorGUILayout.Space();
-
-                // Asset path
-                EditorGUILayout.LabelField("Asset Information:", EditorStyles.boldLabel);
-                string assetPath = AssetDatabase.GetAssetPath(selected);
-                if (!string.IsNullOrEmpty(assetPath))
+                List<string> tabNames = GetTabNames(_definitionLayout);
+                if (tabNames.Count > 0)
                 {
-                    EditorGUILayout.BeginHorizontal();
-                    EditorGUILayout.LabelField("Path:", GUILayout.Width(50));
-                    EditorGUILayout.SelectableLabel(assetPath, EditorStyles.miniLabel, GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                    if (GUILayout.Button("Select", GUILayout.Width(60)))
-                    {
-                        Selection.activeObject = selected;
-                        EditorGUIUtility.PingObject(selected);
-                    }
-                    EditorGUILayout.EndHorizontal();
+                    if (!tabNames.Contains(_selectedTabName, StringComparer.Ordinal))
+                        _selectedTabName = tabNames[0];
+
+                    int selectedTabIndex = tabNames.IndexOf(_selectedTabName);
+                    selectedTabIndex = GUILayout.Toolbar(selectedTabIndex, tabNames.ToArray());
+                    _selectedTabName = tabNames[selectedTabIndex];
+
+                    rightScrollPosition = EditorGUILayout.BeginScrollView(rightScrollPosition);
+                    DrawDefinitionTab(_selectedTabName, _detailSerializedObject, _definitionLayout);
+                    EditorGUILayout.EndScrollView();
+                }
+                else if (_definitionLayout.Errors.Count == 0)
+                {
+                    EditorGUILayout.HelpBox("This definition has no visible top-level serialized fields.", MessageType.Info);
                 }
 
-                if (serializedDef.hasModifiedProperties)
-                {
-                    serializedDef.ApplyModifiedProperties();
+                if (_detailSerializedObject.hasModifiedProperties && _detailSerializedObject.ApplyModifiedProperties())
                     EditorUtility.SetDirty(selected);
-                }
-
-                EditorGUILayout.EndScrollView();
             }
             else
             {
@@ -471,6 +498,188 @@ namespace Game.Editor.Windows
             }
 
             EditorGUILayout.EndVertical();
+            DrawAfterDefinitionPanel();
+        }
+
+        private void EnsureDetailSerializedObject()
+        {
+            if (!ReferenceEquals(_detailTarget, selected))
+            {
+                OnDefinitionDetailSelectionChanged();
+                _detailSerializedObject = null;
+                _detailTarget = selected;
+            }
+
+            if (_detailSerializedObject == null)
+                _detailSerializedObject = new SerializedObject(selected);
+        }
+
+        private void EnsureDefinitionLayout()
+        {
+            Type targetType = selected.GetType();
+            if (_definitionLayout != null && _definitionLayoutType == targetType)
+                return;
+
+            DefinitionEditorLayout layout = DefinitionEditorLayout.Build(_detailSerializedObject);
+            _definitionLayout = layout;
+            _definitionLayoutType = targetType;
+        }
+
+        private static List<string> GetTabNames(DefinitionEditorLayout layout)
+        {
+            var tabNames = new List<string>();
+            var seenTabs = new HashSet<string>(StringComparer.Ordinal);
+            foreach (DefinitionEditorLayout.Field field in layout.Fields)
+            {
+                string tab = field.Metadata == null ? DefinitionEditorLayout.UNCATEGORISED_TAB : field.Metadata.Tab;
+                if (seenTabs.Add(tab))
+                    tabNames.Add(tab);
+            }
+
+            return tabNames;
+        }
+
+        private void DrawDefinitionTab(string tab, SerializedObject serializedObject, DefinitionEditorLayout layout)
+        {
+            DrawBeforeDefinitionTab(tab, serializedObject);
+
+            var rows = new List<FieldDrawState>();
+            foreach (DefinitionEditorLayout.Field field in layout.Fields)
+            {
+                string fieldTab = field.Metadata == null ? DefinitionEditorLayout.UNCATEGORISED_TAB : field.Metadata.Tab;
+                if (!string.Equals(fieldTab, tab, StringComparison.Ordinal))
+                    continue;
+
+                SerializedProperty property = serializedObject.FindProperty(field.PropertyPath);
+                if (property == null)
+                {
+                    rows.Add(new FieldDrawState(field, null,
+                        $"{selected.GetType().Name}.{field.PropertyPath}: serialized property is missing from the current object"));
+                    continue;
+                }
+
+                if (!string.IsNullOrEmpty(field.Error))
+                {
+                    rows.Add(new FieldDrawState(field, property, field.Error));
+                    continue;
+                }
+
+                if (!DefinitionEditorLayout.TryEvaluateCondition(field, serializedObject, out bool visible, out string error))
+                {
+                    rows.Add(new FieldDrawState(field, property, error));
+                    continue;
+                }
+
+                if (visible)
+                    rows.Add(new FieldDrawState(field, property, ""));
+            }
+
+            string currentSection = null;
+            foreach (FieldDrawState row in rows)
+            {
+                string section = row.Field.Metadata == null ? "" : row.Field.Metadata.Section;
+                if (!string.Equals(section, currentSection, StringComparison.Ordinal))
+                {
+                    if (!string.IsNullOrEmpty(section))
+                    {
+                        EditorGUILayout.Space();
+                        EditorGUILayout.LabelField(section, EditorStyles.boldLabel);
+                    }
+                    currentSection = section;
+                }
+
+                DrawDefinitionField(row);
+            }
+
+            if (tab == DefinitionEditorLayout.UNCATEGORISED_TAB)
+                EditorGUILayout.HelpBox("Unannotated visible fields appear here. Add DefinitionEditorFieldAttribute to place them in tabs and sections.", MessageType.Info);
+
+            DrawAfterDefinitionTab(tab, serializedObject);
+            if (tab == "General")
+                DrawAssetInformation();
+        }
+
+        private void DrawDefinitionField(FieldDrawState row)
+        {
+            DefinitionEditorLayout.Field field = row.Field;
+            SerializedProperty property = row.Property;
+            DefinitionEditorFieldAttribute metadata = field.Metadata;
+            GUIContent label = property == null
+                ? new GUIContent(field.PropertyPath)
+                : GetFieldLabel(property, metadata);
+
+            if (!string.IsNullOrEmpty(row.Error))
+            {
+                EditorGUILayout.HelpBox(row.Error, MessageType.Error);
+                using (new EditorGUI.DisabledScope(true))
+                {
+                    if (property != null && (metadata == null || string.IsNullOrEmpty(metadata.Renderer)))
+                        EditorGUILayout.PropertyField(property, GetDefaultFieldLabel(property), includeChildren: true);
+                    else if (property != null)
+                        EditorGUILayout.LabelField(GetDefaultFieldLabel(property));
+                }
+                return;
+            }
+
+            if (metadata != null && !string.IsNullOrEmpty(metadata.Renderer))
+            {
+                bool handled;
+                using (new EditorGUI.DisabledScope(metadata.ReadOnly))
+                    handled = DrawCustomDefinitionField(metadata.Renderer, property, label);
+
+                if (!handled)
+                    EditorGUILayout.HelpBox($"{selected.GetType().Name}.{field.PropertyPath}: no custom renderer handled key '{metadata.Renderer}'.", MessageType.Error);
+                return;
+            }
+
+            using (new EditorGUI.DisabledScope(metadata != null && metadata.ReadOnly))
+                EditorGUILayout.PropertyField(property, label, includeChildren: true);
+        }
+
+        private static GUIContent GetFieldLabel(SerializedProperty property, DefinitionEditorFieldAttribute metadata)
+        {
+            if (metadata == null)
+                return new GUIContent(property.displayName, property.tooltip);
+
+            string label = string.IsNullOrEmpty(metadata.Label) ? property.displayName : metadata.Label;
+            string tooltip = string.IsNullOrEmpty(metadata.Tooltip) ? property.tooltip : metadata.Tooltip;
+            return new GUIContent(label, tooltip);
+        }
+
+        private static GUIContent GetDefaultFieldLabel(SerializedProperty property) =>
+            new GUIContent(property.displayName, property.tooltip);
+
+        private void DrawAssetInformation()
+        {
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Asset Information:", EditorStyles.boldLabel);
+            string assetPath = AssetDatabase.GetAssetPath(selected);
+            if (string.IsNullOrEmpty(assetPath))
+                return;
+
+            EditorGUILayout.BeginHorizontal();
+            EditorGUILayout.LabelField("Path:", GUILayout.Width(50));
+            EditorGUILayout.SelectableLabel(assetPath, EditorStyles.miniLabel, GUILayout.Height(EditorGUIUtility.singleLineHeight));
+            if (GUILayout.Button("Select", GUILayout.Width(60)))
+            {
+                Selection.activeObject = selected;
+                EditorGUIUtility.PingObject(selected);
+            }
+            EditorGUILayout.EndHorizontal();
+        }
+
+        private readonly struct FieldDrawState
+        {
+            internal FieldDrawState(DefinitionEditorLayout.Field field, SerializedProperty property, string error)
+            {
+                Field = field;
+                Property = property;
+                Error = error;
+            }
+
+            internal DefinitionEditorLayout.Field Field { get; }
+            internal SerializedProperty Property { get; }
+            internal string Error { get; }
         }
 
         private void CreateNew()
@@ -535,7 +744,7 @@ namespace Game.Editor.Windows
             EditorGUIUtility.PingObject(newDef);
 
             RefreshLibrary();
-            selected = newDef;
+            Selected = newDef;
         }
 
         private void CloneSelected()
@@ -564,7 +773,7 @@ namespace Game.Editor.Windows
                 EditorGUIUtility.PingObject(cloned);
 
                 RefreshLibrary();
-                selected = cloned;
+                Selected = cloned;
             }
         }
 
@@ -579,7 +788,7 @@ namespace Game.Editor.Windows
                 "Cancel"))
             {
                 string assetPath = AssetDatabase.GetAssetPath(selected);
-                selected = null;
+                Selected = null;
                 AssetDatabase.DeleteAsset(assetPath);
                 AssetDatabase.SaveAssets();
                 AssetDatabase.Refresh();

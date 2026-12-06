@@ -1,6 +1,6 @@
-using UnityEngine;
-using UnityEditor;
 using Game.Shared.Data;
+using UnityEditor;
+using UnityEngine;
 
 namespace Game.Editor.Windows
 {
@@ -9,12 +9,6 @@ namespace Game.Editor.Windows
     /// </summary>
     public class RaceEditorWindow : DataDefinitionEditorWindow<RaceDefinition, RaceDefinitionLibrary>
     {
-        private int selectedTab;
-        private readonly string[] tabNames = { "General", "Base Stats" };
-
-        private SerializedObject cachedSerializedObject;
-        private RaceDefinition cachedDefinition;
-
         // Pending explorer window opens deferred to next frame
         private System.Action pendingExplorerOpen;
 
@@ -35,109 +29,35 @@ namespace Game.Editor.Windows
             return GetAuthoringLibraryAsset<RaceDefinitionLibrary>();
         }
 
-        protected override void DrawRightPanel()
+        protected override bool DrawCustomDefinitionField(string renderer, SerializedProperty property, GUIContent label)
         {
-            EditorGUILayout.BeginVertical();
+            if (renderer != "RaceBaseStats")
+                return base.DrawCustomDefinitionField(renderer, property, label);
 
-            if (Selected != null)
-            {
-                var serializedDef = GetOrCreateSerializedObject(Selected);
-
-                selectedTab = GUILayout.Toolbar(selectedTab, tabNames);
-                EditorGUILayout.Space();
-
-                rightScrollPosition = EditorGUILayout.BeginScrollView(rightScrollPosition);
-
-                switch (selectedTab)
-                {
-                    case 0: DrawGeneralTab(serializedDef); break;
-                    case 1: DrawBaseStatsTab(serializedDef); break;
-                }
-
-                if (serializedDef.hasModifiedProperties)
-                {
-                    serializedDef.ApplyModifiedProperties();
-                    EditorUtility.SetDirty(Selected);
-                }
-
-                EditorGUILayout.EndScrollView();
-            }
-            else
-            {
-                EditorGUILayout.BeginVertical();
-                GUILayout.FlexibleSpace();
-                EditorGUILayout.LabelField("Select a race to view details", EditorStyles.centeredGreyMiniLabel);
-                GUILayout.FlexibleSpace();
-                EditorGUILayout.EndVertical();
-            }
-
-            EditorGUILayout.EndVertical();
-
-            // Execute any pending explorer window opens after layout is complete
-            if (pendingExplorerOpen != null)
-            {
-                var action = pendingExplorerOpen;
-                pendingExplorerOpen = null;
-                action.Invoke();
-            }
+            DrawBaseStats(property);
+            return true;
         }
 
-        private void DrawGeneralTab(SerializedObject serializedObject)
+        protected override void DrawAfterDefinitionPanel()
         {
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Race ID:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_definitionID"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
+            if (pendingExplorerOpen == null)
+                return;
 
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Display Name:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_displayName"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Icon:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_icon"), GUIContent.none, GUILayout.Height(64));
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Description:", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_description"), GUIContent.none, GUILayout.Height(80));
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_isPlayable"));
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_defaultPVPFaction"));
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Asset Information", EditorStyles.boldLabel);
-            string assetPath = AssetDatabase.GetAssetPath(Selected);
-            if (!string.IsNullOrEmpty(assetPath))
-            {
-                EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.LabelField("Path:", GUILayout.Width(50));
-                EditorGUILayout.SelectableLabel(assetPath, EditorStyles.miniLabel, GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                if (GUILayout.Button("Select", GUILayout.Width(60)))
-                {
-                    Selection.activeObject = Selected;
-                    EditorGUIUtility.PingObject(Selected);
-                }
-                EditorGUILayout.EndHorizontal();
-            }
+            System.Action action = pendingExplorerOpen;
+            pendingExplorerOpen = null;
+            action.Invoke();
         }
 
-        private void DrawBaseStatsTab(SerializedObject serializedObject)
+        protected override void OnDefinitionDetailSelectionChanged()
         {
-            var arrayProp = serializedObject.FindProperty("_baseStats");
-            DrawStatArrayHeader("Base Stats", arrayProp, () => OpenStatExplorer(arrayProp));
+            pendingExplorerOpen = null;
+        }
+
+        private void DrawBaseStats(SerializedProperty arrayProp)
+        {
+            RaceDefinition target = Selected;
+            string propertyPath = arrayProp.propertyPath;
+            DrawStatArrayHeader("Base Stats", arrayProp, () => OpenStatExplorer(target, propertyPath));
 
             if (arrayProp.arraySize == 0)
             {
@@ -180,7 +100,7 @@ namespace Game.Editor.Windows
             EditorGUI.indentLevel--;
         }
 
-        private void OpenStatExplorer(SerializedProperty arrayProp)
+        private void OpenStatExplorer(RaceDefinition target, string propertyPath)
         {
             var library = GetAuthoringLibraryAsset<ActorStatDefinitionLibrary>();
             if (library == null)
@@ -189,38 +109,57 @@ namespace Game.Editor.Windows
                 return;
             }
 
-            DefinitionExplorerWindow.Open(library, (selected) =>
-            {
-                // Check if already in list
-                for (int i = 0; i < arrayProp.arraySize; i++)
-                {
-                    var elem = arrayProp.GetArrayElementAtIndex(i);
-                    var defProp = elem.FindPropertyRelative("definition");
-                    if (defProp.objectReferenceValue == selected)
-                    {
-                        EditorUtility.DisplayDialog("Already Added", $"Stat '{selected.DefinitionID}' is already in this list.", "OK");
-                        return;
-                    }
-                }
-
-                // Add new entry
-                int newIndex = arrayProp.arraySize;
-                arrayProp.arraySize++;
-                var newElem = arrayProp.GetArrayElementAtIndex(newIndex);
-                newElem.FindPropertyRelative("definition").objectReferenceValue = selected;
-                newElem.FindPropertyRelative("baseValue").floatValue = 0f;
-                arrayProp.serializedObject.ApplyModifiedProperties();
-            });
+            DefinitionExplorerWindow.Open(library, selectedStat => AddBaseStat(target, propertyPath, selectedStat));
         }
 
-        private SerializedObject GetOrCreateSerializedObject(RaceDefinition definition)
+        private void AddBaseStat(RaceDefinition target, string propertyPath, ActorStatDefinition selectedStat)
         {
-            if (cachedDefinition != definition || cachedSerializedObject == null)
+            if (target == null)
             {
-                cachedDefinition = definition;
-                cachedSerializedObject = new SerializedObject(definition);
+                EditorUtility.DisplayDialog("Race No Longer Available", "The race selected when the stat picker opened no longer exists.", "OK");
+                return;
             }
-            return cachedSerializedObject;
+
+            if (selectedStat == null)
+            {
+                EditorUtility.DisplayDialog("Stat No Longer Available", "The selected actor stat no longer exists.", "OK");
+                return;
+            }
+
+            var serializedTarget = new SerializedObject(target);
+            serializedTarget.Update();
+            SerializedProperty arrayProp = serializedTarget.FindProperty(propertyPath);
+            if (arrayProp == null || !arrayProp.isArray)
+            {
+                EditorUtility.DisplayDialog("Unable to Add Stat", $"The base stat list '{propertyPath}' is no longer available on race '{target.DefinitionID}'.", "OK");
+                return;
+            }
+
+            for (int i = 0; i < arrayProp.arraySize; i++)
+            {
+                SerializedProperty definitionProperty = arrayProp.GetArrayElementAtIndex(i).FindPropertyRelative("definition");
+                if (definitionProperty != null && definitionProperty.objectReferenceValue == selectedStat)
+                {
+                    EditorUtility.DisplayDialog("Already Added", $"Stat '{selectedStat.DefinitionID}' is already in this list.", "OK");
+                    return;
+                }
+            }
+
+            int newIndex = arrayProp.arraySize;
+            arrayProp.arraySize++;
+            SerializedProperty newEntry = arrayProp.GetArrayElementAtIndex(newIndex);
+            SerializedProperty definition = newEntry.FindPropertyRelative("definition");
+            SerializedProperty baseValue = newEntry.FindPropertyRelative("baseValue");
+            if (definition == null || baseValue == null)
+            {
+                EditorUtility.DisplayDialog("Unable to Add Stat", "The base stat entry does not expose the expected definition and base value fields.", "OK");
+                return;
+            }
+
+            definition.objectReferenceValue = selectedStat;
+            baseValue.floatValue = 0f;
+            if (serializedTarget.ApplyModifiedProperties())
+                EditorUtility.SetDirty(target);
         }
 
         // --- Inline array helpers ---
@@ -256,8 +195,6 @@ namespace Game.Editor.Windows
             var rect = EditorGUILayout.GetControlRect(false, 1);
             EditorGUI.DrawRect(rect, new Color(0.5f, 0.5f, 0.5f, 0.3f));
         }
-
-        protected override void DrawDefinitionFields(SerializedObject serializedObject) { }
 
         protected override bool MatchesSearchFilter(RaceDefinition definition, string lowerFilter)
         {
