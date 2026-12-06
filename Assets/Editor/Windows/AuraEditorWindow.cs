@@ -1,20 +1,14 @@
+using Game.Shared.Data;
 using System.Collections.Generic;
-using UnityEngine;
 using UnityEditor;
 using UnityEditorInternal;
-using Game.Shared.Data;
+using UnityEngine;
 
 namespace Game.Editor.Windows
 {
     public class AuraEditorWindow : DataDefinitionEditorWindow<AuraDefinition, AuraDefinitionLibrary>
     {
-        private int selectedTab;
-        private readonly string[] tabNames = { "General", "Timing", "Components" };
-
         private ReorderableList componentList;
-        private SerializedObject cachedSerializedObject;
-        private AuraDefinition cachedDefinition;
-
         private bool pendingTooltip;
         private string pendingTooltipText;
         private Color pendingTooltipAccentColor;
@@ -36,129 +30,38 @@ namespace Game.Editor.Windows
             return GetAuthoringLibraryAsset<AuraDefinitionLibrary>();
         }
 
-        protected override void DrawRightPanel()
+        protected override bool DrawCustomDefinitionField(string renderer, SerializedProperty property, GUIContent label)
         {
-            EditorGUILayout.BeginVertical();
-
-            if (Selected != null)
+            if (renderer == "AuraComponents")
             {
-                var serializedDef = GetOrCreateSerializedObject(Selected);
-
-                selectedTab = GUILayout.Toolbar(selectedTab, tabNames);
-                EditorGUILayout.Space();
-
-                rightScrollPosition = EditorGUILayout.BeginScrollView(rightScrollPosition);
-
-                switch (selectedTab)
-                {
-                    case 0: DrawGeneralTab(serializedDef); break;
-                    case 1: DrawTimingTab(serializedDef); break;
-                    case 2: DrawComponentsTab(serializedDef); break;
-                }
-
-                if (serializedDef.hasModifiedProperties)
-                {
-                    serializedDef.ApplyModifiedProperties();
-                    EditorUtility.SetDirty(Selected);
-                }
-
-                EditorGUILayout.EndScrollView();
-
-                // Draw deferred tooltip on top of everything
-                if (pendingTooltip && Event.current.type == EventType.Repaint)
-                {
-                    DrawDeferredTooltip();
-                    pendingTooltip = false;
-                }
-            }
-            else
-            {
-                EditorGUILayout.BeginVertical();
-                GUILayout.FlexibleSpace();
-                EditorGUILayout.LabelField("Select an aura to view details", EditorStyles.centeredGreyMiniLabel);
-                GUILayout.FlexibleSpace();
-                EditorGUILayout.EndVertical();
+                GetComponentList(property.serializedObject).DoLayoutList();
+                return true;
             }
 
-            EditorGUILayout.EndVertical();
+            return base.DrawCustomDefinitionField(renderer, property, label);
         }
 
-        private void DrawGeneralTab(SerializedObject serializedObject)
+        protected override void DrawAfterDefinitionTab(string tab, SerializedObject serializedObject)
         {
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Aura ID:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_definitionID"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Display Name:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_displayName"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Description:", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_description"), GUIContent.none, GUILayout.Height(60));
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Icon:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_icon"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_tags"), true);
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Stacking", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(
-                serializedObject.FindProperty("_stackBehavior"),
-                new GUIContent(
-                    "Stack Behavior",
-                    "Refresh Duration shares one deadline; Independent Duration tracks each stack deadline."));
-            EditorGUILayout.PropertyField(
-                serializedObject.FindProperty("_maxStacks"),
-                new GUIContent("Max Stacks", "The maximum number of accepted stacks for this aura."));
-
-            EditorGUILayout.Space();
-
-            DrawAuraPreview();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Asset Information", EditorStyles.boldLabel);
-            string assetPath = AssetDatabase.GetAssetPath(Selected);
-            if (!string.IsNullOrEmpty(assetPath))
-            {
-                EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.LabelField("Path:", GUILayout.Width(50));
-                EditorGUILayout.SelectableLabel(assetPath, EditorStyles.miniLabel, GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                if (GUILayout.Button("Select", GUILayout.Width(60)))
-                {
-                    Selection.activeObject = Selected;
-                    EditorGUIUtility.PingObject(Selected);
-                }
-                EditorGUILayout.EndHorizontal();
-            }
+            if (tab == "General")
+                DrawAuraPreview();
         }
 
-        private void DrawTimingTab(SerializedObject serializedObject)
+        protected override void DrawAfterDefinitionPanel()
         {
-            EditorGUILayout.LabelField("Aura Timing", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_baseDuration"));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_baseTickInterval"));
+            if (!pendingTooltip || Event.current.type != EventType.Repaint)
+                return;
+
+            DrawDeferredTooltip();
+            pendingTooltip = false;
         }
 
-        private void DrawComponentsTab(SerializedObject serializedObject)
+        protected override void OnDefinitionDetailSelectionChanged()
         {
-            EditorGUILayout.LabelField("Aura Components", EditorStyles.boldLabel);
-            EditorGUILayout.Space();
-            GetComponentList(serializedObject).DoLayoutList();
+            componentList = null;
+            pendingTooltip = false;
+            pendingTooltipText = null;
+            pendingTooltipAccentColor = default;
         }
 
         private void DrawAuraPreview()
@@ -292,17 +195,6 @@ namespace Game.Editor.Windows
             return sb.ToString().TrimEnd();
         }
 
-        private SerializedObject GetOrCreateSerializedObject(AuraDefinition definition)
-        {
-            if (cachedDefinition != definition || cachedSerializedObject == null)
-            {
-                cachedDefinition = definition;
-                cachedSerializedObject = new SerializedObject(definition);
-                componentList = null;
-            }
-            return cachedSerializedObject;
-        }
-
         private ReorderableList GetComponentList(SerializedObject serializedObject)
         {
             if (componentList == null)
@@ -324,8 +216,6 @@ namespace Game.Editor.Windows
             }
             return componentList;
         }
-
-        protected override void DrawDefinitionFields(SerializedObject serializedObject) { }
 
         protected override bool SupportsTags => true;
 

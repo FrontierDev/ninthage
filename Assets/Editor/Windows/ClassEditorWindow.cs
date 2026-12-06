@@ -1,8 +1,7 @@
-using UnityEngine;
-using UnityEditor;
-using System.Collections.Generic;
 using Game.Shared.Data;
-using Game.Editor.Windows;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
 
 namespace Game.Editor.Windows
 {
@@ -11,12 +10,6 @@ namespace Game.Editor.Windows
     /// </summary>
     public class ClassEditorWindow : DataDefinitionEditorWindow<ClassDefinition, ClassDefinitionLibrary>
     {
-        private int selectedTab;
-        private readonly string[] tabNames = { "General", "Base Stats", "Growth", "Spells", "Focus Stats", "Weapon Types", "Specialisations" };
-
-        private SerializedObject cachedSerializedObject;
-        private ClassDefinition cachedDefinition;
-
         // Pending explorer window opens deferred to next frame
         private System.Action pendingExplorerOpen;
 
@@ -37,106 +30,38 @@ namespace Game.Editor.Windows
             return GetAuthoringLibraryAsset<ClassDefinitionLibrary>();
         }
 
-        protected override void DrawRightPanel()
+        protected override bool DrawCustomDefinitionField(string renderer, SerializedProperty property, GUIContent label)
         {
-            EditorGUILayout.BeginVertical();
-
-            if (Selected != null)
+            switch (renderer)
             {
-                var serializedDef = GetOrCreateSerializedObject(Selected);
-
-                selectedTab = Mathf.Clamp(selectedTab, 0, tabNames.Length - 1);
-                selectedTab = GUILayout.Toolbar(selectedTab, tabNames);
-                EditorGUILayout.Space();
-
-                rightScrollPosition = EditorGUILayout.BeginScrollView(rightScrollPosition);
-
-                switch (selectedTab)
-                {
-                    case 0: DrawGeneralTab(serializedDef); break;
-                    case 1: DrawBaseStatsTab(serializedDef); break;
-                    case 2: DrawGrowthTab(serializedDef); break;
-                    case 3: DrawSpellsTab(serializedDef); break;
-                    case 4: DrawFocusStatsTab(serializedDef); break;
-                    case 5: DrawWeaponTypesTab(serializedDef); break;
-                    case 6: DrawSpecialisationsTab(serializedDef); break;
-                }
-
-                if (serializedDef.hasModifiedProperties)
-                {
-                    serializedDef.ApplyModifiedProperties();
-                    EditorUtility.SetDirty(Selected);
-                }
-
-                EditorGUILayout.EndScrollView();
-            }
-            else
-            {
-                EditorGUILayout.BeginVertical();
-                GUILayout.FlexibleSpace();
-                EditorGUILayout.LabelField("Select a class to view details", EditorStyles.centeredGreyMiniLabel);
-                GUILayout.FlexibleSpace();
-                EditorGUILayout.EndVertical();
-            }
-
-            EditorGUILayout.EndVertical();
-
-            // Execute any pending explorer window opens after layout is complete
-            if (pendingExplorerOpen != null)
-            {
-                var action = pendingExplorerOpen;
-                pendingExplorerOpen = null;
-                action.Invoke();
+                case "ClassBaseStats": DrawBaseStats(property); return true;
+                case "ClassStatGrowth": DrawGrowth(property); return true;
+                case "ClassSpells": DrawSpells(property); return true;
+                case "ClassFocusStats": DrawStatsListWithExplorer("Focus Stats", property); return true;
+                case "ClassRelevantStats": DrawStatsListWithExplorer("Relevant Stats", property); return true;
+                case "ClassWeaponTypes": DrawInlineList("Weapon Types", property); return true;
+                case "ClassSpecialisations": DrawSpecialisations(property); return true;
+                default: return base.DrawCustomDefinitionField(renderer, property, label);
             }
         }
 
-        private void DrawGeneralTab(SerializedObject serializedObject)
+        protected override void DrawAfterDefinitionPanel()
         {
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Class ID:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_definitionID"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
+            if (pendingExplorerOpen == null)
+                return;
 
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Display Name:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_displayName"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Icon:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_icon"), GUIContent.none, GUILayout.Height(64));
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Description:", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_description"), GUIContent.none, GUILayout.Height(80));
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Asset Information", EditorStyles.boldLabel);
-            string assetPath = AssetDatabase.GetAssetPath(Selected);
-            if (!string.IsNullOrEmpty(assetPath))
-            {
-                EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.LabelField("Path:", GUILayout.Width(50));
-                EditorGUILayout.SelectableLabel(assetPath, EditorStyles.miniLabel, GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                if (GUILayout.Button("Select", GUILayout.Width(60)))
-                {
-                    Selection.activeObject = Selected;
-                    EditorGUIUtility.PingObject(Selected);
-                }
-                EditorGUILayout.EndHorizontal();
-            }
+            System.Action action = pendingExplorerOpen;
+            pendingExplorerOpen = null;
+            action.Invoke();
         }
 
-        private void DrawBaseStatsTab(SerializedObject serializedObject)
+        protected override void OnDefinitionDetailSelectionChanged()
         {
-            var arrayProp = serializedObject.FindProperty("_baseStats");
+            pendingExplorerOpen = null;
+        }
+
+        private void DrawBaseStats(SerializedProperty arrayProp)
+        {
             DrawStatArrayHeader("Base Stats", arrayProp, () => OpenStatExplorer(arrayProp));
 
             if (arrayProp.arraySize == 0)
@@ -182,6 +107,8 @@ namespace Game.Editor.Windows
 
         private void OpenStatExplorer(SerializedProperty arrayProp)
         {
+            var target = arrayProp.serializedObject.targetObject as ClassDefinition;
+            string propertyPath = arrayProp.propertyPath;
             var library = GetAuthoringLibraryAsset<ActorStatDefinitionLibrary>();
             if (library == null)
             {
@@ -191,10 +118,22 @@ namespace Game.Editor.Windows
 
             DefinitionExplorerWindow.Open(library, (selected) =>
             {
-                // Check if already in list
-                for (int i = 0; i < arrayProp.arraySize; i++)
+                if (target == null)
+                    return;
+
+                var serializedObject = new SerializedObject(target);
+                serializedObject.Update();
+                var currentArrayProp = serializedObject.FindProperty(propertyPath);
+                if (currentArrayProp == null)
                 {
-                    var elem = arrayProp.GetArrayElementAtIndex(i);
+                    Debug.LogError($"{target.GetType().Name}.{propertyPath}: serialized property is missing from the original class definition.");
+                    return;
+                }
+
+                // Check if already in list
+                for (int i = 0; i < currentArrayProp.arraySize; i++)
+                {
+                    var elem = currentArrayProp.GetArrayElementAtIndex(i);
                     var defProp = elem.FindPropertyRelative("definition");
                     if (defProp.objectReferenceValue == selected)
                     {
@@ -204,18 +143,17 @@ namespace Game.Editor.Windows
                 }
 
                 // Add new entry
-                int newIndex = arrayProp.arraySize;
-                arrayProp.arraySize++;
-                var newElem = arrayProp.GetArrayElementAtIndex(newIndex);
+                int newIndex = currentArrayProp.arraySize;
+                currentArrayProp.arraySize++;
+                var newElem = currentArrayProp.GetArrayElementAtIndex(newIndex);
                 newElem.FindPropertyRelative("definition").objectReferenceValue = selected;
                 newElem.FindPropertyRelative("baseValue").floatValue = 0f;
-                arrayProp.serializedObject.ApplyModifiedProperties();
+                serializedObject.ApplyModifiedProperties();
             });
         }
 
-        private void DrawGrowthTab(SerializedObject serializedObject)
+        private void DrawGrowth(SerializedProperty arrayProp)
         {
-            var arrayProp = serializedObject.FindProperty("_statGrowthPerLevel");
             DrawStatArrayHeader("Stat Growth Per Level", arrayProp, () => OpenGrowthStatExplorer(arrayProp));
 
             if (arrayProp.arraySize == 0)
@@ -261,6 +199,8 @@ namespace Game.Editor.Windows
 
         private void OpenGrowthStatExplorer(SerializedProperty arrayProp)
         {
+            var target = arrayProp.serializedObject.targetObject as ClassDefinition;
+            string propertyPath = arrayProp.propertyPath;
             var library = GetAuthoringLibraryAsset<ActorStatDefinitionLibrary>();
             if (library == null)
             {
@@ -270,10 +210,22 @@ namespace Game.Editor.Windows
 
             DefinitionExplorerWindow.Open(library, (selected) =>
             {
-                // Check if already in list
-                for (int i = 0; i < arrayProp.arraySize; i++)
+                if (target == null)
+                    return;
+
+                var serializedObject = new SerializedObject(target);
+                serializedObject.Update();
+                var currentArrayProp = serializedObject.FindProperty(propertyPath);
+                if (currentArrayProp == null)
                 {
-                    var elem = arrayProp.GetArrayElementAtIndex(i);
+                    Debug.LogError($"{target.GetType().Name}.{propertyPath}: serialized property is missing from the original class definition.");
+                    return;
+                }
+
+                // Check if already in list
+                for (int i = 0; i < currentArrayProp.arraySize; i++)
+                {
+                    var elem = currentArrayProp.GetArrayElementAtIndex(i);
                     var statProp = elem.FindPropertyRelative("stat");
                     if (statProp.objectReferenceValue == selected)
                     {
@@ -283,18 +235,17 @@ namespace Game.Editor.Windows
                 }
 
                 // Add new entry
-                int newIndex = arrayProp.arraySize;
-                arrayProp.arraySize++;
-                var newElem = arrayProp.GetArrayElementAtIndex(newIndex);
+                int newIndex = currentArrayProp.arraySize;
+                currentArrayProp.arraySize++;
+                var newElem = currentArrayProp.GetArrayElementAtIndex(newIndex);
                 newElem.FindPropertyRelative("stat").objectReferenceValue = selected;
                 newElem.FindPropertyRelative("flatPerLevel").floatValue = 0f;
-                arrayProp.serializedObject.ApplyModifiedProperties();
+                serializedObject.ApplyModifiedProperties();
             });
         }
 
-        private void DrawSpellsTab(SerializedObject serializedObject)
+        private void DrawSpells(SerializedProperty arrayProp)
         {
-            var arrayProp = serializedObject.FindProperty("_classSpellList");
             DrawInlineArrayHeader("Class Spells", arrayProp);
 
             if (arrayProp.arraySize == 0)
@@ -303,7 +254,7 @@ namespace Game.Editor.Windows
                 return;
             }
 
-            var specialisationsProp = serializedObject.FindProperty("_specialisations");
+            var specialisationsProp = arrayProp.serializedObject.FindProperty("_specialisations");
 
             EditorGUI.indentLevel++;
             var bgRect = EditorGUILayout.BeginVertical();
@@ -398,13 +349,6 @@ namespace Game.Editor.Windows
             EditorGUI.indentLevel--;
         }
 
-        private void DrawFocusStatsTab(SerializedObject serializedObject)
-        {
-            DrawStatsListWithExplorer("Focus Stats", serializedObject.FindProperty("_focusStats"));
-            EditorGUILayout.Space(10);
-            DrawStatsListWithExplorer("Relevant Stats", serializedObject.FindProperty("_relevantStats"));
-        }
-
         private void DrawStatsListWithExplorer(string label, SerializedProperty arrayProp)
         {
             DrawStatArrayHeader(label, arrayProp, () => OpenStatsListExplorer(arrayProp));
@@ -447,6 +391,8 @@ namespace Game.Editor.Windows
 
         private void OpenStatsListExplorer(SerializedProperty arrayProp)
         {
+            var target = arrayProp.serializedObject.targetObject as ClassDefinition;
+            string propertyPath = arrayProp.propertyPath;
             var library = GetAuthoringLibraryAsset<ActorStatDefinitionLibrary>();
             if (library == null)
             {
@@ -456,10 +402,22 @@ namespace Game.Editor.Windows
 
             DefinitionExplorerWindow.Open(library, (selected) =>
             {
-                // Check if already in list
-                for (int i = 0; i < arrayProp.arraySize; i++)
+                if (target == null)
+                    return;
+
+                var serializedObject = new SerializedObject(target);
+                serializedObject.Update();
+                var currentArrayProp = serializedObject.FindProperty(propertyPath);
+                if (currentArrayProp == null)
                 {
-                    if (arrayProp.GetArrayElementAtIndex(i).objectReferenceValue == selected)
+                    Debug.LogError($"{target.GetType().Name}.{propertyPath}: serialized property is missing from the original class definition.");
+                    return;
+                }
+
+                // Check if already in list
+                for (int i = 0; i < currentArrayProp.arraySize; i++)
+                {
+                    if (currentArrayProp.GetArrayElementAtIndex(i).objectReferenceValue == selected)
                     {
                         EditorUtility.DisplayDialog("Already Added", $"Stat '{selected.DefinitionID}' is already in this list.", "OK");
                         return;
@@ -467,21 +425,15 @@ namespace Game.Editor.Windows
                 }
 
                 // Add new entry
-                int newIndex = arrayProp.arraySize;
-                arrayProp.arraySize++;
-                arrayProp.GetArrayElementAtIndex(newIndex).objectReferenceValue = selected;
-                arrayProp.serializedObject.ApplyModifiedProperties();
+                int newIndex = currentArrayProp.arraySize;
+                currentArrayProp.arraySize++;
+                currentArrayProp.GetArrayElementAtIndex(newIndex).objectReferenceValue = selected;
+                serializedObject.ApplyModifiedProperties();
             });
         }
 
-        private void DrawWeaponTypesTab(SerializedObject serializedObject)
+        private void DrawSpecialisations(SerializedProperty arrayProp)
         {
-            DrawInlineList("Weapon Types", serializedObject.FindProperty("_weaponTypes"));
-        }
-
-        private void DrawSpecialisationsTab(SerializedObject serializedObject)
-        {
-            var arrayProp = serializedObject.FindProperty("_specialisations");
             DrawInlineArrayHeader("Specialisations", arrayProp);
 
             if (arrayProp.arraySize == 0)
@@ -521,16 +473,6 @@ namespace Game.Editor.Windows
 
             EditorGUILayout.EndVertical();
             EditorGUI.indentLevel--;
-        }
-
-        private SerializedObject GetOrCreateSerializedObject(ClassDefinition definition)
-        {
-            if (cachedDefinition != definition || cachedSerializedObject == null)
-            {
-                cachedDefinition = definition;
-                cachedSerializedObject = new SerializedObject(definition);
-            }
-            return cachedSerializedObject;
         }
 
         // --- Inline array helpers ---
@@ -614,8 +556,6 @@ namespace Game.Editor.Windows
             var rect = EditorGUILayout.GetControlRect(false, 1);
             EditorGUI.DrawRect(rect, new Color(0.5f, 0.5f, 0.5f, 0.3f));
         }
-
-        protected override void DrawDefinitionFields(SerializedObject serializedObject) { }
 
         protected override bool MatchesSearchFilter(ClassDefinition definition, string lowerFilter)
         {

@@ -52,21 +52,31 @@ namespace Game.Shared.Data
     [CreateAssetMenu(fileName = "ClassDefinition_", menuName = "NinthAge/Definitions/Class Definition")]
     public class ClassDefinition : DataDefinition
     {
+        [DefinitionEditorField("General", 0, 30)]
         [SerializeField, TextArea(3, 5), FormerlySerializedAs("description")] private string _description;
 
+        [DefinitionEditorField("General", 0, 20)]
         [SerializeField, FormerlySerializedAs("icon")] private Sprite _icon;
 
+        [DefinitionEditorField("Growth", 20, 20, Renderer = "ClassStatGrowth")]
         [SerializeField, FormerlySerializedAs("statGrowthPerLevel")] private List<ClassStatGrowth> _statGrowthPerLevel = new();
 
+        [DefinitionEditorField("Base Stats", 10, 20, Renderer = "ClassBaseStats")]
         [SerializeField, FormerlySerializedAs("baseStats")] private List<ActorStatBaseEntry> _baseStats = new();
 
+        [DefinitionEditorField("Spells", 30, 20, Renderer = "ClassSpells")]
         [SerializeField, FormerlySerializedAs("classSpellList")] private List<ClassSpell> _classSpellList = new();
 
+        [DefinitionEditorField("Focus Stats", 40, 20, Renderer = "ClassFocusStats")]
         [SerializeField, FormerlySerializedAs("focusStats")] private List<ActorStatDefinition> _focusStats = new();
+        [DefinitionEditorField("Focus Stats", 40, 30, Renderer = "ClassRelevantStats")]
         [SerializeField, FormerlySerializedAs("relevantStats")] private List<ActorStatDefinition> _relevantStats = new();
+        [DefinitionEditorField("Weapon Types", 50, 20, Renderer = "ClassWeaponTypes")]
         [SerializeField, FormerlySerializedAs("weaponTypes")] private List<ItemWeaponType> _weaponTypes = new();
+        [DefinitionEditorField("Specialisations", 60, 20, Renderer = "ClassSpecialisations")]
         [SerializeField, FormerlySerializedAs("specialisations")] private List<ClassSpecialisation> _specialisations = new();
 
+        [DefinitionEditorField("General", 0, 40)]
         [SerializeField, FormerlySerializedAs("classBehaviour")] private ClassBehaviour _classBehaviour;
 
         /// <summary>

@@ -1,3 +1,4 @@
+using System;
 using Game.Shared.Data;
 using UnityEditor;
 using UnityEngine;
@@ -31,11 +32,102 @@ namespace Game.Editor.Windows
 
         protected override bool DrawCustomDefinitionField(string renderer, SerializedProperty property, GUIContent label)
         {
-            if (renderer != "RaceBaseStats")
-                return base.DrawCustomDefinitionField(renderer, property, label);
+            if (renderer == "RaceBaseStats")
+            {
+                DrawBaseStats(property);
+                return true;
+            }
 
-            DrawBaseStats(property);
-            return true;
+            if (renderer == "CharacterSelectionBackgroundScene")
+            {
+                DrawCharacterSelectionBackgroundScene(property, label);
+                return true;
+            }
+
+            return base.DrawCustomDefinitionField(renderer, property, label);
+        }
+
+        private static void DrawCharacterSelectionBackgroundScene(SerializedProperty property, GUIContent label)
+        {
+            string scenePath = property.stringValue;
+            SceneAsset currentScene = string.IsNullOrEmpty(scenePath)
+                ? null
+                : AssetDatabase.LoadAssetAtPath<SceneAsset>(scenePath);
+
+            EditorGUI.BeginChangeCheck();
+            SceneAsset selectedScene = EditorGUILayout.ObjectField(
+                label,
+                currentScene,
+                typeof(SceneAsset),
+                allowSceneObjects: false) as SceneAsset;
+            if (EditorGUI.EndChangeCheck())
+            {
+                if (selectedScene == null)
+                {
+                    property.stringValue = string.Empty;
+                }
+                else
+                {
+                    string selectedPath = AssetDatabase.GetAssetPath(selectedScene);
+                    if (IsEnabledCharacterSelectionBackgroundScenePath(selectedPath))
+                    {
+                        property.stringValue = selectedPath;
+                    }
+                    else
+                    {
+                        EditorUtility.DisplayDialog(
+                            "Invalid Character Selection Background",
+                            $"Choose a scene under '{RaceDefinition.CHARACTER_SELECTION_BACKGROUND_SCENE_DIRECTORY}' that is enabled in Build Settings.",
+                            "OK");
+                    }
+                }
+            }
+
+            string storedPath = property.stringValue;
+            if (string.IsNullOrEmpty(storedPath))
+            {
+                SerializedProperty isPlayableProperty = property.serializedObject.FindProperty("_isPlayable");
+                if (isPlayableProperty == null || isPlayableProperty.propertyType != SerializedPropertyType.Boolean)
+                {
+                    EditorGUILayout.HelpBox(
+                        "The race's _isPlayable serialized bool is unavailable, so the background requirement cannot be checked.",
+                        MessageType.Error);
+                }
+                else if (isPlayableProperty.boolValue)
+                {
+                    EditorGUILayout.HelpBox(
+                        "Playable races require a character-selection background scene.",
+                        MessageType.Error);
+                }
+
+                return;
+            }
+
+            SceneAsset storedScene = AssetDatabase.LoadAssetAtPath<SceneAsset>(storedPath);
+            if (storedScene == null || !IsEnabledCharacterSelectionBackgroundScenePath(storedPath))
+            {
+                EditorGUILayout.HelpBox(
+                    $"Stored character-selection background path '{storedPath}' must resolve to a scene under '{RaceDefinition.CHARACTER_SELECTION_BACKGROUND_SCENE_DIRECTORY}' and match an enabled Build Settings entry exactly.",
+                    MessageType.Error);
+            }
+        }
+
+        private static bool IsEnabledCharacterSelectionBackgroundScenePath(string path)
+        {
+            if (string.IsNullOrEmpty(path) ||
+                !path.StartsWith(RaceDefinition.CHARACTER_SELECTION_BACKGROUND_SCENE_DIRECTORY, StringComparison.Ordinal) ||
+                !path.EndsWith(".unity", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            foreach (EditorBuildSettingsScene scene in EditorBuildSettings.scenes)
+            {
+                if (scene.enabled && string.Equals(scene.path, path, StringComparison.Ordinal))
+                    return true;
+            }
+
+            return false;
         }
 
         protected override void DrawAfterDefinitionPanel()

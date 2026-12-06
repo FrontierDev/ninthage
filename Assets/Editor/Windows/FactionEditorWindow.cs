@@ -1,7 +1,7 @@
-using UnityEngine;
+using Game.Shared.Data;
 using UnityEditor;
 using UnityEditorInternal;
-using Game.Shared.Data;
+using UnityEngine;
 
 namespace Game.Editor.Windows
 {
@@ -10,14 +10,8 @@ namespace Game.Editor.Windows
     /// </summary>
     public class FactionEditorWindow : DataDefinitionEditorWindow<FactionDefinition, FactionDefinitionLibrary>
     {
-        private int selectedTab;
-        private readonly string[] tabNames = { "General", "Appearance", "Relations", "Rewards" };
-
         private ReorderableList alliedList;
         private ReorderableList enemyList;
-
-        private SerializedObject cachedSerializedObject;
-        private FactionDefinition cachedDefinition;
 
         protected override string DefinitionTypeName => "Faction";
         protected override string AssetDirectoryPath => "Assets/Data/FactionDefinitions";
@@ -36,120 +30,35 @@ namespace Game.Editor.Windows
             return GetAuthoringLibraryAsset<FactionDefinitionLibrary>();
         }
 
-        protected override void DrawRightPanel()
+        protected override bool DrawCustomDefinitionField(string renderer, SerializedProperty property, GUIContent label)
         {
-            EditorGUILayout.BeginVertical();
-
-            if (Selected != null)
+            switch (renderer)
             {
-                var serializedDef = GetOrCreateSerializedObject(Selected);
-
-                selectedTab = GUILayout.Toolbar(selectedTab, tabNames);
-                EditorGUILayout.Space();
-
-                rightScrollPosition = EditorGUILayout.BeginScrollView(rightScrollPosition);
-
-                switch (selectedTab)
-                {
-                    case 0: DrawGeneralTab(serializedDef); break;
-                    case 1: DrawAppearanceTab(serializedDef); break;
-                    case 2: DrawRelationsTab(serializedDef); break;
-                    case 3: DrawRewardsTab(serializedDef); break;
-                }
-
-                if (serializedDef.hasModifiedProperties)
-                {
-                    serializedDef.ApplyModifiedProperties();
-                    EditorUtility.SetDirty(Selected);
-                }
-
-                EditorGUILayout.EndScrollView();
-            }
-            else
-            {
-                EditorGUILayout.BeginVertical();
-                GUILayout.FlexibleSpace();
-                EditorGUILayout.LabelField("Select a faction to view details", EditorStyles.centeredGreyMiniLabel);
-                GUILayout.FlexibleSpace();
-                EditorGUILayout.EndVertical();
-            }
-
-            EditorGUILayout.EndVertical();
-        }
-
-        private void DrawGeneralTab(SerializedObject serializedObject)
-        {
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Faction ID:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_definitionID"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Display Name:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_displayName"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Description:", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_description"), GUIContent.none, GUILayout.Height(80));
-
-            EditorGUILayout.Space();
-
-            var isPlayableProp = serializedObject.FindProperty("_isPlayable");
-            if (isPlayableProp != null)
-                EditorGUILayout.PropertyField(isPlayableProp);
-
-            var isHiddenProp = serializedObject.FindProperty("isHidden");
-            if (isHiddenProp != null)
-                EditorGUILayout.PropertyField(isHiddenProp);
-
-            EditorGUILayout.Space();
-
-            var canWarProp = serializedObject.FindProperty("_canWar");
-            if (canWarProp != null)
-                EditorGUILayout.PropertyField(canWarProp, new GUIContent("Can War"));
-
-            var maxPointsProp = serializedObject.FindProperty("_maxPoints");
-            if (maxPointsProp != null)
-                EditorGUILayout.PropertyField(maxPointsProp, new GUIContent("Max Points"));
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Asset Information", EditorStyles.boldLabel);
-            string assetPath = AssetDatabase.GetAssetPath(Selected);
-            if (!string.IsNullOrEmpty(assetPath))
-            {
-                EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.LabelField("Path:", GUILayout.Width(50));
-                EditorGUILayout.SelectableLabel(assetPath, EditorStyles.miniLabel, GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                if (GUILayout.Button("Select", GUILayout.Width(60)))
-                {
-                    Selection.activeObject = Selected;
-                    EditorGUIUtility.PingObject(Selected);
-                }
-                EditorGUILayout.EndHorizontal();
+                case "FactionAllies":
+                    GetAlliedList(property.serializedObject).DoLayoutList();
+                    return true;
+                case "FactionEnemies":
+                    GetEnemyList(property.serializedObject).DoLayoutList();
+                    return true;
+                case "FactionRewards":
+                    DrawFactionRewards(property);
+                    return true;
+                default:
+                    return base.DrawCustomDefinitionField(renderer, property, label);
             }
         }
 
-        private void DrawRelationsTab(SerializedObject serializedObject)
+        protected override void OnDefinitionDetailSelectionChanged()
         {
-            EditorGUILayout.LabelField("Relations", EditorStyles.boldLabel);
-            EditorGUILayout.Space();
-
-            GetAlliedList(serializedObject).DoLayoutList();
-            EditorGUILayout.Space();
-            GetEnemyList(serializedObject).DoLayoutList();
+            alliedList = null;
+            enemyList = null;
         }
 
-        private void DrawRewardsTab(SerializedObject serializedObject)
+        private void DrawFactionRewards(SerializedProperty rewardsProp)
         {
             EditorGUILayout.LabelField("Reward Tiers", EditorStyles.boldLabel);
             EditorGUILayout.Space();
 
-            var rewardsProp = serializedObject.FindProperty("_rewardDescriptions");
             if (rewardsProp != null && rewardsProp.arraySize > 0)
             {
                 DrawThresholdVisualization(rewardsProp);
@@ -157,39 +66,6 @@ namespace Game.Editor.Windows
             }
 
             DrawRewardDescriptionsList(rewardsProp);
-        }
-        private void DrawAppearanceTab(SerializedObject serializedObject)
-        {
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Icon:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_icon"), GUIContent.none, GUILayout.Height(64));
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Color:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_color"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Category:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_category"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-        }
-
-        private SerializedObject GetOrCreateSerializedObject(FactionDefinition definition)
-        {
-            if (cachedDefinition != definition || cachedSerializedObject == null)
-            {
-                cachedDefinition = definition;
-                cachedSerializedObject = new SerializedObject(definition);
-                alliedList = null;
-                enemyList = null;
-            }
-            return cachedSerializedObject;
         }
 
         private ReorderableList GetAlliedList(SerializedObject serializedObject)
@@ -526,8 +402,6 @@ namespace Game.Editor.Windows
             var rect = EditorGUILayout.GetControlRect(false, 1);
             EditorGUI.DrawRect(rect, new Color(0.5f, 0.5f, 0.5f, 0.3f));
         }
-
-        protected override void DrawDefinitionFields(SerializedObject serializedObject) { }
 
         protected override bool MatchesSearchFilter(FactionDefinition definition, string lowerFilter)
         {

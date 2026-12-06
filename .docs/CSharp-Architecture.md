@@ -1121,23 +1121,45 @@ The editor assembly contains two broad tool families: gameplay-data authoring an
 
 ### 20.1 Gameplay-data authoring
 
-`Editor/Windows` contains dedicated editor windows for game definition types, including:
+The ten library-backed windows inherit `DataDefinitionEditorWindow<TDefinition, TLibrary>`:
 
-- actor stats;
-- auras;
-- classes;
-- damage schools;
-- factions;
-- items;
-- NPCs;
-- quests;
-- races;
-- spells;
-- talents.
+- `ActorStatEditorWindow`;
+- `AuraEditorWindow`;
+- `ClassEditorWindow`;
+- `DamageSchoolEditorWindow`;
+- `FactionEditorWindow`;
+- `ItemEditorWindow`;
+- `QuestEditorWindow`;
+- `RaceEditorWindow`;
+- `SpellEditorWindow`;
+- `TalentEditorWindow`.
 
-`DataDefinitionEditorWindow<TDefinition, TLibrary>` provides a generic two-panel authoring framework with definition listing, filtering, sorting, asset selection, creation/cloning/deletion and a detail panel for serialized properties.
+`NPCEditorWindow` is a separate prefab editor derived directly from `EditorWindow`; it is not a `DataDefinitionEditorWindow` subclass.
 
-Concrete windows inherit this framework and supply type-specific drawing and metadata.
+The generic framework owns the two-panel library workflow, including definition listing, filtering, sorting, asset selection, creation/cloning/deletion and serialized detail editing. Each window supplies its definition type, library paths and any type-specific list behavior or custom controls.
+
+`DefinitionEditorFieldAttribute`, declared in `Game.Shared.Data`, is passive field metadata. It describes editor presentation without depending on Unity Editor APIs. The Editor-side `DefinitionEditorLayout` interprets the metadata against Unity's visible top-level serialized properties, validates it and provides the ordered field layout. `DataDefinitionEditorWindow` owns the selected definition's `SerializedObject`, resolves each property's current path during drawing, calls `Update` and `ApplyModifiedProperties`, and marks the asset dirty when edits are applied.
+
+Annotated fields are grouped and ordered by ascending `TabOrder`, then tab name using ordinal comparison; within each tab, sections use ascending `SectionOrder`, then section name using ordinal comparison; fields use ascending `Order`, then serialized property path using ordinal comparison. Fields without `DefinitionEditorFieldAttribute` appear in the final `Uncategorised` tab, ordered by property path. The metadata's `Hidden` flag and Unity's `HideInInspector` attribute exclude fields from the layout. A `ShowWhenField` condition controls visibility from a sibling serialized bool or enum: bool values are the exact lowercase strings `"true"` and `"false"`, while enum values use exact member names. Fields without a condition are always shown.
+
+Ordinary fields use Unity's standard `PropertyField` with child properties, so existing nested property drawers remain active. A metadata `Renderer` key dispatches to `DrawCustomDefinitionField`; a window can also add controls before or after a tab through `DrawBeforeDefinitionTab` and `DrawAfterDefinitionTab`. `OnDefinitionDetailSelectionChanged` invalidates selection-bound custom state, and `DrawAfterDefinitionPanel` supports controls that must run after serialized changes are applied. These hooks preserve specialised authoring widgets while leaving the shared framework as the sole detail-panel owner.
+
+The layout reports invalid metadata, ambiguous or missing serialized fields, invalid visibility conditions, and missing custom-renderer handlers as visible Editor error help boxes. Annotated metadata applies only to top-level serialized fields. Ordinary future top-level fields need no window edits to appear. Nested custom composite widgets remain the responsibility of their existing specialised drawers or renderer hooks; the layout does not replace or flatten those controls.
+
+For example, a field in a new tab and section can be shown only when a sibling bool is enabled:
+
+```csharp
+[DefinitionEditorField("Advanced", 20, 10, Section = "Overrides", SectionOrder = 10)]
+[SerializeField] private bool _enableOverride;
+
+[DefinitionEditorField(
+    "Advanced", 20, 20,
+    Section = "Overrides",
+    SectionOrder = 10,
+    ShowWhenField = nameof(_enableOverride),
+    ShowWhenValues = new[] { "true" })]
+[SerializeField] private int _overrideValue;
+```
 
 Custom property drawers and inspectors in `Editor/Drawers` and `Editor/Inspectors` provide specialised editing for nested gameplay structures and shared runtime components.
 

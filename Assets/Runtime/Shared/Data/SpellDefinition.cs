@@ -94,32 +94,52 @@ namespace Game.Shared.Data
     public class SpellDefinition : DataDefinition
     {
         // Private fields
+        [DefinitionEditorField("General", 0, 60, Label = "Spell Name")]
         [SerializeField, FormerlySerializedAs("spellName")] private string _spellName;
+        [DefinitionEditorField("General", 0, 20)]
         [SerializeField, FormerlySerializedAs("description")] private string _description;
+        [DefinitionEditorField("General", 0, 30)]
         [SerializeField, FormerlySerializedAs("icon")] private Sprite _icon;
+        [DefinitionEditorField("General", 0, 40)]
         [SerializeField, FormerlySerializedAs("tags")] private List<string> _tags = new();
+        [DefinitionEditorField("General", 0, 50)]
         [SerializeField, FormerlySerializedAs("internalTags")] private List<string> _internalTags = new();
+        [DefinitionEditorField("Casting", 10, 20, Section = "Cast Settings", SectionOrder = 0)]
         [SerializeField, FormerlySerializedAs("baseCastTime")] private float _baseCastTime;
+        [DefinitionEditorField("Casting", 10, 20, Section = "Cooldown Settings", SectionOrder = 10)]
         [Tooltip("The cooldown of the spell in seconds. Global cooldown always takes priority. If the spell uses cooldown charges, this is the cooldown per charge.")]
 
         // Cooldown settings
         [SerializeField, FormerlySerializedAs("baseCooldown")] private float _baseCooldown;
+        [DefinitionEditorField("Casting", 10, 70, Section = "Cooldown Settings", SectionOrder = 10, ShowWhenField = nameof(_useCooldownCharges), ShowWhenValues = new string[] { "true" })]
         [SerializeField, FormerlySerializedAs("baseCharges")] private float _baseCharges;
+        [DefinitionEditorField("Casting", 10, 60, Section = "Cooldown Settings", SectionOrder = 10)]
         [SerializeField, FormerlySerializedAs("useCooldownCharges")] private bool _useCooldownCharges;
+        [DefinitionEditorField("Casting", 10, 50, Section = "Cooldown Settings", SectionOrder = 10)]
         [SerializeField] private SpellCooldownPersistencePolicy _cooldownPersistencePolicy = SpellCooldownPersistencePolicy.RuntimeOnly;
+        [DefinitionEditorField("Casting", 10, 30, Section = "Cooldown Settings", SectionOrder = 10)]
         [SerializeField, FormerlySerializedAs("cooldownScalesWithHaste")] private bool _cooldownScalesWithHaste = false;
+        [DefinitionEditorField("Casting", 10, 40, Section = "Cooldown Settings", SectionOrder = 10)]
         [SerializeField, FormerlySerializedAs("triggersGCD")] private bool _triggersGCD = true;
+        [DefinitionEditorField("Casting", 10, 30, Section = "Cast Settings", SectionOrder = 0)]
         [SerializeField, FormerlySerializedAs("baseRange")] private float _baseRange;
 
+        [DefinitionEditorField("Casting", 10, 20, Section = "Channeling", SectionOrder = 20)]
         [SerializeField, FormerlySerializedAs("isChanneled")] private bool _isChanneled;
+        [DefinitionEditorField("Casting", 10, 40, Section = "Cast Settings", SectionOrder = 0)]
         [SerializeField, FormerlySerializedAs("canMoveWhileCasting")] private bool _canMoveWhileCasting;
+        [DefinitionEditorField("Casting", 10, 30, Section = "Channeling", SectionOrder = 20, ShowWhenField = nameof(_isChanneled), ShowWhenValues = new string[] { "true" })]
         [SerializeField, FormerlySerializedAs("baseTotalTicks")] private float _baseTotalTicks;
 
+        [DefinitionEditorField("Casting", 10, 20, Section = "Resource Costs", SectionOrder = 30, Renderer = "SpellResourceCosts")]
         [SerializeField, FormerlySerializedAs("baseResourceCosts")] private List<SpellResourceCost> _baseResourceCosts = new();
+        [DefinitionEditorField("Components", 20, 20, Renderer = "SpellComponents")]
         [SerializeField, FormerlySerializedAs("baseComponents")] private List<SpellComponent> _baseComponents = new();
 
+        [DefinitionEditorField("Racial Variants", 30, 20, Renderer = "SpellRacialVariants")]
         [SerializeField, FormerlySerializedAs("racialVariants")] private List<SpellNameVariant> _racialVariants = new();
 
+        [DefinitionEditorField("Casting", 10, 50, Section = "Cast Settings", SectionOrder = 0)]
         [SerializeField, FormerlySerializedAs("sfxCastingLoop")] private string _sfxCastingLoop;
 
         // Public properties
@@ -167,6 +187,7 @@ namespace Game.Shared.Data
         /// <summary>Gets the base spell components.</summary>
         public IReadOnlyList<SpellComponent> BaseComponents => _baseComponents;
 
+        [DefinitionEditorField("General", 0, 70)]
         [SerializeField, FormerlySerializedAs("associatedClasses")] private List<ClassDefinition> _associatedClasses = new();
         /// <summary>Gets the classes associated with the spell.</summary>
         public IReadOnlyList<ClassDefinition> AssociatedClasses => _associatedClasses;

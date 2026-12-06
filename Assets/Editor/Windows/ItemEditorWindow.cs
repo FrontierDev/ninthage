@@ -1,14 +1,14 @@
-using System.Collections.Generic;
-using System.Text;
-using UnityEngine;
-using UnityEditor;
-using UnityEditorInternal;
+using Game.Editor.Data;
 using Game.Shared;
 using Game.Shared.Data;
-using Game.Editor.Data;
-
 using Game.Shared.Runtime.Items;
 using Game.Shared.Utility;
+using System.Collections.Generic;
+using System.Text;
+using UnityEditor;
+using UnityEditorInternal;
+using UnityEngine;
+
 namespace Game.Editor.Windows
 {
     /// <summary>
@@ -16,13 +16,9 @@ namespace Game.Editor.Windows
     /// </summary>
     public class ItemEditorWindow : DataDefinitionEditorWindow<ItemDefinition, ItemDefinitionLibrary>
     {
-        private int selectedTab;
-        private readonly string[] tabNames = { "General", "Equipment", "Trading", "Stats & Conditions" };
         private int selectedTemplateIndex;
         private int previewLevel = 60;
 
-        private SerializedObject cachedSerializedObject;
-        private ItemDefinition cachedDefinition;
         private GameConfiguration cachedGameConfig;
         private bool pendingTooltip;
         private string pendingTooltipText;
@@ -74,119 +70,71 @@ namespace Game.Editor.Windows
             return GetAuthoringLibraryAsset<ItemDefinitionLibrary>();
         }
 
-        protected override void DrawRightPanel()
+        protected override bool DrawCustomDefinitionField(string renderer, SerializedProperty property, GUIContent label)
         {
-            EditorGUILayout.BeginVertical();
-
-            if (Selected != null)
+            switch (renderer)
             {
-                var serializedDef = GetOrCreateSerializedObject(Selected);
-
-                selectedTab = GUILayout.Toolbar(selectedTab, tabNames);
-                EditorGUILayout.Space();
-
-                rightScrollPosition = EditorGUILayout.BeginScrollView(rightScrollPosition);
-
-                switch (selectedTab)
-                {
-                    case 0: DrawGeneralTab(serializedDef); break;
-                    case 1: DrawEquipmentTab(serializedDef); break;
-                    case 2: DrawTradingTab(serializedDef); break;
-                    case 3: DrawStatsTab(serializedDef); break;
-                }
-
-                if (serializedDef.hasModifiedProperties)
-                {
-                    serializedDef.ApplyModifiedProperties();
-                    EditorUtility.SetDirty(Selected);
-                }
-
-                EditorGUILayout.EndScrollView();
-
-                // Draw deferred tooltip on top of everything
-                if (pendingTooltip && Event.current.type == EventType.Repaint)
-                {
-                    DrawDeferredTooltip();
-                    pendingTooltip = false;
-                }
+                case "DefinitionID":
+                    EditorGUILayout.BeginHorizontal();
+                    EditorGUILayout.PropertyField(property, label);
+                    if (GUILayout.Button("Generate", GUILayout.Width(70)))
+                        GenerateItemId(property.serializedObject);
+                    EditorGUILayout.EndHorizontal();
+                    return true;
+                case "ItemSlots":
+                    DrawInlineList("Valid Equipment Slots", property);
+                    return true;
+                case "ItemStats":
+                    DrawStatsList("Stats", property);
+                    return true;
+                case "ItemConditions":
+                    EditorGUILayout.Space();
+                    EditorGUILayout.LabelField("Equip Conditions", EditorStyles.boldLabel);
+                    DrawConditionsList(property);
+                    return true;
+                default:
+                    return base.DrawCustomDefinitionField(renderer, property, label);
             }
-            else
-            {
-                EditorGUILayout.BeginVertical();
-                GUILayout.FlexibleSpace();
-                EditorGUILayout.LabelField("Select an item to view details", EditorStyles.centeredGreyMiniLabel);
-                GUILayout.FlexibleSpace();
-                EditorGUILayout.EndVertical();
-            }
-
-            EditorGUILayout.EndVertical();
         }
 
-        private void DrawGeneralTab(SerializedObject serializedObject)
+        protected override void DrawBeforeDefinitionTab(string tab, SerializedObject serializedObject)
         {
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Item ID:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_definitionID"), GUIContent.none);
-            if (GUILayout.Button("Generate", GUILayout.Width(70)))
+            if (tab != "Stats & Conditions")
+                return;
+
+            DrawStatTemplatePanel(serializedObject);
+            EditorGUILayout.Space(10);
+        }
+
+        protected override void DrawAfterDefinitionTab(string tab, SerializedObject serializedObject)
+        {
+            if (tab == "General")
             {
-                GenerateItemId(serializedObject);
+                EditorGUILayout.Space();
+                DrawItemPreview();
+                EditorGUILayout.Space();
             }
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Display Name:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_displayName"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Quality:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_quality"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Icon:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_icon"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Description:", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_description"), GUIContent.none, GUILayout.Height(80));
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Item Set Key:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_itemSetKey"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            DrawItemPreview();
-
-            EditorGUILayout.Space();
-
-            // Asset path
-            EditorGUILayout.LabelField("Asset Information", EditorStyles.boldLabel);
-            string assetPath = AssetDatabase.GetAssetPath(Selected);
-            if (!string.IsNullOrEmpty(assetPath))
+            else if (tab == "Stats & Conditions")
             {
-                EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.LabelField("Path:", GUILayout.Width(50));
-                EditorGUILayout.SelectableLabel(assetPath, EditorStyles.miniLabel, GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                if (GUILayout.Button("Select", GUILayout.Width(60)))
-                {
-                    Selection.activeObject = Selected;
-                    EditorGUIUtility.PingObject(Selected);
-                }
-                EditorGUILayout.EndHorizontal();
+                EditorGUILayout.Space(10);
+                DrawStatPreview(serializedObject);
             }
+        }
+
+        protected override void DrawAfterDefinitionPanel()
+        {
+            if (!pendingTooltip || Event.current.type != EventType.Repaint)
+                return;
+
+            DrawDeferredTooltip();
+            pendingTooltip = false;
+        }
+
+        protected override void OnDefinitionDetailSelectionChanged()
+        {
+            pendingTooltip = false;
+            pendingTooltipText = null;
+            pendingTooltipAccentColor = default;
         }
 
         private void DrawItemPreview()
@@ -376,97 +324,6 @@ namespace Game.Editor.Windows
                 sb.AppendLine($"\n<color=#00FFAA>Set: {def.ItemSetKey}</color>");
 
             return sb.ToString().TrimEnd();
-        }
-
-        private void DrawEquipmentTab(SerializedObject serializedObject)
-        {
-            EditorGUILayout.LabelField("Equipment Configuration", EditorStyles.boldLabel);
-
-            EditorGUILayout.Space();
-            DrawInlineList("Valid Equipment Slots", serializedObject.FindProperty("_validSlots"));
-
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Item Type", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_itemType"), new GUIContent("Type"));
-
-            var itemTypeProp = serializedObject.FindProperty("_itemType");
-            if (itemTypeProp != null)
-            {
-                ItemType itemType = (ItemType)itemTypeProp.enumValueIndex;
-
-                if (itemType == ItemType.Weapon)
-                {
-                    EditorGUI.indentLevel++;
-                    EditorGUILayout.PropertyField(serializedObject.FindProperty("_weaponType"), new GUIContent("Weapon Type"));
-                    EditorGUILayout.PropertyField(serializedObject.FindProperty("_isTwoHanded"), new GUIContent("Two-Handed"));
-                    EditorGUILayout.PropertyField(serializedObject.FindProperty("_damagePerSecond"), new GUIContent("Damage Per Second"));
-                    EditorGUILayout.PropertyField(serializedObject.FindProperty("_swingTimer"), new GUIContent("Swing Timer (s)"));
-                    EditorGUILayout.PropertyField(serializedObject.FindProperty("_damageSchool"), new GUIContent("Damage School"));
-                    EditorGUI.indentLevel--;
-                }
-                else if (itemType == ItemType.Armor)
-                {
-                    EditorGUI.indentLevel++;
-                    EditorGUILayout.PropertyField(serializedObject.FindProperty("_armorWeight"), new GUIContent("Armor Weight"));
-                    EditorGUI.indentLevel--;
-                }
-            }
-
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Unique Restrictions", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_uniqueFlag"), new GUIContent("Unique Flag"));
-
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Item Binding", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_bindingFlag"), new GUIContent("Binding Flag"));
-
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Soulbinding", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_bindingFlag"), new GUIContent("Binding Flag"));
-        }
-
-        private void DrawTradingTab(SerializedObject serializedObject)
-        {
-            EditorGUILayout.LabelField("Stacking", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_canStack"), new GUIContent("Can Stack"));
-            if (serializedObject.FindProperty("_canStack").boolValue)
-            {
-                EditorGUI.indentLevel++;
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("_maxStackSize"), new GUIContent("Max Stack Size"));
-                EditorGUI.indentLevel--;
-            }
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Trading Rules", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_canTrade"), new GUIContent("Can Trade"));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_canSell"), new GUIContent("Can Sell"));
-            if (serializedObject.FindProperty("_canSell").boolValue)
-            {
-                EditorGUI.indentLevel++;
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("_sellPrice"), new GUIContent("Sell Price"));
-                EditorGUI.indentLevel--;
-            }
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Modifications", EditorStyles.boldLabel);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_canDisenchant"), new GUIContent("Can Disenchant"));
-        }
-
-        private void DrawStatsTab(SerializedObject serializedObject)
-        {
-            DrawStatTemplatePanel(serializedObject);
-
-            EditorGUILayout.Space(10);
-            DrawStatsList("Stats", serializedObject.FindProperty("_stats"));
-
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Equip Conditions", EditorStyles.boldLabel);
-            DrawConditionsList(serializedObject.FindProperty("_conditions"));
-
-            EditorGUILayout.Space(10);
-            DrawStatPreview(serializedObject);
         }
 
         private void DrawStatTemplatePanel(SerializedObject serializedObject)
@@ -882,18 +739,6 @@ namespace Game.Editor.Windows
             EditorGUI.DrawRect(rect, new Color(0.5f, 0.5f, 0.5f, 0.3f));
         }
 
-        // --- Reorderable List helpers ---
-
-        private SerializedObject GetOrCreateSerializedObject(ItemDefinition definition)
-        {
-            if (cachedDefinition != definition || cachedSerializedObject == null)
-            {
-                cachedDefinition = definition;
-                cachedSerializedObject = new SerializedObject(definition);
-            }
-            return cachedSerializedObject;
-        }
-
         private void GenerateItemId(SerializedObject serializedObject)
         {
             var displayNameProp = serializedObject.FindProperty("_displayName");
@@ -933,8 +778,6 @@ namespace Game.Editor.Windows
 
             return id;
         }
-
-        protected override void DrawDefinitionFields(SerializedObject serializedObject) { }
 
         protected override bool MatchesSearchFilter(ItemDefinition definition, string lowerFilter)
         {

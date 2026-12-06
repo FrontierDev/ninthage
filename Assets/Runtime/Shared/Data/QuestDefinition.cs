@@ -78,11 +78,17 @@ namespace Game.Shared.Data
     public class QuestDefinition : DataDefinition
     {
         /* Quest Categorisation */
+        [DefinitionEditorField("General", 0, 40)]
         [SerializeField, FormerlySerializedAs("icon")] private Sprite _icon;
+        [DefinitionEditorField("General", 0, 50, Renderer = "QuestDescription")]
         [SerializeField, FormerlySerializedAs("description")] private string _description;
+        [DefinitionEditorField("General", 0, 20)]
         [SerializeField, FormerlySerializedAs("level")] private int _level = 1;
+        [DefinitionEditorField("General", 0, 30)]
         [SerializeField, FormerlySerializedAs("type")] private QuestType _type = QuestType.Normal;
+        [DefinitionEditorField("Settings", 30, 20)]
         [SerializeField, FormerlySerializedAs("recommendedPlayers")] private int _recommendedPlayers = 1;
+        [DefinitionEditorField("Settings", 30, 30)]
         [SerializeField, FormerlySerializedAs("timerSeconds")] private int _timerSeconds = 0;
 
         /// <summary>Gets the quest icon.</summary>
@@ -99,10 +105,15 @@ namespace Game.Shared.Data
         public int TimerSeconds => _timerSeconds;
 
         /* Quest Rewards */
+        [DefinitionEditorField("Rewards", 10, 20, Section = "Experience & Currency", SectionOrder = 0)]
         [SerializeField, FormerlySerializedAs("goldReward")] private int _goldReward = 0;
+        [DefinitionEditorField("Rewards", 10, 30, Section = "Experience & Currency", SectionOrder = 0)]
         [SerializeField, FormerlySerializedAs("experienceReward")] private int _experienceReward = 0;
+        [DefinitionEditorField("Rewards", 10, 20, Section = "Faction Reputation", SectionOrder = 10)]
         [SerializeField, FormerlySerializedAs("reputationReward")] private QuestReputationReward _reputationReward = null;
+        [DefinitionEditorField("Rewards", 10, 20, Section = "Item Rewards", SectionOrder = 20, Renderer = "QuestItemRewards")]
         [SerializeField, FormerlySerializedAs("itemRewards")] private List<QuestItemReward> _itemRewards = new();
+        [DefinitionEditorField("Rewards", 10, 30, Section = "Item Rewards", SectionOrder = 20, Label = "Give All Items", Tooltip = "Give all or choose")]
         [SerializeField] bool giveAllItems = false;
 
         /// <summary>Gets the gold reward.</summary>
@@ -117,7 +128,9 @@ namespace Game.Shared.Data
         public bool GiveAllItems => giveAllItems;
 
         /* Repeatable Quests */
+        [DefinitionEditorField("Settings", 30, 50, ShowWhenField = nameof(_isRepeatable), ShowWhenValues = new string[] { "true" })]
         [SerializeField, FormerlySerializedAs("cooldown")] private QuestCooldown _cooldown = QuestCooldown.None;
+        [DefinitionEditorField("Settings", 30, 40)]
         [SerializeField, FormerlySerializedAs("isRepeatable")] private bool _isRepeatable = false;
 
         /// <summary>Gets the quest cooldown.</summary>
@@ -126,11 +139,13 @@ namespace Game.Shared.Data
         public bool IsRepeatable => _isRepeatable;
 
         /* Quest Objectives */
+        [DefinitionEditorField("Objectives & Requirements", 20, 20, Renderer = "QuestObjectives")]
         [SerializeReference, FormerlySerializedAs("objectives")] private List<QuestObjective> _objectives = new();
         /// <summary>Gets the quest objectives.</summary>
         public IReadOnlyList<QuestObjective> Objectives => _objectives;
 
         /* Quest Requirements */
+        [DefinitionEditorField("Objectives & Requirements", 20, 30, Renderer = "QuestRequirements")]
         [SerializeField, FormerlySerializedAs("requirements")] private List<ConditionDefinition> _requirements = new();
         /// <summary>Gets the quest requirements.</summary>
         public IReadOnlyList<ConditionDefinition> Requirements => _requirements;

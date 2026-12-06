@@ -93,12 +93,6 @@ namespace Game.Editor.Windows
         protected virtual void DrawAfterDefinitionPanel() { }
 
         /// <summary>
-        /// Retained for legacy derived windows. The shared detail panel now draws serialized fields from metadata.
-        /// </summary>
-        /// <param name="serializedObject">The selected definition's serialized object.</param>
-        protected virtual void DrawDefinitionFields(SerializedObject serializedObject) { }
-
-        /// <summary>
         /// Override to add type-specific search matching beyond ID and display name.
         /// </summary>
         protected virtual bool MatchesSearchFilter(TDefinition definition, string lowerFilter)
@@ -450,7 +444,7 @@ namespace Game.Editor.Windows
             return best;
         }
 
-        protected virtual void DrawRightPanel()
+        private void DrawRightPanel()
         {
             EditorGUILayout.BeginVertical();
 

@@ -1,13 +1,13 @@
-using System.Collections.Generic;
-using System.Text;
-using UnityEngine;
-using UnityEditor;
-using UnityEditorInternal;
+using Game.Editor.Data;
 using Game.Shared;
 using Game.Shared.Data;
-using Game.Editor.Data;
-
 using Game.Shared.Data.QuestObjectives;
+using System.Collections.Generic;
+using System.Text;
+using UnityEditor;
+using UnityEditorInternal;
+using UnityEngine;
+
 namespace Game.Editor.Windows
 {
     /// <summary>
@@ -15,15 +15,8 @@ namespace Game.Editor.Windows
     /// </summary>
     public class QuestEditorWindow : DataDefinitionEditorWindow<QuestDefinition, QuestDefinitionLibrary>
     {
-        private int selectedTab;
-        private readonly string[] tabNames = { "General", "Rewards", "Objectives & Requirements", "Settings" };
-
         private ReorderableList objectiveList;
         private ReorderableList requirementList;
-        private ReorderableList itemRewardList;
-
-        private SerializedObject cachedSerializedObject;
-        private QuestDefinition cachedDefinition;
 
         private bool pendingTooltip;
         private string pendingTooltipText;
@@ -48,97 +41,52 @@ namespace Game.Editor.Windows
             return GetAuthoringLibraryAsset<QuestDefinitionLibrary>();
         }
 
-        protected override void DrawRightPanel()
+        protected override bool DrawCustomDefinitionField(string renderer, SerializedProperty property, GUIContent label)
         {
-            EditorGUILayout.BeginVertical();
-
-            if (Selected != null)
+            switch (renderer)
             {
-                var serializedDef = GetOrCreateSerializedObject(Selected);
-
-                selectedTab = GUILayout.Toolbar(selectedTab, tabNames);
-                EditorGUILayout.Space();
-
-                rightScrollPosition = EditorGUILayout.BeginScrollView(rightScrollPosition);
-
-                switch (selectedTab)
-                {
-                    case 0: DrawGeneralTab(serializedDef); break;
-                    case 1: DrawRewardsTab(serializedDef); break;
-                    case 2: DrawObjectivesAndRequirementsTab(serializedDef); break;
-                    case 3: DrawSettingsTab(serializedDef); break;
-                }
-
-                if (serializedDef.hasModifiedProperties)
-                {
-                    serializedDef.ApplyModifiedProperties();
-                    EditorUtility.SetDirty(Selected);
-                }
-
-                EditorGUILayout.EndScrollView();
-
-                // Draw deferred tooltip on top of everything
-                if (pendingTooltip && Event.current.type == EventType.Repaint)
-                {
-                    DrawDeferredTooltip();
-                    pendingTooltip = false;
-                }
+                case "QuestDescription":
+                    DrawQuestDescription(property);
+                    return true;
+                case "QuestItemRewards":
+                    DrawItemRewardList(property);
+                    return true;
+                case "QuestObjectives":
+                    GetObjectiveList(property.serializedObject).DoLayoutList();
+                    return true;
+                case "QuestRequirements":
+                    GetRequirementList(property.serializedObject).DoLayoutList();
+                    return true;
+                default:
+                    return base.DrawCustomDefinitionField(renderer, property, label);
             }
-            else
-            {
-                EditorGUILayout.BeginVertical();
-                GUILayout.FlexibleSpace();
-                EditorGUILayout.LabelField("Select a quest to view details", EditorStyles.centeredGreyMiniLabel);
-                GUILayout.FlexibleSpace();
-                EditorGUILayout.EndVertical();
-            }
-
-            EditorGUILayout.EndVertical();
         }
 
-        private void DrawGeneralTab(SerializedObject serializedObject)
+        protected override void DrawAfterDefinitionPanel()
         {
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Quest ID:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_definitionID"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
+            if (!pendingTooltip || Event.current.type != EventType.Repaint)
+                return;
 
-            EditorGUILayout.Space();
+            DrawDeferredTooltip();
+            pendingTooltip = false;
+        }
 
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Display Name:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_displayName"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
+        protected override void OnDefinitionDetailSelectionChanged()
+        {
+            objectiveList = null;
+            requirementList = null;
+            pendingTooltip = false;
+            pendingTooltipText = null;
+            pendingTooltipAccentColor = default;
+        }
 
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Level:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_level"), GUIContent.none, GUILayout.Width(100));
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Type:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_type"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Icon:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_icon"), GUIContent.none);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
+        private void DrawQuestDescription(SerializedProperty descriptionProp)
+        {
             EditorGUILayout.LabelField("Description:", EditorStyles.boldLabel);
 
             var descRect = EditorGUILayout.GetControlRect(GUILayout.Height(200));
             descriptionScrollPosition = GUI.BeginScrollView(descRect, descriptionScrollPosition, new Rect(0, 0, descRect.width - 16, 500), false, true);
 
-            var descriptionProp = serializedObject.FindProperty("_description");
             var descStyle = new GUIStyle(EditorStyles.textArea)
             {
                 wordWrap = true
@@ -146,122 +94,9 @@ namespace Game.Editor.Windows
 
             string descValue = EditorGUI.TextArea(new Rect(0, 0, descRect.width - 16, 500), descriptionProp.stringValue, descStyle);
             if (descValue != descriptionProp.stringValue)
-            {
                 descriptionProp.stringValue = descValue;
-            }
 
             GUI.EndScrollView();
-
-            EditorGUILayout.Space();
-
-            // Asset path
-            EditorGUILayout.LabelField("Asset Information", EditorStyles.boldLabel);
-            string assetPath = AssetDatabase.GetAssetPath(Selected);
-            if (!string.IsNullOrEmpty(assetPath))
-            {
-                EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.LabelField("Path:", GUILayout.Width(50));
-                EditorGUILayout.SelectableLabel(assetPath, EditorStyles.miniLabel, GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                if (GUILayout.Button("Select", GUILayout.Width(60)))
-                {
-                    Selection.activeObject = Selected;
-                    EditorGUIUtility.PingObject(Selected);
-                }
-                EditorGUILayout.EndHorizontal();
-            }
-        }
-
-        private void DrawRewardsTab(SerializedObject serializedObject)
-        {
-            EditorGUILayout.LabelField("Experience & Currency", EditorStyles.boldLabel);
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Gold Reward:", GUILayout.Width(120));
-            var goldProp = serializedObject.FindProperty("_goldReward");
-            if (goldProp != null)
-                EditorGUILayout.PropertyField(goldProp, GUIContent.none, GUILayout.Width(100));
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Experience Reward:", GUILayout.Width(120));
-            var expProp = serializedObject.FindProperty("_experienceReward");
-            if (expProp != null)
-                EditorGUILayout.PropertyField(expProp, GUIContent.none, GUILayout.Width(100));
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Faction Reputation", EditorStyles.boldLabel);
-            var repProp = serializedObject.FindProperty("_reputationReward");
-            if (repProp != null)
-            {
-                EditorGUILayout.PropertyField(repProp, new GUIContent("Reputation Reward"), true);
-            }
-
-            EditorGUILayout.Space();
-
-            var itemRewardsProp = serializedObject.FindProperty("_itemRewards");
-            if (itemRewardsProp != null)
-                DrawItemRewardList(itemRewardsProp);
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Give All Items:", GUILayout.Width(120));
-            var giveAllProp = serializedObject.FindProperty("giveAllItems");
-            if (giveAllProp != null)
-                EditorGUILayout.PropertyField(giveAllProp, GUIContent.none, GUILayout.Width(50));
-            EditorGUILayout.LabelField("(Give all or choose)", EditorStyles.miniLabel);
-            EditorGUILayout.EndHorizontal();
-        }
-
-        private void DrawObjectivesAndRequirementsTab(SerializedObject serializedObject)
-        {
-            EditorGUILayout.LabelField("Quest Objectives", EditorStyles.boldLabel);
-            EditorGUILayout.Space();
-            GetObjectiveList(serializedObject).DoLayoutList();
-
-            EditorGUILayout.Space();
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Quest Requirements", EditorStyles.boldLabel);
-            EditorGUILayout.Space();
-            GetRequirementList(serializedObject).DoLayoutList();
-        }
-
-        private void DrawSettingsTab(SerializedObject serializedObject)
-        {
-            EditorGUILayout.LabelField("Quest Parameters", EditorStyles.boldLabel);
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Recommended Players:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_recommendedPlayers"), GUIContent.none, GUILayout.Width(80));
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Timer (seconds):", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_timerSeconds"), GUIContent.none, GUILayout.Width(80));
-            EditorGUILayout.LabelField("(0 = no timer)", EditorStyles.miniLabel);
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-
-            EditorGUILayout.LabelField("Repeatability", EditorStyles.boldLabel);
-
-            EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField("Is Repeatable:", GUILayout.Width(120));
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("_isRepeatable"), GUIContent.none, GUILayout.Width(50));
-            EditorGUILayout.EndHorizontal();
-
-            if (serializedObject.FindProperty("_isRepeatable").boolValue)
-            {
-                EditorGUI.indentLevel++;
-                EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.LabelField("Cooldown:", GUILayout.Width(120));
-                EditorGUILayout.PropertyField(serializedObject.FindProperty("_cooldown"), GUIContent.none);
-                EditorGUILayout.EndHorizontal();
-                EditorGUI.indentLevel--;
-            }
         }
 
         // --- Inline array drawing for item rewards ---
@@ -500,19 +335,6 @@ namespace Game.Editor.Windows
 
         // --- Reorderable Lists ---
 
-        private SerializedObject GetOrCreateSerializedObject(QuestDefinition definition)
-        {
-            if (cachedDefinition != definition || cachedSerializedObject == null)
-            {
-                cachedDefinition = definition;
-                cachedSerializedObject = new SerializedObject(definition);
-                objectiveList = null;
-                requirementList = null;
-                itemRewardList = null;
-            }
-            return cachedSerializedObject;
-        }
-
         private ReorderableList GetObjectiveList(SerializedObject serializedObject)
         {
             if (objectiveList == null)
@@ -581,8 +403,6 @@ namespace Game.Editor.Windows
             }
             return requirementList;
         }
-
-        protected override void DrawDefinitionFields(SerializedObject serializedObject) { }
 
         protected override bool MatchesSearchFilter(QuestDefinition definition, string lowerFilter)
         {

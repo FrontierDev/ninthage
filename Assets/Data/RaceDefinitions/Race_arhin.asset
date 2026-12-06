@@ -23,6 +23,7 @@ MonoBehaviour:
   _icon: {fileID: 21300000, guid: 68fc09eafcfbd2740b06174e0493d945, type: 3}
   _isPlayable: 1
   _defaultPVPFaction: {fileID: 11400000, guid: f5f3b547b27e4aa42899c03d8da44a1a, type: 2}
+  _characterSelectionBackgroundScenePath: Assets/Runtime/Client/Scenes/CharacterSelection/CharacterSelectionBackground_arhin.unity
   _startingLocationID: wloc_test
   _startingReputations: []
   _baseStats:

@@ -22,6 +22,10 @@ namespace Game.Shared.Data
     [CreateAssetMenu(fileName = "RaceDefinition_", menuName = "NinthAge/Definitions/Race Definition")]
     public class RaceDefinition : DataDefinition
     {
+        /// <summary>Directory containing client-only character-selection environment scenes.</summary>
+        public const string CHARACTER_SELECTION_BACKGROUND_SCENE_DIRECTORY =
+            "Assets/Runtime/Client/Scenes/CharacterSelection/";
+
         [DefinitionEditorField("General", 0, 30)]
         [SerializeField]
         [TextArea(3, 5)]
@@ -44,6 +48,15 @@ namespace Game.Shared.Data
         private FactionDefinition _defaultPVPFaction;
         /// <summary>Gets the default player-versus-player faction.</summary>
         public FactionDefinition DefaultPVPFaction => _defaultPVPFaction;
+
+        [DefinitionEditorField("General", 0, 60,
+            Label = "Character Selection Background",
+            Renderer = "CharacterSelectionBackgroundScene")]
+        [SerializeField]
+        private string _characterSelectionBackgroundScenePath;
+
+        /// <summary>Gets the authored build scene path for this race's character-selection background.</summary>
+        public string CharacterSelectionBackgroundScenePath => _characterSelectionBackgroundScenePath;
 
         [DefinitionEditorField("Starting State", 10, 20, Label = "Starting Location ID")]
         [SerializeField]

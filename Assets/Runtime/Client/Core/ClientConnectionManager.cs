@@ -39,9 +39,10 @@ namespace Game.Client
         private const float CHARACTER_LIST_READY_PROGRESS = 0.75f;
         private const float UNITY_SCENE_LOAD_READY_PROGRESS = 0.90f;
         private const int MASTER_REQUEST_TIMEOUT_SECONDS = 10;
-        private const string CHARACTER_SELECTION_BACKGROUND_SCENE_PREFIX = "CharacterSelectionBackground_";
-        private const string CHARACTER_SELECTION_BACKGROUND_SCENE_PATH =
-            "Assets/Runtime/Client/Scenes/CharacterSelection/";
+        private const string CHARACTER_SELECTION_SCENE_PATH =
+            "Assets/Scenes/CharacterSelection.unity";
+        private const string CHARACTER_CREATION_SCENE_PATH =
+            "Assets/Scenes/CharacterCreation.unity";
 
         private static ClientConnectionManager _instance;
         /// <summary>
@@ -80,9 +81,9 @@ namespace Game.Client
         private Coroutine _worldEntryCoroutine;
         private string _selectionSessionToken;
         private Guid? _selectedWorldID;
-        private readonly HashSet<string> _pendingConnectionUISceneUnloads = new();
-        private string _desiredCharacterSelectionBackgroundScene;
-        private string _loadedCharacterSelectionBackgroundScene;
+        private readonly HashSet<string> _pendingConnectionUISceneUnloads = new(StringComparer.Ordinal);
+        private string _desiredCharacterSelectionBackgroundScenePath;
+        private string _loadedCharacterSelectionBackgroundScenePath;
         private Coroutine _characterSelectionBackgroundTransitionCoroutine;
 
         /// <summary>Gets the transient World selected during the pre-World flow.</summary>
@@ -226,41 +227,39 @@ namespace Game.Client
 
         private void OnConnectionUISceneLoaded(Scene scene, LoadSceneMode mode)
         {
-            if (!IsConnectionUISceneName(scene.name))
+            if (!IsConnectionUIScenePath(scene.path))
                 return;
 
             if (CurrentConnectionState != ConnectionState.Disconnected)
                 return;
 
-            RequestConnectionUISceneUnload(scene.name);
+            RequestConnectionUISceneUnload(scene.path);
         }
 
         private void CleanupConnectionUIScenes()
         {
-            RequestConnectionUISceneUnload("CharacterSelection");
-            RequestConnectionUISceneUnload("CharacterCreation");
-            RequestConnectionUISceneUnload("CharacterSelectionBackground_arhin");
-            RequestConnectionUISceneUnload("CharacterSelectionBackground_eldani");
+            RequestConnectionUISceneUnload(CHARACTER_SELECTION_SCENE_PATH);
+            RequestConnectionUISceneUnload(CHARACTER_CREATION_SCENE_PATH);
         }
 
         internal void SelectCharacterSelectionBackground(string raceID)
         {
-            string sceneName = null;
+            string scenePath = null;
             if (!string.IsNullOrEmpty(raceID) &&
-                !TryGetCharacterSelectionBackgroundSceneName(raceID, out sceneName))
+                !TryGetCharacterSelectionBackgroundScenePath(raceID, out scenePath))
             {
-                _desiredCharacterSelectionBackgroundScene = null;
+                _desiredCharacterSelectionBackgroundScenePath = null;
                 EnsureCharacterSelectionBackgroundTransition();
                 return;
             }
 
-            _desiredCharacterSelectionBackgroundScene = sceneName;
+            _desiredCharacterSelectionBackgroundScenePath = scenePath;
             EnsureCharacterSelectionBackgroundTransition();
         }
 
         internal void ClearCharacterSelectionBackground()
         {
-            _desiredCharacterSelectionBackgroundScene = null;
+            _desiredCharacterSelectionBackgroundScenePath = null;
             EnsureCharacterSelectionBackgroundTransition();
         }
 
@@ -275,67 +274,86 @@ namespace Game.Client
 
         private IEnumerator SettleCharacterSelectionBackground()
         {
+            yield return null;
+
             while (true)
             {
                 if (CurrentConnectionState == ConnectionState.Disconnected)
-                    _desiredCharacterSelectionBackgroundScene = null;
+                    _desiredCharacterSelectionBackgroundScenePath = null;
 
-                string desiredScene = _desiredCharacterSelectionBackgroundScene;
-                string loadedScene = _loadedCharacterSelectionBackgroundScene;
-                if (!string.IsNullOrEmpty(loadedScene) &&
-                    !string.Equals(loadedScene, desiredScene, StringComparison.Ordinal))
+                string desiredScenePath = _desiredCharacterSelectionBackgroundScenePath;
+                string loadedScenePath = _loadedCharacterSelectionBackgroundScenePath;
+                if (!string.IsNullOrEmpty(loadedScenePath) &&
+                    !string.Equals(loadedScenePath, desiredScenePath, StringComparison.Ordinal))
                 {
-                    AsyncOperation unloadOperation = RequestConnectionUISceneUnload(loadedScene);
+                    AsyncOperation unloadOperation = RequestConnectionUISceneUnload(loadedScenePath);
                     if (unloadOperation != null)
                         yield return unloadOperation;
                     else
                     {
-                        while (_pendingConnectionUISceneUnloads.Contains(loadedScene))
+                        while (_pendingConnectionUISceneUnloads.Contains(loadedScenePath))
                             yield return null;
                     }
 
+                    Scene unloadedScene = SceneManager.GetSceneByPath(loadedScenePath);
+                    if (unloadedScene.IsValid() && unloadedScene.isLoaded)
+                    {
+                        Debug.Error(
+                            $"Character-selection background scene '{loadedScenePath}' remained loaded after its unload completed.");
+                        break;
+                    }
+
                     if (string.Equals(
-                            _loadedCharacterSelectionBackgroundScene,
-                            loadedScene,
+                            _loadedCharacterSelectionBackgroundScenePath,
+                            loadedScenePath,
                             StringComparison.Ordinal))
                     {
-                        _loadedCharacterSelectionBackgroundScene = null;
+                        _loadedCharacterSelectionBackgroundScenePath = null;
                     }
 
                     continue;
                 }
 
-                if (string.IsNullOrEmpty(desiredScene))
+                if (string.IsNullOrEmpty(desiredScenePath))
                     break;
 
                 if (!string.Equals(
-                        _loadedCharacterSelectionBackgroundScene,
-                        desiredScene,
+                        _loadedCharacterSelectionBackgroundScenePath,
+                        desiredScenePath,
                         StringComparison.Ordinal))
                 {
-                    Scene existingScene = SceneManager.GetSceneByName(desiredScene);
+                    Scene existingScene = SceneManager.GetSceneByPath(desiredScenePath);
                     if (existingScene.IsValid() && existingScene.isLoaded)
                     {
-                        _loadedCharacterSelectionBackgroundScene = desiredScene;
+                        _loadedCharacterSelectionBackgroundScenePath = desiredScenePath;
                         continue;
                     }
 
+                    _loadedCharacterSelectionBackgroundScenePath = desiredScenePath;
                     AsyncOperation loadOperation;
                     try
                     {
-                        loadOperation = SceneManager.LoadSceneAsync(desiredScene, LoadSceneMode.Additive);
+                        loadOperation = SceneManager.LoadSceneAsync(desiredScenePath, LoadSceneMode.Additive);
                     }
                     catch (Exception exception)
                     {
                         Debug.Error(
-                            $"Failed to load character-selection background '{desiredScene}': "
+                            $"Failed to load character-selection background '{desiredScenePath}': "
                             + $"{exception.GetType().Name}: {exception.Message}");
                         if (string.Equals(
-                                _desiredCharacterSelectionBackgroundScene,
-                                desiredScene,
+                                _loadedCharacterSelectionBackgroundScenePath,
+                                desiredScenePath,
                                 StringComparison.Ordinal))
                         {
-                            _desiredCharacterSelectionBackgroundScene = null;
+                            _loadedCharacterSelectionBackgroundScenePath = null;
+                        }
+
+                        if (string.Equals(
+                                _desiredCharacterSelectionBackgroundScenePath,
+                                desiredScenePath,
+                                StringComparison.Ordinal))
+                        {
+                            _desiredCharacterSelectionBackgroundScenePath = null;
                         }
 
                         continue;
@@ -344,48 +362,63 @@ namespace Game.Client
                     if (loadOperation == null)
                     {
                         Debug.Error(
-                            $"Failed to start character-selection background scene load for '{desiredScene}'.");
+                            $"Failed to start character-selection background scene load for '{desiredScenePath}'.");
                         if (string.Equals(
-                                _desiredCharacterSelectionBackgroundScene,
-                                desiredScene,
+                                _loadedCharacterSelectionBackgroundScenePath,
+                                desiredScenePath,
                                 StringComparison.Ordinal))
                         {
-                            _desiredCharacterSelectionBackgroundScene = null;
+                            _loadedCharacterSelectionBackgroundScenePath = null;
+                        }
+
+                        if (string.Equals(
+                                _desiredCharacterSelectionBackgroundScenePath,
+                                desiredScenePath,
+                                StringComparison.Ordinal))
+                        {
+                            _desiredCharacterSelectionBackgroundScenePath = null;
                         }
 
                         continue;
                     }
 
-                    _loadedCharacterSelectionBackgroundScene = desiredScene;
                     yield return loadOperation;
 
                     bool isStillDesired =
                         CurrentConnectionState != ConnectionState.Disconnected
                         && string.Equals(
-                            _desiredCharacterSelectionBackgroundScene,
-                            desiredScene,
+                            _desiredCharacterSelectionBackgroundScenePath,
+                            desiredScenePath,
                             StringComparison.Ordinal);
-                    Scene loadedResult = SceneManager.GetSceneByName(desiredScene);
+                    Scene loadedResult = SceneManager.GetSceneByPath(desiredScenePath);
                     if (!isStillDesired)
                     {
                         if (loadedResult.IsValid() && loadedResult.isLoaded)
                         {
-                            AsyncOperation unloadOperation = RequestConnectionUISceneUnload(desiredScene);
+                            AsyncOperation unloadOperation = RequestConnectionUISceneUnload(desiredScenePath);
                             if (unloadOperation != null)
                                 yield return unloadOperation;
                             else
                             {
-                                while (_pendingConnectionUISceneUnloads.Contains(desiredScene))
+                                while (_pendingConnectionUISceneUnloads.Contains(desiredScenePath))
                                     yield return null;
                             }
                         }
 
+                        Scene unloadedScene = SceneManager.GetSceneByPath(desiredScenePath);
+                        if (unloadedScene.IsValid() && unloadedScene.isLoaded)
+                        {
+                            Debug.Error(
+                                $"Stale character-selection background scene '{desiredScenePath}' remained loaded after its unload completed.");
+                            break;
+                        }
+
                         if (string.Equals(
-                                _loadedCharacterSelectionBackgroundScene,
-                                desiredScene,
+                                _loadedCharacterSelectionBackgroundScenePath,
+                                desiredScenePath,
                                 StringComparison.Ordinal))
                         {
-                            _loadedCharacterSelectionBackgroundScene = null;
+                            _loadedCharacterSelectionBackgroundScenePath = null;
                         }
 
                         continue;
@@ -394,37 +427,72 @@ namespace Game.Client
                     if (!loadedResult.IsValid() || !loadedResult.isLoaded)
                     {
                         Debug.Error(
-                            $"Character-selection background scene '{desiredScene}' did not finish loading.");
-                        _loadedCharacterSelectionBackgroundScene = null;
-                        _desiredCharacterSelectionBackgroundScene = null;
+                            $"Character-selection background scene '{desiredScenePath}' did not finish loading.");
+                        if (string.Equals(
+                                _loadedCharacterSelectionBackgroundScenePath,
+                                desiredScenePath,
+                                StringComparison.Ordinal))
+                        {
+                            _loadedCharacterSelectionBackgroundScenePath = null;
+                        }
+
+                        if (string.Equals(
+                                _desiredCharacterSelectionBackgroundScenePath,
+                                desiredScenePath,
+                                StringComparison.Ordinal))
+                        {
+                            _desiredCharacterSelectionBackgroundScenePath = null;
+                        }
                     }
 
                     continue;
                 }
 
-                if (_pendingConnectionUISceneUnloads.Contains(desiredScene))
+                if (_pendingConnectionUISceneUnloads.Contains(desiredScenePath))
                 {
-                    while (_pendingConnectionUISceneUnloads.Contains(desiredScene))
+                    while (_pendingConnectionUISceneUnloads.Contains(desiredScenePath))
                         yield return null;
 
+                    Scene unloadedScene = SceneManager.GetSceneByPath(desiredScenePath);
+                    if (unloadedScene.IsValid() && unloadedScene.isLoaded)
+                    {
+                        Debug.Error(
+                            $"Character-selection background scene '{desiredScenePath}' remained loaded after its unload completed.");
+                        break;
+                    }
+
                     if (string.Equals(
-                            _loadedCharacterSelectionBackgroundScene,
-                            desiredScene,
+                            _loadedCharacterSelectionBackgroundScenePath,
+                            desiredScenePath,
                             StringComparison.Ordinal))
                     {
-                        _loadedCharacterSelectionBackgroundScene = null;
+                        _loadedCharacterSelectionBackgroundScenePath = null;
                     }
 
                     continue;
                 }
 
-                Scene currentScene = SceneManager.GetSceneByName(desiredScene);
+                Scene currentScene = SceneManager.GetSceneByPath(desiredScenePath);
                 if (!currentScene.IsValid() || !currentScene.isLoaded)
                 {
                     Debug.Error(
-                        $"Character-selection background scene '{desiredScene}' is no longer loaded.");
-                    _loadedCharacterSelectionBackgroundScene = null;
-                    _desiredCharacterSelectionBackgroundScene = null;
+                        $"Character-selection background scene '{desiredScenePath}' is no longer loaded.");
+                    if (string.Equals(
+                            _loadedCharacterSelectionBackgroundScenePath,
+                            desiredScenePath,
+                            StringComparison.Ordinal))
+                    {
+                        _loadedCharacterSelectionBackgroundScenePath = null;
+                    }
+
+                    if (string.Equals(
+                            _desiredCharacterSelectionBackgroundScenePath,
+                            desiredScenePath,
+                            StringComparison.Ordinal))
+                    {
+                        _desiredCharacterSelectionBackgroundScenePath = null;
+                    }
+
                     continue;
                 }
 
@@ -434,11 +502,11 @@ namespace Game.Client
             _characterSelectionBackgroundTransitionCoroutine = null;
         }
 
-        private static bool TryGetCharacterSelectionBackgroundSceneName(
+        private static bool TryGetCharacterSelectionBackgroundScenePath(
             string raceID,
-            out string sceneName)
+            out string scenePath)
         {
-            sceneName = null;
+            scenePath = null;
 
             RaceDefinition raceDefinition;
             try
@@ -459,52 +527,65 @@ namespace Game.Client
                 return false;
             }
 
-            sceneName = raceID switch
-            {
-                "arhin" => $"{CHARACTER_SELECTION_BACKGROUND_SCENE_PREFIX}arhin",
-                "eldani" => $"{CHARACTER_SELECTION_BACKGROUND_SCENE_PREFIX}eldani",
-                _ => null
-            };
-            if (sceneName == null)
+            string authoredScenePath = raceDefinition.CharacterSelectionBackgroundScenePath;
+            if (string.IsNullOrWhiteSpace(authoredScenePath))
             {
                 Debug.Error(
-                    $"No character-selection background scene is authorized for playable race '{raceID}'.");
+                    $"Playable race '{raceID}' has no authored character-selection background scene path.");
                 return false;
             }
 
-            string scenePath = $"{CHARACTER_SELECTION_BACKGROUND_SCENE_PATH}{sceneName}.unity";
-            if (SceneUtility.GetBuildIndexByScenePath(scenePath) < 0)
+            if (!authoredScenePath.StartsWith(
+                    RaceDefinition.CHARACTER_SELECTION_BACKGROUND_SCENE_DIRECTORY,
+                    StringComparison.Ordinal)
+                || !authoredScenePath.EndsWith(".unity", StringComparison.Ordinal))
             {
                 Debug.Error(
-                    $"Character-selection background scene '{sceneName}' is missing or disabled in Build Settings.");
-                sceneName = null;
+                    $"Race '{raceID}' has invalid character-selection background scene path '{authoredScenePath}'. "
+                    + $"The path must be under '{RaceDefinition.CHARACTER_SELECTION_BACKGROUND_SCENE_DIRECTORY}' and end with '.unity'.");
                 return false;
             }
 
+            int buildIndex = SceneUtility.GetBuildIndexByScenePath(authoredScenePath);
+            if (buildIndex < 0 || !string.Equals(
+                    SceneUtility.GetScenePathByBuildIndex(buildIndex),
+                    authoredScenePath,
+                    StringComparison.Ordinal))
+            {
+                Debug.Error(
+                    $"Race '{raceID}' has character-selection background scene path '{authoredScenePath}', "
+                    + "which is missing, disabled, or not the canonical Build Settings path.");
+                return false;
+            }
+
+            scenePath = authoredScenePath;
             return true;
         }
 
-        private static bool IsConnectionUISceneName(string sceneName)
+        private bool IsConnectionUIScenePath(string scenePath)
         {
-            return sceneName == "CharacterSelection"
-                || sceneName == "CharacterCreation"
-                || sceneName == "CharacterSelectionBackground_arhin"
-                || sceneName == "CharacterSelectionBackground_eldani";
+            return string.Equals(scenePath, CHARACTER_SELECTION_SCENE_PATH, StringComparison.Ordinal)
+                || string.Equals(scenePath, CHARACTER_CREATION_SCENE_PATH, StringComparison.Ordinal)
+                || (!string.IsNullOrEmpty(_loadedCharacterSelectionBackgroundScenePath)
+                    && string.Equals(
+                        scenePath,
+                        _loadedCharacterSelectionBackgroundScenePath,
+                        StringComparison.Ordinal));
         }
 
-        private AsyncOperation RequestConnectionUISceneUnload(string sceneName)
+        private AsyncOperation RequestConnectionUISceneUnload(string scenePath)
         {
-            if (!IsConnectionUISceneName(sceneName))
-                throw new ArgumentException($"Unsupported connection UI scene: {sceneName}", nameof(sceneName));
+            if (!IsConnectionUIScenePath(scenePath))
+                throw new ArgumentException($"Unsupported connection UI scene path: {scenePath}", nameof(scenePath));
 
-            if (_pendingConnectionUISceneUnloads.Contains(sceneName))
+            if (_pendingConnectionUISceneUnloads.Contains(scenePath))
                 return null;
 
-            var scene = SceneManager.GetSceneByName(sceneName);
+            Scene scene = SceneManager.GetSceneByPath(scenePath);
             if (!scene.IsValid() || !scene.isLoaded)
                 return null;
 
-            _pendingConnectionUISceneUnloads.Add(sceneName);
+            _pendingConnectionUISceneUnloads.Add(scenePath);
             AsyncOperation unloadOperation;
             try
             {
@@ -512,21 +593,21 @@ namespace Game.Client
             }
             catch (Exception exception)
             {
-                _pendingConnectionUISceneUnloads.Remove(sceneName);
+                _pendingConnectionUISceneUnloads.Remove(scenePath);
                 Debug.Error(
-                    $"Failed to unload connection UI scene '{sceneName}': "
+                    $"Failed to unload connection UI scene '{scenePath}': "
                     + $"{exception.GetType().Name}: {exception.Message}");
                 return null;
             }
 
             if (unloadOperation == null)
             {
-                _pendingConnectionUISceneUnloads.Remove(sceneName);
-                Debug.Error($"Failed to request unload for connection UI scene '{sceneName}'.");
+                _pendingConnectionUISceneUnloads.Remove(scenePath);
+                Debug.Error($"Failed to request unload for connection UI scene '{scenePath}'.");
                 return null;
             }
 
-            unloadOperation.completed += _ => _pendingConnectionUISceneUnloads.Remove(sceneName);
+            unloadOperation.completed += _ => _pendingConnectionUISceneUnloads.Remove(scenePath);
             return unloadOperation;
         }
 

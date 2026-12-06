@@ -26,66 +26,81 @@ namespace Game.Shared.Data
     [CreateAssetMenu(fileName = "ActorStatDefinition_", menuName = "NinthAge/Definitions/Actor Stat Definition")]
     public class ActorStatDefinition : DataDefinition
     {
+        [DefinitionEditorField("General", 0, 30)]
         [SerializeField]
         [TextArea(3, 5)]
         [FormerlySerializedAs("description")]
         private string _description;
 
+        [DefinitionEditorField("General", 0, 20)]
         [SerializeField]
         [FormerlySerializedAs("icon")]
         private Sprite _icon;
         /// <summary>Gets the stat icon.</summary>
         public Sprite Icon => _icon;
 
+        [DefinitionEditorField("General", 0, 40)]
         [SerializeField]
         [FormerlySerializedAs("category")]
         private ActorStatCategory _category;
 
+        [DefinitionEditorField("Base Value", 10, 20)]
         [SerializeField]
         [FormerlySerializedAs("baseValueMode")]
         private ActorStatBaseValueMode _baseValueMode;
 
+        [DefinitionEditorField("Base Value", 10, 30, ShowWhenField = nameof(_baseValueMode), ShowWhenValues = new string[] { nameof(ActorStatBaseValueMode.Fixed) })]
         [SerializeField]
         [FormerlySerializedAs("baseValue")]
         private float _baseValue;
 
+        [DefinitionEditorField("Base Value", 10, 40, ShowWhenField = nameof(_baseValueMode), ShowWhenValues = new string[] { nameof(ActorStatBaseValueMode.Derived), nameof(ActorStatBaseValueMode.Rating) })]
         [SerializeField]
         [FormerlySerializedAs("sourceStat")]
         private ActorStatDefinition _sourceStat;
 
+        [DefinitionEditorField("Base Value", 10, 50, ShowWhenField = nameof(_baseValueMode), ShowWhenValues = new string[] { nameof(ActorStatBaseValueMode.Derived), nameof(ActorStatBaseValueMode.Rating) }, Renderer = "ActorStatMultiplier")]
         [SerializeField]
         [FormerlySerializedAs("multiplier")]
         private float _multiplier = 0f;
 
+        [DefinitionEditorField("Base Value", 10, 60)]
         [SerializeField]
         [FormerlySerializedAs("startsAtZero")]
         private bool _startsAtZero;
 
+        [DefinitionEditorField("Regeneration", 20, 20)]
         [SerializeField]
         [FormerlySerializedAs("regenMode")]
         private ActorStatBaseValueMode _regenMode;
 
+        [DefinitionEditorField("Regeneration", 20, 30, ShowWhenField = nameof(_regenMode), ShowWhenValues = new string[] { nameof(ActorStatBaseValueMode.Fixed) })]
         [SerializeField]
         [FormerlySerializedAs("regenPerSecond")]
         private float _regenPerSecond;
 
+        [DefinitionEditorField("Regeneration", 20, 40, ShowWhenField = nameof(_regenMode), ShowWhenValues = new string[] { nameof(ActorStatBaseValueMode.Derived) })]
         [SerializeField]
         [FormerlySerializedAs("regenSourceStat")]
         private ActorStatDefinition _regenSourceStat;
 
+        [DefinitionEditorField("Regeneration", 20, 50, ShowWhenField = nameof(_regenMode), ShowWhenValues = new string[] { nameof(ActorStatBaseValueMode.Derived) })]
         [SerializeField]
         [FormerlySerializedAs("regenMultiplier")]
         private float _regenMultiplier = 0f;
 
+        [DefinitionEditorField("Regeneration", 20, 60)]
         [SerializeField]
         private ActorStatOfflinePolicy _offlinePolicy = ActorStatOfflinePolicy.Unchanged;
 
+        [DefinitionEditorField("General", 0, 50)]
         [SerializeField]
         [FormerlySerializedAs("replicationMode")]
         private ActorStatReplicationMode _replicationMode = ActorStatReplicationMode.Owner;
         /// <summary>Gets the stat replication mode.</summary>
         public ActorStatReplicationMode ReplicationMode => _replicationMode;
 
+        [DefinitionEditorField("General", 0, 60)]
         [SerializeField]
         [FormerlySerializedAs("tags")]
         private List<string> _tags = new();

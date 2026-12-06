@@ -71,17 +71,28 @@ namespace Game.Shared.Data
     [CreateAssetMenu(fileName = "AuraDefinition_", menuName = "NinthAge/Definitions/Aura Definition")]
     public class AuraDefinition : DataDefinition
     {
+        [DefinitionEditorField("General", 0, 20)]
         [SerializeField, FormerlySerializedAs("description")] private string _description;
+        [DefinitionEditorField("General", 0, 30)]
         [SerializeField, FormerlySerializedAs("icon")] private Sprite _icon;
+        [DefinitionEditorField("General", 0, 50)]
         [SerializeField, FormerlySerializedAs("isDebuff")] private bool _isDebuff;
+        [DefinitionEditorField("Timing", 10, 20)]
         [SerializeField, FormerlySerializedAs("baseDuration")] private float _baseDuration;
+        [DefinitionEditorField("Timing", 10, 30)]
         [SerializeField, FormerlySerializedAs("baseTickInterval")] private float _baseTickInterval;
+        [DefinitionEditorField("General", 0, 20, Section = "Stacking", SectionOrder = 10, Tooltip = "Refresh Duration shares one deadline; Independent Duration tracks each stack deadline.")]
         [SerializeField, FormerlySerializedAs("stackBehavior")] private AuraStackBehavior _stackBehavior = AuraStackBehavior.RefreshDuration;
+        [DefinitionEditorField("Timing", 10, 40)]
         [SerializeField] private AuraPersistencePolicy _persistencePolicy = AuraPersistencePolicy.RuntimeOnly;
+        [DefinitionEditorField("General", 0, 30, Section = "Stacking", SectionOrder = 10, Tooltip = "The maximum number of accepted stacks for this aura.")]
         [SerializeField, FormerlySerializedAs("maxStacks")] private int _maxStacks = 1;
+        [DefinitionEditorField("General", 0, 40)]
         [SerializeField, FormerlySerializedAs("tags")] private List<string> _tags = new();
+        [DefinitionEditorField("Components", 20, 20, Renderer = "AuraComponents")]
         [SerializeField, FormerlySerializedAs("components")] private List<AuraComponent> _components = new();
 
+        [DefinitionEditorField("General", 0, 60)]
         [SerializeField, FormerlySerializedAs("auraBehaviour")] private AuraBehaviour _auraBehaviour;
         /// <summary>Gets the behaviour associated with this aura.</summary>
         public AuraBehaviour AuraBehaviour => _auraBehaviour;

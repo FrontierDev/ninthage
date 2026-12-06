@@ -13,8 +13,13 @@ namespace Game.Shared.Data
     [CreateAssetMenu(fileName = "DamageSchoolDefinition_", menuName = "NinthAge/Definitions/Damage School Definition")]
     public class DamageSchoolDefinition : DataDefinition
     {
+        [DefinitionEditorField("General", 0, 20)]
         [SerializeField, FormerlySerializedAs("icon")] private Sprite _icon;
+
+        [DefinitionEditorField("Mitigation", 10, 20)]
         [SerializeField, FormerlySerializedAs("mitigationRatingStat")] private ActorStatDefinition _mitigationRatingStat;
+
+        [DefinitionEditorField("Mitigation", 10, 30)]
         [SerializeField, FormerlySerializedAs("ratingPerPercent")] private float _ratingPerPercent = 10f;
 
         /// <summary>Gets the damage school icon.</summary>

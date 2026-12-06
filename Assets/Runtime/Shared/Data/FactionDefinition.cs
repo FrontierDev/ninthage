@@ -37,43 +37,53 @@ namespace Game.Shared.Data
     [CreateAssetMenu(fileName = "FactionDefinition_", menuName = "NinthAge/Definitions/Faction Definition")]
     public class FactionDefinition : DataDefinition
     {
+        [DefinitionEditorField("General", 0, 20)]
         [SerializeField]
         [TextArea(3, 5)]
         [FormerlySerializedAs("description")]
         private string _description;
 
+        [DefinitionEditorField("Appearance", 10, 40)]
         [SerializeField]
         [FormerlySerializedAs("category")]
         private FactionCategory _category;
 
+        [DefinitionEditorField("Appearance", 10, 20)]
         [SerializeField]
         [FormerlySerializedAs("icon")]
         private Sprite _icon;
 
+        [DefinitionEditorField("Appearance", 10, 30)]
         [SerializeField]
         [FormerlySerializedAs("color")]
         private Color _color;
 
+        [DefinitionEditorField("General", 0, 30)]
         [SerializeField]
         [FormerlySerializedAs("isPlayable")]
         private bool _isPlayable;
 
+        [DefinitionEditorField("General", 0, 40, Label = "Can War")]
         [SerializeField, FormerlySerializedAs("canWar")] private bool _canWar = false;
         /// <summary>Gets whether this faction can participate in faction wars.</summary>
         public bool CanWar => _canWar;
 
+        [DefinitionEditorField("General", 0, 50, Label = "Max Points")]
         [SerializeField, FormerlySerializedAs("maxPoints")] private int _maxPoints;
         /// <summary>Gets the maximum reputation points.</summary>
         public int MaxPoints => _maxPoints;
 
+        [DefinitionEditorField("Relations", 20, 20, Renderer = "FactionAllies")]
         [SerializeField, FormerlySerializedAs("alliedFactionIDs")] private List<string> _alliedFactionIDs = new();
         /// <summary>Gets the allied faction identifiers.</summary>
         public IReadOnlyList<string> AlliedFactionIDs => _alliedFactionIDs;
 
+        [DefinitionEditorField("Relations", 20, 30, Renderer = "FactionEnemies")]
         [SerializeField, FormerlySerializedAs("enemyFactionIDs")] private List<string> _enemyFactionIDs = new();
         /// <summary>Gets the enemy faction identifiers.</summary>
         public IReadOnlyList<string> EnemyFactionIDs => _enemyFactionIDs;
 
+        [DefinitionEditorField("Rewards", 30, 20, Renderer = "FactionRewards")]
         [SerializeField, FormerlySerializedAs("rewardDescriptions")] private List<FactionRewardDescriptionEntry> _rewardDescriptions = new();
         /// <summary>Gets the reputation reward descriptions.</summary>
         public IReadOnlyList<FactionRewardDescriptionEntry> RewardDescriptions => _rewardDescriptions;
