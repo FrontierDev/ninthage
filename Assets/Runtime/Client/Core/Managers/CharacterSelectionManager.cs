@@ -246,7 +246,7 @@ namespace Game.Client
             }
 
             Scene parentScene = camera.gameObject.scene;
-            if (!parentScene.IsValid() || !parentScene.isLoaded ||
+            if (!parentScene.IsValid() ||
                 (!string.Equals(parentScene.path, CHARACTER_SELECTION_SCENE_PATH, StringComparison.Ordinal) &&
                  !string.Equals(parentScene.path, CHARACTER_CREATION_SCENE_PATH, StringComparison.Ordinal)))
             {
