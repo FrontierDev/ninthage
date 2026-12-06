@@ -9,10 +9,12 @@ namespace Game.Shared.Data
     /// </summary>
     public abstract class DataDefinition : ScriptableObject
     {
+        [DefinitionEditorField("General", 0, 0, Label = "ID", Renderer = "DefinitionID")]
         [SerializeField]
         [FormerlySerializedAs("definitionId")]
         private string _definitionID;
 
+        [DefinitionEditorField("General", 0, 10, Label = "Display Name")]
         [SerializeField]
         [FormerlySerializedAs("displayName")]
         private string _displayName;
