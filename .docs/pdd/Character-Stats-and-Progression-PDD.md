@@ -141,7 +141,7 @@ Character-specific progression includes:
 
 - level 1–70;
 - experience;
-- race/class stat growth;
+- intrinsic Health/Mana resource progression from race/class definitions;
 - weapon skills;
 - talent-point acquisition;
 - abilities unlocked through dependent systems.
@@ -327,8 +327,7 @@ Rested XP must not create permanent combat power.
 
 A level-up may cause:
 
-- race/class stat progression to resolve at the new level;
-- resource maxima to update;
+- intrinsic Health/Mana resource maximums to resolve from the new level's resource tables (when authored);
 - weapon-skill cap to increase;
 - talent-point entitlement to increase from level 10 onward;
 - ability/content requirements to become satisfied;
@@ -342,122 +341,33 @@ A level-up should not grant arbitrary unallocated primary-stat points unless a f
 
 ## 13. Canonical Progression Formula
 
-All ordinary linear race/class/resource progression uses the canonical RPE2 formula:
-
-```text
-resolvedValue =
-    initialValue
-  + ((level - 1) × perLevelValue)
-```
-
-Therefore:
-
-```text
-Level 1 = initialValue
-Level 2 = initialValue + perLevelValue
-...
-Level 70 = initialValue + (69 × perLevelValue)
-```
-
-This semantic applies wherever a progression entry is authored as:
-
-- initial value;
-- per-level value.
-
-Fractional per-level values are supported.
+The RPE2 linear expression `initialValue + ((level - 1) × perLevelValue)` is retained as a **future editor-side formula for intrinsic resource-table generation**, not runtime stat growth. The server reads authored resource values directly. Generic race/class/level tables for ordinary combat stats are **not required**.
 
 ---
 
 ## 14. Level-One Semantics
 
-An authored `initialValue` is the value contributed at **level 1**.
-
-Per-level progression begins when moving beyond level 1.
-
-Therefore, implementations must not calculate:
-
-```text
-initial + level × perLevel
-```
-
-when `initial` is the level-1 value.
-
-This is an important correction to the current Ninth Age class-growth implementation.
+A resource table's Level 1 amount is the full authored contribution at level 1; each subsequent entry is the total contribution at that level, not a per-level increment. Nonlinear resource tables are permitted. Runtime does not calculate `growth × level`.
 
 ---
 
 ## 15. Race Progression
 
-Race may contribute to:
-
-- primary stats;
-- other explicitly authored stats;
-- resources where genuinely required.
-
-Race progression uses the same:
-
-```text
-initial + (level - 1) × perLevel
-```
-
-model.
-
-The normal design direction is that race strongly informs the starting profile while class increasingly defines the character's level progression.
-
-Race does not need substantial per-level growth for every stat.
-
-A race may have:
-
-```text
-perLevelValue = 0
-```
-
-where its contribution is intended to be primarily a level-1 baseline.
+Race contributes identity, faction and starting-world context, and may supply an independent **intrinsic Health or Mana resource-level table**. Absence of a race table contributes no additional race capacity; it does not trigger a fallback ordinary stat table. Existing primary-attribute architecture remains a separate legacy review concern (§18).
 
 ---
 
 ## 16. Class Progression
 
-Class definitions author progression independently from race.
+Class may supply its own intrinsic **Health and Mana** resource curves. Special class resources follow their own fixed, generated/spent or other explicit authored rules; no automatic 70-level curves.
 
-Class progression may contain:
-
-- primary-stat progressions;
-- direct resource progressions;
-- other explicit class-level progression values where justified.
-
-Classes should have recognisably different progression shapes.
-
-Examples of intended identity include:
-
-- Fighter: stronger martial and durability trajectory;
-- Duelist/Ranger: stronger Dexterity trajectory;
-- Sorcerer: stronger Intelligence trajectory;
-- Cleric: stronger Willpower/support trajectory;
-- hybrid classes: deliberate mixed growth.
-
-Exact class numbers remain balance data.
+Existing `ClassDefinition.StatGrowthPerLevel` and race/class `BaseStats` contain legacy authored data. Their runtime removal/conversion requires an explicit migration with owner validation; preserve serialized assets until then. Do **not** create new general stat progression tables or reinterpret old coefficients as resource tables.
 
 ---
 
 ## 17. Progression Authoring by Endpoints
 
-Balance should be reviewed using meaningful level endpoints.
-
-For any linear progression:
-
-```text
-perLevelValue =
-    (targetAt70 - initialValue) / 69
-```
-
-Designers may author the per-level value directly, but tools should make it easy to inspect at least:
-
-- level 1;
-- representative mid-level values;
-- level 70.
-
-This prevents apparently small per-level differences from producing unintended endgame totals.
+Health and Mana resource-table authoring should expose Level 1, representative mid-level points and Level 70. A later *offline editor* curve generator may use `perLevelValue = (targetAt70 - initialValue) / 69`; generated values must be saved before runtime. No mandatory curve for every `ActorStatDefinition`.
 
 ---
 
@@ -683,7 +593,9 @@ Resource definitions may be:
 - progression-based;
 - combinations of intrinsic progression and derived contribution.
 
-The RPE2 distinction between stat progression and resource progression should be preserved conceptually.
+The RPE2 distinction becomes a **separate type/ownership contract**: `ResourceDefinition : DataDefinition`, `ResourceDefinitionLibrary`, a dedicated editor and separate authoritative resource runtime state; **not** `ActorStatDefinition.Category = Resource` long term. RPE2's resource definition owns identity, icon/colour, baseline, derived source, start-at-zero, special status and regeneration; Ninth Age also requires intrinsic versus effective maxima, current values, offline policies and replication (§§32–35). Migrate old resource IDs, references and saved state without loss.
+
+Only **Health and Mana** require optional race/class/level intrinsic resource tables. Health/Mana Recovery are derived from intrinsic capacity, with additional equipment and other modifiers (§35), not extra level tables. Class-specific resources may be fixed, builder/spender or event-driven rather than levelled.
 
 ---
 
@@ -871,6 +783,27 @@ Attack is offensive proficiency; Power is equipment magnitude. Abilities retain 
 Intrinsic Martial Attack = 2 times relevant weapon skill for Melee or Ranged; intrinsic Spell Attack = 3 times character level for all classes. No intrinsic Defence or Injury Healing. Power comes from equipment and explicit modifiers, not a mandatory intrinsic stat; ability base magnitude is separate. Dodge/Parry/Block modify guaranteed active opportunities, never passive avoidance probabilities. Block replaces Deflection. All seven Resistances share the same scale and conversion.
 
 The existing primary attributes and derived-stat engine remain legacy architecture under review; the new routine equipment catalogue uses direct combat statistics, not primary-attribute proxies. Removal of primary attributes from all intrinsic character data has not been approved; do not let legacy derived relationships double-count or contradict the explicit intrinsic values and equipment reference targets above.
+
+---
+
+### 37.1 Race/class-level table eligibility
+
+**Only Health and Mana intrinsic capacity require general race/class/level tables.** The current direct-combat model uses these other sources:
+
+| Value | Source | Level table? |
+|---|---|---|
+| Health, Mana | Intrinsic resource capacity | **Yes, via ResourceDefinition** |
+| Health/Mana Recovery | Derived from intrinsic capacity plus modifiers | No |
+| Melee/Ranged Attack | Twice relevant weapon skill | No |
+| Spell Attack | Three times character level | No |
+| Defence; Melee/Ranged/Spell Power; Healing Power; Injury Healing | Equipment and modifiers | No |
+| Seven Resistances; three Bonus Defence families | Equipment and modifiers | No |
+| Dodge, Parry, Block | Active-defence modifiers | No |
+| Critical Damage | Baseline and modifiers | No |
+| Injury Recovery | No intrinsic component | No |
+| Attack/Defence vs creature type | Equipment and modifiers | No |
+
+Legacy primary attributes remain under review (§18), but do **not** justify additional generic stat tables. Each resource has intrinsic and effective maximums as defined in §§29–33.
 
 ---
 
@@ -1187,7 +1120,7 @@ The following are character-owned unless another PDD explicitly changes them:
 
 - level;
 - current XP;
-- class/race stat progression;
+- resource progression resolved for that character from shared authored race/class/Health/Mana definitions;
 - weapon skills;
 - talent allocation;
 - equipment;
@@ -1282,13 +1215,13 @@ Current ClassDefinition already contains:
 - class spell level requirements;
 - class metadata.
 
-This should evolve toward the canonical progression schema rather than be discarded.
+These are **legacy authored values**. Preserve them during the ResourceDefinition migration, but do not convert them into general stat level tables or continue to author new ordinary combat-stat growth.
 
 ### 57.3 RaceDefinition
 
 Current RaceDefinition already contains race base stats.
 
-This should evolve to support explicit race progression entries where required.
+New race-specific progression entries are required **only for Health/Mana intrinsic resource capacity**, referencing `ResourceDefinition`, not generic ActorStatDefinition level curves.
 
 ### 57.4 ActorStatDefinition
 
@@ -1338,47 +1271,21 @@ which matches the intended 1-point-per-level cadence from 10–70.
 
 The cap migration must align character XP, weapon-skill bounds, rating reference, talent entitlement, client cap presentation and master-server persistence constraints with level 70. Retain existing historical database migrations; introduce a forward migration for live constraints. Replace the prototype XP curve only after the reward and pacing budgets are authored. Level 60 remains an ordinary XP-bearing level.
 
-### 58.1 Fix level-growth semantics
+### 58.1 Retire general combat-stat tables
 
-Current ServerStatManager applies:
+The proposed `StatLevelTable`, race/class `StatLevelTables`, every-stat `OnDefinitionValidate` rows, and generic stat CSV import are **superseded and must not be implemented**. Use explicit sources for ordinary combat stats (§37). Legacy `ClassStatGrowth.flatPerLevel` and race/class `BaseStats` remain in the current code/assets; their removal or conversion is a separate scoped migration, not an automatic consequence of introducing resource definitions.
 
-```text
-growth × level
-```
+### 58.2 ResourceDefinition and Health/Mana intrinsic progression
 
-for class progression.
+Create `ResourceDefinition`, `ResourceDefinitionLibrary` and a dedicated Resource editor, parallel to the stat definition system and based on RPE2's separate resource concept. It owns identity and resource-specific capacity, regeneration and policy configuration.
 
-It must use the canonical level-1 semantic:
+Only **Health** and **Mana** require authored **ResourceDefinition-keyed** race/class/level tables, for intrinsic maximum capacity. These are not `ActorStatDefinition` tables. Tables may use headerless `level,amount` CSV import; validate exactly one finite amount for every level 1–70 before committing, and store values in Unity-serializable assets. A source may omit a table: it contributes no additional capacity, leaving the resource-definition baseline. Race and class contributions are additive without double-counting; the optional Stamina/Intelligence-derived components from §§29–31 remain under design review.
 
-```text
-initial + ((level - 1) × perLevel)
-```
+Preserve resource IDs (`health`, `mana` and class-specific IDs), existing asset and prefab references, current-value persistence, offline policies and network visibility through the migration. Do not delete the old ActorStatDefinition assets until all typed references, replication and saved-state read/write paths are converted and verified. Separate definition foundation, runtime migration and intrinsic progression authoring into reviewable tasks.
 
-or an equivalent decomposition that produces exactly the same result.
+### 58.3 Derived resource recovery
 
-### 58.2 Explicit progression entries
-
-Race/class progression should use an explicit model equivalent to RPE2:
-
-```text
-StatProgression:
-    stat
-    initialValue
-    perLevelValue
-
-ResourceProgression:
-    resource
-    initialValue
-    perLevelValue
-```
-
-The exact C# type names may differ.
-
-### 58.3 Separate stat/resource progression
-
-Do not rely on treating every resource exactly like an ordinary primary/secondary stat.
-
-Health/Mana progression needs explicit intrinsic resource semantics.
+Health Recovery and Mana Recovery derive from intrinsic resource capacity and authored combat/rest rates (§35); additive equipment/talent/consumable recovery remains. Injury Recovery has no intrinsic contribution. Do not create recovery resource level tables or change regen scheduling by assumption.
 
 ### 58.4 Multiple derived sources
 
@@ -1410,14 +1317,11 @@ The Account/Persistence system will need an account-owned Legacy state separate 
 
 Designers need data-driven control over:
 
-- stat definitions;
-- derived-source coefficients;
-- resource definitions;
-- resource derived-source coefficients;
-- race stat progression;
-- race resource progression;
-- class stat progression;
-- class resource progression;
+- stat definitions and explicitly derived combat stats;
+- resource definitions and intrinsic/effective capacity;
+- Health/Mana intrinsic resource progression by race, class and level;
+- resource-derived coefficients and recovery;
+- class-specific fixed/event-driven resource rules;
 - XP thresholds/curve;
 - rating conversion inputs;
 - level requirements;
@@ -1492,7 +1396,7 @@ The following are locked by this PDD:
 9. `initialValue` is the level-1 contribution.
 10. Per-level values may be fractional.
 11. Race and class progression are separate.
-12. Stat and resource progression are conceptually separate.
+12. Stats and resources are **separate authored definition types and runtime value owners**; only Health/Mana intrinsic resource capacity uses general race/class/level tables.
 13. Race primarily establishes starting identity; class is the main long-term authored progression source.
 14. Existing intrinsic primary-stat definitions remain under review; routine equipment uses the direct combat-stat catalogue in the Items PDD.
 15. Stamina's core identity includes maximum Health.

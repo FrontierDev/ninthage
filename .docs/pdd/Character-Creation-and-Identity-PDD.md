@@ -162,7 +162,7 @@ Race is selected before class because it establishes:
 - racial starting region;
 - race-specific stat/progression inputs.
 
-The race-selection UI should communicate relevant identity/lore before confirmation.
+The race-selection UI should communicate relevant identity/lore before confirmation. It must **not display racial base-stat amounts, per-level stat growth, progression-table entries, or numerical level-by-level stat comparisons**. Race progression remains authored and resolved by the Stats system, not previewed in the creation interface.
 
 ---
 
@@ -178,7 +178,7 @@ The class-selection UI should communicate at minimum:
 - relevant class identity;
 - appropriate visual iconography.
 
-The Class Design PDD remains authoritative for class content.
+The Class Design PDD remains authoritative for class content. Class selection presents class fantasy/role, mechanics and approved gameplay descriptors, **not numerical class stat growth, level-table values, base-stat amounts or projected progression at any level**. The Class editor remains the authoring surface for that data.
 
 ---
 
@@ -1142,6 +1142,8 @@ Add:
 - first/last name;
 - review;
 - validation feedback.
+
+**Race/Class information panel scope:** Do not create stat-growth/stat-progression sections, endpoints (such as level 1/35/70 values), progression tables, numerical stat comparisons, or per-level rate displays in either selection panel. This exclusion applies to the character-creation UI only; definition authoring and server-side race/class stat resolution remain required by the Character Stats and Progression PDD.
 
 ### 61.15 Add character model preview
 
