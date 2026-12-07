@@ -5,7 +5,7 @@ namespace Game.Shared.Utility
     /// <summary>Converts combat ratings into level-scaled percentages.</summary>
     public static class CombatRatingHelper
     {
-        private const int REFERENCE_LEVEL = 60;
+        private const int REFERENCE_LEVEL = ExperienceCalculator.MAX_LEVEL;
         private const float SCALING_EXPONENT = 1.5f;
 
         /// <summary>

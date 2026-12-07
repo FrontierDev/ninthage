@@ -25,7 +25,7 @@ namespace Game.Client.UI
 
         private void OnExperienceUpdated(int level, int experience, int delta)
         {
-            float progress = (float)experience / (float)ExperienceCalculator.GetExpForLevel(level);
+            float progress = ExperienceCalculator.GetLevelProgress01(level, experience);
             Debug.Log($"Experience updated: Level {level}, Experience {experience}, Progress {progress * 100}%");
             SetProgress(progress);
         }

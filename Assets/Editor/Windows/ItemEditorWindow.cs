@@ -17,7 +17,7 @@ namespace Game.Editor.Windows
     public class ItemEditorWindow : DataDefinitionEditorWindow<ItemDefinition, ItemDefinitionLibrary>
     {
         private int selectedTemplateIndex;
-        private int previewLevel = 60;
+        private int _previewLevel = ExperienceCalculator.MAX_LEVEL;
 
         private GameConfiguration cachedGameConfig;
         private bool pendingTooltip;
@@ -415,7 +415,11 @@ namespace Game.Editor.Windows
             EditorGUI.DrawRect(bgRect, new Color(0f, 0f, 0f, 0.08f));
 
             EditorGUILayout.BeginHorizontal();
-            previewLevel = EditorGUILayout.IntSlider("Character Level", previewLevel, 1, 60);
+            _previewLevel = EditorGUILayout.IntSlider(
+                "Character Level",
+                _previewLevel,
+                ExperienceCalculator.MIN_LEVEL,
+                ExperienceCalculator.MAX_LEVEL);
             if (GUILayout.Button("Refresh", GUILayout.Width(60)))
             {
                 derivedStatsMap = null;
@@ -454,7 +458,7 @@ namespace Game.Editor.Windows
                         {
                             // If this derived entry has a multiplier, the intermediate value is rawValue * multiplier
                             float ratingValue = derived.multiplier > 0 ? rawValue * derived.multiplier : rawValue;
-                            float percent = CombatRatingHelper.RatingToPercent(ratingValue, previewLevel, derived.ratingPerPercent);
+                            float percent = CombatRatingHelper.RatingToPercent(ratingValue, _previewLevel, derived.ratingPerPercent);
                             EditorGUILayout.LabelField($"({percent:F2}% {derived.label})", EditorStyles.miniLabel);
                         }
                         else

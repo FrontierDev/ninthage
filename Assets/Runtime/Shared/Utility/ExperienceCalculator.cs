@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace Game.Shared.Utility
 {
     /// <summary>
-    /// Stores per-level XP requirements for a WoW-like levelling curve.
+    /// Stores provisional per-level XP requirements for the permanent level-70 cap.
     /// The table is generated once when the class is first accessed.
     ///
     /// LEVEL_XP_REQUIREMENTS[level] = XP required to go from that level to the next.
@@ -13,7 +13,7 @@ namespace Game.Shared.Utility
     public static class ExperienceCalculator
     {
         public const int MIN_LEVEL = 1;
-        public const int MAX_LEVEL = 60;
+        public const int MAX_LEVEL = 70;
 
         /// <summary>
         /// XP required to go from level N to level N+1.

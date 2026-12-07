@@ -1,3 +1,4 @@
+using Game.Shared.Utility;
 using UnityEngine;
 using UnityEditor;
 
@@ -5,12 +6,9 @@ namespace Game.Editor.Windows
 {
     public class RatingScalingPreviewWindow : EditorWindow
     {
-        private const int ReferenceLevel = 60;
-        private const float ScalingExponent = 1.5f;
-
         private float baseRatingPerPercent;
         private Vector2 scrollPos;
-        private int simLevel = 60;
+        private int _simLevel = ExperienceCalculator.MAX_LEVEL;
         private float simDesiredPercent = 10f;
 
         public static void Show(float baseRatingPerPercent)
@@ -36,8 +34,7 @@ namespace Game.Editor.Windows
 
             for (int level = 1; level <= 100; level += (level < 10 ? 9 : 10))
             {
-                float ratingPerPercent = Mathf.Max(1f, baseRatingPerPercent
-                    * Mathf.Pow((float)level / ReferenceLevel, ScalingExponent));
+                float ratingPerPercent = 1f / CombatRatingHelper.RatingToPercent(1f, level, baseRatingPerPercent);
 
                 EditorGUILayout.BeginHorizontal();
                 EditorGUILayout.LabelField(level.ToString(), GUILayout.Width(60));
@@ -49,11 +46,10 @@ namespace Game.Editor.Windows
 
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Simulator", EditorStyles.boldLabel);
-            simLevel = EditorGUILayout.IntField("Level", simLevel);
+            _simLevel = EditorGUILayout.IntField("Level", _simLevel);
             simDesiredPercent = EditorGUILayout.FloatField("Desired %", simDesiredPercent);
 
-            float simRatingPerPercent = Mathf.Max(1f, baseRatingPerPercent
-                * Mathf.Pow((float)simLevel / ReferenceLevel, ScalingExponent));
+            float simRatingPerPercent = 1f / CombatRatingHelper.RatingToPercent(1f, _simLevel, baseRatingPerPercent);
             float requiredRating = simDesiredPercent * simRatingPerPercent;
 
             EditorGUILayout.LabelField($"Rating needed: {requiredRating:F1}");
