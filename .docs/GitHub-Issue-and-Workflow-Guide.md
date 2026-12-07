@@ -198,7 +198,7 @@ A broad tracker may describe a future end-state and contain independently owned 
 **Every executable test issue must explicitly specify for each required test:**
 - the critical invariant and concrete failure it detects;
 - why existing coverage is insufficient;
-- the preconditions/fixture, triggering operation and relevant timing or lifecycle boundary;
+- the preconditions/fixture, triggering operation and precise tick or lifecycle step where the expected result occurs;
 - the expected **observable** result (including exact order/count/tick when important);
 - the intended test-only file/owner, and what validation can actually be executed versus what needs owner/Unity validation.
 
@@ -248,7 +248,7 @@ or
 |---|---|---|
 | Any Ninth Age **C# source code** (`.cs`), including runtime, networking, data models, Editor windows, custom inspectors, tools, C# regressions | **VS Code** | Only C# source and necessary C# script `.meta` identity/companion files. **Do not edit Unity content assets.** |
 | Any **Unity content asset**, including prefabs (`.prefab`), scenes (`.unity`), ScriptableObject/definition instances (`.asset`), materials (`.mat`), shader assets, sprites, models, animation, UI configuration and their `.meta` files | **Codex** | Only the asset files and their required metadata. **Do not add/edit/remove C# source files.** |
-| Documentation/workflow-only or other non-C#, non-Unity-asset work | **Codex** by default | Keep separate from C# or asset changes if it would otherwise violate the boundary. |
+| Documentation/workflow-only or other non-C#, non-Unity-asset work | **Codex** by default | Keep separate from C# or asset changes if it would otherwise mix C# code and Unity asset changes. |
 
 **Two-issue example:** A new C# serialized `RaceDefinition` field plus changes to `UI_Root.prefab` requires **(A)** a VS Code C# issue defining fields/accessors/component bindings and **(B)** a subsequent Codex asset issue editing the prefab and serialized content. Both issues may belong to the same feature and link to each other, but **must remain separately executable, reviewable and owner-validated**. Similarly, adding C# presentation fields and filling `Assets/Data/ClassDefinitions/*.asset` must be separate issues. Default to the C# contract first, with the dependent asset issue after its owner acceptance, unless an approved dependency mandates the reverse.
 
@@ -481,7 +481,7 @@ A mechanical breaking change can still be behaviour-preserving.
 
 ## 5.7 `security`
 
-Use when authority, authentication, ownership, validation, exploit prevention or another security-sensitive boundary is materially involved.
+Use when authority, authentication, ownership, validation, exploit prevention or another security-sensitive operation is materially involved.
 
 ## 5.8 `ai-safe`
 
@@ -817,7 +817,7 @@ A Codex-executable implementation issue is `Ready` only when **all applicable it
 - dependencies on **other issues** and the **single final owner-validation gate** are explicit; intermediate steps do not require owner acceptance;
 - relevant latest-`dev` implementation and authoritative documents were inspected before drafting;
 - every expected production file is named;
-- every affected type/method/member or call/lifecycle boundary is named;
+- every affected type/method/member and relevant call site or lifecycle step is named;
 - read-only dependencies/existing owners to reuse are named;
 - every new/changed production API has an exact signature or equivalently precise contract;
 - ordered validation/mutation/callback/tick operations are specified;
