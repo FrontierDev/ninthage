@@ -141,7 +141,7 @@ Character-specific progression includes:
 
 - level 1–70;
 - experience;
-- race/class stat growth;
+- intrinsic Health/Mana resource progression from race/class definitions;
 - weapon skills;
 - talent-point acquisition;
 - abilities unlocked through dependent systems.
@@ -327,8 +327,7 @@ Rested XP must not create permanent combat power.
 
 A level-up may cause:
 
-- race/class stat progression to resolve at the new level;
-- resource maxima to update;
+- intrinsic Health/Mana resource maximums to resolve from the new level's resource tables (when authored);
 - weapon-skill cap to increase;
 - talent-point entitlement to increase from level 10 onward;
 - ability/content requirements to become satisfied;
@@ -1121,7 +1120,7 @@ The following are character-owned unless another PDD explicitly changes them:
 
 - level;
 - current XP;
-- class/race stat progression;
+- resource progression resolved for that character from shared authored race/class/Health/Mana definitions;
 - weapon skills;
 - talent allocation;
 - equipment;
@@ -1216,13 +1215,13 @@ Current ClassDefinition already contains:
 - class spell level requirements;
 - class metadata.
 
-This should evolve toward the canonical progression schema rather than be discarded.
+These are **legacy authored values**. Preserve them during the ResourceDefinition migration, but do not convert them into general stat level tables or continue to author new ordinary combat-stat growth.
 
 ### 57.3 RaceDefinition
 
 Current RaceDefinition already contains race base stats.
 
-This should evolve to support explicit race progression entries where required.
+New race-specific progression entries are required **only for Health/Mana intrinsic resource capacity**, referencing `ResourceDefinition`, not generic ActorStatDefinition level curves.
 
 ### 57.4 ActorStatDefinition
 
@@ -1397,7 +1396,7 @@ The following are locked by this PDD:
 9. `initialValue` is the level-1 contribution.
 10. Per-level values may be fractional.
 11. Race and class progression are separate.
-12. Stat and resource progression are conceptually separate.
+12. Stats and resources are **separate authored definition types and runtime value owners**; only Health/Mana intrinsic resource capacity uses general race/class/level tables.
 13. Race primarily establishes starting identity; class is the main long-term authored progression source.
 14. Existing intrinsic primary-stat definitions remain under review; routine equipment uses the direct combat-stat catalogue in the Items PDD.
 15. Stamina's core identity includes maximum Health.
