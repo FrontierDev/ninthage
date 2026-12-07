@@ -64,7 +64,7 @@ Mechanical cleanup must remain mechanical.
 
 ## 2.5 Third-party code protection (mandatory for every issue)
 
-**Mandatory third-party boundary:** Third-party code is read-only unless the user explicitly requests a change to the specific third-party code. This includes imported packages, plugins, SDKs, tools, and externally authored source anywhere in the repository (including `Assets/` and `Assets/Editor/`). **Never modify third-party namespaces**, identifiers, files, assembly definitions, metadata, or vendor-owned assets. Do not restyle, rename, relocate, patch, reformat, or regenerate them. Follow `AGENTS.md`; if the task requires a third-party change, stop and request explicit permission. GitHub issues, plans, general refactor requests, and coding standards do not grant that permission.
+**Mandatory third-party restriction:** Third-party code is read-only unless the user explicitly requests a change to the specific third-party code. This includes imported packages, plugins, SDKs, tools, and externally authored source anywhere in the repository (including `Assets/` and `Assets/Editor/`). **Never modify third-party namespaces**, identifiers, files, assembly definitions, metadata, or vendor-owned assets. Do not restyle, rename, relocate, patch, reformat, or regenerate them. Follow `AGENTS.md`; if the task requires a third-party change, stop and request explicit permission. GitHub issues, plans, general refactor requests, and coding standards do not grant that permission.
 
 Every issue must be implemented without changing third-party code or its namespace. Issue scope, labels, and `ai-safe` status never override this rule. Review changed paths and ownership before claiming completion.
 
@@ -74,7 +74,7 @@ A production implementation issue must have **one directly testable behavioural 
 
 Default planning target (not a hard line-count quota): **one primary subsystem, one to three production files, and about 150 or fewer net new production lines**. Treat multiple authoritative state owners, new queues/maps, and changes exceeding that target as mandatory scope-review triggers even if the diff is short.
 
-Before implementing an unusually large issue, confirm the approved issue already owns all of the work. **Do not subdivide a single approved issue into separately authorized tasks, request validation between its internal phases, or generate child tickets merely to satisfy file/line-count guidelines.** Ordered internal phases may name exact files, methods and state transitions for implementation clarity, but the assigned executor completes them all before handing back the issue for one owner validation. Create a separate issue only for a genuinely distinct, independently owned deliverable with explicit owner approval **or for the mandatory C#-versus-Unity-assets execution boundary in §2.12**. The C#/asset split is a hard issue-scope rule, **not** optional decomposition based on issue size. The default 1–3 files/~150 net new lines is a review guideline for ordinary issues, **not an automatic stop point or a maximum amount Codex may implement within an approved issue**. If the task genuinely requires a new authoritative state owner, a missing design decision, third-party edits or materially unapproved scope, report that specific blocker; do not use issue size alone to request permission to continue. Do not meet targets by minifying code or omitting needed lifecycle handling.
+Before implementing an unusually large issue, confirm the approved issue already owns all of the work. **Do not subdivide a single approved issue into separately authorized tasks, request validation between its internal phases, or generate child tickets merely to satisfy file/line-count guidelines.** Ordered internal phases may name exact files, methods and state transitions for implementation clarity, but the assigned executor completes them all before handing back the issue for one owner validation. Create a separate issue only for a genuinely distinct, independently owned deliverable with explicit owner approval **or to comply with the mandatory C#/Unity-asset separation rule in §2.12**. The C#/asset separation is a hard issue-scope rule, **not** optional decomposition based on issue size. The default 1–3 files/~150 net new lines is a review guideline for ordinary issues, **not an automatic stop point or a maximum amount Codex may implement within an approved issue**. If the task genuinely requires a new authoritative state owner, a missing design decision, third-party edits or materially unapproved scope, report that specific blocker; do not use issue size alone to request permission to continue. Do not meet targets by minifying code or omitting needed lifecycle handling.
 
 ## 2.7 Defect evidence and test-first investigation
 
@@ -96,6 +96,8 @@ Every **implementation-ready issue**, whether executed through Codex or VS Code,
 
 An implementation issue is sufficiently specified only when a developer or fresh Codex session can implement it from **latest `dev` + the cited repository documents + the issue body**, without needing conversation history and without inventing architecture, state ownership, error semantics, ordering, constants or acceptance behaviour.
 
+**Plain-language issue-writing requirement (titles, bodies, reviews and templates):** Describe **when and where** the system validates, accepts, rejects, updates or persists information, rather than saying it happens *"at [X] boundaries"*. Use the actual method, operation or point in the workflow. For example, write **"Validate race/class compatibility during selection and character creation"** rather than **"Enforce authored race/class compatibility at selection and creation boundaries"**; write **"reject invalid combinations before creating the character"** rather than **"enforce compatibility at the server boundary"**; write **"check eligibility when the server receives the request"** rather than **"validate at the authority boundary"**. For lifecycle/tick requirements, identify the specific callback or tick step and its before/after ordering. Preserve exact code symbols, established API names and genuinely meaningful technical concepts; do not obscure important requirements while simplifying the language. This is a mandatory readability check for every new or materially revised issue.
+
 Before drafting the issue, the author must inspect the relevant current implementation on latest `dev` and the authoritative PDD/plan/style documents. Do not write target methods, signatures or lifecycle claims from memory when they can be read from the repository.
 
 Every executable issue must contain all of the following where applicable:
@@ -111,7 +113,7 @@ Every executable issue must contain all of the following where applicable:
 
 3. **Exact target locations**
    - Name every project-owned production file expected to change.
-   - Name the exact type, method/member and lifecycle/call-site boundary being modified.
+   - Name the exact type, method/member and the method call, callback or lifecycle step that will change.
    - Identify important **read-only dependencies** that must be reused but not edited.
    - If a new file/type/method is required, state its exact intended path/name and why the existing owner cannot contain the behaviour.
 
@@ -125,7 +127,7 @@ Every executable issue must contain all of the following where applicable:
    - Describe the required control-flow/state-mutation order step by step.
    - Identify which validations occur **before** mutation, which mutation is authoritative, and what must happen after it.
    - For transactional/reversible work, specify captured state, mutation order, rollback order and hard-failure behaviour.
-   - For frame/tick/lifecycle-sensitive work, state the exact callback/tick boundary and ordering relative to existing owners.
+   - For frame-, tick- or lifecycle-sensitive work, name the exact callback or tick step when work happens, and specify what happens before and after it.
 
 6. **Exact state ownership and reuse**
    - Name the existing dictionary/component/manager/service/endpoint/authoritative owner that must be reused.
@@ -188,19 +190,19 @@ A broad tracker may describe a future end-state and contain independently owned 
 
 **Do not add tests for the sake of tests, coverage percentages or an automatic test-per-issue rule.** Before creating a regression-test issue or adding a test to an existing one, establish that **all four** conditions hold:
 
-1. **Critical behaviour:** It protects an important gameplay outcome, server-authority/security boundary, networking or persistence contract, or authoritative timing/lifecycle invariant.
-2. **Credible failure:** The test would catch an observed regression, a realistic failure introduced by the affected change, or a particularly sensitive integration boundary. State the concrete failure mode; speculative permutations do not qualify on their own.
+1. **Critical behaviour:** It protects an important gameplay outcome, server authority or security enforcement, networking or persistence contract, or authoritative timing/lifecycle invariant.
+2. **Credible failure:** The test would catch an observed regression, a realistic failure introduced by the affected change, or a particularly sensitive integration point. State the concrete failure mode; speculative permutations do not qualify on their own.
 3. **Unique coverage:** Existing tests and reliable assertions do not already adequately guard this behaviour. Reuse existing fixtures and coverage instead of cloning a fixed-tick, render-FPS, restart or cast-identity test into every subsystem.
 4. **Meaningful assertion:** The test checks an observable authoritative state, event identity/order/count, rejected action or other user-relevant result. Merely invoking a method without exception, testing a trivial getter, or asserting an implementation detail without a gameplay consequence does not qualify.
 
 **Every executable test issue must explicitly specify for each required test:**
 - the critical invariant and concrete failure it detects;
 - why existing coverage is insufficient;
-- the preconditions/fixture, triggering operation and relevant timing or lifecycle boundary;
+- the preconditions/fixture, triggering operation and precise tick or lifecycle step where the expected result occurs;
 - the expected **observable** result (including exact order/count/tick when important);
 - the intended test-only file/owner, and what validation can actually be executed versus what needs owner/Unity validation.
 
-**Minimise test count and fixture cost.** Prefer a small number of high-value integration/regression tests where a system boundary is the risk. Avoid duplicated assertions, giant end-to-end fixtures, exhaustive frame-rate or numerical edge-case matrices, trivial property tests, testing currently unimplemented mechanics, and synthetic failure scenarios without a credible production path. When foundational clock/event tests already prove generic cadence or lifecycle, gameplay tests should assert only the new gameplay-specific consequence. Add a further case only when it protects a distinct uncovered critical failure.
+**Minimise test count and fixture cost.** Prefer a small number of high-value integration/regression tests where interactions between systems create the risk. Avoid duplicated assertions, giant end-to-end fixtures, exhaustive frame-rate or numerical edge-case matrices, trivial property tests, testing currently unimplemented mechanics, and synthetic failure scenarios without a credible production path. When foundational clock/event tests already prove generic cadence or lifecycle, gameplay tests should assert only the new gameplay-specific consequence. Add a further case only when it protects a distinct uncovered critical failure.
 
 A tracker may record broader possible coverage, but **candidates are not mandatory tests**. Reassess each child against the four conditions when the corresponding production implementation exists. Remove or downgrade unjustified candidates to optional investigation/manual smoke checks; do not require an entire checklist simply because it was drafted. A discovered defect still requires evidence-first classification under §2.7. Keep test-only work separate from production changes under §2.2.
 
@@ -212,9 +214,9 @@ When the owner asks for a GitHub issue comment containing review findings or req
 The single comment must be specific enough to implement like a focused GitHub issue, and contain:
 
 1. **Revision and disposition:** issue number, branch, exact reviewed commit SHA/link, acceptance/blocker status, and which previous findings are resolved versus still outstanding.
-2. **Evidence and exact locations:** for each finding, project-owned file path, type, method/member, relevant execution or lifecycle boundary (and line/diff reference when useful), observed versus expected behaviour, and evidence class per §2.7 (confirmed defect, unverified concern, or future work).
+2. **Evidence and exact locations:** for each finding, project-owned file path, type, method/member, relevant execution step or lifecycle callback (and line/diff reference when useful), observed versus expected behaviour, and evidence class per §2.7 (confirmed defect, unverified concern, or future work).
 3. **Required fixes:** precise minimal edits and expected invariants for every confirmed problem, named existing project owners/helpers to reuse, permitted files/methods, and required callback/tick/ownership ordering. Do not use vague instructions such as "refactor this".
-4. **Explicit non-fixes / preserved behaviour:** concrete adjacent files, systems, methods, gameplay values, network/DTO/serialization contracts, timing, third-party boundaries, and unrelated optimisations that **must remain unchanged**. Link deferred architectural work, tests and independent issues rather than silently expanding scope.
+4. **Explicit non-fixes / preserved behaviour:** concrete adjacent files, systems, methods, gameplay values, network/DTO/serialization contracts, timing, third-party modification restrictions, and unrelated optimisations that **must remain unchanged**. Link deferred architectural work, tests and independent issues rather than silently expanding scope.
 5. **Acceptance and validation:** proportionate, non-obvious behavioural assertions, focused existing tests where justified, relevant owner-only Unity/multiplayer checks, what is still unverified, and the conditions for removing blockers or closing the issue. Omit routine compilation and mechanical validation commands (§4.6).
 
 Combine all relevant items into **one structured comment** with separate numbered corrective sections as needed. The one-comment rule does **not** authorise bundling unrelated implementation scopes or mixing production changes with regression tests. If a concern belongs to another issue, record the dependency/non-fix in the same comment, not a second review comment.
@@ -242,11 +244,11 @@ or
 
 **Mandatory assignments:**
 
-| Issue modifies | Required execution environment | Strict modification boundary |
+| Issue modifies | Required execution environment | Permitted modifications |
 |---|---|---|
 | Any Ninth Age **C# source code** (`.cs`), including runtime, networking, data models, Editor windows, custom inspectors, tools, C# regressions | **VS Code** | Only C# source and necessary C# script `.meta` identity/companion files. **Do not edit Unity content assets.** |
 | Any **Unity content asset**, including prefabs (`.prefab`), scenes (`.unity`), ScriptableObject/definition instances (`.asset`), materials (`.mat`), shader assets, sprites, models, animation, UI configuration and their `.meta` files | **Codex** | Only the asset files and their required metadata. **Do not add/edit/remove C# source files.** |
-| Documentation/workflow-only or other non-C#, non-Unity-asset work | **Codex** by default | Keep separate from C# or asset changes if it would otherwise violate the boundary. |
+| Documentation/workflow-only or other non-C#, non-Unity-asset work | **Codex** by default | Keep separate from C# or asset changes if it would otherwise mix C# code and Unity asset changes. |
 
 **Two-issue example:** A new C# serialized `RaceDefinition` field plus changes to `UI_Root.prefab` requires **(A)** a VS Code C# issue defining fields/accessors/component bindings and **(B)** a subsequent Codex asset issue editing the prefab and serialized content. Both issues may belong to the same feature and link to each other, but **must remain separately executable, reviewable and owner-validated**. Similarly, adding C# presentation fields and filling `Assets/Data/ClassDefinitions/*.asset` must be separate issues. Default to the C# contract first, with the dependent asset issue after its owner acceptance, unless an approved dependency mandates the reverse.
 
@@ -258,7 +260,7 @@ or
 
 **Asset execution and compatibility:** A Codex asset task must have access to the relevant assets, including any necessary local working-copy edits; do not assume a cloud workspace has the user's installed Unity CLI, connected Editor, or uncommitted changes. Inspect the actual available commands/Unity version, preserve dirty work and use the least-risk method under §10.5. A Unity 6000.7-only helper is not a reason to upgrade a Unity 6000.3 project or touch third-party files. Report a concrete unavailable-environment blocker rather than silently switching the issue to VS Code or modifying C#.
 
-**One issue, one owner gate:** Complete every approved step of the **one-category** issue in the specified environment before owner validation. Do not pause between internal steps or treat the two linked issues as one combined changeset. Respect `AGENTS.md` commit/push restrictions and third-party boundaries.
+**One issue, one owner gate:** Complete every approved step of the **one-category** issue in the specified environment before owner validation. Do not pause between internal steps or treat the two linked issues as one combined changeset. Respect `AGENTS.md` commit/push restrictions and third-party modification restrictions.
 # 3. Issue Title Format
 
 Roadmap work uses:
@@ -310,7 +312,7 @@ Parallel work may omit a strict predecessor when it is genuinely independent.
 
 ## 4.3 Exact target locations
 
-Name the exact project-owned files, types, methods/members and relevant lifecycle/call boundaries affected **after inspecting latest `dev`**.
+Name the exact project-owned files, types, methods/members and relevant lifecycle callbacks and method calls affected **after inspecting latest `dev`**.
 
 For each target, distinguish:
 
@@ -391,7 +393,7 @@ In particular, do not prescribe by default:
 - `git diff --check`, routine lint/format checks or redundant repository searches that merely confirm the specified edit was made;
 - broad automated test-suite execution or trivial test cases without a demonstrated connection to the affected invariant.
 
-This does not remove the responsibility to read the relevant source, inspect the final diff, preserve scope, respect third-party boundaries, and reason about correctness. These are normal implementation/review duties, not commands or repetitive acceptance checklists to prescribe in every issue.
+This does not remove the responsibility to read the relevant source, inspect the final diff, preserve scope, respect third-party modification restrictions, and reason about correctness. These are normal implementation/review duties, not commands or repetitive acceptance checklists to prescribe in every issue.
 
 Require a targeted automated/static check only where it provides meaningful evidence of a non-obvious risk or the owner explicitly requests it: for example, authoritative lifecycle ordering, asynchronous cancellation and stale completions, networking/persistence compatibility, serialization migrations, **Unity prefab/scene reference integrity after nontrivial asset changes**, numerical/simulation invariants, or a credible performance regression. Prefer existing focused tests; new regression-test work remains subject to §§2.2 and 2.10. A compilation check may be specifically justified for a compiler/build-system issue or an explicitly requested build contract, but is not a default acceptance criterion.
 
@@ -479,7 +481,7 @@ A mechanical breaking change can still be behaviour-preserving.
 
 ## 5.7 `security`
 
-Use when authority, authentication, ownership, validation, exploit prevention or another security-sensitive boundary is materially involved.
+Use when authority, authentication, ownership, validation, exploit prevention or another security-sensitive operation is materially involved.
 
 ## 5.8 `ai-safe`
 
@@ -743,7 +745,7 @@ For networking, serialization, ECS, persistence and Unity asset changes, state o
 Use the **least risky suitable method** for the approved scope. **Neither direct YAML editing nor Unity CLI/Editor API authoring is universally forbidden or universally required.** **Only a Codex Unity-asset issue may author Unity content assets.** Either method is valid inside that **asset-only Codex issue**; no C# implementation belongs in it. The paired C# changes, if any, must be a **different VS Code issue** with its own owner-validation gate (§2.12).
 
 1. **Targeted serialized YAML is explicitly permitted** for small, deterministic, understood modifications to project-owned Unity assets: existing component properties, RectTransforms, material/sprite links, serialized references, simple layout values and comparable narrow edits. Keep the edit focused and preserve existing fileIDs, object/component identities, references, `.meta` GUIDs, prefab overrides and unrelated YAML content. A Unity CLI being present is **not** grounds to prohibit safe direct YAML editing.
-2. **Prefer available Unity CLI / Editor APIs** where they materially reduce risk: creating/reparenting many GameObjects, constructing or substantially restructuring prefab/scene hierarchies, adding interconnected components, complex asset creation and other Unity-managed serialization operations. A supported CLI can invoke **existing** project-owned Editor APIs or operate on a connected running Editor; this is **not** Unity GUI automation. **Do not add or modify tracked C# Editor scripts, runtime scripts or custom tooling in this asset issue.** If the tooling needed does not exist, it must be implemented in a **separate preceding VS Code C# issue**. All asset operations respect the third-party read-only boundary.
+2. **Prefer available Unity CLI / Editor APIs** where they materially reduce risk: creating/reparenting many GameObjects, constructing or substantially restructuring prefab/scene hierarchies, adding interconnected components, complex asset creation and other Unity-managed serialization operations. A supported CLI can invoke **existing** project-owned Editor APIs or operate on a connected running Editor; this is **not** Unity GUI automation. **Do not add or modify tracked C# Editor scripts, runtime scripts or custom tooling in this asset issue.** If the tooling needed does not exist, it must be implemented in a **separate preceding VS Code C# issue**. All asset operations respect the prohibition on third-party changes.
 3. **Discover actual capabilities before use.** Inspect the locally installed CLI help/tool catalogue, the active Unity version and the supported project workflow. Do not invent executable names, subcommands, flags or APIs; do not assume Unity CLI availability in a remote Codex executor or access to the owner's uncommitted local assets. Do not invoke incompatible Unity 6000.7-only helpers for the Unity 6000.3 project, upgrade Unity, or patch vendor tooling. If CLI/API support is missing, choose an appropriately narrow YAML path when sound; report a concrete blocker only if no safe supported method exists.
 4. **Preserve in-progress work.** Inspect the complete local diff before mutating scenes/prefabs/assets, especially dirty prefabs containing unrelated changes or added/overridden nested objects. Do not discard, overwrite or wholesale regenerate a dirty asset. Avoid concurrent CLI/Editor writes and out-of-band YAML writes to the same asset; coordinate through the available safe workflow or report the exact conflict. Preserve stable object references, prefab variant relationships, component attachments, `.meta` and script GUIDs.
 5. **Validate proportionately.** Review every relevant changed asset hunk and serialization reference. If a substantial hierarchy/reference operation warrants it and compatible tooling is present, perform a focused Unity CLI/API asset import or integrity inspection; **do not** prescribe full compilation, batch testing or broad mechanical checks by default (§4.6). Interactive GUI inspection, Play Mode, visual presentation and the final owner acceptance gate remain with the user.
@@ -812,10 +814,10 @@ A Codex-executable implementation issue is `Ready` only when **all applicable it
 - one directly testable behavioural invariant is stated;
 - roadmap phase and milestone are assigned;
 - Area, Work Type, Priority and Size are set;
-- dependencies on **other issues** and the **single final owner-validation gate** are explicit; internal step boundaries do not require owner acceptance;
+- dependencies on **other issues** and the **single final owner-validation gate** are explicit; intermediate steps do not require owner acceptance;
 - relevant latest-`dev` implementation and authoritative documents were inspected before drafting;
 - every expected production file is named;
-- every affected type/method/member or call/lifecycle boundary is named;
+- every affected type/method/member and relevant call site or lifecycle step is named;
 - read-only dependencies/existing owners to reuse are named;
 - every new/changed production API has an exact signature or equivalently precise contract;
 - ordered validation/mutation/callback/tick operations are specified;
@@ -875,7 +877,7 @@ State the current/observed behaviour and the approved objective.
 
 ## Sequence / dependency
 
-Requires #... implementation and owner validation **at the prior issue boundary**; no intermediate owner validation during this issue.
+Requires #... implementation and owner validation **after the prerequisite issue passes owner validation**; no intermediate owner validation during this issue.
 Name the authoritative PDD/plan sections governing the work.
 
 ## Exact target locations
