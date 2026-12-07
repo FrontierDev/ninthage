@@ -58,6 +58,17 @@ namespace Game.Shared.Data
         /// <summary>Gets the authored build scene path for this race's character-selection background.</summary>
         public string CharacterSelectionBackgroundScenePath => _characterSelectionBackgroundScenePath;
 
+        [DefinitionEditorField("General", 0, 70, Label = "Disallowed Classes")]
+        [SerializeField]
+        private List<ClassDefinition> _disallowedClasses = new();
+
+        /// <summary>Gets the classes explicitly excluded for this race.</summary>
+        public IReadOnlyList<ClassDefinition> DisallowedClasses => _disallowedClasses;
+
+        /// <summary>Reports whether this race permits the given class.</summary>
+        public bool AllowsClass(ClassDefinition definition) =>
+            definition != null && !_disallowedClasses.Contains(definition);
+
         [DefinitionEditorField("Starting State", 10, 20, Label = "Starting Location ID")]
         [SerializeField]
         private string _startingLocationID;
@@ -98,6 +109,21 @@ namespace Game.Shared.Data
         {
             if (!base.IsValid())
                 return false;
+            if (_disallowedClasses == null)
+            {
+                Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a null disallowed classes list");
+                return false;
+            }
+
+            var disallowedClasses = new HashSet<ClassDefinition>();
+            foreach (ClassDefinition classDefinition in _disallowedClasses)
+            {
+                if (classDefinition == null || !disallowedClasses.Add(classDefinition))
+                {
+                    Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a null or duplicate disallowed class");
+                    return false;
+                }
+            }
             if (_isPlayable && string.IsNullOrWhiteSpace(_startingLocationID))
             {
                 Debug.LogError($"[{GetType().Name}] Playable race '{DefinitionID}' has no StartingLocationID");

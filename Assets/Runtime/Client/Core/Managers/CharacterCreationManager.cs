@@ -82,6 +82,21 @@ namespace Game.Client
         /// </summary>
         public void SelectClass(ClassDefinition def)
         {
+            if (def == null || string.IsNullOrEmpty(def.DefinitionID) || string.IsNullOrEmpty(_selectedRaceID))
+            {
+                Debug.Warning("Cannot select a class without a class definition and selected race.");
+                return;
+            }
+
+            ClassDefinition currentClass = ClassDefinitionLibrary.Instance.GetDefinition(def.DefinitionID);
+            RaceDefinition currentRace = RaceDefinitionLibrary.Instance.GetDefinition(_selectedRaceID);
+            if (!ReferenceEquals(def, currentClass) || currentRace == null || !currentRace.IsPlayable ||
+                !currentRace.AllowsClass(currentClass))
+            {
+                Debug.Warning($"Cannot select class '{def.DefinitionID}' for race '{_selectedRaceID}'.");
+                return;
+            }
+
             Debug.Log($"Selected class: {def.DefinitionID}");
             _selectedClassID = def.DefinitionID;
             _characterCreationWindow.onClassSelected?.Invoke(def);
@@ -121,6 +136,16 @@ namespace Game.Client
                 Debug.Warning(
                     $"Cannot select race '{def.DefinitionID}': the choice is not a playable definition from the current race library.");
                 return;
+            }
+
+            if (!string.IsNullOrEmpty(_selectedClassID))
+            {
+                ClassDefinition selectedClass = ClassDefinitionLibrary.Instance.GetDefinition(_selectedClassID);
+                if (!def.AllowsClass(selectedClass))
+                {
+                    _selectedClassID = string.Empty;
+                    _characterCreationWindow.onClassSelected?.Invoke(null);
+                }
             }
 
             _selectedRaceID = def.DefinitionID;

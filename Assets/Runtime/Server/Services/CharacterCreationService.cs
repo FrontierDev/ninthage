@@ -47,6 +47,11 @@ namespace Game.Server.Services
                 NotifyFailure(playerID, "invalid class");
                 yield break;
             }
+            if (!raceDefinition.AllowsClass(classDefinition))
+            {
+                NotifyFailure(playerID, "invalid race/class combination");
+                yield break;
+            }
             List<CharacterCreationPersistenceCommand.InitialAbility> abilities = new();
             if (classDefinition.ClassSpellList == null)
             {
