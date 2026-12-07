@@ -16,6 +16,24 @@ namespace Game.Shared.Data
         public int Reputation;
     }
 
+    /// <summary>Qualitative race information displayed during character creation only.</summary>
+    [Serializable]
+    public sealed class RacialTraitDescription
+    {
+        [SerializeField] private string _title;
+        [SerializeField, TextArea(2, 4)] private string _description;
+        [SerializeField] private Sprite _icon;
+
+        /// <summary>Gets the authored trait title.</summary>
+        public string Title => _title;
+
+        /// <summary>Gets the authored qualitative trait description.</summary>
+        public string Description => _description;
+
+        /// <summary>Gets the optional trait icon.</summary>
+        public Sprite Icon => _icon;
+    }
+
     /// <summary>
     /// Defines a player race (e.g. Human, Elf, Dwarf).
     /// </summary>
@@ -88,6 +106,12 @@ namespace Game.Shared.Data
         /// <summary>Gets the optional creation-presentation illustration.</summary>
         public Sprite CreationIllustration => _creationIllustration;
 
+        [DefinitionEditorField("Creation Presentation", 5, 40, Label = "Racial Traits")]
+        [SerializeField] private List<RacialTraitDescription> _racialTraits = new();
+
+        /// <summary>Gets the ordered author-written qualitative race traits.</summary>
+        public IReadOnlyList<RacialTraitDescription> RacialTraits => _racialTraits;
+
         [DefinitionEditorField("Starting State", 10, 20, Label = "Starting Location ID")]
         [SerializeField]
         private string _startingLocationID;
@@ -150,6 +174,29 @@ namespace Game.Shared.Data
             }
 
             return true;
+        }
+
+        /// <inheritdoc />
+        protected override void OnDefinitionValidate()
+        {
+            if (_racialTraits == null)
+                return;
+
+            for (int i = 0; i < _racialTraits.Count; i++)
+            {
+                RacialTraitDescription trait = _racialTraits[i];
+                if (trait == null)
+                {
+                    Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a null racial trait at index {i}.", this);
+                    continue;
+                }
+
+                if (string.IsNullOrWhiteSpace(trait.Title))
+                    Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a racial trait with no title at index {i}.", this);
+
+                if (string.IsNullOrWhiteSpace(trait.Description))
+                    Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a racial trait with no description at index {i}.", this);
+            }
         }
 
         protected override string AssetPrefix => "Race";
