@@ -342,7 +342,7 @@ A level-up should not grant arbitrary unallocated primary-stat points unless a f
 
 ## 13. Canonical Progression Formula
 
-All ordinary linear race/class/resource progression uses the canonical RPE2 formula:
+**Authoring and generator reference:** Ordinary **linear** race/class/resource curves can be represented by the canonical RPE2 formula:
 
 ```text
 resolvedValue =
@@ -350,29 +350,17 @@ resolvedValue =
   + ((level - 1) × perLevelValue)
 ```
 
-Therefore:
+Therefore, a linear curve has Level 1 = `initialValue`, Level 2 = `initialValue + perLevelValue` and Level 70 = `initialValue + (69 × perLevelValue)`. Fractional slopes are permitted.
 
-```text
-Level 1 = initialValue
-Level 2 = initialValue + perLevelValue
-...
-Level 70 = initialValue + (69 × perLevelValue)
-```
+**Approved stat-authoring/runtime decision (December 2026):** Race and class **stat** progression is represented canonically by **exact authored stat-by-level amount tables**, not by storing `FlatPerLevel` as the runtime source of truth. For each explicitly progressed stat, the race and class separately own a dense value for **every character level 1–70**. The server looks up the current level's value and adds the race and class contributions to the existing stat resolution; it does not calculate the level curve at spawn/restore. Entries may be nonlinear; for example, levels 1–4 can contain `10, 14, 19, 25`. These numbers represent each source's **complete amount at the named level**, not incremental level-ups or an equipment/derived stat.
 
-This semantic applies wherever a progression entry is authored as:
-
-- initial value;
-- per-level value.
-
-Fractional per-level values are supported.
+The formula above is retained as a **future editor-side table generation/preview rule** for linear curves and resources that still use their own progression model; it does **not** constrain or overwrite hand-authored nonlinear table values. Generator UI and curve population are a later task. The first implementation provides table storage, manual per-level authoring, validation and server-side direct lookup. This does not change stat definitions, character XP curves, or derived/percentage/equipment stat resolution.
 
 ---
 
 ## 14. Level-One Semantics
 
-An authored `initialValue` is the value contributed at **level 1**.
-
-Per-level progression begins when moving beyond level 1.
+An authored `initialValue` in a future linear table generator is the amount at **level 1**. In the actual race/class stat table, the Level 1 entry itself is authoritative; Level 2, Level 3, etc. each store their own complete source contribution. Per-level growth begins only after Level 1, but the server does not reconstruct these values from a slope.
 
 Therefore, implementations must not calculate:
 
@@ -394,31 +382,21 @@ Race may contribute to:
 - other explicitly authored stats;
 - resources where genuinely required.
 
-Race progression uses the same:
-
-```text
-initial + (level - 1) × perLevel
-```
-
-model.
+Race stat progression is authored as one exact **level 1–70** amount table per applicable `ActorStatDefinition`, independently from the class table. The linear `initial + (level - 1) × perLevel` expression remains an optional **later authoring generator**, not a runtime calculation and not a restriction on nonlinear authored values.
 
 The normal design direction is that race strongly informs the starting profile while class increasingly defines the character's level progression.
 
 Race does not need substantial per-level growth for every stat.
 
-A race may have:
-
-```text
-perLevelValue = 0
-```
-
-where its contribution is intended to be primarily a level-1 baseline.
+A race may provide a constant contribution at every level (equivalent to `perLevelValue = 0` in a later linear generator), or may omit a progression table for a stat and retain its existing authored base-stat contribution. When a table is present for a stat, its Level 1 amount already **includes that source's level-one baseline**: do not add `RaceDefinition.BaseStats` for the same stat again.
 
 ---
 
 ## 16. Class Progression
 
-Class definitions author progression independently from race.
+Class definitions author **their own exact stat-by-level tables**, independently from race. A table's value at level L is the class's **complete** contribution at that level, including its level-one baseline, not a delta to add on top of a class base contribution.
+
+Existing class `BaseStats` and serialized `ClassStatGrowth.flatPerLevel` remain temporarily available for stats not yet converted to tables, so previously authored class content is not silently discarded during the table-infrastructure change. For a stat with an authored complete class table, do **not** add the old class base or evaluate legacy `flatPerLevel` for that same stat. Once content is backfilled and validated, legacy growth authoring/calculation can be retired in a separate approved cutover. No automatic interpolation or legacy-to-table generation is part of the infrastructure step.
 
 Class progression may contain:
 
@@ -444,14 +422,14 @@ Exact class numbers remain balance data.
 
 Balance should be reviewed using meaningful level endpoints.
 
-For any linear progression:
+For a **future linear authoring generator**, the endpoint relation remains:
 
 ```text
 perLevelValue =
     (targetAt70 - initialValue) / 69
 ```
 
-Designers may author the per-level value directly, but tools should make it easy to inspect at least:
+Until the generator is built, designers enter the **exact amount at every level**, including nonlinear shapes. Tools should make it easy to inspect at least:
 
 - level 1;
 - representative mid-level values;
@@ -1340,39 +1318,27 @@ The cap migration must align character XP, weapon-skill bounds, rating reference
 
 ### 58.1 Fix level-growth semantics
 
-Current ServerStatManager applies:
+The current legacy `ServerStatManager` class path applies `flatPerLevel × level`, which does not implement the level-one semantics of the PDD's linear reference formula.
 
-```text
-growth × level
-```
+For a race/class stat with a **complete authored level table**, replace the growth calculation with a **direct lookup of the exact source amount for the player's level**. Level 1 uses the Level 1 table entry without a further base contribution from the same race/class; Level 70 uses the Level 70 table entry. The race and class amounts add together independently before derived/equipment/percentage effects. Repeated stat initialization must replace rather than accumulate old per-character contributions.
 
-for class progression.
-
-It must use the canonical level-1 semantic:
-
-```text
-initial + ((level - 1) × perLevel)
-```
-
-or an equivalent decomposition that produces exactly the same result.
+Preserve unconverted class content explicitly during infrastructure migration: old base and `flatPerLevel` remain active **only when that class has no table for the stat**, without mixing the legacy path with an authored table for the same stat. That temporary path must be removed after tables have been authored and reviewed; no new content should be authored to `flatPerLevel`. The canonical `initial + ((level - 1) × perLevel)` expression survives solely as a future table-generation reference for linear data, not a formula to run for authored table stats.
 
 ### 58.2 Explicit progression entries
 
-Race/class progression should use an explicit model equivalent to RPE2:
+The approved race/class **stat** progression source is an explicit table:
 
 ```text
-StatProgression:
-    stat
-    initialValue
-    perLevelValue
-
-ResourceProgression:
-    resource
-    initialValue
-    perLevelValue
+StatLevelTable:
+    stat -> canonical ActorStatDefinition
+    amountByLevel[1..70] -> exact float contribution for this race/class
 ```
 
-The exact C# type names may differ.
+A RaceDefinition and a ClassDefinition each author their own optional set of `StatLevelTable` entries. Each authored table is **dense and complete** from the permanent minimum level through `ExperienceCalculator.MAX_LEVEL = 70`; missing levels, duplicate stats, non-finite amounts or out-of-range levels are invalid authoring, not instructions to interpolate, repeat the last value or calculate a replacement. A stat with **no** table keeps that source's existing base-only contribution (and, for legacy class content during migration, its old class growth until cutover). A present but invalid table must not silently fall back.
+
+Existing race/class base-stats and class growth data should be preserved during the infrastructure migration. When the source has a table for a particular stat, that table **supersedes** the same source's base and legacy growth fields to prevent double contribution. Definition/global stat base and contributions from **the other source** still apply. The exact C# names and serialized presentation of the table may differ, but these semantics are fixed.
+
+`ResourceProgression` still has its separately authored intrinsic resource semantics under `58.3`; this change does not invent a unified health/mana progression algorithm. Subsequent authoring tooling may generate/replace table values from the PDD's linear formulas **offline**, after a separate approval, without moving that work into the World Server runtime.
 
 ### 58.3 Separate stat/resource progression
 
