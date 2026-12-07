@@ -679,23 +679,17 @@ namespace Game.Client
                 return false;
             }
 
-            GameObject[] roots = scene.GetRootGameObjects();
-            if (roots.Length != 1)
-            {
-                Debug.Error(
-                    $"Character-background scene '{scene.path}' has {roots.Length} roots; exactly one is required.");
-                return false;
-            }
-
-            root = roots[0];
             int markerCount = 0;
-            foreach (Transform transform in root.GetComponentsInChildren<Transform>(true))
+            foreach (GameObject sceneRoot in scene.GetRootGameObjects())
             {
-                if (!transform.CompareTag(BACKGROUND_SCENE_CAMERA_TAG))
-                    continue;
+                foreach (Transform transform in sceneRoot.GetComponentsInChildren<Transform>(true))
+                {
+                    if (!transform.CompareTag(BACKGROUND_SCENE_CAMERA_TAG))
+                        continue;
 
-                cameraMarker = transform;
-                markerCount++;
+                    cameraMarker = transform;
+                    markerCount++;
+                }
             }
 
             if (markerCount != 1)
@@ -706,6 +700,8 @@ namespace Game.Client
                 cameraMarker = null;
                 return false;
             }
+
+            root = cameraMarker.root.gameObject;
 
             Transform ancestor = cameraMarker;
             while (ancestor != null && ancestor != root.transform)

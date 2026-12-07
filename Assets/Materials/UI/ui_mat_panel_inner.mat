@@ -82,17 +82,17 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _AccentAmount: 0.025
+    - _AccentAmount: 0
     - _AddPrecomputedVelocity: 0
     - _AlphaClip: 0
     - _AlphaToMask: 0
     - _Blend: 0
     - _BlendModePreserveSpecular: 1
-    - _BorderWidth: 0.02
+    - _BorderWidth: 2
     - _BumpScale: 1
     - _ClearCoatMask: 0
     - _ClearCoatSmoothness: 0
-    - _CornerRadius: 0.01
+    - _CornerRadius: 4
     - _Cull: 2
     - _Cutoff: 0.5
     - _DetailAlbedoMapScale: 1
@@ -103,9 +103,9 @@ Material:
     - _GlossMapScale: 0
     - _Glossiness: 0
     - _GlossyReflections: 0
-    - _InnerBorderWidth: 0.01
-    - _InnerDarkenStrength: 0.137
-    - _InnerShadowStrength: 0.02
+    - _InnerBorderWidth: 1
+    - _InnerDarkenStrength: 0.8
+    - _InnerShadowStrength: 0.06
     - _Metallic: 0
     - _OcclusionStrength: 1
     - _Opacity: 1
@@ -118,9 +118,9 @@ Material:
     - _SrcBlend: 1
     - _SrcBlendAlpha: 1
     - _Surface: 0
-    - _TopHighlightAngle: -33.9
-    - _TopHighlightStrength: 0.36
-    - _VignetteStrength: 0.5
+    - _TopHighlightAngle: 0
+    - _TopHighlightStrength: 0.06
+    - _VignetteStrength: 0.06
     - _WorkflowMode: 1
     - _XRMotionVectorsPass: 1
     - _ZWrite: 1
