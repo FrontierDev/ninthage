@@ -24,6 +24,8 @@ MonoBehaviour:
   _isPlayable: 1
   _defaultPVPFaction: {fileID: 11400000, guid: f5f3b547b27e4aa42899c03d8da44a1a, type: 2}
   _characterSelectionBackgroundScenePath: Assets/Runtime/Client/Scenes/CharacterSelection/CharacterSelectionBackground_arhin.unity
+  _disallowedClasses:
+  - {fileID: 11400000, guid: 058b072ca0ce7aa418a1a72fa6fcf790, type: 2}
   _startingLocationID: wloc_test
   _startingReputations: []
   _baseStats:

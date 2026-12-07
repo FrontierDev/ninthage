@@ -69,6 +69,25 @@ namespace Game.Shared.Data
         public bool AllowsClass(ClassDefinition definition) =>
             definition != null && !_disallowedClasses.Contains(definition);
 
+        [DefinitionEditorField("Creation Presentation", 5, 10)]
+        [SerializeField] private string _homeland;
+
+        [DefinitionEditorField("Creation Presentation", 5, 20)]
+        [TextArea(2, 4)]
+        [SerializeField] private string _culture;
+
+        [DefinitionEditorField("Creation Presentation", 5, 30)]
+        [SerializeField] private Sprite _creationIllustration;
+
+        /// <summary>Gets the optional creation-presentation homeland.</summary>
+        public string Homeland => _homeland;
+
+        /// <summary>Gets the optional creation-presentation culture.</summary>
+        public string Culture => _culture;
+
+        /// <summary>Gets the optional creation-presentation illustration.</summary>
+        public Sprite CreationIllustration => _creationIllustration;
+
         [DefinitionEditorField("Starting State", 10, 20, Label = "Starting Location ID")]
         [SerializeField]
         private string _startingLocationID;

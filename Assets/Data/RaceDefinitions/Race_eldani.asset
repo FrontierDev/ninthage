@@ -21,6 +21,7 @@ MonoBehaviour:
   _isPlayable: 1
   _defaultPVPFaction: {fileID: 11400000, guid: 685f2c400d9dddd4dad8784eb4d17cb7, type: 2}
   _characterSelectionBackgroundScenePath: Assets/Runtime/Client/Scenes/CharacterSelection/CharacterSelectionBackground_eldani.unity
+  _disallowedClasses: []
   _startingLocationID: wloc_test
   _startingReputations:
   - Faction: {fileID: 11400000, guid: 685f2c400d9dddd4dad8784eb4d17cb7, type: 2}
