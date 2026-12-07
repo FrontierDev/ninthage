@@ -56,7 +56,7 @@ Mechanical cleanup must remain mechanical.
 
 ## 2.4 One focused change per issue; commit authority
 
-**One issue is one complete Codex assignment and one owner-validation gate.** Codex implements the entire approved issue scope—including every numbered step, file, prefab, asset and cross-file integration in its acceptance criteria—in one uninterrupted task. An issue may enumerate internal phases to make the implementation order explicit, but **these are instructions within the issue, not independently submitted tasks, review checkpoints, separate changesets or occasions to ask the owner whether to continue**. Codex may take its own private working steps and inspect incremental diffs, but must proceed through all specified work without requesting intermediate approval. When a commit is expressly authorized, prefer one focused commit per completed issue and then stop for owner validation. Do not generate child tickets for internal steps. Even a coherent multi-subsystem issue remains one assignment; keep its final diff reviewable and report any scope concerns in the completion report unless an actual blocker arises.
+**One issue is one complete implementation assignment in its specified execution environment, and one owner-validation gate.** The assigned executor implements the entire approved issue scope—including every numbered step, file, prefab, asset and cross-file integration in its acceptance criteria—in one uninterrupted task. An issue may enumerate internal phases to make the implementation order explicit, but **these are instructions within the issue, not independently submitted tasks, review checkpoints, separate changesets or occasions to ask the owner whether to continue**. The assigned executor may take its own private working steps and inspect incremental diffs, but must proceed through all specified work without requesting intermediate approval. When a commit is expressly authorized, prefer one focused commit per completed issue and then stop for owner validation. Do not generate child tickets for internal steps. Even a coherent multi-subsystem issue remains one assignment; keep its final diff reviewable and report any scope concerns in the completion report unless an actual blocker arises.
 
 **`AGENTS.md` currently prohibits Codex from committing or pushing by default.** Without explicit owner permission to commit, Codex must prepare and validate the focused change without committing/pushing, then report the diff and manual validation required. This guide never overrides `AGENTS.md` or grants commit permission merely by defining a workflow. Do not automatically proceed to the next issue.
 
@@ -72,7 +72,7 @@ A production implementation issue must have **one directly testable behavioural 
 
 Default planning target (not a hard line-count quota): **one primary subsystem, one to three production files, and about 150 or fewer net new production lines**. Treat multiple authoritative state owners, new queues/maps, and changes exceeding that target as mandatory scope-review triggers even if the diff is short.
 
-Before implementing an unusually large issue, confirm the approved issue already owns all of the work. **Do not subdivide a single approved issue into separately authorized tasks, request validation between its internal phases, or generate child tickets merely to satisfy file/line-count guidelines.** Ordered internal phases may name exact files, methods and state transitions for implementation clarity, but Codex completes them all before handing back the issue for one owner validation. Create a separate issue only for a genuinely distinct, independently owned deliverable with explicit owner approval. The default 1–3 files/~150 net new lines is a review guideline for ordinary issues, **not an automatic stop point or a maximum amount Codex may implement within an approved issue**. If the task genuinely requires a new authoritative state owner, a missing design decision, third-party edits or materially unapproved scope, report that specific blocker; do not use issue size alone to request permission to continue. Do not meet targets by minifying code or omitting needed lifecycle handling.
+Before implementing an unusually large issue, confirm the approved issue already owns all of the work. **Do not subdivide a single approved issue into separately authorized tasks, request validation between its internal phases, or generate child tickets merely to satisfy file/line-count guidelines.** Ordered internal phases may name exact files, methods and state transitions for implementation clarity, but the assigned executor completes them all before handing back the issue for one owner validation. Create a separate issue only for a genuinely distinct, independently owned deliverable with explicit owner approval. The default 1–3 files/~150 net new lines is a review guideline for ordinary issues, **not an automatic stop point or a maximum amount Codex may implement within an approved issue**. If the task genuinely requires a new authoritative state owner, a missing design decision, third-party edits or materially unapproved scope, report that specific blocker; do not use issue size alone to request permission to continue. Do not meet targets by minifying code or omitting needed lifecycle handling.
 
 ## 2.7 Defect evidence and test-first investigation
 
@@ -88,7 +88,7 @@ The separation of production and regression-test issues in §2.2 still applies: 
 
 ## 2.8 Mandatory implementation-ready issue specification
 
-Every **Codex-executable implementation issue** must be written as an implementation contract, not as a design prompt or high-level task summary.
+Every **implementation-ready issue**, whether executed through Codex or VS Code, must be written as an executable implementation contract, not a design prompt or high-level task summary. Its header must declare **exactly one** execution environment under §2.12.
 
 **Reference quality bar:** issue **#161** and the revised **#166–#170** demonstrate the expected level of implementation specificity. Future issues do not need to copy their wording, but they must provide the same kind of executable detail for the work they own.
 
@@ -96,7 +96,7 @@ An implementation issue is sufficiently specified only when a developer or fresh
 
 Before drafting the issue, the author must inspect the relevant current implementation on latest `dev` and the authoritative PDD/plan/style documents. Do not write target methods, signatures or lifecycle claims from memory when they can be read from the repository.
 
-Every Codex-executable issue must contain all of the following where applicable:
+Every executable issue must contain all of the following where applicable:
 
 1. **Single behavioural invariant**
    - State one directly testable invariant or mechanical change that the issue owns.
@@ -221,6 +221,35 @@ Combine all relevant items into **one structured comment** with separate numbere
 
 **Preferred comment outline:** Revision/commit and assessment → resolved prior findings → exact locations and required corrections (with evidence) → non-fixes and preservation constraints → static/runtime validation and closure criteria.
 
+
+## 2.12 Execution environment (mandatory on every task)
+
+Each new or revised GitHub implementation issue must have one explicit header line, placed immediately below the GitHub Project classification and milestone:
+
+```markdown
+**Execution environment:** Codex
+```
+
+or
+
+```markdown
+**Execution environment:** VS Code
+```
+
+**Codex** means execute the complete issue through the repository-oriented Codex workflow, suitable for project-owned C# source, networking contracts, pure-code tooling, data models and Master EF migrations. It does not imply Unity Editor GUI access.
+
+**VS Code** means execute the complete issue in the **local Unity project workspace in Visual Studio Code**, including the necessary project-owned C# edits alongside serialized Unity prefabs, scenes, materials, shader assets, Inspector-authored definitions and their metadata. The VS Code agent may itself use Codex as its coding engine; this field identifies the **execution workspace and handoff**, not the underlying language model.
+
+**Assignment rules:**
+- Code-only changes with no necessary local Unity asset/scene editing: **Codex** by default.
+- Changes that must author or edit Unity prefab/scene/material/Inspector data in the user's local working copy: **VS Code** by default.
+- Mixed code plus Unity asset work: **VS Code for the whole issue**. Never split the issue into a Codex code task and a VS Code asset task solely because it touches both.
+- Master/SQL/EF migrations: **Codex** unless the task specifically requires local-only state or tooling.
+- If the work is blocked by an unapproved design or unavailable approved art, retain **needs-design/Blocked**, but still assign its intended executor so it can be handed off after approval.
+
+Do not silently switch the assigned environment, duplicate the same task across two executors, or pause partway through for owner approval simply to change tools. The same complete-scope, third-party-protection, no-commit and single owner-validation requirements apply to both environments.
+
+**Unity version/skill compatibility:** A helper skill such as `create-ui` requiring Unity 6000.7 does **not** make a Ninth Age Unity 6000.3 prefab/code issue unimplementable. In an assigned VS Code issue, work directly with the existing Unity 6000.3-compatible project code and serialized assets; do not invoke an incompatible helper, upgrade the Unity editor or edit third-party tooling. Stop only for a demonstrated unsupported API/asset or other concrete blocker.
 
 # 3. Issue Title Format
 
@@ -362,7 +391,7 @@ For a straightforward change with no such risk, omit the static/automated valida
 
 ## 4.7 Manual validation
 
-**The owner acceptance gate is at completion of an entire implementation issue, not after its internal numbered phases, source files, commits, or partial code slices.** Codex completes the issue's production code and assets, performs any available proportionate noninteractive checks, reviews the complete diff and reports the finished assignment once. The owner then validates the issue before starting a dependent **different issue**. Ordinary compilation and routine runtime testing take place in the owner's Unity environment. Do not pause a working implementation for owner validation because a UI/editor skill is unavailable or declares a higher supported Unity version: use the project's existing code, prefab and UI conventions directly when they are compatible with the installed Unity version; do not upgrade Unity or modify third-party tooling as a workaround.
+**The owner acceptance gate is at completion of an entire implementation issue, not after its internal numbered phases, source files, commits, or partial code slices.** The assigned executor completes the issue's production code and assets, performs any available proportionate noninteractive checks, reviews the complete diff and reports the finished assignment once. The owner then validates the issue before starting a dependent **different issue**. Ordinary compilation and routine runtime testing take place in the owner's Unity environment. Do not pause a working implementation for owner validation because a UI/editor skill is unavailable or declares a higher supported Unity version: use the project's existing code, prefab and UI conventions directly when they are compatible with the installed Unity version; do not upgrade Unity or modify third-party tooling as a workaround.
 
 Specify only material, non-obvious issue-specific scenarios and expected outcomes; keep trivial changes to a brief acceptance criterion rather than exhaustive manual checklists. For high-risk lifecycle, networking, persistence, simulation or asset changes, retain the focused scenarios needed to establish the actual invariant. The owner performs Unity/Editor testing; Codex does not automate the Unity GUI. The existing strict diff-review requirements in §9 still apply where relevant.
 
@@ -370,7 +399,11 @@ Successful compilation alone is not proof of behavioural correctness.
 
 ## 4.8 Codex implementation protocol
 
-Every implementation issue should end with the standard Codex protocol defined in section 11.
+Every implementation issue should end with the standard Codex protocol defined in section 11. That protocol applies when a coding agent works in **either** assigned environment; it does not override the mandatory `Execution environment` header.
+
+## 4.9 Execution environment
+
+The issue header must state exactly `**Execution environment:** Codex` or `**Execution environment:** VS Code`, assigned by §2.12. Record one environment for the complete issue, including mixed source/asset work; do not create an additional review gate between tools.
 
 # 5. Labels
 
@@ -704,7 +737,7 @@ Unless an issue has a stricter protocol, use the following.
 ```markdown
 ## Codex implementation protocol
 
-1. Use **GPT-5.6 Luna High** for implementation.
+1. Follow the issue's mandatory **Execution environment: Codex** or **Execution environment: VS Code** assignment for the **entire** issue. Use **GPT-5.6 Luna High** for implementation where available; an assigned VS Code task is not permission to move it to a separate Codex workspace or split code and asset edits.
 2. Work from the latest `dev` branch only. Do not modify `main`.
 3. Before editing, read `AGENTS.md` and the relevant authoritative project documents:
    - `.docs/CSharp-Style-Conventions.md`;
@@ -751,6 +784,7 @@ At **issue completion**, report net new production lines, changed production fil
 
 A Codex-executable implementation issue is `Ready` only when **all applicable items below are explicit in the issue body**. When the complete issue is already approved, do not mark it `Blocked` merely because its ordered implementation steps remain unfinished or a supported optional tool/skill version does not match the project's installed Unity version:
 
+- the issue header specifies exactly one **Execution environment: Codex** or **Execution environment: VS Code** and follows the §2.12 assignment rules;
 - purpose and current/observed state are clear;
 - one directly testable behavioural invariant is stated;
 - roadmap phase and milestone are assigned;
@@ -808,6 +842,7 @@ The following is the **minimum shape**, not a licence to use one-line sections. 
 
 **GitHub Project classification:** Phase ... · Area ... · Work Type ... · Priority ... · Size ... · Status ...
 **Milestone:** ...
+**Execution environment:** Codex | VS Code *(replace with exactly one, selected under §2.12)*
 
 ## Purpose
 
