@@ -194,6 +194,18 @@ namespace Game.Server.Core
                     }
                 }
 
+                // Apply race growth after class growth, adding it to the existing level contribution.
+                foreach (RaceStatGrowth growth in race.StatGrowthPerLevel)
+                {
+                    string statID = growth.Stat.DefinitionID;
+                    if (!container.TryGetStat(statID, out var existing))
+                        throw new InvalidOperationException(
+                            $"Actor stat definition '{statID}' is missing for racial growth on player {actor.Name}.");
+
+                    existing.SetFlatModifier(existing.FlatModifier + growth.FlatPerLevel * (data.Level - 1));
+                    container.SetStat(statID, existing);
+                }
+
                 Recalculate(container);
                 FillResourcesToMax(container);
                 FillAttributesToMax(container);

@@ -38,6 +38,12 @@ namespace Game.Editor.Windows
                 return true;
             }
 
+            if (renderer == "RaceStatGrowth")
+            {
+                DrawStatGrowth(property);
+                return true;
+            }
+
             if (renderer == "CharacterSelectionBackgroundScene")
             {
                 DrawCharacterSelectionBackgroundScene(property, label);
@@ -45,6 +51,57 @@ namespace Game.Editor.Windows
             }
 
             return base.DrawCustomDefinitionField(renderer, property, label);
+        }
+
+        private static void DrawStatGrowth(SerializedProperty arrayProp)
+        {
+            EditorGUILayout.LabelField("Stat Growth Per Level", EditorStyles.boldLabel);
+            if (GUILayout.Button("Add Stat Growth"))
+            {
+                arrayProp.arraySize++;
+                SerializedProperty added = arrayProp.GetArrayElementAtIndex(arrayProp.arraySize - 1);
+                added.FindPropertyRelative("Stat").objectReferenceValue = null;
+                added.FindPropertyRelative("FlatPerLevel").floatValue = 0f;
+            }
+
+            for (int i = 0; i < arrayProp.arraySize; i++)
+            {
+                SerializedProperty element = arrayProp.GetArrayElementAtIndex(i);
+                SerializedProperty stat = element.FindPropertyRelative("Stat");
+                SerializedProperty growth = element.FindPropertyRelative("FlatPerLevel");
+
+                EditorGUILayout.BeginHorizontal();
+                UnityEngine.Object previousStat = stat.objectReferenceValue;
+                EditorGUI.BeginChangeCheck();
+                EditorGUILayout.PropertyField(stat, GUIContent.none);
+                if (EditorGUI.EndChangeCheck() && stat.objectReferenceValue != null)
+                {
+                    for (int otherIndex = 0; otherIndex < arrayProp.arraySize; otherIndex++)
+                    {
+                        if (otherIndex == i)
+                            continue;
+
+                        SerializedProperty otherStat = arrayProp.GetArrayElementAtIndex(otherIndex)
+                            .FindPropertyRelative("Stat");
+                        if (otherStat.objectReferenceValue != stat.objectReferenceValue)
+                            continue;
+
+                        EditorUtility.DisplayDialog(
+                            "Duplicate Stat Growth",
+                            "A race can only define growth once for each stat.",
+                            "OK");
+                        stat.objectReferenceValue = previousStat;
+                        break;
+                    }
+                }
+                EditorGUILayout.PropertyField(growth, GUIContent.none, GUILayout.Width(80));
+                if (GUILayout.Button("-", GUILayout.Width(22)))
+                {
+                    arrayProp.DeleteArrayElementAtIndex(i);
+                    break;
+                }
+                EditorGUILayout.EndHorizontal();
+            }
         }
 
         private static void DrawCharacterSelectionBackgroundScene(SerializedProperty property, GUIContent label)
