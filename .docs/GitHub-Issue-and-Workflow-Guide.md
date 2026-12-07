@@ -56,7 +56,7 @@ Mechanical cleanup must remain mechanical.
 
 ## 2.4 One focused change per issue; commit authority
 
-Each ordinary implementation issue should result in **one focused change set** on `dev`. When a GitHub commit is expressly authorized by the owner, prefer one focused commit per issue and stop for validation afterward. **For an explicitly owner-approved multi-subsystem implementation within one existing issue, use separately reviewable phases/changesets and an owner validation gate after each; do not require one large all-at-once diff or generate one child ticket per changeset.** A reviewable phase is a work unit within the same issue, not a new architecture owner.
+**One issue is one complete Codex assignment and one owner-validation gate.** Codex implements the entire approved issue scope—including every numbered step, file, prefab, asset and cross-file integration in its acceptance criteria—in one uninterrupted task. An issue may enumerate internal phases to make the implementation order explicit, but **these are instructions within the issue, not independently submitted tasks, review checkpoints, separate changesets or occasions to ask the owner whether to continue**. Codex may take its own private working steps and inspect incremental diffs, but must proceed through all specified work without requesting intermediate approval. When a commit is expressly authorized, prefer one focused commit per completed issue and then stop for owner validation. Do not generate child tickets for internal steps. Even a coherent multi-subsystem issue remains one assignment; keep its final diff reviewable and report any scope concerns in the completion report unless an actual blocker arises.
 
 **`AGENTS.md` currently prohibits Codex from committing or pushing by default.** Without explicit owner permission to commit, Codex must prepare and validate the focused change without committing/pushing, then report the diff and manual validation required. This guide never overrides `AGENTS.md` or grants commit permission merely by defining a workflow. Do not automatically proceed to the next issue.
 
@@ -72,7 +72,7 @@ A production implementation issue must have **one directly testable behavioural 
 
 Default planning target (not a hard line-count quota): **one primary subsystem, one to three production files, and about 150 or fewer net new production lines**. Treat multiple authoritative state owners, new queues/maps, and changes exceeding that target as mandatory scope-review triggers even if the diff is short.
 
-Before starting an oversized issue, **first check for an existing issue that already owns the work** and whether the owner has approved implementing it in multiple internal phases. Do **not** automatically create child tickets or mark the parent unimplementable. When one coherent approved architecture spans several production owners, keep **one existing issue** with ordered internal phases, each naming exact methods, state transitions, prerequisites, non-goals, separately reviewable changesets and owner validation gates. Implement one phase per review cycle, continuing the same issue only after validation. Create a separate issue **only** for a distinct, independently owned deliverable that cannot reasonably stay in the existing issue, and only with explicit owner approval. The default 1–3 files/~150 net new lines is a review guideline **per changeset**, not a hard total-issue limit. Do not meet targets by minifying code or omitting needed lifecycle handling.
+Before implementing an unusually large issue, confirm the approved issue already owns all of the work. **Do not subdivide a single approved issue into separately authorized tasks, request validation between its internal phases, or generate child tickets merely to satisfy file/line-count guidelines.** Ordered internal phases may name exact files, methods and state transitions for implementation clarity, but Codex completes them all before handing back the issue for one owner validation. Create a separate issue only for a genuinely distinct, independently owned deliverable with explicit owner approval. The default 1–3 files/~150 net new lines is a review guideline for ordinary issues, **not an automatic stop point or a maximum amount Codex may implement within an approved issue**. If the task genuinely requires a new authoritative state owner, a missing design decision, third-party edits or materially unapproved scope, report that specific blocker; do not use issue size alone to request permission to continue. Do not meet targets by minifying code or omitting needed lifecycle handling.
 
 ## 2.7 Defect evidence and test-first investigation
 
@@ -100,7 +100,7 @@ Every Codex-executable issue must contain all of the following where applicable:
 
 1. **Single behavioural invariant**
    - State one directly testable invariant or mechanical change that the issue owns.
-   - If the issue has approved internal phases, state the invariant for each phase.
+   - If the issue has numbered internal implementation steps, state the relevant invariants for the completed issue; do not turn those steps into separate assignments or approval gates.
    - Do not substitute a broad aspiration such as “make navigation robust” or “improve ECS safety.”
 
 2. **Observed/current state**
@@ -172,14 +172,14 @@ Reject vague or bundled assignments such as “fix all timing,” “improve ECS
 
 ## 2.9 Changes discovered during implementation and review
 
-If an unforeseen requirement spans another owner/subsystem or needs a new production state store, **stop and reassess scope before coding**. Check the approved PDD and existing issues before deciding if the requirement is a missing internal phase, a genuine separate issue or an unapproved design change. **Do not automatically create issues**; require owner approval for issue creation or genuinely new authoritative state. Do not add dictionaries, caches, mutation queues, managers, compatibility fallbacks or lifecycle layers solely to anticipate theoretical cases.
+If an unforeseen requirement spans another owner/subsystem or needs a new authoritative production state store, check the approved PDD and existing issue. Continue with the complete issue when the change is already specified or is an incidental implementation detail within its approved scope. Stop **only for a concrete blocker** such as unapproved new authority, missing mandatory design input, third-party changes or a genuine conflict with a binding requirement—not merely because one numbered implementation step is complete or the diff is larger than the normal small-issue guideline. **Do not automatically create issues**; require owner approval for a separate deliverable or genuinely new authoritative state. Do not add dictionaries, caches, mutation queues, managers, compatibility fallbacks or lifecycle layers solely to anticipate theoretical cases.
 
 Reviewers should distinguish:
 - **Acceptance blocker:** confirmed defect of the current issue's required invariant.
 - **Regression-test candidate:** plausible scenario whose outcome is unknown.
 - **Out-of-scope follow-up:** separate behaviour or optimisation.
 
-A broad Phase 1.x tracker may describe the future end-state. **If the owner authorizes staged implementation in that same issue (e.g. #134), its named internal phases replace a child-issue hierarchy** and each phase must fit a focused review and validation pass.
+A broad tracker may describe a future end-state and contain independently owned issues. **Inside any one approved implementation issue, numbered phases remain ordered steps of a single assignment.** They do not create an approval/review stop between steps. Any historical issue that expressly required staged reviews keeps its past audit record; new and updated assignments follow this one-gate-per-issue rule unless the owner explicitly requests a different arrangement for that specific issue.
 
 
 ## 2.10 Test value and critical-coverage gate (mandatory)
@@ -362,7 +362,7 @@ For a straightforward change with no such risk, omit the static/automated valida
 
 ## 4.7 Manual validation
 
-Every implementation stage requires user acceptance before dependent work proceeds. Ordinary compilation and routine runtime testing take place in the owner's Unity environment.
+**The owner acceptance gate is at completion of an entire implementation issue, not after its internal numbered phases, source files, commits, or partial code slices.** Codex completes the issue's production code and assets, performs any available proportionate noninteractive checks, reviews the complete diff and reports the finished assignment once. The owner then validates the issue before starting a dependent **different issue**. Ordinary compilation and routine runtime testing take place in the owner's Unity environment. Do not pause a working implementation for owner validation because a UI/editor skill is unavailable or declares a higher supported Unity version: use the project's existing code, prefab and UI conventions directly when they are compatible with the installed Unity version; do not upgrade Unity or modify third-party tooling as a workaround.
 
 Specify only material, non-obvious issue-specific scenarios and expected outcomes; keep trivial changes to a brief acceptance criterion rather than exhaustive manual checklists. For high-risk lifecycle, networking, persistence, simulation or asset changes, retain the focused scenarios needed to establish the actual invariant. The owner performs Unity/Editor testing; Codex does not automate the Unity GUI. The existing strict diff-review requirements in §9 still apply where relevant.
 
@@ -414,7 +414,7 @@ An issue carrying `needs-design` should not be implemented until the design is r
 
 Use when work requires independent/manual validation before it is accepted.
 
-For phased implementation work, keep this label until the required user validation has been completed.
+Keep this label until the **complete issue's** required user validation has been completed. An internal ordered step is not a separate validation status or gate.
 
 Removing `needs-validation` means the required validation gate has been passed, not merely that Codex reported success.
 
@@ -620,18 +620,18 @@ Phase 10 is a continuing live-service phase and does not need one permanent “c
 
 # 8. Validation Policy for All Issues
 
-Every phased implementation issue requires user validation before the next dependent issue proceeds.
+Every implementation issue requires user validation **after its entire scope is implemented** and before the next dependent **issue** proceeds. The word "phase" within an issue denotes implementation order only; it does not mean Codex must stop between steps.
 
 At minimum:
 
-1. Codex prepares one focused change set **or one focused approved internal phase** (and commits **only when explicitly authorized** under §2.4);
+1. Codex completes **every approved step in the current issue** in one uninterrupted assignment, preparing its complete focused diff (and committing **only when explicitly authorized** under §2.4);
 2. any specifically justified issue-level automated/static validation is completed; routine compilation and mechanical checks are not required (§4.6);
-3. the issue/phase is marked for review (`Validation` Project status where appropriate);
+3. the **completed issue** is marked for review (`Validation` Project status where appropriate);
 4. the user performs the stated manual checks or explicitly records that checks remain pending;
 5. `needs-validation` is removed **only when the relevant required owner validation is complete**;
 6. the issue enters `Done` only once its whole agreed acceptance gate is met. **If the owner explicitly closes a code-complete issue before live validation (as with #131), keep `needs-validation`, record the exact outstanding runtime gate in the closure, and do not treat GitHub `closed` alone as evidence a downstream prerequisite has passed.**
 
-For a phased **single** issue, keep it open while internal phases progress; record phase completion/review in a short issue checklist or existing issue discussion, not new tickets. Preserve stable issue numbers and avoid Project status churn per internal phase. Do not open child issues as a proxy for checkpoint bookkeeping.
+Do not set the issue to `Validation`, request a review or create checkpoint comments for an unfinished internal implementation phase. Keep the issue open while Codex implements its full scope. After Codex finishes all steps, perform **one issue-level** review and acceptance; preserve stable issue numbers, and do not open child issues as a proxy for progress bookkeeping. A genuinely blocked issue may be reported as blocked, but an unfinished numbered step is not itself a blocker.
 
 The exact validation burden depends on the issue's risk and whether it is `ai-safe`. The owner retains the acceptance gate; routine Unity compilation, syntax checks and ordinary smoke testing are not Codex obligations. Do not delay implementation or acceptance solely because an unnecessary standalone build or mechanical check has not been run.
 
@@ -720,7 +720,7 @@ Unless an issue has a stricter protocol, use the following.
 9. Do not fix unrelated findings. Report them separately.
 10. Do not add speculative abstractions, compatibility fallbacks or new gameplay-design decisions.
 11. Review the focused diff for correctness and scope. Perform only the materially justified issue-specific checks under §§4.6–4.7 and 8. Do not routinely run `dotnet build` against Unity-generated project files, batch-mode compilation, `git diff --check`, redundant searches or broad test suites; omit routine validation boilerplate even in older issues unless explicitly requested by the owner or necessary to the specific invariant. Leave ordinary compilation and runtime testing to the owner in Unity. Report only checks actually performed and material outstanding verification.
-12. Prepare one focused change set on `dev`; commit only with explicit user authorization consistent with `AGENTS.md`, then stop for user validation.
+12. **Complete the entire issue in one uninterrupted task**, including all its ordered internal steps and requested prefab/asset/code changes; do not ask for confirmation or user validation between steps. Prepare the complete focused change set on `dev`; commit only with explicit user authorization consistent with `AGENTS.md`, then stop **once at issue completion** for user validation.
 13. If the issue conflicts with an authoritative design/style/implementation document, stop and report the conflict rather than improvising.
 14. Do not modify ANY third-party code or namespaces unless explicitly requested by the user for that third-party code; verify the final diff contains no unauthorized third-party changes. If required, stop and ask.
 ```
@@ -744,18 +744,18 @@ For a non-`ai-safe` issue, also include the strict manual-validation section fro
 
 Before writing production code, Codex must list the **specific behaviour/invariant it will change**, the existing owner(s) it will reuse, the intended files/methods, and whether a new state container/helper is truly necessary. Do not convert every reviewer hypothesis into a production edit.
 
-At completion, report net new production lines, changed production files, new persistent/runtime state owners, and any material checks actually performed. Do not run or report routine compilation or mechanical checks simply to fill a validation section. If the diff substantially exceeds the approved small scope, stop for owner scope review rather than claiming success because it compiles. Avoid repeated corrective revisions without a demonstrated regression or contract violation.
+At **issue completion**, report net new production lines, changed production files, new persistent/runtime state owners, and any material checks actually performed. Do not run or report routine compilation or mechanical checks simply to fill a validation section. **The 1–3-file/~150-line guideline is for planning, not an intermediate approval threshold:** an issue that already specifies a larger complete implementation should be finished without pauses. Stop only if the work actually requires unapproved authoritative ownership, a new product decision, third-party modification or genuinely out-of-scope behaviour. Avoid repeated corrective revisions without a demonstrated regression or contract violation.
 
 
 # 12. Issue Readiness Checklist
 
-A Codex-executable implementation issue is `Ready` only when **all applicable items below are explicit in the issue body**:
+A Codex-executable implementation issue is `Ready` only when **all applicable items below are explicit in the issue body**. When the complete issue is already approved, do not mark it `Blocked` merely because its ordered implementation steps remain unfinished or a supported optional tool/skill version does not match the project's installed Unity version:
 
 - purpose and current/observed state are clear;
 - one directly testable behavioural invariant is stated;
 - roadmap phase and milestone are assigned;
 - Area, Work Type, Priority and Size are set;
-- dependencies and owner-validation gates are explicit;
+- dependencies on **other issues** and the **single final owner-validation gate** are explicit; internal step boundaries do not require owner acceptance;
 - relevant latest-`dev` implementation and authoritative documents were inspected before drafting;
 - every expected production file is named;
 - every affected type/method/member or call/lifecycle boundary is named;
@@ -796,7 +796,7 @@ An issue is `Done` only when:
 
 Do not hold an otherwise compliant implementation open **solely** on speculative edge cases. Those belong in focused regression tests or investigation issues. Confirmed failures of an explicit acceptance criterion remain blockers; unresolved design decisions remain `needs-design`.
 
-Before closing a production issue, establish its *owned* invariants using proportionate source review, focused tests where justified, and the user's relevant manual checks. Do not make routine standalone compilation or mechanical verification a closure gate. A wider phase gate or follow-on test-only issue may still be pending without inventing additional runtime requirements for the production issue.
+Before closing a production issue, establish its *owned* invariants using proportionate source review, focused tests where justified, and the user's relevant manual checks **after the full issue implementation**. Do not make routine standalone compilation or mechanical verification a closure gate. A wider roadmap gate or follow-on test-only issue may still be pending without inventing additional runtime requirements for the production issue.
 
 
 # 14. Example Issue Skeleton
@@ -817,7 +817,7 @@ State the current/observed behaviour and the approved objective.
 
 ## Sequence / dependency
 
-Requires #... implementation and owner validation.
+Requires #... implementation and owner validation **at the prior issue boundary**; no intermediate owner validation during this issue.
 Name the authoritative PDD/plan sections governing the work.
 
 ## Exact target locations
