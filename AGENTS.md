@@ -34,6 +34,24 @@ For project-owned Unity scenes, prefabs, materials, ScriptableObject assets and 
 
 These rules govern **how** authorized assets may be edited; they do not grant permission to modify third-party assets or expand the approved task scope.
 
+
+## Unity CLI — Mandatory Connection Procedure
+
+For all Codex tasks involving Unity asset inspection or modification:
+
+1. Use the existing, running Unity Editor at `C:\Users\recip\Unity\NinthAge`, version `6000.3.10f1`.
+2. Run Unity CLI commands with **host execution permission**, outside the Codex sandbox. The sandbox cannot access the Editor discovery descriptor or localhost Pipeline server. Request host execution approval when required; do not assume permission is automatic.
+3. Before asset operations, verify connectivity using `unity status --format json`.
+4. Discover available Editor commands using `unity command` and the installed Unity CLI skill. Do not invent commands or arguments.
+5. Use the connected Unity Editor's CLI/API for asset operations where appropriate. Targeted YAML editing remains permitted when simpler and safer.
+6. Do not relaunch the Editor, repeat authentication, reinstall Unity Pipeline or upgrade Unity.
+7. Do not modify C# source in Codex asset issues.
+8. Preserve all unrelated uncommitted changes and follow the GitHub Issues and Workflow Guide.
+
+The project already has Unity Pipeline `0.9.1-exp.1` installed and working.
+
+If sandbox restrictions prevent connection, request host execution permission immediately. Do not interpret sandboxed `STATUS_NO_INSTANCES` or `STATUS_DESCRIPTOR_UNREADABLE` as evidence that Unity is not running.
+
 ## Mandatory: third-party code is read-only
 
 **NEVER modify third-party code unless the user explicitly requests modifications to that specific third-party code.**
