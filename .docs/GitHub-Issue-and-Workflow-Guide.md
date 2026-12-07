@@ -145,10 +145,10 @@ Every Codex-executable issue must contain all of the following where applicable:
    - Explicitly exclude likely scope-expansion paths such as new managers, new registries, compatibility fallbacks, unrelated cleanup, test edits in a codebase issue, networking/persistence changes, or future roadmap work.
 
 10. **Objective completion proof**
-    - Map the implementation contract to static/automated assertions and exact owner-only manual validation.
-    - State source searches, compile targets, expected callback/order/state assertions and representative runtime scenarios.
-    - Distinguish checks Codex can actually run from Unity/PlayMode/headless checks the owner must perform.
-    - Where a failure path is part of the contract, validation must cover the expected settled state, not merely successful compilation.
+    - Specify only non-obvious, issue-specific behavioural checks that materially protect the owned invariant, proportionate to risk (§§4.6–4.7 and 8).
+    - Where relevant, state expected callback/order/state assertions, focused existing tests or representative runtime scenarios. Do not prescribe routine compilation or source-check commands.
+    - Distinguish any justified checks Codex can actually run from Unity/PlayMode/headless checks the owner performs.
+    - Where a material failure path is part of the contract, describe its expected settled state. Ordinary compilation and obvious smoke checks are left to the owner in Unity.
 
 ### Readiness gate
 
@@ -213,7 +213,7 @@ The single comment must be specific enough to implement like a focused GitHub is
 2. **Evidence and exact locations:** for each finding, project-owned file path, type, method/member, relevant execution or lifecycle boundary (and line/diff reference when useful), observed versus expected behaviour, and evidence class per §2.7 (confirmed defect, unverified concern, or future work).
 3. **Required fixes:** precise minimal edits and expected invariants for every confirmed problem, named existing project owners/helpers to reuse, permitted files/methods, and required callback/tick/ownership ordering. Do not use vague instructions such as "refactor this".
 4. **Explicit non-fixes / preserved behaviour:** concrete adjacent files, systems, methods, gameplay values, network/DTO/serialization contracts, timing, third-party boundaries, and unrelated optimisations that **must remain unchanged**. Link deferred architectural work, tests and independent issues rather than silently expanding scope.
-5. **Acceptance and validation:** objective source/static/compilation assertions, focused tests where justified, exact owner-only Unity/multiplayer checks, what is still unverified, and the conditions for removing blockers or closing the issue.
+5. **Acceptance and validation:** proportionate, non-obvious behavioural assertions, focused existing tests where justified, relevant owner-only Unity/multiplayer checks, what is still unverified, and the conditions for removing blockers or closing the issue. Omit routine compilation and mechanical validation commands (§4.6).
 
 Combine all relevant items into **one structured comment** with separate numbered corrective sections as needed. The one-comment rule does **not** authorise bundling unrelated implementation scopes or mixing production changes with regression tests. If a concern belongs to another issue, record the dependency/non-fix in the same comment, not a second review comment.
 
@@ -343,28 +343,30 @@ Typical examples:
 - do not add compatibility fallbacks;
 - do not change tests in a codebase issue.
 
-## 4.6 Static / automated validation
+## 4.6 Static / automated validation — proportionate, not boilerplate
 
-Specify what can be objectively checked without subjective gameplay assessment.
+**Do not routinely require Codex/VS Code to compile the Unity project or execute mechanical validation commands.** The owner works in Unity and will detect ordinary compilation and syntax errors there. Issue authors must omit obvious checks that add implementation time without materially improving confidence in the requested behaviour.
 
-Examples:
+In particular, do not prescribe by default:
 
-- repository searches for stale names;
-- Unity compilation;
-- Client/Server/Shared assembly compilation;
-- EditMode tests;
-- PlayMode tests;
-- persistence round-trip tests;
-- no missing serialized references;
-- no unexpected runtime-code diff.
+- `dotnet build Game.Client.csproj --no-restore` or equivalent builds of Unity-generated Client/Server/Shared project or solution files;
+- Unity batch-mode compilation, routine syntax checks or other standalone compilation commands;
+- `git diff --check`, routine lint/format checks or redundant repository searches that merely confirm the specified edit was made;
+- broad automated test-suite execution or trivial test cases without a demonstrated connection to the affected invariant.
+
+This does not remove the responsibility to read the relevant source, inspect the final diff, preserve scope, respect third-party boundaries, and reason about correctness. These are normal implementation/review duties, not commands or repetitive acceptance checklists to prescribe in every issue.
+
+Require a targeted automated/static check only where it provides meaningful evidence of a non-obvious risk or the owner explicitly requests it: for example, authoritative lifecycle ordering, asynchronous cancellation and stale completions, networking/persistence compatibility, serialization migrations, numerical/simulation invariants, or a credible performance regression. Prefer existing focused tests; new regression-test work remains subject to §§2.2 and 2.10. A compilation check may be specifically justified for a compiler/build-system issue or an explicitly requested build contract, but is not a default acceptance criterion.
+
+For a straightforward change with no such risk, omit the static/automated validation section entirely or state briefly that no additional automated validation is required. Do not replace omitted commands with an equally exhaustive list of equivalent checks. This policy also applies to routine validation boilerplate in previously drafted issues: those commands are not blockers unless explicitly requested by the owner or materially necessary to the issue's specific invariant.
 
 ## 4.7 Manual validation
 
-Every implementation stage requires user validation before dependent work proceeds.
+Every implementation stage requires user acceptance before dependent work proceeds. Ordinary compilation and routine runtime testing take place in the owner's Unity environment.
 
-State the exact gameplay, Editor, asset or repository checks the user must perform.
+Specify only material, non-obvious issue-specific scenarios and expected outcomes; keep trivial changes to a brief acceptance criterion rather than exhaustive manual checklists. For high-risk lifecycle, networking, persistence, simulation or asset changes, retain the focused scenarios needed to establish the actual invariant. The owner performs Unity/Editor testing; Codex does not automate the Unity GUI. The existing strict diff-review requirements in §9 still apply where relevant.
 
-Manual validation is not replaced by successful compilation or automated tests.
+Successful compilation alone is not proof of behavioural correctness.
 
 ## 4.8 Codex implementation protocol
 
@@ -623,7 +625,7 @@ Every phased implementation issue requires user validation before the next depen
 At minimum:
 
 1. Codex prepares one focused change set **or one focused approved internal phase** (and commits **only when explicitly authorized** under §2.4);
-2. automated/static validation passes;
+2. any specifically justified issue-level automated/static validation is completed; routine compilation and mechanical checks are not required (§4.6);
 3. the issue/phase is marked for review (`Validation` Project status where appropriate);
 4. the user performs the stated manual checks or explicitly records that checks remain pending;
 5. `needs-validation` is removed **only when the relevant required owner validation is complete**;
@@ -631,7 +633,7 @@ At minimum:
 
 For a phased **single** issue, keep it open while internal phases progress; record phase completion/review in a short issue checklist or existing issue discussion, not new tickets. Preserve stable issue numbers and avoid Project status churn per internal phase. Do not open child issues as a proxy for checkpoint bookkeeping.
 
-The exact validation burden depends on whether the issue is `ai-safe`.
+The exact validation burden depends on the issue's risk and whether it is `ai-safe`. The owner retains the acceptance gate; routine Unity compilation, syntax checks and ordinary smoke testing are not Codex obligations. Do not delay implementation or acceptance solely because an unnecessary standalone build or mechanical check has not been run.
 
 # 9. Strict Validation for Non-AI-Safe Issues
 
@@ -648,7 +650,7 @@ Before accepting the issue, the user must:
 7. confirm there is no unrelated cleanup;
 8. confirm there are no unexpected generated files;
 9. confirm no fallback behaviour or speculative abstraction has been introduced;
-10. complete all issue-specific runtime/Editor validation.
+10. complete the proportionate, material issue-specific runtime/Editor validation under §4.7.
 
 Codex must finish a non-AI-safe issue by reporting:
 
@@ -658,7 +660,7 @@ Codex must finish a non-AI-safe issue by reporting:
 - every deleted file;
 - every created production method/type;
 - every renamed production method/type;
-- all validation performed.
+- any material validation actually performed and unresolved issue-specific checks, without padding the report with routine commands.
 
 If an unrequested new production file/method/type appears, the issue must not be accepted without explicit review.
 
@@ -691,9 +693,9 @@ Never treat a C# member rename as sufficient for JSON/database compatibility.
 
 ## 10.4 Behaviour-preserving refactors
 
-Compilation is necessary but not sufficient.
+Compilation in the owner's Unity environment is expected but is not a mandatory Codex-run validation command or sufficient proof of behavioural correctness.
 
-For networking, serialization, ECS, persistence and Unity asset changes, the issue must state the relevant runtime/manual smoke tests.
+For networking, serialization, ECS, persistence and Unity asset changes, state only the material runtime/manual checks needed to establish the affected invariant (§§4.6–4.7).
 
 # 11. Standard Codex Implementation Protocol
 
@@ -717,7 +719,7 @@ Unless an issue has a stricter protocol, use the following.
 8. Preserve Unity `.meta` GUIDs and all required serialization/persistence compatibility.
 9. Do not fix unrelated findings. Report them separately.
 10. Do not add speculative abstractions, compatibility fallbacks or new gameplay-design decisions.
-11. Run every static, automated and manual-preparation validation listed by the issue.
+11. Review the focused diff for correctness and scope. Perform only the materially justified issue-specific checks under §§4.6–4.7 and 8. Do not routinely run `dotnet build` against Unity-generated project files, batch-mode compilation, `git diff --check`, redundant searches or broad test suites; omit routine validation boilerplate even in older issues unless explicitly requested by the owner or necessary to the specific invariant. Leave ordinary compilation and runtime testing to the owner in Unity. Report only checks actually performed and material outstanding verification.
 12. Prepare one focused change set on `dev`; commit only with explicit user authorization consistent with `AGENTS.md`, then stop for user validation.
 13. If the issue conflicts with an authoritative design/style/implementation document, stop and report the conflict rather than improvising.
 14. Do not modify ANY third-party code or namespaces unless explicitly requested by the user for that third-party code; verify the final diff contains no unauthorized third-party changes. If required, stop and ask.
@@ -742,7 +744,7 @@ For a non-`ai-safe` issue, also include the strict manual-validation section fro
 
 Before writing production code, Codex must list the **specific behaviour/invariant it will change**, the existing owner(s) it will reuse, the intended files/methods, and whether a new state container/helper is truly necessary. Do not convert every reviewer hypothesis into a production edit.
 
-At completion, report net new production lines, changed production files, new persistent/runtime state owners, and the actual static/unit/manual checks performed. If the diff substantially exceeds the approved small scope, stop for owner scope review rather than claiming success because it compiles. Avoid repeated corrective revisions without a demonstrated regression or contract violation.
+At completion, report net new production lines, changed production files, new persistent/runtime state owners, and any material checks actually performed. Do not run or report routine compilation or mechanical checks simply to fill a validation section. If the diff substantially exceeds the approved small scope, stop for owner scope review rather than claiming success because it compiles. Avoid repeated corrective revisions without a demonstrated regression or contract violation.
 
 
 # 12. Issue Readiness Checklist
@@ -767,8 +769,8 @@ A Codex-executable implementation issue is `Ready` only when **all applicable it
 - preserved behaviour is named;
 - exact non-goals prevent likely scope expansion;
 - unresolved design is absent, or the issue is instead blocked/`needs-design`;
-- static/automated validation maps to the requested changes;
-- owner-only manual validation names concrete runtime scenarios and expected state;
+- any required automated/static validation is justified by a material issue-specific risk, not routine compile or mechanical checks;
+- material owner-only manual validation names concrete runtime scenarios and expected state where needed;
 - `ai-safe` classification has been considered;
 - the Codex protocol is present for AI implementation.
 
@@ -782,7 +784,7 @@ An issue is `Done` only when:
 
 - the focused change is on `dev` (committed only when permitted by §2.4);
 - the change is limited to the issue scope;
-- all automated/static validation passes;
+- any specifically required, materially justified automated/static validation passes;
 - required user manual validation passes;
 - strict every-hunk review has passed for non-`ai-safe` work;
 - no unresolved regression remains;
@@ -794,7 +796,7 @@ An issue is `Done` only when:
 
 Do not hold an otherwise compliant implementation open **solely** on speculative edge cases. Those belong in focused regression tests or investigation issues. Confirmed failures of an explicit acceptance criterion remain blockers; unresolved design decisions remain `needs-design`.
 
-Before closing a production issue, ensure its *owned* invariants are proven with the available tests/static evidence and the user's stated manual checks. A wider phase gate or follow-on test-only issue may still be pending without inventing additional runtime requirements for the production issue.
+Before closing a production issue, establish its *owned* invariants using proportionate source review, focused tests where justified, and the user's relevant manual checks. Do not make routine standalone compilation or mechanical verification a closure gate. A wider phase gate or follow-on test-only issue may still be pending without inventing additional runtime requirements for the production issue.
 
 
 # 14. Example Issue Skeleton
@@ -880,19 +882,14 @@ Name methods/systems/contracts that must remain unchanged.
 - Do not change ...
 - Do not modify regression tests in this codebase issue.
 
-## Static / automated validation
+## Static / automated validation (only if materially justified; otherwise omit)
 
-- exact compilation target;
-- exact repository/source assertions;
-- exact expected state/order/count assertions;
-- existing focused tests to run, when justified.
+- non-obvious invariant or credible risk → focused existing check and expected result;
+- no routine `dotnet build`, `git diff --check`, syntax checks, redundant searches or broad test execution (§4.6).
 
-## Manual validation
+## Manual validation (proportionate to risk)
 
-Owner Unity/PlayMode/headless:
-1. scenario → exact expected behaviour/state;
-2. failure scenario → exact expected settled state;
-3. regression scenario → behaviour that must remain unchanged.
+Owner Unity/PlayMode/headless: state only material scenarios and their expected behaviour or settled state. For trivial changes, a short acceptance criterion is sufficient; ordinary compilation and runtime smoke checks need not be enumerated.
 
 ## Codex implementation protocol
 
