@@ -16,6 +16,7 @@ namespace Game.Client.UI
     {
         [FormerlySerializedAs("classIconImage")]
         [SerializeField] private Image _classIconImage;
+        [SerializeField] private GameObject _selectionHighlight;
 
         /// <summary>
         /// Stores the <c>classDefinition</c> value.
@@ -72,15 +73,15 @@ namespace Game.Client.UI
         /// <inheritdoc/>
         public override void Focus()
         {
-            _classIconImage.color = Color.yellow; // Example visual feedback for focus
             isFocused = true;
+            _selectionHighlight.SetActive(true);
         }
 
         /// <inheritdoc/>
         public override void Unfocus()
         {
-            _classIconImage.color = Color.white; // Reset to default color
             isFocused = false;
+            _selectionHighlight.SetActive(false);
         }
     }
 }

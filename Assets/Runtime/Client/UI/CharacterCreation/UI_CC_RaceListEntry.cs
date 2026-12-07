@@ -16,6 +16,7 @@ namespace Game.Client.UI
     {
         [FormerlySerializedAs("raceIconImage")]
         [SerializeField] private Image _raceIconImage;
+        [SerializeField] private GameObject _selectionHighlight;
 
         /// <summary>
         /// Stores the <c>raceDefinition</c> value.
@@ -72,15 +73,15 @@ namespace Game.Client.UI
         /// <inheritdoc/>
         public override void Focus()
         {
-            _raceIconImage.color = Color.yellow; // Example visual feedback for focus
             isFocused = true;
+            _selectionHighlight.SetActive(true);
         }
 
         /// <inheritdoc/>
         public override void Unfocus()
         {
-            _raceIconImage.color = Color.white; // Reset to default color
             isFocused = false;
+            _selectionHighlight.SetActive(false);
         }
     }
 }
