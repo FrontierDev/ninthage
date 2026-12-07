@@ -20,9 +20,19 @@ When finished, provide a concise summary of:
 - Validation performed and results.
 - Any unresolved issues or limitations.
 
-## Unity Editor Restrictions
+## Unity Asset Authoring and Editor Restrictions
 
-Never interact with the Unity Editor GUI or control the user's mouse, keyboard, windows or desktop. Do not use Computer Use, desktop automation, or GUI-control scripts. Implement changes directly in project files and perform non-interactive static validation where possible. Leave Unity Test Runner, Play Mode testing and other interactive Editor validation to the user. Report any required manual validation steps instead of attempting them automatically.
+Do not control the user's mouse, keyboard, desktop or Unity Editor GUI. Do not use Computer Use, desktop automation, or scripts that click/type in Editor windows. This **does not prohibit** using a supported Unity CLI or Unity Editor scripting/API integration to author project-owned assets without GUI automation.
+
+For project-owned Unity scenes, prefabs, materials, ScriptableObject assets and other serialized content, choose the **least risky suitable authoring method**, rather than imposing a blanket method restriction:
+
+- **Direct serialized YAML edits are allowed** for small, deterministic, well-understood changes (for example changing existing component properties, RectTransform values, material references or serialized bindings). Preserve formatting, stable fileIDs, object references, prefab overrides and unrelated content. Do not reject direct YAML edits simply because a Unity CLI is available.
+- **Unity CLI / Editor APIs are preferred** for substantial GameObject/component creation, reparenting, complex prefab or scene hierarchy reconstruction, or changes with many linked serialized references. Use supported asset/prefab/scene editing APIs so Unity manages serialization where that materially lowers risk. CLI/API usage is permitted even if it operates on a connected running Editor, provided it does not automate the GUI.
+- Before invoking Unity tooling, inspect the **actual installed CLI commands, Unity version and project compatibility**; do not assume a particular command, service, package or feature exists. Prefer the already available installation. Do not upgrade Unity, install incompatible helpers, or change third-party packages as a workaround. When a CLI/API is unavailable, an appropriately scoped direct YAML edit may still be the correct solution.
+- Inspect existing uncommitted changes first and **preserve them**. Before editing an asset, account for its existing `.meta` GUID, fileIDs, component links, nested prefab overrides and the exact objects in scope. Never wholesale regenerate a dirty prefab as a shortcut. If concurrent Editor changes would risk overwriting work, avoid concurrent writes and report the concrete conflict.
+- Review the focused final diff. Use targeted, supported Unity CLI/API validation only when it materially helps validate affected serialization or references; do not introduce routine full-project batch compilation or test runs. Leave interactive Unity GUI inspection, Play Mode and owner acceptance to the user. Report what was and was not validated.
+
+These rules govern **how** authorized assets may be edited; they do not grant permission to modify third-party assets or expand the approved task scope.
 
 ## Mandatory: third-party code is read-only
 
