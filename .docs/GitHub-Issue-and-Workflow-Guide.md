@@ -238,7 +238,7 @@ or
 
 **Codex** means execute the complete issue through the repository-oriented Codex workflow, suitable for project-owned C# source, networking contracts, pure-code tooling, data models and Master EF migrations. It does not imply Unity Editor GUI access.
 
-**VS Code** means execute the complete issue in the **local Unity project workspace in Visual Studio Code**, including the necessary project-owned C# edits alongside serialized Unity prefabs, scenes, materials, shader assets, Inspector-authored definitions and their metadata. The VS Code agent may itself use Codex as its coding engine; this field identifies the **execution workspace and handoff**, not the underlying language model.
+**VS Code** means execute the complete issue in the **local Unity project workspace in Visual Studio Code**, including the necessary project-owned C# edits alongside serialized Unity prefabs, scenes, materials, shader assets, Inspector-authored definitions and their metadata. The VS Code agent may itself use Codex as its coding engine; this field identifies the **execution workspace and handoff**, not the underlying language model. **An installed Unity CLI or Editor API is an asset-authoring tool inside this same VS Code assignment, not a third execution environment.** It may operate on an existing connected Unity Editor without GUI automation. Targeted direct YAML edits remain permitted under §10.5.
 
 **Assignment rules:**
 - Code-only changes with no necessary local Unity asset/scene editing: **Codex** by default.
@@ -249,7 +249,7 @@ or
 
 Do not silently switch the assigned environment, duplicate the same task across two executors, or pause partway through for owner approval simply to change tools. The same complete-scope, third-party-protection, no-commit and single owner-validation requirements apply to both environments.
 
-**Unity version/skill compatibility:** A helper skill such as `create-ui` requiring Unity 6000.7 does **not** make a Ninth Age Unity 6000.3 prefab/code issue unimplementable. In an assigned VS Code issue, work directly with the existing Unity 6000.3-compatible project code and serialized assets; do not invoke an incompatible helper, upgrade the Unity editor or edit third-party tooling. Stop only for a demonstrated unsupported API/asset or other concrete blocker.
+**Unity version/skill compatibility:** A helper skill such as `create-ui` requiring Unity 6000.7 does **not** make a Ninth Age Unity 6000.3 prefab/code issue unimplementable. In an assigned VS Code issue, use compatible project code and the actual installed Unity CLI/Editor APIs when suitable, or targeted serialized YAML editing when that is lower-risk; do not invoke an incompatible helper, invent CLI commands, upgrade Unity or edit third-party tooling. Stop only for a demonstrated unsupported API/asset or other concrete blocker. See §10.5.
 
 # 3. Issue Title Format
 
@@ -385,7 +385,7 @@ In particular, do not prescribe by default:
 
 This does not remove the responsibility to read the relevant source, inspect the final diff, preserve scope, respect third-party boundaries, and reason about correctness. These are normal implementation/review duties, not commands or repetitive acceptance checklists to prescribe in every issue.
 
-Require a targeted automated/static check only where it provides meaningful evidence of a non-obvious risk or the owner explicitly requests it: for example, authoritative lifecycle ordering, asynchronous cancellation and stale completions, networking/persistence compatibility, serialization migrations, numerical/simulation invariants, or a credible performance regression. Prefer existing focused tests; new regression-test work remains subject to §§2.2 and 2.10. A compilation check may be specifically justified for a compiler/build-system issue or an explicitly requested build contract, but is not a default acceptance criterion.
+Require a targeted automated/static check only where it provides meaningful evidence of a non-obvious risk or the owner explicitly requests it: for example, authoritative lifecycle ordering, asynchronous cancellation and stale completions, networking/persistence compatibility, serialization migrations, **Unity prefab/scene reference integrity after nontrivial asset changes**, numerical/simulation invariants, or a credible performance regression. Prefer existing focused tests; new regression-test work remains subject to §§2.2 and 2.10. A compilation check may be specifically justified for a compiler/build-system issue or an explicitly requested build contract, but is not a default acceptance criterion.
 
 For a straightforward change with no such risk, omit the static/automated validation section entirely or state briefly that no additional automated validation is required. Do not replace omitted commands with an equally exhaustive list of equivalent checks. This policy also applies to routine validation boilerplate in previously drafted issues: those commands are not blockers unless explicitly requested by the owner or materially necessary to the issue's specific invariant.
 
@@ -393,7 +393,7 @@ For a straightforward change with no such risk, omit the static/automated valida
 
 **The owner acceptance gate is at completion of an entire implementation issue, not after its internal numbered phases, source files, commits, or partial code slices.** The assigned executor completes the issue's production code and assets, performs any available proportionate noninteractive checks, reviews the complete diff and reports the finished assignment once. The owner then validates the issue before starting a dependent **different issue**. Ordinary compilation and routine runtime testing take place in the owner's Unity environment. Do not pause a working implementation for owner validation because a UI/editor skill is unavailable or declares a higher supported Unity version: use the project's existing code, prefab and UI conventions directly when they are compatible with the installed Unity version; do not upgrade Unity or modify third-party tooling as a workaround.
 
-Specify only material, non-obvious issue-specific scenarios and expected outcomes; keep trivial changes to a brief acceptance criterion rather than exhaustive manual checklists. For high-risk lifecycle, networking, persistence, simulation or asset changes, retain the focused scenarios needed to establish the actual invariant. The owner performs Unity/Editor testing; Codex does not automate the Unity GUI. The existing strict diff-review requirements in §9 still apply where relevant.
+Specify only material, non-obvious issue-specific scenarios and expected outcomes; keep trivial changes to a brief acceptance criterion rather than exhaustive manual checklists. For high-risk lifecycle, networking, persistence, simulation or asset changes, retain the focused scenarios needed to establish the actual invariant. The owner performs interactive Unity/Editor testing; Codex does not automate the Unity **GUI**. Supported, verified CLI/Editor API operations for asset authoring and focused noninteractive checks are permitted within the assigned VS Code workflow (§10.5), without replacing owner Play Mode or visual acceptance. The existing strict diff-review requirements in §9 still apply where relevant.
 
 Successful compilation alone is not proof of behavioural correctness.
 
@@ -730,6 +730,20 @@ Compilation in the owner's Unity environment is expected but is not a mandatory 
 
 For networking, serialization, ECS, persistence and Unity asset changes, state only the material runtime/manual checks needed to establish the affected invariant (§§4.6–4.7).
 
+## 10.5 Unity asset-authoring method selection (mandatory)
+
+Use the **least risky suitable method** for the approved scope. **Neither direct YAML editing nor Unity CLI/Editor API authoring is universally forbidden or universally required.** In an assigned `VS Code` issue, either method remains part of the one full local-workspace assignment; do not create an extra executor, issue or owner gate merely to change tools.
+
+1. **Targeted serialized YAML is explicitly permitted** for small, deterministic, understood modifications to project-owned Unity assets: existing component properties, RectTransforms, material/sprite links, serialized references, simple layout values and comparable narrow edits. Keep the edit focused and preserve existing fileIDs, object/component identities, references, `.meta` GUIDs, prefab overrides and unrelated YAML content. A Unity CLI being present is **not** grounds to prohibit safe direct YAML editing.
+2. **Prefer available Unity CLI / Editor APIs** where they materially reduce risk: creating/reparenting many GameObjects, constructing or substantially restructuring prefab/scene hierarchies, adding interconnected components, complex asset creation and other Unity-managed serialization operations. A supported CLI can invoke project-owned Editor APIs or operate on a connected running Editor; this is **not** Unity GUI automation. Authoring code/tooling must respect existing project architecture and the third-party read-only boundary.
+3. **Discover actual capabilities before use.** Inspect the locally installed CLI help/tool catalogue, the active Unity version and the supported project workflow. Do not invent executable names, subcommands, flags or APIs; do not assume Unity CLI availability in a remote repository-only executor. Do not invoke incompatible Unity 6000.7-only helpers for the Unity 6000.3 project, upgrade Unity, or patch vendor tooling. If CLI/API support is missing, choose an appropriately narrow YAML path when sound; report a concrete blocker only if no safe supported method exists.
+4. **Preserve in-progress work.** Inspect the complete local diff before mutating scenes/prefabs/assets, especially dirty prefabs containing unrelated changes or added/overridden nested objects. Do not discard, overwrite or wholesale regenerate a dirty asset. Avoid concurrent CLI/Editor writes and out-of-band YAML writes to the same asset; coordinate through the available safe workflow or report the exact conflict. Preserve stable object references, prefab variant relationships, component attachments, `.meta` and script GUIDs.
+5. **Validate proportionately.** Review every relevant changed asset hunk and serialization reference. If a substantial hierarchy/reference operation warrants it and compatible tooling is present, perform a focused Unity CLI/API asset import or integrity inspection; **do not** prescribe full compilation, batch testing or broad mechanical checks by default (§4.6). Interactive GUI inspection, Play Mode, visual presentation and the final owner acceptance gate remain with the user.
+
+**Prohibited:** Computer Use to operate the Editor GUI, mouse/keyboard/desktop automation, GUI-click scripts, third-party asset modifications without explicit authorization, invented command invocations, and speculative Unity serialization rewrites. Direct YAML editing itself is **not** prohibited.
+
+An issue changing Unity prefabs/scenes/materials should identify the exact target assets, the authored structural/serialized invariants and required checks; it may permit both methods, explaining any **task-specific** reason to prefer one. Do not write blanket "no YAML" or "CLI only" requirements.
+
 # 11. Standard Codex Implementation Protocol
 
 Unless an issue has a stricter protocol, use the following.
@@ -749,7 +763,7 @@ Unless an issue has a stricter protocol, use the following.
 5. Preserve the running game's existing behaviour unless the issue explicitly identifies defective or temporary behaviour.
 6. Keep production-code issues and regression-test issues separate.
 7. Keep the change strictly within the issue's exact target scope.
-8. Preserve Unity `.meta` GUIDs and all required serialization/persistence compatibility.
+8. Preserve Unity `.meta` GUIDs and all required serialization/persistence compatibility. For Unity asset authoring, follow §10.5: safe, focused direct YAML edits **or** verified Unity CLI/Editor APIs as appropriate; never automate the Editor GUI or overwrite unrelated dirty asset work.
 9. Do not fix unrelated findings. Report them separately.
 10. Do not add speculative abstractions, compatibility fallbacks or new gameplay-design decisions.
 11. Review the focused diff for correctness and scope. Perform only the materially justified issue-specific checks under §§4.6–4.7 and 8. Do not routinely run `dotnet build` against Unity-generated project files, batch-mode compilation, `git diff --check`, redundant searches or broad test suites; omit routine validation boilerplate even in older issues unless explicitly requested by the owner or necessary to the specific invariant. Leave ordinary compilation and runtime testing to the owner in Unity. Report only checks actually performed and material outstanding verification.
