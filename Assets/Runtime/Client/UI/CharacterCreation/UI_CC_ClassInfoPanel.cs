@@ -1,5 +1,8 @@
 using Debug = Game.Shared.Utility.FormattedDebug;
+using Game.Client.UI.CharacterCreation;
 using Game.Shared.Data;
+using System;
+using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Serialization;
@@ -19,6 +22,18 @@ namespace Game.Client.UI
         [SerializeField] private TextMeshProUGUI _classDescriptionText;
         [FormerlySerializedAs("classIconImage")]
         [SerializeField] private Image _classIconImage;
+        [SerializeField] private TextMeshProUGUI _rolesText;
+        [SerializeField] private TextMeshProUGUI _strengthsText;
+        [SerializeField] private TextMeshProUGUI _armorWeightText;
+        [SerializeField] private TextMeshProUGUI _weaponTypesText;
+        [SerializeField] private TextMeshProUGUI _mechanicsText;
+        [SerializeField] private Transform _sampleSpellsContainer;
+        [SerializeField] private UI_CC_SampleSpellEntry _sampleSpellEntryPrefab;
+        [SerializeField] private TextMeshProUGUI _sampleSpellsEmptyText;
+        [SerializeField] private GameObject _iconPlaceholder;
+        [SerializeField] private ScrollRect _bodyScrollRect;
+
+        private readonly List<UI_CC_SampleSpellEntry> _sampleSpellEntries = new();
 
         private void Start()
         {
@@ -33,18 +48,211 @@ namespace Game.Client.UI
 
         private void OnClassSelected(ClassDefinition def)
         {
+            ClearSampleSpellEntries();
+            ClearAvailablePresentationValues();
+
+            bool anyPresentationReferenceAssigned = _rolesText != null || _strengthsText != null ||
+                _armorWeightText != null || _weaponTypesText != null || _mechanicsText != null ||
+                _sampleSpellsContainer != null || _sampleSpellEntryPrefab != null ||
+                _sampleSpellsEmptyText != null || _iconPlaceholder != null || _bodyScrollRect != null;
+            bool hasCompletePresentationReferences = _rolesText != null && _strengthsText != null &&
+                _armorWeightText != null && _weaponTypesText != null && _mechanicsText != null &&
+                _sampleSpellsContainer != null && _sampleSpellEntryPrefab != null &&
+                _sampleSpellsEmptyText != null && _iconPlaceholder != null && _bodyScrollRect != null;
+
+            if (anyPresentationReferenceAssigned && !hasCompletePresentationReferences)
+            {
+                var missingReferences = new List<string>();
+                if (_rolesText == null) missingReferences.Add(nameof(_rolesText));
+                if (_strengthsText == null) missingReferences.Add(nameof(_strengthsText));
+                if (_armorWeightText == null) missingReferences.Add(nameof(_armorWeightText));
+                if (_weaponTypesText == null) missingReferences.Add(nameof(_weaponTypesText));
+                if (_mechanicsText == null) missingReferences.Add(nameof(_mechanicsText));
+                if (_sampleSpellsContainer == null) missingReferences.Add(nameof(_sampleSpellsContainer));
+                if (_sampleSpellEntryPrefab == null) missingReferences.Add(nameof(_sampleSpellEntryPrefab));
+                if (_sampleSpellsEmptyText == null) missingReferences.Add(nameof(_sampleSpellsEmptyText));
+                if (_iconPlaceholder == null) missingReferences.Add(nameof(_iconPlaceholder));
+                if (_bodyScrollRect == null) missingReferences.Add(nameof(_bodyScrollRect));
+                Debug.Error($"Class Info presentation references are incomplete; missing {string.Join(", ", missingReferences)}. Dynamic rendering is skipped until all ten references are assigned.");
+            }
+
             if (def == null)
             {
                 _classNameText.text = string.Empty;
                 _classDescriptionText.text = string.Empty;
                 _classIconImage.sprite = null;
+                _classIconImage.enabled = false;
+                if (_rolesText != null) _rolesText.text = string.Empty;
+                if (_strengthsText != null) _strengthsText.text = string.Empty;
+                if (_armorWeightText != null) _armorWeightText.text = string.Empty;
+                if (_weaponTypesText != null) _weaponTypesText.text = string.Empty;
+                if (_mechanicsText != null) _mechanicsText.text = string.Empty;
+                if (_sampleSpellsEmptyText != null)
+                {
+                    _sampleSpellsEmptyText.text = string.Empty;
+                    _sampleSpellsEmptyText.gameObject.SetActive(false);
+                }
+                if (_iconPlaceholder != null)
+                    _iconPlaceholder.SetActive(false);
                 return;
             }
 
             _classNameText.text = def.DisplayName;
-            _classDescriptionText.text = def.Description;
+            _classDescriptionText.text = def.Description ?? string.Empty;
             _classIconImage.sprite = def.Icon;
+            _classIconImage.enabled = def.Icon != null;
+            if (def.Icon != null)
+                _classIconImage.color = Color.white;
+            if (hasCompletePresentationReferences)
+                _iconPlaceholder.SetActive(def.Icon == null);
+
+            if (anyPresentationReferenceAssigned && !hasCompletePresentationReferences)
+            {
+                Refresh();
+                return;
+            }
+
+            if (hasCompletePresentationReferences)
+            {
+                if (!(_sampleSpellsContainer is RectTransform))
+                    throw new InvalidOperationException("Class Info sample-spells container must use a RectTransform.");
+
+                BindCreationPresentation(def);
+            }
+
             Refresh();
+            if (hasCompletePresentationReferences)
+            {
+                if (_bodyScrollRect.content != null)
+                    LayoutRebuilder.ForceRebuildLayoutImmediate(_bodyScrollRect.content);
+                _bodyScrollRect.verticalNormalizedPosition = 1f;
+            }
+        }
+
+        private void BindCreationPresentation(ClassDefinition def)
+        {
+            var roleLabels = new List<string>();
+            var roles = def.CreationRoles;
+            var seenRoles = new HashSet<ClassCreationRole>();
+            for (int i = 0; i < roles.Count; i++)
+            {
+                ClassCreationRole role = roles[i];
+                if (!Enum.IsDefined(typeof(ClassCreationRole), role) || !seenRoles.Add(role))
+                {
+                    Debug.Error($"Class '{def.DefinitionID}' has an invalid or duplicate creation role at index {i}; omitting it from Class Info.");
+                    continue;
+                }
+
+                roleLabels.Add(role switch
+                {
+                    ClassCreationRole.Tank => "Tank",
+                    ClassCreationRole.Healer => "Healer",
+                    ClassCreationRole.RangedDamage => "Ranged Damage",
+                    ClassCreationRole.MeleeDamage => "Melee Damage",
+                    _ => string.Empty
+                });
+            }
+            _rolesText.text = roleLabels.Count == 0 ? "Not authored" : string.Join(" / ", roleLabels);
+
+            var strengthLines = new List<string>();
+            var strengths = def.Strengths;
+            for (int i = 0; i < strengths.Count; i++)
+            {
+                if (string.IsNullOrWhiteSpace(strengths[i]))
+                {
+                    Debug.Error($"Class '{def.DefinitionID}' has a blank strength at index {i}; omitting it from Class Info.");
+                    continue;
+                }
+
+                strengthLines.Add($"• {strengths[i]}");
+            }
+            _strengthsText.text = strengthLines.Count == 0 ? "No strengths authored" : string.Join("\n", strengthLines);
+
+            ItemArmorWeightClass armor = def.PrimaryArmorWeight;
+            _armorWeightText.text = !Enum.IsDefined(typeof(ItemArmorWeightClass), armor) || armor == ItemArmorWeightClass.Cosmetic
+                ? "Not authored"
+                : armor.ToString();
+
+            var weaponLabels = new List<string>();
+            var weaponTypes = def.WeaponTypes;
+            for (int i = 0; i < weaponTypes.Count; i++)
+            {
+                if (!Enum.IsDefined(typeof(ItemWeaponType), weaponTypes[i]))
+                {
+                    Debug.Error($"Class '{def.DefinitionID}' has an undefined weapon type at index {i}; omitting it from Class Info.");
+                    continue;
+                }
+                weaponLabels.Add(weaponTypes[i].ToString());
+            }
+            _weaponTypesText.text = weaponLabels.Count == 0 ? "None authored" : string.Join(" / ", weaponLabels);
+            _mechanicsText.text = string.IsNullOrWhiteSpace(def.MechanicsDescription)
+                ? "Not authored"
+                : def.MechanicsDescription;
+
+            BindSampleSpells(def);
+        }
+
+        private void BindSampleSpells(ClassDefinition def)
+        {
+            IReadOnlyList<SpellDefinition> sampleSpells = def.SampleSpells;
+            var seenSpells = new HashSet<SpellDefinition>();
+            int renderedCount = 0;
+            for (int i = 0; i < sampleSpells.Count; i++)
+            {
+                SpellDefinition spell = sampleSpells[i];
+                bool isClassSpell = spell != null && def.ClassSpellList != null &&
+                    def.ClassSpellList.Exists(classSpell => classSpell.spell == spell);
+                if (spell == null || !seenSpells.Add(spell) || !isClassSpell)
+                {
+                    Debug.Error($"Class '{def.DefinitionID}' has an invalid sample spell reference at index {i}; omitting it from Class Info.");
+                    continue;
+                }
+
+                UI_CC_SampleSpellEntry entry = Instantiate(_sampleSpellEntryPrefab, _sampleSpellsContainer);
+                try
+                {
+                    entry.Bind(spell);
+                    _sampleSpellEntries.Add(entry);
+                    renderedCount++;
+                }
+                catch
+                {
+                    entry.gameObject.SetActive(false);
+                    Destroy(entry.gameObject);
+                    throw;
+                }
+            }
+
+            _sampleSpellsEmptyText.text = renderedCount == 0 ? "No sample spells authored" : string.Empty;
+            _sampleSpellsEmptyText.gameObject.SetActive(renderedCount == 0);
+        }
+
+        private void ClearSampleSpellEntries()
+        {
+            for (int i = _sampleSpellEntries.Count - 1; i >= 0; i--)
+            {
+                UI_CC_SampleSpellEntry entry = _sampleSpellEntries[i];
+                if (entry == null)
+                    continue;
+
+                entry.gameObject.SetActive(false);
+                Destroy(entry.gameObject);
+            }
+            _sampleSpellEntries.Clear();
+        }
+
+        private void ClearAvailablePresentationValues()
+        {
+            if (_rolesText != null) _rolesText.text = string.Empty;
+            if (_strengthsText != null) _strengthsText.text = string.Empty;
+            if (_armorWeightText != null) _armorWeightText.text = string.Empty;
+            if (_weaponTypesText != null) _weaponTypesText.text = string.Empty;
+            if (_mechanicsText != null) _mechanicsText.text = string.Empty;
+            if (_sampleSpellsEmptyText != null)
+            {
+                _sampleSpellsEmptyText.text = string.Empty;
+                _sampleSpellsEmptyText.gameObject.SetActive(false);
+            }
         }
     }
 }

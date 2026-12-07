@@ -46,6 +46,15 @@ namespace Game.Shared.Data
         public Color color;
     }
 
+    /// <summary>Creation-screen role labels; not combat/equip authority.</summary>
+    public enum ClassCreationRole
+    {
+        Tank = 0,
+        Healer = 1,
+        RangedDamage = 2,
+        MeleeDamage = 3
+    }
+
     /// <summary>
     /// Defines a player class (e.g. Warrior, Mage, Ranger).
     /// </summary>
@@ -79,6 +88,17 @@ namespace Game.Shared.Data
         [DefinitionEditorField("General", 0, 40)]
         [SerializeField, FormerlySerializedAs("classBehaviour")] private ClassBehaviour _classBehaviour;
 
+        [DefinitionEditorField("Creation Presentation", 70, 10)]
+        [SerializeField] private List<ClassCreationRole> _creationRoles = new();
+        [DefinitionEditorField("Creation Presentation", 70, 20)]
+        [SerializeField] private List<string> _strengths = new();
+        [DefinitionEditorField("Creation Presentation", 70, 30)]
+        [SerializeField] private ItemArmorWeightClass _primaryArmorWeight;
+        [DefinitionEditorField("Creation Presentation", 70, 40)]
+        [SerializeField, TextArea(3, 5)] private string _mechanicsDescription;
+        [DefinitionEditorField("Creation Presentation", 70, 50)]
+        [SerializeField] private List<SpellDefinition> _sampleSpells = new();
+
         /// <summary>
         /// Detailed description of this class.
         /// </summary>
@@ -107,6 +127,16 @@ namespace Game.Shared.Data
         public IReadOnlyList<ClassSpecialisation> Specialisations => _specialisations;
         /// <summary>Gets the class behaviour.</summary>
         public ClassBehaviour ClassBehaviour => _classBehaviour;
+        /// <summary>Gets the authored character-creation role labels.</summary>
+        public IReadOnlyList<ClassCreationRole> CreationRoles => _creationRoles;
+        /// <summary>Gets the authored qualitative class strengths.</summary>
+        public IReadOnlyList<string> Strengths => _strengths;
+        /// <summary>Gets the descriptive primary armour presentation.</summary>
+        public ItemArmorWeightClass PrimaryArmorWeight => _primaryArmorWeight;
+        /// <summary>Gets the authored mechanics overview.</summary>
+        public string MechanicsDescription => _mechanicsDescription;
+        /// <summary>Gets the curated sample spells for character creation.</summary>
+        public IReadOnlyList<SpellDefinition> SampleSpells => _sampleSpells;
 
         protected override string AssetPrefix => "Class";
 
@@ -149,6 +179,40 @@ namespace Game.Shared.Data
                         talent.AddAssociatedSpecialisation(spec);
                     }
                 }
+            }
+
+            var seenRoles = new HashSet<ClassCreationRole>();
+            for (int i = 0; i < _creationRoles.Count; i++)
+            {
+                ClassCreationRole role = _creationRoles[i];
+                if (!Enum.IsDefined(typeof(ClassCreationRole), role))
+                    Debug.LogWarning($"Class {DefinitionID} has an undefined creation role at index {i}: {(int)role}.");
+                else if (!seenRoles.Add(role))
+                    Debug.LogWarning($"Class {DefinitionID} has duplicate creation role '{role}' at index {i}.");
+            }
+
+            for (int i = 0; i < _strengths.Count; i++)
+            {
+                if (string.IsNullOrWhiteSpace(_strengths[i]))
+                    Debug.LogWarning($"Class {DefinitionID} has a blank creation strength at index {i}.");
+            }
+
+            var seenSampleSpells = new HashSet<SpellDefinition>();
+            for (int i = 0; i < _sampleSpells.Count; i++)
+            {
+                SpellDefinition spell = _sampleSpells[i];
+                if (spell == null)
+                {
+                    Debug.LogWarning($"Class {DefinitionID} has a null sample spell at index {i}.");
+                    continue;
+                }
+
+                if (!seenSampleSpells.Add(spell))
+                    Debug.LogWarning($"Class {DefinitionID} has duplicate sample spell '{spell.DefinitionID}' at index {i}.");
+
+                bool isClassSpell = _classSpellList != null && _classSpellList.Exists(classSpell => classSpell.spell == spell);
+                if (!isClassSpell)
+                    Debug.LogWarning($"Class {DefinitionID} sample spell '{spell.DefinitionID}' is not in the class spell list.");
             }
         }
     }
