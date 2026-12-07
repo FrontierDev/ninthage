@@ -89,13 +89,6 @@ namespace Game.Shared.Data
         /// <summary>Gets the base stats for the race.</summary>
         public IReadOnlyList<ActorStatBaseEntry> BaseStats => _baseStats;
 
-        [DefinitionEditorField("Growth", 30, 20, Renderer = "RaceStatGrowth")]
-        [SerializeField]
-        private List<RaceStatGrowth> _statGrowthPerLevel = new();
-
-        /// <summary>Gets racial stat growth applied for each level after level one.</summary>
-        public IReadOnlyList<RaceStatGrowth> StatGrowthPerLevel => _statGrowthPerLevel;
-
         /// <summary>
         /// Detailed description of this race.
         /// </summary>
@@ -116,44 +109,6 @@ namespace Game.Shared.Data
         {
             if (!base.IsValid())
                 return false;
-            if (_statGrowthPerLevel == null)
-            {
-                Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a null stat growth list.");
-                return false;
-            }
-
-            var growthStatIDs = new HashSet<string>();
-            ActorStatDefinitionLibrary statLibrary = _statGrowthPerLevel.Count > 0
-                ? ActorStatDefinitionLibrary.Instance
-                : null;
-            foreach (RaceStatGrowth growth in _statGrowthPerLevel)
-            {
-                if (growth.Stat == null)
-                {
-                    Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has stat growth with no stat definition.");
-                    return false;
-                }
-
-                if (float.IsNaN(growth.FlatPerLevel) || float.IsInfinity(growth.FlatPerLevel))
-                {
-                    Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has non-finite growth for stat '{growth.Stat.DefinitionID}'.");
-                    return false;
-                }
-
-                if (string.IsNullOrWhiteSpace(growth.Stat.DefinitionID) ||
-                    !ReferenceEquals(statLibrary.GetDefinition(growth.Stat.DefinitionID), growth.Stat))
-                {
-                    Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has noncanonical stat growth reference '{growth.Stat.DefinitionID}'.");
-                    return false;
-                }
-
-                if (!growthStatIDs.Add(growth.Stat.DefinitionID))
-                {
-                    Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has duplicate growth for stat '{growth.Stat.DefinitionID}'.");
-                    return false;
-                }
-            }
-
             if (_disallowedClasses == null)
             {
                 Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a null disallowed classes list");
