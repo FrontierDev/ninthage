@@ -4698,8 +4698,8 @@ RectTransform:
   m_Children:
   - {fileID: 8319706279297388468}
   - {fileID: 7019937869632651826}
-  - {fileID: 8370710759989922719}
   - {fileID: 4143912732068211396}
+  - {fileID: 8370710759989922719}
   - {fileID: 2925157806242836881}
   - {fileID: 5082143687171869393}
   - {fileID: 5857444069497452236}
@@ -4930,21 +4930,21 @@ MonoBehaviour:
   - _target: {fileID: 7809604434704507697}
     _applySpacing: 1
     _spacingMetric: 1
-    _applyPadding: 1
-    _paddingMetric: 3
-  - _target: {fileID: 8302245322981934204}
-    _applySpacing: 1
-    _spacingMetric: 0
-    _applyPadding: 0
-    _paddingMetric: 3
-  - _target: {fileID: 7297241538763012656}
-    _applySpacing: 1
-    _spacingMetric: 0
     _applyPadding: 0
     _paddingMetric: 3
   - _target: {fileID: 8356007015448482012}
     _applySpacing: 1
     _spacingMetric: 0
+    _applyPadding: 0
+    _paddingMetric: 3
+  - _target: {fileID: 7128955055348258428}
+    _applySpacing: 1
+    _spacingMetric: 2
+    _applyPadding: 0
+    _paddingMetric: 3
+  - _target: {fileID: 41856673512976986}
+    _applySpacing: 1
+    _spacingMetric: 2
     _applyPadding: 0
     _paddingMetric: 3
   _gridLayoutBindings: []
@@ -6597,8 +6597,8 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0}
   m_AnchorMax: {x: 1, y: 1}
-  m_AnchoredPosition: {x: 0, y: -128}
-  m_SizeDelta: {x: -32, y: -144}
+  m_AnchoredPosition: {x: 0, y: -112}
+  m_SizeDelta: {x: -32, y: -128}
   m_Pivot: {x: 0.5, y: 1}
 --- !u!222 &900000000000001024
 CanvasRenderer:
@@ -11706,7 +11706,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 1}
   m_AnchorMax: {x: 0, y: 1}
-  m_AnchoredPosition: {x: 16, y: -469.76996}
+  m_AnchoredPosition: {x: 16, y: -464.63995}
   m_SizeDelta: {x: 336, y: 0}
   m_Pivot: {x: 0, y: 1}
 --- !u!114 &8356007015448482012
@@ -15242,6 +15242,7 @@ GameObject:
   - component: {fileID: 7643150224350096601}
   - component: {fileID: 8156589950878210834}
   - component: {fileID: 3282097595858880595}
+  - component: {fileID: 8114008810928985837}
   m_Layer: 5
   m_Name: Culture Value
   m_TagString: Untagged
@@ -15362,12 +15363,32 @@ MonoBehaviour:
   m_VertexBufferAutoSizeReduction: 0
   m_useMaxVisibleDescender: 1
   m_pageToDisplay: 1
-  m_margin: {x: 16, y: 0, z: 16, w: 16}
+  m_margin: {x: 0, y: 0, z: 0, w: 0}
   m_isUsingLegacyAnimationComponent: 0
   m_isVolumetricText: 0
   m_hasFontAssetChanged: 0
   m_baseMaterial: {fileID: 0}
   m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
+--- !u!114 &8114008810928985837
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2271286018058945576}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 306cc8c2b49d7114eaa3623786fc2126, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.LayoutElement
+  m_IgnoreLayout: 0
+  m_MinWidth: 0
+  m_MinHeight: -1
+  m_PreferredWidth: -1
+  m_PreferredHeight: -1
+  m_FlexibleWidth: 1
+  m_FlexibleHeight: 0
+  m_LayoutPriority: 1
 --- !u!1 &2365338291855012690
 GameObject:
   m_ObjectHideFlags: 0
@@ -18765,6 +18786,7 @@ GameObject:
   - component: {fileID: 2683541370552247575}
   - component: {fileID: 1961824200427462883}
   - component: {fileID: 1809629660713429759}
+  - component: {fileID: 8848955967210510050}
   m_Layer: 5
   m_Name: Homeland Heading
   m_TagString: Untagged
@@ -18885,12 +18907,32 @@ MonoBehaviour:
   m_VertexBufferAutoSizeReduction: 0
   m_useMaxVisibleDescender: 1
   m_pageToDisplay: 1
-  m_margin: {x: 16, y: 0, z: 16, w: 16}
+  m_margin: {x: 0, y: 0, z: 0, w: 0}
   m_isUsingLegacyAnimationComponent: 0
   m_isVolumetricText: 0
   m_hasFontAssetChanged: 0
   m_baseMaterial: {fileID: 0}
   m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
+--- !u!114 &8848955967210510050
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2816436439062176066}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 306cc8c2b49d7114eaa3623786fc2126, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.LayoutElement
+  m_IgnoreLayout: 0
+  m_MinWidth: 132
+  m_MinHeight: -1
+  m_PreferredWidth: 132
+  m_PreferredHeight: -1
+  m_FlexibleWidth: 0
+  m_FlexibleHeight: 0
+  m_LayoutPriority: 1
 --- !u!1 &2834488170146616928
 GameObject:
   m_ObjectHideFlags: 0
@@ -19234,10 +19276,10 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.VerticalLayoutGroup
   m_Padding:
-    m_Left: 16
-    m_Right: 16
-    m_Top: 16
-    m_Bottom: 16
+    m_Left: 0
+    m_Right: 0
+    m_Top: 0
+    m_Bottom: 0
   m_ChildAlignment: 0
   m_Spacing: 8
   m_ChildForceExpandWidth: 1
@@ -25992,6 +26034,7 @@ GameObject:
   - component: {fileID: 84996704085881378}
   - component: {fileID: 5675189600556028368}
   - component: {fileID: 6926955732508990605}
+  - component: {fileID: 839606315415779599}
   m_Layer: 5
   m_Name: Culture Heading
   m_TagString: Untagged
@@ -26112,12 +26155,32 @@ MonoBehaviour:
   m_VertexBufferAutoSizeReduction: 0
   m_useMaxVisibleDescender: 1
   m_pageToDisplay: 1
-  m_margin: {x: 16, y: 0, z: 16, w: 16}
+  m_margin: {x: 0, y: 0, z: 0, w: 0}
   m_isUsingLegacyAnimationComponent: 0
   m_isVolumetricText: 0
   m_hasFontAssetChanged: 0
   m_baseMaterial: {fileID: 0}
   m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
+--- !u!114 &839606315415779599
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4041007137343771181}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 306cc8c2b49d7114eaa3623786fc2126, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.LayoutElement
+  m_IgnoreLayout: 0
+  m_MinWidth: 132
+  m_MinHeight: -1
+  m_PreferredWidth: 132
+  m_PreferredHeight: -1
+  m_FlexibleWidth: 0
+  m_FlexibleHeight: 0
+  m_LayoutPriority: 1
 --- !u!1 &4073678258330542753
 GameObject:
   m_ObjectHideFlags: 0
@@ -32719,7 +32782,7 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 2610457050322407347}
-  - component: {fileID: 8302245322981934204}
+  - component: {fileID: 7128955055348258428}
   m_Layer: 0
   m_Name: Homeland Row
   m_TagString: Untagged
@@ -32748,7 +32811,7 @@ RectTransform:
   m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 0, y: 0}
   m_Pivot: {x: 0, y: 1}
---- !u!114 &8302245322981934204
+--- !u!114 &7128955055348258428
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -32757,17 +32820,17 @@ MonoBehaviour:
   m_GameObject: {fileID: 5079659394621808728}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 59f8146938fff824cb5fd77236b75775, type: 3}
+  m_Script: {fileID: 11500000, guid: 30649d3a9faa99c48a7b1166b86bf2a0, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.VerticalLayoutGroup
+  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.HorizontalLayoutGroup
   m_Padding:
     m_Left: 0
     m_Right: 0
     m_Top: 0
     m_Bottom: 0
   m_ChildAlignment: 0
-  m_Spacing: 4
-  m_ChildForceExpandWidth: 1
+  m_Spacing: 12
+  m_ChildForceExpandWidth: 0
   m_ChildForceExpandHeight: 0
   m_ChildControlWidth: 1
   m_ChildControlHeight: 1
@@ -41256,7 +41319,7 @@ MonoBehaviour:
   m_fontSizeMin: 18
   m_fontSizeMax: 72
   m_fontStyle: 0
-  m_HorizontalAlignment: 1
+  m_HorizontalAlignment: 2
   m_VerticalAlignment: 256
   m_textAlignment: 65535
   m_characterSpacing: 0
@@ -41288,7 +41351,7 @@ MonoBehaviour:
   m_VertexBufferAutoSizeReduction: 0
   m_useMaxVisibleDescender: 1
   m_pageToDisplay: 1
-  m_margin: {x: 16, y: 0, z: 16, w: 16}
+  m_margin: {x: 0, y: 0, z: 0, w: 0}
   m_isUsingLegacyAnimationComponent: 0
   m_isVolumetricText: 0
   m_hasFontAssetChanged: 0
@@ -54638,6 +54701,7 @@ GameObject:
   - component: {fileID: 2948928738000004768}
   - component: {fileID: 3752242362020091889}
   - component: {fileID: 457143667578643635}
+  - component: {fileID: 1857116500196411692}
   m_Layer: 5
   m_Name: Homeland Value
   m_TagString: Untagged
@@ -54758,12 +54822,32 @@ MonoBehaviour:
   m_VertexBufferAutoSizeReduction: 0
   m_useMaxVisibleDescender: 1
   m_pageToDisplay: 1
-  m_margin: {x: 16, y: 0, z: 16, w: 16}
+  m_margin: {x: 0, y: 0, z: 0, w: 0}
   m_isUsingLegacyAnimationComponent: 0
   m_isVolumetricText: 0
   m_hasFontAssetChanged: 0
   m_baseMaterial: {fileID: 0}
   m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
+--- !u!114 &1857116500196411692
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8709002382706788614}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 306cc8c2b49d7114eaa3623786fc2126, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.LayoutElement
+  m_IgnoreLayout: 0
+  m_MinWidth: 0
+  m_MinHeight: -1
+  m_PreferredWidth: -1
+  m_PreferredHeight: -1
+  m_FlexibleWidth: 1
+  m_FlexibleHeight: 0
+  m_LayoutPriority: 1
 --- !u!1 &8714314033822182884
 GameObject:
   m_ObjectHideFlags: 0
@@ -56609,7 +56693,7 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 8864113325108258421}
-  - component: {fileID: 7297241538763012656}
+  - component: {fileID: 41856673512976986}
   m_Layer: 0
   m_Name: Culture Row
   m_TagString: Untagged
@@ -56638,7 +56722,7 @@ RectTransform:
   m_AnchoredPosition: {x: 0, y: 0}
   m_SizeDelta: {x: 0, y: 0}
   m_Pivot: {x: 0, y: 1}
---- !u!114 &7297241538763012656
+--- !u!114 &41856673512976986
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -56647,17 +56731,17 @@ MonoBehaviour:
   m_GameObject: {fileID: 8993650319725478887}
   m_Enabled: 1
   m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 59f8146938fff824cb5fd77236b75775, type: 3}
+  m_Script: {fileID: 11500000, guid: 30649d3a9faa99c48a7b1166b86bf2a0, type: 3}
   m_Name: 
-  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.VerticalLayoutGroup
+  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.HorizontalLayoutGroup
   m_Padding:
     m_Left: 0
     m_Right: 0
     m_Top: 0
     m_Bottom: 0
   m_ChildAlignment: 0
-  m_Spacing: 4
-  m_ChildForceExpandWidth: 1
+  m_Spacing: 12
+  m_ChildForceExpandWidth: 0
   m_ChildForceExpandHeight: 0
   m_ChildControlWidth: 1
   m_ChildControlHeight: 1
