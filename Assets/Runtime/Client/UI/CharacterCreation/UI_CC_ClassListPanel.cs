@@ -57,24 +57,6 @@ namespace Game.Client.UI
         {
             Initialize();
             base.Show();
-            if (CharacterCreationManager.Instance != null && CharacterCreationManager.Instance.GetCurrentClassID() != "")
-            {
-                UI_CharacterCreationWindow.Instance.ShowPanel("ClassInfo");
-            }
-            else
-            {
-                UI_CC_NextStageButton.Instance?.Hide();
-            }
-
-            UI_CC_NextStageButton.Instance?.SetCurrentPanel("ClassSelection");
-        }
-
-        /// <inheritdoc/>
-        public override void Hide()
-        {
-            base.Hide();
-            if (CharacterCreationManager.Instance == null || CharacterCreationManager.Instance.GetCurrentClassID() == "")
-                UI_CharacterCreationWindow.Instance.HidePanel("ClassInfo");
         }
 
         /// <summary>
@@ -103,8 +85,7 @@ namespace Game.Client.UI
 
         private void OnClassSelected(ClassDefinition def)
         {
-            // Show the next stage button.
-            UI_CC_NextStageButton.Instance.SetNextPanel("FinalizeCharacter");
+            UI_CharacterCreationWindow.Instance.RefreshStage();
         }
     }
 }

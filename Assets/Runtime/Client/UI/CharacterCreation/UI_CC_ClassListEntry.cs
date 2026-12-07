@@ -33,12 +33,18 @@ namespace Game.Client.UI
             UI_CharacterCreationWindow.Instance.onClassSelected += OnClassSelected;
         }
 
+        private void OnDestroy()
+        {
+            if (UI_CharacterCreationWindow.Instance != null)
+                UI_CharacterCreationWindow.Instance.onClassSelected -= OnClassSelected;
+        }
+
         /// <summary>
         /// Handles the <c>OnClassSelected</c> callback.
         /// </summary>
         public void OnClassSelected(ClassDefinition def)
         {
-            if (def.DefinitionID == classDefinition.DefinitionID) Focus();
+            if (def != null && def.DefinitionID == classDefinition.DefinitionID) Focus();
             else Unfocus();
         }
 

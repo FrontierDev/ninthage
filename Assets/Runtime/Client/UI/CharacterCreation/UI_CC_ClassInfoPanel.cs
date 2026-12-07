@@ -25,15 +25,22 @@ namespace Game.Client.UI
             UI_CharacterCreationWindow.Instance.onClassSelected += OnClassSelected;
         }
 
+        private void OnDestroy()
+        {
+            if (UI_CharacterCreationWindow.Instance != null)
+                UI_CharacterCreationWindow.Instance.onClassSelected -= OnClassSelected;
+        }
+
         private void OnClassSelected(ClassDefinition def)
         {
             if (def == null)
             {
-                Hide();
+                _classNameText.text = string.Empty;
+                _classDescriptionText.text = string.Empty;
+                _classIconImage.sprite = null;
                 return;
             }
 
-            Show();
             _classNameText.text = def.DisplayName;
             _classDescriptionText.text = def.Description;
             _classIconImage.sprite = def.Icon;

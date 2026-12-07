@@ -33,13 +33,19 @@ namespace Game.Client.UI
             UI_CharacterCreationWindow.Instance.onRaceSelected += OnRaceSelected;
         }
 
+        private void OnDestroy()
+        {
+            if (UI_CharacterCreationWindow.Instance != null)
+                UI_CharacterCreationWindow.Instance.onRaceSelected -= OnRaceSelected;
+        }
+
         /// <summary>
         /// Handles the <c>OnRaceSelected</c> callback.
         /// </summary>
         public void OnRaceSelected(RaceDefinition def)
         {
             // Focus the selected entry and unfocus others.
-            if (def.DefinitionID == raceDefinition.DefinitionID) Focus();
+            if (def != null && def.DefinitionID == raceDefinition.DefinitionID) Focus();
             else Unfocus();
         }
 

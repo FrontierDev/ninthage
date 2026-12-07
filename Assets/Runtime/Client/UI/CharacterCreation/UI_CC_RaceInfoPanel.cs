@@ -25,15 +25,22 @@ namespace Game.Client.UI
             UI_CharacterCreationWindow.Instance.onRaceSelected += OnRaceSelected;
         }
 
+        private void OnDestroy()
+        {
+            if (UI_CharacterCreationWindow.Instance != null)
+                UI_CharacterCreationWindow.Instance.onRaceSelected -= OnRaceSelected;
+        }
+
         private void OnRaceSelected(RaceDefinition def)
         {
             if (def == null)
             {
-                Hide();
+                _raceNameText.text = string.Empty;
+                _raceDescriptionText.text = string.Empty;
+                _raceIconImage.sprite = null;
                 return;
             }
 
-            Show();
             _raceNameText.text = def.DisplayName;
             _raceDescriptionText.text = def.Description;
             _raceIconImage.sprite = def.Icon;

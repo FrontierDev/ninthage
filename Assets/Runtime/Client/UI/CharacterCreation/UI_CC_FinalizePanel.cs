@@ -38,9 +38,17 @@ namespace Game.Client.UI
         public override void Show()
         {
             base.Show();
-            UI_CC_NextStageButton.Instance.SetCurrentPanel("FinalizeCharacter");
-            UI_CC_NextStageButton.Instance.Hide();
+            foreach (UI_CC_CreateButton createButton in GetComponentsInChildren<UI_CC_CreateButton>(true))
+                createButton.Hide();
+        }
 
+        /// <summary>
+        /// Clears name input for a new character-creation session.
+        /// </summary>
+        public void ResetForNewCreation()
+        {
+            if (_nameInput != null)
+                _nameInput.SetTextWithoutNotify(string.Empty);
         }
 
         /// <summary>Splits the presentation-only name input into two nonempty ASCII-space-separated parts.</summary>

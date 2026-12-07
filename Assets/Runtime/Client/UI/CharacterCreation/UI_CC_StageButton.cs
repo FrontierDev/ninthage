@@ -1,5 +1,5 @@
 using UnityEngine;
-using UnityEngine.Serialization;
+using UnityEngine.UI;
 
 namespace Game.Client.UI
 {
@@ -8,21 +8,42 @@ namespace Game.Client.UI
     /// </summary>
     public class UI_CC_StageButton : UI_Button
     {
-        [FormerlySerializedAs("openPanels")]
-        [SerializeField] private string[] _openPanels;
-        [FormerlySerializedAs("closePanels")]
-        [SerializeField] private string[] _closePanels;
+        private static readonly Color ACTIVE_STAGE_COLOR = new Color32(203, 176, 120, 255);
+
+        [SerializeField] private UI_CharacterCreationWindow.CreationStage _targetStage;
+
+        private Color _defaultDisabledColor;
+
+        public UI_CharacterCreationWindow.CreationStage TargetStage => _targetStage;
+
+        private void Awake()
+        {
+            if (button != null)
+                _defaultDisabledColor = button.colors.disabledColor;
+        }
 
         /// <inheritdoc/>
         public override void OnClick(UnityEngine.EventSystems.PointerEventData eventData)
         {
-            foreach (var panel in _closePanels)
-                UI_CharacterCreationWindow.Instance.HidePanel(panel);
-
-            foreach (var panel in _openPanels)
-                UI_CharacterCreationWindow.Instance.ShowPanel(panel);
+            if (UI_CharacterCreationWindow.Instance == null ||
+                !UI_CharacterCreationWindow.Instance.TrySetStage(_targetStage))
+            {
+                return;
+            }
 
             base.OnClick(eventData); // Play SFX if assigned in the inspector.
+        }
+
+        public void UpdateStageState(UI_CharacterCreationWindow.CreationStage currentStage, bool available)
+        {
+            if (button == null)
+                return;
+
+            bool isCurrent = _targetStage == currentStage;
+            ColorBlock colors = button.colors;
+            colors.disabledColor = isCurrent ? ACTIVE_STAGE_COLOR : _defaultDisabledColor;
+            button.colors = colors;
+            button.interactable = available && !isCurrent;
         }
     }
 }

@@ -2,6 +2,8 @@
 
 Implement the task described in `task.md`.
 
+When the user updates `task.md` and requests implementation, treat that request as confirmation that its listed blocking issues have been implemented and owner-validated.
+
 1. Read `AGENTS.md`, relevant project documentation and the existing implementation before making changes.
 2. Identify the root cause, affected systems and any dependencies.
 3. Implement the complete task, including all requirements and acceptance criteria.

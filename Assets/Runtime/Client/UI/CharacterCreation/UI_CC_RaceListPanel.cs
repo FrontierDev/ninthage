@@ -51,24 +51,6 @@ namespace Game.Client.UI
         {
             Initialize();
             base.Show();
-            if (CharacterCreationManager.Instance != null && CharacterCreationManager.Instance.GetCurrentRaceID() != "")
-            {
-                UI_CharacterCreationWindow.Instance.ShowPanel("RaceInfo");
-            }
-            else
-            {
-                UI_CC_NextStageButton.Instance?.Hide();
-            }
-
-            UI_CC_NextStageButton.Instance?.SetCurrentPanel("RaceSelection");
-        }
-
-        /// <inheritdoc/>
-        public override void Hide()
-        {
-            base.Hide();
-            if (CharacterCreationManager.Instance == null || CharacterCreationManager.Instance.GetCurrentRaceID() == "")
-                UI_CharacterCreationWindow.Instance.HidePanel("RaceInfo");
         }
 
         /// <inheritdoc/>
@@ -87,6 +69,9 @@ namespace Game.Client.UI
             int _index = 0;
             foreach (var raceDef in _raceDefinitionLibrary.GetAllDefinitions())
             {
+                if (raceDef == null || !raceDef.IsPlayable)
+                    continue;
+
                 var entryObj = GameObject.Instantiate(_entryPrefab, _contentContainer.transform);
                 var entry = entryObj.GetComponent<UI_ListEntry>() as UI_CC_RaceListEntry;
                 if (entry == null)
@@ -103,8 +88,7 @@ namespace Game.Client.UI
 
         private void OnRaceSelected(RaceDefinition def)
         {
-            // Show the next stage button.
-            UI_CC_NextStageButton.Instance.SetNextPanel("ClassSelection");
+            UI_CharacterCreationWindow.Instance.RefreshStage();
         }
     }
 }

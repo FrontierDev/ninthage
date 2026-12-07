@@ -33,6 +33,11 @@ namespace Game.Client
 
         private bool _creationRequestPending;
 
+        /// <summary>
+        /// Gets whether a character-creation request is awaiting its server result.
+        /// </summary>
+        public bool IsCreationRequestPending => _creationRequestPending;
+
         private void Awake()
         {
             if (_instance != null)
@@ -45,9 +50,11 @@ namespace Game.Client
             CharacterSelectionManager.RegisterCharacterBackgroundCamera(_sceneCamera);
             _selectedRaceID = string.Empty;
             _selectedClassID = string.Empty;
+            _creationRequestPending = false;
             CharacterSelectionManager.SelectDefaultCharacterBackground(_sceneCamera);
 
             _characterCreationWindow = UI.UI_CharacterCreationWindow.Instance;
+            _characterCreationWindow.BeginCreation();
             _characterCreationWindow.ShowImmediate();
 
             // Subscribe to character creation-related events.

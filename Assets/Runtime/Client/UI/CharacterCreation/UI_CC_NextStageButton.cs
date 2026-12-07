@@ -14,52 +14,42 @@ namespace Game.Client.UI
         /// </summary>
         public static UI_CC_NextStageButton Instance => _instance;
 
-        private string _currentPanel;
-        private string _nextPanel;
-
         private void Awake()
         {
-            if (_instance != null) return;
+            if (_instance != null && _instance != this) return;
             _instance = this;
             Hide();
         }
 
         private void OnDestroy()
         {
+            if (!ReferenceEquals(_instance, this))
+                return;
+
             _instance = null;
         }
 
         /// <inheritdoc/>
         public override void OnClick(UnityEngine.EventSystems.PointerEventData eventData)
         {
-            if (string.IsNullOrEmpty(_nextPanel)) return;
-            if (UI_CharacterCreationWindow.Instance == null) return;
+            if (UI_CharacterCreationWindow.Instance == null)
+                return;
 
-            if (!string.IsNullOrEmpty(_currentPanel))
-                UI_CharacterCreationWindow.Instance.HidePanel(_currentPanel);
-
-            UI_CharacterCreationWindow.Instance.ShowPanel(_nextPanel);
-            _currentPanel = _nextPanel;
+            var nextStage = (UI_CharacterCreationWindow.CreationStage)
+                ((int)UI_CharacterCreationWindow.Instance.CurrentStage + 1);
+            if (!UI_CharacterCreationWindow.Instance.TrySetStage(nextStage))
+                return;
 
             base.OnClick(eventData); // Play SFX if assigned in the inspector.
         }
 
         /// <summary>
-        /// Sets the value managed by <c>SetCurrentPanel</c>.
+        /// Shows or hides this control based on whether the next stage is available.
         /// </summary>
-        public void SetCurrentPanel(string panelName)
+        public void SetAvailable(bool available)
         {
-            _currentPanel = panelName;
-        }
-
-        /// <summary>
-        /// Sets the value managed by <c>SetNextPanel</c>.
-        /// </summary>
-        public void SetNextPanel(string panelName)
-        {
-            _nextPanel = panelName;
-
-            if (!IsVisible()) Show();
+            if (available) Show();
+            else Hide();
         }
     }
 }
