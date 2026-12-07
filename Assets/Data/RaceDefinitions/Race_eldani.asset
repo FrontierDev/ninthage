@@ -22,6 +22,10 @@ MonoBehaviour:
   _defaultPVPFaction: {fileID: 11400000, guid: 685f2c400d9dddd4dad8784eb4d17cb7, type: 2}
   _characterSelectionBackgroundScenePath: Assets/Runtime/Client/Scenes/CharacterSelection/CharacterSelectionBackground_eldani.unity
   _disallowedClasses: []
+  _homeland: Kingdom of Astonia
+  _culture: 
+  _creationIllustration: {fileID: 21300000, guid: 9074ff0589752e74bb25343efdd13bc8, type: 3}
+  _racialTraits: []
   _startingLocationID: wloc_test
   _startingReputations:
   - Faction: {fileID: 11400000, guid: 685f2c400d9dddd4dad8784eb4d17cb7, type: 2}
