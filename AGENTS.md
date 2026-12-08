@@ -20,37 +20,36 @@ When finished, provide a concise summary of:
 - Validation performed and results.
 - Any unresolved issues or limitations.
 
-## Unity Asset Authoring and Editor Restrictions
+## Mandatory separation: C# code and Unity assets
 
-Do not control the user's mouse, keyboard, desktop or Unity Editor GUI. Do not use Computer Use, desktop automation, or scripts that click/type in Editor windows. For Unity asset authoring, **NEVER generate, write, compile or execute C# scripts or snippets**, including temporary/off-repository scripts and Unity CLI `script eval`, `script eval_file`, or equivalent dynamic Editor-code execution. These are prohibited even when they leave no tracked files. Use native, documented Unity CLI asset/component/GameObject/prefab commands or safe focused serialized YAML edits instead. Ordinary gameplay/editor C# implementation belongs only to a separately assigned VS Code C# issue; this prohibition applies to Codex asset-authoring execution.
+Each implementation assignment must modify **only one** of these categories, even when both use **VS Code** as the execution environment:
 
-For project-owned Unity scenes, prefabs, materials, ScriptableObject assets and other serialized content, choose the **least risky suitable authoring method**, rather than imposing a blanket method restriction:
+- **C# implementation issue:** `**Execution environment:** VS Code`; modify only approved `.cs` files and the necessary companion `.cs.meta` of new/moved/renamed scripts. **Do not modify Unity content assets.**
+- **Unity-asset authoring issue:** `**Execution environment:** VS Code`; **directly edit project-owned serialized Unity YAML text** (`.prefab`, `.unity`, `.asset`, `.mat`, serialized shader/material assets and necessary asset `.meta`) using the VS Code text-editing workflow. **Do not add/edit/remove C# source or `.cs.meta`** in this assignment. Binary/non-YAML content may only be imported or referenced where independently approved; do not pretend binary files can be safely authored as YAML.
 
-- **Direct serialized YAML edits are allowed** for small, deterministic, well-understood changes (for example changing existing component properties, RectTransform values, material references or serialized bindings). Preserve formatting, stable fileIDs, object references, prefab overrides and unrelated content. Do not reject direct YAML edits simply because a Unity CLI is available.
-- **Native Unity CLI commands are preferred** for substantial GameObject/component creation, reparenting, complex prefab or scene hierarchy reconstruction, or changes with many linked serialized references, where the installed first-class `asset`, `prefab`, `gameobject`, `component`, `authoring` or other documented non-script commands support the operation. Do **not** substitute a dynamically compiled C# script or Editor method-evaluation command when a native CLI operation is missing. For unsupported complex operations, use a safe focused YAML edit when possible; otherwise stop and report the exact capability gap.
-- Before invoking Unity tooling, inspect the **actual installed native CLI commands, Unity version and project compatibility**; do not assume a particular command, service, package or feature exists. Prefer the already available installation. Do not upgrade Unity, install incompatible helpers, change third-party packages or create C# fallback tooling as a workaround. When a native CLI operation is unavailable, an appropriately scoped direct YAML edit may still be the correct solution.
-- Inspect existing uncommitted changes first and **preserve them**. Before editing an asset, account for its existing `.meta` GUID, fileIDs, component links, nested prefab overrides and the exact objects in scope. Never wholesale regenerate a dirty prefab as a shortcut. If concurrent Editor changes would risk overwriting work, avoid concurrent writes and report the concrete conflict.
-- Review the focused final diff. Use targeted, supported native Unity CLI read-only validation only when it materially helps validate affected serialization or references; do not invoke script evaluation or introduce routine full-project batch compilation or test runs. Leave interactive Unity GUI inspection, Play Mode and owner acceptance to the user. Report what was and was not validated.
+Features requiring both categories must have **two separate, dependent GitHub issues with separate owner validation**, normally the C# contract first and the asset YAML second. Sharing an editor does not permit combining the changes.
 
-These rules govern **how** authorized assets may be edited; they do not grant permission to modify third-party assets or expand the approved task scope.
+## Unity asset authoring — VS Code direct YAML only
 
+**Author Unity content assets by editing their serialized YAML directly in VS Code, as used for World Selection issues #500 and #506.** This is the required approach for small property changes **and** substantial prefab/scene hierarchy construction, when the serialized structure can be changed safely. Do not write/compile/execute a C# program, Unity Editor script, dynamic snippet, temporary/off-repository `.cs` file, or other script to create or validate Unity assets. In particular, **NEVER call** `unity command script eval_file`, `unity command script eval`, or equivalent dynamic Editor-code evaluation. This ban applies even if the script produces no tracked files and is intended to be deleted immediately.
 
-## Unity CLI — Mandatory Connection Procedure
+**Do not use Unity CLI commands or Unity Editor APIs to write, build, regenerate, import, or modify Unity assets** as a substitute for direct YAML editing. No GUI/desktop/mouse/keyboard automation. Do not start a second Editor, install/upgrade Unity or Pipeline, change third-party packages, or generate fallback Editor tooling.
 
-For all Codex tasks involving Unity asset inspection or modification:
+Before making a YAML edit:
 
-1. Use the existing, running Unity Editor at `C:\Users\recip\Unity\NinthAge`, version `6000.3.10f1`.
-2. Run Unity CLI commands with **host execution permission**, outside the Codex sandbox. The sandbox cannot access the Editor discovery descriptor or localhost Pipeline server. Request host execution approval when required; do not assume permission is automatic.
-3. Before asset operations, verify connectivity using `unity status --format json`.
-4. Discover available native Editor commands using `unity command` and the installed Unity CLI skill. Do not invent commands or arguments, and do not invoke the `script` command family to execute C#.
-5. Use native, first-class Unity CLI asset-authoring commands where supported. Targeted YAML editing remains permitted when simpler, safer or when the required native command is missing. **Never generate or execute C# (even temporary or outside the repository), and never use `unity command script eval_file`, `script eval`, or equivalent dynamic C# execution.** If native commands and safe YAML cannot perform the task, report the blocker instead of falling back to scripting.
-6. Do not relaunch the Editor, repeat authentication, reinstall Unity Pipeline or upgrade Unity.
-7. Do not modify C# source in Codex asset issues.
-8. Preserve all unrelated uncommitted changes and follow the GitHub Issues and Workflow Guide.
+1. Read the **actual current target asset and its references** from the working tree; inspect pre-existing dirty changes before editing.
+2. Restrict changes to approved assets and hierarchy members. Preserve existing fileIDs, object/component identities, `.meta` GUIDs, prefab overrides, nested links, referenced script GUIDs, skins and unrelated work.
+3. For each new GameObject/component, author complete, valid Unity YAML records with unique fileIDs, correct `m_GameObject`, `m_Component`, `m_Father` and `m_Children` references, and correct serialized bindings. For new assets, create their required `.meta` with a unique GUID and retain external references.
+4. Review the focused YAML diff and inspect linked references. Use proportionate **read-only, non-script** static checks only where they materially establish integrity. Do not routinely run full-project compilation, Unity batch mode or broad test suites.
+5. The **owner** performs Unity import, visual Editor inspection, Play Mode and final acceptance. If a necessary operation cannot safely be performed by direct text editing, **stop that portion and describe the exact limitation**. Never switch to a CLI asset-writing or C# scripting workaround.
 
-The project already has Unity Pipeline `0.9.1-exp.1` installed and working.
+## Unity CLI — optional read-only inspection, never authoring
 
-If sandbox restrictions prevent connection, request host execution permission immediately. Do not interpret sandboxed `STATUS_NO_INSTANCES` or `STATUS_DESCRIPTOR_UNREADABLE` as evidence that Unity is not running.
+Unity CLI access is **not required before starting YAML edits**. If an issue explicitly calls for targeted read-only inspection and the installed CLI supports it, use the existing Unity 6000.3.10f1 Editor at `C:\Users\recip\Unity\NinthAge` with appropriate host permission; discover actual documented read-only commands rather than guessing syntax. The Codex sandbox may not access the Editor discovery descriptor or localhost Pipeline service; do not treat sandbox-only connection failure as proof the Editor is stopped.
+
+**Never use Unity CLI / Pipeline for asset writes or arbitrary code execution.** No obligatory `unity status`/command-discovery roundtrip for routine prefab editing, no Editor relaunch, authentication, package installation or change to the running Unity version. If optional inspection is unavailable, perform safe static reference checks and leave Unity validation to the owner.
+
+These rules govern **how** authorized assets may be edited; they never grant permission to modify third-party assets or expand an issue's approved scope.
 
 ## Mandatory: third-party code is read-only
 
