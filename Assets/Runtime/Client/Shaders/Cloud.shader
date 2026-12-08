@@ -18,6 +18,8 @@ Shader "Ninth Age/Cloud"
         _CloudType ("Cloud Type (0 Cumulus, 1 Stratus)", Range(0, 1)) = 0.5
         _CloudBaseSoftness ("Base Softness", Range(0.02, 0.5)) = 0.1
         _CloudTopSoftness ("Top Softness", Range(0.02, 0.7)) = 0.3
+        _CloudSelfShadowStrength ("Self Shadow Strength", Range(0, 1)) = 1
+        _CloudLightMaxDistance ("Light March Max Distance", Range(100, 8000)) = 2000
     }
 
     SubShader
@@ -56,6 +58,8 @@ Shader "Ninth Age/Cloud"
                 float _CloudType;
                 float _CloudBaseSoftness;
                 float _CloudTopSoftness;
+                float _CloudSelfShadowStrength;
+                float _CloudLightMaxDistance;
             CBUFFER_END
 
             TEXTURE3D(_CloudBaseNoise);
@@ -64,6 +68,7 @@ Shader "Ninth Age/Cloud"
             SAMPLER(sampler_CloudDetailNoise);
 
             #include "CloudDensity.hlsl"
+            #include "CloudLighting.hlsl"
 
             bool CloudInterval(float3 origin, float3 direction, float baseY, float topY,
                                float limit, out float enterT, out float exitT)
@@ -119,15 +124,24 @@ Shader "Ninth Age/Cloud"
                 float3 L = 0.0;
                 float maxDistance = clamp(_CloudMaxDistance,100.0,40000.0);
                 float phase = 0.45+0.55*pow(saturate(dot(ray,sunDirection)),8.0);
+                float shadowStrength = saturate(_CloudSelfShadowStrength);
+                bool hasSunlight = any(sunlight > 0.0);
                 [loop] for (int i=0;i<16;++i)
                 {
                     float t = enterT+(i+0.5)*dt;
                     float3 p = origin+ray*t;
                     float density = CloudDensity(p,baseY,thickness,scale,windOffset,stepWS);
                     density *= 1.0-smoothstep(0.75*maxDistance,maxDistance,t);
+                    if (density <= 0.0)
+                        continue;
                     float h = saturate((p.y-baseY)/thickness);
+                    float tau = 0.0;
+                    if (shadowStrength > 0.0 && hasSunlight)
+                        tau = CloudLightOpticalDepth(p,sunDirection,baseY,thickness,
+                                                    scale,windOffset,extinction);
+                    float direct = lerp(lerp(0.15,1.0,h),exp(-tau),shadowStrength);
                     float3 source = saturate(_CloudAmbient)*float3(0.76,0.84,1.0)
-                        + sunlight*phase*lerp(0.15,1.0,h);
+                        + sunlight*phase*direct;
                     float a = 1.0-exp(-extinction*density*dt);
                     L += T*a*source;
                     T *= 1.0-a;

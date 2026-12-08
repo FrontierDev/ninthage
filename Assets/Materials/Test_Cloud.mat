@@ -47,6 +47,8 @@ Material:
     - _CloudType: 0.5
     - _CloudBaseSoftness: 0.1
     - _CloudTopSoftness: 0.3
+    - _CloudSelfShadowStrength: 1
+    - _CloudLightMaxDistance: 2000
     m_Colors: []
   m_BuildTextureStacks: []
   m_AllowLocking: 1
