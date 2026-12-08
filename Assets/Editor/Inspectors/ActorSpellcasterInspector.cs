@@ -43,7 +43,7 @@ namespace Game.Editor.Inspectors
                 SpellOverride spellOverride = kvp.Value;
                 SpellDefinition definition = spellOverride.BaseDefinition;
 
-                string spellName = definition != null ? definition.SpellName : "(Unknown)";
+                string displayName = definition != null ? definition.DisplayName : "(Unknown)";
 
                 EditorGUILayout.BeginVertical(EditorStyles.helpBox);
 
@@ -54,7 +54,7 @@ namespace Game.Editor.Inspectors
                     var iconRect = GUILayoutUtility.GetRect(20, 20, GUILayout.Width(20));
                     GUI.DrawTexture(iconRect, definition.Icon.texture, ScaleMode.ScaleToFit);
                 }
-                EditorGUILayout.LabelField($"{spellName}", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField($"{displayName}", EditorStyles.boldLabel);
                 EditorGUILayout.EndHorizontal();
 
                 EditorGUI.indentLevel++;

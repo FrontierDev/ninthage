@@ -81,7 +81,6 @@ namespace Game.Client.UI
         protected override void Start()
         {
             base.Start();
-            RefreshStage();
             ResetFinalizePanel();
         }
 

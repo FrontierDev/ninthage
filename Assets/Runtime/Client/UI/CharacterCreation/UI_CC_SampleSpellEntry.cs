@@ -17,7 +17,7 @@ namespace Game.Client.UI.CharacterCreation
         private SpellDefinition _spell;
         private bool _ownsTooltip;
 
-        /// <summary>Binds the authored name, icon and description of a sample spell.</summary>
+        /// <summary>Binds the display name, icon and description of a sample spell.</summary>
         /// <param name="spell">The class spell to display.</param>
         /// <exception cref="ArgumentNullException">The spell reference is null.</exception>
         /// <exception cref="InvalidOperationException">A required UI reference is missing.</exception>
@@ -33,7 +33,7 @@ namespace Game.Client.UI.CharacterCreation
                 throw new InvalidOperationException("Sample spell entry is missing its description text reference.");
 
             _spell = spell;
-            _spellNameText.text = spell.SpellName ?? string.Empty;
+            _spellNameText.text = spell.DisplayName ?? string.Empty;
             _descriptionText.text = spell.Description ?? string.Empty;
             _iconImage.sprite = spell.Icon;
             _iconImage.enabled = spell.Icon != null;
@@ -52,7 +52,7 @@ namespace Game.Client.UI.CharacterCreation
                 throw new InvalidOperationException("Sample spell entry cannot show its tooltip because UI_TooltipWindow.Instance is unavailable.");
 
             tooltip.Show(
-                _spell.SpellName,
+                _spell.DisplayName,
                 new UI_TooltipLine[]
                 {
                     new UI_TooltipLine { text = new[] { _spell.Description } }

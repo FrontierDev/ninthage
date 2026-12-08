@@ -94,8 +94,6 @@ namespace Game.Shared.Data
     public class SpellDefinition : DataDefinition
     {
         // Private fields
-        [DefinitionEditorField("General", 0, 60, Label = "Spell Name")]
-        [SerializeField, FormerlySerializedAs("spellName")] private string _spellName;
         [DefinitionEditorField("General", 0, 20)]
         [SerializeField, FormerlySerializedAs("description")] private string _description;
         [DefinitionEditorField("General", 0, 30)]
@@ -143,8 +141,6 @@ namespace Game.Shared.Data
         [SerializeField, FormerlySerializedAs("sfxCastingLoop")] private string _sfxCastingLoop;
 
         // Public properties
-        /// <summary>Gets the spell name.</summary>
-        public string SpellName => _spellName;
         /// <summary>Gets the spell description.</summary>
         public string Description => _description;
         /// <summary>Gets the spell icon.</summary>

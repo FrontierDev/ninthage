@@ -39,19 +39,19 @@ namespace Game.Client.UI
             }
 
             window.onRaceSelected += OnRaceSelected;
+
             CharacterCreationManager manager = CharacterCreationManager.Instance;
             if (manager == null || !GameContentBootstrap.IsInitialized)
             {
-                if (manager == null)
-                    Debug.Error("Heritage Selection requires CharacterCreationManager; open character creation through the normal startup flow.");
-                else
-                    Debug.Error("Character Creation UI was shown before required content was published; launch through the normal bootstrap flow.");
                 OnRaceSelected(null);
                 return;
             }
 
             string raceID = manager.GetCurrentRaceID();
-            OnRaceSelected(string.IsNullOrEmpty(raceID) ? null : RaceDefinitionLibrary.Instance.GetDefinition(raceID));
+            OnRaceSelected(
+                string.IsNullOrEmpty(raceID)
+                    ? null
+                    : RaceDefinitionLibrary.Instance.GetDefinition(raceID));
         }
 
         private void OnDestroy()
