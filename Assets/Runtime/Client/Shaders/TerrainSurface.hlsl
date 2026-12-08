@@ -1,6 +1,60 @@
 #ifndef NINTH_AGE_TERRAIN_SURFACE_INCLUDED
 #define NINTH_AGE_TERRAIN_SURFACE_INCLUDED
 
+struct NinthAgeStochasticPatch
+{
+    float2 offset0;
+    float2 offset1;
+    float2 offset2;
+    float3 weights;
+};
+
+float2 NinthAgePatchOffset(float2 vertex)
+{
+    // Physical lattice vertex coordinates in half-column / row units.
+    float2 key = float2(2.0 * vertex.x + vertex.y, vertex.y);
+    float2 period = float2(64.0, 32.0);
+    key -= floor(key / period) * period;
+
+    // Deterministic bounded hash; no texture or trigonometric hash needed.
+    float3 h = frac(float3(key.x, key.y, key.x) *
+                    float3(0.1031, 0.1030, 0.0973));
+    h += dot(h, h.yzx + 33.33);
+    return frac((h.xx + h.yz) * h.zy) - 0.5;
+}
+
+NinthAgeStochasticPatch NinthAgeGetStochasticPatch(float2 position)
+{
+    float2 grid = float2(position.x - 0.5 * position.y,
+                         position.y) / 8.0;
+    float2 cell = floor(grid);
+    float2 f = grid - cell;
+
+    float2 v0 = cell;
+    float2 v1 = cell + float2(1.0, 0.0);
+    float2 v2 = cell + float2(0.0, 1.0);
+    float3 w = float3(1.0 - f.x - f.y, f.x, f.y);
+
+    if (f.x + f.y > 1.0)
+    {
+        v0 = cell + float2(1.0, 1.0);
+        w = float3(f.x + f.y - 1.0, 1.0 - f.y, 1.0 - f.x);
+    }
+
+    // Smooth each contribution; a shared edge uses the same two
+    // vertex offsets and identical weights on either side.
+    w = saturate(w);
+    w = w * w * (3.0 - 2.0 * w);
+    w /= max(dot(w, float3(1.0, 1.0, 1.0)), 1e-6);
+
+    NinthAgeStochasticPatch patch;
+    patch.offset0 = NinthAgePatchOffset(v0);
+    patch.offset1 = NinthAgePatchOffset(v1);
+    patch.offset2 = NinthAgePatchOffset(v2);
+    patch.weights = w;
+    return patch;
+}
+
 struct NinthAgeProjection
 {
     float3 weights;   // X, Y, Z
@@ -8,6 +62,10 @@ struct NinthAgeProjection
     float3x3 terrainFrame;
     float invTerrainSize;
     float height;
+    float stochasticStrength;
+    NinthAgeStochasticPatch patchX;
+    NinthAgeStochasticPatch patchY;
+    NinthAgeStochasticPatch patchZ;
 };
 
 float3x3 NinthAgeTerrainFrame(Varyings input)
@@ -66,6 +124,32 @@ NinthAgeProjection NinthAgeGetProjection(Varyings input)
     float enabled = p.invTerrainSize > 0.0 ? 1.0 : 0.0;
     p.weights = lerp(float3(0, 1, 0), w,
                      slope * distanceFade * enabled);
+    p.stochasticStrength = 1.0 - smoothstep(
+        35.0, 65.0, distance(input.positionWS, GetCameraPositionWS()));
+
+    p.patchX = (NinthAgeStochasticPatch)0;
+    p.patchY = (NinthAgeStochasticPatch)0;
+    p.patchZ = (NinthAgeStochasticPatch)0;
+
+    if (p.stochasticStrength > 0.0)
+    {
+        // Unity's absolute render-space position (not authoritative
+        // MMO coordinates). The lattice hash wraps at the origin grid.
+        float3 position = GetAbsolutePositionWS(input.positionWS);
+
+        if (p.weights.y > 0.0)
+        {
+            p.patchY = NinthAgeGetStochasticPatch(position.xz);
+        }
+        if (p.weights.x > 0.0)
+        {
+            p.patchX = NinthAgeGetStochasticPatch(position.zy);
+        }
+        if (p.weights.z > 0.0)
+        {
+            p.patchZ = NinthAgeGetStochasticPatch(position.xy);
+        }
+    }
     return p;
 }
 
@@ -86,25 +170,62 @@ NinthAgeProjectionUV NinthAgeGetUV(
     return uv;
 }
 
+half4 NinthAgeSampleStochastic(
+    TEXTURE2D_PARAM(tex, samp),
+    float2 uv, float2 dx, float2 dy,
+    NinthAgeStochasticPatch patch, float strength)
+{
+    [branch]
+    if (strength <= 0.0)
+    {
+        return SAMPLE_TEXTURE2D_GRAD(tex, samp, uv, dx, dy);
+    }
+
+    half4 value =
+        patch.weights.x * SAMPLE_TEXTURE2D_GRAD(
+            tex, samp, uv + patch.offset0, dx, dy) +
+        patch.weights.y * SAMPLE_TEXTURE2D_GRAD(
+            tex, samp, uv + patch.offset1, dx, dy) +
+        patch.weights.z * SAMPLE_TEXTURE2D_GRAD(
+            tex, samp, uv + patch.offset2, dx, dy);
+
+    [branch]
+    if (strength >= 1.0)
+    {
+        return value;
+    }
+
+    half4 original = SAMPLE_TEXTURE2D_GRAD(tex, samp, uv, dx, dy);
+    return lerp(original, value, strength);
+}
+
 half4 NinthAgeSampleProjected(
     TEXTURE2D_PARAM(tex, samp),
-    NinthAgeProjectionUV uv, float3 w)
+    NinthAgeProjectionUV uv, NinthAgeProjection p)
 {
     float2 dxX = ddx(uv.x), dyX = ddy(uv.x);
     float2 dxY = ddx(uv.y), dyY = ddy(uv.y);
     float2 dxZ = ddx(uv.z), dyZ = ddy(uv.z);
+    float3 w = p.weights;
     half4 value = 0.0h;
+
     if (w.y > 0.0)
     {
-        value += w.y * SAMPLE_TEXTURE2D_GRAD(tex, samp, uv.y, dxY, dyY);
+        value += w.y * NinthAgeSampleStochastic(
+            TEXTURE2D_ARGS(tex, samp), uv.y, dxY, dyY,
+            p.patchY, p.stochasticStrength);
     }
     if (w.x > 0.0)
     {
-        value += w.x * SAMPLE_TEXTURE2D_GRAD(tex, samp, uv.x, dxX, dyX);
+        value += w.x * NinthAgeSampleStochastic(
+            TEXTURE2D_ARGS(tex, samp), uv.x, dxX, dyX,
+            p.patchX, p.stochasticStrength);
     }
     if (w.z > 0.0)
     {
-        value += w.z * SAMPLE_TEXTURE2D_GRAD(tex, samp, uv.z, dxZ, dyZ);
+        value += w.z * NinthAgeSampleStochastic(
+            TEXTURE2D_ARGS(tex, samp), uv.z, dxZ, dyZ,
+            p.patchZ, p.stochasticStrength);
     }
     return value;
 }
@@ -119,6 +240,40 @@ float3 NinthAgeRotateNormal(float3 v, float3 axis, float3 n)
 }
 
 #if defined(_NORMALMAP)
+float3 NinthAgeSampleStochasticNormal(
+    TEXTURE2D_PARAM(tex, samp),
+    float2 uv, float2 dx, float2 dy,
+    NinthAgeStochasticPatch patch, float strength, half scale)
+{
+    [branch]
+    if (strength <= 0.0)
+    {
+        return UnpackNormalScale(
+            SAMPLE_TEXTURE2D_GRAD(tex, samp, uv, dx, dy), scale);
+    }
+
+    float3 n =
+        patch.weights.x * UnpackNormalScale(
+            SAMPLE_TEXTURE2D_GRAD(tex, samp, uv + patch.offset0, dx, dy),
+            scale) +
+        patch.weights.y * UnpackNormalScale(
+            SAMPLE_TEXTURE2D_GRAD(tex, samp, uv + patch.offset1, dx, dy),
+            scale) +
+        patch.weights.z * UnpackNormalScale(
+            SAMPLE_TEXTURE2D_GRAD(tex, samp, uv + patch.offset2, dx, dy),
+            scale);
+
+    [branch]
+    if (strength >= 1.0)
+    {
+        return n;
+    }
+
+    float3 original = UnpackNormalScale(
+        SAMPLE_TEXTURE2D_GRAD(tex, samp, uv, dx, dy), scale);
+    return lerp(original, n, strength);
+}
+
 float3 NinthAgeSampleProjectedNormal(
     TEXTURE2D_PARAM(tex, samp),
     NinthAgeProjectionUV uv, NinthAgeProjection p, half scale)
@@ -131,15 +286,17 @@ float3 NinthAgeSampleProjectedNormal(
     float3 result = 0.0;
     if (w.y > 0.0)
     {
-        float3 t = UnpackNormalScale(
-            SAMPLE_TEXTURE2D_GRAD(tex, samp, uv.y, dxY, dyY), scale);
+        float3 t = NinthAgeSampleStochasticNormal(
+            TEXTURE2D_ARGS(tex, samp), uv.y, dxY, dyY,
+            p.patchY, p.stochasticStrength, scale);
         // Keep URP's native tangent-frame convention for Y.
         result += w.y * mul(t, p.terrainFrame);
     }
     if (w.x > 0.0)
     {
-        float3 t = UnpackNormalScale(
-            SAMPLE_TEXTURE2D_GRAD(tex, samp, uv.x, dxX, dyX), scale);
+        float3 t = NinthAgeSampleStochasticNormal(
+            TEXTURE2D_ARGS(tex, samp), uv.x, dxX, dyX,
+            p.patchX, p.stochasticStrength, scale);
         float s = n.x < 0.0 ? -1.0 : 1.0;
         // X plane: U increases along +Z, V along +Y.
         result += w.x * NinthAgeRotateNormal(
@@ -147,8 +304,9 @@ float3 NinthAgeSampleProjectedNormal(
     }
     if (w.z > 0.0)
     {
-        float3 t = UnpackNormalScale(
-            SAMPLE_TEXTURE2D_GRAD(tex, samp, uv.z, dxZ, dyZ), scale);
+        float3 t = NinthAgeSampleStochasticNormal(
+            TEXTURE2D_ARGS(tex, samp), uv.z, dxZ, dyZ,
+            p.patchZ, p.stochasticStrength, scale);
         float s = n.z < 0.0 ? -1.0 : 1.0;
         // Z plane: U increases along +X, V along +Y.
         result += w.z * NinthAgeRotateNormal(
@@ -183,13 +341,13 @@ NinthAgeTerrainSurface SampleNinthAgeTerrainSurface(Varyings input)
     masks[0] = masks[1] = masks[2] = masks[3] = 0.5h;
 #if defined(_MASKMAP)
     masks[0] = lerp(masks[0], NinthAgeSampleProjected(
-        TEXTURE2D_ARGS(_Mask0, sampler_Mask0), uv0, p.weights), hasMask.x);
+        TEXTURE2D_ARGS(_Mask0, sampler_Mask0), uv0, p), hasMask.x);
     masks[1] = lerp(masks[1], NinthAgeSampleProjected(
-        TEXTURE2D_ARGS(_Mask1, sampler_Mask0), uv1, p.weights), hasMask.y);
+        TEXTURE2D_ARGS(_Mask1, sampler_Mask0), uv1, p), hasMask.y);
     masks[2] = lerp(masks[2], NinthAgeSampleProjected(
-        TEXTURE2D_ARGS(_Mask2, sampler_Mask0), uv2, p.weights), hasMask.z);
+        TEXTURE2D_ARGS(_Mask2, sampler_Mask0), uv2, p), hasMask.z);
     masks[3] = lerp(masks[3], NinthAgeSampleProjected(
-        TEXTURE2D_ARGS(_Mask3, sampler_Mask0), uv3, p.weights), hasMask.w);
+        TEXTURE2D_ARGS(_Mask3, sampler_Mask0), uv3, p), hasMask.w);
 #endif
     masks[0] = masks[0] * _MaskMapRemapScale0 + _MaskMapRemapOffset0;
     masks[1] = masks[1] * _MaskMapRemapScale1 + _MaskMapRemapOffset1;
@@ -209,13 +367,13 @@ NinthAgeTerrainSurface SampleNinthAgeTerrainSurface(Varyings input)
 #endif
 
     half4 d0 = NinthAgeSampleProjected(
-        TEXTURE2D_ARGS(_Splat0, sampler_Splat0), uv0, p.weights);
+        TEXTURE2D_ARGS(_Splat0, sampler_Splat0), uv0, p);
     half4 d1 = NinthAgeSampleProjected(
-        TEXTURE2D_ARGS(_Splat1, sampler_Splat0), uv1, p.weights);
+        TEXTURE2D_ARGS(_Splat1, sampler_Splat0), uv1, p);
     half4 d2 = NinthAgeSampleProjected(
-        TEXTURE2D_ARGS(_Splat2, sampler_Splat0), uv2, p.weights);
+        TEXTURE2D_ARGS(_Splat2, sampler_Splat0), uv2, p);
     half4 d3 = NinthAgeSampleProjected(
-        TEXTURE2D_ARGS(_Splat3, sampler_Splat0), uv3, p.weights);
+        TEXTURE2D_ARGS(_Splat3, sampler_Splat0), uv3, p);
 
     half4 alphas = half4(d0.a, d1.a, d2.a, d3.a);
     half4 smoothness = alphas *
