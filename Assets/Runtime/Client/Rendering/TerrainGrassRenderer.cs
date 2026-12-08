@@ -10,14 +10,13 @@ namespace Game.Client.Rendering
     [DefaultExecutionOrder(1000)]
     public sealed class TerrainGrassRenderer : MonoBehaviour
     {
-        private const float CELL_SIZE = 0.125f;
-        private const float DRAW_RADIUS = 20f;
-        private const int MAX_AXIS_CELLS = 322;
+        private const int MAX_AXIS_CELLS = 1024;
+        private const float ROOT_EMBED = 0.025f;
         private const int BLADE_STRIDE = 32;
         private const int THREAD_GROUP_SIZE = 8;
         private const int VERTICES_PER_BLADE = 9;
         private const int INSTANCE_COUNT_OFFSET = 4;
-        private const string KERNEL_NAME = "GenerateGrass";
+        private const string KERNEL_NAME = "GenerateGrassConfigured";
         private const string GRASS_SHADER_NAME = "Ninth Age/Grass";
 
         private static readonly int HEIGHTMAP_ID = Shader.PropertyToID("_Heightmap");
@@ -29,9 +28,26 @@ namespace Game.Client.Rendering
         private static readonly int CAMERA_ID = Shader.PropertyToID("_CameraPosition");
         private static readonly int GRID_ID = Shader.PropertyToID("_GridWindow");
         private static readonly int PLANES_ID = Shader.PropertyToID("_FrustumPlanes");
+        private static readonly int GENERATION_ID = Shader.PropertyToID("_GrassGeneration");
+        private static readonly int DENSITY_ID = Shader.PropertyToID("_GrassDensity");
+        private static readonly int HEIGHT_WIDTH_ID = Shader.PropertyToID("_GrassHeightWidth");
+        private static readonly int LEAN_ID = Shader.PropertyToID("_GrassLean");
 
         [SerializeField] private ComputeShader _generationShader;
         [SerializeField] private Material _grassMaterial;
+
+        [Header("Placement")]
+        [SerializeField, Range(0.0625f, 0.5f)] private float _cellSize = 0.125f;
+        [SerializeField, Range(0f, 1f)] private float _baseDensity = 0.65f;
+        [SerializeField, Range(0f, 1f)] private float _midSlopeDensity = 0.15f;
+
+        [Header("Blade Shape")]
+        [SerializeField] private Vector2 _heightRange = new Vector2(0.18f, 0.32f);
+        [SerializeField] private Vector2 _widthRange = new Vector2(0.045f, 0.075f);
+        [SerializeField] private Vector2 _leanRange = new Vector2(0.10f, 0.25f);
+
+        [Header("Rendering")]
+        [SerializeField, Range(5f, 40f)] private float _drawDistance = 20f;
 
         private Terrain _terrain;
         private GraphicsBuffer _blades;
@@ -46,15 +62,42 @@ namespace Game.Client.Rendering
             _terrain = GetComponent<Terrain>();
         }
 
-        private bool TryInitialize()
+        private bool TryGetGenerationLimits(out int axisCells, out float margin)
         {
-            if (_generationShader == null || _grassMaterial == null)
+            axisCells = 0;
+            margin = 0f;
+
+            if (!float.IsFinite(_cellSize) || _cellSize < 0.0625f || _cellSize > 0.5f ||
+                !float.IsFinite(_drawDistance) || _drawDistance < 5f || _drawDistance > 40f ||
+                !float.IsFinite(_baseDensity) || _baseDensity < 0f || _baseDensity > 1f ||
+                !float.IsFinite(_midSlopeDensity) || _midSlopeDensity < 0f || _midSlopeDensity > 1f ||
+                !float.IsFinite(_heightRange.x) || !float.IsFinite(_heightRange.y) ||
+                _heightRange.x < 0.05f || _heightRange.y > 1f || _heightRange.x > _heightRange.y ||
+                !float.IsFinite(_widthRange.x) || !float.IsFinite(_widthRange.y) ||
+                _widthRange.x < 0.01f || _widthRange.y > 0.25f || _widthRange.x > _widthRange.y ||
+                !float.IsFinite(_leanRange.x) || !float.IsFinite(_leanRange.y) ||
+                _leanRange.x < 0f || _leanRange.y > 1f || _leanRange.x > _leanRange.y)
+                return false;
+
+            axisCells = Mathf.CeilToInt(2f * _drawDistance / _cellSize) + 2;
+            if (axisCells > MAX_AXIS_CELLS)
+                return false;
+
+            margin = Mathf.Max(0.5f, _heightRange.y * (1f + _leanRange.y)
+                + 0.5f * _widthRange.y + ROOT_EMBED);
+            return true;
+        }
+
+        private bool TryInitialize(int capacity)
+        {
+            if (_generationShader == null || _grassMaterial == null ||
+                !_generationShader.HasKernel(KERNEL_NAME))
                 return false;
 
             if (!SystemInfo.supportsComputeShaders ||
                 !SystemInfo.supportsIndirectArgumentsBuffer ||
+                !SystemInfo.supportsInstancing ||
                 SystemInfo.graphicsShaderLevel < 45 ||
-                !_generationShader.HasKernel(KERNEL_NAME) ||
                 _grassMaterial.shader == null ||
                 !_grassMaterial.shader.isSupported ||
                 _grassMaterial.shader.name != GRASS_SHADER_NAME)
@@ -68,7 +111,7 @@ namespace Game.Client.Rendering
             {
                 _kernel = _generationShader.FindKernel(KERNEL_NAME);
                 _blades = new GraphicsBuffer(GraphicsBuffer.Target.Append,
-                    MAX_AXIS_CELLS * MAX_AXIS_CELLS, BLADE_STRIDE);
+                    capacity, BLADE_STRIDE);
                 _arguments = new GraphicsBuffer(GraphicsBuffer.Target.IndirectArguments,
                     1, GraphicsBuffer.IndirectDrawArgs.size);
                 _arguments.SetData(new[]
@@ -98,7 +141,19 @@ namespace Game.Client.Rendering
 
         private void LateUpdate()
         {
-            if (_terrain == null || !_terrain.isActiveAndEnabled)
+            if (Game.Shared.Runtime.Runtime.IsServer() ||
+                !Application.isPlaying ||
+                _terrain == null || !_terrain.isActiveAndEnabled ||
+                !_terrain.drawHeightmap || !_terrain.drawTreesAndFoliage)
+                return;
+
+            if (!TryGetGenerationLimits(out int axisCells, out float margin))
+            {
+                Debug.LogWarning("Invalid grass generation parameters or candidate capacity exceeds the supported limit.", this);
+                enabled = false;
+                return;
+            }
+            if (_baseDensity == 0f && _midSlopeDensity == 0f)
                 return;
 
             Camera camera = Camera.main;
@@ -123,16 +178,16 @@ namespace Game.Client.Rendering
             Vector3 cameraPosition = camera.transform.position;
             Vector3 localCamera = cameraPosition - origin;
 
-            int cellsX = Mathf.CeilToInt(size.x / CELL_SIZE);
-            int cellsZ = Mathf.CeilToInt(size.z / CELL_SIZE);
-            int x0 = Mathf.Clamp(Mathf.FloorToInt((localCamera.x - DRAW_RADIUS) / CELL_SIZE), 0, cellsX);
-            int z0 = Mathf.Clamp(Mathf.FloorToInt((localCamera.z - DRAW_RADIUS) / CELL_SIZE), 0, cellsZ);
-            int x1 = Mathf.Clamp(Mathf.CeilToInt((localCamera.x + DRAW_RADIUS) / CELL_SIZE), 0, cellsX);
-            int z1 = Mathf.Clamp(Mathf.CeilToInt((localCamera.z + DRAW_RADIUS) / CELL_SIZE), 0, cellsZ);
+            int cellsX = Mathf.CeilToInt(size.x / _cellSize);
+            int cellsZ = Mathf.CeilToInt(size.z / _cellSize);
+            int x0 = Mathf.Clamp(Mathf.FloorToInt((localCamera.x - _drawDistance) / _cellSize), 0, cellsX);
+            int z0 = Mathf.Clamp(Mathf.FloorToInt((localCamera.z - _drawDistance) / _cellSize), 0, cellsZ);
+            int x1 = Mathf.Clamp(Mathf.CeilToInt((localCamera.x + _drawDistance) / _cellSize), 0, cellsX);
+            int z1 = Mathf.Clamp(Mathf.CeilToInt((localCamera.z + _drawDistance) / _cellSize), 0, cellsZ);
             int countX = x1 - x0;
             int countZ = z1 - z0;
             if (countX <= 0 || countZ <= 0 ||
-                countX > MAX_AXIS_CELLS || countZ > MAX_AXIS_CELLS)
+                countX > axisCells || countZ > axisCells)
                 return;
 
             RenderTexture heightmap = data.heightmapTexture;
@@ -141,13 +196,16 @@ namespace Game.Client.Rendering
             if (heightmap == null || control == null || holes == null)
                 return;
 
-            if (_blades == null && !TryInitialize())
+            int capacity = axisCells * axisCells;
+            if (_blades != null && _blades.count != capacity)
+                ReleaseBuffers();
+            if (_blades == null && !TryInitialize(capacity))
                 return;
 
-            Vector3 min = origin + new Vector3(x0 * CELL_SIZE - 0.5f, -0.5f,
-                z0 * CELL_SIZE - 0.5f);
-            Vector3 max = origin + new Vector3(x1 * CELL_SIZE + 0.5f, size.y + 0.5f,
-                z1 * CELL_SIZE + 0.5f);
+            Vector3 min = origin + new Vector3(x0 * _cellSize - margin, -margin,
+                z0 * _cellSize - margin);
+            Vector3 max = origin + new Vector3(x1 * _cellSize + margin, size.y + margin,
+                z1 * _cellSize + margin);
             Bounds bounds = new Bounds();
             bounds.SetMinMax(min, max);
 
@@ -171,6 +229,16 @@ namespace Game.Client.Rendering
             _generationShader.SetVector(CAMERA_ID, new Vector4(cameraPosition.x, cameraPosition.y, cameraPosition.z, 0f));
             _generationShader.SetVector(GRID_ID, new Vector4(x0, z0, countX, countZ));
             _generationShader.SetVectorArray(PLANES_ID, _planeVectors);
+            Vector4 generation = new Vector4(_cellSize,
+                _drawDistance * _drawDistance, margin, ROOT_EMBED);
+            _generationShader.SetVector(GENERATION_ID, generation);
+            _properties.SetVector(GENERATION_ID, generation);
+            _generationShader.SetVector(DENSITY_ID,
+                new Vector4(_baseDensity, _midSlopeDensity, 0f, 0f));
+            _generationShader.SetVector(HEIGHT_WIDTH_ID,
+                new Vector4(_heightRange.x, _heightRange.y, _widthRange.x, _widthRange.y));
+            _generationShader.SetVector(LEAN_ID,
+                new Vector4(_leanRange.x, _leanRange.y, 0f, 0f));
             _generationShader.Dispatch(_kernel,
                 (countX + THREAD_GROUP_SIZE - 1) / THREAD_GROUP_SIZE,
                 (countZ + THREAD_GROUP_SIZE - 1) / THREAD_GROUP_SIZE, 1);
