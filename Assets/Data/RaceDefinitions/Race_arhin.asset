@@ -27,9 +27,12 @@ MonoBehaviour:
   _disallowedClasses:
   - {fileID: 11400000, guid: 058b072ca0ce7aa418a1a72fa6fcf790, type: 2}
   _homeland: The Great Forests
-  _culture: 
-  _creationIllustration: {fileID: 21300000, guid: 9efb822a169bb584ba3252ce289c4d75, type: 3}
-  _racialTraits: []
+  _culture: Magical.
+  _creationIllustration: {fileID: 21300000, guid: 2564b663fde05614e8ebc4537a7eb418, type: 3}
+  _racialTraits:
+  - _title: The Gift of Arcana
+    _description: Enchanting XP gains increased by 2%.
+    _icon: {fileID: 21300000, guid: b920a3532a8996e4db6bc37860114e90, type: 3}
   _startingLocationID: wloc_test
   _startingReputations: []
   _baseStats:
