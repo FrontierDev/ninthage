@@ -98,15 +98,11 @@ namespace Game.Client.Rendering
 
         private void LateUpdate()
         {
-            if (!Game.Shared.Runtime.Runtime.IsClient() ||
-                _terrain == null || !_terrain.isActiveAndEnabled ||
-                !_terrain.drawHeightmap || !_terrain.drawTreesAndFoliage)
+            if (_terrain == null || !_terrain.isActiveAndEnabled)
                 return;
 
             Camera camera = Camera.main;
-            if (camera == null || !camera.isActiveAndEnabled ||
-                camera.cameraType != CameraType.Game ||
-                (camera.cullingMask & (1 << gameObject.layer)) == 0)
+            if (camera == null)
                 return;
 
             TerrainData data = _terrain.terrainData;
