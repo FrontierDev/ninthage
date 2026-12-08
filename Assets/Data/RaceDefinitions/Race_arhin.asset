@@ -33,6 +33,15 @@ MonoBehaviour:
   - _title: The Gift of Arcana
     _description: Enchanting XP gains increased by 2%.
     _icon: {fileID: 21300000, guid: b920a3532a8996e4db6bc37860114e90, type: 3}
+  _heritages:
+  - _icon: {fileID: 21300000, guid: 9440cb805e749b847964d545cb80528d, type: 3}
+    _description: The Eldani, native to the Astonian Highlands, a culture with a
+      greater affinity for magic.
+  - _icon: {fileID: 21300000, guid: 9440cb805e749b847964d545cb80528d, type: 3}
+    _description: The Estyenni, barbarians of the north, fierce and loyal to whatever
+      cause they swear themselves to.
+  - _icon: {fileID: 21300000, guid: 9440cb805e749b847964d545cb80528d, type: 3}
+    _description: The maritime Adritan from the city-states of Pethergea.
   _startingLocationID: wloc_test
   _startingReputations: []
   _baseStats:

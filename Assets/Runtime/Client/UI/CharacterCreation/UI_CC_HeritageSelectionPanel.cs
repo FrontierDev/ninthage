@@ -11,6 +11,7 @@ namespace Game.Client.UI
     {
         [SerializeField] private RectTransform _entriesContainer;
         [SerializeField] private UI_CC_HeritageEntry _entryPrefab;
+        [SerializeField] private TextMeshProUGUI _titleText;
         [SerializeField] private TextMeshProUGUI _descriptionText;
         [SerializeField] private TextMeshProUGUI _emptyStateText;
 
@@ -75,6 +76,9 @@ namespace Game.Client.UI
                 _entries[i].SetSelected(i == selectedIndex);
 
             HeritageDescription selected = manager.GetSelectedHeritage();
+            if (_titleText != null)
+                _titleText.text = selected == null ? string.Empty :
+                    (string.IsNullOrWhiteSpace(selected.Title) ? "Title not authored" : selected.Title);
             _descriptionText.text = selected != null ? selected.Description :
                 (_entries.Count > 0 ? "Select a heritage" : string.Empty);
         }

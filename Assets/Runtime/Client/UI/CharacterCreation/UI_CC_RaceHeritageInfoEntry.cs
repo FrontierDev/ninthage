@@ -11,6 +11,7 @@ namespace Game.Client.UI.CharacterCreation
     {
         [SerializeField] private Image _iconImage;
         [SerializeField] private GameObject _iconPlaceholder;
+        [SerializeField] private TextMeshProUGUI _titleText;
         [SerializeField] private TextMeshProUGUI _descriptionText;
 
         /// <summary>Binds an authored heritage's icon and description.</summary>
@@ -23,6 +24,8 @@ namespace Game.Client.UI.CharacterCreation
             if (_iconImage == null || _iconPlaceholder == null || _descriptionText == null)
                 throw new InvalidOperationException("Race heritage info entry requires an icon image, icon placeholder and description text.");
 
+            if (_titleText != null)
+                _titleText.text = string.IsNullOrWhiteSpace(heritage.Title) ? "Title not authored" : heritage.Title;
             _descriptionText.text = heritage.Description;
             _iconImage.sprite = heritage.Icon;
             _iconImage.enabled = heritage.Icon != null;

@@ -38,8 +38,12 @@ namespace Game.Shared.Data
     [Serializable]
     public sealed class HeritageDescription
     {
+        [SerializeField] private string _title;
         [SerializeField] private Sprite _icon;
         [SerializeField, TextArea(2, 4)] private string _description;
+
+        /// <summary>Gets the authored heritage title.</summary>
+        public string Title => _title;
 
         /// <summary>Gets the optional heritage icon.</summary>
         public Sprite Icon => _icon;
@@ -225,8 +229,15 @@ namespace Game.Shared.Data
             {
                 HeritageDescription heritage = _heritages[i];
                 if (heritage == null)
+                {
                     Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a null heritage at index {i}.", this);
-                else if (string.IsNullOrWhiteSpace(heritage.Description))
+                    continue;
+                }
+
+                if (string.IsNullOrWhiteSpace(heritage.Title))
+                    Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a heritage with no title at index {i}.", this);
+
+                if (string.IsNullOrWhiteSpace(heritage.Description))
                     Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a heritage with no description at index {i}.", this);
             }
         }
