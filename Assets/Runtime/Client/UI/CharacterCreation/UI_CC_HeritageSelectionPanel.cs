@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using Debug = Game.Shared.Utility.FormattedDebug;
+using Game.Shared;
 using Game.Shared.Data;
 using TMPro;
 using UnityEngine;
@@ -26,8 +28,29 @@ namespace Game.Client.UI
                     "Heritage Selection requires an entries container, entry prefab, description text and empty-state text.");
             }
 
-            UI_CharacterCreationWindow.Instance.onRaceSelected += OnRaceSelected;
-            string raceID = CharacterCreationManager.Instance.GetCurrentRaceID();
+            UI_CharacterCreationWindow window = UI_CharacterCreationWindow.Instance;
+            if (window == null)
+            {
+                Debug.Error("Heritage Selection requires a character-creation window; open character creation through the normal startup flow.");
+                OnRaceSelected(null);
+                if (_titleText != null) _titleText.text = string.Empty;
+                _descriptionText.text = string.Empty;
+                return;
+            }
+
+            window.onRaceSelected += OnRaceSelected;
+            CharacterCreationManager manager = CharacterCreationManager.Instance;
+            if (manager == null || !GameContentBootstrap.IsInitialized)
+            {
+                if (manager == null)
+                    Debug.Error("Heritage Selection requires CharacterCreationManager; open character creation through the normal startup flow.");
+                else
+                    Debug.Error("Character Creation UI was shown before required content was published; launch through the normal bootstrap flow.");
+                OnRaceSelected(null);
+                return;
+            }
+
+            string raceID = manager.GetCurrentRaceID();
             OnRaceSelected(string.IsNullOrEmpty(raceID) ? null : RaceDefinitionLibrary.Instance.GetDefinition(raceID));
         }
 
@@ -64,13 +87,24 @@ namespace Game.Client.UI
 
         private void OnHeritageSelected(int index)
         {
-            if (CharacterCreationManager.Instance.SelectHeritage(index))
+            CharacterCreationManager manager = CharacterCreationManager.Instance;
+            if (manager != null && manager.SelectHeritage(index))
                 RefreshSelection();
         }
 
         private void RefreshSelection()
         {
             CharacterCreationManager manager = CharacterCreationManager.Instance;
+            if (manager == null || !GameContentBootstrap.IsInitialized)
+            {
+                foreach (UI_CC_HeritageEntry entry in _entries)
+                    entry.SetSelected(false);
+                if (_titleText != null)
+                    _titleText.text = string.Empty;
+                _descriptionText.text = _entries.Count > 0 ? "Select a heritage" : string.Empty;
+                return;
+            }
+
             int selectedIndex = manager.GetSelectedHeritageIndex();
             for (int i = 0; i < _entries.Count; i++)
                 _entries[i].SetSelected(i == selectedIndex);

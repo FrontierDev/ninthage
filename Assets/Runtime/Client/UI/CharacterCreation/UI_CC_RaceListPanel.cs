@@ -1,5 +1,6 @@
 using ClassDefinitionLibrary = Game.Shared.Data.ClassDefinitionLibrary;
 using Debug = Game.Shared.Utility.FormattedDebug;
+using Game.Shared;
 using Game.Shared.Data;
 using System.Collections.Generic;
 using UnityEngine;
@@ -31,6 +32,12 @@ namespace Game.Client.UI
         {
             if (_raceDefinitionLibrary != null)
                 return;
+
+            if (!GameContentBootstrap.IsInitialized)
+            {
+                Debug.Error("Character Creation UI was shown before required content was published; launch through the normal bootstrap flow.");
+                return;
+            }
 
             _raceDefinitionLibrary = RaceDefinitionLibrary.Instance;
             PopulateList();
@@ -64,6 +71,12 @@ namespace Game.Client.UI
         /// </summary>
         public void PopulateList(bool forceClear = false)
         {
+            if (_raceDefinitionLibrary == null)
+            {
+                Debug.Error("Cannot populate the Race List before initialization; launch Character Creation through the normal bootstrap flow.");
+                return;
+            }
+
             if (forceClear) ((IListPanel)this).ClearList();
 
             int _index = 0;

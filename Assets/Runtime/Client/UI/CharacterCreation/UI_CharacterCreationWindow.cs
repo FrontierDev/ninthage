@@ -1,6 +1,7 @@
 using Classes = Game.Shared.Data.ClassDefinitionLibrary;
 using Debug = Game.Shared.Utility.FormattedDebug;
 using Game.Client.UI.CharacterCreation;
+using Game.Shared;
 using Game.Shared.Data;
 using System;
 using UnityEngine;
@@ -122,6 +123,12 @@ namespace Game.Client.UI
         /// </summary>
         public void RefreshStage()
         {
+            if (!GameContentBootstrap.IsInitialized)
+            {
+                Debug.Error("Character Creation UI was shown before required content was published; launch through the normal bootstrap flow.");
+                return;
+            }
+
             if (!CanShowStage(_stage))
             {
                 Debug.Error($"Cannot refresh character-creation stage '{_stage}' because its required panel is unavailable.");

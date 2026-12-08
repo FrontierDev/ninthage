@@ -28,7 +28,6 @@ namespace Game.Client.UI
         [SerializeField] private TextMeshProUGUI _strengthsText;
         [SerializeField] private TextMeshProUGUI _armorWeightText;
         [SerializeField] private TextMeshProUGUI _weaponTypesText;
-        [SerializeField] private TextMeshProUGUI _mechanicsText;
         [SerializeField] private Transform _sampleSpellsContainer;
         [SerializeField] private UI_CC_SampleSpellEntry _sampleSpellEntryPrefab;
         [SerializeField] private TextMeshProUGUI _sampleSpellsEmptyText;
@@ -72,11 +71,11 @@ namespace Game.Client.UI
             }
 
             bool anyPresentationReferenceAssigned = _rolesText != null || _strengthsText != null ||
-                _armorWeightText != null || _weaponTypesText != null || _mechanicsText != null ||
+                _armorWeightText != null || _weaponTypesText != null ||
                 _sampleSpellsContainer != null || _sampleSpellEntryPrefab != null ||
                 _sampleSpellsEmptyText != null || _iconPlaceholder != null;
             bool hasCompletePresentationReferences = _rolesText != null && _strengthsText != null &&
-                _armorWeightText != null && _weaponTypesText != null && _mechanicsText != null &&
+                _armorWeightText != null && _weaponTypesText != null &&
                 _sampleSpellsContainer != null && _sampleSpellEntryPrefab != null &&
                 _sampleSpellsEmptyText != null && _iconPlaceholder != null;
 
@@ -87,12 +86,11 @@ namespace Game.Client.UI
                 if (_strengthsText == null) missingReferences.Add(nameof(_strengthsText));
                 if (_armorWeightText == null) missingReferences.Add(nameof(_armorWeightText));
                 if (_weaponTypesText == null) missingReferences.Add(nameof(_weaponTypesText));
-                if (_mechanicsText == null) missingReferences.Add(nameof(_mechanicsText));
                 if (_sampleSpellsContainer == null) missingReferences.Add(nameof(_sampleSpellsContainer));
                 if (_sampleSpellEntryPrefab == null) missingReferences.Add(nameof(_sampleSpellEntryPrefab));
                 if (_sampleSpellsEmptyText == null) missingReferences.Add(nameof(_sampleSpellsEmptyText));
                 if (_iconPlaceholder == null) missingReferences.Add(nameof(_iconPlaceholder));
-                Debug.Error($"Class Info presentation references are incomplete; missing {string.Join(", ", missingReferences)}. Dynamic rendering is skipped until all nine references are assigned.");
+                Debug.Error($"Class Info presentation references are incomplete; missing {string.Join(", ", missingReferences)}. Dynamic rendering is skipped until all eight references are assigned.");
             }
 
             if (def == null)
@@ -105,7 +103,6 @@ namespace Game.Client.UI
                 if (_strengthsText != null) _strengthsText.text = string.Empty;
                 if (_armorWeightText != null) _armorWeightText.text = string.Empty;
                 if (_weaponTypesText != null) _weaponTypesText.text = string.Empty;
-                if (_mechanicsText != null) _mechanicsText.text = string.Empty;
                 if (_sampleSpellsEmptyText != null)
                 {
                     _sampleSpellsEmptyText.text = string.Empty;
@@ -202,9 +199,6 @@ namespace Game.Client.UI
                 weaponLabels.Add(weaponTypes[i].ToString());
             }
             _weaponTypesText.text = weaponLabels.Count == 0 ? "None authored" : string.Join(" / ", weaponLabels);
-            _mechanicsText.text = string.IsNullOrWhiteSpace(def.MechanicsDescription)
-                ? "Not authored"
-                : def.MechanicsDescription;
 
             BindSampleSpells(def);
             if (_specialisationsContainer != null && _specialisationEntryPrefab != null &&
@@ -306,7 +300,6 @@ namespace Game.Client.UI
             if (_strengthsText != null) _strengthsText.text = string.Empty;
             if (_armorWeightText != null) _armorWeightText.text = string.Empty;
             if (_weaponTypesText != null) _weaponTypesText.text = string.Empty;
-            if (_mechanicsText != null) _mechanicsText.text = string.Empty;
             if (_sampleSpellsEmptyText != null)
             {
                 _sampleSpellsEmptyText.text = string.Empty;
