@@ -88,6 +88,18 @@ namespace Game.Client.Rendering
 
         private void OnEnable()
         {
+            if (gameObject.scene.isLoaded)
+                Initialize();
+        }
+
+        private void Start()
+        {
+            if (_ownedMaterial == null)
+                Initialize();
+        }
+
+        private void Initialize()
+        {
             var activeScene = SceneManager.GetActiveScene();
             if (!Application.isPlaying || !activeScene.IsValid() || !activeScene.isLoaded ||
                 gameObject.scene != activeScene || _sun == null || !_sun.isActiveAndEnabled ||
