@@ -37,13 +37,13 @@ namespace Game.Client.Rendering
         [SerializeField] private Material _grassMaterial;
 
         [Header("Placement")]
-        [SerializeField, Range(0.0625f, 0.5f)] private float _cellSize = 0.125f;
-        [SerializeField, Range(0f, 1f)] private float _baseDensity = 0.65f;
-        [SerializeField, Range(0f, 1f)] private float _midSlopeDensity = 0.15f;
+        [SerializeField, Range(0.04f, 0.5f)] private float _cellSize = 0.05f;
+        [SerializeField, Range(0f, 1f)] private float _baseDensity = 1f;
+        [SerializeField, Range(0f, 1f)] private float _midSlopeDensity = 0f;
 
         [Header("Blade Shape")]
         [SerializeField] private Vector2 _heightRange = new Vector2(0.18f, 0.32f);
-        [SerializeField] private Vector2 _widthRange = new Vector2(0.045f, 0.075f);
+        [SerializeField] private Vector2 _widthRange = new Vector2(0.015f, 0.045f);
         [SerializeField] private Vector2 _leanRange = new Vector2(0.10f, 0.25f);
 
         [Header("Rendering")]
@@ -67,7 +67,7 @@ namespace Game.Client.Rendering
             axisCells = 0;
             margin = 0f;
 
-            if (!float.IsFinite(_cellSize) || _cellSize < 0.0625f || _cellSize > 0.5f ||
+            if (!float.IsFinite(_cellSize) || _cellSize < 0.04f || _cellSize > 0.5f ||
                 !float.IsFinite(_drawDistance) || _drawDistance < 5f || _drawDistance > 40f ||
                 !float.IsFinite(_baseDensity) || _baseDensity < 0f || _baseDensity > 1f ||
                 !float.IsFinite(_midSlopeDensity) || _midSlopeDensity < 0f || _midSlopeDensity > 1f ||

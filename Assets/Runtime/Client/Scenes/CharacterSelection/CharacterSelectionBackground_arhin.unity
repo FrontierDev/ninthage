@@ -1315,11 +1315,11 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Client::Game.Client.Rendering.TerrainGrassRenderer
   _generationShader: {fileID: 7200000, guid: 943a8662f927436bb3a6087f1bb2c1e2, type: 3}
   _grassMaterial: {fileID: 2100000, guid: 4b024ff4748b4ef589b2ec1a3320c6a9, type: 2}
-  _cellSize: 0.125
-  _baseDensity: 0.65
-  _midSlopeDensity: 0.15
+  _cellSize: 0.05
+  _baseDensity: 1
+  _midSlopeDensity: 0
   _heightRange: {x: 0.18, y: 0.32}
-  _widthRange: {x: 0.045, y: 0.075}
+  _widthRange: {x: 0.015, y: 0.045}
   _leanRange: {x: 0.1, y: 0.25}
   _drawDistance: 20
 --- !u!1001 &1214567274
