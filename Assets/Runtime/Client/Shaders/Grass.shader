@@ -118,12 +118,19 @@ Shader "Ninth Age/Grass"
 
                 // Reject unrelated opaque samples substantially in front of or
                 // behind the heightfield root (including sky and occluding props).
-                const float rootDepthTolerance = 0.30;
+                const float rootDepthTolerance = 0.05;
                 clip(rootDepthTolerance - abs(sceneEye - rootEye));
 
                 // This snapshot already includes lighting, shadows and fog.
                 // Preserve scene-linear RGB and let ordinary post-processing run once.
-                return half4(SampleSceneColor(rootUV), 1.0h);
+                return half4(
+                    SAMPLE_TEXTURE2D_X(
+                        _CameraOpaqueTexture,
+                        sampler_PointClamp,
+                        rootUV
+                    ).rgb,
+                    1.0h
+                );
             }
             ENDHLSL
         }
