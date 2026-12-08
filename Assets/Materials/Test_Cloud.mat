@@ -49,6 +49,12 @@ Material:
     - _CloudTopSoftness: 0.3
     - _CloudSelfShadowStrength: 1
     - _CloudLightMaxDistance: 2000
+    - _CloudScatteringBlend: 1
+    - _CloudForwardAnisotropy: 0.6
+    - _CloudBackwardAnisotropy: 0.25
+    - _CloudForwardWeight: 0.65
+    - _CloudPhaseGain: 0.75
+    - _CloudMultipleScattering: 0.35
     m_Colors: []
   m_BuildTextureStacks: []
   m_AllowLocking: 1

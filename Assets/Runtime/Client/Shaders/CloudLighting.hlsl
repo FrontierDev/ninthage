@@ -31,4 +31,21 @@ float CloudLightOpticalDepth(float3 p, float3 sunDirection,
     return min(tau,20.0);
 }
 
+float CloudPhaseHG(float mu, float g)
+{
+    // HG multiplied by 4*pi: isotropic response is 1, not 1/(4*pi).
+    float denom = max(1.0+g*g-2.0*g*mu,1e-4);
+    return (1.0-g*g)/(denom*sqrt(denom));
+}
+
+float CloudDualPhase(float mu)
+{
+    float gForward = clamp(_CloudForwardAnisotropy,0.0,0.85);
+    float gBackward = -clamp(_CloudBackwardAnisotropy,0.0,0.6);
+    float forwardWeight = saturate(_CloudForwardWeight);
+    float response = lerp(CloudPhaseHG(mu,gBackward),
+                          CloudPhaseHG(mu,gForward),forwardWeight);
+    return response*clamp(_CloudPhaseGain,0.0,2.0);
+}
+
 #endif

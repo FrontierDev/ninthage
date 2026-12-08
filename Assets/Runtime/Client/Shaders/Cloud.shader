@@ -20,6 +20,12 @@ Shader "Ninth Age/Cloud"
         _CloudTopSoftness ("Top Softness", Range(0.02, 0.7)) = 0.3
         _CloudSelfShadowStrength ("Self Shadow Strength", Range(0, 1)) = 1
         _CloudLightMaxDistance ("Light March Max Distance", Range(100, 8000)) = 2000
+        _CloudScatteringBlend ("Scattering Blend", Range(0, 1)) = 1
+        _CloudForwardAnisotropy ("Forward Anisotropy", Range(0, 0.85)) = 0.6
+        _CloudBackwardAnisotropy ("Backward Anisotropy", Range(0, 0.6)) = 0.25
+        _CloudForwardWeight ("Forward Lobe Weight", Range(0, 1)) = 0.65
+        _CloudPhaseGain ("Phase Gain", Range(0, 2)) = 0.75
+        _CloudMultipleScattering ("Multiple Scattering Fill", Range(0, 1)) = 0.35
     }
 
     SubShader
@@ -60,6 +66,12 @@ Shader "Ninth Age/Cloud"
                 float _CloudTopSoftness;
                 float _CloudSelfShadowStrength;
                 float _CloudLightMaxDistance;
+                float _CloudScatteringBlend;
+                float _CloudForwardAnisotropy;
+                float _CloudBackwardAnisotropy;
+                float _CloudForwardWeight;
+                float _CloudPhaseGain;
+                float _CloudMultipleScattering;
             CBUFFER_END
 
             TEXTURE3D(_CloudBaseNoise);
@@ -123,7 +135,13 @@ Shader "Ninth Age/Cloud"
                 float T = 1.0;
                 float3 L = 0.0;
                 float maxDistance = clamp(_CloudMaxDistance,100.0,40000.0);
-                float phase = 0.45+0.55*pow(saturate(dot(ray,sunDirection)),8.0);
+                float mu = clamp(dot(ray,sunDirection),-1.0,1.0);
+                float legacyPhase = 0.45+0.55*pow(saturate(mu),8.0);
+                float scatteringBlend = saturate(_CloudScatteringBlend);
+                float phase = legacyPhase;
+                if (scatteringBlend > 0.0)
+                    phase = lerp(legacyPhase,CloudDualPhase(mu),scatteringBlend);
+                float multipleStrength = saturate(_CloudMultipleScattering)*scatteringBlend;
                 float shadowStrength = saturate(_CloudSelfShadowStrength);
                 bool hasSunlight = any(sunlight > 0.0);
                 [loop] for (int i=0;i<16;++i)
@@ -139,9 +157,20 @@ Shader "Ninth Age/Cloud"
                     if (shadowStrength > 0.0 && hasSunlight)
                         tau = CloudLightOpticalDepth(p,sunDirection,baseY,thickness,
                                                     scale,windOffset,extinction);
-                    float direct = lerp(lerp(0.15,1.0,h),exp(-tau),shadowStrength);
+                    float directTransmittance = exp(-tau);
+                    float direct = lerp(lerp(0.15,1.0,h),
+                                        directTransmittance,shadowStrength);
+                    float multipleFill = 0.0;
+                    if (multipleStrength > 0.0 && shadowStrength > 0.0 && hasSunlight)
+                    {
+                        // Deliberately approximate broad, weakly attenuated in-scattering.
+                        // Difference vanishes for tau=0, remains nonnegative and tends to zero
+                        // for very large tau. No extra light-density samples.
+                        multipleFill = multipleStrength*shadowStrength *
+                            max(0.0,exp(-0.25*tau)-directTransmittance);
+                    }
                     float3 source = saturate(_CloudAmbient)*float3(0.76,0.84,1.0)
-                        + sunlight*phase*direct;
+                        + sunlight*(phase*direct+multipleFill);
                     float a = 1.0-exp(-extinction*density*dt);
                     L += T*a*source;
                     T *= 1.0-a;
