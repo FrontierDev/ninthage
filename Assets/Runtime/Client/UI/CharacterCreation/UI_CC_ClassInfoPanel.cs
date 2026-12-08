@@ -30,10 +30,14 @@ namespace Game.Client.UI
         [SerializeField] private Transform _sampleSpellsContainer;
         [SerializeField] private UI_CC_SampleSpellEntry _sampleSpellEntryPrefab;
         [SerializeField] private TextMeshProUGUI _sampleSpellsEmptyText;
+        [SerializeField] private Transform _specialisationsContainer;
+        [SerializeField] private UI_CC_ClassSpecialisationEntry _specialisationEntryPrefab;
+        [SerializeField] private TextMeshProUGUI _specialisationsEmptyText;
         [SerializeField] private GameObject _iconPlaceholder;
         [SerializeField] private ScrollRect _bodyScrollRect;
 
         private readonly List<UI_CC_SampleSpellEntry> _sampleSpellEntries = new();
+        private readonly List<UI_CC_ClassSpecialisationEntry> _specialisationEntries = new();
 
         private void Start()
         {
@@ -49,7 +53,21 @@ namespace Game.Client.UI
         private void OnClassSelected(ClassDefinition def)
         {
             ClearSampleSpellEntries();
+            ClearSpecialisationEntries();
             ClearAvailablePresentationValues();
+
+            bool anySpecialisationReferenceAssigned = _specialisationsContainer != null ||
+                _specialisationEntryPrefab != null || _specialisationsEmptyText != null;
+            bool hasCompleteSpecialisationReferences = _specialisationsContainer != null &&
+                _specialisationEntryPrefab != null && _specialisationsEmptyText != null;
+            if (anySpecialisationReferenceAssigned && !hasCompleteSpecialisationReferences)
+            {
+                var missingReferences = new List<string>();
+                if (_specialisationsContainer == null) missingReferences.Add(nameof(_specialisationsContainer));
+                if (_specialisationEntryPrefab == null) missingReferences.Add(nameof(_specialisationEntryPrefab));
+                if (_specialisationsEmptyText == null) missingReferences.Add(nameof(_specialisationsEmptyText));
+                Debug.Error($"Class Info specialisation references are incomplete; missing {string.Join(", ", missingReferences)}. Specialisation rendering is skipped until all three references are assigned.");
+            }
 
             bool anyPresentationReferenceAssigned = _rolesText != null || _strengthsText != null ||
                 _armorWeightText != null || _weaponTypesText != null || _mechanicsText != null ||
@@ -190,6 +208,44 @@ namespace Game.Client.UI
                 : def.MechanicsDescription;
 
             BindSampleSpells(def);
+            if (_specialisationsContainer != null && _specialisationEntryPrefab != null &&
+                _specialisationsEmptyText != null)
+            {
+                if (!(_specialisationsContainer is RectTransform))
+                    throw new InvalidOperationException("Class Info specialisations container must use a RectTransform.");
+
+                BindSpecialisations(def);
+            }
+        }
+
+        private void BindSpecialisations(ClassDefinition def)
+        {
+            IReadOnlyList<ClassSpecialisation> specialisations = def.Specialisations;
+            for (int i = 0; i < specialisations.Count; i++)
+            {
+                ClassSpecialisation specialisation = specialisations[i];
+                if (string.IsNullOrWhiteSpace(specialisation.name))
+                {
+                    Debug.Error($"Class '{def.DefinitionID}' has a blank specialisation name at index {i}; omitting it from Class Info.");
+                    continue;
+                }
+
+                UI_CC_ClassSpecialisationEntry entry = Instantiate(_specialisationEntryPrefab, _specialisationsContainer);
+                try
+                {
+                    entry.Bind(specialisation);
+                    _specialisationEntries.Add(entry);
+                }
+                catch
+                {
+                    entry.gameObject.SetActive(false);
+                    Destroy(entry.gameObject);
+                    throw;
+                }
+            }
+
+            _specialisationsEmptyText.text = _specialisationEntries.Count == 0 ? "No specialisations authored" : string.Empty;
+            _specialisationsEmptyText.gameObject.SetActive(_specialisationEntries.Count == 0);
         }
 
         private void BindSampleSpells(ClassDefinition def)
@@ -253,6 +309,25 @@ namespace Game.Client.UI
                 _sampleSpellsEmptyText.text = string.Empty;
                 _sampleSpellsEmptyText.gameObject.SetActive(false);
             }
+            if (_specialisationsEmptyText != null)
+            {
+                _specialisationsEmptyText.text = string.Empty;
+                _specialisationsEmptyText.gameObject.SetActive(false);
+            }
+        }
+
+        private void ClearSpecialisationEntries()
+        {
+            for (int i = _specialisationEntries.Count - 1; i >= 0; i--)
+            {
+                UI_CC_ClassSpecialisationEntry entry = _specialisationEntries[i];
+                if (entry == null)
+                    continue;
+
+                entry.gameObject.SetActive(false);
+                Destroy(entry.gameObject);
+            }
+            _specialisationEntries.Clear();
         }
     }
 }

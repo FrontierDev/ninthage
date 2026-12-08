@@ -31,6 +31,7 @@ namespace Game.Client
         [FormerlySerializedAs("_selectedRaceId")]
         [SerializeField] private string _selectedRaceID;
 
+        private int _selectedHeritageIndex = -1;
         private bool _creationRequestPending;
 
         /// <summary>
@@ -50,6 +51,7 @@ namespace Game.Client
             CharacterSelectionManager.RegisterCharacterBackgroundCamera(_sceneCamera);
             _selectedRaceID = string.Empty;
             _selectedClassID = string.Empty;
+            _selectedHeritageIndex = -1;
             _creationRequestPending = false;
             CharacterSelectionManager.SelectDefaultCharacterBackground(_sceneCamera);
 
@@ -148,6 +150,8 @@ namespace Game.Client
                 }
             }
 
+            if (_selectedRaceID != def.DefinitionID)
+                _selectedHeritageIndex = -1;
             _selectedRaceID = def.DefinitionID;
             CharacterSelectionManager.SelectCharacterBackground(_sceneCamera, def.DefinitionID);
             Debug.Log($"Selected race: {def.DefinitionID}");
@@ -158,6 +162,60 @@ namespace Game.Client
         /// Gets the value provided by <c>GetCurrentRaceID</c>.
         /// </summary>
         public string GetCurrentRaceID() { return _selectedRaceID; }
+
+        /// <summary>Attempts to select a cosmetic heritage for the current race.</summary>
+        public bool SelectHeritage(int index)
+        {
+            if (_creationRequestPending)
+            {
+                Debug.Warning("Cannot select a heritage while character creation is pending.");
+                return false;
+            }
+
+            if (string.IsNullOrEmpty(_selectedRaceID))
+            {
+                Debug.Warning("Cannot select a heritage without a selected race.");
+                return false;
+            }
+
+            RaceDefinition race;
+            try
+            {
+                race = RaceDefinitionLibrary.Instance.GetDefinition(_selectedRaceID);
+            }
+            catch (Exception exception)
+            {
+                Debug.Warning($"Cannot select a heritage for race '{_selectedRaceID}': "
+                    + $"the current race library is unavailable: {exception.GetType().Name}: {exception.Message}");
+                return false;
+            }
+
+            if (race == null || !race.IsPlayable || race.DefinitionID != _selectedRaceID ||
+                race.Heritages == null || index < 0 || index >= race.Heritages.Count ||
+                race.Heritages[index] == null || string.IsNullOrWhiteSpace(race.Heritages[index].Description))
+            {
+                Debug.Warning($"Cannot select heritage at index {index} for race '{_selectedRaceID}'.");
+                return false;
+            }
+
+            if (_selectedHeritageIndex != index)
+                _selectedHeritageIndex = index;
+            return true;
+        }
+
+        /// <summary>Gets the selected in-session heritage index, or -1.</summary>
+        public int GetSelectedHeritageIndex() { return _selectedHeritageIndex; }
+
+        /// <summary>Gets the selected heritage, or null when none is selected.</summary>
+        public HeritageDescription GetSelectedHeritage()
+        {
+            if (_selectedHeritageIndex < 0 || string.IsNullOrEmpty(_selectedRaceID))
+                return null;
+
+            RaceDefinition race = RaceDefinitionLibrary.Instance.GetDefinition(_selectedRaceID);
+            return race != null && race.Heritages != null && _selectedHeritageIndex < race.Heritages.Count
+                ? race.Heritages[_selectedHeritageIndex] : null;
+        }
 
         /// <summary>
         /// Executes the client-side <c>CreateCharacter</c> operation.

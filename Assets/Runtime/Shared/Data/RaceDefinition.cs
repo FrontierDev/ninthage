@@ -34,6 +34,20 @@ namespace Game.Shared.Data
         public Sprite Icon => _icon;
     }
 
+    /// <summary>Cosmetic heritage presentation for a race.</summary>
+    [Serializable]
+    public sealed class HeritageDescription
+    {
+        [SerializeField] private Sprite _icon;
+        [SerializeField, TextArea(2, 4)] private string _description;
+
+        /// <summary>Gets the optional heritage icon.</summary>
+        public Sprite Icon => _icon;
+
+        /// <summary>Gets the authored heritage description.</summary>
+        public string Description => _description;
+    }
+
     /// <summary>
     /// Defines a player race (e.g. Human, Elf, Dwarf).
     /// </summary>
@@ -112,6 +126,12 @@ namespace Game.Shared.Data
         /// <summary>Gets the ordered author-written qualitative race traits.</summary>
         public IReadOnlyList<RacialTraitDescription> RacialTraits => _racialTraits;
 
+        [DefinitionEditorField("Creation Presentation", 5, 50, Label = "Heritages")]
+        [SerializeField] private List<HeritageDescription> _heritages = new();
+
+        /// <summary>Gets the ordered cosmetic heritages for this race.</summary>
+        public IReadOnlyList<HeritageDescription> Heritages => _heritages;
+
         [DefinitionEditorField("Starting State", 10, 20, Label = "Starting Location ID")]
         [SerializeField]
         private string _startingLocationID;
@@ -179,10 +199,7 @@ namespace Game.Shared.Data
         /// <inheritdoc />
         protected override void OnDefinitionValidate()
         {
-            if (_racialTraits == null)
-                return;
-
-            for (int i = 0; i < _racialTraits.Count; i++)
+            for (int i = 0; _racialTraits != null && i < _racialTraits.Count; i++)
             {
                 RacialTraitDescription trait = _racialTraits[i];
                 if (trait == null)
@@ -196,6 +213,21 @@ namespace Game.Shared.Data
 
                 if (string.IsNullOrWhiteSpace(trait.Description))
                     Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a racial trait with no description at index {i}.", this);
+            }
+
+            if (_heritages == null)
+            {
+                Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a null heritages list.", this);
+                return;
+            }
+
+            for (int i = 0; i < _heritages.Count; i++)
+            {
+                HeritageDescription heritage = _heritages[i];
+                if (heritage == null)
+                    Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a null heritage at index {i}.", this);
+                else if (string.IsNullOrWhiteSpace(heritage.Description))
+                    Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a heritage with no description at index {i}.", this);
             }
         }
 
