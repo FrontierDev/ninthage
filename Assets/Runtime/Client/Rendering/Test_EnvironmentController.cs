@@ -20,6 +20,11 @@ namespace Game.Client.Rendering
         private static readonly int SUN_GLOW_INTENSITY_ID = Shader.PropertyToID("_SunGlowIntensity");
         private static readonly int ATMOSPHERE_FALLOFF_ID = Shader.PropertyToID("_AtmosphereFalloff");
         private static readonly int HORIZON_HAZE_ID = Shader.PropertyToID("_HorizonHaze");
+        private static readonly int SCATTERING_BLEND_ID = Shader.PropertyToID("_ScatteringBlend");
+        private static readonly int RAYLEIGH_STRENGTH_ID = Shader.PropertyToID("_RayleighStrength");
+        private static readonly int MIE_STRENGTH_ID = Shader.PropertyToID("_MieStrength");
+        private static readonly int MIE_ANISOTROPY_ID = Shader.PropertyToID("_MieAnisotropy");
+        private static readonly int ATMOSPHERE_EXPOSURE_ID = Shader.PropertyToID("_AtmosphereExposure");
 
         [Header("References")]
         [SerializeField] private Material _skyMaterial;
@@ -35,6 +40,13 @@ namespace Game.Client.Rendering
         [SerializeField, Range(0f, 2f)] private float _sunGlowIntensity = 0.35f;
         [SerializeField, Range(0.1f, 4f)] private float _atmosphereFalloff = 0.65f;
         [SerializeField, Range(0f, 1f)] private float _horizonHaze = 0.35f;
+
+        [Header("Atmospheric scattering")]
+        [SerializeField, Range(0f, 1f)] private float _scatteringBlend = 1f;
+        [SerializeField, Range(0f, 3f)] private float _rayleighStrength = 1f;
+        [SerializeField, Range(0f, 4f)] private float _mieStrength = 1f;
+        [SerializeField, Range(0f, 0.9f)] private float _mieAnisotropy = 0.76f;
+        [SerializeField, Range(0f, 32f)] private float _atmosphereExposure = 12f;
 
         [Header("Sun")]
         [SerializeField] private Color _sunColor = new Color32(255, 240, 214, 255);
@@ -83,7 +95,8 @@ namespace Game.Client.Rendering
         private bool _hasApplied;
         private bool _environmentUpdatePending;
         private float _nextEnvironmentUpdate;
-        private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float) _lastSky;
+        private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float,
+            float, float, float, float, float) _lastSky;
         private (float, float, Color, Color, Color, bool, Color, float, float) _lastLighting;
 
         private void OnEnable()
@@ -195,10 +208,16 @@ namespace Game.Client.Rendering
         {
             var elevationDegrees = Mathf.Clamp(_sunElevation, 0f, 90f);
             var azimuthDegrees = Mathf.Repeat(_sunAzimuth, 360f);
+            var scatteringBlend = Mathf.Clamp01(_scatteringBlend);
+            var rayleighStrength = Mathf.Clamp(_rayleighStrength, 0f, 3f);
+            var mieStrength = Mathf.Clamp(_mieStrength, 0f, 4f);
+            var mieAnisotropy = Mathf.Clamp(_mieAnisotropy, 0f, 0.9f);
+            var atmosphereExposure = Mathf.Clamp(_atmosphereExposure, 0f, 32f);
             var sky = (_zenithColor, _horizonColor, _groundColor, _sunColor, _sunGlowColor,
                 elevationDegrees, azimuthDegrees, Mathf.Clamp(_sunDiameter, 0.1f, 5f),
                 Mathf.Clamp(_sunDiskIntensity, 0f, 32f), Mathf.Clamp(_sunGlowIntensity, 0f, 2f),
-                Mathf.Clamp(_atmosphereFalloff, 0.1f, 4f), Mathf.Clamp01(_horizonHaze));
+                Mathf.Clamp(_atmosphereFalloff, 0.1f, 4f), Mathf.Clamp01(_horizonHaze),
+                scatteringBlend, rayleighStrength, mieStrength, mieAnisotropy, atmosphereExposure);
             var lighting = (Mathf.Clamp(_sunIntensity, 0f, 5f), Mathf.Clamp01(_shadowStrength),
                 _ambientSkyColor, _ambientEquatorColor, _ambientGroundColor, _fogEnabled, _fogColor,
                 Mathf.Clamp(_fogDensity, 0f, 0.02f), Mathf.Clamp01(_reflectionIntensity));
@@ -213,8 +232,29 @@ namespace Game.Client.Rendering
             var up = Mathf.Abs(Vector3.Dot(towardSun, Vector3.up)) > 0.999f ? Vector3.forward : Vector3.up;
             _capturedSun.transform.rotation = Quaternion.LookRotation(-towardSun, up);
             _capturedSun.useColorTemperature = false;
-            _capturedSun.color = _sunColor;
-            _capturedSun.intensity = Mathf.Clamp(_sunIntensity, 0f, 5f);
+            var baseIntensity = Mathf.Clamp(_sunIntensity, 0f, 5f);
+            if (scatteringBlend <= 0f || (rayleighStrength == 0f && mieStrength == 0f))
+            {
+                _capturedSun.color = _sunColor;
+                _capturedSun.intensity = baseIntensity;
+            }
+            else
+            {
+                var transmittance = Vector3.Lerp(Vector3.one,
+                    CalculateSolarTransmittance(elevationDegrees, rayleighStrength, mieStrength),
+                    scatteringBlend);
+                var peak = Mathf.Max(transmittance.x,
+                    Mathf.Max(transmittance.y, transmittance.z));
+                var tint = _sunColor.linear;
+                // Keep intensity attenuation separate from normalized spectral tint.
+                var normalizer = Mathf.Max(peak, 1e-6f);
+                var attenuatedTint = new Color(
+                    tint.r * transmittance.x / normalizer,
+                    tint.g * transmittance.y / normalizer,
+                    tint.b * transmittance.z / normalizer, _sunColor.a);
+                _capturedSun.color = attenuatedTint.gamma;
+                _capturedSun.intensity = baseIntensity * peak;
+            }
             _capturedSun.shadows = LightShadows.Soft;
             _capturedSun.shadowStrength = Mathf.Clamp01(_shadowStrength);
 
@@ -232,6 +272,11 @@ namespace Game.Client.Rendering
                 _ownedMaterial.SetFloat(SUN_GLOW_INTENSITY_ID, Mathf.Clamp(_sunGlowIntensity, 0f, 2f));
                 _ownedMaterial.SetFloat(ATMOSPHERE_FALLOFF_ID, Mathf.Clamp(_atmosphereFalloff, 0.1f, 4f));
                 _ownedMaterial.SetFloat(HORIZON_HAZE_ID, Mathf.Clamp01(_horizonHaze));
+                _ownedMaterial.SetFloat(SCATTERING_BLEND_ID, scatteringBlend);
+                _ownedMaterial.SetFloat(RAYLEIGH_STRENGTH_ID, rayleighStrength);
+                _ownedMaterial.SetFloat(MIE_STRENGTH_ID, mieStrength);
+                _ownedMaterial.SetFloat(MIE_ANISOTROPY_ID, mieAnisotropy);
+                _ownedMaterial.SetFloat(ATMOSPHERE_EXPOSURE_ID, atmosphereExposure);
                 _environmentUpdatePending = true;
             }
 
@@ -249,6 +294,22 @@ namespace Game.Client.Rendering
             _lastSky = sky;
             _lastLighting = lighting;
             _hasApplied = true;
+        }
+
+        private static Vector3 CalculateSolarTransmittance(
+            float elevationDegrees, float rayleighStrength, float mieStrength)
+        {
+            var elevation = Mathf.Clamp(elevationDegrees, 0f, 90f);
+            var upCos = Mathf.Sin(elevation * Mathf.Deg2Rad);
+            var airMass = 1f / (upCos +
+                0.50572f * Mathf.Pow(elevation + 6.07995f, -1.6364f));
+            var ray = new Vector3(0.0464f, 0.1085f, 0.2648f) *
+                Mathf.Clamp(rayleighStrength, 0f, 3f);
+            var mieExtinction = 0.022f * Mathf.Clamp(mieStrength, 0f, 4f);
+            return new Vector3(
+                Mathf.Exp(-(ray.x + mieExtinction) * airMass),
+                Mathf.Exp(-(ray.y + mieExtinction) * airMass),
+                Mathf.Exp(-(ray.z + mieExtinction) * airMass));
         }
 
         private void RestoreSettings()
@@ -304,7 +365,9 @@ namespace Game.Client.Rendering
                 material.HasProperty(SUN_GLOW_COLOR_ID) && material.HasProperty(SUN_DIRECTION_ID) &&
                 material.HasProperty(SUN_DIAMETER_ID) && material.HasProperty(SUN_DISK_INTENSITY_ID) &&
                 material.HasProperty(SUN_GLOW_INTENSITY_ID) && material.HasProperty(ATMOSPHERE_FALLOFF_ID) &&
-                material.HasProperty(HORIZON_HAZE_ID);
+                material.HasProperty(HORIZON_HAZE_ID) && material.HasProperty(SCATTERING_BLEND_ID) &&
+                material.HasProperty(RAYLEIGH_STRENGTH_ID) && material.HasProperty(MIE_STRENGTH_ID) &&
+                material.HasProperty(MIE_ANISOTROPY_ID) && material.HasProperty(ATMOSPHERE_EXPOSURE_ID);
         }
     }
 }
