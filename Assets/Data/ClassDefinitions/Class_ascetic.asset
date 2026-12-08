@@ -12,11 +12,11 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0aa05763ba754c24ba5454ac0056e487, type: 3}
   m_Name: Class_ascetic
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ClassDefinition
-  definitionId: ascetic
-  displayName: Ascetic
-  description: Ascetic
-  icon: {fileID: 21300000, guid: ef274a96cde71d54ea4df0cb4b71b9ba, type: 3}
-  statGrowthPerLevel:
+  _definitionID: ascetic
+  _displayName: Ascetic
+  _description: Ascetic
+  _icon: {fileID: 21300000, guid: ef274a96cde71d54ea4df0cb4b71b9ba, type: 3}
+  _statGrowthPerLevel:
   - stat: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
     flatPerLevel: 1
   - stat: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
@@ -27,16 +27,21 @@ MonoBehaviour:
     flatPerLevel: 14
   - stat: {fileID: 11400000, guid: d56b3b172700e1549ba687e29d38fb8f, type: 2}
     flatPerLevel: 4
-  baseStats:
+  _baseStats:
   - definition: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
     baseValue: 2
   - definition: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
     baseValue: 1
   - definition: {fileID: 11400000, guid: 9068c235736417a48a7b16d49d2171c0, type: 2}
     baseValue: 2
-  classSpellList: []
-  focusStats: []
-  relevantStats: []
-  weaponTypes: 
-  specialisations: []
-  classBehaviour: {fileID: 0}
+  _classSpellList: []
+  _focusStats: []
+  _relevantStats: []
+  _weaponTypes: 
+  _specialisations: []
+  _classBehaviour: {fileID: 0}
+  _creationRoles: 000000000100000002000000
+  _strengths: []
+  _primaryArmorWeight: 1
+  _mechanicsDescription: 
+  _sampleSpells: []

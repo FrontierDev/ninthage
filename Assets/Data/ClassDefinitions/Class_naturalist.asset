@@ -12,13 +12,14 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0aa05763ba754c24ba5454ac0056e487, type: 3}
   m_Name: Class_naturalist
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ClassDefinition
-  definitionId: naturalist
-  displayName: Naturalist
-  description: Naturalist embody the primal and celestial forces of the natural world.
-    They command wild growth, ancient spirits, and the balance between life and decay.
-    In battle, they shift between guardian, healer, and spellcaster with fluid grace.
-  icon: {fileID: 21300000, guid: 56cde16ca12f96441a5f9026a22776c6, type: 3}
-  statGrowthPerLevel:
+  _definitionID: naturalist
+  _displayName: Naturalist
+  _description: Naturalist embody the primal and celestial forces of the natural
+    world. They command wild growth, ancient spirits, and the balance between life
+    and decay. In battle, they shift between guardian, healer, and spellcaster with
+    fluid grace.
+  _icon: {fileID: 21300000, guid: 56cde16ca12f96441a5f9026a22776c6, type: 3}
+  _statGrowthPerLevel:
   - stat: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
     flatPerLevel: 0.3
   - stat: {fileID: 11400000, guid: 07b784ea1318c6e43b7aa4b4e4366ffe, type: 2}
@@ -31,7 +32,7 @@ MonoBehaviour:
     flatPerLevel: 12
   - stat: {fileID: 11400000, guid: d56b3b172700e1549ba687e29d38fb8f, type: 2}
     flatPerLevel: 10
-  baseStats:
+  _baseStats:
   - definition: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
     baseValue: 1
   - definition: {fileID: 11400000, guid: 07b784ea1318c6e43b7aa4b4e4366ffe, type: 2}
@@ -40,9 +41,14 @@ MonoBehaviour:
     baseValue: 1
   - definition: {fileID: 11400000, guid: 9068c235736417a48a7b16d49d2171c0, type: 2}
     baseValue: 2
-  classSpellList: []
-  focusStats: []
-  relevantStats: []
-  weaponTypes: 
-  specialisations: []
-  classBehaviour: {fileID: 0}
+  _classSpellList: []
+  _focusStats: []
+  _relevantStats: []
+  _weaponTypes: 
+  _specialisations: []
+  _classBehaviour: {fileID: 0}
+  _creationRoles: 000000000100000003000000
+  _strengths: []
+  _primaryArmorWeight: 2
+  _mechanicsDescription: 
+  _sampleSpells: []

@@ -98,3 +98,8 @@ MonoBehaviour:
     talents: []
     color: {r: 0.6804873, g: 0.2775454, b: 0.9339623, a: 0}
   _classBehaviour: {fileID: 11400000, guid: dea61810712aa9645957f7e8bb9d5727, type: 2}
+  _creationRoles: 0100000002000000
+  _strengths: []
+  _primaryArmorWeight: 1
+  _mechanicsDescription: 
+  _sampleSpells: []

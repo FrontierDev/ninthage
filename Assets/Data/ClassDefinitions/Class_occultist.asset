@@ -12,14 +12,14 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0aa05763ba754c24ba5454ac0056e487, type: 3}
   m_Name: Class_occultist
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ClassDefinition
-  definitionId: occultist
-  displayName: Occultist
-  description: Occultists draw power from forbidden pacts and ancient forces beyond
+  _definitionID: occultist
+  _displayName: Occultist
+  _description: Occultists draw power from forbidden pacts and ancient forces beyond
     mortal understanding. Their magic corrupts, consumes, and manipulates life and
     death itself. They trade certainty for power, wielding dangerous and transformative
     energies.
-  icon: {fileID: 21300000, guid: 83a6bd968f371fd43a15fce63e0c071d, type: 3}
-  statGrowthPerLevel:
+  _icon: {fileID: 21300000, guid: 83a6bd968f371fd43a15fce63e0c071d, type: 3}
+  _statGrowthPerLevel:
   - stat: {fileID: 11400000, guid: 07b784ea1318c6e43b7aa4b4e4366ffe, type: 2}
     flatPerLevel: 1
   - stat: {fileID: 11400000, guid: 9068c235736417a48a7b16d49d2171c0, type: 2}
@@ -30,16 +30,21 @@ MonoBehaviour:
     flatPerLevel: 10
   - stat: {fileID: 11400000, guid: d56b3b172700e1549ba687e29d38fb8f, type: 2}
     flatPerLevel: 13
-  baseStats:
+  _baseStats:
   - definition: {fileID: 11400000, guid: 07b784ea1318c6e43b7aa4b4e4366ffe, type: 2}
     baseValue: 2
   - definition: {fileID: 11400000, guid: 9068c235736417a48a7b16d49d2171c0, type: 2}
     baseValue: 2
   - definition: {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
     baseValue: 1
-  classSpellList: []
-  focusStats: []
-  relevantStats: []
-  weaponTypes: 
-  specialisations: []
-  classBehaviour: {fileID: 0}
+  _classSpellList: []
+  _focusStats: []
+  _relevantStats: []
+  _weaponTypes: 
+  _specialisations: []
+  _classBehaviour: {fileID: 0}
+  _creationRoles: 02000000
+  _strengths: []
+  _primaryArmorWeight: 1
+  _mechanicsDescription: 
+  _sampleSpells: []
