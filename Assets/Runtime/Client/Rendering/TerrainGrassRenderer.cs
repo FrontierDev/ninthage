@@ -142,9 +142,7 @@ namespace Game.Client.Rendering
         private void LateUpdate()
         {
             if (Game.Shared.Runtime.Runtime.IsServer() ||
-                !Application.isPlaying ||
-                _terrain == null || !_terrain.isActiveAndEnabled ||
-                !_terrain.drawHeightmap || !_terrain.drawTreesAndFoliage)
+                _terrain == null || !_terrain.isActiveAndEnabled)
                 return;
 
             if (!TryGetGenerationLimits(out int axisCells, out float margin))

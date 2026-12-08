@@ -1,4 +1,4 @@
-#pragma kernel GenerateGrass
+#pragma kernel GenerateGrassConfigured
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 #include "GrassBlade.hlsl"
@@ -14,11 +14,10 @@ float4 _TerrainOrigin;
 float4 _CameraPosition;
 float4 _GridWindow; // minX, minZ, countX, countZ
 float4 _FrustumPlanes[6];
-
-static const float CELL_SIZE = 0.125;
-static const float DRAW_RADIUS_SQUARED = 400.0;
-static const float ROOT_EMBED = 0.025;
-static const float BLADE_CULL_RADIUS = 0.5;
+float4 _GrassGeneration;  // cell size, radius squared, cull margin, root embed
+float4 _GrassDensity;     // base, mid-slope, unused, unused
+float4 _GrassHeightWidth; // min height, max height, min width, max width
+float4 _GrassLean;        // min lean, max lean, unused, unused
 
 uint HashGrass(uint x)
 {
@@ -46,7 +45,7 @@ bool GrassRootInsideFrustum(float3 positionWS)
     for (uint i = 0u; i < 6u; i++)
     {
         float4 plane = _FrustumPlanes[i];
-        if (dot(plane.xyz, positionWS) + plane.w < -BLADE_CULL_RADIUS)
+        if (dot(plane.xyz, positionWS) + plane.w < -_GrassGeneration.z)
             return false;
     }
 
@@ -54,7 +53,7 @@ bool GrassRootInsideFrustum(float3 positionWS)
 }
 
 [numthreads(8, 8, 1)]
-void GenerateGrass(uint3 id : SV_DispatchThreadID)
+void GenerateGrassConfigured(uint3 id : SV_DispatchThreadID)
 {
     uint2 count = (uint2)_GridWindow.zw;
     if (any(id.xy >= count))
@@ -65,14 +64,14 @@ void GenerateGrass(uint3 id : SV_DispatchThreadID)
 
     float2 jitter = lerp(0.1, 0.9,
         float2(GrassRandom(seed, 1u), GrassRandom(seed, 2u)));
-    float2 localXZ = (float2(cell) + jitter) * CELL_SIZE;
+    float2 localXZ = (float2(cell) + jitter) * _GrassGeneration.x;
 
     if (any(localXZ >= _TerrainSize.xz))
         return;
 
     float2 worldXZ = localXZ + _TerrainOrigin.xz;
     float2 deltaXZ = worldXZ - _CameraPosition.xz;
-    if (dot(deltaXZ, deltaXZ) > DRAW_RADIUS_SQUARED)
+    if (dot(deltaXZ, deltaXZ) > _GrassGeneration.y)
         return;
 
     float2 uv = localXZ / _TerrainSize.xz;
@@ -81,7 +80,7 @@ void GenerateGrass(uint3 id : SV_DispatchThreadID)
     _Control0.GetDimensions(controlWidth, controlHeight);
     float2 controlUV = TexelCentredUV(uv, float2(controlWidth, controlHeight));
     float4 weights = _Control0.SampleLevel(sampler_linear_clamp, controlUV, 0);
-    float density = saturate(0.65 * weights.r + 0.15 * weights.g);
+    float density = saturate(dot(weights.rg, _GrassDensity.xy));
     if (GrassRandom(seed, 3u) >= density)
         return;
 
@@ -98,12 +97,12 @@ void GenerateGrass(uint3 id : SV_DispatchThreadID)
     float2 heightUV = TexelCentredUV(uv, float2(heightWidth, heightHeight));
     float4 packed = _Heightmap.SampleLevel(sampler_linear_clamp, heightUV, 0);
     float normalized = saturate(UnpackHeightmap(packed) * (65535.0 / 32766.0));
-    float localY = normalized * _TerrainSize.y - ROOT_EMBED;
+    float localY = normalized * _TerrainSize.y - _GrassGeneration.w;
     float3 root = float3(localXZ.x, localY, localXZ.y);
     float3 worldRoot = root + _TerrainOrigin.xyz;
 
     float3 delta = worldRoot - _CameraPosition.xyz;
-    if (dot(delta, delta) > DRAW_RADIUS_SQUARED ||
+    if (dot(delta, delta) > _GrassGeneration.y ||
         !GrassRootInsideFrustum(worldRoot))
         return;
 
@@ -112,9 +111,10 @@ void GenerateGrass(uint3 id : SV_DispatchThreadID)
     sincos(angle, s, c);
 
     GrassBlade blade;
-    blade.rootHeight = float4(root, lerp(0.18, 0.32, GrassRandom(seed, 5u)));
+    blade.rootHeight = float4(root, lerp(
+        _GrassHeightWidth.x, _GrassHeightWidth.y, GrassRandom(seed, 5u)));
     blade.shape = float4(
-        lerp(0.045, 0.075, GrassRandom(seed, 6u)),
-        c, s, lerp(0.10, 0.25, GrassRandom(seed, 7u)));
+        lerp(_GrassHeightWidth.z, _GrassHeightWidth.w, GrassRandom(seed, 6u)),
+        c, s, lerp(_GrassLean.x, _GrassLean.y, GrassRandom(seed, 7u)));
     _Blades.Append(blade);
 }

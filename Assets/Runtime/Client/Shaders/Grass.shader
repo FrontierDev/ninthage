@@ -1,17 +1,12 @@
 Shader "Ninth Age/Grass"
 {
-    Properties
-    {
-        _DiagnosticColor("Diagnostic Grass Colour", Color) = (0.28, 0.42, 0.16, 1)
-    }
-
     SubShader
     {
         Tags
         {
             "RenderPipeline" = "UniversalPipeline"
-            "RenderType" = "Opaque"
-            "Queue" = "Geometry"
+            "RenderType" = "Transparent"
+            "Queue" = "Transparent-100"
         }
 
         Pass
@@ -21,6 +16,7 @@ Shader "Ninth Age/Grass"
             Cull Off
             ZWrite On
             ZTest LEqual
+            Blend One Zero
 
             HLSLPROGRAM
             #pragma target 4.5
@@ -28,24 +24,21 @@ Shader "Ninth Age/Grass"
             #pragma fragment GrassFragment
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
             #define UNITY_INDIRECT_DRAW_ARGS IndirectDrawArgs
             #include "UnityIndirect.cginc"
             #include "GrassBlade.hlsl"
 
-            CBUFFER_START(UnityPerMaterial)
-                half4 _DiagnosticColor;
-            CBUFFER_END
-
             StructuredBuffer<GrassBlade> _Blades;
             float4 _TerrainOrigin;
+            float4 _GrassGeneration;
 
             struct GrassVaryings
             {
                 float4 positionCS : SV_POSITION;
-                float3 positionWS : TEXCOORD0;
-                half fogFactor : TEXCOORD1;
+                nointerpolation float3 rootSample : TEXCOORD0; // normalized screen UV, eye depth
             };
 
             GrassVaryings GrassVertex(
@@ -91,20 +84,46 @@ Shader "Ninth Age/Grass"
                     + forward * (blade.shape.w * height * t * t);
 
                 GrassVaryings output;
-                output.positionWS = positionWS;
                 output.positionCS = TransformWorldToHClip(positionWS);
-                output.fogFactor = 0.0h;
-            #if !defined(_FOG_FRAGMENT)
-                output.fogFactor = ComputeFogFactor(output.positionCS.z);
-            #endif
+
+                float3 groundWS = rootWS + float3(0.0, _GrassGeneration.w, 0.0);
+                float4 rootClip = TransformWorldToHClip(groundWS);
+                float4 screen = ComputeScreenPos(rootClip);
+                float rootEye = -TransformWorldToView(groundWS).z;
+                output.rootSample = float3(screen.xy / max(screen.w, 1e-6), rootEye);
                 return output;
             }
 
             half4 GrassFragment(GrassVaryings input) : SV_Target
             {
-                half fog = InitializeInputDataFog(
-                    float4(input.positionWS, 1.0), input.fogFactor);
-                return half4(MixFog(_DiagnosticColor.rgb, fog), 1.0h);
+                float2 rootUV = input.rootSample.xy;
+                float rootEye = input.rootSample.z;
+
+                // Reject roots outside the camera or behind its clipping planes.
+                clip(min(rootEye - _ProjectionParams.y,
+                         _ProjectionParams.z - rootEye));
+                clip(min(min(rootUV.x, rootUV.y),
+                         min(1.0 - rootUV.x, 1.0 - rootUV.y)));
+
+                float rawDepth = SampleSceneDepth(rootUV);
+            #if UNITY_REVERSED_Z
+                clip(rawDepth - 1e-6);
+            #else
+                clip(1.0 - 1e-6 - rawDepth);
+            #endif
+
+                float sceneEye = IsPerspectiveProjection()
+                    ? LinearEyeDepth(rawDepth, _ZBufferParams)
+                    : LinearDepthToEyeDepth(rawDepth);
+
+                // Reject unrelated opaque samples substantially in front of or
+                // behind the heightfield root (including sky and occluding props).
+                const float rootDepthTolerance = 0.30;
+                clip(rootDepthTolerance - abs(sceneEye - rootEye));
+
+                // This snapshot already includes lighting, shadows and fog.
+                // Preserve scene-linear RGB and let ordinary post-processing run once.
+                return half4(SampleSceneColor(rootUV), 1.0h);
             }
             ENDHLSL
         }
