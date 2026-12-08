@@ -1,0 +1,298 @@
+using System;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+
+namespace Game.Client.Rendering
+{
+    /// <summary>Temporarily controls a standalone test scene's outdoor environment in Play Mode.</summary>
+    [DisallowMultipleComponent]
+    public sealed class Test_EnvironmentController : MonoBehaviour
+    {
+        private static readonly int ZENITH_COLOR_ID = Shader.PropertyToID("_ZenithColor");
+        private static readonly int HORIZON_COLOR_ID = Shader.PropertyToID("_HorizonColor");
+        private static readonly int GROUND_COLOR_ID = Shader.PropertyToID("_GroundColor");
+        private static readonly int SUN_COLOR_ID = Shader.PropertyToID("_SunColor");
+        private static readonly int SUN_GLOW_COLOR_ID = Shader.PropertyToID("_SunGlowColor");
+        private static readonly int SUN_DIRECTION_ID = Shader.PropertyToID("_SunDirection");
+        private static readonly int SUN_DIAMETER_ID = Shader.PropertyToID("_SunDiameter");
+        private static readonly int SUN_DISK_INTENSITY_ID = Shader.PropertyToID("_SunDiskIntensity");
+        private static readonly int SUN_GLOW_INTENSITY_ID = Shader.PropertyToID("_SunGlowIntensity");
+        private static readonly int ATMOSPHERE_FALLOFF_ID = Shader.PropertyToID("_AtmosphereFalloff");
+        private static readonly int HORIZON_HAZE_ID = Shader.PropertyToID("_HorizonHaze");
+
+        [Header("References")]
+        [SerializeField] private Material _skyMaterial;
+        [SerializeField] private Light _sun;
+
+        [Header("Sky")]
+        [SerializeField] private Color _zenithColor = new Color32(82, 125, 175, 255);
+        [SerializeField] private Color _horizonColor = new Color32(192, 204, 211, 255);
+        [SerializeField] private Color _groundColor = new Color32(119, 126, 112, 255);
+        [SerializeField] private Color _sunGlowColor = new Color32(255, 225, 174, 255);
+        [SerializeField, Range(0.1f, 5f)] private float _sunDiameter = 0.53f;
+        [SerializeField, Range(0f, 32f)] private float _sunDiskIntensity = 8f;
+        [SerializeField, Range(0f, 2f)] private float _sunGlowIntensity = 0.35f;
+        [SerializeField, Range(0.1f, 4f)] private float _atmosphereFalloff = 0.65f;
+        [SerializeField, Range(0f, 1f)] private float _horizonHaze = 0.35f;
+
+        [Header("Sun")]
+        [SerializeField] private Color _sunColor = new Color32(255, 240, 214, 255);
+        [SerializeField, Range(0f, 90f)] private float _sunElevation = 40f;
+        [SerializeField, Range(0f, 360f)] private float _sunAzimuth = 135f;
+        [SerializeField, Range(0f, 5f)] private float _sunIntensity = 1.5f;
+        [SerializeField, Range(0f, 1f)] private float _shadowStrength = 0.9f;
+
+        [Header("Ambient")]
+        [SerializeField] private Color _ambientSkyColor = new Color32(136, 157, 187, 255);
+        [SerializeField] private Color _ambientEquatorColor = new Color32(98, 109, 120, 255);
+        [SerializeField] private Color _ambientGroundColor = new Color32(69, 68, 60, 255);
+
+        [Header("Fog and reflections")]
+        [SerializeField] private bool _fogEnabled = true;
+        [SerializeField] private Color _fogColor = new Color32(192, 204, 211, 255);
+        [SerializeField, Range(0f, 0.02f)] private float _fogDensity = 0.0025f;
+        [SerializeField, Range(0f, 1f)] private float _reflectionIntensity = 0.7f;
+
+        private struct SettingsSnapshot
+        {
+            public Material Skybox;
+            public Light Sun;
+            public AmbientMode AmbientMode;
+            public Color AmbientSkyColor, AmbientEquatorColor, AmbientGroundColor;
+            public float AmbientIntensity;
+            public bool Fog;
+            public FogMode FogMode;
+            public Color FogColor;
+            public float FogDensity;
+            public DefaultReflectionMode ReflectionMode;
+            public float ReflectionIntensity;
+            public Quaternion SunRotation;
+            public Color SunColor;
+            public float SunIntensity;
+            public bool UseColorTemperature;
+            public LightShadows Shadows;
+            public float ShadowStrength;
+        }
+
+        private SettingsSnapshot _previous;
+        private Scene _scene;
+        private Material _sourceMaterial;
+        private Material _ownedMaterial;
+        private Light _capturedSun;
+        private bool _hasApplied;
+        private bool _environmentUpdatePending;
+        private float _nextEnvironmentUpdate;
+        private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float) _lastSky;
+        private (float, float, Color, Color, Color, bool, Color, float, float) _lastLighting;
+
+        private void OnEnable()
+        {
+            var activeScene = SceneManager.GetActiveScene();
+            if (!Application.isPlaying || !activeScene.IsValid() || !activeScene.isLoaded ||
+                gameObject.scene != activeScene || _sun == null || !_sun.isActiveAndEnabled ||
+                _sun.type != LightType.Directional || _sun.gameObject.scene != activeScene ||
+                _skyMaterial == null || _skyMaterial.shader == null ||
+                _skyMaterial.shader.name != "Ninth Age/Sky" || !HasRequiredProperties(_skyMaterial))
+            {
+                Debug.LogError("Test environment requires Play Mode, an active standalone scene, an enabled directional light in that scene, and a Ninth Age/Sky material with all required properties.", this);
+                enabled = false;
+                return;
+            }
+
+            _scene = activeScene;
+            _sourceMaterial = _skyMaterial;
+            _capturedSun = _sun;
+            try
+            {
+                CaptureSettings();
+                _ownedMaterial = new Material(_sourceMaterial);
+                _ownedMaterial.hideFlags = HideFlags.DontSave;
+                RenderSettings.skybox = _ownedMaterial;
+                RenderSettings.sun = _capturedSun;
+                ApplySettings();
+            }
+            catch (Exception exception)
+            {
+                Debug.LogError($"Test environment initialization failed: {exception}", this);
+                RestoreSettings();
+                _sourceMaterial = null;
+                _capturedSun = null;
+                _previous = default;
+                _scene = default;
+                enabled = false;
+            }
+        }
+
+        private void Update()
+        {
+            if (_ownedMaterial == null)
+                return;
+
+            if (_sourceMaterial == null || _skyMaterial != _sourceMaterial || _capturedSun == null ||
+                _sun != _capturedSun || !_capturedSun.isActiveAndEnabled ||
+                _capturedSun.type != LightType.Directional || _capturedSun.gameObject.scene != _scene ||
+                gameObject.scene != _scene || !_scene.isLoaded || SceneManager.GetActiveScene() != _scene)
+            {
+                Debug.LogError("Test environment references or active scene changed; disabling and restoring the captured settings.", this);
+                enabled = false;
+                return;
+            }
+
+            ApplySettings();
+            if (_environmentUpdatePending && Time.unscaledTime >= _nextEnvironmentUpdate)
+            {
+                DynamicGI.UpdateEnvironment();
+                _environmentUpdatePending = false;
+                _nextEnvironmentUpdate = Time.unscaledTime + 1f;
+            }
+        }
+
+        private void OnDisable()
+        {
+            RestoreSettings();
+        }
+
+        private void CaptureSettings()
+        {
+            _previous = new SettingsSnapshot
+            {
+                Skybox = RenderSettings.skybox,
+                Sun = RenderSettings.sun,
+                AmbientMode = RenderSettings.ambientMode,
+                AmbientSkyColor = RenderSettings.ambientSkyColor,
+                AmbientEquatorColor = RenderSettings.ambientEquatorColor,
+                AmbientGroundColor = RenderSettings.ambientGroundColor,
+                AmbientIntensity = RenderSettings.ambientIntensity,
+                Fog = RenderSettings.fog,
+                FogMode = RenderSettings.fogMode,
+                FogColor = RenderSettings.fogColor,
+                FogDensity = RenderSettings.fogDensity,
+                ReflectionMode = RenderSettings.defaultReflectionMode,
+                ReflectionIntensity = RenderSettings.reflectionIntensity,
+                SunRotation = _capturedSun.transform.rotation,
+                SunColor = _capturedSun.color,
+                SunIntensity = _capturedSun.intensity,
+                UseColorTemperature = _capturedSun.useColorTemperature,
+                Shadows = _capturedSun.shadows,
+                ShadowStrength = _capturedSun.shadowStrength
+            };
+        }
+
+        private void ApplySettings()
+        {
+            var elevationDegrees = Mathf.Clamp(_sunElevation, 0f, 90f);
+            var azimuthDegrees = Mathf.Repeat(_sunAzimuth, 360f);
+            var sky = (_zenithColor, _horizonColor, _groundColor, _sunColor, _sunGlowColor,
+                elevationDegrees, azimuthDegrees, Mathf.Clamp(_sunDiameter, 0.1f, 5f),
+                Mathf.Clamp(_sunDiskIntensity, 0f, 32f), Mathf.Clamp(_sunGlowIntensity, 0f, 2f),
+                Mathf.Clamp(_atmosphereFalloff, 0.1f, 4f), Mathf.Clamp01(_horizonHaze));
+            var lighting = (Mathf.Clamp(_sunIntensity, 0f, 5f), Mathf.Clamp01(_shadowStrength),
+                _ambientSkyColor, _ambientEquatorColor, _ambientGroundColor, _fogEnabled, _fogColor,
+                Mathf.Clamp(_fogDensity, 0f, 0.02f), Mathf.Clamp01(_reflectionIntensity));
+            var skyChanged = !_hasApplied || !_lastSky.Equals(sky);
+            if (!skyChanged && _hasApplied && _lastLighting.Equals(lighting))
+                return;
+
+            var elevation = elevationDegrees * Mathf.Deg2Rad;
+            var azimuth = azimuthDegrees * Mathf.Deg2Rad;
+            var towardSun = new Vector3(Mathf.Sin(azimuth) * Mathf.Cos(elevation),
+                Mathf.Sin(elevation), Mathf.Cos(azimuth) * Mathf.Cos(elevation));
+            var up = Mathf.Abs(Vector3.Dot(towardSun, Vector3.up)) > 0.999f ? Vector3.forward : Vector3.up;
+            _capturedSun.transform.rotation = Quaternion.LookRotation(-towardSun, up);
+            _capturedSun.useColorTemperature = false;
+            _capturedSun.color = _sunColor;
+            _capturedSun.intensity = Mathf.Clamp(_sunIntensity, 0f, 5f);
+            _capturedSun.shadows = LightShadows.Soft;
+            _capturedSun.shadowStrength = Mathf.Clamp01(_shadowStrength);
+
+            if (skyChanged)
+            {
+                _ownedMaterial.SetColor(ZENITH_COLOR_ID, _zenithColor);
+                _ownedMaterial.SetColor(HORIZON_COLOR_ID, _horizonColor);
+                _ownedMaterial.SetColor(GROUND_COLOR_ID, _groundColor);
+                _ownedMaterial.SetColor(SUN_COLOR_ID, _sunColor);
+                _ownedMaterial.SetColor(SUN_GLOW_COLOR_ID, _sunGlowColor);
+                var direction = -_capturedSun.transform.forward;
+                _ownedMaterial.SetVector(SUN_DIRECTION_ID, new Vector4(direction.x, direction.y, direction.z, 0f));
+                _ownedMaterial.SetFloat(SUN_DIAMETER_ID, Mathf.Clamp(_sunDiameter, 0.1f, 5f));
+                _ownedMaterial.SetFloat(SUN_DISK_INTENSITY_ID, Mathf.Clamp(_sunDiskIntensity, 0f, 32f));
+                _ownedMaterial.SetFloat(SUN_GLOW_INTENSITY_ID, Mathf.Clamp(_sunGlowIntensity, 0f, 2f));
+                _ownedMaterial.SetFloat(ATMOSPHERE_FALLOFF_ID, Mathf.Clamp(_atmosphereFalloff, 0.1f, 4f));
+                _ownedMaterial.SetFloat(HORIZON_HAZE_ID, Mathf.Clamp01(_horizonHaze));
+                _environmentUpdatePending = true;
+            }
+
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientIntensity = 1f;
+            RenderSettings.ambientSkyColor = _ambientSkyColor;
+            RenderSettings.ambientEquatorColor = _ambientEquatorColor;
+            RenderSettings.ambientGroundColor = _ambientGroundColor;
+            RenderSettings.fog = _fogEnabled;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = _fogColor;
+            RenderSettings.fogDensity = Mathf.Clamp(_fogDensity, 0f, 0.02f);
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+            RenderSettings.reflectionIntensity = Mathf.Clamp01(_reflectionIntensity);
+            _lastSky = sky;
+            _lastLighting = lighting;
+            _hasApplied = true;
+        }
+
+        private void RestoreSettings()
+        {
+            if (_ownedMaterial == null)
+                return;
+
+            var sameScene = _scene.IsValid() && _scene.isLoaded && SceneManager.GetActiveScene() == _scene;
+            if (sameScene)
+            {
+                RenderSettings.skybox = _previous.Skybox;
+                RenderSettings.sun = _previous.Sun;
+                RenderSettings.ambientMode = _previous.AmbientMode;
+                RenderSettings.ambientSkyColor = _previous.AmbientSkyColor;
+                RenderSettings.ambientEquatorColor = _previous.AmbientEquatorColor;
+                RenderSettings.ambientGroundColor = _previous.AmbientGroundColor;
+                RenderSettings.ambientIntensity = _previous.AmbientIntensity;
+                RenderSettings.fog = _previous.Fog;
+                RenderSettings.fogMode = _previous.FogMode;
+                RenderSettings.fogColor = _previous.FogColor;
+                RenderSettings.fogDensity = _previous.FogDensity;
+                RenderSettings.defaultReflectionMode = _previous.ReflectionMode;
+                RenderSettings.reflectionIntensity = _previous.ReflectionIntensity;
+            }
+
+            if (_capturedSun != null)
+            {
+                _capturedSun.transform.rotation = _previous.SunRotation;
+                _capturedSun.color = _previous.SunColor;
+                _capturedSun.intensity = _previous.SunIntensity;
+                _capturedSun.useColorTemperature = _previous.UseColorTemperature;
+                _capturedSun.shadows = _previous.Shadows;
+                _capturedSun.shadowStrength = _previous.ShadowStrength;
+            }
+
+            Destroy(_ownedMaterial);
+            _ownedMaterial = null;
+            _sourceMaterial = null;
+            _capturedSun = null;
+            _previous = default;
+            _scene = default;
+            _hasApplied = false;
+            _environmentUpdatePending = false;
+            _nextEnvironmentUpdate = 0f;
+            if (sameScene)
+                DynamicGI.UpdateEnvironment();
+        }
+
+        private bool HasRequiredProperties(Material material)
+        {
+            return material.HasProperty(ZENITH_COLOR_ID) && material.HasProperty(HORIZON_COLOR_ID) &&
+                material.HasProperty(GROUND_COLOR_ID) && material.HasProperty(SUN_COLOR_ID) &&
+                material.HasProperty(SUN_GLOW_COLOR_ID) && material.HasProperty(SUN_DIRECTION_ID) &&
+                material.HasProperty(SUN_DIAMETER_ID) && material.HasProperty(SUN_DISK_INTENSITY_ID) &&
+                material.HasProperty(SUN_GLOW_INTENSITY_ID) && material.HasProperty(ATMOSPHERE_FALLOFF_ID) &&
+                material.HasProperty(HORIZON_HAZE_ID);
+        }
+    }
+}
