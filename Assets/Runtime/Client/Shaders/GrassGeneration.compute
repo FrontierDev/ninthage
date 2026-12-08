@@ -1,0 +1,120 @@
+#pragma kernel GenerateGrass
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "GrassBlade.hlsl"
+
+Texture2D<float4> _Heightmap;
+Texture2D<float4> _Control0;
+Texture2D<float4> _Holes;
+SamplerState sampler_linear_clamp;
+AppendStructuredBuffer<GrassBlade> _Blades;
+
+float4 _TerrainSize;
+float4 _TerrainOrigin;
+float4 _CameraPosition;
+float4 _GridWindow; // minX, minZ, countX, countZ
+float4 _FrustumPlanes[6];
+
+static const float CELL_SIZE = 0.125;
+static const float DRAW_RADIUS_SQUARED = 400.0;
+static const float ROOT_EMBED = 0.025;
+static const float BLADE_CULL_RADIUS = 0.5;
+
+uint HashGrass(uint x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+float GrassRandom(uint seed, uint salt)
+{
+    return float(HashGrass(seed + salt) >> 8) * (1.0 / 16777216.0);
+}
+
+float2 TexelCentredUV(float2 uv, float2 dimensions)
+{
+    return (uv * (dimensions - 1.0) + 0.5) / dimensions;
+}
+
+bool GrassRootInsideFrustum(float3 positionWS)
+{
+    [unroll]
+    for (uint i = 0u; i < 6u; i++)
+    {
+        float4 plane = _FrustumPlanes[i];
+        if (dot(plane.xyz, positionWS) + plane.w < -BLADE_CULL_RADIUS)
+            return false;
+    }
+
+    return true;
+}
+
+[numthreads(8, 8, 1)]
+void GenerateGrass(uint3 id : SV_DispatchThreadID)
+{
+    uint2 count = (uint2)_GridWindow.zw;
+    if (any(id.xy >= count))
+        return;
+
+    uint2 cell = (uint2)_GridWindow.xy + id.xy;
+    uint seed = HashGrass(cell.x ^ HashGrass(cell.y + 0x9e3779b9u));
+
+    float2 jitter = lerp(0.1, 0.9,
+        float2(GrassRandom(seed, 1u), GrassRandom(seed, 2u)));
+    float2 localXZ = (float2(cell) + jitter) * CELL_SIZE;
+
+    if (any(localXZ >= _TerrainSize.xz))
+        return;
+
+    float2 worldXZ = localXZ + _TerrainOrigin.xz;
+    float2 deltaXZ = worldXZ - _CameraPosition.xz;
+    if (dot(deltaXZ, deltaXZ) > DRAW_RADIUS_SQUARED)
+        return;
+
+    float2 uv = localXZ / _TerrainSize.xz;
+
+    uint controlWidth, controlHeight;
+    _Control0.GetDimensions(controlWidth, controlHeight);
+    float2 controlUV = TexelCentredUV(uv, float2(controlWidth, controlHeight));
+    float4 weights = _Control0.SampleLevel(sampler_linear_clamp, controlUV, 0);
+    float density = saturate(0.65 * weights.r + 0.15 * weights.g);
+    if (GrassRandom(seed, 3u) >= density)
+        return;
+
+    uint holesWidth, holesHeight;
+    _Holes.GetDimensions(holesWidth, holesHeight);
+    uint2 holesCoord = min((uint2)(uv * float2(holesWidth, holesHeight)),
+        uint2(holesWidth - 1u, holesHeight - 1u));
+    // Same compressed-hole epsilon as URP TerrainLitInput. Zero = hole.
+    if (_Holes.Load(int3(holesCoord, 0)).r < 0.0005)
+        return;
+
+    uint heightWidth, heightHeight;
+    _Heightmap.GetDimensions(heightWidth, heightHeight);
+    float2 heightUV = TexelCentredUV(uv, float2(heightWidth, heightHeight));
+    float4 packed = _Heightmap.SampleLevel(sampler_linear_clamp, heightUV, 0);
+    float normalized = saturate(UnpackHeightmap(packed) * (65535.0 / 32766.0));
+    float localY = normalized * _TerrainSize.y - ROOT_EMBED;
+    float3 root = float3(localXZ.x, localY, localXZ.y);
+    float3 worldRoot = root + _TerrainOrigin.xyz;
+
+    float3 delta = worldRoot - _CameraPosition.xyz;
+    if (dot(delta, delta) > DRAW_RADIUS_SQUARED ||
+        !GrassRootInsideFrustum(worldRoot))
+        return;
+
+    float angle = GrassRandom(seed, 4u) * TWO_PI;
+    float s, c;
+    sincos(angle, s, c);
+
+    GrassBlade blade;
+    blade.rootHeight = float4(root, lerp(0.18, 0.32, GrassRandom(seed, 5u)));
+    blade.shape = float4(
+        lerp(0.045, 0.075, GrassRandom(seed, 6u)),
+        c, s, lerp(0.10, 0.25, GrassRandom(seed, 7u)));
+    _Blades.Append(blade);
+}

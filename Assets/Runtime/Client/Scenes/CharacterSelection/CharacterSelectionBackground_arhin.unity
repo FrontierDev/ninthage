@@ -1196,6 +1196,7 @@ GameObject:
   - component: {fileID: 1180052886}
   - component: {fileID: 1180052885}
   - component: {fileID: 1180052884}
+  - component: {fileID: 1180052887}
   m_Layer: 0
   m_Name: Terrain
   m_TagString: Untagged
@@ -1300,6 +1301,20 @@ Terrain:
   m_EnableHeightmapRayTracing: 1
   m_EnableTreesAndDetailsRayTracing: 0
   m_TreeMotionVectorModeOverride: 3
+--- !u!114 &1180052887
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1180052882}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c342a72951e5448bad6f072183ec7b59, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Game.Client::Game.Client.Rendering.TerrainGrassRenderer
+  _generationShader: {fileID: 7200000, guid: 943a8662f927436bb3a6087f1bb2c1e2, type: 3}
+  _grassMaterial: {fileID: 2100000, guid: 4b024ff4748b4ef589b2ec1a3320c6a9, type: 2}
 --- !u!1001 &1214567274
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -1471,7 +1486,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 0
+  m_IsActive: 1
 --- !u!4 &1300984709
 Transform:
   m_ObjectHideFlags: 0
