@@ -14,7 +14,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.SpellDefinition
   _definitionID: windsofwisdom
   _displayName: Winds of Wisdom
-  _spellName: 
   _description: Increases Intelligence by 6.
   _icon: {fileID: 21300000, guid: b920a3532a8996e4db6bc37860114e90, type: 3}
   _tags: []
@@ -45,7 +44,8 @@ MonoBehaviour:
       rid: 1855339700284293200
   _racialVariants: []
   _sfxCastingLoop: 
-  _associatedClasses: []
+  _associatedClasses:
+  - {fileID: 11400000, guid: 3a0f616adc9ef8e4f93647ff46807b6f, type: 2}
   references:
     version: 2
     RefIds:

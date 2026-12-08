@@ -50,6 +50,8 @@ MonoBehaviour:
     levelRequirement: 0
   - spell: {fileID: 11400000, guid: c5ea9c32f6b9f7341851f1fa697ae392, type: 2}
     levelRequirement: 0
+  - spell: {fileID: 11400000, guid: e85f447199bddea428cde417daca3ca7, type: 2}
+    levelRequirement: 0
   _focusStats:
   - {fileID: 11400000, guid: b5494d9af5176d34e85916b29ff7fe8f, type: 2}
   - {fileID: 11400000, guid: d56b3b172700e1549ba687e29d38fb8f, type: 2}
@@ -87,7 +89,8 @@ MonoBehaviour:
   - name: Fluxweaver
     description: big absorp
     icon: {fileID: 21300000, guid: 21aa258127d64f64b8a116048296da4a, type: 3}
-    spells: []
+    spells:
+    - {fileID: 11400000, guid: e85f447199bddea428cde417daca3ca7, type: 2}
     talents: []
     color: {r: 0.4462442, g: 0.8186124, b: 0.8679245, a: 0}
   - name: Riftwalker

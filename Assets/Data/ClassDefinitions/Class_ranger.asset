@@ -48,3 +48,4 @@ MonoBehaviour:
   _primaryArmorWeight: 2
   _mechanicsDescription: 
   _sampleSpells: []
+  _creationIllustration: {fileID: 21300000, guid: 0a47a8566cda89442a326cd970dd997d, type: 3}
