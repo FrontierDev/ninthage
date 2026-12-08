@@ -41,7 +41,7 @@ Before making a YAML edit:
 2. Restrict changes to approved assets and hierarchy members. Preserve existing fileIDs, object/component identities, `.meta` GUIDs, prefab overrides, nested links, referenced script GUIDs, skins and unrelated work.
 3. For each new GameObject/component, author complete, valid Unity YAML records with unique fileIDs, correct `m_GameObject`, `m_Component`, `m_Father` and `m_Children` references, and correct serialized bindings. For new assets, create their required `.meta` with a unique GUID and retain external references.
 4. Review the focused YAML diff and inspect linked references. Use proportionate **read-only, non-script** static checks only where they materially establish integrity. Do not routinely run full-project compilation, Unity batch mode or broad test suites.
-5. The **owner** performs Unity import, visual Editor inspection, Play Mode and final acceptance. If a necessary operation cannot safely be performed by direct text editing, **stop that portion and describe the exact limitation**. Never switch to a CLI asset-writing or C# scripting workaround.
+5. The **owner** performs Unity import, visual Editor inspection, Play Mode and final acceptance. Never switch to a CLI asset-writing or C# scripting workaround.
 
 ## Unity CLI — optional read-only inspection, never authoring
 
