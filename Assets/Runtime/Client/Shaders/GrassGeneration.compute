@@ -1,10 +1,11 @@
-#pragma kernel GenerateGrassConfigured
+#pragma kernel GenerateGrassByLayer
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 #include "GrassBlade.hlsl"
 
 Texture2D<float4> _Heightmap;
 Texture2D<float4> _Control0;
+Texture2D<float4> _Control1;
 Texture2D<float4> _Holes;
 SamplerState sampler_linear_clamp;
 AppendStructuredBuffer<GrassBlade> _Blades;
@@ -15,7 +16,8 @@ float4 _CameraPosition;
 float4 _GridWindow; // minX, minZ, countX, countZ
 float4 _FrustumPlanes[6];
 float4 _GrassGeneration;  // cell size, radius squared, cull margin, root embed
-float4 _GrassDensity;     // base, mid-slope, unused, unused
+float4 _GrassDensity;  // terrain layer slots 0–3
+float4 _GrassDensity1; // terrain layer slots 4–7
 float4 _GrassHeightWidth; // min height, max height, min width, max width
 float4 _GrassLean;        // min lean, max lean, unused, unused
 
@@ -53,7 +55,7 @@ bool GrassRootInsideFrustum(float3 positionWS)
 }
 
 [numthreads(8, 8, 1)]
-void GenerateGrassConfigured(uint3 id : SV_DispatchThreadID)
+void GenerateGrassByLayer(uint3 id : SV_DispatchThreadID)
 {
     uint2 count = (uint2)_GridWindow.zw;
     if (any(id.xy >= count))
@@ -76,11 +78,29 @@ void GenerateGrassConfigured(uint3 id : SV_DispatchThreadID)
 
     float2 uv = localXZ / _TerrainSize.xz;
 
-    uint controlWidth, controlHeight;
-    _Control0.GetDimensions(controlWidth, controlHeight);
-    float2 controlUV = TexelCentredUV(uv, float2(controlWidth, controlHeight));
-    float4 weights = _Control0.SampleLevel(sampler_linear_clamp, controlUV, 0);
-    float density = saturate(dot(weights.rg, _GrassDensity.xy));
+    float density = 0.0;
+
+    [branch]
+    if (any(_GrassDensity > 0.0))
+    {
+        uint controlWidth, controlHeight;
+        _Control0.GetDimensions(controlWidth, controlHeight);
+        float2 controlUV = TexelCentredUV(uv, float2(controlWidth, controlHeight));
+        float4 weights = _Control0.SampleLevel(sampler_linear_clamp, controlUV, 0);
+        density += dot(weights, _GrassDensity);
+    }
+
+    [branch]
+    if (any(_GrassDensity1 > 0.0))
+    {
+        uint controlWidth, controlHeight;
+        _Control1.GetDimensions(controlWidth, controlHeight);
+        float2 controlUV = TexelCentredUV(uv, float2(controlWidth, controlHeight));
+        float4 weights = _Control1.SampleLevel(sampler_linear_clamp, controlUV, 0);
+        density += dot(weights, _GrassDensity1);
+    }
+
+    density = saturate(density);
     if (GrassRandom(seed, 3u) >= density)
         return;
 

@@ -1316,8 +1316,9 @@ MonoBehaviour:
   _generationShader: {fileID: 7200000, guid: 943a8662f927436bb3a6087f1bb2c1e2, type: 3}
   _grassMaterial: {fileID: 2100000, guid: 4b024ff4748b4ef589b2ec1a3320c6a9, type: 2}
   _cellSize: 0.05
-  _baseDensity: 1
-  _midSlopeDensity: 0
+  _grassLayers:
+  - _layer: {fileID: 8574412962073106934, guid: badb1ff7edc0a6340b2a3134a36d5f7f, type: 2}
+    _density: 1
   _heightRange: {x: 0.18, y: 0.32}
   _widthRange: {x: 0.015, y: 0.045}
   _leanRange: {x: 0.1, y: 0.25}
@@ -1775,8 +1776,8 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1541123766}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.09665739, y: 0.6014875, z: -0.07363329, w: 0.7895874}
-  m_LocalPosition: {x: -47.870117, y: 2.1058884, z: 34.93754}
+  m_LocalRotation: {x: -0.114704594, y: -0.8412486, z: 0.19680549, w: -0.4903176}
+  m_LocalPosition: {x: -2.555444, y: 2.1607926, z: 2.041835}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
