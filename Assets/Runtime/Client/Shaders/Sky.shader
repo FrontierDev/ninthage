@@ -13,6 +13,11 @@ Shader "Ninth Age/Sky"
         _SunGlowIntensity ("Sun Glow Intensity", Range(0, 2)) = 0.35
         _AtmosphereFalloff ("Atmosphere Falloff", Range(0.1, 4)) = 0.65
         _HorizonHaze ("Horizon Haze", Range(0, 1)) = 0.35
+        _ScatteringBlend ("Scattering Blend", Range(0, 1)) = 1
+        _RayleighStrength ("Rayleigh Strength", Range(0, 3)) = 1
+        _MieStrength ("Mie Strength", Range(0, 4)) = 1
+        _MieAnisotropy ("Mie Anisotropy", Range(0, 0.9)) = 0.76
+        _AtmosphereExposure ("Atmosphere Exposure", Range(0, 32)) = 12
     }
 
     SubShader
@@ -41,6 +46,11 @@ Shader "Ninth Age/Sky"
                 float _SunGlowIntensity;
                 float _AtmosphereFalloff;
                 float _HorizonHaze;
+                float _ScatteringBlend;
+                float _RayleighStrength;
+                float _MieStrength;
+                float _MieAnisotropy;
+                float _AtmosphereExposure;
             CBUFFER_END
 
             struct Attributes
@@ -65,6 +75,52 @@ Shader "Ninth Age/Sky"
                 return output;
             }
 
+            float AirMass(float upCos)
+            {
+                float u = saturate(upCos);
+                float elevation = degrees(asin(u));
+                return rcp(u + 0.50572 * pow(elevation + 6.07995, -1.6364));
+            }
+
+            float3 IntegratedColumn(float viewMass, float sunMass, float3 tau)
+            {
+                // Integral over a common normalized vertical column x in [0,1].
+                // exp(-tau * (viewMass*x + sunMass*(1-x))) integrated analytically.
+                float3 delta = tau * abs(viewMass - sunMass);
+                float3 factor = (1.0 - exp(-delta)) / max(delta, 0.001);
+                factor = lerp(1.0 - 0.5 * delta, factor, step(0.001, delta));
+                return viewMass * exp(-tau * min(viewMass, sunMass)) * factor;
+            }
+
+            float3 AtmosphereRadiance(float3 d, float3 s, float3 gradient,
+                                      float disk, float visibility)
+            {
+                float rayStrength = clamp(_RayleighStrength, 0.0, 3.0);
+                float mieStrength = clamp(_MieStrength, 0.0, 4.0);
+                float g = clamp(_MieAnisotropy, 0.0, 0.9);
+                float3 ray = float3(0.0464, 0.1085, 0.2648) * rayStrength;
+                float mie = 0.018 * mieStrength;
+                float3 tau = ray + 0.022 * mieStrength;
+                float viewMass = AirMass(d.y);
+                float sunMass = AirMass(s.y);
+                float mu = clamp(dot(d, s), -1.0, 1.0);
+                float phaseR = 0.05968310366 * (1.0 + mu * mu);
+                float denom = max(1.0 + g*g - 2.0*g*mu, 0.01);
+                float phaseM = 0.07957747155 * (1.0 - g*g) / (denom * sqrt(denom));
+                float3 column = IntegratedColumn(viewMass, sunMass, tau);
+                float3 scatter = _SunColor.rgb * column *
+                    (ray * phaseR + mie * phaseM * _SunGlowColor.rgb *
+                     (clamp(_SunGlowIntensity, 0.0, 2.0) / 0.35));
+                float daylight = 0.25 + 0.75 * sqrt(saturate(s.y));
+                float3 sky = scatter * clamp(_AtmosphereExposure, 0.0, 32.0)
+                             + 0.20 * gradient * daylight;
+                float groundBlend = pow(saturate(-d.y), max(_AtmosphereFalloff, 0.1));
+                sky = lerp(sky, _GroundColor.rgb * daylight, groundBlend);
+                float3 transmittance = exp(-tau * sunMass);
+                sky += visibility * disk * _SunDiskIntensity * _SunColor.rgb * transmittance;
+                return sky;
+            }
+
             float4 Frag(Varyings input) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
@@ -79,14 +135,20 @@ Shader "Ninth Age/Sky"
                 float haze = exp(-abs(y) * 8.0) * saturate(_HorizonHaze);
                 sky = lerp(sky, _HorizonColor.rgb, haze);
 
-                float mu = clamp(dot(d, normalize(_SunDirection.xyz)), -1.0, 1.0);
+                float3 s = normalize(_SunDirection.xyz);
+                float mu = clamp(dot(d, s), -1.0, 1.0);
                 float radius = radians(max(_SunDiameter, 0.1) * 0.5);
                 float disk = smoothstep(cos(radius * 1.15), cos(radius * 0.85), mu);
                 float glow = pow(saturate(mu), 16.0);
                 float visibility = smoothstep(-0.02, 0.0, y);
-                sky += visibility * (_SunColor.rgb * disk * _SunDiskIntensity
-                                   + _SunGlowColor.rgb * glow * _SunGlowIntensity);
-                return float4(sky, 1.0);
+                float3 legacy = sky + visibility *
+                    (_SunColor.rgb * disk * _SunDiskIntensity +
+                     _SunGlowColor.rgb * glow * _SunGlowIntensity);
+                float blend = saturate(_ScatteringBlend);
+                if (blend <= 0.0)
+                    return float4(legacy, 1.0);
+                float3 atmosphere = AtmosphereRadiance(d, s, sky, disk, visibility);
+                return float4(lerp(legacy, atmosphere, blend), 1.0);
             }
             ENDHLSL
         }

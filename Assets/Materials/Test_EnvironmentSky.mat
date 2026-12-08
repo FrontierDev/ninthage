@@ -30,6 +30,11 @@ Material:
     - _SunDiameter: 0.53
     - _SunDiskIntensity: 8
     - _SunGlowIntensity: 0.35
+    - _ScatteringBlend: 1
+    - _RayleighStrength: 1
+    - _MieStrength: 1
+    - _MieAnisotropy: 0.76
+    - _AtmosphereExposure: 12
     m_Colors:
     - _GroundColor: {r: 0.46666667, g: 0.49411765, b: 0.43921569, a: 1}
     - _HorizonColor: {r: 0.75294118, g: 0.8, b: 0.82745098, a: 1}
