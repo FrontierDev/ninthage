@@ -22,7 +22,15 @@ Material:
   m_LockedProperties:
   m_SavedProperties:
     serializedVersion: 3
-    m_TexEnvs: []
+    m_TexEnvs:
+    - _CloudBaseNoise:
+        m_Texture: {fileID: 11700000, guid: ac9bf56ea22eb0a4ba1781030809076d, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _CloudDetailNoise:
+        m_Texture: {fileID: 11700000, guid: cec730d647407494cb7b736745f4599a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _CloudBaseAltitude: 1000
@@ -33,6 +41,12 @@ Material:
     - _CloudWindSpeed: 8
     - _CloudMaxDistance: 20000
     - _CloudAmbient: 0.35
+    - _CloudDetailScale: 200
+    - _CloudBillowingStrength: 0.6
+    - _CloudErosionStrength: 0.3
+    - _CloudType: 0.5
+    - _CloudBaseSoftness: 0.1
+    - _CloudTopSoftness: 0.3
     m_Colors: []
   m_BuildTextureStacks: []
   m_AllowLocking: 1

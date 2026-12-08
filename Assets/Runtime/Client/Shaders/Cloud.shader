@@ -10,6 +10,14 @@ Shader "Ninth Age/Cloud"
         _CloudWindSpeed ("Cloud Wind Speed", Range(0, 50)) = 8
         _CloudMaxDistance ("Cloud Max Distance", Range(100, 40000)) = 20000
         _CloudAmbient ("Cloud Ambient", Range(0, 1)) = 0.35
+        _CloudBaseNoise ("Base Shape Noise", 3D) = "" {}
+        _CloudDetailNoise ("Detail Erosion Noise", 3D) = "" {}
+        _CloudDetailScale ("Detail Scale", Range(10, 2000)) = 200
+        _CloudBillowingStrength ("Billowing Strength", Range(0, 1)) = 0.6
+        _CloudErosionStrength ("Erosion Strength", Range(0, 1)) = 0.3
+        _CloudType ("Cloud Type (0 Cumulus, 1 Stratus)", Range(0, 1)) = 0.5
+        _CloudBaseSoftness ("Base Softness", Range(0.02, 0.5)) = 0.1
+        _CloudTopSoftness ("Top Softness", Range(0.02, 0.7)) = 0.3
     }
 
     SubShader
@@ -42,7 +50,18 @@ Shader "Ninth Age/Cloud"
                 float _CloudWindSpeed;
                 float _CloudMaxDistance;
                 float _CloudAmbient;
+                float _CloudDetailScale;
+                float _CloudBillowingStrength;
+                float _CloudErosionStrength;
+                float _CloudType;
+                float _CloudBaseSoftness;
+                float _CloudTopSoftness;
             CBUFFER_END
+
+            TEXTURE3D(_CloudBaseNoise);
+            SAMPLER(sampler_CloudBaseNoise);
+            TEXTURE3D(_CloudDetailNoise);
+            SAMPLER(sampler_CloudDetailNoise);
 
             #include "CloudDensity.hlsl"
 
@@ -95,6 +114,7 @@ Shader "Ninth Age/Cloud"
                 float3 sunlight = max(sun.color,0.0);
                 float windOffset = _Time.y*clamp(_CloudWindSpeed,0.0,50.0);
                 float dt = (exitT-enterT)/16.0;
+                float3 stepWS = ray*dt;
                 float T = 1.0;
                 float3 L = 0.0;
                 float maxDistance = clamp(_CloudMaxDistance,100.0,40000.0);
@@ -103,7 +123,7 @@ Shader "Ninth Age/Cloud"
                 {
                     float t = enterT+(i+0.5)*dt;
                     float3 p = origin+ray*t;
-                    float density = CloudDensity(p,baseY,thickness,scale,windOffset);
+                    float density = CloudDensity(p,baseY,thickness,scale,windOffset,stepWS);
                     density *= 1.0-smoothstep(0.75*maxDistance,maxDistance,t);
                     float h = saturate((p.y-baseY)/thickness);
                     float3 source = saturate(_CloudAmbient)*float3(0.76,0.84,1.0)
