@@ -1,0 +1,69 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100000
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 400000}
+  - component: {fileID: 11400000}
+  m_Layer: 0
+  m_Name: Test_Environment
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &400000
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 100000}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 100000}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a9f616d3bd384c8583c7e667f34cb2d4, type: 3}
+  m_Name:
+  m_EditorClassIdentifier: Game.Client::Game.Client.Rendering.Test_EnvironmentController
+  _skyMaterial: {fileID: 2100000, guid: 3e7037da5c9c4d1191a21f741e717445, type: 2}
+  _sun: {fileID: 0}
+  _zenithColor: {r: 0.32156863, g: 0.49019608, b: 0.68627451, a: 1}
+  _horizonColor: {r: 0.75294118, g: 0.8, b: 0.82745098, a: 1}
+  _groundColor: {r: 0.46666667, g: 0.49411765, b: 0.43921569, a: 1}
+  _sunGlowColor: {r: 1, g: 0.88235294, b: 0.68235294, a: 1}
+  _sunDiameter: 0.53
+  _sunDiskIntensity: 8
+  _sunGlowIntensity: 0.35
+  _atmosphereFalloff: 0.65
+  _horizonHaze: 0.35
+  _sunColor: {r: 1, g: 0.94117647, b: 0.83921569, a: 1}
+  _sunElevation: 40
+  _sunAzimuth: 135
+  _sunIntensity: 1.5
+  _shadowStrength: 0.9
+  _ambientSkyColor: {r: 0.53333333, g: 0.61568627, b: 0.73333333, a: 1}
+  _ambientEquatorColor: {r: 0.38431373, g: 0.42745098, b: 0.47058824, a: 1}
+  _ambientGroundColor: {r: 0.27058824, g: 0.26666667, b: 0.23529412, a: 1}
+  _fogEnabled: 1
+  _fogColor: {r: 0.75294118, g: 0.8, b: 0.82745098, a: 1}
+  _fogDensity: 0.0025
+  _reflectionIntensity: 0.7
