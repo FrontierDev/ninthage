@@ -108,11 +108,8 @@ namespace Game.Client.UI
             if (!CanTransitionTo(stage))
                 return false;
 
-            HideStagePanels();
             _stage = stage;
-            ShowPanel(STAGE_PANEL_NAMES[(int)_stage]);
-            ShowSelectedInfoPanel(_stage);
-            UpdateNavigation();
+            RefreshStage();
             return true;
         }
 
@@ -198,14 +195,21 @@ namespace Game.Client.UI
         {
             foreach (string panelName in STAGE_PANEL_NAMES)
             {
-                if (HasPanel(panelName))
-                    HidePanel(panelName);
+                if (panelName != STAGE_PANEL_NAMES[(int)_stage] && HasPanel(panelName) &&
+                    TryGetPanel(panelName, out UI_Panel panel))
+                {
+                    panel.HideImmediate();
+                }
             }
 
             foreach (string panelName in STAGE_INFO_PANEL_NAMES)
             {
-                if (!string.IsNullOrEmpty(panelName) && HasPanel(panelName))
-                    HidePanel(panelName);
+                if (!string.IsNullOrEmpty(panelName) &&
+                    (panelName != STAGE_INFO_PANEL_NAMES[(int)_stage] || !HasSelectionForInfoPanel(_stage)) &&
+                    HasPanel(panelName) && TryGetPanel(panelName, out UI_Panel panel))
+                {
+                    panel.HideImmediate();
+                }
             }
         }
 
@@ -230,8 +234,10 @@ namespace Game.Client.UI
             foreach (UI_CC_StageButton stageButton in GetComponentsInChildren<UI_CC_StageButton>(true))
                 stageButton.UpdateStageState(_stage, CanTransitionTo(stageButton.TargetStage));
 
+            bool canGoBack = _stage != CreationStage.Race &&
+                CanTransitionTo((CreationStage)((int)_stage - 1));
             foreach (UI_CC_BackStageButton backButton in GetComponentsInChildren<UI_CC_BackStageButton>(true))
-                backButton.SetAvailable(_stage != CreationStage.Race);
+                backButton.SetAvailable(canGoBack);
 
             if (UI_CC_NextStageButton.Instance == null)
                 return;

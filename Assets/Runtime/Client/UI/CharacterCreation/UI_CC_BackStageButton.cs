@@ -22,12 +22,12 @@ namespace Game.Client.UI.CharacterCreation
         }
 
         /// <summary>
-        /// Shows or hides this control based on the active stage.
+        /// Sets whether the previous stage is available.
         /// </summary>
         public void SetAvailable(bool available)
         {
-            if (available) Show();
-            else Hide();
+            Show();
+            button.interactable = available;
         }
     }
 }

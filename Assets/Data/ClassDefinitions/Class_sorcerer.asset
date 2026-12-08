@@ -99,7 +99,12 @@ MonoBehaviour:
     color: {r: 0.6804873, g: 0.2775454, b: 0.9339623, a: 0}
   _classBehaviour: {fileID: 11400000, guid: dea61810712aa9645957f7e8bb9d5727, type: 2}
   _creationRoles: 0100000002000000
-  _strengths: []
+  _strengths:
+  - burst damage
+  - damage absorption
   _primaryArmorWeight: 1
-  _mechanicsDescription: 
-  _sampleSpells: []
+  _mechanicsDescription: Generate magical instability from most spells, then convert
+    instability into more powerful spells.
+  _sampleSpells:
+  - {fileID: 11400000, guid: 304ee4b1dc1672a45b84ab03247c4f84, type: 2}
+  - {fileID: 11400000, guid: 04c280be427c1be4697b2dbf1ae8e28c, type: 2}

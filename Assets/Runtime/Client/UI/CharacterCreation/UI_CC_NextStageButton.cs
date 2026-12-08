@@ -18,7 +18,7 @@ namespace Game.Client.UI
         {
             if (_instance != null && _instance != this) return;
             _instance = this;
-            Hide();
+            SetAvailable(false);
         }
 
         private void OnDestroy()
@@ -44,12 +44,12 @@ namespace Game.Client.UI
         }
 
         /// <summary>
-        /// Shows or hides this control based on whether the next stage is available.
+        /// Sets whether the next stage is available.
         /// </summary>
         public void SetAvailable(bool available)
         {
-            if (available) Show();
-            else Hide();
+            Show();
+            button.interactable = available;
         }
     }
 }
