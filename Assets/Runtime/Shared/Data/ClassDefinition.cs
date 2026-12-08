@@ -98,6 +98,8 @@ namespace Game.Shared.Data
         [SerializeField, TextArea(3, 5)] private string _mechanicsDescription;
         [DefinitionEditorField("Creation Presentation", 70, 50)]
         [SerializeField] private List<SpellDefinition> _sampleSpells = new();
+        [DefinitionEditorField("Creation Presentation", 70, 60)]
+        [SerializeField] private Sprite _creationIllustration;
 
         /// <summary>
         /// Detailed description of this class.
@@ -137,6 +139,8 @@ namespace Game.Shared.Data
         public string MechanicsDescription => _mechanicsDescription;
         /// <summary>Gets the curated sample spells for character creation.</summary>
         public IReadOnlyList<SpellDefinition> SampleSpells => _sampleSpells;
+        /// <summary>Gets the optional creation-presentation illustration.</summary>
+        public Sprite CreationIllustration => _creationIllustration;
 
         protected override string AssetPrefix => "Class";
 

@@ -36,6 +36,8 @@ namespace Game.Client.UI
         [SerializeField] private TextMeshProUGUI _specialisationsEmptyText;
         [SerializeField] private GameObject _iconPlaceholder;
         [SerializeField] private RectTransform _fixedBodyContent;
+        [SerializeField] private Image _creationIllustrationImage;
+        [SerializeField] private GameObject _creationIllustrationPlaceholder;
 
         private readonly List<UI_CC_SampleSpellEntry> _sampleSpellEntries = new();
         private readonly List<UI_CC_ClassSpecialisationEntry> _specialisationEntries = new();
@@ -56,6 +58,18 @@ namespace Game.Client.UI
             ClearSampleSpellEntries();
             ClearSpecialisationEntries();
             ClearAvailablePresentationValues();
+
+            bool anyIllustrationReferenceAssigned = _creationIllustrationImage != null ||
+                _creationIllustrationPlaceholder != null;
+            bool hasCompleteIllustrationReferences = _creationIllustrationImage != null &&
+                _creationIllustrationPlaceholder != null;
+            if (anyIllustrationReferenceAssigned && !hasCompleteIllustrationReferences)
+            {
+                string missingReference = _creationIllustrationImage == null
+                    ? nameof(_creationIllustrationImage)
+                    : nameof(_creationIllustrationPlaceholder);
+                Debug.Error($"Class Info illustration references are incomplete; missing {missingReference}. Illustration rendering is skipped until both references are assigned.");
+            }
 
             bool anySpecialisationReferenceAssigned = _specialisationsContainer != null ||
                 _specialisationEntryPrefab != null || _specialisationsEmptyText != null;
@@ -95,6 +109,13 @@ namespace Game.Client.UI
 
             if (def == null)
             {
+                if (hasCompleteIllustrationReferences)
+                {
+                    _creationIllustrationImage.sprite = null;
+                    _creationIllustrationImage.enabled = false;
+                    _creationIllustrationPlaceholder.SetActive(false);
+                }
+
                 _classNameText.text = string.Empty;
                 _classDescriptionText.text = string.Empty;
                 _classIconImage.sprite = null;
@@ -111,6 +132,15 @@ namespace Game.Client.UI
                 if (_iconPlaceholder != null)
                     _iconPlaceholder.SetActive(false);
                 return;
+            }
+
+            if (hasCompleteIllustrationReferences)
+            {
+                _creationIllustrationImage.sprite = def.CreationIllustration;
+                _creationIllustrationImage.enabled = def.CreationIllustration != null;
+                if (def.CreationIllustration != null)
+                    _creationIllustrationImage.color = Color.white;
+                _creationIllustrationPlaceholder.SetActive(def.CreationIllustration == null);
             }
 
             _classNameText.text = def.DisplayName;

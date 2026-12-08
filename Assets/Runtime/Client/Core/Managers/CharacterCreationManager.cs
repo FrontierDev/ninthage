@@ -32,6 +32,7 @@ namespace Game.Client
         [SerializeField] private string _selectedRaceID;
 
         private int _selectedHeritageIndex = -1;
+        private CharacterSex _selectedSex = CharacterSex.Unset;
         private bool _creationRequestPending;
 
         /// <summary>
@@ -52,6 +53,7 @@ namespace Game.Client
             _selectedRaceID = string.Empty;
             _selectedClassID = string.Empty;
             _selectedHeritageIndex = -1;
+            _selectedSex = CharacterSex.Unset;
             _creationRequestPending = false;
             CharacterSelectionManager.SelectDefaultCharacterBackground(_sceneCamera);
 
@@ -162,6 +164,20 @@ namespace Game.Client
         /// Gets the value provided by <c>GetCurrentRaceID</c>.
         /// </summary>
         public string GetCurrentRaceID() { return _selectedRaceID; }
+
+        /// <summary>Attempts to select the character's in-session sex presentation.</summary>
+        public bool SelectSex(CharacterSex sex)
+        {
+            if (_creationRequestPending || (sex != CharacterSex.Male && sex != CharacterSex.Female))
+                return false;
+
+            if (_selectedSex != sex)
+                _selectedSex = sex;
+            return true;
+        }
+
+        /// <summary>Gets the selected in-session character sex.</summary>
+        public CharacterSex GetSelectedSex() { return _selectedSex; }
 
         /// <summary>Attempts to select a cosmetic heritage for the current race.</summary>
         public bool SelectHeritage(int index)
