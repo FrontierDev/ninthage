@@ -3,6 +3,7 @@ using Debug = Game.Shared.Utility.FormattedDebug;
 using Game.Client.UI.CharacterCreation;
 using Game.Shared.Data;
 using System;
+using UnityEngine;
 using UnityEngine.SceneManagement;
 
 namespace Game.Client.UI
@@ -58,6 +59,7 @@ namespace Game.Client.UI
         public Action<RaceDefinition> onRaceSelected;
 
         private CreationStage _stage;
+        [SerializeField] private GameObject _detailsBackdropGradient;
 
         /// <summary>
         /// Gets the active character-creation stage.
@@ -95,6 +97,8 @@ namespace Game.Client.UI
                 onClassSelected?.Invoke(null);
                 ResetFinalizePanel();
             }
+            if (_detailsBackdropGradient != null)
+                _detailsBackdropGradient.SetActive(false);
         }
 
         /// <summary>
@@ -127,6 +131,8 @@ namespace Game.Client.UI
             HideStagePanels();
             ShowPanel(STAGE_PANEL_NAMES[(int)_stage]);
             ShowSelectedInfoPanel(_stage);
+            if (_detailsBackdropGradient != null)
+                _detailsBackdropGradient.SetActive(HasSelectionForInfoPanel(_stage));
             UpdateNavigation();
         }
 
@@ -155,7 +161,8 @@ namespace Game.Client.UI
 
         private bool CanShowStage(CreationStage stage)
         {
-            if (panels == null || !HasPanel(STAGE_PANEL_NAMES[(int)stage]))
+            if (!Enum.IsDefined(typeof(CreationStage), stage) || panels == null ||
+                !HasPanel(STAGE_PANEL_NAMES[(int)stage]))
                 return false;
 
             string infoPanelName = STAGE_INFO_PANEL_NAMES[(int)stage];

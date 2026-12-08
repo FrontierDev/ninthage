@@ -15,6 +15,8 @@ namespace Game.Client.UI
     /// </summary>
     public class UI_CC_RaceInfoPanel : UI_Panel
     {
+        private const int MAX_INFO_ENTRIES = 3;
+
         [Header("UI References")]
         [FormerlySerializedAs("raceNameText")]
         [SerializeField] private TextMeshProUGUI _raceNameText;
@@ -27,10 +29,15 @@ namespace Game.Client.UI
         [SerializeField] private Image _creationIllustrationImage;
         [SerializeField] private GameObject _creationIllustrationPlaceholder;
         [SerializeField] private GameObject _iconPlaceholder;
-        [SerializeField] private ScrollRect _bodyScrollRect;
+        [SerializeField] private RectTransform _fixedBodyContent;
         [SerializeField] private Transform _traitsContainer;
         [SerializeField] private UI_CC_RacialTraitEntry _traitEntryPrefab;
         [SerializeField] private TextMeshProUGUI _traitsEmptyState;
+        [SerializeField] private Transform _heritagesContainer;
+        [SerializeField] private UI_CC_RaceHeritageInfoEntry _heritageInfoEntryPrefab;
+        [SerializeField] private TextMeshProUGUI _heritagesEmptyState;
+
+        private readonly List<UI_CC_RaceHeritageInfoEntry> _heritageEntries = new();
 
         private void Start()
         {
@@ -45,6 +52,28 @@ namespace Game.Client.UI
 
         private void OnRaceSelected(RaceDefinition def)
         {
+            ClearHeritageEntries();
+            if (_heritagesEmptyState != null)
+            {
+                _heritagesEmptyState.text = string.Empty;
+                _heritagesEmptyState.gameObject.SetActive(false);
+            }
+
+            bool anyHeritageReferenceAssigned = _heritagesContainer != null ||
+                _heritageInfoEntryPrefab != null || _heritagesEmptyState != null;
+            bool hasCompleteHeritageReferences = _heritagesContainer != null &&
+                _heritageInfoEntryPrefab != null && _heritagesEmptyState != null;
+            if (anyHeritageReferenceAssigned && !hasCompleteHeritageReferences)
+            {
+                var missingReferences = new List<string>();
+                if (_heritagesContainer == null) missingReferences.Add(nameof(_heritagesContainer));
+                if (_heritageInfoEntryPrefab == null) missingReferences.Add(nameof(_heritageInfoEntryPrefab));
+                if (_heritagesEmptyState == null) missingReferences.Add(nameof(_heritagesEmptyState));
+                Debug.Error($"Race Info heritage references are incomplete; missing {string.Join(", ", missingReferences)}. Heritage rendering is skipped until all three references are assigned.");
+            }
+            if (hasCompleteHeritageReferences && !(_heritagesContainer is RectTransform))
+                throw new InvalidOperationException("Race Info heritages container must use a RectTransform.");
+
             bool anyTraitReferenceAssigned = _traitsContainer != null ||
                                              _traitEntryPrefab != null ||
                                              _traitsEmptyState != null;
@@ -92,8 +121,9 @@ namespace Game.Client.UI
                     _iconPlaceholder.SetActive(false);
                 if (_creationIllustrationPlaceholder != null)
                     _creationIllustrationPlaceholder.SetActive(false);
-                if (_bodyScrollRect != null)
-                    _bodyScrollRect.verticalNormalizedPosition = 1f;
+                Refresh();
+                if (_fixedBodyContent != null)
+                    LayoutRebuilder.ForceRebuildLayoutImmediate(_fixedBodyContent);
                 return;
             }
 
@@ -125,7 +155,9 @@ namespace Game.Client.UI
                 }
                 else
                 {
-                    for (int i = 0; i < traits.Count; i++)
+                    if (traits.Count > MAX_INFO_ENTRIES)
+                        Debug.Warning($"Race '{def.DefinitionID}' has {traits.Count} racial traits; only the first {MAX_INFO_ENTRIES} are displayed in Race Info.");
+                    for (int i = 0; i < traits.Count && i < MAX_INFO_ENTRIES; i++)
                     {
                         RacialTraitDescription trait = traits[i];
                         if (trait == null ||
@@ -138,7 +170,7 @@ namespace Game.Client.UI
                     }
 
                     _traitsEmptyState.gameObject.SetActive(false);
-                    for (int i = 0; i < traits.Count; i++)
+                    for (int i = 0; i < traits.Count && i < MAX_INFO_ENTRIES; i++)
                     {
                         UI_CC_RacialTraitEntry entry = Instantiate(_traitEntryPrefab, _traitsContainer);
                         try
@@ -154,14 +186,61 @@ namespace Game.Client.UI
                 }
             }
 
-            Refresh();
-            if (_bodyScrollRect != null)
-            {
-                if (hasCompleteTraitReferences && _bodyScrollRect.content != null)
-                    LayoutRebuilder.ForceRebuildLayoutImmediate(_bodyScrollRect.content);
+            if (hasCompleteHeritageReferences)
+                BindHeritages(def);
 
-                _bodyScrollRect.verticalNormalizedPosition = 1f;
+            Refresh();
+            if (_fixedBodyContent != null)
+                LayoutRebuilder.ForceRebuildLayoutImmediate(_fixedBodyContent);
+        }
+
+        private void BindHeritages(RaceDefinition def)
+        {
+            IReadOnlyList<HeritageDescription> heritages = def.Heritages;
+            if (heritages != null)
+            {
+                if (heritages.Count > MAX_INFO_ENTRIES)
+                    Debug.Warning($"Race '{def.DefinitionID}' has {heritages.Count} heritages; only the first {MAX_INFO_ENTRIES} valid entries are displayed in Race Info.");
+
+                for (int i = 0; i < heritages.Count && _heritageEntries.Count < MAX_INFO_ENTRIES; i++)
+                {
+                    HeritageDescription heritage = heritages[i];
+                    if (heritage == null || string.IsNullOrWhiteSpace(heritage.Description))
+                    {
+                        Debug.Error($"Race '{def.DefinitionID}' has an invalid heritage at index {i}; omitting it from Race Info.");
+                        continue;
+                    }
+
+                    UI_CC_RaceHeritageInfoEntry entry = Instantiate(_heritageInfoEntryPrefab, _heritagesContainer);
+                    try
+                    {
+                        entry.Bind(heritage);
+                        _heritageEntries.Add(entry);
+                    }
+                    catch
+                    {
+                        entry.gameObject.SetActive(false);
+                        Destroy(entry.gameObject);
+                        throw;
+                    }
+                }
             }
+
+            _heritagesEmptyState.text = _heritageEntries.Count == 0 ? "No heritages authored" : string.Empty;
+            _heritagesEmptyState.gameObject.SetActive(_heritageEntries.Count == 0);
+        }
+
+        private void ClearHeritageEntries()
+        {
+            foreach (UI_CC_RaceHeritageInfoEntry entry in _heritageEntries)
+            {
+                if (entry == null)
+                    continue;
+
+                entry.gameObject.SetActive(false);
+                Destroy(entry.gameObject);
+            }
+            _heritageEntries.Clear();
         }
     }
 }

@@ -15,6 +15,8 @@ namespace Game.Client.UI
     /// </summary>
     public class UI_CC_ClassInfoPanel : UI_Panel
     {
+        private const int MAX_INFO_ENTRIES = 3;
+
         [Header("UI References")]
         [FormerlySerializedAs("classNameText")]
         [SerializeField] private TextMeshProUGUI _classNameText;
@@ -34,7 +36,7 @@ namespace Game.Client.UI
         [SerializeField] private UI_CC_ClassSpecialisationEntry _specialisationEntryPrefab;
         [SerializeField] private TextMeshProUGUI _specialisationsEmptyText;
         [SerializeField] private GameObject _iconPlaceholder;
-        [SerializeField] private ScrollRect _bodyScrollRect;
+        [SerializeField] private RectTransform _fixedBodyContent;
 
         private readonly List<UI_CC_SampleSpellEntry> _sampleSpellEntries = new();
         private readonly List<UI_CC_ClassSpecialisationEntry> _specialisationEntries = new();
@@ -72,11 +74,11 @@ namespace Game.Client.UI
             bool anyPresentationReferenceAssigned = _rolesText != null || _strengthsText != null ||
                 _armorWeightText != null || _weaponTypesText != null || _mechanicsText != null ||
                 _sampleSpellsContainer != null || _sampleSpellEntryPrefab != null ||
-                _sampleSpellsEmptyText != null || _iconPlaceholder != null || _bodyScrollRect != null;
+                _sampleSpellsEmptyText != null || _iconPlaceholder != null;
             bool hasCompletePresentationReferences = _rolesText != null && _strengthsText != null &&
                 _armorWeightText != null && _weaponTypesText != null && _mechanicsText != null &&
                 _sampleSpellsContainer != null && _sampleSpellEntryPrefab != null &&
-                _sampleSpellsEmptyText != null && _iconPlaceholder != null && _bodyScrollRect != null;
+                _sampleSpellsEmptyText != null && _iconPlaceholder != null;
 
             if (anyPresentationReferenceAssigned && !hasCompletePresentationReferences)
             {
@@ -90,8 +92,7 @@ namespace Game.Client.UI
                 if (_sampleSpellEntryPrefab == null) missingReferences.Add(nameof(_sampleSpellEntryPrefab));
                 if (_sampleSpellsEmptyText == null) missingReferences.Add(nameof(_sampleSpellsEmptyText));
                 if (_iconPlaceholder == null) missingReferences.Add(nameof(_iconPlaceholder));
-                if (_bodyScrollRect == null) missingReferences.Add(nameof(_bodyScrollRect));
-                Debug.Error($"Class Info presentation references are incomplete; missing {string.Join(", ", missingReferences)}. Dynamic rendering is skipped until all ten references are assigned.");
+                Debug.Error($"Class Info presentation references are incomplete; missing {string.Join(", ", missingReferences)}. Dynamic rendering is skipped until all nine references are assigned.");
             }
 
             if (def == null)
@@ -139,12 +140,8 @@ namespace Game.Client.UI
             }
 
             Refresh();
-            if (hasCompletePresentationReferences)
-            {
-                if (_bodyScrollRect.content != null)
-                    LayoutRebuilder.ForceRebuildLayoutImmediate(_bodyScrollRect.content);
-                _bodyScrollRect.verticalNormalizedPosition = 1f;
-            }
+            if (_fixedBodyContent != null)
+                LayoutRebuilder.ForceRebuildLayoutImmediate(_fixedBodyContent);
         }
 
         private void BindCreationPresentation(ClassDefinition def)
@@ -174,7 +171,9 @@ namespace Game.Client.UI
 
             var strengthLines = new List<string>();
             var strengths = def.Strengths;
-            for (int i = 0; i < strengths.Count; i++)
+            if (strengths.Count > MAX_INFO_ENTRIES)
+                Debug.Warning($"Class '{def.DefinitionID}' has {strengths.Count} strengths; additional authored strengths are not displayed in Class Info.");
+            for (int i = 0; i < strengths.Count && strengthLines.Count < MAX_INFO_ENTRIES; i++)
             {
                 if (string.IsNullOrWhiteSpace(strengths[i]))
                 {
@@ -221,7 +220,9 @@ namespace Game.Client.UI
         private void BindSpecialisations(ClassDefinition def)
         {
             IReadOnlyList<ClassSpecialisation> specialisations = def.Specialisations;
-            for (int i = 0; i < specialisations.Count; i++)
+            if (specialisations.Count > MAX_INFO_ENTRIES)
+                Debug.Warning($"Class '{def.DefinitionID}' has {specialisations.Count} specialisations; only the first {MAX_INFO_ENTRIES} are displayed in Class Info.");
+            for (int i = 0; i < specialisations.Count && i < MAX_INFO_ENTRIES; i++)
             {
                 ClassSpecialisation specialisation = specialisations[i];
                 if (string.IsNullOrWhiteSpace(specialisation.name))
@@ -251,9 +252,11 @@ namespace Game.Client.UI
         private void BindSampleSpells(ClassDefinition def)
         {
             IReadOnlyList<SpellDefinition> sampleSpells = def.SampleSpells;
+            if (sampleSpells.Count > MAX_INFO_ENTRIES)
+                Debug.Warning($"Class '{def.DefinitionID}' has {sampleSpells.Count} sample spells; only the first {MAX_INFO_ENTRIES} are displayed in Class Info.");
             var seenSpells = new HashSet<SpellDefinition>();
             int renderedCount = 0;
-            for (int i = 0; i < sampleSpells.Count; i++)
+            for (int i = 0; i < sampleSpells.Count && i < MAX_INFO_ENTRIES; i++)
             {
                 SpellDefinition spell = sampleSpells[i];
                 bool isClassSpell = spell != null && def.ClassSpellList != null &&
