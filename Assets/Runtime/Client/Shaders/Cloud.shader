@@ -69,6 +69,11 @@ Shader "Ninth Age/Cloud"
         float _NinthAgeCloudHistoryValid;
         float4x4 _NinthAgeCloudPreviousVP;
         float4 _NinthAgeCloudPreviousCamera;
+        float4 _NinthAgeCloudCookieCenter;
+        float4 _NinthAgeCloudCookieRight;
+        float4 _NinthAgeCloudCookieUp;
+        float4 _NinthAgeCloudCookieSun;
+        float4 _NinthAgeCloudCookieFrame;
 
         TEXTURE3D(_CloudBaseNoise);
         SAMPLER(sampler_CloudBaseNoise);
@@ -222,6 +227,40 @@ Shader "Ninth Age/Cloud"
             // Keep current-frame depth and representative distance, never blend depth.
             return o;
         }
+
+        float4 FragCloudShadowCookie(Varyings input) : SV_Target
+        {
+            float2 uv = input.positionCS.xy/_NinthAgeCloudCookieFrame.yz;
+            float meanT = saturate(_NinthAgeCloudCookieSun.w);
+            float3 sunDirection = normalize(_NinthAgeCloudCookieSun.xyz);
+            if (_CloudCoverage <= 0.0)
+                return 1.0;
+            if (sunDirection.y <= 0.05)
+                return float4(meanT,meanT,meanT,1.0);
+
+            float3 plane = _NinthAgeCloudCookieCenter.xyz +
+                (uv.x-0.5)*_NinthAgeCloudCookieRight.xyz +
+                (uv.y-0.5)*_NinthAgeCloudCookieUp.xyz;
+            float baseY = _CloudBaseAltitude;
+            float thickness = clamp(_CloudThickness,1.0,2000.0);
+            float scale = clamp(_CloudScale,100.0,10000.0);
+            float3 p = plane+sunDirection*((baseY-plane.y)/sunDirection.y);
+            float extinction = lerp(0.003,0.020,saturate(_CloudWaterContent));
+            float angle = radians(clamp(_CloudWindDirection,0.0,360.0));
+            float2 windOffset = float2(cos(angle),sin(angle))*
+                (_NinthAgeCloudCookieFrame.x*clamp(_CloudWindSpeed,0.0,50.0));
+            float tau = CloudLightOpticalDepth(p,sunDirection,baseY,thickness,
+                scale,windOffset,extinction);
+            float localT = exp(-tau);
+            float path = thickness/sunDirection.y;
+            float lightLimit = clamp(_CloudLightMaxDistance,100.0,8000.0);
+            float support = 1.0-smoothstep(lightLimit,2.0*lightLimit,path);
+            float sunWeight = smoothstep(0.05,0.20,sunDirection.y);
+            float2 edge = abs(uv*2.0-1.0);
+            float edgeWeight = 1.0-smoothstep(0.80,0.98,max(edge.x,edge.y));
+            float transmission = lerp(meanT,localT,support*sunWeight*edgeWeight);
+            return float4(transmission,transmission,transmission,1.0);
+        }
         ENDHLSL
 
         Pass
@@ -281,6 +320,21 @@ Shader "Ninth Age/Cloud"
             #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment FragTemporal
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "CloudShadowCookie"
+            ZTest Always
+            ZWrite Off
+            Cull Off
+            Blend Off
+            ColorMask RGBA
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment FragCloudShadowCookie
             ENDHLSL
         }
     }

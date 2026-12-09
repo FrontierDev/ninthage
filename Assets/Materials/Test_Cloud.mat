@@ -35,7 +35,7 @@ Material:
     m_Floats:
     - _CloudAmbient: 0.285
     - _CloudBaseAltitude: 1000
-    - _CloudCoverage: 0.5
+    - _CloudCoverage: 0.276
     - _CloudDensityTransitionWidth: 0.087
     - _CloudLightMaxDistance: 2232
     - _CloudMaxDistance: 40000

@@ -1,6 +1,8 @@
 using System;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 
 namespace Game.Client.Rendering
@@ -9,6 +11,9 @@ namespace Game.Client.Rendering
     [DisallowMultipleComponent]
     public sealed class Test_EnvironmentController : MonoBehaviour
     {
+        private const int COOKIE_SIZE = 256;
+        private const float COOKIE_WORLD_SIZE = 8000f;
+        private const float COOKIE_UPDATE_INTERVAL = 0.1f;
         private static readonly int ZENITH_COLOR_ID = Shader.PropertyToID("_ZenithColor");
         private static readonly int HORIZON_COLOR_ID = Shader.PropertyToID("_HorizonColor");
         private static readonly int GROUND_COLOR_ID = Shader.PropertyToID("_GroundColor");
@@ -33,6 +38,12 @@ namespace Game.Client.Rendering
         private static readonly int CLOUD_THICKNESS_ID = Shader.PropertyToID("_CloudThickness");
         private static readonly int CLOUD_SUN_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudSunLight");
         private static readonly int CLOUD_SUN_DIRECTION_ID = Shader.PropertyToID("_NinthAgeCloudSunDirection");
+        private static readonly int COOKIE_CENTER_ID = Shader.PropertyToID("_NinthAgeCloudCookieCenter");
+        private static readonly int COOKIE_RIGHT_ID = Shader.PropertyToID("_NinthAgeCloudCookieRight");
+        private static readonly int COOKIE_UP_ID = Shader.PropertyToID("_NinthAgeCloudCookieUp");
+        private static readonly int COOKIE_SUN_ID = Shader.PropertyToID("_NinthAgeCloudCookieSun");
+        private static readonly int COOKIE_FRAME_ID = Shader.PropertyToID("_NinthAgeCloudCookieFrame");
+        private static readonly int BLIT_SCALE_BIAS_ID = Shader.PropertyToID("_BlitScaleBias");
 
         [Header("References")]
         [SerializeField] private Material _skyMaterial;
@@ -63,6 +74,7 @@ namespace Game.Client.Rendering
         [SerializeField, Range(0f, 360f)] private float _sunAzimuth = 135f;
         [SerializeField, Range(0f, 5f)] private float _sunIntensity = 1.5f;
         [SerializeField, Range(0f, 1f)] private float _shadowStrength = 0.9f;
+        [SerializeField] private bool _movingCloudShadows;
 
         [Header("Ambient")]
         [SerializeField] private Color _ambientSkyColor = new Color32(136, 157, 187, 255);
@@ -103,6 +115,13 @@ namespace Game.Client.Rendering
         private Material _sourceMaterial;
         private Material _ownedMaterial;
         private Light _capturedSun;
+        private RenderTexture _cloudCookie;
+        private CommandBuffer _cloudCookieCommands;
+        private MaterialPropertyBlock _cloudCookieProperties;
+        private UniversalAdditionalLightData _cookieLightData;
+        private Vector2 _previousCookieSize, _previousCookieOffset;
+        private float _clearSunIntensity, _cloudMeanTransmission = 1f, _nextCookieUpdate;
+        private bool _cookieDirty, _cookieFailed;
         private bool _hasApplied;
         private bool _environmentUpdatePending;
         private float _nextEnvironmentUpdate;
@@ -147,6 +166,7 @@ namespace Game.Client.Rendering
                 RenderSettings.skybox = _ownedMaterial;
                 RenderSettings.sun = _capturedSun;
                 ApplySettings();
+                UpdateCloudCookie();
             }
             catch (Exception exception)
             {
@@ -176,6 +196,7 @@ namespace Game.Client.Rendering
             }
 
             ApplySettings();
+            UpdateCloudCookie();
             if (_environmentUpdatePending && Time.unscaledTime >= _nextEnvironmentUpdate)
             {
                 DynamicGI.UpdateEnvironment();
@@ -289,9 +310,12 @@ namespace Game.Client.Rendering
             var opticalDepth = extinction * thickness * 0.35f /
                 Mathf.Max(0.2f, towardSun.y);
             var transmission = Mathf.Clamp01(1f - coverage * (1f - Mathf.Exp(-opticalDepth)));
-            _capturedSun.intensity *= transmission;
+            _clearSunIntensity = _capturedSun.intensity;
+            _cloudMeanTransmission = transmission;
+            _capturedSun.intensity = _clearSunIntensity * _cloudMeanTransmission;
             _capturedSun.shadows = LightShadows.Soft;
             _capturedSun.shadowStrength = Mathf.Clamp01(_shadowStrength) * transmission;
+            _cookieDirty = true;
 
             if (skyChanged)
             {
@@ -330,6 +354,154 @@ namespace Game.Client.Rendering
             _lastSky = sky;
             _lastLighting = lighting;
             _hasApplied = true;
+        }
+
+        private void UpdateCloudCookie()
+        {
+            if (_cloudCookie != null && _capturedSun.cookie != null &&
+                _capturedSun.cookie != _cloudCookie)
+            {
+                Debug.LogWarning("The test cloud cookie was replaced externally; preserving the replacement and its mapping.", this);
+                ReleaseCloudCookie();
+            }
+
+            var validCloud = _cloudMaterial != null && _cloudMaterial.shader != null &&
+                _cloudMaterial.shader.name == "Ninth Age/Cloud" &&
+                _cloudMaterial.FindPass("CloudShadowCookie") == 4 &&
+                _cloudMaterial.HasProperty(CLOUD_COVERAGE_ID) &&
+                _cloudMaterial.GetFloat(CLOUD_COVERAGE_ID) > 0f;
+            var hasLightData = _capturedSun.TryGetComponent<UniversalAdditionalLightData>(out var lightData);
+            var supported = _movingCloudShadows && validCloud &&
+                GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset pipeline &&
+                pipeline.supportsLightCookies && hasLightData &&
+                SystemInfo.IsFormatSupported(GraphicsFormat.R8G8B8A8_UNorm, GraphicsFormatUsage.Render) &&
+                (_capturedSun.transform.lossyScale - Vector3.one).sqrMagnitude < 1e-8f &&
+                (_capturedSun.cookie == null || _capturedSun.cookie == _cloudCookie);
+            if (_cookieLightData != null && _cookieLightData != lightData)
+            {
+                ReleaseCloudCookie();
+                _capturedSun.intensity = _clearSunIntensity * _cloudMeanTransmission;
+                return;
+            }
+            if (!supported || _cookieFailed)
+            {
+                ReleaseCloudCookie();
+                _capturedSun.intensity = _clearSunIntensity * _cloudMeanTransmission;
+                if (!_movingCloudShadows)
+                    _cookieFailed = false;
+                return;
+            }
+
+            try
+            {
+                if (_cloudCookie == null)
+                {
+                    var desc = new RenderTextureDescriptor(COOKIE_SIZE, COOKIE_SIZE)
+                    {
+                        graphicsFormat = GraphicsFormat.R8G8B8A8_UNorm,
+                        depthBufferBits = 0,
+                        msaaSamples = 1,
+                        useMipMap = false,
+                        autoGenerateMips = false,
+                        useDynamicScale = false
+                    };
+                    _cloudCookie = new RenderTexture(desc)
+                    {
+                        name = "Test Cloud Sun Cookie",
+                        hideFlags = HideFlags.DontSave,
+                        filterMode = FilterMode.Bilinear,
+                        wrapMode = TextureWrapMode.Clamp
+                    };
+                    if (!_cloudCookie.Create())
+                        throw new InvalidOperationException("Could not create the cloud cookie render texture.");
+                    _cookieLightData = lightData;
+                    _previousCookieSize = lightData.lightCookieSize;
+                    _previousCookieOffset = lightData.lightCookieOffset;
+                    _cloudCookieCommands = new CommandBuffer { name = "Test Cloud Shadow Cookie" };
+                    _cloudCookieProperties = new MaterialPropertyBlock();
+                    _cookieDirty = true;
+                }
+
+                if (_cookieDirty || Time.unscaledTime >= _nextCookieUpdate)
+                {
+                    var tr = _capturedSun.transform;
+                    var offset3 = tr.InverseTransformPoint(Vector3.zero);
+                    var offset = new Vector2(offset3.x, offset3.y);
+                    var center = tr.position + tr.right * offset.x + tr.up * offset.y;
+                    var right = tr.right * COOKIE_WORLD_SIZE;
+                    var up = tr.up * COOKIE_WORLD_SIZE;
+                    var towardSun = -tr.forward;
+                    _cloudCookieProperties.Clear();
+                    _cloudCookieProperties.SetVector(COOKIE_CENTER_ID, new Vector4(center.x, center.y, center.z, 0f));
+                    _cloudCookieProperties.SetVector(COOKIE_RIGHT_ID, new Vector4(right.x, right.y, right.z, 0f));
+                    _cloudCookieProperties.SetVector(COOKIE_UP_ID, new Vector4(up.x, up.y, up.z, 0f));
+                    _cloudCookieProperties.SetVector(COOKIE_SUN_ID,
+                        new Vector4(towardSun.x, towardSun.y, towardSun.z, _cloudMeanTransmission));
+                    _cloudCookieProperties.SetVector(COOKIE_FRAME_ID, new Vector4(Time.time, COOKIE_SIZE, COOKIE_SIZE, 0f));
+                    _cloudCookieProperties.SetVector(BLIT_SCALE_BIAS_ID, new Vector4(1f, 1f, 0f, 0f));
+                    _cloudCookieCommands.Clear();
+                    _cloudCookieCommands.SetRenderTarget(_cloudCookie);
+                    _cloudCookieCommands.SetViewport(new Rect(0f, 0f, COOKIE_SIZE, COOKIE_SIZE));
+                    _cloudCookieCommands.DrawProcedural(Matrix4x4.identity, _cloudMaterial, 4,
+                        MeshTopology.Triangles, 3, 1, _cloudCookieProperties);
+                    Graphics.ExecuteCommandBuffer(_cloudCookieCommands);
+
+                    var oldSize = lightData.lightCookieSize;
+                    var oldOffset = lightData.lightCookieOffset;
+                    try
+                    {
+                        lightData.lightCookieSize = new Vector2(COOKIE_WORLD_SIZE, COOKIE_WORLD_SIZE);
+                        lightData.lightCookieOffset = offset;
+                        _capturedSun.cookie = _cloudCookie;
+                    }
+                    catch
+                    {
+                        if (_capturedSun.cookie == null || _capturedSun.cookie == _cloudCookie)
+                        {
+                            lightData.lightCookieSize = oldSize;
+                            lightData.lightCookieOffset = oldOffset;
+                        }
+                        throw;
+                    }
+                    _cookieDirty = false;
+                    _nextCookieUpdate = Time.unscaledTime + COOKIE_UPDATE_INTERVAL;
+                }
+
+                _capturedSun.intensity = _capturedSun.cookie == _cloudCookie && _cloudCookie.IsCreated() ?
+                    _clearSunIntensity : _clearSunIntensity * _cloudMeanTransmission;
+            }
+            catch (Exception exception)
+            {
+                Debug.LogError($"Test cloud cookie creation or draw failed: {exception}", this);
+                ReleaseCloudCookie();
+                _cookieFailed = true;
+                _capturedSun.intensity = _clearSunIntensity * _cloudMeanTransmission;
+            }
+        }
+
+        private void ReleaseCloudCookie()
+        {
+            if (_cloudCookie != null && _capturedSun != null && _capturedSun.cookie == _cloudCookie)
+            {
+                _capturedSun.cookie = null;
+                if (_cookieLightData != null)
+                {
+                    _cookieLightData.lightCookieSize = _previousCookieSize;
+                    _cookieLightData.lightCookieOffset = _previousCookieOffset;
+                }
+            }
+            if (_cloudCookie != null)
+            {
+                _cloudCookie.Release();
+                Destroy(_cloudCookie);
+            }
+            _cloudCookieCommands?.Release();
+            _cloudCookie = null;
+            _cloudCookieCommands = null;
+            _cloudCookieProperties = null;
+            _cookieLightData = null;
+            _cookieDirty = false;
+            _nextCookieUpdate = 0f;
         }
 
         private static Vector3 CalculateSolarTransmittance(
@@ -452,6 +624,12 @@ namespace Game.Client.Rendering
             if (_ownedMaterial == null)
                 return;
 
+            ReleaseCloudCookie();
+            _cookieFailed = false;
+            _cookieDirty = false;
+            _nextCookieUpdate = 0f;
+            _clearSunIntensity = 0f;
+            _cloudMeanTransmission = 1f;
             var sameScene = _scene.IsValid() && _scene.isLoaded && SceneManager.GetActiveScene() == _scene;
             if (sameScene)
             {
