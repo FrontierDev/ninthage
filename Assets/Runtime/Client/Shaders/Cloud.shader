@@ -14,7 +14,7 @@ Shader "Ninth Age/Cloud"
 
         [Header(Renderer Calibration)]
         _CloudAmbient ("Cloud Ambient", Range(0, 1)) = 0.35
-        _CloudMultipleScattering ("Multiple Scattering Fill", Range(0, 1)) = 0.35
+        _CloudMultipleScattering ("Multiple Scattering Fill", Range(0, 1)) = 0.60
         _CloudDensityTransitionWidth ("Density Transition Width", Range(0.02, 0.3)) = 0.08
 
         [Header(Rendering Quality)]
@@ -148,6 +148,7 @@ Shader "Ninth Age/Cloud"
                 jitter = clamp(jitter,0.001,0.999);
                 float T = 1.0;
                 float3 L = 0.0;
+                float weightedDistance = 0.0;
                 float maxDistance = clamp(_CloudMaxDistance,100.0,40000.0);
                 float mu = clamp(dot(ray,sunDirection),-1.0,1.0);
                 float phase = CloudDualPhase(mu);
@@ -162,8 +163,7 @@ Shader "Ninth Age/Cloud"
                     float t = enterT+(i+jitter)*dt;
                     float3 p = origin+ray*t;
                     float localDensity = CloudDensity(p,baseY,thickness,scale,windOffset,stepWS);
-                    float density = localDensity *
-                        (1.0-smoothstep(0.75*maxDistance,maxDistance,t));
+                    float density = localDensity;
                     if (density <= 0.0)
                         continue;
                     float h = saturate((p.y-baseY)/thickness);
@@ -186,11 +186,23 @@ Shader "Ninth Age/Cloud"
                     float3 source = saturate(_CloudAmbient)*ambientColor
                         + sunlight*(phase*directTransmittance+multipleFill);
                     float a = 1.0-exp(-extinction*density*dt);
-                    L += T*a*source;
+                    float contribution = T*a;
+                    L += contribution*source;
+                    weightedDistance += contribution*t;
                     T *= 1.0-a;
                     if (T < 0.01) break;
                 }
-                return float4(L,1.0-T);
+                float opacity = 1.0-T;
+                if (opacity <= 1e-5)
+                    return 0.0;
+                float meanDistance = weightedDistance/opacity;
+                float f = saturate(meanDistance/maxDistance);
+                float entryFraction = saturate(enterT/maxDistance);
+                // In-scattered atmosphere reduces distant cloud contrast. The background
+                // is already drawn; fade premultiplied RGB and alpha together toward it.
+                float visibility = (1.0-smoothstep(0.40,0.95,f)) *
+                    (1.0-smoothstep(0.80,1.0,entryFraction));
+                return float4(L,opacity)*visibility;
             }
             ENDHLSL
         }

@@ -44,14 +44,13 @@ float CloudPhaseHG(float mu, float g)
 
 float CloudDualPhase(float mu)
 {
-    // Fixed accepted renderer calibration, not weather state.
     const float gForward = 0.6;
     const float gBackward = -0.25;
     const float forwardWeight = 0.65;
-    const float phaseGain = 0.75;
     float response = lerp(CloudPhaseHG(mu,gBackward),
                           CloudPhaseHG(mu,gForward),forwardWeight);
-    return response*phaseGain;
+    // Blend the unit-mean HG response with a unit-mean broad lobe.
+    return lerp(1.0,response,0.65);
 }
 
 float CloudDiffuseTransmission(float tau)
@@ -70,7 +69,7 @@ float3 CloudDiffuseAmbient(float h, float localDensity, float thickness,
     float tauDown = sigma*thickness*h;
     float tauSide = sigma*min(0.25*scale,0.5*thickness);
 
-    return 0.65*skyAmbient*CloudDiffuseTransmission(tauUp)
+    return 1.0*skyAmbient*CloudDiffuseTransmission(tauUp)
         + 0.25*horizonAmbient*CloudDiffuseTransmission(tauSide)
         + 0.10*groundAmbient*CloudDiffuseTransmission(tauDown);
 }
