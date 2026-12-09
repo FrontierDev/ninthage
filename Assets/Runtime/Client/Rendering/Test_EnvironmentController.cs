@@ -46,6 +46,8 @@ namespace Game.Client.Rendering
         private static readonly int LOCAL_FOG_TERRAIN_ORIGIN_ID = Shader.PropertyToID("_NinthAgeLocalFogTerrainOrigin");
         private static readonly int LOCAL_FOG_TERRAIN_SIZE_ID = Shader.PropertyToID("_NinthAgeLocalFogTerrainSize");
         private static readonly int LOCAL_FOG_HEIGHTMAP_ID = Shader.PropertyToID("_NinthAgeLocalFogHeightmap");
+        private static readonly int LOCAL_FOG_CLOUD_COOKIE_ID = Shader.PropertyToID("_NinthAgeLocalFogCloudCookie");
+        private static readonly int LOCAL_FOG_CLOUD_COOKIE_STATE_ID = Shader.PropertyToID("_NinthAgeLocalFogCloudCookieState");
         private static readonly int COOKIE_CENTER_ID = Shader.PropertyToID("_NinthAgeCloudCookieCenter");
         private static readonly int COOKIE_RIGHT_ID = Shader.PropertyToID("_NinthAgeCloudCookieRight");
         private static readonly int COOKIE_UP_ID = Shader.PropertyToID("_NinthAgeCloudCookieUp");
@@ -146,6 +148,8 @@ namespace Game.Client.Rendering
             public Vector4 LocalFogDensity, LocalFogOptics, LocalFogNoise;
             public Vector4 LocalFogTerrainOrigin, LocalFogTerrainSize;
             public Texture LocalFogHeightmap;
+            public Texture LocalFogCloudCookie;
+            public Vector4 LocalFogCloudCookieState;
         }
 
         private SettingsSnapshot _previous;
@@ -299,7 +303,9 @@ namespace Game.Client.Rendering
                 LocalFogNoise = Shader.GetGlobalVector(LOCAL_FOG_NOISE_ID),
                 LocalFogTerrainOrigin = Shader.GetGlobalVector(LOCAL_FOG_TERRAIN_ORIGIN_ID),
                 LocalFogTerrainSize = Shader.GetGlobalVector(LOCAL_FOG_TERRAIN_SIZE_ID),
-                LocalFogHeightmap = Shader.GetGlobalTexture(LOCAL_FOG_HEIGHTMAP_ID)
+                LocalFogHeightmap = Shader.GetGlobalTexture(LOCAL_FOG_HEIGHTMAP_ID),
+                LocalFogCloudCookie = Shader.GetGlobalTexture(LOCAL_FOG_CLOUD_COOKIE_ID),
+                LocalFogCloudCookieState = Shader.GetGlobalVector(LOCAL_FOG_CLOUD_COOKIE_STATE_ID)
             };
         }
 
@@ -772,6 +778,7 @@ namespace Game.Client.Rendering
             }
             if (_cloudCookie != null)
             {
+                Shader.SetGlobalTexture(LOCAL_FOG_CLOUD_COOKIE_ID, Texture2D.whiteTexture);
                 _cloudCookie.Release();
                 Destroy(_cloudCookie);
             }
@@ -992,6 +999,14 @@ namespace Game.Client.Rendering
                     finite ? Mathf.Clamp(_localFogTerrainEdgeFade, 1f, 50f) : 1f));
             Shader.SetGlobalTexture(LOCAL_FOG_HEIGHTMAP_ID,
                 valid ? (Texture)map : Texture2D.blackTexture);
+            bool spatial = _spatialCloudShadowsActive;
+            bool owned = spatial && _cloudCookie != null && _cloudCookie.IsCreated() &&
+                _capturedSun != null && _capturedSun.cookie == _cloudCookie;
+            Shader.SetGlobalTexture(LOCAL_FOG_CLOUD_COOKIE_ID,
+                owned ? (Texture)_cloudCookie : Texture2D.whiteTexture);
+            Shader.SetGlobalVector(LOCAL_FOG_CLOUD_COOKIE_STATE_ID,
+                new Vector4(spatial ? 1f : 0f,
+                    spatial ? EffectiveCloudTransmission() : 1f, 0f, 0f));
         }
 
         private void RestoreSettings()
@@ -1051,6 +1066,8 @@ namespace Game.Client.Rendering
             Shader.SetGlobalVector(LOCAL_FOG_TERRAIN_ORIGIN_ID, _previous.LocalFogTerrainOrigin);
             Shader.SetGlobalVector(LOCAL_FOG_TERRAIN_SIZE_ID, _previous.LocalFogTerrainSize);
             Shader.SetGlobalTexture(LOCAL_FOG_HEIGHTMAP_ID, _previous.LocalFogHeightmap);
+            Shader.SetGlobalTexture(LOCAL_FOG_CLOUD_COOKIE_ID, _previous.LocalFogCloudCookie);
+            Shader.SetGlobalVector(LOCAL_FOG_CLOUD_COOKIE_STATE_ID, _previous.LocalFogCloudCookieState);
             Destroy(_ownedMaterial);
             _ownedMaterial = null;
             _sourceMaterial = null;
