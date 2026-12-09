@@ -21,7 +21,7 @@ bool CloudInterval(float3 origin, float3 direction, float baseY, float topY,
     return exitT > enterT;
 }
 
-CloudResult TraceCloud(float2 uv, float2 pixel, float raw)
+CloudResult TraceCloud(float2 uv, float2 pixel, float raw, float traceTime, float jitterOffset)
 {
     CloudResult result = (CloudResult)0;
     float3 origin = GetCameraPositionWS();
@@ -58,7 +58,7 @@ CloudResult TraceCloud(float2 uv, float2 pixel, float raw)
     float windAngle = radians(clamp(_CloudWindDirection,0.0,360.0));
     float2 windDirection = float2(cos(windAngle),sin(windAngle));
     float2 windOffset = windDirection *
-        (_Time.y*clamp(_CloudWindSpeed,0.0,50.0));
+        (traceTime*clamp(_CloudWindSpeed,0.0,50.0));
     int sampleBudget = 16 * (int)floor(
         clamp(_CloudPrimarySamples,16.0,64.0)/16.0+0.5);
     float verticalScale = clamp(scale*lerp(0.35,0.15,saturate(_CloudType)),25.0,2000.0);
@@ -68,10 +68,10 @@ CloudResult TraceCloud(float2 uv, float2 pixel, float raw)
     int primarySamples = (int)clamp(ceil(desired),8.0,(float)sampleBudget);
     float dt = (exitT-enterT)/(float)primarySamples;
     float3 stepWS = ray*dt;
-    // Screen-pixel-stable interleaved gradient noise; no frame-index flicker yet.
+    // Interleaved gradient noise with an optional frame offset.
     float jitter = frac(52.9829189*frac(dot(floor(pixel),
         float2(0.06711056,0.00583715))));
-    jitter = clamp(jitter,0.001,0.999);
+    jitter = clamp(frac(jitter+jitterOffset),0.001,0.999);
     float T = 1.0;
     float3 L = 0.0;
     float weightedDistance = 0.0;

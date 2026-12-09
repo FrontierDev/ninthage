@@ -65,6 +65,10 @@ Shader "Ninth Age/Cloud"
         float4 _NinthAgeCloudSunLight;
         float4 _NinthAgeCloudSunDirection;
         float4 _NinthAgeCloudFullSize;
+        float4 _NinthAgeCloudFrame;
+        float _NinthAgeCloudHistoryValid;
+        float4x4 _NinthAgeCloudPreviousVP;
+        float4 _NinthAgeCloudPreviousCamera;
 
         TEXTURE3D(_CloudBaseNoise);
         SAMPLER(sampler_CloudBaseNoise);
@@ -72,6 +76,8 @@ Shader "Ninth Age/Cloud"
         SAMPLER(sampler_CloudDetailNoise);
         TEXTURE2D(_NinthAgeCloudHalfColor);
         TEXTURE2D(_NinthAgeCloudHalfMeta);
+        TEXTURE2D(_NinthAgeCloudPreviousColor);
+        TEXTURE2D(_NinthAgeCloudPreviousMeta);
 
         #include "CloudDensity.hlsl"
         #include "CloudLighting.hlsl"
@@ -81,7 +87,7 @@ Shader "Ninth Age/Cloud"
         {
             UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
             float2 uv = input.positionCS.xy/_ScaledScreenParams.xy;
-            return TraceCloud(uv,input.positionCS.xy,SampleSceneDepth(uv)).color;
+            return TraceCloud(uv,input.positionCS.xy,SampleSceneDepth(uv),_Time.y,0.0).color;
         }
 
         struct CloudTraceOutput
@@ -98,7 +104,9 @@ Shader "Ninth Age/Cloud"
             float2 pixel = (float2)fullPixel+0.5;
             float2 uv = pixel*_NinthAgeCloudFullSize.zw;
             float raw = LoadSceneDepth(fullPixel);
-            CloudResult r = TraceCloud(uv,pixel,raw);
+            CloudResult r = TraceCloud(uv,pixel,raw,
+                _NinthAgeCloudFrame.z >= 0.5 ? _NinthAgeCloudFrame.x : _Time.y,
+                _NinthAgeCloudFrame.z >= 0.5 ? _NinthAgeCloudFrame.y : 0.0);
             CloudTraceOutput o;
             o.color = r.color;
             o.meta = float2(raw,r.meanDistance);
@@ -152,7 +160,67 @@ Shader "Ninth Age/Cloud"
             // Explicit edge-quality path: trace exact full-resolution depth
             // when no low-resolution sample represents this receiver.
             float2 p = (float2)pixel+0.5;
-            return TraceCloud(p*_NinthAgeCloudFullSize.zw,p,raw).color;
+            return TraceCloud(p*_NinthAgeCloudFullSize.zw,p,raw,
+                _NinthAgeCloudFrame.z >= 0.5 ? _NinthAgeCloudFrame.x : _Time.y,
+                _NinthAgeCloudFrame.z >= 0.5 ? _NinthAgeCloudFrame.y : 0.0).color;
+        }
+
+        CloudTraceOutput FragTemporal(Varyings input)
+        {
+            UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
+            int2 size = (int2)_NinthAgeCloudFullSize.xy;
+            int2 hpSize = (size+1)/2;
+            int2 q = min((int2)input.positionCS.xy,hpSize-1);
+            CloudTraceOutput o;
+            o.color = LOAD_TEXTURE2D(_NinthAgeCloudHalfColor,q);
+            o.meta = LOAD_TEXTURE2D(_NinthAgeCloudHalfMeta,q).rg;
+            if (_NinthAgeCloudHistoryValid < 0.5 ||
+                _NinthAgeCloudFrame.z < 0.5 ||
+                !CloudDepthSky(o.meta.x) || o.color.a <= 0.001 ||
+                o.meta.y <= 0.0)
+                return o;
+
+            int2 fullPixel = min(q*2,size-1);
+            float2 uv = ((float2)fullPixel+0.5)*_NinthAgeCloudFullSize.zw;
+            float3 origin = GetCameraPositionWS();
+            float3 mid = ComputeWorldSpacePosition(uv,0.5,UNITY_MATRIX_I_VP);
+            float3 ray = normalize(mid-origin);
+            float3 p = origin+ray*o.meta.y;
+            float angle = radians(clamp(_CloudWindDirection,0.0,360.0));
+            float3 velocity = float3(cos(angle),0.0,sin(angle))*
+                clamp(_CloudWindSpeed,0.0,50.0);
+            float3 previousPoint = p-velocity*
+                (_NinthAgeCloudFrame.x-_NinthAgeCloudFrame.w);
+            float4 clip = mul(_NinthAgeCloudPreviousVP,float4(previousPoint,1.0));
+            if (clip.w <= 1e-5) return o;
+            float2 previousUv = ComputeNormalizedDeviceCoordinates(previousPoint,
+                _NinthAgeCloudPreviousVP);
+            if (any(previousUv < 0.0) || any(previousUv >= 1.0)) return o;
+            float2 previousGrid = (previousUv*_NinthAgeCloudFullSize.xy-0.5)*0.5;
+            int2 prev = clamp((int2)floor(previousGrid+0.5),int2(0,0),hpSize-1);
+            float2 pm = LOAD_TEXTURE2D(_NinthAgeCloudPreviousMeta,prev).rg;
+            float4 pc = LOAD_TEXTURE2D(_NinthAgeCloudPreviousColor,prev);
+            float expected = length(previousPoint-_NinthAgeCloudPreviousCamera.xyz);
+            if (!CloudDepthSky(pm.x) || pc.a <= 0.001 || pm.y <= 0.0 ||
+                abs(pm.y-expected) > max(50.0,0.10*expected) ||
+                abs(pc.a-o.color.a) > 0.35)
+                return o;
+
+            float4 lo = o.color;
+            float4 hi = o.color;
+            [unroll] for (int j=-1;j<=1;++j)
+            [unroll] for (int i=-1;i<=1;++i)
+            {
+                int2 s = clamp(q+int2(i,j),int2(0,0),hpSize-1);
+                float2 m = LOAD_TEXTURE2D(_NinthAgeCloudHalfMeta,s).rg;
+                if (!CloudDepthSky(m.x)) continue;
+                float4 c = LOAD_TEXTURE2D(_NinthAgeCloudHalfColor,s);
+                lo = min(lo,c);
+                hi = max(hi,c);
+            }
+            o.color = lerp(o.color,clamp(pc,lo,hi),0.80);
+            // Keep current-frame depth and representative distance, never blend depth.
+            return o;
         }
         ENDHLSL
 
@@ -198,6 +266,21 @@ Shader "Ninth Age/Cloud"
             #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment FragComposite
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "CloudTemporal"
+            ZTest Always
+            ZWrite Off
+            Cull Off
+            Blend Off
+            ColorMask RGBA
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment FragTemporal
             ENDHLSL
         }
     }
