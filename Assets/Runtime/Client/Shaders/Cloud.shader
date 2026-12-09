@@ -59,8 +59,6 @@ Shader "Ninth Age/Cloud"
             float _CloudPrimarySamples;
         CBUFFER_END
 
-        float4 _NinthAgeCloudSkyLight;
-        float4 _NinthAgeCloudHorizonLight;
         float4 _NinthAgeCloudGroundLight;
         float4 _NinthAgeCloudSunLight;
         float4 _NinthAgeCloudSunDirection;
@@ -85,15 +83,37 @@ Shader "Ninth Age/Cloud"
         TEXTURE2D(_NinthAgeCloudPreviousMeta);
         TEXTURE2D(_NinthAgeCloudTransmissionSource);
 
+        #include "AtmosphericPerspective.hlsl"
         #include "CloudDensity.hlsl"
         #include "CloudLighting.hlsl"
         #include "CloudRaymarch.hlsl"
+
+        float4 NinthAgeFogCloud(float4 cloud,float meanDistance,float2 uv)
+        {
+            if (!NinthAgeAtmosphereOwned() || _NinthAgeAtmosphericFog.z < 0.5 ||
+                _NinthAgeAtmosphericFog.x <= 0.0 ||
+                cloud.a <= 1e-5 || meanDistance <= 0.0)
+                return cloud;
+            float3 origin = GetCameraPositionWS();
+            float3 mid = ComputeWorldSpacePosition(uv,0.5,UNITY_MATRIX_I_VP);
+            float3 ray = normalize(mid-origin);
+            float transmission;
+            float3 atmosphere;
+            NinthAgeAtmosphericPerspective(origin,origin+ray*meanDistance,
+                transmission,atmosphere);
+            // Preserve premultiplied alpha. Only the covered portion receives
+            // foreground airlight; the background already includes its own fog.
+            cloud.rgb = transmission*cloud.rgb +
+                cloud.a*(1.0-transmission)*atmosphere;
+            return cloud;
+        }
 
         float4 FragFull(Varyings input) : SV_Target
         {
             UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
             float2 uv = input.positionCS.xy/_ScaledScreenParams.xy;
-            return TraceCloud(uv,input.positionCS.xy,SampleSceneDepth(uv),_Time.y,0.0).color;
+            CloudResult r = TraceCloud(uv,input.positionCS.xy,SampleSceneDepth(uv),_Time.y,0.0);
+            return NinthAgeFogCloud(r.color,r.meanDistance,uv);
         }
 
         struct CloudTraceOutput
@@ -150,6 +170,8 @@ Shader "Ninth Age/Cloud"
             float2 f = frac(grid);
             float4 sum = 0.0;
             float total = 0.0;
+            float distanceSum = 0.0;
+            float distanceWeight = 0.0;
             [unroll] for (int j=0;j<2;++j)
             [unroll] for (int i=0;i<2;++i)
             {
@@ -159,16 +181,30 @@ Shader "Ninth Age/Cloud"
                 if (weight <= 0.0) continue;
                 float2 meta = LOAD_TEXTURE2D(_NinthAgeCloudHalfMeta,q).rg;
                 if (!CloudDepthCompatible(raw,meta.x)) continue;
-                sum += weight*LOAD_TEXTURE2D(_NinthAgeCloudHalfColor,q);
+                float4 c = LOAD_TEXTURE2D(_NinthAgeCloudHalfColor,q);
+                sum += weight*c;
+                if (c.a > 1e-5 && meta.y > 0.0)
+                {
+                    float dw = weight*c.a;
+                    distanceSum += dw*meta.y;
+                    distanceWeight += dw;
+                }
                 total += weight;
             }
-            if (total > 1e-5) return sum/total;
+            float2 p = (float2)pixel+0.5;
+            float2 uv = p*_NinthAgeCloudFullSize.zw;
+            if (total > 1e-5)
+            {
+                float meanDistance = distanceWeight > 1e-5 ?
+                    distanceSum/distanceWeight : 0.0;
+                return NinthAgeFogCloud(sum/total,meanDistance,uv);
+            }
             // Explicit edge-quality path: trace exact full-resolution depth
             // when no low-resolution sample represents this receiver.
-            float2 p = (float2)pixel+0.5;
-            return TraceCloud(p*_NinthAgeCloudFullSize.zw,p,raw,
+            CloudResult r = TraceCloud(uv,p,raw,
                 _NinthAgeCloudFrame.z >= 0.5 ? _NinthAgeCloudFrame.x : _Time.y,
-                _NinthAgeCloudFrame.z >= 0.5 ? _NinthAgeCloudFrame.y : 0.0).color;
+                _NinthAgeCloudFrame.z >= 0.5 ? _NinthAgeCloudFrame.y : 0.0);
+            return NinthAgeFogCloud(r.color,r.meanDistance,uv);
         }
 
         CloudTraceOutput FragTemporal(Varyings input)

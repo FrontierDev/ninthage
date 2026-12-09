@@ -27,7 +27,8 @@ MonoBehaviour:
   m_RendererFeatures:
   - {fileID: 7833122117494664109}
   - {fileID: 11400001}
-  m_RendererFeatureMap: ad6b866f10d7b46c41f3ad0000000000
+  - {fileID: 11400002}
+  m_RendererFeatureMap: ad6b866f10d7b46c41f3ad000000000042f3ad0000000000
   m_UseNativeRenderPass: 1
   xrSystemData: {fileID: 0}
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
@@ -96,3 +97,17 @@ MonoBehaviour:
     BlurQuality: 0
     Falloff: 100
     SampleCount: -1
+--- !u!114 &11400002
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: dd918b6e77844aa98d21c568391fd692, type: 3}
+  m_Name: Test Atmospheric Perspective
+  m_EditorClassIdentifier:
+  m_Active: 1
+  _atmosphericMaterial: {fileID: 2100000, guid: d381aaf5f10e4f46a9fa59d3b3bcf42a, type: 2}
