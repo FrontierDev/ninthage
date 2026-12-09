@@ -6,13 +6,16 @@ Shader "Ninth Age/Cloud"
         _CloudThickness ("Cloud Thickness", Range(1, 2000)) = 400
         _CloudCoverage ("Cloud Coverage", Range(0, 1)) = 0.45
         _CloudExtinction ("Cloud Extinction", Range(0, 0.03)) = 0.008
-        _CloudScale ("Cloud Scale", Range(100, 10000)) = 2000
+        _CloudScale ("Horizontal Shape Scale", Range(100, 10000)) = 1000
         _CloudWindSpeed ("Cloud Wind Speed", Range(0, 50)) = 8
         _CloudMaxDistance ("Cloud Max Distance", Range(100, 40000)) = 20000
         _CloudAmbient ("Cloud Ambient", Range(0, 1)) = 0.35
         _CloudBaseNoise ("Base Shape Noise", 3D) = "" {}
         _CloudDetailNoise ("Detail Erosion Noise", 3D) = "" {}
-        _CloudDetailScale ("Detail Scale", Range(10, 2000)) = 200
+        _CloudDetailScale ("Detail Scale", Range(10, 2000)) = 80
+        _CloudVerticalScale ("Vertical Shape Scale", Range(25, 2000)) = 250
+        _CloudHeightVariation ("Cloud Height Variation", Range(0, 1)) = 0.6
+        _CloudDensityTransitionWidth ("Density Transition Width", Range(0.02, 0.3)) = 0.08
         _CloudBillowingStrength ("Billowing Strength", Range(0, 1)) = 0.6
         _CloudErosionStrength ("Erosion Strength", Range(0, 1)) = 0.3
         _CloudType ("Cloud Type (0 Cumulus, 1 Stratus)", Range(0, 1)) = 0.5
@@ -59,6 +62,9 @@ Shader "Ninth Age/Cloud"
                 float _CloudMaxDistance;
                 float _CloudAmbient;
                 float _CloudDetailScale;
+                float _CloudVerticalScale;
+                float _CloudHeightVariation;
+                float _CloudDensityTransitionWidth;
                 float _CloudBillowingStrength;
                 float _CloudErosionStrength;
                 float _CloudType;

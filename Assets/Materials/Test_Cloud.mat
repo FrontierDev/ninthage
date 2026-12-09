@@ -37,11 +37,11 @@ Material:
     - _CloudThickness: 400
     - _CloudCoverage: 0.45
     - _CloudExtinction: 0.008
-    - _CloudScale: 2000
+    - _CloudScale: 1000
     - _CloudWindSpeed: 8
     - _CloudMaxDistance: 20000
     - _CloudAmbient: 0.35
-    - _CloudDetailScale: 200
+    - _CloudDetailScale: 80
     - _CloudBillowingStrength: 0.6
     - _CloudErosionStrength: 0.3
     - _CloudType: 0.5
@@ -55,6 +55,9 @@ Material:
     - _CloudForwardWeight: 0.65
     - _CloudPhaseGain: 0.75
     - _CloudMultipleScattering: 0.35
+    - _CloudVerticalScale: 250
+    - _CloudHeightVariation: 0.6
+    - _CloudDensityTransitionWidth: 0.08
     m_Colors: []
   m_BuildTextureStacks: []
   m_AllowLocking: 1
