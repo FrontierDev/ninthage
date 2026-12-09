@@ -38,17 +38,18 @@ namespace Game.Client.Rendering
         }
 
         private static float AddDeck(Vector4 geometry, Vector4 weather,
-            float extinctionScale, float sunY, ref float top, ref bool any)
+            float extinctionScale, float sunY, ref bool any)
         {
-            if (!Finite(geometry) || !Finite(weather) || weather.x <= 0f ||
-                (any && geometry.x < top))
+            if (!Finite(geometry) || !Finite(weather) || weather.x <= 0f)
                 return 1f;
+
             var thickness = Mathf.Clamp(geometry.y, 1f, 2000f);
-            top = geometry.x + thickness;
             any = true;
-            var extinction = Mathf.Lerp(0.003f, 0.020f, Mathf.Clamp01(weather.y)) * extinctionScale;
+            var extinction = Mathf.Lerp(0.003f, 0.020f, Mathf.Clamp01(weather.y)) *
+                extinctionScale;
             var tau = extinction * thickness * 0.35f / Mathf.Max(0.2f, sunY);
-            return Mathf.Clamp01(1f - Mathf.Clamp01(weather.x) * (1f - Mathf.Exp(-tau)));
+            return Mathf.Clamp01(1f - Mathf.Clamp01(weather.x) *
+                (1f - Mathf.Exp(-tau)));
         }
 
         internal static float Estimate(Material material, float sunY, out bool any)
@@ -65,15 +66,14 @@ namespace Game.Client.Rendering
                 !material.HasProperty(WIND_DIRECTION_ID) ||
                 !material.HasProperty(WIND_SPEED_ID))
                 return 1f;
-            var top = 0f;
             var lowGeometry = new Vector4(material.GetFloat(BASE_ID),
                 material.GetFloat(THICKNESS_ID), material.GetFloat(SCALE_ID), material.GetFloat(TYPE_ID));
             var lowWeather = new Vector4(material.GetFloat(COVERAGE_ID),
                 material.GetFloat(WATER_ID), material.GetFloat(WIND_DIRECTION_ID), material.GetFloat(WIND_SPEED_ID));
             var (mg, mw, hg, hw) = ReadUpper(material);
-            var low = AddDeck(lowGeometry, lowWeather, 1f, sunY, ref top, ref any);
-            var middle = AddDeck(mg, mw, 1f, sunY, ref top, ref any);
-            var high = AddDeck(hg, hw, 0.15f, sunY, ref top, ref any);
+            var low = AddDeck(lowGeometry, lowWeather, 1f, sunY, ref any);
+            var middle = AddDeck(mg, mw, 1f, sunY, ref any);
+            var high = AddDeck(hg, hw, 0.15f, sunY, ref any);
             return low * middle * high;
         }
     }
