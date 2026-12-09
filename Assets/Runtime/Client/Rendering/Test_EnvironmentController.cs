@@ -341,16 +341,14 @@ namespace Game.Client.Rendering
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
             RenderSettings.ambientIntensity = 1f;
-            RenderSettings.ambientSkyColor = _ambientSkyColor;
-            RenderSettings.ambientEquatorColor = _ambientEquatorColor;
-            RenderSettings.ambientGroundColor = _ambientGroundColor;
             RenderSettings.fog = _fogEnabled;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
             RenderSettings.fogColor = _fogColor;
             RenderSettings.fogDensity = Mathf.Clamp(_fogDensity, 0f, 0.02f);
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
             RenderSettings.reflectionIntensity = Mathf.Clamp01(_reflectionIntensity);
-            PublishCloudLighting(towardSun);
+            PublishCloudLighting(towardSun, new Vector3(clearSun.r, clearSun.g, clearSun.b),
+                transmission);
             _lastSky = sky;
             _lastLighting = lighting;
             _hasApplied = true;
@@ -526,6 +524,13 @@ namespace Game.Client.Rendering
             return new Vector3(c.r, c.g, c.b);
         }
 
+        private static Color LinearAmbientColor(Vector3 value)
+        {
+            var linear = new Color(Mathf.Max(0f, value.x),
+                Mathf.Max(0f, value.y), Mathf.Max(0f, value.z), 1f);
+            return linear.gamma;
+        }
+
         private static float CloudAirMass(float upCos)
         {
             var u = Mathf.Clamp01(upCos);
@@ -596,7 +601,8 @@ namespace Game.Client.Rendering
                 EvaluateDiffuseSky(up - b, towardSun));
         }
 
-        private void PublishCloudLighting(Vector3 towardSun)
+        private void PublishCloudLighting(Vector3 towardSun, Vector3 clearSun,
+            float meanTransmission)
         {
             var horizontal = new Vector3(towardSun.x, 0f, towardSun.z);
             horizontal = horizontal.sqrMagnitude > 1e-8f ?
@@ -617,6 +623,30 @@ namespace Game.Client.Rendering
                 new Vector4(ground.x, ground.y, ground.z, 0f));
             Shader.SetGlobalVector(CLOUD_SKY_LIGHT_ID,
                 new Vector4(upper.x, upper.y, upper.z, 1f));
+
+            var sunUp = Mathf.Clamp01(towardSun.y);
+            var daylight = 0.25f + 0.75f * Mathf.Sqrt(sunUp);
+            var blocked = 1f - Mathf.Clamp01(meanTransmission);
+
+            // Broad irradiance proxy. The authored palette is still a calibration
+            // input; the actual sky radiance supplies the atmospheric colour.
+            var sky = Vector3.Lerp(ToLinearRgb(_ambientSkyColor) * daylight,
+                upper, 0.35f);
+            var equator = Vector3.Lerp(ToLinearRgb(_ambientEquatorColor) * daylight,
+                horizon, 0.35f);
+            var lower = Vector3.Lerp(ToLinearRgb(_ambientGroundColor) * daylight,
+                ground, 0.35f);
+
+            // Redistribute a limited fraction of the intercepted horizontal solar
+            // flux into the broad diffuse field, not into the directional cookie.
+            var cloudDiffuse = clearSun * (0.35f * blocked * sunUp);
+            sky += cloudDiffuse;
+            equator += cloudDiffuse * 0.5f;
+            lower += Vector3.Scale(ToLinearRgb(_ambientGroundColor), cloudDiffuse) * 0.25f;
+
+            RenderSettings.ambientSkyColor = LinearAmbientColor(sky);
+            RenderSettings.ambientEquatorColor = LinearAmbientColor(equator);
+            RenderSettings.ambientGroundColor = LinearAmbientColor(lower);
         }
 
         private void RestoreSettings()

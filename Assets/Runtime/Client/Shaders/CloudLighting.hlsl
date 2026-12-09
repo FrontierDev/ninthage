@@ -74,4 +74,36 @@ float3 CloudDiffuseAmbient(float h, float localDensity, float thickness,
         + 0.10*groundAmbient*CloudDiffuseTransmission(tauDown);
 }
 
+float CloudGroundShadowOpticalDepth(float3 p, float3 sunDirection,
+    float baseY, float thickness, float scale, float2 windOffset,
+    float extinction)
+{
+    if (sunDirection.y <= 0.05 || extinction <= 0.0 ||
+        _CloudCoverage <= 0.0)
+        return 0.0;
+
+    // p lies on the bottom of the layer; the entire path reaches its top.
+    float path = thickness/sunDirection.y;
+    float verticalScale = clamp(scale*lerp(0.35,0.15,
+        saturate(_CloudType)),25.0,2000.0);
+    float horizontalRate = length(sunDirection.xz)/max(0.125*scale,10.0);
+    float verticalRate = sunDirection.y/max(0.25*verticalScale,10.0);
+    int samples = (int)clamp(ceil(path*max(horizontalRate,verticalRate)),
+                            8.0,64.0);
+    float dt = path/(float)samples;
+    float3 stepWS = sunDirection*dt;
+    float tau = 0.0;
+    [loop] for (int i=0;i<samples;++i)
+    {
+        float3 q = p+stepWS*(i+0.5);
+        float vertical;
+        float shape = CloudDensityBase(q,baseY,thickness,scale,
+            windOffset,stepWS,vertical);
+        tau += extinction*shape*vertical*dt;
+        if (tau >= 20.0)
+            return 20.0;
+    }
+    return min(tau,20.0);
+}
+
 #endif

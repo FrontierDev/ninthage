@@ -249,16 +249,13 @@ Shader "Ninth Age/Cloud"
             float angle = radians(clamp(_CloudWindDirection,0.0,360.0));
             float2 windOffset = float2(cos(angle),sin(angle))*
                 (_NinthAgeCloudCookieFrame.x*clamp(_CloudWindSpeed,0.0,50.0));
-            float tau = CloudLightOpticalDepth(p,sunDirection,baseY,thickness,
-                scale,windOffset,extinction);
+            float tau = CloudGroundShadowOpticalDepth(p,sunDirection,baseY,
+                thickness,scale,windOffset,extinction);
             float localT = exp(-tau);
-            float path = thickness/sunDirection.y;
-            float lightLimit = clamp(_CloudLightMaxDistance,100.0,8000.0);
-            float support = 1.0-smoothstep(lightLimit,2.0*lightLimit,path);
             float sunWeight = smoothstep(0.05,0.20,sunDirection.y);
             float2 edge = abs(uv*2.0-1.0);
             float edgeWeight = 1.0-smoothstep(0.80,0.98,max(edge.x,edge.y));
-            float transmission = lerp(meanT,localT,support*sunWeight*edgeWeight);
+            float transmission = lerp(meanT,localT,sunWeight*edgeWeight);
             return float4(transmission,transmission,transmission,1.0);
         }
         ENDHLSL
