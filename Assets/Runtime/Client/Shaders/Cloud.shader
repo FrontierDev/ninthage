@@ -31,6 +31,9 @@ Shader "Ninth Age/Cloud"
         _CloudMultipleScattering ("Multiple Scattering Fill", Range(0, 1)) = 0.35
         [Enum(Low,16,Medium,32,High,48,Ultra,64)]
         _CloudPrimarySamples ("Primary Raymarch Samples", Float) = 32
+        _CloudAtmosphereCoupling ("Atmosphere Coupling", Range(0, 1)) = 1
+        _CloudUndersideAmbient ("Underside Ambient", Range(0, 1)) = 0.35
+        _CloudUndersideMultipleScattering ("Underside Multiple Scattering", Range(0, 1)) = 0.2
     }
 
     SubShader
@@ -81,7 +84,14 @@ Shader "Ninth Age/Cloud"
                 float _CloudPhaseGain;
                 float _CloudMultipleScattering;
                 float _CloudPrimarySamples;
+                float _CloudAtmosphereCoupling;
+                float _CloudUndersideAmbient;
+                float _CloudUndersideMultipleScattering;
             CBUFFER_END
+
+            float4 _NinthAgeCloudSkyLight;
+            float4 _NinthAgeCloudHorizonLight;
+            float4 _NinthAgeCloudGroundLight;
 
             TEXTURE3D(_CloudBaseNoise);
             SAMPLER(sampler_CloudBaseNoise);
@@ -155,12 +165,21 @@ Shader "Ninth Age/Cloud"
                 float multipleStrength = saturate(_CloudMultipleScattering)*scatteringBlend;
                 float shadowStrength = saturate(_CloudSelfShadowStrength);
                 bool hasSunlight = any(sunlight > 0.0);
+                float coupling = saturate(_CloudAtmosphereCoupling) *
+                    step(0.5,_NinthAgeCloudSkyLight.w);
+                float undersideAmbient = saturate(_CloudUndersideAmbient);
+                float undersideMultiple = saturate(_CloudUndersideMultipleScattering);
+                float lowSun = lerp(0.35,1.0,sqrt(saturate(sunDirection.y)));
+                float3 skyAmbient = max(_NinthAgeCloudSkyLight.rgb,0.0);
+                float3 horizonAmbient = max(_NinthAgeCloudHorizonLight.rgb,0.0);
+                float3 groundAmbient = max(_NinthAgeCloudGroundLight.rgb,0.0);
                 [loop] for (int i=0;i<primarySamples;++i)
                 {
                     float t = enterT+(i+0.5)*dt;
                     float3 p = origin+ray*t;
-                    float density = CloudDensity(p,baseY,thickness,scale,windOffset,stepWS);
-                    density *= 1.0-smoothstep(0.75*maxDistance,maxDistance,t);
+                    float localDensity = CloudDensity(p,baseY,thickness,scale,windOffset,stepWS);
+                    float density = localDensity *
+                        (1.0-smoothstep(0.75*maxDistance,maxDistance,t));
                     if (density <= 0.0)
                         continue;
                     float h = saturate((p.y-baseY)/thickness);
@@ -180,7 +199,28 @@ Shader "Ninth Age/Cloud"
                         multipleFill = multipleStrength*shadowStrength *
                             max(0.0,exp(-0.25*tau)-directTransmittance);
                     }
-                    float3 source = saturate(_CloudAmbient)*float3(0.76,0.84,1.0)
+                    float3 ambientColor = float3(0.76,0.84,1.0);
+                    if (coupling > 0.0)
+                    {
+                        // Height proxy for upper-hemisphere exposure, not a surface normal.
+                        float upperExposure = smoothstep(0.15,0.85,h);
+                        float lowerExposure = 1.0-upperExposure;
+                        float horizonWeight = 0.30*4.0*h*(1.0-h);
+                        float occupied = saturate(localDensity);
+
+                        float3 atmosphereAmbient = lerp(groundAmbient*undersideAmbient,
+                                                        skyAmbient,upperExposure);
+                        atmosphereAmbient = lerp(atmosphereAmbient,horizonAmbient,horizonWeight);
+                        atmosphereAmbient *= 1.0-0.60*occupied*lowerExposure;
+                        ambientColor = lerp(ambientColor,atmosphereAmbient,coupling);
+
+                        // Dense lower regions receive less of the approximate diffuse solar fill.
+                        // Upper regions retain the original fill; direct solar extinction is unchanged.
+                        float bottomFill = undersideMultiple*lowSun*lerp(1.0,0.5,occupied);
+                        float fillScale = lerp(bottomFill,1.0,upperExposure);
+                        multipleFill *= lerp(1.0,fillScale,coupling);
+                    }
+                    float3 source = saturate(_CloudAmbient)*ambientColor
                         + sunlight*(phase*direct+multipleFill);
                     float a = 1.0-exp(-extinction*density*dt);
                     L += T*a*source;

@@ -59,6 +59,9 @@ Material:
     - _CloudHeightVariation: 0.6
     - _CloudDensityTransitionWidth: 0.08
     - _CloudPrimarySamples: 32
+    - _CloudAtmosphereCoupling: 1
+    - _CloudUndersideAmbient: 0.35
+    - _CloudUndersideMultipleScattering: 0.2
     m_Colors: []
   m_BuildTextureStacks: []
   m_AllowLocking: 1
