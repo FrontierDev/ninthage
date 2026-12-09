@@ -40,6 +40,12 @@ namespace Game.Client.Rendering
         private static readonly int CLOUD_SUN_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudSunLight");
         private static readonly int CLOUD_SUN_DIRECTION_ID = Shader.PropertyToID("_NinthAgeCloudSunDirection");
         private static readonly int ATMOSPHERIC_FOG_ID = Shader.PropertyToID("_NinthAgeAtmosphericFog");
+        private static readonly int LOCAL_FOG_DENSITY_ID = Shader.PropertyToID("_NinthAgeLocalFogDensity");
+        private static readonly int LOCAL_FOG_OPTICS_ID = Shader.PropertyToID("_NinthAgeLocalFogOptics");
+        private static readonly int LOCAL_FOG_NOISE_ID = Shader.PropertyToID("_NinthAgeLocalFogNoise");
+        private static readonly int LOCAL_FOG_TERRAIN_ORIGIN_ID = Shader.PropertyToID("_NinthAgeLocalFogTerrainOrigin");
+        private static readonly int LOCAL_FOG_TERRAIN_SIZE_ID = Shader.PropertyToID("_NinthAgeLocalFogTerrainSize");
+        private static readonly int LOCAL_FOG_HEIGHTMAP_ID = Shader.PropertyToID("_NinthAgeLocalFogHeightmap");
         private static readonly int COOKIE_CENTER_ID = Shader.PropertyToID("_NinthAgeCloudCookieCenter");
         private static readonly int COOKIE_RIGHT_ID = Shader.PropertyToID("_NinthAgeCloudCookieRight");
         private static readonly int COOKIE_UP_ID = Shader.PropertyToID("_NinthAgeCloudCookieUp");
@@ -98,6 +104,23 @@ namespace Game.Client.Rendering
         [SerializeField, Range(100f, 8000f)] private float _atmosphericScaleHeight = 800f;
         [SerializeField, Range(0f, 1f)] private float _reflectionIntensity = 0.7f;
 
+        [Header("Local volumetric fog")]
+        [SerializeField] private bool _localFogEnabled;
+        [SerializeField] private Terrain _localFogTerrain;
+        [SerializeField] private float _localFogBase = 0f;
+        [SerializeField, Range(1f, 100f)] private float _localFogThickness = 20f;
+        [SerializeField, Range(0.5f, 50f)] private float _localFogFalloff = 5f;
+        [SerializeField, Range(0f, 0.2f)] private float _localFogExtinction = 0.025f;
+        [SerializeField, Range(0f, 1f)] private float _localFogTerrainBlend = 1f;
+        [SerializeField, Range(0f, 1f)] private float _localFogAlbedo = 0.95f;
+        [SerializeField, Range(0f, 0.9f)] private float _localFogAnisotropy = 0.65f;
+        [SerializeField, Range(1f, 100f)] private float _localFogNoiseScale = 15f;
+        [SerializeField, Range(0f, 1f)] private float _localFogNoiseStrength = 0.5f;
+        [SerializeField, Range(0f, 360f)] private float _localFogWindDirection = 130f;
+        [SerializeField, Range(0f, 20f)] private float _localFogWindSpeed = 1f;
+        [SerializeField, Range(10f, 500f)] private float _localFogDistance = 300f;
+        [SerializeField, Range(1f, 50f)] private float _localFogTerrainEdgeFade = 10f;
+
         private struct SettingsSnapshot
         {
             public Material Skybox;
@@ -120,6 +143,9 @@ namespace Game.Client.Rendering
             public Vector4 CloudSkyLight, CloudHorizonLight, CloudGroundLight;
             public Vector4 CloudSunLight, CloudSunDirection;
             public Vector4 AtmosphericFog;
+            public Vector4 LocalFogDensity, LocalFogOptics, LocalFogNoise;
+            public Vector4 LocalFogTerrainOrigin, LocalFogTerrainSize;
+            public Texture LocalFogHeightmap;
         }
 
         private SettingsSnapshot _previous;
@@ -193,6 +219,7 @@ namespace Game.Client.Rendering
                 ApplySettings();
                 UpdateCloudCookie();
                 ApplySceneAmbient();
+                PublishLocalFog();
             }
             catch (Exception exception)
             {
@@ -224,6 +251,7 @@ namespace Game.Client.Rendering
             ApplySettings();
             UpdateCloudCookie();
             ApplySceneAmbient();
+            PublishLocalFog();
             if (_environmentUpdatePending && Time.unscaledTime >= _nextEnvironmentUpdate)
             {
                 DynamicGI.UpdateEnvironment();
@@ -265,7 +293,13 @@ namespace Game.Client.Rendering
                 CloudGroundLight = Shader.GetGlobalVector(CLOUD_GROUND_LIGHT_ID),
                 CloudSunLight = Shader.GetGlobalVector(CLOUD_SUN_LIGHT_ID),
                 CloudSunDirection = Shader.GetGlobalVector(CLOUD_SUN_DIRECTION_ID),
-                AtmosphericFog = Shader.GetGlobalVector(ATMOSPHERIC_FOG_ID)
+                AtmosphericFog = Shader.GetGlobalVector(ATMOSPHERIC_FOG_ID),
+                LocalFogDensity = Shader.GetGlobalVector(LOCAL_FOG_DENSITY_ID),
+                LocalFogOptics = Shader.GetGlobalVector(LOCAL_FOG_OPTICS_ID),
+                LocalFogNoise = Shader.GetGlobalVector(LOCAL_FOG_NOISE_ID),
+                LocalFogTerrainOrigin = Shader.GetGlobalVector(LOCAL_FOG_TERRAIN_ORIGIN_ID),
+                LocalFogTerrainSize = Shader.GetGlobalVector(LOCAL_FOG_TERRAIN_SIZE_ID),
+                LocalFogHeightmap = Shader.GetGlobalTexture(LOCAL_FOG_HEIGHTMAP_ID)
             };
         }
 
@@ -914,6 +948,52 @@ namespace Game.Client.Rendering
             _lastSceneAmbientTransmission = transmission;
         }
 
+        private void PublishLocalFog()
+        {
+            var terrain = _localFogTerrain;
+            var data = terrain != null && terrain.isActiveAndEnabled &&
+                terrain.gameObject.scene == _scene ? terrain.terrainData : null;
+            var map = data != null ? data.heightmapTexture : null;
+            var size = data != null ? data.size : Vector3.zero;
+            var position = data != null ? terrain.transform.position : Vector3.zero;
+            bool valid = map != null && map.IsCreated() &&
+                float.IsFinite(size.x) && float.IsFinite(size.y) && float.IsFinite(size.z) &&
+                float.IsFinite(position.x) && float.IsFinite(position.y) && float.IsFinite(position.z) &&
+                size.x > 0f && size.y > 0f && size.z > 0f &&
+                Quaternion.Angle(terrain.transform.rotation, Quaternion.identity) < 0.01f &&
+                (terrain.transform.lossyScale - Vector3.one).sqrMagnitude < 1e-8f;
+            var origin = valid ? position : Vector3.zero;
+            bool finite = float.IsFinite(_localFogBase) && float.IsFinite(_localFogThickness) &&
+                float.IsFinite(_localFogFalloff) && float.IsFinite(_localFogExtinction) &&
+                float.IsFinite(_localFogTerrainBlend) && float.IsFinite(_localFogAlbedo) &&
+                float.IsFinite(_localFogAnisotropy) && float.IsFinite(_localFogNoiseScale) &&
+                float.IsFinite(_localFogNoiseStrength) && float.IsFinite(_localFogWindDirection) &&
+                float.IsFinite(_localFogWindSpeed) && float.IsFinite(_localFogDistance) &&
+                float.IsFinite(_localFogTerrainEdgeFade);
+            var angle = finite ? Mathf.Clamp(_localFogWindDirection, 0f, 360f) * Mathf.Deg2Rad : 0f;
+            var speed = finite ? Mathf.Clamp(_localFogWindSpeed, 0f, 20f) : 0f;
+            Shader.SetGlobalVector(LOCAL_FOG_DENSITY_ID, finite ?
+                new Vector4(_localFogBase, Mathf.Clamp(_localFogThickness, 1f, 100f),
+                    Mathf.Clamp(_localFogFalloff, 0.5f, 50f),
+                    _localFogEnabled ? Mathf.Clamp(_localFogExtinction, 0f, 0.2f) : 0f) :
+                new Vector4(0f, 1f, 0.5f, 0f));
+            Shader.SetGlobalVector(LOCAL_FOG_OPTICS_ID, finite ?
+                new Vector4(Mathf.Clamp01(_localFogAlbedo), Mathf.Clamp(_localFogAnisotropy, 0f, 0.9f),
+                    Mathf.Clamp01(_localFogTerrainBlend), Mathf.Clamp(_localFogDistance, 10f, 500f)) :
+                new Vector4(0f, 0f, 0f, 10f));
+            Shader.SetGlobalVector(LOCAL_FOG_NOISE_ID, finite ?
+                new Vector4(Mathf.Clamp(_localFogNoiseScale, 1f, 100f),
+                    Mathf.Clamp01(_localFogNoiseStrength), Mathf.Cos(angle) * speed, Mathf.Sin(angle) * speed) :
+                new Vector4(1f, 0f, 0f, 0f));
+            Shader.SetGlobalVector(LOCAL_FOG_TERRAIN_ORIGIN_ID,
+                new Vector4(origin.x, origin.y, origin.z, valid ? 1f : 0f));
+            Shader.SetGlobalVector(LOCAL_FOG_TERRAIN_SIZE_ID,
+                new Vector4(valid ? size.x : 0f, valid ? size.y : 0f, valid ? size.z : 0f,
+                    finite ? Mathf.Clamp(_localFogTerrainEdgeFade, 1f, 50f) : 1f));
+            Shader.SetGlobalTexture(LOCAL_FOG_HEIGHTMAP_ID,
+                valid ? (Texture)map : Texture2D.blackTexture);
+        }
+
         private void RestoreSettings()
         {
             if (_ownedMaterial == null)
@@ -965,6 +1045,12 @@ namespace Game.Client.Rendering
             Shader.SetGlobalVector(CLOUD_SUN_DIRECTION_ID, _previous.CloudSunDirection);
             Shader.SetGlobalVector(CLOUD_SUN_LIGHT_ID, _previous.CloudSunLight);
             Shader.SetGlobalVector(ATMOSPHERIC_FOG_ID, _previous.AtmosphericFog);
+            Shader.SetGlobalVector(LOCAL_FOG_DENSITY_ID, _previous.LocalFogDensity);
+            Shader.SetGlobalVector(LOCAL_FOG_OPTICS_ID, _previous.LocalFogOptics);
+            Shader.SetGlobalVector(LOCAL_FOG_NOISE_ID, _previous.LocalFogNoise);
+            Shader.SetGlobalVector(LOCAL_FOG_TERRAIN_ORIGIN_ID, _previous.LocalFogTerrainOrigin);
+            Shader.SetGlobalVector(LOCAL_FOG_TERRAIN_SIZE_ID, _previous.LocalFogTerrainSize);
+            Shader.SetGlobalTexture(LOCAL_FOG_HEIGHTMAP_ID, _previous.LocalFogHeightmap);
             Destroy(_ownedMaterial);
             _ownedMaterial = null;
             _sourceMaterial = null;
