@@ -133,10 +133,19 @@ Shader "Ninth Age/Cloud"
                 float2 windDirection = float2(cos(windAngle),sin(windAngle));
                 float2 windOffset = windDirection *
                     (_Time.y*clamp(_CloudWindSpeed,0.0,50.0));
-                int primarySamples = 16 * (int)floor(
+                int sampleBudget = 16 * (int)floor(
                     clamp(_CloudPrimarySamples,16.0,64.0)/16.0+0.5);
+                float verticalScale = clamp(scale*lerp(0.35,0.15,saturate(_CloudType)),25.0,2000.0);
+                float horizontalRate = length(ray.xz)/max(0.04*scale,5.0);
+                float verticalRate = abs(ray.y)/max(0.125*verticalScale,5.0);
+                float desired = (exitT-enterT)*max(horizontalRate,verticalRate);
+                int primarySamples = (int)clamp(ceil(desired),8.0,(float)sampleBudget);
                 float dt = (exitT-enterT)/(float)primarySamples;
                 float3 stepWS = ray*dt;
+                // Screen-pixel-stable interleaved gradient noise; no frame-index flicker yet.
+                float jitter = frac(52.9829189*frac(dot(floor(input.positionCS.xy),
+                    float2(0.06711056,0.00583715))));
+                jitter = clamp(jitter,0.001,0.999);
                 float T = 1.0;
                 float3 L = 0.0;
                 float maxDistance = clamp(_CloudMaxDistance,100.0,40000.0);
@@ -150,7 +159,7 @@ Shader "Ninth Age/Cloud"
                 float3 groundAmbient = max(_NinthAgeCloudGroundLight.rgb,0.0);
                 [loop] for (int i=0;i<primarySamples;++i)
                 {
-                    float t = enterT+(i+0.5)*dt;
+                    float t = enterT+(i+jitter)*dt;
                     float3 p = origin+ray*t;
                     float localDensity = CloudDensity(p,baseY,thickness,scale,windOffset,stepWS);
                     float density = localDensity *

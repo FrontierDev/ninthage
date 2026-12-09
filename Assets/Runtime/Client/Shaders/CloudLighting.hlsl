@@ -15,15 +15,19 @@ float CloudLightOpticalDepth(float3 p, float3 sunDirection,
     if (exitT <= 0.0 || extinction <= 0.0)
         return 0.0;
 
-    float dt = exitT*0.25;
-    float3 lightStepWS = sunDirection*dt;
+    int lightSamples = (int)clamp(ceil(exitT/max(0.125*scale,25.0)),4.0,8.0);
     float tau = 0.0;
-    [loop] for (int j=0;j<4;++j)
+    [loop] for (int j=0;j<lightSamples;++j)
     {
-        float3 q = p+lightStepWS*(j+0.5);
+        float u0 = (float)j/(float)lightSamples;
+        float u1 = (float)(j+1)/(float)lightSamples;
+        float a = exitT*u0*u0;
+        float b = exitT*u1*u1;
+        float dt = b-a;
+        float3 q = p+sunDirection*(0.5*(a+b));
         float vertical;
         float shape = CloudDensityBase(q,baseY,thickness,scale,
-                                       windOffset,lightStepWS,vertical);
+            windOffset,sunDirection*dt,vertical);
         tau += extinction*shape*vertical*dt;
         if (tau >= 20.0)
             return 20.0;
