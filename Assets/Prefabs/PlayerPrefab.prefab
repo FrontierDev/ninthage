@@ -14,6 +14,7 @@ GameObject:
   - component: {fileID: -1216367448374603444}
   - component: {fileID: 6542842627390517850}
   - component: {fileID: 8926078066292381140}
+  - component: {fileID: 1268252585300210785}
   - component: {fileID: -7706612264853232162}
   - component: {fileID: -121763205668716912}
   - component: {fileID: 8549504979250741271}
@@ -174,6 +175,18 @@ MonoBehaviour:
   _directChildren: []
   _networkRules: {fileID: 11400000, guid: 2682add2998e4a778ed426c6b32ded75, type: 2}
   _visitiblityRules: {fileID: 0}
+--- !u!114 &1268252585300210785
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1055929800592391032}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c0276f12c319445aa9189fe8a8f36461, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Game.Shared::Game.Shared.Runtime.Actors.ActorResourceContainer
 --- !u!114 &-7706612264853232162
 MonoBehaviour:
   m_ObjectHideFlags: 0

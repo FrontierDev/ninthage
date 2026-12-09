@@ -64,6 +64,8 @@ namespace Game.Shared.Data
     {
         /// <summary>Gets or sets the resource consumed.</summary>
         public ActorStatDefinition ResourceType;  // e.g., mana, stamina
+        /// <summary>Gets or sets the staged resource definition, serialized as <c>TypedResource</c>.</summary>
+        public ResourceDefinition TypedResource;
         /// <summary>Gets or sets the cast phase when the cost is applied.</summary>
         public SpellCastPhase CastPhase;  // When the cost is applied
         [Range(0f, 1f)]

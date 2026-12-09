@@ -22,6 +22,7 @@ namespace Game.Client.UI
         [SerializeField] private TMP_Text _percentageText;
         [FormerlySerializedAs("trackedResources")]
         [SerializeField] private List<ActorStatDefinition> _trackedResources = new();
+        [SerializeField] private List<ResourceDefinition> _resourceDefinitions = new();
 
         private void Awake()
         {

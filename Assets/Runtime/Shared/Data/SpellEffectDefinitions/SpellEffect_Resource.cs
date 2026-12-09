@@ -15,6 +15,8 @@ namespace Game.Shared.Data.SpellEffectDefinitions
     {
         /// <summary>Gets or sets the resource definition.</summary>
         public ActorStatDefinition Resource;
+        /// <summary>Gets or sets the staged resource definition, serialized as <c>TypedResource</c>.</summary>
+        public ResourceDefinition TypedResource;
         /// <summary>Gets or sets the amount to restore or consume.</summary>
         public float Amount; // Positive to restore, negative to consume
 

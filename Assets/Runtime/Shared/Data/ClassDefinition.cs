@@ -8,6 +8,26 @@ using UnityEngine.Serialization;
 
 namespace Game.Shared.Data
 {
+    /// <summary>Defines an authored base value for a resource.</summary>
+    [Serializable]
+    public sealed class ResourceBaseEntry
+    {
+        /// <summary>Gets or sets the resource definition.</summary>
+        public ResourceDefinition definition;
+        /// <summary>Gets or sets the base resource value.</summary>
+        public float baseValue;
+    }
+
+    /// <summary>Preserves an authored legacy resource growth coefficient.</summary>
+    [Serializable]
+    public struct LegacyResourceGrowthEntry
+    {
+        /// <summary>Gets or sets the resource affected by the growth.</summary>
+        public ResourceDefinition resource;
+        /// <summary>Gets or sets the flat growth per level.</summary>
+        public float flatPerLevel;
+    }
+
     /// <summary>Defines stat growth for a class level.</summary>
     [Serializable]
     public struct ClassStatGrowth
@@ -72,6 +92,10 @@ namespace Game.Shared.Data
 
         [DefinitionEditorField("Base Stats", 10, 20, Renderer = "ClassBaseStats")]
         [SerializeField, FormerlySerializedAs("baseStats")] private List<ActorStatBaseEntry> _baseStats = new();
+        [DefinitionEditorField("Base Stats", 10, 30)]
+        [SerializeField] private List<ResourceBaseEntry> _resourceBases = new();
+        [DefinitionEditorField("Growth", 20, 30, Hidden = true)]
+        [SerializeField] private List<LegacyResourceGrowthEntry> _legacyResourceGrowth = new();
 
         [DefinitionEditorField("Spells", 30, 20, Renderer = "ClassSpells")]
         [SerializeField, FormerlySerializedAs("classSpellList")] private List<ClassSpell> _classSpellList = new();
@@ -80,6 +104,8 @@ namespace Game.Shared.Data
         [SerializeField, FormerlySerializedAs("focusStats")] private List<ActorStatDefinition> _focusStats = new();
         [DefinitionEditorField("Focus Stats", 40, 30, Renderer = "ClassRelevantStats")]
         [SerializeField, FormerlySerializedAs("relevantStats")] private List<ActorStatDefinition> _relevantStats = new();
+        [DefinitionEditorField("Focus Stats", 40, 40)]
+        [SerializeField] private List<DataDefinition> _focusDefinitions = new();
         [DefinitionEditorField("Weapon Types", 50, 20, Renderer = "ClassWeaponTypes")]
         [SerializeField, FormerlySerializedAs("weaponTypes")] private List<ItemWeaponType> _weaponTypes = new();
         [DefinitionEditorField("Specialisations", 60, 20, Renderer = "ClassSpecialisations")]
@@ -119,8 +145,14 @@ namespace Game.Shared.Data
         public List<ClassSpell> ClassSpellList => _classSpellList;
         /// <summary>Gets the class base stats.</summary>
         public IReadOnlyList<ActorStatBaseEntry> BaseStats => _baseStats;
+        /// <summary>Gets the class base resource entries.</summary>
+        public IReadOnlyList<ResourceBaseEntry> ResourceBases => _resourceBases;
+        /// <summary>Gets the staged legacy resource growth coefficients.</summary>
+        public IReadOnlyList<LegacyResourceGrowthEntry> LegacyResourceGrowth => _legacyResourceGrowth;
         /// <summary>Gets the class focus stats.</summary>
         public IReadOnlyList<ActorStatDefinition> FocusStats => _focusStats;
+        /// <summary>Gets the staged mixed focus definitions in presentation order.</summary>
+        public IReadOnlyList<DataDefinition> FocusDefinitions => _focusDefinitions;
         /// <summary>Gets the class relevant stats.</summary>
         public IReadOnlyList<ActorStatDefinition> RelevantStats => _relevantStats;
         /// <summary>Gets the weapon types supported by the class.</summary>

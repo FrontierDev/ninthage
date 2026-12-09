@@ -17,6 +17,7 @@ namespace Game.Client.UI
     {
         [FormerlySerializedAs("trackedResources")]
         [SerializeField] private List<ActorStatDefinition> _trackedResources = new();
+        [SerializeField] private List<ResourceDefinition> _resourceDefinitions = new();
         [FormerlySerializedAs("valueText")]
         [SerializeField] private TMP_Text _valueText;
         [FormerlySerializedAs("percentageText")]
