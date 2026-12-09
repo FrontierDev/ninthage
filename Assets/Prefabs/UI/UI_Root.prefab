@@ -26306,6 +26306,8 @@ MonoBehaviour:
   _percentageText: {fileID: 0}
   _trackedResources:
   - {fileID: 11400000, guid: d56b3b172700e1549ba687e29d38fb8f, type: 2}
+  _resourceDefinitions:
+  - {fileID: 11400000, guid: 2af2aeea4378419ca53061fdab195fdf, type: 2}
 --- !u!1 &3125932261366620036
 GameObject:
   m_ObjectHideFlags: 0
@@ -43114,6 +43116,8 @@ MonoBehaviour:
   graphics: {fileID: 6910811631796898111}
   _trackedResources:
   - {fileID: 11400000, guid: d56b3b172700e1549ba687e29d38fb8f, type: 2}
+  _resourceDefinitions:
+  - {fileID: 11400000, guid: 2af2aeea4378419ca53061fdab195fdf, type: 2}
   _valueText: {fileID: 0}
   _percentageText: {fileID: 0}
 --- !u!225 &8792921615117559889
@@ -48282,6 +48286,8 @@ MonoBehaviour:
   _percentageText: {fileID: 0}
   _trackedResources:
   - {fileID: 11400000, guid: b5494d9af5176d34e85916b29ff7fe8f, type: 2}
+  _resourceDefinitions:
+  - {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
 --- !u!1 &6526034489159905077
 GameObject:
   m_ObjectHideFlags: 0
@@ -53532,6 +53538,8 @@ MonoBehaviour:
   graphics: {fileID: 1953431975354192454}
   _trackedResources:
   - {fileID: 11400000, guid: b5494d9af5176d34e85916b29ff7fe8f, type: 2}
+  _resourceDefinitions:
+  - {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
   _valueText: {fileID: 7875774820629366788}
   _percentageText: {fileID: 0}
 --- !u!225 &5498169192082989586

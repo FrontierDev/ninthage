@@ -30,6 +30,14 @@ MonoBehaviour:
     flatPerLevel: 8
   - stat: {fileID: 11400000, guid: d56b3b172700e1549ba687e29d38fb8f, type: 2}
     flatPerLevel: 14
+  _legacyResourceGrowth:
+  - resource: {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
+    flatPerLevel: 8
+  - resource: {fileID: 11400000, guid: 2af2aeea4378419ca53061fdab195fdf, type: 2}
+    flatPerLevel: 14
+  _resourceBases:
+  - definition: {fileID: 11400000, guid: 7edfc831b9d24dd299f230f08e575297, type: 2}
+    baseValue: 100
   _baseStats:
   - definition: {fileID: 11400000, guid: 07b784ea1318c6e43b7aa4b4e4366ffe, type: 2}
     baseValue: 3
@@ -55,6 +63,12 @@ MonoBehaviour:
   _focusStats:
   - {fileID: 11400000, guid: b5494d9af5176d34e85916b29ff7fe8f, type: 2}
   - {fileID: 11400000, guid: d56b3b172700e1549ba687e29d38fb8f, type: 2}
+  - {fileID: 11400000, guid: 07b784ea1318c6e43b7aa4b4e4366ffe, type: 2}
+  - {fileID: 11400000, guid: 8a758882b6dd7eb43a69d8900854804e, type: 2}
+  - {fileID: 11400000, guid: 242021dfcc58c1a458f97ca8945ac575, type: 2}
+  _focusDefinitions:
+  - {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
+  - {fileID: 11400000, guid: 2af2aeea4378419ca53061fdab195fdf, type: 2}
   - {fileID: 11400000, guid: 07b784ea1318c6e43b7aa4b4e4366ffe, type: 2}
   - {fileID: 11400000, guid: 8a758882b6dd7eb43a69d8900854804e, type: 2}
   - {fileID: 11400000, guid: 242021dfcc58c1a458f97ca8945ac575, type: 2}

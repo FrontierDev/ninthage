@@ -34,6 +34,7 @@ MonoBehaviour:
   baseTotalTicks: 0
   baseResourceCosts:
   - ResourceType: {fileID: 11400000, guid: d56b3b172700e1549ba687e29d38fb8f, type: 2}
+    TypedResource: {fileID: 11400000, guid: 2af2aeea4378419ca53061fdab195fdf, type: 2}
     CastPhase: 0
     RefundOnInterrupt: 0
     Amount: 5

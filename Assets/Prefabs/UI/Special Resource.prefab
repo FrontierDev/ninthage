@@ -108,3 +108,5 @@ MonoBehaviour:
   _percentageText: {fileID: 0}
   _trackedResources:
   - {fileID: 11400000, guid: b5494d9af5176d34e85916b29ff7fe8f, type: 2}
+  _resourceDefinitions:
+  - {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}

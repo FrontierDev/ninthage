@@ -27,6 +27,12 @@ MonoBehaviour:
     flatPerLevel: 14
   - stat: {fileID: 11400000, guid: d56b3b172700e1549ba687e29d38fb8f, type: 2}
     flatPerLevel: 4
+  _legacyResourceGrowth:
+  - resource: {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
+    flatPerLevel: 14
+  - resource: {fileID: 11400000, guid: 2af2aeea4378419ca53061fdab195fdf, type: 2}
+    flatPerLevel: 4
+  _resourceBases: []
   _baseStats:
   - definition: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
     baseValue: 2
@@ -36,6 +42,7 @@ MonoBehaviour:
     baseValue: 2
   _classSpellList: []
   _focusStats: []
+  _focusDefinitions: []
   _relevantStats: []
   _weaponTypes: 
   _specialisations: []
