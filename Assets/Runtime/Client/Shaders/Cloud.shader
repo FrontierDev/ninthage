@@ -83,6 +83,7 @@ Shader "Ninth Age/Cloud"
         TEXTURE2D(_NinthAgeCloudHalfMeta);
         TEXTURE2D(_NinthAgeCloudPreviousColor);
         TEXTURE2D(_NinthAgeCloudPreviousMeta);
+        TEXTURE2D(_NinthAgeCloudTransmissionSource);
 
         #include "CloudDensity.hlsl"
         #include "CloudLighting.hlsl"
@@ -258,6 +259,21 @@ Shader "Ninth Age/Cloud"
             float transmission = lerp(meanT,localT,sunWeight*edgeWeight);
             return float4(transmission,transmission,transmission,1.0);
         }
+
+        float4 FragCloudTransmissionReduction(Varyings input) : SV_Target
+        {
+            // 8x8 destinations; each covers 24x24 source pixels.
+            // 32..223 inclusive is entirely inside the non-faded central region.
+            int2 block = (int2)input.positionCS.xy;
+            int2 first = 32 + block*24;
+            float sum = 0.0;
+            [loop] for (int y=0;y<24;++y)
+            [loop] for (int x=0;x<24;++x)
+                sum += LOAD_TEXTURE2D(_NinthAgeCloudTransmissionSource,
+                    first+int2(x,y)).r;
+            float meanT = saturate(sum*(1.0/576.0));
+            return float4(meanT,meanT,meanT,1.0);
+        }
         ENDHLSL
 
         Pass
@@ -332,6 +348,21 @@ Shader "Ninth Age/Cloud"
             #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment FragCloudShadowCookie
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "CloudTransmissionReduction"
+            ZTest Always
+            ZWrite Off
+            Cull Off
+            Blend Off
+            ColorMask RGBA
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment FragCloudTransmissionReduction
             ENDHLSL
         }
     }
