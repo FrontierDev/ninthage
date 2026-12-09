@@ -12,6 +12,13 @@ Shader "Ninth Age/Cloud"
         _CloudWindDirection ("Wind Direction (degrees)", Range(0, 360)) = 0
         _CloudWindSpeed ("Wind Speed", Range(0, 50)) = 8
 
+        [Header(Middle Cloud Layer)]
+        _CloudMiddleGeometry ("Middle: base m, thickness m, scale m, type", Vector) = (1500,250,1400,0.7)
+        _CloudMiddleWeather ("Middle: coverage, water, wind deg, wind m/s", Vector) = (0,0.12,210,12)
+        [Header(High Cloud Layer)]
+        _CloudHighGeometry ("High: base m, thickness m, scale m, type", Vector) = (2000,150,1800,1)
+        _CloudHighWeather ("High: coverage, water, wind deg, wind m/s", Vector) = (0,0.1,260,25)
+
         [Header(Renderer Calibration)]
         _CloudAmbient ("Cloud Ambient", Range(0, 1)) = 0.35
         _CloudMultipleScattering ("Multiple Scattering Fill", Range(0, 1)) = 0.60
@@ -57,6 +64,10 @@ Shader "Ninth Age/Cloud"
             float _CloudLightMaxDistance;
             float _CloudMultipleScattering;
             float _CloudPrimarySamples;
+            float4 _CloudMiddleGeometry;
+            float4 _CloudMiddleWeather;
+            float4 _CloudHighGeometry;
+            float4 _CloudHighWeather;
         CBUFFER_END
 
         float4 _NinthAgeCloudGroundLight;
@@ -84,6 +95,7 @@ Shader "Ninth Age/Cloud"
         TEXTURE2D(_NinthAgeCloudTransmissionSource);
 
         #include "AtmosphericPerspective.hlsl"
+        #include "CloudLayers.hlsl"
         #include "CloudDensity.hlsl"
         #include "CloudLighting.hlsl"
         #include "CloudRaymarch.hlsl"
@@ -119,7 +131,7 @@ Shader "Ninth Age/Cloud"
         struct CloudTraceOutput
         {
             float4 color : SV_Target0;
-            float2 meta : SV_Target1;
+            float4 meta : SV_Target1;
         };
 
         CloudTraceOutput FragHalf(Varyings input)
@@ -135,7 +147,7 @@ Shader "Ninth Age/Cloud"
                 _NinthAgeCloudFrame.z >= 0.5 ? _NinthAgeCloudFrame.y : 0.0);
             CloudTraceOutput o;
             o.color = r.color;
-            o.meta = float2(raw,r.meanDistance);
+            o.meta = float4(raw,r.meanDistance,(float)r.layerMask,0.0);
             return o;
         }
 
@@ -215,22 +227,27 @@ Shader "Ninth Age/Cloud"
             int2 q = min((int2)input.positionCS.xy,hpSize-1);
             CloudTraceOutput o;
             o.color = LOAD_TEXTURE2D(_NinthAgeCloudHalfColor,q);
-            o.meta = LOAD_TEXTURE2D(_NinthAgeCloudHalfMeta,q).rg;
+            o.meta = LOAD_TEXTURE2D(_NinthAgeCloudHalfMeta,q).rgba;
             if (_NinthAgeCloudHistoryValid < 0.5 ||
                 _NinthAgeCloudFrame.z < 0.5 ||
                 !CloudDepthSky(o.meta.x) || o.color.a <= 0.001 ||
                 o.meta.y <= 0.0)
                 return o;
 
+            uint mask = (uint)o.meta.z;
+            if (mask!=1u && mask!=2u && mask!=4u) return o;
+            uint slot = mask==1u ? 0u : mask==2u ? 1u : 2u;
+            CloudLayer layers[3];
+            LoadCloudLayers(layers);
+            CloudLayer l = layers[slot];
+            if (l.coverage<=0.0) return o;
+            float3 velocity = float3(l.windDirection.x,0,l.windDirection.y)*l.windSpeed;
             int2 fullPixel = min(q*2,size-1);
             float2 uv = ((float2)fullPixel+0.5)*_NinthAgeCloudFullSize.zw;
             float3 origin = GetCameraPositionWS();
             float3 mid = ComputeWorldSpacePosition(uv,0.5,UNITY_MATRIX_I_VP);
             float3 ray = normalize(mid-origin);
             float3 p = origin+ray*o.meta.y;
-            float angle = radians(clamp(_CloudWindDirection,0.0,360.0));
-            float3 velocity = float3(cos(angle),0.0,sin(angle))*
-                clamp(_CloudWindSpeed,0.0,50.0);
             float3 previousPoint = p-velocity*
                 (_NinthAgeCloudFrame.x-_NinthAgeCloudFrame.w);
             float4 clip = mul(_NinthAgeCloudPreviousVP,float4(previousPoint,1.0));
@@ -240,10 +257,10 @@ Shader "Ninth Age/Cloud"
             if (any(previousUv < 0.0) || any(previousUv >= 1.0)) return o;
             float2 previousGrid = (previousUv*_NinthAgeCloudFullSize.xy-0.5)*0.5;
             int2 prev = clamp((int2)floor(previousGrid+0.5),int2(0,0),hpSize-1);
-            float2 pm = LOAD_TEXTURE2D(_NinthAgeCloudPreviousMeta,prev).rg;
+            float4 pm = LOAD_TEXTURE2D(_NinthAgeCloudPreviousMeta,prev).rgba;
             float4 pc = LOAD_TEXTURE2D(_NinthAgeCloudPreviousColor,prev);
             float expected = length(previousPoint-_NinthAgeCloudPreviousCamera.xyz);
-            if (!CloudDepthSky(pm.x) || pc.a <= 0.001 || pm.y <= 0.0 ||
+            if (!CloudDepthSky(pm.x) || pc.a <= 0.001 || pm.y <= 0.0 || pm.z != o.meta.z ||
                 abs(pm.y-expected) > max(50.0,0.10*expected) ||
                 abs(pc.a-o.color.a) > 0.35)
                 return o;
@@ -254,8 +271,8 @@ Shader "Ninth Age/Cloud"
             [unroll] for (int i=-1;i<=1;++i)
             {
                 int2 s = clamp(q+int2(i,j),int2(0,0),hpSize-1);
-                float2 m = LOAD_TEXTURE2D(_NinthAgeCloudHalfMeta,s).rg;
-                if (!CloudDepthSky(m.x)) continue;
+                float4 m = LOAD_TEXTURE2D(_NinthAgeCloudHalfMeta,s).rgba;
+                if (!CloudDepthSky(m.x) || m.z != o.meta.z) continue;
                 float4 c = LOAD_TEXTURE2D(_NinthAgeCloudHalfColor,s);
                 lo = min(lo,c);
                 hi = max(hi,c);
@@ -265,12 +282,24 @@ Shader "Ninth Age/Cloud"
             return o;
         }
 
+        int CloudCookieSamples(CloudLayer l,float3 sunDirection)
+        {
+            if (l.coverage <= 0.0) return 0;
+            float path = l.thickness/sunDirection.y;
+            float horizontalRate = length(sunDirection.xz)/max(0.125*l.scale,10.0);
+            float verticalRate = sunDirection.y/max(0.25*CloudVerticalScale(l),10.0);
+            return (int)clamp(ceil(path*max(horizontalRate,verticalRate)),8.0,64.0);
+        }
+
         float4 FragCloudShadowCookie(Varyings input) : SV_Target
         {
             float2 uv = input.positionCS.xy/_NinthAgeCloudCookieFrame.yz;
             float meanT = saturate(_NinthAgeCloudCookieSun.w);
             float3 sunDirection = normalize(_NinthAgeCloudCookieSun.xyz);
-            if (_CloudCoverage <= 0.0)
+            CloudLayer layers[3];
+            LoadCloudLayers(layers);
+            if (layers[0].coverage <= 0.0 && layers[1].coverage <= 0.0 &&
+                layers[2].coverage <= 0.0)
                 return 1.0;
             if (sunDirection.y <= 0.05)
                 return float4(meanT,meanT,meanT,1.0);
@@ -278,17 +307,21 @@ Shader "Ninth Age/Cloud"
             float3 plane = _NinthAgeCloudCookieCenter.xyz +
                 (uv.x-0.5)*_NinthAgeCloudCookieRight.xyz +
                 (uv.y-0.5)*_NinthAgeCloudCookieUp.xyz;
-            float baseY = _CloudBaseAltitude;
-            float thickness = clamp(_CloudThickness,1.0,2000.0);
-            float scale = clamp(_CloudScale,100.0,10000.0);
-            float3 p = plane+sunDirection*((baseY-plane.y)/sunDirection.y);
-            float extinction = lerp(0.003,0.020,saturate(_CloudWaterContent));
-            float angle = radians(clamp(_CloudWindDirection,0.0,360.0));
-            float2 windOffset = float2(cos(angle),sin(angle))*
-                (_NinthAgeCloudCookieFrame.x*clamp(_CloudWindSpeed,0.0,50.0));
-            float tau = CloudGroundShadowOpticalDepth(p,sunDirection,baseY,
-                thickness,scale,windOffset,extinction);
-            float localT = exp(-tau);
+            int3 desired = int3(CloudCookieSamples(layers[0],sunDirection),
+                CloudCookieSamples(layers[1],sunDirection),
+                CloudCookieSamples(layers[2],sunDirection));
+            int3 counts = AllocateCloudSamples(desired,64,8);
+            float tau = 0.0;
+            [loop] for (int j=0;j<3;++j)
+            {
+                if (counts[j] <= 0) continue;
+                CloudLayer l = layers[j];
+                float3 p = plane+sunDirection*((l.baseY-plane.y)/sunDirection.y);
+                tau += CloudGroundShadowOpticalDepth(p,sunDirection,l,
+                    CloudWindOffset(l,_NinthAgeCloudCookieFrame.x),counts[j]);
+                if (tau >= 20.0) break;
+            }
+            float localT = exp(-min(tau,20.0));
             float sunWeight = smoothstep(0.05,0.20,sunDirection.y);
             float2 edge = abs(uv*2.0-1.0);
             float edgeWeight = 1.0-smoothstep(0.80,0.98,max(edge.x,edge.y));

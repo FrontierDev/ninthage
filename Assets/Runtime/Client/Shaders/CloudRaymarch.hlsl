@@ -5,20 +5,87 @@ struct CloudResult
 {
     float4 color;
     float meanDistance;
+    uint layerMask;
 };
 
-bool CloudInterval(float3 origin, float3 direction, float baseY, float topY,
-                   float limit, out float enterT, out float exitT)
+CloudResult TraceCloudDeck(float3 origin,float3 ray,float a,float b,int samples,
+    float jitter,float time,CloudLayer layers[3],uint slot,float3 sunDirection,
+    float3 sunlight,float phase,float3 skyAmbient,float3 horizonAmbient,
+    float3 groundAmbient,bool atmosphereAvailable)
+{
+    CloudResult result = (CloudResult)0;
+    CloudLayer l = layers[slot];
+    float dt = (b-a)/(float)samples;
+    float3 stepWS = ray*dt;
+    float2 windOffset = CloudWindOffset(l,time);
+    float T = 1.0;
+    float3 L = 0.0;
+    float weightedDistance = 0.0;
+    float multipleStrength = saturate(_CloudMultipleScattering);
+    bool hasSunlight = any(sunlight > 0.0);
+    [loop] for (int i=0;i<samples;++i)
+    {
+        float t = a+(i+jitter)*dt;
+        float3 p = origin+ray*t;
+        float localDensity = CloudDensity(p,l,windOffset,stepWS);
+        float density = localDensity;
+        if (density <= 0.0)
+            continue;
+        float h = saturate((p.y-l.baseY)/l.thickness);
+        float tau = 0.0;
+        if (hasSunlight)
+            tau = CloudLightOpticalDepth(p,sunDirection,l,windOffset);
+        float directTransmittance = exp(-tau);
+        float multipleFill = 0.0;
+        if (multipleStrength > 0.0 && hasSunlight)
+        {
+            float diffuse = atmosphereAvailable ?
+                CloudDiffuseTransmission(tau) : exp(-0.25*tau);
+            multipleFill = multipleStrength*max(0.0,diffuse-directTransmittance);
+        }
+        float3 ambientColor = float3(0.76,0.84,1.0);
+        if (atmosphereAvailable)
+            ambientColor = CloudDiffuseAmbient(h,localDensity,l.thickness,
+                l.scale,l.extinction,skyAmbient,horizonAmbient,groundAmbient);
+        float externalT = hasSunlight ?
+            CloudOtherDeckTransmission(p,sunDirection,layers,slot,time) : 1.0;
+        float3 source = saturate(_CloudAmbient)*ambientColor +
+            sunlight*externalT*(phase*directTransmittance+multipleFill);
+        float alpha = 1.0-exp(-l.extinction*density*dt);
+        float contribution = T*alpha;
+        L += contribution*source;
+        weightedDistance += contribution*t;
+        T *= 1.0-alpha;
+        if (T < 0.01) break;
+    }
+    float opacity = 1.0-T;
+    if (opacity <= 1e-5)
+        return result;
+    float meanDistance = weightedDistance/opacity;
+    float maxDistance = clamp(_CloudMaxDistance,100.0,40000.0);
+    float f = saturate(meanDistance/maxDistance);
+    float entryFraction = saturate(a/maxDistance);
+    // Fade premultiplied radiance and opacity together at the trace boundary.
+    float visibility = (1.0-smoothstep(0.40,0.95,f)) *
+        (1.0-smoothstep(0.80,1.0,entryFraction));
+    result.color = float4(L,opacity)*visibility;
+    result.meanDistance = result.color.a > 1e-5 ? meanDistance : 0.0;
+    result.layerMask = result.color.a > 1e-5 ? (1u<<slot) : 0u;
+    return result;
+}
+
+int CloudViewSamples(CloudLayer l,float3 origin,float3 ray,float limit,
+    int budget,out float enterT,out float exitT)
 {
     enterT = 0.0;
-    exitT = limit;
-    if (abs(direction.y) < 1e-5)
-        return limit > 0.0 && origin.y > baseY && origin.y < topY;
-    float a = (baseY-origin.y)/direction.y;
-    float b = (topY-origin.y)/direction.y;
-    enterT = max(0.0,min(a,b));
-    exitT = min(limit,max(a,b));
-    return exitT > enterT;
+    exitT = 0.0;
+    if (l.coverage <= 0.0 ||
+        !CloudInterval(origin,ray,l.baseY,l.baseY+l.thickness,limit,enterT,exitT))
+        return 0;
+    float horizontalRate = length(ray.xz)/max(0.04*l.scale,5.0);
+    float verticalRate = abs(ray.y)/max(0.125*CloudVerticalScale(l),5.0);
+    return (int)clamp(ceil((exitT-enterT)*max(horizontalRate,verticalRate)),
+        8.0,(float)budget);
 }
 
 CloudResult TraceCloud(float2 uv, float2 pixel, float raw, float traceTime, float jitterOffset)
@@ -41,95 +108,67 @@ CloudResult TraceCloud(float2 uv, float2 pixel, float raw, float traceTime, floa
         float3 hit = ComputeWorldSpacePosition(uv,ndcDepth,UNITY_MATRIX_I_VP);
         limit = min(limit,max(0.0,dot(hit-origin,ray)));
     }
-    float thickness = clamp(_CloudThickness,1.0,2000.0);
-    float scale = clamp(_CloudScale,100.0,10000.0);
-    float baseY = _CloudBaseAltitude;
-    float enterT,exitT;
-    float extinction = lerp(0.003,0.020,saturate(_CloudWaterContent));
-    if (_CloudCoverage <= 0.0 ||
-        !CloudInterval(origin,ray,baseY,baseY+thickness,limit,enterT,exitT))
-        return result;
+    CloudLayer layers[3];
+    LoadCloudLayers(layers);
+    float3 enterT = 0.0;
+    float3 exitT = 0.0;
+    int sampleBudget = 16 * (int)floor(
+        clamp(_CloudPrimarySamples,16.0,64.0)/16.0+0.5);
+    int3 desired;
+    desired.x = CloudViewSamples(layers[0],origin,ray,limit,sampleBudget,enterT.x,exitT.x);
+    desired.y = CloudViewSamples(layers[1],origin,ray,limit,sampleBudget,enterT.y,exitT.y);
+    desired.z = CloudViewSamples(layers[2],origin,ray,limit,sampleBudget,enterT.z,exitT.z);
+    int hitCount = (desired.x > 0 ? 1 : 0) + (desired.y > 0 ? 1 : 0) +
+        (desired.z > 0 ? 1 : 0);
+    if (hitCount == 0) return result;
+    int3 counts = AllocateCloudSamples(desired,sampleBudget,4);
     Light sun = GetMainLight();
     bool publishedSun = _NinthAgeCloudSunLight.w >= 0.5;
     float3 sunDirection = publishedSun ?
         _NinthAgeCloudSunDirection.xyz : sun.direction;
     float3 sunlight = max(publishedSun ?
         _NinthAgeCloudSunLight.rgb : sun.color,0.0);
-    float windAngle = radians(clamp(_CloudWindDirection,0.0,360.0));
-    float2 windDirection = float2(cos(windAngle),sin(windAngle));
-    float2 windOffset = windDirection *
-        (traceTime*clamp(_CloudWindSpeed,0.0,50.0));
-    int sampleBudget = 16 * (int)floor(
-        clamp(_CloudPrimarySamples,16.0,64.0)/16.0+0.5);
-    float verticalScale = clamp(scale*lerp(0.35,0.15,saturate(_CloudType)),25.0,2000.0);
-    float horizontalRate = length(ray.xz)/max(0.04*scale,5.0);
-    float verticalRate = abs(ray.y)/max(0.125*verticalScale,5.0);
-    float desired = (exitT-enterT)*max(horizontalRate,verticalRate);
-    int primarySamples = (int)clamp(ceil(desired),8.0,(float)sampleBudget);
-    float dt = (exitT-enterT)/(float)primarySamples;
-    float3 stepWS = ray*dt;
-    // Interleaved gradient noise with an optional frame offset.
     float jitter = frac(52.9829189*frac(dot(floor(pixel),
         float2(0.06711056,0.00583715))));
+    if (hitCount > 1) jitterOffset = 0.0;
     jitter = clamp(frac(jitter+jitterOffset),0.001,0.999);
-    float T = 1.0;
-    float3 L = 0.0;
-    float weightedDistance = 0.0;
-    float maxDistance = clamp(_CloudMaxDistance,100.0,40000.0);
-    float mu = clamp(dot(ray,sunDirection),-1.0,1.0);
-    float phase = CloudDualPhase(mu);
-    float multipleStrength = saturate(_CloudMultipleScattering);
-    bool hasSunlight = any(sunlight > 0.0);
+    float phase = CloudDualPhase(clamp(dot(ray,sunDirection),-1.0,1.0));
     bool atmosphereAvailable = _NinthAgeCloudSkyLight.w >= 0.5;
     float3 skyAmbient = max(_NinthAgeCloudSkyLight.rgb,0.0);
     float3 horizonAmbient = max(_NinthAgeCloudHorizonLight.rgb,0.0);
     float3 groundAmbient = max(_NinthAgeCloudGroundLight.rgb,0.0);
-    [loop] for (int i=0;i<primarySamples;++i)
+    if (hitCount == 1)
     {
-        float t = enterT+(i+jitter)*dt;
-        float3 p = origin+ray*t;
-        float localDensity = CloudDensity(p,baseY,thickness,scale,windOffset,stepWS);
-        float density = localDensity;
-        if (density <= 0.0)
-            continue;
-        float h = saturate((p.y-baseY)/thickness);
-        float tau = 0.0;
-        if (hasSunlight)
-            tau = CloudLightOpticalDepth(p,sunDirection,baseY,thickness,
-                                        scale,windOffset,extinction);
-        float directTransmittance = exp(-tau);
-        float multipleFill = 0.0;
-        if (multipleStrength > 0.0 && hasSunlight)
-        {
-            float diffuse = atmosphereAvailable ?
-                CloudDiffuseTransmission(tau) : exp(-0.25*tau);
-            multipleFill = multipleStrength*max(0.0,diffuse-directTransmittance);
-        }
-        float3 ambientColor = float3(0.76,0.84,1.0);
-        if (atmosphereAvailable)
-            ambientColor = CloudDiffuseAmbient(h,localDensity,thickness,
-                scale,extinction,skyAmbient,horizonAmbient,groundAmbient);
-        float3 source = saturate(_CloudAmbient)*ambientColor
-            + sunlight*(phase*directTransmittance+multipleFill);
-        float a = 1.0-exp(-extinction*density*dt);
-        float contribution = T*a;
-        L += contribution*source;
-        weightedDistance += contribution*t;
-        T *= 1.0-a;
-        if (T < 0.01) break;
+        int slot = counts.x > 0 ? 0 : counts.y > 0 ? 1 : 2;
+        return TraceCloudDeck(origin,ray,enterT[slot],exitT[slot],counts[slot],
+            jitter,traceTime,layers,(uint)slot,sunDirection,sunlight,phase,
+            skyAmbient,horizonAmbient,groundAmbient,atmosphereAvailable);
+    }
+    float T = 1.0;
+    float3 L = 0.0;
+    float moment = 0.0;
+    uint mask = 0u;
+    [loop] for (int i=0;i<3;++i)
+    {
+        int slot = ray.y>=0.0 ? i : 2-i;
+        if (counts[slot]<=0) continue;
+        CloudResult r = TraceCloudDeck(origin,ray,enterT[slot],exitT[slot],
+            counts[slot],jitter,traceTime,layers,(uint)slot,
+            sunDirection,sunlight,phase,skyAmbient,horizonAmbient,groundAmbient,
+            atmosphereAvailable);
+        if (r.color.a<=1e-5) continue;
+        float contribution = T*r.color.a;
+        L += T*r.color.rgb;
+        moment += contribution*r.meanDistance;
+        T *= 1.0-r.color.a;
+        mask |= r.layerMask;
+        if (T<0.01) break;
     }
     float opacity = 1.0-T;
-    if (opacity <= 1e-5)
-        return result;
-    float meanDistance = weightedDistance/opacity;
-    float f = saturate(meanDistance/maxDistance);
-    float entryFraction = saturate(enterT/maxDistance);
-    // In-scattered atmosphere reduces distant cloud contrast. The background
-    // is already drawn; fade premultiplied RGB and alpha together toward it.
-    float visibility = (1.0-smoothstep(0.40,0.95,f)) *
-        (1.0-smoothstep(0.80,1.0,entryFraction));
-    result.color = float4(L,opacity)*visibility;
-    result.meanDistance = result.color.a > 1e-5 ? meanDistance : 0.0;
+    if (opacity<=1e-5) return result;
+    result.color = float4(L,opacity);
+    result.meanDistance = moment/opacity;
+    result.layerMask = mask;
     return result;
 }
 

@@ -106,6 +106,7 @@ namespace Game.Client.Rendering
             private Material _lastMaterial;
             private Texture _lastBaseNoise, _lastDetailNoise;
             private (Vector4, Vector4, Vector4, Vector4, Vector4) _lastLighting;
+            private (Vector4, Vector4, Vector4, Vector4) _lastUpper;
             public Material Material { get; set; }
 
             private sealed class PassData
@@ -141,6 +142,7 @@ namespace Game.Client.Rendering
                 _lastMaterial = null;
                 _lastBaseNoise = null;
                 _lastDetailNoise = null;
+                _lastUpper = default;
             }
 
             private bool EnsureHistory(Camera camera, int width, int height, int halfWidth, int halfHeight)
@@ -160,7 +162,7 @@ namespace Game.Client.Rendering
                                 filterMode: FilterMode.Point, wrapMode: TextureWrapMode.Clamp,
                                 name: $"CloudHistoryColor{i}");
                             _historyMeta[i] = RTHandles.Alloc(halfWidth, halfHeight,
-                                colorFormat: GraphicsFormat.R32G32_SFloat,
+                                colorFormat: GraphicsFormat.R32G32B32A32_SFloat,
                                 filterMode: FilterMode.Point, wrapMode: TextureWrapMode.Clamp,
                                 name: $"CloudHistoryMeta{i}");
                             if (_historyColor[i] == null || _historyMeta[i] == null)
@@ -183,7 +185,8 @@ namespace Game.Client.Rendering
             private bool SameMaterialAndLighting((Vector4, Vector4, Vector4, Vector4, Vector4) lighting)
             {
                 if (_lastMaterial != Material || _lastBaseNoise != Material.GetTexture(BASE_NOISE_ID) ||
-                    _lastDetailNoise != Material.GetTexture(DETAIL_NOISE_ID) || !_lastLighting.Equals(lighting))
+                    _lastDetailNoise != Material.GetTexture(DETAIL_NOISE_ID) || !_lastLighting.Equals(lighting) ||
+                    !_lastUpper.Equals(CloudLayerSettings.ReadUpper(Material)))
                     return false;
                 for (int i = 0; i < MATERIAL_FLOAT_IDS.Length; i++)
                 {
@@ -199,6 +202,7 @@ namespace Game.Client.Rendering
                 _lastBaseNoise = Material.GetTexture(BASE_NOISE_ID);
                 _lastDetailNoise = Material.GetTexture(DETAIL_NOISE_ID);
                 _lastLighting = lighting;
+                _lastUpper = CloudLayerSettings.ReadUpper(Material);
                 for (int i = 0; i < MATERIAL_FLOAT_IDS.Length; i++)
                     _lastMaterialValues[i] = Material.GetFloat(MATERIAL_FLOAT_IDS[i]);
             }
@@ -218,7 +222,7 @@ namespace Game.Client.Rendering
                     SystemInfo.supportedRenderTargetCount < 2 ||
                     !SystemInfo.IsFormatSupported(GraphicsFormat.R16G16B16A16_SFloat,
                         GraphicsFormatUsage.Render) ||
-                    !SystemInfo.IsFormatSupported(GraphicsFormat.R32G32_SFloat,
+                    !SystemInfo.IsFormatSupported(GraphicsFormat.R32G32B32A32_SFloat,
                         GraphicsFormatUsage.Render) ||
                     !resources.cameraDepthTexture.IsValid() ||
                     !resources.activeColorTexture.IsValid())
@@ -270,7 +274,7 @@ namespace Game.Client.Rendering
                 var meta = graph.CreateTexture(new TextureDesc(halfWidth, halfHeight)
                 {
                     name = "Cloud Half Depth and Distance",
-                    format = GraphicsFormat.R32G32_SFloat,
+                    format = GraphicsFormat.R32G32B32A32_SFloat,
                     filterMode = FilterMode.Point,
                     wrapMode = TextureWrapMode.Clamp,
                     clearBuffer = false

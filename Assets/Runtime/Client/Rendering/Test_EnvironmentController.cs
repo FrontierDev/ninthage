@@ -145,13 +145,14 @@ namespace Game.Client.Rendering
         private bool _cloudMeasurementPending, _cloudMeasurementErrorReported;
         private float _nextCloudMeasurement;
         private (Material, float, float, float, float, float, float, float,
-            float, float, Texture, Texture) _lastCookieInputs;
+            float, float, Texture, Texture, (Vector4, Vector4, Vector4, Vector4)) _lastCookieInputs;
         private bool _hasApplied;
         private bool _environmentUpdatePending;
         private float _nextEnvironmentUpdate;
         private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float,
             float, float, float, float, float) _lastSky;
-        private (float, float, Color, Color, Color, bool, float, float, float, float, float, float) _lastLighting;
+        private (float, float, Color, Color, Color, bool, float, float, float, float, float, float,
+            (Vector4, Vector4, Vector4, Vector4), float, float, float, float, float) _lastLighting;
 
         private void OnEnable()
         {
@@ -295,7 +296,12 @@ namespace Game.Client.Rendering
             var lighting = (Mathf.Clamp(_sunIntensity, 0f, 5f), Mathf.Clamp01(_shadowStrength),
                 _ambientSkyColor, _ambientEquatorColor, _ambientGroundColor, _fogEnabled, fogExtinction,
                 fogScaleHeight, Mathf.Clamp01(_reflectionIntensity),
-                coverage, water, thickness);
+                coverage, water, thickness, CloudLayerSettings.ReadUpper(_cloudMaterial),
+                _cloudMaterial != null && _cloudMaterial.HasProperty(CLOUD_BASE_ID) ? _cloudMaterial.GetFloat(CLOUD_BASE_ID) : 0f,
+                _cloudMaterial != null && _cloudMaterial.HasProperty(CLOUD_SCALE_ID) ? _cloudMaterial.GetFloat(CLOUD_SCALE_ID) : 0f,
+                _cloudMaterial != null && _cloudMaterial.HasProperty(CLOUD_TYPE_ID) ? _cloudMaterial.GetFloat(CLOUD_TYPE_ID) : 0f,
+                _cloudMaterial != null && _cloudMaterial.HasProperty(CLOUD_WIND_DIRECTION_ID) ? _cloudMaterial.GetFloat(CLOUD_WIND_DIRECTION_ID) : 0f,
+                _cloudMaterial != null && _cloudMaterial.HasProperty(CLOUD_WIND_SPEED_ID) ? _cloudMaterial.GetFloat(CLOUD_WIND_SPEED_ID) : 0f);
             var skyChanged = !_hasApplied || !_lastSky.Equals(sky);
             if (!skyChanged && _hasApplied && _lastLighting.Equals(lighting))
                 return;
@@ -336,10 +342,7 @@ namespace Game.Client.Rendering
                 new Vector4(towardSun.x, towardSun.y, towardSun.z, 0f));
             Shader.SetGlobalVector(CLOUD_SUN_LIGHT_ID,
                 new Vector4(clearSun.r, clearSun.g, clearSun.b, 1f));
-            var extinction = Mathf.Lerp(0.003f, 0.020f, water);
-            var opticalDepth = extinction * thickness * 0.35f /
-                Mathf.Max(0.2f, towardSun.y);
-            var transmission = Mathf.Clamp01(1f - coverage * (1f - Mathf.Exp(-opticalDepth)));
+            var transmission = CloudLayerSettings.Estimate(_cloudMaterial, towardSun.y, out _);
             _clearSunIntensity = _capturedSun.intensity;
             _cloudMeanTransmission = transmission;
             _capturedSun.intensity = _clearSunIntensity * _cloudMeanTransmission;
@@ -395,13 +398,14 @@ namespace Game.Client.Rendering
                 _cloudMaterial.shader.name == "Ninth Age/Cloud" &&
                 _cloudMaterial.FindPass("CloudShadowCookie") == 4 &&
                 _cloudMaterial.HasProperty(CLOUD_COVERAGE_ID);
+            CloudLayerSettings.Estimate(_cloudMaterial, -_capturedSun.transform.forward.y, out var any);
             var hasLightData = _capturedSun.TryGetComponent<UniversalAdditionalLightData>(out var lightData);
             string reason = null;
             if (!_movingCloudShadows)
                 reason = "Uniform: disabled";
             else if (!validCloud)
                 reason = "Uniform: incompatible cloud material";
-            else if (!(_cloudMaterial.GetFloat(CLOUD_COVERAGE_ID) > 0f))
+            else if (!any)
                 reason = "Clear: zero coverage";
             else if (GraphicsSettings.currentRenderPipeline is not UniversalRenderPipelineAsset pipeline ||
                 !pipeline.supportsLightCookies)
@@ -601,14 +605,14 @@ namespace Game.Client.Rendering
         }
 
         private static (Material, float, float, float, float, float, float, float,
-            float, float, Texture, Texture) ReadCookieInputs(Material material)
+            float, float, Texture, Texture, (Vector4, Vector4, Vector4, Vector4)) ReadCookieInputs(Material material)
         {
             return (material, material.GetFloat(CLOUD_COVERAGE_ID), material.GetFloat(CLOUD_WATER_ID),
                 material.GetFloat(CLOUD_THICKNESS_ID), material.GetFloat(CLOUD_BASE_ID),
                 material.GetFloat(CLOUD_TYPE_ID), material.GetFloat(CLOUD_SCALE_ID),
                 material.GetFloat(CLOUD_TRANSITION_ID), material.GetFloat(CLOUD_WIND_DIRECTION_ID),
                 material.GetFloat(CLOUD_WIND_SPEED_ID), material.GetTexture(CLOUD_BASE_NOISE_ID),
-                material.GetTexture(CLOUD_DETAIL_NOISE_ID));
+                material.GetTexture(CLOUD_DETAIL_NOISE_ID), CloudLayerSettings.ReadUpper(material));
         }
 
         private void InvalidateCloudMeasurement()

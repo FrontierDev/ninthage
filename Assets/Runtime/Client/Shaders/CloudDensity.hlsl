@@ -1,17 +1,16 @@
 #ifndef NINTH_AGE_CLOUD_DENSITY_INCLUDED
 #define NINTH_AGE_CLOUD_DENSITY_INCLUDED
 
-float CloudDensityBase(float3 p, float baseY, float thickness,
-                       float scale, float2 windOffset, float3 stepWS,
+float CloudDensityBase(float3 p, CloudLayer l, float2 windOffset, float3 stepWS,
                        out float vertical)
 {
     vertical = 0.0;
-    float h = (p.y-baseY)/thickness;
-    float coverage = saturate(_CloudCoverage);
+    float h = (p.y-l.baseY)/l.thickness;
+    float coverage = l.coverage;
     if (h <= 0.0 || h >= 1.0 || coverage <= 0.0)
         return 0.0;
 
-    float type = saturate(_CloudType);
+    float type = l.type;
     float baseSoftness = lerp(0.06,0.14,type);
     float topSoftness = lerp(0.40,0.20,type);
     float topWidth = clamp(topSoftness*lerp(1.5,0.5,type),0.02,0.85);
@@ -20,12 +19,12 @@ float CloudDensityBase(float3 p, float baseY, float thickness,
     if (vertical <= 0.0)
         return 0.0;
 
-    float verticalScale = clamp(scale*lerp(0.35,0.15,type),25.0,2000.0);
-    float3 q = float3((p.x-windOffset.x)/scale,
-                      (p.y-baseY)/verticalScale,
-                      (p.z-windOffset.y)/scale)*0.25;
-    float3 dq = float3(stepWS.x/scale,stepWS.y/verticalScale,
-                       stepWS.z/scale)*0.25;
+    float3 local = CloudNoiseDelta(float3(p.x-windOffset.x,
+        p.y-l.baseY,p.z-windOffset.y),l);
+    float verticalScale = CloudVerticalScale(l);
+    float3 denom = float3(l.scale,verticalScale,l.scale);
+    float3 q = local/denom*0.25+CloudNoiseSeed(l.slot);
+    float3 dq = CloudNoiseDelta(stepWS,l)/denom*0.25;
     float lod = clamp(log2(max(length(dq)*128.0,1.0)),0.0,7.0);
     float4 packed = SAMPLE_TEXTURE3D_LOD(_CloudBaseNoise,
         sampler_CloudBaseNoise,q,lod);
@@ -45,18 +44,16 @@ float CloudDensityBase(float3 p, float baseY, float thickness,
     return shape*shape*(3.0-2.0*shape);
 }
 
-float CloudDensity(float3 p, float baseY, float thickness,
-                   float scale, float2 windOffset, float3 stepWS)
+float CloudDensity(float3 p, CloudLayer l, float2 windOffset, float3 stepWS)
 {
     float vertical;
-    float shape = CloudDensityBase(p,baseY,thickness,scale,windOffset,
-                                   stepWS,vertical);
+    float shape = CloudDensityBase(p,l,windOffset,stepWS,vertical);
     if (shape <= 0.0 || vertical <= 0.0)
         return 0.0;
 
-    float detailScale = clamp(0.08*scale,10.0,2000.0);
-    float stepLength = length(stepWS);
-    float type = saturate(_CloudType);
+    float detailScale = clamp(0.08*l.scale,10.0,2000.0);
+    float stepLength = length(CloudNoiseDelta(stepWS,l));
+    float type = l.type;
     float detailWeight = lerp(0.45,0.15,type)*lerp(1.0,0.4,type);
     float3 resolved = 1.0-smoothstep(
         detailScale*float3(0.5,0.25,0.125),
@@ -65,8 +62,9 @@ float CloudDensity(float3 p, float baseY, float thickness,
     if (detailWeight <= 0.0 || stepLength >= detailScale || shape >= 1.0)
         return shape*vertical;
 
-    float3 q = float3(p.x-windOffset.x,p.y-baseY,p.z-windOffset.y)/
-        (4.0*detailScale);
+    float3 local = CloudNoiseDelta(float3(p.x-windOffset.x,
+        p.y-l.baseY,p.z-windOffset.y),l);
+    float3 q = local/(4.0*detailScale)+CloudNoiseSeed(l.slot);
     float lod = clamp(log2(max(stepLength*32.0/(4.0*detailScale),1.0)),
                       0.0,5.0);
     float3 packed = SAMPLE_TEXTURE3D_LOD(_CloudDetailNoise,

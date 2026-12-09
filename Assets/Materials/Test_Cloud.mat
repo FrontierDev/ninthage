@@ -35,7 +35,7 @@ Material:
     m_Floats:
     - _CloudAmbient: 0.285
     - _CloudBaseAltitude: 1500
-    - _CloudCoverage: 0.571
+    - _CloudCoverage: 0.622
     - _CloudDensityTransitionWidth: 0.087
     - _CloudLightMaxDistance: 1959
     - _CloudMaxDistance: 40000
@@ -47,6 +47,10 @@ Material:
     - _CloudWaterContent: 0.306
     - _CloudWindDirection: 68
     - _CloudWindSpeed: 50
-    m_Colors: []
+    m_Colors:
+    - _CloudHighGeometry: {r: 2000, g: 150, b: 1800, a: 1}
+    - _CloudHighWeather: {r: 0.3, g: 0.1, b: 260, a: 25}
+    - _CloudMiddleGeometry: {r: 1500, g: 250, b: 1400, a: 0.7}
+    - _CloudMiddleWeather: {r: 0.35, g: 0.12, b: 210, a: 12}
   m_BuildTextureStacks: []
   m_AllowLocking: 1
