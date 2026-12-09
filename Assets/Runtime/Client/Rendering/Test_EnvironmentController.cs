@@ -25,6 +25,9 @@ namespace Game.Client.Rendering
         private static readonly int MIE_STRENGTH_ID = Shader.PropertyToID("_MieStrength");
         private static readonly int MIE_ANISOTROPY_ID = Shader.PropertyToID("_MieAnisotropy");
         private static readonly int ATMOSPHERE_EXPOSURE_ID = Shader.PropertyToID("_AtmosphereExposure");
+        private static readonly int CLOUD_SKY_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudSkyLight");
+        private static readonly int CLOUD_HORIZON_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudHorizonLight");
+        private static readonly int CLOUD_GROUND_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudGroundLight");
 
         [Header("References")]
         [SerializeField] private Material _skyMaterial;
@@ -85,6 +88,7 @@ namespace Game.Client.Rendering
             public bool UseColorTemperature;
             public LightShadows Shadows;
             public float ShadowStrength;
+            public Vector4 CloudSkyLight, CloudHorizonLight, CloudGroundLight;
         }
 
         private SettingsSnapshot _previous;
@@ -200,7 +204,10 @@ namespace Game.Client.Rendering
                 SunIntensity = _capturedSun.intensity,
                 UseColorTemperature = _capturedSun.useColorTemperature,
                 Shadows = _capturedSun.shadows,
-                ShadowStrength = _capturedSun.shadowStrength
+                ShadowStrength = _capturedSun.shadowStrength,
+                CloudSkyLight = Shader.GetGlobalVector(CLOUD_SKY_LIGHT_ID),
+                CloudHorizonLight = Shader.GetGlobalVector(CLOUD_HORIZON_LIGHT_ID),
+                CloudGroundLight = Shader.GetGlobalVector(CLOUD_GROUND_LIGHT_ID)
             };
         }
 
@@ -291,6 +298,7 @@ namespace Game.Client.Rendering
             RenderSettings.fogDensity = Mathf.Clamp(_fogDensity, 0f, 0.02f);
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
             RenderSettings.reflectionIntensity = Mathf.Clamp01(_reflectionIntensity);
+            PublishCloudLighting(towardSun);
             _lastSky = sky;
             _lastLighting = lighting;
             _hasApplied = true;
@@ -310,6 +318,105 @@ namespace Game.Client.Rendering
                 Mathf.Exp(-(ray.x + mieExtinction) * airMass),
                 Mathf.Exp(-(ray.y + mieExtinction) * airMass),
                 Mathf.Exp(-(ray.z + mieExtinction) * airMass));
+        }
+
+        private static Vector3 ToLinearRgb(Color color)
+        {
+            var c = color.linear;
+            return new Vector3(c.r, c.g, c.b);
+        }
+
+        private static float CloudAirMass(float upCos)
+        {
+            var u = Mathf.Clamp01(upCos);
+            var elevation = Mathf.Asin(u) * Mathf.Rad2Deg;
+            return 1f / (u + 0.50572f * Mathf.Pow(elevation + 6.07995f, -1.6364f));
+        }
+
+        private static float CloudIntegratedColumn(float viewMass, float sunMass, float tau)
+        {
+            var delta = tau * Mathf.Abs(viewMass - sunMass);
+            var factor = delta < 0.001f ? 1f - 0.5f * delta :
+                (1f - Mathf.Exp(-delta)) / delta;
+            return viewMass * Mathf.Exp(-tau * Mathf.Min(viewMass, sunMass)) * factor;
+        }
+
+        private Vector3 EvaluateDiffuseSky(Vector3 direction, Vector3 towardSun)
+        {
+            // All sampled directions are in the upper hemisphere.
+            var y = Mathf.Clamp01(direction.y);
+            var falloff = Mathf.Clamp(_atmosphereFalloff, 0.1f, 4f);
+            var horizon = ToLinearRgb(_horizonColor);
+            var gradient = Vector3.Lerp(horizon, ToLinearRgb(_zenithColor),
+                Mathf.Pow(y, falloff));
+            gradient = Vector3.Lerp(gradient, horizon,
+                Mathf.Exp(-y * 8f) * Mathf.Clamp01(_horizonHaze));
+            var mu = Mathf.Clamp(Vector3.Dot(direction, towardSun), -1f, 1f);
+            var glowColor = ToLinearRgb(_sunGlowColor);
+            var glowStrength = Mathf.Clamp(_sunGlowIntensity, 0f, 2f);
+            var legacy = gradient + glowColor *
+                (Mathf.Pow(Mathf.Clamp01(mu), 16f) * glowStrength);
+            var blend = Mathf.Clamp01(_scatteringBlend);
+            if (blend <= 0f)
+                return legacy;
+
+            var ray = new Vector3(0.0464f, 0.1085f, 0.2648f) *
+                Mathf.Clamp(_rayleighStrength, 0f, 3f);
+            var mieStrength = Mathf.Clamp(_mieStrength, 0f, 4f);
+            var tau = ray + Vector3.one * (0.022f * mieStrength);
+            var viewMass = CloudAirMass(y);
+            var sunMass = CloudAirMass(towardSun.y);
+            var phaseR = 0.05968310366f * (1f + mu * mu);
+            var g = Mathf.Clamp(_mieAnisotropy, 0f, 0.9f);
+            var denom = Mathf.Max(1f + g * g - 2f * g * mu, 0.01f);
+            var phaseM = 0.07957747155f * (1f - g * g) /
+                (denom * Mathf.Sqrt(denom));
+            var column = new Vector3(
+                CloudIntegratedColumn(viewMass, sunMass, tau.x),
+                CloudIntegratedColumn(viewMass, sunMass, tau.y),
+                CloudIntegratedColumn(viewMass, sunMass, tau.z));
+            var scatter = Vector3.Scale(ToLinearRgb(_sunColor),
+                Vector3.Scale(column, ray * phaseR + glowColor *
+                    (0.018f * mieStrength * phaseM * glowStrength / 0.35f)));
+            var daylight = 0.25f + 0.75f * Mathf.Sqrt(Mathf.Clamp01(towardSun.y));
+            var atmosphere = scatter * Mathf.Clamp(_atmosphereExposure, 0f, 32f) +
+                gradient * (0.20f * daylight);
+            return Vector3.Lerp(legacy, atmosphere, blend);
+        }
+
+        private Vector3 AverageCloudSkyRing(float y, Vector3 towardSun, Vector3 axisA, Vector3 axisB)
+        {
+            var horizontal = Mathf.Sqrt(Mathf.Max(0f, 1f - y * y));
+            var up = Vector3.up * y;
+            var a = axisA * horizontal;
+            var b = axisB * horizontal;
+            return 0.25f * (EvaluateDiffuseSky(up + a, towardSun) +
+                EvaluateDiffuseSky(up - a, towardSun) +
+                EvaluateDiffuseSky(up + b, towardSun) +
+                EvaluateDiffuseSky(up - b, towardSun));
+        }
+
+        private void PublishCloudLighting(Vector3 towardSun)
+        {
+            var horizontal = new Vector3(towardSun.x, 0f, towardSun.z);
+            horizontal = horizontal.sqrMagnitude > 1e-8f ?
+                horizontal.normalized : Vector3.forward;
+            var perpendicular = Vector3.Cross(Vector3.up, horizontal);
+            // Rotate quadrature with solar azimuth to avoid cardinal-direction pumping.
+            var axisA = (horizontal + perpendicular).normalized;
+            var axisB = (horizontal - perpendicular).normalized;
+            var upper = 0.4f * EvaluateDiffuseSky(Vector3.up, towardSun) +
+                0.6f * AverageCloudSkyRing(0.70710678f, towardSun, axisA, axisB);
+            var horizon = AverageCloudSkyRing(0.10f, towardSun, axisA, axisB);
+            // Ground bounce proxy: authored ambient ground tint times diffuse sky light.
+            var ground = Vector3.Scale(ToLinearRgb(_ambientGroundColor),
+                0.6f * upper + 0.4f * horizon);
+            Shader.SetGlobalVector(CLOUD_HORIZON_LIGHT_ID,
+                new Vector4(horizon.x, horizon.y, horizon.z, 0f));
+            Shader.SetGlobalVector(CLOUD_GROUND_LIGHT_ID,
+                new Vector4(ground.x, ground.y, ground.z, 0f));
+            Shader.SetGlobalVector(CLOUD_SKY_LIGHT_ID,
+                new Vector4(upper.x, upper.y, upper.z, 1f));
         }
 
         private void RestoreSettings()
@@ -345,6 +452,9 @@ namespace Game.Client.Rendering
                 _capturedSun.shadowStrength = _previous.ShadowStrength;
             }
 
+            Shader.SetGlobalVector(CLOUD_HORIZON_LIGHT_ID, _previous.CloudHorizonLight);
+            Shader.SetGlobalVector(CLOUD_GROUND_LIGHT_ID, _previous.CloudGroundLight);
+            Shader.SetGlobalVector(CLOUD_SKY_LIGHT_ID, _previous.CloudSkyLight);
             Destroy(_ownedMaterial);
             _ownedMaterial = null;
             _sourceMaterial = null;
