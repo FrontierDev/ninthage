@@ -39,6 +39,7 @@ namespace Game.Client.Rendering
         private static readonly int CLOUD_THICKNESS_ID = Shader.PropertyToID("_CloudThickness");
         private static readonly int CLOUD_SUN_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudSunLight");
         private static readonly int CLOUD_SUN_DIRECTION_ID = Shader.PropertyToID("_NinthAgeCloudSunDirection");
+        private static readonly int ATMOSPHERIC_FOG_ID = Shader.PropertyToID("_NinthAgeAtmosphericFog");
         private static readonly int COOKIE_CENTER_ID = Shader.PropertyToID("_NinthAgeCloudCookieCenter");
         private static readonly int COOKIE_RIGHT_ID = Shader.PropertyToID("_NinthAgeCloudCookieRight");
         private static readonly int COOKIE_UP_ID = Shader.PropertyToID("_NinthAgeCloudCookieUp");
@@ -93,8 +94,8 @@ namespace Game.Client.Rendering
 
         [Header("Fog and reflections")]
         [SerializeField] private bool _fogEnabled = true;
-        [SerializeField] private Color _fogColor = new Color32(192, 204, 211, 255);
-        [SerializeField, Range(0f, 0.02f)] private float _fogDensity = 0.0025f;
+        [SerializeField, Range(0f, 0.001f)] private float _atmosphericExtinction = 0.0002f;
+        [SerializeField, Range(100f, 8000f)] private float _atmosphericScaleHeight = 800f;
         [SerializeField, Range(0f, 1f)] private float _reflectionIntensity = 0.7f;
 
         private struct SettingsSnapshot
@@ -118,6 +119,7 @@ namespace Game.Client.Rendering
             public float ShadowStrength;
             public Vector4 CloudSkyLight, CloudHorizonLight, CloudGroundLight;
             public Vector4 CloudSunLight, CloudSunDirection;
+            public Vector4 AtmosphericFog;
         }
 
         private SettingsSnapshot _previous;
@@ -149,7 +151,7 @@ namespace Game.Client.Rendering
         private float _nextEnvironmentUpdate;
         private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float,
             float, float, float, float, float) _lastSky;
-        private (float, float, Color, Color, Color, bool, Color, float, float, float, float, float) _lastLighting;
+        private (float, float, Color, Color, Color, bool, float, float, float, float, float, float) _lastLighting;
 
         private void OnEnable()
         {
@@ -261,7 +263,8 @@ namespace Game.Client.Rendering
                 CloudHorizonLight = Shader.GetGlobalVector(CLOUD_HORIZON_LIGHT_ID),
                 CloudGroundLight = Shader.GetGlobalVector(CLOUD_GROUND_LIGHT_ID),
                 CloudSunLight = Shader.GetGlobalVector(CLOUD_SUN_LIGHT_ID),
-                CloudSunDirection = Shader.GetGlobalVector(CLOUD_SUN_DIRECTION_ID)
+                CloudSunDirection = Shader.GetGlobalVector(CLOUD_SUN_DIRECTION_ID),
+                AtmosphericFog = Shader.GetGlobalVector(ATMOSPHERIC_FOG_ID)
             };
         }
 
@@ -287,9 +290,11 @@ namespace Game.Client.Rendering
             var coverage = validCloud ? Mathf.Clamp01(_cloudMaterial.GetFloat(CLOUD_COVERAGE_ID)) : 0f;
             var water = validCloud ? Mathf.Clamp01(_cloudMaterial.GetFloat(CLOUD_WATER_ID)) : 0f;
             var thickness = validCloud ? Mathf.Clamp(_cloudMaterial.GetFloat(CLOUD_THICKNESS_ID), 1f, 2000f) : 1f;
+            var fogExtinction = Mathf.Clamp(_atmosphericExtinction, 0f, 0.001f);
+            var fogScaleHeight = Mathf.Clamp(_atmosphericScaleHeight, 100f, 8000f);
             var lighting = (Mathf.Clamp(_sunIntensity, 0f, 5f), Mathf.Clamp01(_shadowStrength),
-                _ambientSkyColor, _ambientEquatorColor, _ambientGroundColor, _fogEnabled, _fogColor,
-                Mathf.Clamp(_fogDensity, 0f, 0.02f), Mathf.Clamp01(_reflectionIntensity),
+                _ambientSkyColor, _ambientEquatorColor, _ambientGroundColor, _fogEnabled, fogExtinction,
+                fogScaleHeight, Mathf.Clamp01(_reflectionIntensity),
                 coverage, water, thickness);
             var skyChanged = !_hasApplied || !_lastSky.Equals(sky);
             if (!skyChanged && _hasApplied && _lastLighting.Equals(lighting))
@@ -366,13 +371,12 @@ namespace Game.Client.Rendering
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
             RenderSettings.ambientIntensity = 1f;
-            RenderSettings.fog = _fogEnabled;
-            RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogColor = _fogColor;
-            RenderSettings.fogDensity = Mathf.Clamp(_fogDensity, 0f, 0.02f);
+            RenderSettings.fog = false;
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
             RenderSettings.reflectionIntensity = Mathf.Clamp01(_reflectionIntensity);
             PublishCloudLighting(towardSun, new Vector3(clearSun.r, clearSun.g, clearSun.b));
+            Shader.SetGlobalVector(ATMOSPHERIC_FOG_ID,
+                new Vector4(fogExtinction, fogScaleHeight, _fogEnabled ? 1f : 0f, 1f));
             _lastSky = sky;
             _lastLighting = lighting;
             _hasApplied = true;
@@ -956,6 +960,7 @@ namespace Game.Client.Rendering
             Shader.SetGlobalVector(CLOUD_SKY_LIGHT_ID, _previous.CloudSkyLight);
             Shader.SetGlobalVector(CLOUD_SUN_DIRECTION_ID, _previous.CloudSunDirection);
             Shader.SetGlobalVector(CLOUD_SUN_LIGHT_ID, _previous.CloudSunLight);
+            Shader.SetGlobalVector(ATMOSPHERIC_FOG_ID, _previous.AtmosphericFog);
             Destroy(_ownedMaterial);
             _ownedMaterial = null;
             _sourceMaterial = null;

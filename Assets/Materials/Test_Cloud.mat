@@ -34,18 +34,18 @@ Material:
     m_Ints: []
     m_Floats:
     - _CloudAmbient: 0.285
-    - _CloudBaseAltitude: 1000
-    - _CloudCoverage: 0.541
+    - _CloudBaseAltitude: 1500
+    - _CloudCoverage: 0.571
     - _CloudDensityTransitionWidth: 0.087
     - _CloudLightMaxDistance: 1959
     - _CloudMaxDistance: 40000
     - _CloudMultipleScattering: 0.421
     - _CloudPrimarySamples: 64
-    - _CloudScale: 1498
-    - _CloudThickness: 1
+    - _CloudScale: 3000
+    - _CloudThickness: 683
     - _CloudType: 0
-    - _CloudWaterContent: 0.247
-    - _CloudWindDirection: 163
+    - _CloudWaterContent: 0.306
+    - _CloudWindDirection: 68
     - _CloudWindSpeed: 50
     m_Colors: []
   m_BuildTextureStacks: []

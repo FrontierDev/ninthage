@@ -1,0 +1,67 @@
+#ifndef NINTH_AGE_ATMOSPHERIC_PERSPECTIVE_INCLUDED
+#define NINTH_AGE_ATMOSPHERIC_PERSPECTIVE_INCLUDED
+
+float4 _NinthAgeAtmosphericFog;
+float4 _NinthAgeCloudSkyLight;
+float4 _NinthAgeCloudHorizonLight;
+
+bool NinthAgeAtmosphereOwned()
+{
+    return _NinthAgeAtmosphericFog.w >= 0.5;
+}
+
+float NinthAgeExponentialMean(float x)
+{
+    // x >= 0; avoid loss of precision on horizontal/short segments.
+    if (x < 0.001)
+        return 1.0 - 0.5*x + x*x/6.0;
+    return (1.0-exp(-x))/x;
+}
+
+float NinthAgeAtmosphericColumn(float3 origin, float3 target, float scaleHeight)
+{
+    float distanceWS = length(target-origin);
+    float lo = min(origin.y,target.y);
+    float hi = max(origin.y,target.y);
+    // Density is capped at its datum value below Y=0.
+    if (hi <= 0.0)
+        return distanceWS;
+    if (lo >= 0.0)
+        return distanceWS*exp(-lo/scaleHeight)*
+            NinthAgeExponentialMean((hi-lo)/scaleHeight);
+
+    // Split at datum; each segment's fraction equals its height fraction.
+    float mean = (-lo+hi*NinthAgeExponentialMean(hi/scaleHeight))/(hi-lo);
+    return distanceWS*mean;
+}
+
+void NinthAgeAtmosphericPerspective(float3 origin, float3 target,
+    out float transmission, out float3 atmosphere)
+{
+    transmission = 1.0;
+    atmosphere = 0.0;
+    if (!NinthAgeAtmosphereOwned() || _NinthAgeAtmosphericFog.z < 0.5 ||
+        _NinthAgeAtmosphericFog.x <= 0.0 || _NinthAgeCloudSkyLight.w < 0.5)
+        return;
+    float3 delta = target-origin;
+    float distanceWS = length(delta);
+    if (distanceWS <= 1e-5)
+        return;
+    float scaleHeight = clamp(_NinthAgeAtmosphericFog.y,100.0,8000.0);
+    float column = NinthAgeAtmosphericColumn(origin,target,scaleHeight);
+    float tau = min(20.0,max(0.0,_NinthAgeAtmosphericFog.x*column));
+    transmission = exp(-tau);
+    float up = saturate(delta.y/distanceWS);
+    atmosphere = lerp(max(_NinthAgeCloudHorizonLight.rgb,0.0),
+        max(_NinthAgeCloudSkyLight.rgb,0.0),up);
+}
+
+float3 NinthAgeFogOpaque(float3 radiance,float3 origin,float3 target)
+{
+    float transmission;
+    float3 atmosphere;
+    NinthAgeAtmosphericPerspective(origin,target,transmission,atmosphere);
+    return radiance*transmission+atmosphere*(1.0-transmission);
+}
+
+#endif
