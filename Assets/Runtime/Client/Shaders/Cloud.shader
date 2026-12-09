@@ -68,6 +68,8 @@ Shader "Ninth Age/Cloud"
             float4 _NinthAgeCloudSkyLight;
             float4 _NinthAgeCloudHorizonLight;
             float4 _NinthAgeCloudGroundLight;
+            float4 _NinthAgeCloudSunLight;
+            float4 _NinthAgeCloudSunDirection;
 
             TEXTURE3D(_CloudBaseNoise);
             SAMPLER(sampler_CloudBaseNoise);
@@ -122,8 +124,11 @@ Shader "Ninth Age/Cloud"
                     !CloudInterval(origin,ray,baseY,baseY+thickness,limit,enterT,exitT))
                     return 0.0;
                 Light sun = GetMainLight();
-                float3 sunDirection = sun.direction;
-                float3 sunlight = max(sun.color,0.0);
+                bool publishedSun = _NinthAgeCloudSunLight.w >= 0.5;
+                float3 sunDirection = publishedSun ?
+                    _NinthAgeCloudSunDirection.xyz : sun.direction;
+                float3 sunlight = max(publishedSun ?
+                    _NinthAgeCloudSunLight.rgb : sun.color,0.0);
                 float windAngle = radians(clamp(_CloudWindDirection,0.0,360.0));
                 float2 windDirection = float2(cos(windAngle),sin(windAngle));
                 float2 windOffset = windDirection *

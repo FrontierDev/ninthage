@@ -45,6 +45,7 @@ MonoBehaviour:
   m_Name:
   m_EditorClassIdentifier: Game.Client::Game.Client.Rendering.Test_EnvironmentController
   _skyMaterial: {fileID: 2100000, guid: 3e7037da5c9c4d1191a21f741e717445, type: 2}
+  _cloudMaterial: {fileID: 2100000, guid: 3d5cd90c591d4dba8e77fae13624af39, type: 2}
   _sun: {fileID: 0}
   _zenithColor: {r: 0.32156863, g: 0.49019608, b: 0.68627451, a: 1}
   _horizonColor: {r: 0.75294118, g: 0.8, b: 0.82745098, a: 1}
