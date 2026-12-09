@@ -2,7 +2,7 @@
 #define NINTH_AGE_CLOUD_LIGHTING_INCLUDED
 
 float CloudLightOpticalDepth(float3 p, float3 sunDirection,
-    float baseY, float thickness, float scale, float windOffset,
+    float baseY, float thickness, float scale, float2 windOffset,
     float extinction)
 {
     float limit = clamp(_CloudLightMaxDistance,100.0,8000.0);
@@ -40,12 +40,35 @@ float CloudPhaseHG(float mu, float g)
 
 float CloudDualPhase(float mu)
 {
-    float gForward = clamp(_CloudForwardAnisotropy,0.0,0.85);
-    float gBackward = -clamp(_CloudBackwardAnisotropy,0.0,0.6);
-    float forwardWeight = saturate(_CloudForwardWeight);
+    // Fixed accepted renderer calibration, not weather state.
+    const float gForward = 0.6;
+    const float gBackward = -0.25;
+    const float forwardWeight = 0.65;
+    const float phaseGain = 0.75;
     float response = lerp(CloudPhaseHG(mu,gBackward),
                           CloudPhaseHG(mu,gForward),forwardWeight);
-    return response*clamp(_CloudPhaseGain,0.0,2.0);
+    return response*phaseGain;
+}
+
+float CloudDiffuseTransmission(float tau)
+{
+    return rcp(1.0+0.5*max(tau,0.0));
+}
+
+float3 CloudDiffuseAmbient(float h, float localDensity, float thickness,
+    float scale, float extinction, float3 skyAmbient,
+    float3 horizonAmbient, float3 groundAmbient)
+{
+    // Bounded representative column density, not a new density evaluation.
+    float meanDensity = lerp(0.25,0.5,saturate(localDensity));
+    float sigma = extinction*meanDensity;
+    float tauUp = sigma*thickness*(1.0-h);
+    float tauDown = sigma*thickness*h;
+    float tauSide = sigma*min(0.25*scale,0.5*thickness);
+
+    return 0.65*skyAmbient*CloudDiffuseTransmission(tauUp)
+        + 0.25*horizonAmbient*CloudDiffuseTransmission(tauSide)
+        + 0.10*groundAmbient*CloudDiffuseTransmission(tauDown);
 }
 
 #endif

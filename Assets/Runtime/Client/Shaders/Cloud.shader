@@ -2,38 +2,29 @@ Shader "Ninth Age/Cloud"
 {
     Properties
     {
-        _CloudBaseAltitude ("Cloud Base Altitude", Float) = 1000
-        _CloudThickness ("Cloud Thickness", Range(1, 2000)) = 400
-        _CloudCoverage ("Cloud Coverage", Range(0, 1)) = 0.45
-        _CloudExtinction ("Cloud Extinction", Range(0, 0.03)) = 0.008
-        _CloudScale ("Horizontal Shape Scale", Range(100, 10000)) = 1000
-        _CloudWindSpeed ("Cloud Wind Speed", Range(0, 50)) = 8
-        _CloudMaxDistance ("Cloud Max Distance", Range(100, 40000)) = 20000
-        _CloudAmbient ("Cloud Ambient", Range(0, 1)) = 0.35
-        _CloudBaseNoise ("Base Shape Noise", 3D) = "" {}
-        _CloudDetailNoise ("Detail Erosion Noise", 3D) = "" {}
-        _CloudDetailScale ("Detail Scale", Range(10, 2000)) = 80
-        _CloudVerticalScale ("Vertical Shape Scale", Range(25, 2000)) = 250
-        _CloudHeightVariation ("Cloud Height Variation", Range(0, 1)) = 0.6
-        _CloudDensityTransitionWidth ("Density Transition Width", Range(0.02, 0.3)) = 0.08
-        _CloudBillowingStrength ("Billowing Strength", Range(0, 1)) = 0.6
-        _CloudErosionStrength ("Erosion Strength", Range(0, 1)) = 0.3
+        [Header(Cloud Conditions)]
+        _CloudCoverage ("Coverage", Range(0, 1)) = 0.45
         _CloudType ("Cloud Type (0 Cumulus, 1 Stratus)", Range(0, 1)) = 0.5
-        _CloudBaseSoftness ("Base Softness", Range(0.02, 0.5)) = 0.1
-        _CloudTopSoftness ("Top Softness", Range(0.02, 0.7)) = 0.3
-        _CloudSelfShadowStrength ("Self Shadow Strength", Range(0, 1)) = 1
-        _CloudLightMaxDistance ("Light March Max Distance", Range(100, 8000)) = 2000
-        _CloudScatteringBlend ("Scattering Blend", Range(0, 1)) = 1
-        _CloudForwardAnisotropy ("Forward Anisotropy", Range(0, 0.85)) = 0.6
-        _CloudBackwardAnisotropy ("Backward Anisotropy", Range(0, 0.6)) = 0.25
-        _CloudForwardWeight ("Forward Lobe Weight", Range(0, 1)) = 0.65
-        _CloudPhaseGain ("Phase Gain", Range(0, 2)) = 0.75
+        _CloudBaseAltitude ("Base Altitude", Float) = 1000
+        _CloudThickness ("Thickness", Range(1, 2000)) = 400
+        _CloudScale ("Formation Scale", Range(100, 10000)) = 1000
+        _CloudWaterContent ("Water Content", Range(0, 1)) = 0.29411765
+        _CloudWindDirection ("Wind Direction (degrees)", Range(0, 360)) = 0
+        _CloudWindSpeed ("Wind Speed", Range(0, 50)) = 8
+
+        [Header(Renderer Calibration)]
+        _CloudAmbient ("Cloud Ambient", Range(0, 1)) = 0.35
         _CloudMultipleScattering ("Multiple Scattering Fill", Range(0, 1)) = 0.35
+        _CloudDensityTransitionWidth ("Density Transition Width", Range(0.02, 0.3)) = 0.08
+
+        [Header(Rendering Quality)]
         [Enum(Low,16,Medium,32,High,48,Ultra,64)]
         _CloudPrimarySamples ("Primary Raymarch Samples", Float) = 32
-        _CloudAtmosphereCoupling ("Atmosphere Coupling", Range(0, 1)) = 1
-        _CloudUndersideAmbient ("Underside Ambient", Range(0, 1)) = 0.35
-        _CloudUndersideMultipleScattering ("Underside Multiple Scattering", Range(0, 1)) = 0.2
+        _CloudMaxDistance ("Cloud Max Distance", Range(100, 40000)) = 20000
+        _CloudLightMaxDistance ("Light March Max Distance", Range(100, 8000)) = 2000
+
+        [HideInInspector] _CloudBaseNoise ("Base Shape Noise", 3D) = "" {}
+        [HideInInspector] _CloudDetailNoise ("Detail Erosion Noise", 3D) = "" {}
     }
 
     SubShader
@@ -61,32 +52,17 @@ Shader "Ninth Age/Cloud"
                 float _CloudBaseAltitude;
                 float _CloudThickness;
                 float _CloudCoverage;
-                float _CloudExtinction;
+                float _CloudWaterContent;
                 float _CloudScale;
                 float _CloudWindSpeed;
+                float _CloudWindDirection;
                 float _CloudMaxDistance;
                 float _CloudAmbient;
-                float _CloudDetailScale;
-                float _CloudVerticalScale;
-                float _CloudHeightVariation;
                 float _CloudDensityTransitionWidth;
-                float _CloudBillowingStrength;
-                float _CloudErosionStrength;
                 float _CloudType;
-                float _CloudBaseSoftness;
-                float _CloudTopSoftness;
-                float _CloudSelfShadowStrength;
                 float _CloudLightMaxDistance;
-                float _CloudScatteringBlend;
-                float _CloudForwardAnisotropy;
-                float _CloudBackwardAnisotropy;
-                float _CloudForwardWeight;
-                float _CloudPhaseGain;
                 float _CloudMultipleScattering;
                 float _CloudPrimarySamples;
-                float _CloudAtmosphereCoupling;
-                float _CloudUndersideAmbient;
-                float _CloudUndersideMultipleScattering;
             CBUFFER_END
 
             float4 _NinthAgeCloudSkyLight;
@@ -141,14 +117,17 @@ Shader "Ninth Age/Cloud"
                 float scale = clamp(_CloudScale,100.0,10000.0);
                 float baseY = _CloudBaseAltitude;
                 float enterT,exitT;
-                float extinction = clamp(_CloudExtinction,0.0,0.03);
-                if (_CloudCoverage <= 0.0 || extinction <= 0.0 ||
+                float extinction = lerp(0.003,0.020,saturate(_CloudWaterContent));
+                if (_CloudCoverage <= 0.0 ||
                     !CloudInterval(origin,ray,baseY,baseY+thickness,limit,enterT,exitT))
                     return 0.0;
                 Light sun = GetMainLight();
                 float3 sunDirection = sun.direction;
                 float3 sunlight = max(sun.color,0.0);
-                float windOffset = _Time.y*clamp(_CloudWindSpeed,0.0,50.0);
+                float windAngle = radians(clamp(_CloudWindDirection,0.0,360.0));
+                float2 windDirection = float2(cos(windAngle),sin(windAngle));
+                float2 windOffset = windDirection *
+                    (_Time.y*clamp(_CloudWindSpeed,0.0,50.0));
                 int primarySamples = 16 * (int)floor(
                     clamp(_CloudPrimarySamples,16.0,64.0)/16.0+0.5);
                 float dt = (exitT-enterT)/(float)primarySamples;
@@ -157,19 +136,10 @@ Shader "Ninth Age/Cloud"
                 float3 L = 0.0;
                 float maxDistance = clamp(_CloudMaxDistance,100.0,40000.0);
                 float mu = clamp(dot(ray,sunDirection),-1.0,1.0);
-                float legacyPhase = 0.45+0.55*pow(saturate(mu),8.0);
-                float scatteringBlend = saturate(_CloudScatteringBlend);
-                float phase = legacyPhase;
-                if (scatteringBlend > 0.0)
-                    phase = lerp(legacyPhase,CloudDualPhase(mu),scatteringBlend);
-                float multipleStrength = saturate(_CloudMultipleScattering)*scatteringBlend;
-                float shadowStrength = saturate(_CloudSelfShadowStrength);
+                float phase = CloudDualPhase(mu);
+                float multipleStrength = saturate(_CloudMultipleScattering);
                 bool hasSunlight = any(sunlight > 0.0);
-                float coupling = saturate(_CloudAtmosphereCoupling) *
-                    step(0.5,_NinthAgeCloudSkyLight.w);
-                float undersideAmbient = saturate(_CloudUndersideAmbient);
-                float undersideMultiple = saturate(_CloudUndersideMultipleScattering);
-                float lowSun = lerp(0.35,1.0,sqrt(saturate(sunDirection.y)));
+                bool atmosphereAvailable = _NinthAgeCloudSkyLight.w >= 0.5;
                 float3 skyAmbient = max(_NinthAgeCloudSkyLight.rgb,0.0);
                 float3 horizonAmbient = max(_NinthAgeCloudHorizonLight.rgb,0.0);
                 float3 groundAmbient = max(_NinthAgeCloudGroundLight.rgb,0.0);
@@ -184,44 +154,23 @@ Shader "Ninth Age/Cloud"
                         continue;
                     float h = saturate((p.y-baseY)/thickness);
                     float tau = 0.0;
-                    if (shadowStrength > 0.0 && hasSunlight)
+                    if (hasSunlight)
                         tau = CloudLightOpticalDepth(p,sunDirection,baseY,thickness,
                                                     scale,windOffset,extinction);
                     float directTransmittance = exp(-tau);
-                    float direct = lerp(lerp(0.15,1.0,h),
-                                        directTransmittance,shadowStrength);
                     float multipleFill = 0.0;
-                    if (multipleStrength > 0.0 && shadowStrength > 0.0 && hasSunlight)
+                    if (multipleStrength > 0.0 && hasSunlight)
                     {
-                        // Deliberately approximate broad, weakly attenuated in-scattering.
-                        // Difference vanishes for tau=0, remains nonnegative and tends to zero
-                        // for very large tau. No extra light-density samples.
-                        multipleFill = multipleStrength*shadowStrength *
-                            max(0.0,exp(-0.25*tau)-directTransmittance);
+                        float diffuse = atmosphereAvailable ?
+                            CloudDiffuseTransmission(tau) : exp(-0.25*tau);
+                        multipleFill = multipleStrength*max(0.0,diffuse-directTransmittance);
                     }
                     float3 ambientColor = float3(0.76,0.84,1.0);
-                    if (coupling > 0.0)
-                    {
-                        // Height proxy for upper-hemisphere exposure, not a surface normal.
-                        float upperExposure = smoothstep(0.15,0.85,h);
-                        float lowerExposure = 1.0-upperExposure;
-                        float horizonWeight = 0.30*4.0*h*(1.0-h);
-                        float occupied = saturate(localDensity);
-
-                        float3 atmosphereAmbient = lerp(groundAmbient*undersideAmbient,
-                                                        skyAmbient,upperExposure);
-                        atmosphereAmbient = lerp(atmosphereAmbient,horizonAmbient,horizonWeight);
-                        atmosphereAmbient *= 1.0-0.60*occupied*lowerExposure;
-                        ambientColor = lerp(ambientColor,atmosphereAmbient,coupling);
-
-                        // Dense lower regions receive less of the approximate diffuse solar fill.
-                        // Upper regions retain the original fill; direct solar extinction is unchanged.
-                        float bottomFill = undersideMultiple*lowSun*lerp(1.0,0.5,occupied);
-                        float fillScale = lerp(bottomFill,1.0,upperExposure);
-                        multipleFill *= lerp(1.0,fillScale,coupling);
-                    }
+                    if (atmosphereAvailable)
+                        ambientColor = CloudDiffuseAmbient(h,localDensity,thickness,
+                            scale,extinction,skyAmbient,horizonAmbient,groundAmbient);
                     float3 source = saturate(_CloudAmbient)*ambientColor
-                        + sunlight*(phase*direct+multipleFill);
+                        + sunlight*(phase*directTransmittance+multipleFill);
                     float a = 1.0-exp(-extinction*density*dt);
                     L += T*a*source;
                     T *= 1.0-a;
