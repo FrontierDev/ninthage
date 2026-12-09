@@ -2163,6 +2163,14 @@ PrefabInstance:
       propertyPath: _atmosphericScaleHeight
       value: 100
       objectReference: {fileID: 0}
+    - target: {fileID: 11400000, guid: 2f4b963f9e34415f811b948f49de1928, type: 3}
+      propertyPath: _localFogEnabled
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 11400000, guid: 2f4b963f9e34415f811b948f49de1928, type: 3}
+      propertyPath: _localFogTerrain
+      value:
+      objectReference: {fileID: 1180052886}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []

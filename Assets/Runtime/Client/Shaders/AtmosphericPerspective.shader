@@ -19,6 +19,7 @@ Shader "Ninth Age/Atmospheric Perspective"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
             #include "AtmosphericPerspective.hlsl"
+            #include "LocalFogSampling.hlsl"
 
             TEXTURE2D(_NinthAgeAtmosphericDepth);
             float4 _NinthAgeAtmosphericSize;
@@ -31,20 +32,22 @@ Shader "Ninth Age/Atmospheric Perspective"
                 float raw = LOAD_TEXTURE2D(_NinthAgeAtmosphericDepth,pixel).r;
                 // Skip the cleared depth value, not a broad far-plane epsilon.
             #if UNITY_REVERSED_Z
-                if (raw <= 0.0) return 0.0;
+                bool sky = raw <= 0.0;
                 float ndcDepth = raw;
             #else
-                if (raw >= 1.0) return 0.0;
+                bool sky = raw >= 1.0;
                 float ndcDepth = lerp(UNITY_NEAR_CLIP_VALUE,1.0,raw);
             #endif
                 float2 uv = ((float2)pixel+0.5)*_NinthAgeAtmosphericSize.zw;
+                if (sky)
+                {
+                    if (_NinthAgeLocalFogDepth.w < 0.5) return 0.0;
+                    float4 prefix = LocalFogPrefix(uv,_NinthAgeLocalFogDepth.x,true);
+                    return float4(prefix.rgb,1.0-prefix.a);
+                }
                 float3 target = ComputeWorldSpacePosition(uv,ndcDepth,UNITY_MATRIX_I_VP);
-                float transmission;
-                float3 atmosphere;
-                NinthAgeAtmosphericPerspective(GetCameraPositionWS(),target,
-                    transmission,atmosphere);
-                float opacity = 1.0-transmission;
-                return float4(atmosphere*opacity,opacity);
+                float4 prefix = NinthAgeCombinedFog(uv,GetCameraPositionWS(),target);
+                return float4(prefix.rgb,1.0-prefix.a);
             }
             ENDHLSL
         }

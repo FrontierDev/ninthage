@@ -71,6 +71,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   m_Active: 1
   _cloudMaterial: {fileID: 2100000, guid: 3d5cd90c591d4dba8e77fae13624af39, type: 2}
+  _referenceFullResolution: 0
 --- !u!114 &7833122117494664109
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -111,3 +112,7 @@ MonoBehaviour:
   m_EditorClassIdentifier:
   m_Active: 1
   _atmosphericMaterial: {fileID: 2100000, guid: d381aaf5f10e4f46a9fa59d3b3bcf42a, type: 2}
+  _localFogInjectionMaterial: {fileID: 2100000, guid: b1b4d2aa86e744128c1364e35c202006, type: 2}
+  _localFogIntegration: {fileID: 7200000, guid: b1b4d2aa86e744128c1364e35c202004, type: 3}
+  _localFogPixelSize: 12
+  _localFogSlices: 64

@@ -1,0 +1,46 @@
+#pragma kernel IntegrateLocalFog
+#pragma target 4.5
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+#include "LocalFogGrid.hlsl"
+#include "AtmosphericPerspective.hlsl"
+Texture2D<float4> _NinthAgeLocalFogLighting;
+RWTexture2D<float4> _NinthAgeLocalFogCombined;
+RWTexture2D<float4> _NinthAgeLocalFogLocal;
+void LocalFogStep(inout float4 acc,float3 source,float tau)
+{
+    float t=exp(-min(max(tau,0.0),80.0));
+    acc.rgb+=acc.a*(1.0-t)*source;
+    acc.a*=t;
+}
+[numthreads(8,8,1)]
+void IntegrateLocalFog(uint3 id:SV_DispatchThreadID)
+{
+    uint2 n=(uint2)_NinthAgeLocalFogGrid.xy;
+    if(any(id.xy>=n)) return;
+    uint nz=(uint)_NinthAgeLocalFogGrid.z;
+    float3 ray=LocalFogRay(((float2)id.xy+0.5)/n);
+    float3 origin=_NinthAgeLocalFogCamera.xyz;
+    float4 local=float4(0,0,0,1), combined=local;
+    [loop] for(uint s=0u;s<nz;++s)
+    {
+        uint2 texel=LocalFogAtlasPixel(id.xy,s);
+        float a=LocalFogSliceDistance(s), b=LocalFogSliceDistance(s+1u);
+        float4 fogSample=_NinthAgeLocalFogLighting.Load(int3(texel,0));
+        float tauL=max(fogSample.a,0.0)*(b-a);
+        float ta; float3 atmosphere;
+        NinthAgeAtmosphericPerspective(origin+ray*a,origin+ray*b,ta,atmosphere);
+        float tauA=-log(max(ta,2.0611536e-9));
+        float tau=tauL+tauA;
+        float3 source=tau>1e-6 ? (fogSample.rgb*tauL+atmosphere*tauA)/tau : 0.0;
+        LocalFogStep(local,fogSample.rgb,tauL);
+        LocalFogStep(combined,source,tau);
+        _NinthAgeLocalFogLocal[texel]=local;
+        _NinthAgeLocalFogCombined[texel]=combined;
+    }
+    [loop] for(uint s=nz;s<((nz+7u)/8u)*8u;++s)
+    {
+        uint2 texel=LocalFogAtlasPixel(id.xy,s);
+        _NinthAgeLocalFogLocal[texel]=local;
+        _NinthAgeLocalFogCombined[texel]=combined;
+    }
+}
