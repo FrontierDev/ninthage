@@ -135,6 +135,10 @@ namespace Game.Client.Rendering
         private string _lastCloudShadowMode;
         private bool _spatialCloudShadowsActive;
         private float? _measuredCloudTransmission;
+        private Vector3 _clearSceneSky, _clearSceneEquator, _clearSceneGround;
+        private Vector3 _sceneAmbientSun;
+        private float _sceneAmbientSunUp;
+        private float _lastSceneAmbientTransmission = float.NaN;
         private ulong _cloudMeasurementGeneration;
         private bool _cloudMeasurementPending, _cloudMeasurementErrorReported;
         private float _nextCloudMeasurement;
@@ -185,6 +189,7 @@ namespace Game.Client.Rendering
                 RenderSettings.sun = _capturedSun;
                 ApplySettings();
                 UpdateCloudCookie();
+                ApplySceneAmbient();
             }
             catch (Exception exception)
             {
@@ -215,6 +220,7 @@ namespace Game.Client.Rendering
 
             ApplySettings();
             UpdateCloudCookie();
+            ApplySceneAmbient();
             if (_environmentUpdatePending && Time.unscaledTime >= _nextEnvironmentUpdate)
             {
                 DynamicGI.UpdateEnvironment();
@@ -366,8 +372,7 @@ namespace Game.Client.Rendering
             RenderSettings.fogDensity = Mathf.Clamp(_fogDensity, 0f, 0.02f);
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
             RenderSettings.reflectionIntensity = Mathf.Clamp01(_reflectionIntensity);
-            PublishCloudLighting(towardSun, new Vector3(clearSun.r, clearSun.g, clearSun.b),
-                transmission);
+            PublishCloudLighting(towardSun, new Vector3(clearSun.r, clearSun.g, clearSun.b));
             _lastSky = sky;
             _lastLighting = lighting;
             _hasApplied = true;
@@ -495,7 +500,8 @@ namespace Game.Client.Rendering
                     _cloudCookieProperties.SetVector(COOKIE_RIGHT_ID, new Vector4(right.x, right.y, right.z, 0f));
                     _cloudCookieProperties.SetVector(COOKIE_UP_ID, new Vector4(up.x, up.y, up.z, 0f));
                     _cloudCookieProperties.SetVector(COOKIE_SUN_ID,
-                        new Vector4(towardSun.x, towardSun.y, towardSun.z, _cloudMeanTransmission));
+                        new Vector4(towardSun.x, towardSun.y, towardSun.z,
+                            towardSun.y >= 0.20f ? EffectiveCloudTransmission() : _cloudMeanTransmission));
                     _cloudCookieProperties.SetVector(COOKIE_FRAME_ID, new Vector4(Time.time, COOKIE_SIZE, COOKIE_SIZE, 0f));
                     _cloudCookieProperties.SetVector(BLIT_SCALE_BIAS_ID, new Vector4(1f, 1f, 0f, 0f));
                     _cloudCookieCommands.Clear();
@@ -835,8 +841,7 @@ namespace Game.Client.Rendering
                 EvaluateDiffuseSky(up - b, towardSun));
         }
 
-        private void PublishCloudLighting(Vector3 towardSun, Vector3 clearSun,
-            float meanTransmission)
+        private void PublishCloudLighting(Vector3 towardSun, Vector3 clearSun)
         {
             var horizontal = new Vector3(towardSun.x, 0f, towardSun.z);
             horizontal = horizontal.sqrMagnitude > 1e-8f ?
@@ -858,29 +863,47 @@ namespace Game.Client.Rendering
             Shader.SetGlobalVector(CLOUD_SKY_LIGHT_ID,
                 new Vector4(upper.x, upper.y, upper.z, 1f));
 
-            var sunUp = Mathf.Clamp01(towardSun.y);
-            var daylight = 0.25f + 0.75f * Mathf.Sqrt(sunUp);
-            var blocked = 1f - Mathf.Clamp01(meanTransmission);
-
-            // Broad irradiance proxy. The authored palette is still a calibration
-            // input; the actual sky radiance supplies the atmospheric colour.
-            var sky = Vector3.Lerp(ToLinearRgb(_ambientSkyColor) * daylight,
+            _sceneAmbientSunUp = Mathf.Clamp01(towardSun.y);
+            _sceneAmbientSun = clearSun;
+            var daylight = 0.25f + 0.75f * Mathf.Sqrt(_sceneAmbientSunUp);
+            _clearSceneSky = Vector3.Lerp(ToLinearRgb(_ambientSkyColor) * daylight,
                 upper, 0.35f);
-            var equator = Vector3.Lerp(ToLinearRgb(_ambientEquatorColor) * daylight,
+            _clearSceneEquator = Vector3.Lerp(ToLinearRgb(_ambientEquatorColor) * daylight,
                 horizon, 0.35f);
-            var lower = Vector3.Lerp(ToLinearRgb(_ambientGroundColor) * daylight,
+            _clearSceneGround = Vector3.Lerp(ToLinearRgb(_ambientGroundColor) * daylight,
                 ground, 0.35f);
+            _lastSceneAmbientTransmission = float.NaN;
+        }
 
-            // Redistribute a limited fraction of the intercepted horizontal solar
-            // flux into the broad diffuse field, not into the directional cookie.
-            var cloudDiffuse = clearSun * (0.35f * blocked * sunUp);
+        private float EffectiveCloudTransmission()
+        {
+            return _spatialCloudShadowsActive && _measuredCloudTransmission.HasValue ?
+                Mathf.Clamp01(_measuredCloudTransmission.Value) : _cloudMeanTransmission;
+        }
+
+        private void ApplySceneAmbient()
+        {
+            var transmission = EffectiveCloudTransmission();
+            if (!float.IsNaN(_lastSceneAmbientTransmission) &&
+                Mathf.Abs(transmission - _lastSceneAmbientTransmission) < 0.01f)
+                return;
+
+            var blocked = 1f - Mathf.Clamp01(transmission);
+            // Cloud scattering replaces the directional distribution of part of the
+            // clear sky with a broader field. This is a calibrated irradiance proxy.
+            var broadSky = 0.5f * (_clearSceneSky + _clearSceneEquator);
+            var sky = Vector3.Lerp(_clearSceneSky, broadSky, blocked);
+            var equator = Vector3.Lerp(_clearSceneEquator, broadSky, blocked);
+            var cloudDiffuse = _sceneAmbientSun * (0.5f * blocked * _sceneAmbientSunUp);
             sky += cloudDiffuse;
-            equator += cloudDiffuse * 0.5f;
-            lower += Vector3.Scale(ToLinearRgb(_ambientGroundColor), cloudDiffuse) * 0.25f;
+            equator += 0.75f * cloudDiffuse;
+            var ground = _clearSceneGround +
+                Vector3.Scale(ToLinearRgb(_ambientGroundColor), cloudDiffuse) * 0.5f;
 
             RenderSettings.ambientSkyColor = LinearAmbientColor(sky);
             RenderSettings.ambientEquatorColor = LinearAmbientColor(equator);
-            RenderSettings.ambientGroundColor = LinearAmbientColor(lower);
+            RenderSettings.ambientGroundColor = LinearAmbientColor(ground);
+            _lastSceneAmbientTransmission = transmission;
         }
 
         private void RestoreSettings()
@@ -896,6 +919,10 @@ namespace Game.Client.Rendering
             _nextCookieUpdate = 0f;
             _clearSunIntensity = 0f;
             _cloudMeanTransmission = 1f;
+            _clearSceneSky = _clearSceneEquator = _clearSceneGround = Vector3.zero;
+            _sceneAmbientSun = Vector3.zero;
+            _sceneAmbientSunUp = 0f;
+            _lastSceneAmbientTransmission = float.NaN;
             var sameScene = _scene.IsValid() && _scene.isLoaded && SceneManager.GetActiveScene() == _scene;
             if (sameScene)
             {
