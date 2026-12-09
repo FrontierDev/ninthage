@@ -17,7 +17,7 @@ namespace Game.Shared
     {
         private const string GAME_CONFIGURATION_ADDRESS = "GameConfiguration";
         private const string NETWORK_MANAGER_ADDRESS = "NetworkManager";
-        private const int REQUIRED_ASSET_COUNT = 13;
+        private const int REQUIRED_ASSET_COUNT = 14;
 
         private static readonly List<AsyncOperationHandle> OWNED_HANDLES = new();
 
@@ -84,6 +84,7 @@ namespace Game.Shared
             GameConfiguration gameConfiguration = null;
             GameObject networkManagerPrefab = null;
             ActorStatDefinitionLibrary actorStatDefinitionLibrary = null;
+            ResourceDefinitionLibrary resourceDefinitionLibrary = null;
             AuraDefinitionLibrary auraDefinitionLibrary = null;
             ClassDefinitionLibrary classDefinitionLibrary = null;
             DamageSchoolDefinitionLibrary damageSchoolDefinitionLibrary = null;
@@ -126,6 +127,19 @@ namespace Game.Shared
                 nameof(ActorStatDefinitionLibrary),
                 stagedHandles,
                 value => actorStatDefinitionLibrary = value,
+                exception => failure = exception);
+            if (failure != null)
+            {
+                FailInitialization(stagedHandles, failure, onFailure);
+                yield break;
+            }
+            completedAssetCount++;
+            onProgress?.Invoke((float)completedAssetCount / REQUIRED_ASSET_COUNT);
+
+            yield return LoadAsset<ResourceDefinitionLibrary>(
+                nameof(ResourceDefinitionLibrary),
+                stagedHandles,
+                value => resourceDefinitionLibrary = value,
                 exception => failure = exception);
             if (failure != null)
             {
@@ -275,6 +289,7 @@ namespace Game.Shared
 
                 GameConfigurationManager.Initialize(gameConfiguration);
                 ActorStatDefinitionLibrary.Initialize(actorStatDefinitionLibrary);
+                ResourceDefinitionLibrary.Initialize(resourceDefinitionLibrary);
                 AuraDefinitionLibrary.Initialize(auraDefinitionLibrary);
                 ClassDefinitionLibrary.Initialize(classDefinitionLibrary);
                 DamageSchoolDefinitionLibrary.Initialize(damageSchoolDefinitionLibrary);
@@ -400,6 +415,7 @@ namespace Game.Shared
             DamageSchoolDefinitionLibrary.ResetInstance();
             ClassDefinitionLibrary.ResetInstance();
             AuraDefinitionLibrary.ResetInstance();
+            ResourceDefinitionLibrary.ResetInstance();
             ActorStatDefinitionLibrary.ResetInstance();
             GameConfigurationManager.Reset();
             _networkManagerPrefab = null;

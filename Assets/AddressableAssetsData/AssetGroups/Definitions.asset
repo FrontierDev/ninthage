@@ -35,6 +35,11 @@ MonoBehaviour:
     m_ReadOnly: 0
     m_SerializedLabels: []
     FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 7b3f834d57fd4e72843d129e529f2c14
+    m_Address: ResourceDefinitionLibrary
+    m_ReadOnly: 0
+    m_SerializedLabels: []
+    FlaggedDuringContentUpdateRestriction: 0
   - m_GUID: 8b20bd9334ba4964097c3c24842b0094
     m_Address: TalentDefinitionLibrary
     m_ReadOnly: 0

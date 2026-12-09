@@ -95,7 +95,6 @@ Shader "Ninth Age/Cloud"
         TEXTURE2D(_NinthAgeCloudTransmissionSource);
 
         #include "AtmosphericPerspective.hlsl"
-        #include "LocalFogSampling.hlsl"
         #include "CloudLayers.hlsl"
         #include "CloudDensity.hlsl"
         #include "CloudLighting.hlsl"
@@ -103,15 +102,21 @@ Shader "Ninth Age/Cloud"
 
         float4 NinthAgeFogCloud(float4 cloud,float meanDistance,float2 uv)
         {
-            if (cloud.a <= 1e-5 || meanDistance <= 0.0)
+            if (!NinthAgeAtmosphereOwned() || _NinthAgeAtmosphericFog.z < 0.5 ||
+                _NinthAgeAtmosphericFog.x <= 0.0 ||
+                cloud.a <= 1e-5 || meanDistance <= 0.0)
                 return cloud;
             float3 origin = GetCameraPositionWS();
             float3 mid = ComputeWorldSpacePosition(uv,0.5,UNITY_MATRIX_I_VP);
             float3 ray = normalize(mid-origin);
-            float4 prefix=NinthAgeCombinedFog(uv,origin,origin+ray*meanDistance);
+            float transmission;
+            float3 atmosphere;
+            NinthAgeAtmosphericPerspective(origin,origin+ray*meanDistance,
+                transmission,atmosphere);
             // Preserve premultiplied alpha. Only the covered portion receives
             // foreground airlight; the background already includes its own fog.
-            cloud.rgb=prefix.a*cloud.rgb+cloud.a*prefix.rgb;
+            cloud.rgb = transmission*cloud.rgb +
+                cloud.a*(1.0-transmission)*atmosphere;
             return cloud;
         }
 

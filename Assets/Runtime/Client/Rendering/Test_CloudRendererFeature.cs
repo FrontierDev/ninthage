@@ -9,7 +9,6 @@ namespace Game.Client.Rendering
     public sealed class Test_CloudRendererFeature : ScriptableRendererFeature
     {
         [SerializeField] private Material _cloudMaterial;
-        [SerializeField] private bool _referenceFullResolution;
         private CloudPass _pass;
 
         public override void Create()
@@ -25,11 +24,10 @@ namespace Game.Client.Rendering
         public override void AddRenderPasses(ScriptableRenderer renderer,
             ref RenderingData renderingData)
         {
-            if (_pass == null || _cloudMaterial == null || _cloudMaterial.shader == null ||
+            if (_pass == null || _cloudMaterial == null ||
                 _cloudMaterial.shader.name != "Ninth Age/Cloud" ||
-                _cloudMaterial.FindPass("CloudFull") != 0 ||
-                (!_referenceFullResolution && (_cloudMaterial.FindPass("CloudHalfTrace") != 1 ||
-                _cloudMaterial.FindPass("CloudComposite") != 2)))
+                _cloudMaterial.FindPass("CloudHalfTrace") != 1 ||
+                _cloudMaterial.FindPass("CloudComposite") != 2)
             {
                 _pass?.InvalidateHistory();
                 return;
@@ -45,7 +43,6 @@ namespace Game.Client.Rendering
             }
 
             _pass.Material = _cloudMaterial;
-            _pass.ReferenceFullResolution = _referenceFullResolution;
             renderer.EnqueuePass(_pass);
         }
 
@@ -111,7 +108,6 @@ namespace Game.Client.Rendering
             private (Vector4, Vector4, Vector4, Vector4, Vector4) _lastLighting;
             private (Vector4, Vector4, Vector4, Vector4) _lastUpper;
             public Material Material { get; set; }
-            public bool ReferenceFullResolution { get; set; }
 
             private sealed class PassData
             {
@@ -121,8 +117,6 @@ namespace Game.Client.Rendering
                 public Matrix4x4 PreviousVP;
                 public float HistoryValid;
                 public TextureHandle HalfColor, HalfMeta, PreviousColor, PreviousMeta;
-                public TextureHandle FogCombined, FogLocal;
-                public Vector4 FogGrid, FogDepth;
             }
 
             public void InvalidateHistory()
@@ -225,44 +219,13 @@ namespace Game.Client.Rendering
                     desc.width <= 0 || desc.height <= 0 ||
                     desc.width != camera.pixelWidth || desc.height != camera.pixelHeight ||
                     camera.pixelRect.x != 0f || camera.pixelRect.y != 0f ||
+                    SystemInfo.supportedRenderTargetCount < 2 ||
+                    !SystemInfo.IsFormatSupported(GraphicsFormat.R16G16B16A16_SFloat,
+                        GraphicsFormatUsage.Render) ||
+                    !SystemInfo.IsFormatSupported(GraphicsFormat.R32G32B32A32_SFloat,
+                        GraphicsFormatUsage.Render) ||
                     !resources.cameraDepthTexture.IsValid() ||
                     !resources.activeColorTexture.IsValid())
-                {
-                    InvalidateHistory();
-                    return;
-                }
-
-                var fog = frameData.GetOrCreate<LocalFogFrameData>();
-                if (ReferenceFullResolution)
-                {
-                    if (_historyColor[0] != null || _historyColor[1] != null ||
-                        _historyMeta[0] != null || _historyMeta[1] != null)
-                        ReleaseHistory();
-                    using (var builder = graph.AddRasterRenderPass<PassData>("Cloud Full Reference", out var data))
-                    {
-                        data.Material = Material;
-                        data.Properties = _properties;
-                        data.FogCombined = fog.Combined;
-                        data.FogLocal = fog.Local;
-                        data.FogGrid = fog.Grid;
-                        data.FogDepth = fog.Depth;
-                        builder.UseTexture(resources.cameraDepthTexture, AccessFlags.Read);
-                        fog.Declare(builder);
-                        builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
-                        builder.SetRenderFunc(static (PassData d, RasterGraphContext ctx) =>
-                        {
-                            d.Properties.Clear();
-                            d.Properties.SetVector(BLIT_SCALE_BIAS_ID, new Vector4(1f, 1f, 0f, 0f));
-                            LocalFogFrameData.Bind(d.Properties, d.FogCombined, d.FogLocal, d.FogGrid, d.FogDepth);
-                            ctx.cmd.DrawProcedural(Matrix4x4.identity, d.Material, 0,
-                                MeshTopology.Triangles, 3, 1, d.Properties);
-                        });
-                    }
-                    return;
-                }
-                if (SystemInfo.supportedRenderTargetCount < 2 ||
-                    !SystemInfo.IsFormatSupported(GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormatUsage.Render) ||
-                    !SystemInfo.IsFormatSupported(GraphicsFormat.R32G32B32A32_SFloat, GraphicsFormatUsage.Render))
                 {
                     InvalidateHistory();
                     return;
@@ -407,14 +370,9 @@ namespace Game.Client.Rendering
                     data.Frame = frame;
                     data.HalfColor = color;
                     data.HalfMeta = meta;
-                    data.FogCombined = fog.Combined;
-                    data.FogLocal = fog.Local;
-                    data.FogGrid = fog.Grid;
-                    data.FogDepth = fog.Depth;
                     builder.UseTexture(resources.cameraDepthTexture, AccessFlags.Read);
                     builder.UseTexture(color, AccessFlags.Read);
                     builder.UseTexture(meta, AccessFlags.Read);
-                    fog.Declare(builder);
                     builder.SetRenderAttachment(resources.activeColorTexture, 0,
                         AccessFlags.ReadWrite);
                     builder.SetRenderFunc(static (PassData d, RasterGraphContext ctx) =>
@@ -425,7 +383,6 @@ namespace Game.Client.Rendering
                         d.Properties.SetVector(FRAME_ID, d.Frame);
                         d.Properties.SetTexture(HALF_COLOR_ID, (Texture)d.HalfColor);
                         d.Properties.SetTexture(HALF_META_ID, (Texture)d.HalfMeta);
-                        LocalFogFrameData.Bind(d.Properties, d.FogCombined, d.FogLocal, d.FogGrid, d.FogDepth);
                         ctx.cmd.DrawProcedural(Matrix4x4.identity, d.Material, 2,
                             MeshTopology.Triangles, 3, 1, d.Properties);
                     });

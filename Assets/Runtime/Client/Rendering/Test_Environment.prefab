@@ -74,18 +74,3 @@ MonoBehaviour:
   _atmosphericExtinction: 0.000535
   _atmosphericScaleHeight: 100
   _reflectionIntensity: 0.7
-  _localFogEnabled: 0
-  _localFogTerrain: {fileID: 0}
-  _localFogBase: 0
-  _localFogThickness: 20
-  _localFogFalloff: 5
-  _localFogExtinction: 0.025
-  _localFogTerrainBlend: 1
-  _localFogAlbedo: 0.95
-  _localFogAnisotropy: 0.65
-  _localFogNoiseScale: 15
-  _localFogNoiseStrength: 0.5
-  _localFogWindDirection: 130
-  _localFogWindSpeed: 1
-  _localFogDistance: 300
-  _localFogTerrainEdgeFade: 10
