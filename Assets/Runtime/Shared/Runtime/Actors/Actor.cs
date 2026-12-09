@@ -15,6 +15,7 @@ using UnityEngine.Serialization;
 namespace Game.Shared.Runtime.Actors
 {
     /// <summary>Base networked actor shared by players and NPCs.</summary>
+    [RequireComponent(typeof(ActorResourceContainer))]
     public class Actor : NetworkBehaviour, ILevelledActor
     {
         /// <summary>Gets the actor's unique identifier.</summary>
