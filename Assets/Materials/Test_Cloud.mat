@@ -19,7 +19,7 @@ Material:
   m_CustomRenderQueue: -1
   stringTagMap: {}
   disabledShaderPasses: []
-  m_LockedProperties:
+  m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
     m_TexEnvs:
@@ -33,20 +33,20 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
+    - _CloudAmbient: 0.285
     - _CloudBaseAltitude: 1000
-    - _CloudThickness: 400
-    - _CloudCoverage: 0.45
-    - _CloudWaterContent: 0.29411765
-    - _CloudScale: 1000
-    - _CloudWindSpeed: 8
-    - _CloudWindDirection: 0
-    - _CloudMaxDistance: 20000
-    - _CloudAmbient: 0.35
-    - _CloudType: 0.5
-    - _CloudLightMaxDistance: 2000
-    - _CloudMultipleScattering: 0.35
-    - _CloudDensityTransitionWidth: 0.08
+    - _CloudCoverage: 0.7
+    - _CloudDensityTransitionWidth: 0.087
+    - _CloudLightMaxDistance: 2232
+    - _CloudMaxDistance: 40000
+    - _CloudMultipleScattering: 0.421
     - _CloudPrimarySamples: 32
+    - _CloudScale: 3186
+    - _CloudThickness: 1577
+    - _CloudType: 0
+    - _CloudWaterContent: 0.247
+    - _CloudWindDirection: 131
+    - _CloudWindSpeed: 7.6
     m_Colors: []
   m_BuildTextureStacks: []
   m_AllowLocking: 1

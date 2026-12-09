@@ -28,9 +28,15 @@ namespace Game.Client.Rendering
         private static readonly int CLOUD_SKY_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudSkyLight");
         private static readonly int CLOUD_HORIZON_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudHorizonLight");
         private static readonly int CLOUD_GROUND_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudGroundLight");
+        private static readonly int CLOUD_COVERAGE_ID = Shader.PropertyToID("_CloudCoverage");
+        private static readonly int CLOUD_WATER_ID = Shader.PropertyToID("_CloudWaterContent");
+        private static readonly int CLOUD_THICKNESS_ID = Shader.PropertyToID("_CloudThickness");
+        private static readonly int CLOUD_SUN_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudSunLight");
+        private static readonly int CLOUD_SUN_DIRECTION_ID = Shader.PropertyToID("_NinthAgeCloudSunDirection");
 
         [Header("References")]
         [SerializeField] private Material _skyMaterial;
+        [SerializeField] private Material _cloudMaterial;
         [SerializeField] private Light _sun;
 
         [Header("Sky")]
@@ -89,6 +95,7 @@ namespace Game.Client.Rendering
             public LightShadows Shadows;
             public float ShadowStrength;
             public Vector4 CloudSkyLight, CloudHorizonLight, CloudGroundLight;
+            public Vector4 CloudSunLight, CloudSunDirection;
         }
 
         private SettingsSnapshot _previous;
@@ -101,7 +108,7 @@ namespace Game.Client.Rendering
         private float _nextEnvironmentUpdate;
         private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float,
             float, float, float, float, float) _lastSky;
-        private (float, float, Color, Color, Color, bool, Color, float, float) _lastLighting;
+        private (float, float, Color, Color, Color, bool, Color, float, float, float, float, float) _lastLighting;
 
         private void OnEnable()
         {
@@ -207,7 +214,9 @@ namespace Game.Client.Rendering
                 ShadowStrength = _capturedSun.shadowStrength,
                 CloudSkyLight = Shader.GetGlobalVector(CLOUD_SKY_LIGHT_ID),
                 CloudHorizonLight = Shader.GetGlobalVector(CLOUD_HORIZON_LIGHT_ID),
-                CloudGroundLight = Shader.GetGlobalVector(CLOUD_GROUND_LIGHT_ID)
+                CloudGroundLight = Shader.GetGlobalVector(CLOUD_GROUND_LIGHT_ID),
+                CloudSunLight = Shader.GetGlobalVector(CLOUD_SUN_LIGHT_ID),
+                CloudSunDirection = Shader.GetGlobalVector(CLOUD_SUN_DIRECTION_ID)
             };
         }
 
@@ -225,9 +234,18 @@ namespace Game.Client.Rendering
                 Mathf.Clamp(_sunDiskIntensity, 0f, 32f), Mathf.Clamp(_sunGlowIntensity, 0f, 2f),
                 Mathf.Clamp(_atmosphereFalloff, 0.1f, 4f), Mathf.Clamp01(_horizonHaze),
                 scatteringBlend, rayleighStrength, mieStrength, mieAnisotropy, atmosphereExposure);
+            var validCloud = _cloudMaterial != null && _cloudMaterial.shader != null &&
+                _cloudMaterial.shader.name == "Ninth Age/Cloud" &&
+                _cloudMaterial.HasProperty(CLOUD_COVERAGE_ID) &&
+                _cloudMaterial.HasProperty(CLOUD_WATER_ID) &&
+                _cloudMaterial.HasProperty(CLOUD_THICKNESS_ID);
+            var coverage = validCloud ? Mathf.Clamp01(_cloudMaterial.GetFloat(CLOUD_COVERAGE_ID)) : 0f;
+            var water = validCloud ? Mathf.Clamp01(_cloudMaterial.GetFloat(CLOUD_WATER_ID)) : 0f;
+            var thickness = validCloud ? Mathf.Clamp(_cloudMaterial.GetFloat(CLOUD_THICKNESS_ID), 1f, 2000f) : 1f;
             var lighting = (Mathf.Clamp(_sunIntensity, 0f, 5f), Mathf.Clamp01(_shadowStrength),
                 _ambientSkyColor, _ambientEquatorColor, _ambientGroundColor, _fogEnabled, _fogColor,
-                Mathf.Clamp(_fogDensity, 0f, 0.02f), Mathf.Clamp01(_reflectionIntensity));
+                Mathf.Clamp(_fogDensity, 0f, 0.02f), Mathf.Clamp01(_reflectionIntensity),
+                coverage, water, thickness);
             var skyChanged = !_hasApplied || !_lastSky.Equals(sky);
             if (!skyChanged && _hasApplied && _lastLighting.Equals(lighting))
                 return;
@@ -262,8 +280,18 @@ namespace Game.Client.Rendering
                 _capturedSun.color = attenuatedTint.gamma;
                 _capturedSun.intensity = baseIntensity * peak;
             }
+            var clearSun = _capturedSun.color.linear * _capturedSun.intensity;
+            Shader.SetGlobalVector(CLOUD_SUN_DIRECTION_ID,
+                new Vector4(towardSun.x, towardSun.y, towardSun.z, 0f));
+            Shader.SetGlobalVector(CLOUD_SUN_LIGHT_ID,
+                new Vector4(clearSun.r, clearSun.g, clearSun.b, 1f));
+            var extinction = Mathf.Lerp(0.003f, 0.020f, water);
+            var opticalDepth = extinction * thickness * 0.35f /
+                Mathf.Max(0.2f, towardSun.y);
+            var transmission = Mathf.Clamp01(1f - coverage * (1f - Mathf.Exp(-opticalDepth)));
+            _capturedSun.intensity *= transmission;
             _capturedSun.shadows = LightShadows.Soft;
-            _capturedSun.shadowStrength = Mathf.Clamp01(_shadowStrength);
+            _capturedSun.shadowStrength = Mathf.Clamp01(_shadowStrength) * transmission;
 
             if (skyChanged)
             {
@@ -455,6 +483,8 @@ namespace Game.Client.Rendering
             Shader.SetGlobalVector(CLOUD_HORIZON_LIGHT_ID, _previous.CloudHorizonLight);
             Shader.SetGlobalVector(CLOUD_GROUND_LIGHT_ID, _previous.CloudGroundLight);
             Shader.SetGlobalVector(CLOUD_SKY_LIGHT_ID, _previous.CloudSkyLight);
+            Shader.SetGlobalVector(CLOUD_SUN_DIRECTION_ID, _previous.CloudSunDirection);
+            Shader.SetGlobalVector(CLOUD_SUN_LIGHT_ID, _previous.CloudSunLight);
             Destroy(_ownedMaterial);
             _ownedMaterial = null;
             _sourceMaterial = null;
