@@ -29,6 +29,8 @@ Shader "Ninth Age/Cloud"
         _CloudForwardWeight ("Forward Lobe Weight", Range(0, 1)) = 0.65
         _CloudPhaseGain ("Phase Gain", Range(0, 2)) = 0.75
         _CloudMultipleScattering ("Multiple Scattering Fill", Range(0, 1)) = 0.35
+        [Enum(Low,16,Medium,32,High,48,Ultra,64)]
+        _CloudPrimarySamples ("Primary Raymarch Samples", Float) = 32
     }
 
     SubShader
@@ -78,6 +80,7 @@ Shader "Ninth Age/Cloud"
                 float _CloudForwardWeight;
                 float _CloudPhaseGain;
                 float _CloudMultipleScattering;
+                float _CloudPrimarySamples;
             CBUFFER_END
 
             TEXTURE3D(_CloudBaseNoise);
@@ -136,7 +139,9 @@ Shader "Ninth Age/Cloud"
                 float3 sunDirection = sun.direction;
                 float3 sunlight = max(sun.color,0.0);
                 float windOffset = _Time.y*clamp(_CloudWindSpeed,0.0,50.0);
-                float dt = (exitT-enterT)/16.0;
+                int primarySamples = 16 * (int)floor(
+                    clamp(_CloudPrimarySamples,16.0,64.0)/16.0+0.5);
+                float dt = (exitT-enterT)/(float)primarySamples;
                 float3 stepWS = ray*dt;
                 float T = 1.0;
                 float3 L = 0.0;
@@ -150,7 +155,7 @@ Shader "Ninth Age/Cloud"
                 float multipleStrength = saturate(_CloudMultipleScattering)*scatteringBlend;
                 float shadowStrength = saturate(_CloudSelfShadowStrength);
                 bool hasSunlight = any(sunlight > 0.0);
-                [loop] for (int i=0;i<16;++i)
+                [loop] for (int i=0;i<primarySamples;++i)
                 {
                     float t = enterT+(i+0.5)*dt;
                     float3 p = origin+ray*t;
