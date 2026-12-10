@@ -40,19 +40,11 @@ namespace Game.Shared.Data.ClassBehaviours
         {
             Debug.Log($"Generating {amount} mana for {actor.name}");
 
-            var statContainer = actor.GetComponent<ActorStatContainer>();
-            var stat = statContainer.GetStat("mana");
-            var def = ActorStatDefinitionLibrary.Instance.GetDefinition("mana");
-            float newCurrent = Mathf.Max(0f, stat.CurrentValue + amount);
-            statContainer.SetStat("mana", new StatInstance(
-                stat.BaseValue, stat.FlatModifier, stat.PercentModifier,
-                stat.EffectiveMaximum, newCurrent));
+            var resources = actor.GetComponent<ActorResourceContainer>();
+            if (!resources.TryGetResource("mana", out _))
+                return;
 
-            if (def.ReplicationMode == ActorStatReplicationMode.Observers)
-                statContainer.PublishObserverSnapshot(statContainer.BuildSnapshot(ActorStatReplicationMode.Observers));
-            else if (def.ReplicationMode == ActorStatReplicationMode.Owner)
-                statContainer.PublishOwnerSnapshot(actor.Owner.Value, statContainer.BuildSnapshot(ActorStatReplicationMode.Owner));
-
+            resources.AddCurrentValue("mana", amount);
         }
     }
 }

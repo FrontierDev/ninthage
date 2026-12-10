@@ -22,16 +22,12 @@ namespace Game.Shared.Data.ClassBehaviours
         private const float CRITICAL_DAMAGE_PER_TICK = 5f;
         private const float DECAY_DELAY = 6f;      // seconds after last instability cast before decay begins
         private const float DECAY_PER_SECOND = 3f;   // instability lost per second whilst decaying
-        private const float UNSTABLE_SURGE_RATIO = 1.5f;
-        private const float CRITICAL_SURGE_RATIO = 3f;
-        private const float SURGE_DECAY_PER_SECOND = 0.03f; // 3% of max per second
 
         [SerializeField, FormerlySerializedAs("instabilityDamageSchool")] private DamageSchoolDefinition _instabilityDamageSchool;
 
         // Per-actor timestamp of the last instability-generating spell cast.
         // ScriptableObject is shared, so we key by actor instance.
         private readonly Dictionary<Actor, float> _lastInstabilityTime = new();
-        private readonly Dictionary<Actor, float> _lastSpellCastTime = new();
 
         private struct RiftData
         {
@@ -59,11 +55,6 @@ namespace Game.Shared.Data.ClassBehaviours
             _lastInstabilityTime[actor] = float.MaxValue; // no cast yet — decay is immediately eligible but instability is 0 so no-ops
             ActorEndpoint.onServerAddTicker?.Invoke(actor, 1f, float.MaxValue, "sorcerer_instability_decay",
                 OnInstabilityDecayTick, null);
-
-            // Start a permanent 1s ticker that decays surge when not casting.
-            _lastSpellCastTime[actor] = float.MaxValue;
-            ActorEndpoint.onServerAddTicker?.Invoke(actor, 1f, float.MaxValue, "sorcerer_surge_decay",
-                OnSurgeDecayTick, null);
         }
 
         /// <summary>Deactivates Sorcerer event handlers and tickers.</summary>
@@ -72,14 +63,12 @@ namespace Game.Shared.Data.ClassBehaviours
             actor.GetComponent<ActorEvents>().onServerSpellCastComplete -= OnServerSpellCastComplete;
 
             _lastInstabilityTime.Remove(actor);
-            _lastSpellCastTime.Remove(actor);
             _activeRifts.Remove(actor);
 
-            // Remove any active instability/surge tickers.
+            // Remove any active instability and rift tickers.
             ActorEndpoint.onServerRemoveTickerByTag?.Invoke(actor, "sorcerer_instability_decay");
             ActorEndpoint.onServerRemoveTickerByTag?.Invoke(actor, "sorcerer_unstable");
             ActorEndpoint.onServerRemoveTickerByTag?.Invoke(actor, "sorcerer_critical");
-            ActorEndpoint.onServerRemoveTickerByTag?.Invoke(actor, "sorcerer_surge_decay");
             ActorEndpoint.onServerRemoveTickerByTag?.Invoke(actor, "sorcerer_rift");
         }
 
@@ -90,10 +79,6 @@ namespace Game.Shared.Data.ClassBehaviours
             {
                 GenerateInstability(ctx.Caster, 10f);
             }
-
-            // Generate surge based on mana cost and current instability.
-            GenerateSurgeFromSpell(ctx);
-            _lastSpellCastTime[ctx.Caster] = Time.time;
 
             // If the spell has the "rift" tag, pulse an existing rift if present 
             // (placing a new one is handled by a separate spell effect that calls PlaceRift).
@@ -185,77 +170,19 @@ namespace Game.Shared.Data.ClassBehaviours
         private static void ApplyRiftPulseDamage(Actor source, Actor target)
         {
             ActorEndpoint.onServerHostileCombatActivity?.Invoke(source, target);
-            var targetStats = target.GetComponent<ActorStatContainer>();
-            if (targetStats == null) return;
-            if (!targetStats.TryGetStat("health", out var health)) return;
+            var resources = target.GetComponent<ActorResourceContainer>();
+            if (!resources.TryGetResource("health", out var health))
+                return;
 
             const float damage = 10f;
             float previousCurrent = health.CurrentValue;
-            float newCurrent = Mathf.Max(0f, previousCurrent - damage);
-            targetStats.SetStat("health", new StatInstance(
-                health.BaseValue, health.FlatModifier, health.PercentModifier,
-                health.EffectiveMaximum, newCurrent));
-
-            float committedDamage = previousCurrent - targetStats.GetStat("health").CurrentValue;
+            ResourceInstance committed = resources.AddCurrentValue("health", -damage);
+            float committedDamage = previousCurrent - committed.CurrentValue;
             if (committedDamage > 0f)
                 ActorEndpoint.onServerHostileDamageCommitted?.Invoke(source, target);
 
             if (target is NPCActor && !target.isDead)
                 ActorEndpoint.onServerNPCDamaged?.Invoke(target);
-
-            targetStats.PublishObserverSnapshot(targetStats.BuildSnapshot(ActorStatReplicationMode.Observers));
-        }
-
-        /// <summary>
-        /// Generates surge based on the mana cost of a spell and the caster's current instability.
-        /// </summary>
-        /// <param name="ctx"></param>
-        private void GenerateSurgeFromSpell(SpellContext ctx)
-        {
-            var actor = ctx.Caster;
-            var statContainer = actor.GetComponent<ActorStatContainer>();
-            if (statContainer == null) return;
-
-            // Determine current instability tier.
-            var instability = statContainer.GetStat("instability");
-            float maxInstability = instability.EffectiveMaximum > 0f ? instability.EffectiveMaximum : 100f;
-            float instabilityPercent = instability.CurrentValue / maxInstability;
-
-            float surgeRatio;
-            if (instabilityPercent >= CRITICAL_THRESHOLD)
-                surgeRatio = CRITICAL_SURGE_RATIO;
-            else if (instabilityPercent >= UNSTABLE_THRESHOLD)
-                surgeRatio = UNSTABLE_SURGE_RATIO;
-            else
-                return; // No surge outside of unstable/critical.
-
-            // Sum all mana costs that were paid at OnCastEnd (the phase that just completed).
-            float totalManaCost = 0f;
-            foreach (var cost in ctx.Spell.BaseDefinition.BaseResourceCosts)
-            {
-                if (cost.CastPhase != SpellCastPhase.OnCastEnd) continue;
-                if (cost.ResourceType.DefinitionID != "mana") continue;
-                totalManaCost += cost.Amount;
-            }
-
-            if (totalManaCost <= 0f) return;
-
-            float surgeGain = totalManaCost * surgeRatio;
-
-            if (!statContainer.TryGetStat("surge", out var surge)) return;
-
-            float newSurge = Mathf.Min(surge.CurrentValue + surgeGain, surge.EffectiveMaximum);
-            statContainer.SetStat("surge", new StatInstance(
-                surge.BaseValue, surge.FlatModifier, surge.PercentModifier,
-                surge.EffectiveMaximum, newSurge));
-
-            var surgeDef = ActorStatDefinitionLibrary.Instance.GetDefinition("surge");
-            if (surgeDef.ReplicationMode == ActorStatReplicationMode.Observers)
-                statContainer.PublishObserverSnapshot(statContainer.BuildSnapshot(ActorStatReplicationMode.Observers));
-            else if (surgeDef.ReplicationMode == ActorStatReplicationMode.Owner)
-                statContainer.PublishOwnerSnapshot(actor.Owner.Value, statContainer.BuildSnapshot(ActorStatReplicationMode.Owner));
-
-            Debug.Log($"Surge generated: {surgeGain} ({totalManaCost} mana × {surgeRatio} ratio) for {actor.Name}");
         }
 
         /// <summary>
@@ -270,23 +197,14 @@ namespace Game.Shared.Data.ClassBehaviours
 
             _lastInstabilityTime[actor] = Time.time;
 
-            var statContainer = actor.GetComponent<ActorStatContainer>();
-            var stat = statContainer.GetStat("instability");
-            var def = ActorStatDefinitionLibrary.Instance.GetDefinition("instability");
+            var resources = actor.GetComponent<ActorResourceContainer>();
+            ResourceInstance previous = resources.GetResource("instability");
+            ResourceInstance committed = resources.AddCurrentValue("instability", amount);
 
-            float maxInstability = stat.EffectiveMaximum > 0f ? stat.EffectiveMaximum : 100f;
-            float oldPercent = stat.CurrentValue / maxInstability;
-            float newCurrent = Mathf.Clamp(stat.CurrentValue + amount, 0f, stat.EffectiveMaximum);
-            float newPercent = newCurrent / maxInstability;
-
-            statContainer.SetStat("instability", new StatInstance(
-                stat.BaseValue, stat.FlatModifier, stat.PercentModifier,
-                stat.EffectiveMaximum, newCurrent));
-
-            if (def.ReplicationMode == ActorStatReplicationMode.Observers)
-                statContainer.PublishObserverSnapshot(statContainer.BuildSnapshot(ActorStatReplicationMode.Observers));
-            else if (def.ReplicationMode == ActorStatReplicationMode.Owner)
-                statContainer.PublishOwnerSnapshot(actor.Owner.Value, statContainer.BuildSnapshot(ActorStatReplicationMode.Owner));
+            float oldPercent = previous.EffectiveMaximum > 0f
+                ? previous.CurrentValue / previous.EffectiveMaximum : 0f;
+            float newPercent = committed.EffectiveMaximum > 0f
+                ? committed.CurrentValue / committed.EffectiveMaximum : 0f;
 
             UpdateInstabilityState(actor, oldPercent, newPercent);
         }
@@ -330,58 +248,17 @@ namespace Game.Shared.Data.ClassBehaviours
             if (!_lastInstabilityTime.TryGetValue(actor, out float lastTime)) return;
             if (Time.time - lastTime < DECAY_DELAY) return;
 
-            var statContainer = actor.GetComponent<ActorStatContainer>();
-            if (statContainer == null) return;
+            var resources = actor.GetComponent<ActorResourceContainer>();
+            ResourceInstance previous = resources.GetResource("instability");
+            if (previous.CurrentValue <= 0f)
+                return;
 
-            var stat = statContainer.GetStat("instability");
-            if (stat.CurrentValue <= 0f) return;
-
-            var def = ActorStatDefinitionLibrary.Instance.GetDefinition("instability");
-            float maxInstability = stat.EffectiveMaximum > 0f ? stat.EffectiveMaximum : 100f;
-            float oldPercent = stat.CurrentValue / maxInstability;
-            float newCurrent = Mathf.Max(0f, stat.CurrentValue - DECAY_PER_SECOND);
-            float newPercent = newCurrent / maxInstability;
-
-            statContainer.SetStat("instability", new StatInstance(
-                stat.BaseValue, stat.FlatModifier, stat.PercentModifier,
-                stat.EffectiveMaximum, newCurrent));
-
-            if (def.ReplicationMode == ActorStatReplicationMode.Observers)
-                statContainer.PublishObserverSnapshot(statContainer.BuildSnapshot(ActorStatReplicationMode.Observers));
-            else if (def.ReplicationMode == ActorStatReplicationMode.Owner)
-                statContainer.PublishOwnerSnapshot(actor.Owner.Value, statContainer.BuildSnapshot(ActorStatReplicationMode.Owner));
+            float oldPercent = previous.CurrentValue / previous.EffectiveMaximum;
+            ResourceInstance committed = resources.AddCurrentValue("instability", -DECAY_PER_SECOND);
+            float newPercent = committed.EffectiveMaximum > 0f
+                ? committed.CurrentValue / committed.EffectiveMaximum : 0f;
 
             UpdateInstabilityState(actor, oldPercent, newPercent);
-        }
-
-        /// <summary>
-        /// Handles surge decay when not casting, based on time since last spell cast.
-        /// </summary>
-        /// <param name="actor"></param>
-        private void OnSurgeDecayTick(Actor actor)
-        {
-            if (actor == null) return;
-            if (!_lastSpellCastTime.TryGetValue(actor, out float lastCast)) return;
-            if (Time.time - lastCast < DECAY_DELAY) return;
-
-            var statContainer = actor.GetComponent<ActorStatContainer>();
-            if (statContainer == null) return;
-
-            if (!statContainer.TryGetStat("surge", out var surge)) return;
-            if (surge.CurrentValue <= 0f) return;
-
-            float decayAmount = surge.EffectiveMaximum * SURGE_DECAY_PER_SECOND;
-            float newSurge = Mathf.Max(0f, surge.CurrentValue - decayAmount);
-
-            statContainer.SetStat("surge", new StatInstance(
-                surge.BaseValue, surge.FlatModifier, surge.PercentModifier,
-                surge.EffectiveMaximum, newSurge));
-
-            var surgeDef = ActorStatDefinitionLibrary.Instance.GetDefinition("surge");
-            if (surgeDef.ReplicationMode == ActorStatReplicationMode.Observers)
-                statContainer.PublishObserverSnapshot(statContainer.BuildSnapshot(ActorStatReplicationMode.Observers));
-            else if (surgeDef.ReplicationMode == ActorStatReplicationMode.Owner)
-                statContainer.PublishOwnerSnapshot(actor.Owner.Value, statContainer.BuildSnapshot(ActorStatReplicationMode.Owner));
         }
 
         /// <summary>
@@ -392,14 +269,8 @@ namespace Game.Shared.Data.ClassBehaviours
         private void ApplyInstabilityDamage(Actor actor, float damage)
         {
             if (actor == null) return;
-            var statContainer = actor.GetComponent<ActorStatContainer>();
-            if (statContainer == null) return;
-            if (!statContainer.TryGetStat("health", out var health)) return;
-
-            float newCurrent = Mathf.Max(0f, health.CurrentValue - damage);
-            statContainer.SetStat("health", new StatInstance(
-                health.BaseValue, health.FlatModifier, health.PercentModifier,
-                health.EffectiveMaximum, newCurrent));
+            var resources = actor.GetComponent<ActorResourceContainer>();
+            resources.AddCurrentValue("health", -damage);
 
             actor.PublishCombatLogToTarget(actor.Owner.Value, new CombatLogEntry
             {
@@ -413,8 +284,6 @@ namespace Game.Shared.Data.ClassBehaviours
                     ? new() { _instabilityDamageSchool }
                     : new()
             });
-
-            statContainer.PublishObserverSnapshot(statContainer.BuildSnapshot(ActorStatReplicationMode.Observers));
         }
     }
 }
