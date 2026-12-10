@@ -66,33 +66,6 @@ namespace Game.Shared
         public float SpellCastRangeTickBuffer = 2.0f; // Extra range buffer to account for movement and latency
         /// <summary>Gets or sets the spell range buffer used at cast end.</summary>
         public float SpellCastRangeEndBuffer = 5.0f; // Additional buffer for the final range check at cast end
-        /// <summary>Gets or sets the optional spell hit chance stat.</summary>
-        public ActorStatDefinition SpellHitChanceStat; // Optional stat to determine hit chance for damaging spells
-        /// <summary>Gets or sets the optional melee hit chance stat.</summary>
-        public ActorStatDefinition MeleeHitChanceStat; // Optional stat to determine hit chance for melee attacks
-        /// <summary>Gets or sets the optional ranged hit chance stat.</summary>
-        public ActorStatDefinition RangedHitChanceStat; // Optional stat to determine hit chance for ranged attacks
-        /// <summary>Gets or sets the base miss chance percentage.</summary>
-        public float BaseMissChance = 5f; // Base miss chance percentage if no stat is defined
-        /// <summary>Gets or sets the miss chance penalty per level difference.</summary>
-        public float MissChancePerLevelPenalty = 1f; // Additional miss chance per level difference between caster and target
-        /// <summary>Gets or sets the maximum miss chance percentage.</summary>
-        public float MaximumMissChance = 99f;
-        /// <summary>Gets or sets the melee critical chance stat.</summary>
-        public ActorStatDefinition MeleeCritChanceStat;
-        /// <summary>Gets or sets the ranged critical chance stat.</summary>
-        public ActorStatDefinition RangedCritChanceStat;
-        /// <summary>Gets or sets the spell critical chance stat.</summary>
-        public ActorStatDefinition SpellCritChanceStat;
-        /// <summary>Gets or sets the optional critical resistance stat.</summary>
-        public ActorStatDefinition CritResistanceStat; // Optional stat to reduce incoming crit chance
-        /// <summary>Gets or sets the base critical chance percentage.</summary>
-        public float BaseCritChance = 5f;
-        /// <summary>Gets or sets the critical chance penalty per level.</summary>
-        public float CritChancePerLevelPenalty = 1f; // Crit chance reduction per level the target is above you
-        /// <summary>Gets or sets the critical damage multiplier.</summary>
-        public float CritDamageMultiplier = 1.5f;
-
         /// <summary>Gets or sets the global cooldown duration.</summary>
         public float GlobalCooldownDuration = 1.0f;
 
