@@ -105,7 +105,10 @@ namespace Game.Shared.Runtime.Actors
                 _knownSpellIDs.Add(spellID);
 
             if (!_spells.ContainsKey(spellID))
-                _spells.Add(spellID, new SpellOverride(spellDef));
+            {
+                RegisterSpellOverride(spellID, spellDef);
+                RecalculateOverrides();
+            }
         }
 
         /// <summary>Loads known spells and their default runtime modifiers.</summary>
