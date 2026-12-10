@@ -1918,9 +1918,11 @@ namespace Game.Server.Core
             }
 
             for (int i = 0; i < contexts.Count; i++)
+                RemoveAuraHaste(instanceIDs[i], contexts[i]);
+
+            for (int i = 0; i < contexts.Count; i++)
             {
                 AuraContext context = contexts[i];
-                RemoveAuraHaste(instanceIDs[i], context);
                 if (hasCurrentActor && context.Definition.HastePercentagePerStack > 0f)
                 {
                     NetworkingPerformanceMetrics.RecordCombatCriticalObserverPublication(currentActor.GetComponent<NetworkIdentity>());
