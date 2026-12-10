@@ -91,6 +91,9 @@ namespace Game.Shared.Runtime.Actors
             return level.value;
         }
 
+        /// <summary>Gets the creature classification of a player character.</summary>
+        public override CreatureType GetCreatureType() => CreatureType.Humanoid;
+
         /// <summary>Gets the player's combat faction.</summary>
         public override FactionDefinition GetCombatFaction()
         {

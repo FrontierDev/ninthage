@@ -1,4 +1,5 @@
 using PurrNet;
+using Game.Shared.Data;
 using Game.Shared.Runtime;
 using UnityEngine;
 using UnityEngine.AI;
@@ -15,6 +16,7 @@ namespace Game.Shared.Runtime.Actors
         [FormerlySerializedAs("NpcID")]
         public string NPCID = null;
         [SerializeField, FormerlySerializedAs("DisplayName")] private string _displayName = "";
+        [SerializeField] private CreatureType _creatureType;
         [SerializeField, Range(1, 100)] public (int, int) levelRange = (1, 1);
 
         [SerializeField] public readonly SyncVar<int> level = new();
@@ -41,6 +43,9 @@ namespace Game.Shared.Runtime.Actors
         {
             return string.IsNullOrEmpty(_displayName) ? base.GetName() : _displayName;
         }
+
+        /// <summary>Gets the NPC's authored broad creature classification.</summary>
+        public override CreatureType GetCreatureType() => _creatureType;
 
         /// <summary>Gets the NPC's current level.</summary>
         public override int GetLevel()

@@ -406,6 +406,7 @@ namespace Game.Editor.Windows
                     }
                 }
                 EditorGUILayout.EndHorizontal();
+                EditorGUILayout.PropertyField(actorSO.FindProperty("_creatureType"), new GUIContent("Creature Type"));
             }
             else
             {

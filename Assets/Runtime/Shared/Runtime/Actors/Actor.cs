@@ -353,6 +353,9 @@ namespace Game.Shared.Runtime.Actors
             return 1;
         }
 
+        /// <summary>Gets the actor's broad creature classification.</summary>
+        public virtual CreatureType GetCreatureType() => CreatureType.None;
+
         /// <summary>Gets the faction used for combat relations.</summary>
         public virtual FactionDefinition GetCombatFaction()
         {
