@@ -39,10 +39,11 @@ namespace Game.Shared.Data
         /// <summary>Gets the stat icon.</summary>
         public Sprite Icon => _icon;
 
-        [DefinitionEditorField("General", 0, 40)]
+        [DefinitionEditorField("General", 0, 40, ReadOnly = true,
+            Label = "Category", Tooltip = "New actor stats are attributes. Author resources in Data > Resource Definitions.")]
         [SerializeField]
         [FormerlySerializedAs("category")]
-        private ActorStatCategory _category;
+        private ActorStatCategory _category = ActorStatCategory.Attribute;
 
         [DefinitionEditorField("Base Value", 10, 20)]
         [SerializeField]
@@ -64,32 +65,38 @@ namespace Game.Shared.Data
         [FormerlySerializedAs("multiplier")]
         private float _multiplier = 0f;
 
-        [DefinitionEditorField("Base Value", 10, 60)]
+        [DefinitionEditorField("Base Value", 10, 60, ReadOnly = true,
+            ShowWhenField = nameof(_category), ShowWhenValues = new[] { nameof(ActorStatCategory.Resource) })]
         [SerializeField]
         [FormerlySerializedAs("startsAtZero")]
         private bool _startsAtZero;
 
-        [DefinitionEditorField("Regeneration", 20, 20)]
+        [DefinitionEditorField("Regeneration", 20, 20, ReadOnly = true,
+            ShowWhenField = nameof(_category), ShowWhenValues = new[] { nameof(ActorStatCategory.Resource) })]
         [SerializeField]
         [FormerlySerializedAs("regenMode")]
         private ActorStatBaseValueMode _regenMode;
 
-        [DefinitionEditorField("Regeneration", 20, 30, ShowWhenField = nameof(_regenMode), ShowWhenValues = new string[] { nameof(ActorStatBaseValueMode.Fixed) })]
+        [DefinitionEditorField("Regeneration", 20, 30, ReadOnly = true,
+            ShowWhenField = nameof(_category), ShowWhenValues = new[] { nameof(ActorStatCategory.Resource) })]
         [SerializeField]
         [FormerlySerializedAs("regenPerSecond")]
         private float _regenPerSecond;
 
-        [DefinitionEditorField("Regeneration", 20, 40, ShowWhenField = nameof(_regenMode), ShowWhenValues = new string[] { nameof(ActorStatBaseValueMode.Derived) })]
+        [DefinitionEditorField("Regeneration", 20, 40, ReadOnly = true,
+            ShowWhenField = nameof(_category), ShowWhenValues = new[] { nameof(ActorStatCategory.Resource) })]
         [SerializeField]
         [FormerlySerializedAs("regenSourceStat")]
         private ActorStatDefinition _regenSourceStat;
 
-        [DefinitionEditorField("Regeneration", 20, 50, ShowWhenField = nameof(_regenMode), ShowWhenValues = new string[] { nameof(ActorStatBaseValueMode.Derived) })]
+        [DefinitionEditorField("Regeneration", 20, 50, ReadOnly = true,
+            ShowWhenField = nameof(_category), ShowWhenValues = new[] { nameof(ActorStatCategory.Resource) })]
         [SerializeField]
         [FormerlySerializedAs("regenMultiplier")]
         private float _regenMultiplier = 0f;
 
-        [DefinitionEditorField("Regeneration", 20, 60)]
+        [DefinitionEditorField("Regeneration", 20, 60, ReadOnly = true,
+            ShowWhenField = nameof(_category), ShowWhenValues = new[] { nameof(ActorStatCategory.Resource) })]
         [SerializeField]
         private ActorStatOfflinePolicy _offlinePolicy = ActorStatOfflinePolicy.Unchanged;
 
