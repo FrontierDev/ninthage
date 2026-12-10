@@ -749,7 +749,8 @@ namespace Game.Server.Core
             ServerResourceManager.Instance.ApplyOfflineResourcePolicies(
                 playerActor,
                 session.PersistenceState.Resources,
-                DateTimeOffset.UtcNow);
+                DateTimeOffset.UtcNow,
+                session.PersistenceState.IsDead);
             ServerCooldownManager.Instance.RestorePersistentCooldowns(
                 playerActor.ID,
                 session.PersistenceState.Cooldowns,

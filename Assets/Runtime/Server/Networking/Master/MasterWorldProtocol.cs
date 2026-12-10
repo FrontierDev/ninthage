@@ -28,6 +28,7 @@ namespace Game.Server.Networking.Master
             GameplayContentManifestHashMismatch = 16,
             InvalidClientHost = 17,
             InvalidClientPort = 18,
+            PersistenceContractVersionMismatch = 19,
         }
 
         /// <summary>Canonical outcomes for a World Server lease request.</summary>
@@ -70,6 +71,10 @@ namespace Game.Server.Networking.Master
 
             [JsonProperty("clientPort")]
             public int ClientPort { get; set; }
+
+            /// <summary>Gets or sets the compiled persistence contract identity.</summary>
+            [JsonProperty("persistenceContractVersion")]
+            public int PersistenceContractVersion { get; set; }
         }
 
         /// <summary>Client compatibility requirements projected from the accepted Release Manifest.</summary>

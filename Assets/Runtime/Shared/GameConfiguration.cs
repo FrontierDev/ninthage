@@ -75,6 +75,17 @@ namespace Game.Shared
         [SerializeField] private float _resistanceMitigationExponent;
         [SerializeField] private List<float> _resistanceMitigationTable = new();
 
+        /// <summary>Gets the fraction of effective Health used for player Injury capacity.</summary>
+        public float PlayerInjuryCapFraction = 1f;
+        /// <summary>Gets the base player Injury generation coefficient.</summary>
+        public float PlayerInjuryGenerationCoefficient = 0.25f;
+        /// <summary>Gets the target-wide Injury generation diminishing coefficient.</summary>
+        public float InjuryDiminishingCoefficient = 0.9f;
+        /// <summary>Gets the maximum Injury Healing conversion fraction.</summary>
+        public float InjuryHealingConversionCeiling = 0.10f;
+        /// <summary>Gets the Injury Healing half-saturation rating.</summary>
+        public float InjuryHealingHalfSaturation = 4000f;
+
         [Header("Server Simulation Settings")]
         [SerializeField]
         /// <summary>Gets or sets the authoritative server simulation tick duration in seconds.</summary>
@@ -229,6 +240,19 @@ namespace Game.Shared
             if (_resistanceMitigationTable[0] != _resistanceMitigationMinLevelK
                 || _resistanceMitigationTable[count - 1] != _resistanceMitigationMaxLevelK)
                 throw new InvalidOperationException("_resistanceMitigationTable endpoints must match the authored coefficients.");
+        }
+
+        /// <summary>Validates authored Injury conversion and capacity parameters.</summary>
+        public void ValidateInjuryConfiguration()
+        {
+            if (!(PlayerInjuryCapFraction >= 0f && PlayerInjuryCapFraction <= 1f)
+                || !float.IsFinite(PlayerInjuryGenerationCoefficient)
+                || PlayerInjuryGenerationCoefficient < 0f
+                || !(InjuryDiminishingCoefficient >= 0f && InjuryDiminishingCoefficient <= 1f)
+                || !(InjuryHealingConversionCeiling >= 0f && InjuryHealingConversionCeiling <= 1f))
+                throw new InvalidOperationException("Invalid Injury configuration.");
+
+            ValidatePositiveFinite(InjuryHealingHalfSaturation, nameof(InjuryHealingHalfSaturation));
         }
 
         private static void ValidatePositiveFinite(float value, string settingName)

@@ -29,20 +29,86 @@ MonoBehaviour:
   MaxFallSpeed: 50
   SpellCastRangeTickBuffer: 2
   SpellCastRangeEndBuffer: 5
-  SpellHitChanceStat: {fileID: 0}
-  MeleeHitChanceStat: {fileID: 0}
-  RangedHitChanceStat: {fileID: 0}
-  BaseMissChance: 5
-  MissChancePerLevelPenalty: 1
-  MaximumMissChance: 99
-  MeleeCritChanceStat: {fileID: 0}
-  RangedCritChanceStat: {fileID: 0}
-  SpellCritChanceStat: {fileID: 0}
-  CritResistanceStat: {fileID: 0}
-  BaseCritChance: 5
-  CritChancePerLevelPenalty: 1
-  CritDamageMultiplier: 1.5
   GlobalCooldownDuration: 1
+  _resistanceMitigationMinLevelK: 22.5
+  _resistanceMitigationMaxLevelK: 1500
+  _resistanceMitigationExponent: 1.75
+  _resistanceMitigationTable:
+  - 22.5
+  - 23.39442
+  - 25.50846
+  - 28.61651
+  - 32.61921
+  - 37.45337
+  - 43.07341
+  - 49.44407
+  - 56.536827
+  - 64.32789
+  - 72.79694
+  - 81.926315
+  - 91.700424
+  - 102.105385
+  - 113.12868
+  - 124.75894
+  - 136.98578
+  - 149.79965
+  - 163.1917
+  - 177.15372
+  - 191.67807
+  - 206.75757
+  - 222.3855
+  - 238.55548
+  - 255.26155
+  - 272.49805
+  - 290.25952
+  - 308.54092
+  - 327.3373
+  - 346.64407
+  - 366.4567
+  - 386.77097
+  - 407.58273
+  - 428.8881
+  - 450.68326
+  - 472.9646
+  - 495.72858
+  - 518.9718
+  - 542.69104
+  - 566.8831
+  - 591.5449
+  - 616.6736
+  - 642.2661
+  - 668.3198
+  - 694.832
+  - 721.7999
+  - 749.2211
+  - 777.0931
+  - 805.41345
+  - 834.17975
+  - 863.38983
+  - 893.0413
+  - 923.13214
+  - 953.6601
+  - 984.62317
+  - 1016.0192
+  - 1047.8464
+  - 1080.1028
+  - 1112.7864
+  - 1145.8953
+  - 1179.4279
+  - 1213.3822
+  - 1247.7566
+  - 1282.5493
+  - 1317.7588
+  - 1353.3832
+  - 1389.4211
+  - 1425.871
+  - 1462.7311
+  - 1500
+  PlayerInjuryCapFraction: 1
+  PlayerInjuryGenerationCoefficient: 0.25
+  InjuryDiminishingCoefficient: 0.9
+  InjuryHealingConversionCeiling: 0.1
+  InjuryHealingHalfSaturation: 4000
   ServerSimulationTickDuration: 0.05
   ServerSimulationMaxCatchUpTicks: 4
   NPCAggroDecisionIntervalSeconds: 0.2

@@ -207,7 +207,7 @@ namespace Game.Server.Services
                         startingFacing.z,
                         startingFacing.w,
                         safeReturnLocationID),
-                    Array.Empty<CharacterCreationPersistenceCommand.InitialResource>(),
+                    new[] { new CharacterCreationPersistenceCommand.InitialResource("injury", 0f) },
                     abilities.ToArray(),
                     weaponSkills.ToArray(),
                     reputations.ToArray(),

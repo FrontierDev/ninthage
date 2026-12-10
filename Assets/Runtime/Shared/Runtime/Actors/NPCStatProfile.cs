@@ -30,6 +30,10 @@ namespace Game.Shared.Runtime.Actors
         /// <summary>Gets the NPC's authored intrinsic resource capacities.</summary>
         public IReadOnlyList<ResourceCapacityEntry> ResourceCapacities => _resourceCapacities;
 
+        [SerializeField, Range(0f, 1f)] private float _injuryCapFraction;
+        /// <summary>Gets the fraction of effective Health used for NPC Injury capacity.</summary>
+        public float InjuryCapFraction => _injuryCapFraction;
+
         [SerializeField, FormerlySerializedAs("mainHandDPS")] private float _mainHandDPS = 1;
         [SerializeField, FormerlySerializedAs("offHandDPS")] private float _offHandDPS = 0;
         [SerializeField, FormerlySerializedAs("mainHandSwingSpeed")] private float _mainHandSwingSpeed = 2.0f;

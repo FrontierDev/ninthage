@@ -1,0 +1,30 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 094c692ff1cf4bcb8045b7f3d2eac620, type: 3}
+  m_Name: Resource_injury
+  m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ResourceDefinition
+  _definitionID: injury
+  _displayName: Injury
+  _icon: {fileID: 0}
+  _description: Accumulated injury reduces ordinary Health restoration.
+  _barColor: {r: 1, g: 1, b: 1, a: 1}
+  _isSpecial: 0
+  _replicationMode: 2
+  _tags:
+  - general
+  - resource
+  _startsAtZero: 1
+  _regenMode: 0
+  _regenPerSecond: 0
+  _regenSourceStat: {fileID: 0}
+  _regenMultiplier: 0
+  _offlinePolicy: 0

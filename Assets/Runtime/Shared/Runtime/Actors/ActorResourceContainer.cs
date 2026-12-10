@@ -70,6 +70,8 @@ namespace Game.Shared.Runtime.Actors
         {
             if (resource == null)
                 throw new ArgumentNullException(nameof(resource));
+            if (resource.DefinitionID == "injury")
+                throw new ArgumentException("Injury capacity is derived from Health.", nameof(resource));
             if (float.IsNaN(flatModifier) || float.IsInfinity(flatModifier))
                 throw new ArgumentOutOfRangeException(nameof(flatModifier));
             if (float.IsNaN(percentModifier) || float.IsInfinity(percentModifier))
@@ -145,6 +147,9 @@ namespace Game.Shared.Runtime.Actors
 
             if (actor is PlayerActor && !initialResources.ContainsKey(RESOURCE_HEALTH))
                 throw new InvalidOperationException($"Player '{actor.Name}' requires a Health resource.");
+
+            if (initialResources.ContainsKey(RESOURCE_HEALTH) != initialResources.ContainsKey("injury"))
+                throw new InvalidOperationException("Health and Injury resource membership must be initialized together.");
 
             foreach (var entry in initialResources)
                 _resources.Add(entry.Key, entry.Value);
@@ -232,6 +237,8 @@ namespace Game.Shared.Runtime.Actors
             {
                 Debug.Log($"{_actor.Name} has died.");
                 _actor.isDead = true;
+                if (_resources["injury"].CurrentValue > 0f)
+                    SetCurrentValue("injury", 0f);
                 ActorEndpoint.onServerStopAutoAttack?.Invoke(_actor);
                 ActorEndpoint.onActorDeath?.Invoke(_actor);
                 committed = _resources[resourceID];

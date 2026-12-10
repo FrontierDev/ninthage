@@ -21,6 +21,7 @@ namespace Game.Server.Networking.Master
         private const string REGISTER_PATH = "world/v1/register";
         private const string HEARTBEAT_PATH = "world/v1/heartbeat";
         private const string UNREGISTER_PATH = "world/v1/unregister";
+        private const int PERSISTENCE_CONTRACT_VERSION = 1;
 
         private readonly HttpClient _httpClient;
 
@@ -101,7 +102,8 @@ namespace Game.Server.Networking.Master
                 GameplayContentRevision = ReleaseIdentity.GameplayContentRevision,
                 GameplayContentManifestHash = ReleaseIdentity.GameplayContentManifestHash,
                 ClientHost = ClientHost,
-                ClientPort = ClientPort
+                ClientPort = ClientPort,
+                PersistenceContractVersion = PERSISTENCE_CONTRACT_VERSION
             };
             (HttpStatusCode statusCode, string responseBody) = await PostJsonAsync(
                 REGISTER_PATH,
@@ -325,6 +327,7 @@ namespace Game.Server.Networking.Master
                 MasterWorldProtocol.RegistrationResult.ProtocolVersionMismatch => HttpStatusCode.Conflict,
                 MasterWorldProtocol.RegistrationResult.GameplayContentRevisionMismatch => HttpStatusCode.Conflict,
                 MasterWorldProtocol.RegistrationResult.GameplayContentManifestHashMismatch => HttpStatusCode.Conflict,
+                MasterWorldProtocol.RegistrationResult.PersistenceContractVersionMismatch => HttpStatusCode.Conflict,
                 _ => throw new InvalidOperationException("The Master registration response has an unknown result.")
             };
 

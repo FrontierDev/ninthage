@@ -261,7 +261,7 @@ namespace Game.Shared.Data
             var keys = new HashSet<ResourceDefinition>();
             foreach (var curve in _resourceCurves)
             {
-                if (curve == null || !curve.HasValidTable() || !keys.Add(curve.Resource))
+                if (curve == null || !curve.HasValidTable() || curve.Resource.DefinitionID == "injury" || !keys.Add(curve.Resource))
                 {
                     Debug.LogError($"[{GetType().Name}] Class '{DefinitionID}' has an invalid or duplicate resource curve");
                     return false;

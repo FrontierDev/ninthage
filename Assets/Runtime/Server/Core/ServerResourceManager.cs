@@ -1,5 +1,6 @@
 using Debug = Game.Shared.Utility.FormattedDebug;
 using Game.Server.Networking.Master;
+using Game.Shared;
 using Game.Shared.Data;
 using Game.Shared.Networking;
 using Game.Shared.Runtime.Actors;
@@ -16,6 +17,7 @@ namespace Game.Server.Core
     {
         private const float REGEN_TICK_INTERVAL = 1f;
         private const string RESOURCE_HEALTH = "health";
+        private const string RESOURCE_INJURY = "injury";
         private const string RESOURCE_MANA = "mana";
         private const string STAT_HEALTH_RECOVERY = "hp_regen";
         private const string STAT_MANA_RECOVERY = "mana_regen";
@@ -57,6 +59,13 @@ namespace Game.Server.Core
             ResourceDefinition health = ResourceDefinitionLibrary.Instance.GetDefinition(RESOURCE_HEALTH);
             if (health == null || health.OfflinePolicy != ResourceOfflinePolicy.Unchanged)
                 throw new InvalidOperationException("Health must use the Unchanged offline policy.");
+
+            var injury = ResourceDefinitionLibrary.Instance.GetDefinition(RESOURCE_INJURY);
+            if (injury == null || !injury.StartsAtZero
+                || injury.OfflinePolicy != ResourceOfflinePolicy.Unchanged
+                || injury.RegenMode != ResourceRegenMode.Fixed || injury.RegenPerSecond != 0f
+                || injury.ReplicationMode != ResourceReplicationMode.Observers)
+                throw new InvalidOperationException("Injury requires zero initial value, zero fixed regeneration, Unchanged offline policy and observer replication.");
 
             foreach (var definition in ClassDefinitionLibrary.Instance.GetAllDefinitions())
             {
@@ -158,6 +167,17 @@ namespace Game.Server.Core
         /// <param name="actor">The non-player actor whose ordinary stats are initialized.</param>
         public void InitializeNPCResources(Actor actor)
         {
+            var profile = actor.GetComponent<NPCStatProfile>();
+            if (profile != null)
+            {
+                if (!(profile.InjuryCapFraction >= 0f && profile.InjuryCapFraction <= 1f))
+                    throw new InvalidOperationException("Invalid NPC Injury cap fraction.");
+
+                foreach (var entry in profile.ResourceCapacities)
+                    if (entry.Resource.DefinitionID == RESOURCE_INJURY)
+                        throw new InvalidOperationException("NPC Injury capacity is derived from Health.");
+            }
+
             var initialResources = ResolveNPCResources(actor);
             actor.GetComponent<ActorResourceContainer>().InitializeResources(initialResources);
         }
@@ -169,7 +189,8 @@ namespace Game.Server.Core
         internal void ApplyOfflineResourcePolicies(
             PlayerActor actor,
             MasterPersistenceProtocol.CharacterResourceState[] resources,
-            DateTimeOffset observedAtUtc)
+            DateTimeOffset observedAtUtc,
+            bool isDead)
         {
             var container = actor.GetComponent<ActorResourceContainer>();
             var stats = actor.GetComponent<ActorStatContainer>();
@@ -218,8 +239,13 @@ namespace Game.Server.Core
                 }
 
                 pendingChanges.Add(row.ResourceDefinitionID,
-                    (float)Math.Max(0d, Math.Min(resource.EffectiveMaximum, resolved)));
+                    row.ResourceDefinitionID == RESOURCE_INJURY && isDead
+                        ? 0f
+                        : (float)Math.Max(0d, Math.Min(resource.EffectiveMaximum, resolved)));
             }
+
+            if (!pendingChanges.ContainsKey(RESOURCE_INJURY))
+                throw new InvalidOperationException("Required saved Injury resource is missing.");
 
             container.RestoreCurrentValues(pendingChanges);
         }
@@ -325,6 +351,8 @@ namespace Game.Server.Core
             foreach (ResourceDefinition definition in registration.Definitions)
             {
                 string resourceID = definition.DefinitionID;
+                if (resourceID == RESOURCE_INJURY)
+                    continue;
                 ResourceInstance resource = registration.Resources.GetResource(resourceID);
                 float value = definition.StartsAtZero ? 0f : resource.EffectiveMaximum;
                 bool mayInvokeDeath = resourceID == RESOURCE_HEALTH && value <= 0f && !actor.isDead;
@@ -421,6 +449,18 @@ namespace Game.Server.Core
                 : 0f;
         }
 
+        private static void AddInjuryCapacity(
+            Dictionary<string, ResourceInstance> resources, float fraction)
+        {
+            if (!resources.TryGetValue(RESOURCE_HEALTH, out var health))
+                return;
+
+            resources.Add(RESOURCE_INJURY, new ResourceInstance(
+                health.IntrinsicMaximum * fraction,
+                health.EffectiveMaximum * fraction,
+                0f));
+        }
+
         private Dictionary<string, ResourceInstance> ResolvePlayerResources(PlayerActor actor)
         {
             var definition = ClassDefinitionLibrary.Instance.GetDefinition(actor.CharacterData.ClassID);
@@ -437,6 +477,8 @@ namespace Game.Server.Core
                     resource, curve.Capacities[levelIndex],
                     contribution.Flat, contribution.Percent));
             }
+
+            AddInjuryCapacity(resources, GameConfigurationManager.Config.PlayerInjuryCapFraction);
 
             return resources;
         }
@@ -457,6 +499,8 @@ namespace Game.Server.Core
                 resources.Add(resource.DefinitionID, ResolveCapacity(
                     resource, entry.Value, contribution.Flat, contribution.Percent));
             }
+
+            AddInjuryCapacity(resources, profile.InjuryCapFraction);
 
             return resources;
         }

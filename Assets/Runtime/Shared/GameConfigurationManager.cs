@@ -41,6 +41,7 @@ namespace Game.Shared
             config.ValidateSpatialConfiguration();
             config.ValidateSessionLifecycleConfiguration();
             config.ValidateResistanceMitigationConfiguration();
+            config.ValidateInjuryConfiguration();
 
             _config = config;
             _initialized = true;

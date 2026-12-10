@@ -241,7 +241,8 @@ namespace Game.Shared.Data
                     || float.IsNaN(entry.Value) || float.IsInfinity(entry.Value))
                     return false;
 
-                if (_itemType == ItemType.Weapon && entry.Resource.DefinitionID == "health")
+                if (entry.Resource.DefinitionID == "injury"
+                    || (_itemType == ItemType.Weapon && entry.Resource.DefinitionID == "health"))
                     return false;
             }
 
