@@ -411,7 +411,7 @@ Stat rarity is availability/allocation, not item rarity or a mandatory tooltip c
 
 All seven Resistances share the same numerical scale (reference 250–1000 specialised values at 70) and formula. Ordinary non-physical resistances typically 0–100 per school. Physical Resistance commonly appears on armour; Light/Medium/Heavy full sets target 250/500/1000. Non-physical Resistance on armour normally trades some Physical Resistance, not an unbudgeted extra. Bonus attack-family Defence generally trades general Defence. Dodge/Parry/Block modify active opportunities; no passive avoidance ratings or Deflection.
 
-Healing Power increases raw healing, Injury Healing removes Injury during qualifying healing, Injury Recovery passively removes Injury; no intrinsic Injury Recovery. Health and Mana Recovery are Uncommon, measured per five seconds; Injury Recovery is Rare. No independent Hit/Critical/Healing Critical/Critical Resistance/Haste item stats. Haste only from abilities, auras, talents; no general item cooldown reduction. Movement Speed, Threat Generation/Reduction, Leech, Healing Received, Control Resistance, Resource Cost Reduction and class-specific utility may be explicit special effects rather than routine stat allocations. Preserve slot restrictions, weapon Health prohibition and authored class/resource applicability.
+Healing Power increases raw healing, Injury Healing removes Injury from raw positive healing independently of effective Health restored, and Injury Recovery removes absolute Injury per five seconds while online and alive; no intrinsic or offline Injury Recovery. Injury suppresses both intrinsic and explicit Health Recovery. Death clears Injury. See Combat System PDD §17. Health and Mana Recovery are Uncommon, measured per five seconds; Injury Recovery is Rare. No independent Hit/Critical/Healing Critical/Critical Resistance/Haste item stats. Haste only from abilities, auras, talents; no general item cooldown reduction. Movement Speed, Threat Generation/Reduction, Leech, Healing Received, Control Resistance, Resource Cost Reduction and class-specific utility may be explicit special effects rather than routine stat allocations. Preserve slot restrictions, weapon Health prohibition and authored class/resource applicability.
 
 ---
 
@@ -733,7 +733,7 @@ There is no general rule preventing a high-craftsmanship enchantment from being 
 
 ## 18. Consumables
 
-Medical consumables must provide accessible Injury removal/recovery where Injury is generated. Injury Recovery has no intrinsic source; it may be supplied only by equipment, talents and consumables. Food and drink remain important because natural Health/Mana recovery is slow.
+Medical consumables must provide accessible Injury removal/recovery where Injury is generated. They may author explicit absolute Injury removal independently of ordinary Health healing, which remains subject to Injury suppression. Injury Recovery has no intrinsic source; it may be supplied only by equipment, talents and consumables and functions only while online and alive. Food and drink remain important because natural Health/Mana recovery is slow. Death clears Injury; leaving combat or logging out does not.
 
 Consumable craftsmanship depends on expected lifetime.
 
