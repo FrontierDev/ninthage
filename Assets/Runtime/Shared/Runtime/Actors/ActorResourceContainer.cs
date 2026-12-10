@@ -117,6 +117,12 @@ namespace Game.Shared.Runtime.Actors
             return _capacityModifiers.Remove(modifier);
         }
 
+        /// <summary>Restores a rejected modifier removal at its original position.</summary>
+        public void RestoreCapacityModifier(int index, ResourceCapacityModifier modifier)
+        {
+            _capacityModifiers.Insert(index, modifier);
+        }
+
         /// <summary>Initializes the actor's authoritative resource set before admission.</summary>
         /// <param name="initialResources">The resolved resource instances for this actor.</param>
         public void InitializeResources(IReadOnlyDictionary<string, ResourceInstance> initialResources)
@@ -326,6 +332,15 @@ namespace Game.Shared.Runtime.Actors
 
             _actor.PublishResourceSnapshot(
                 BuildResourceSnapshot(ResourceReplicationMode.Owner), ResourceReplicationMode.Owner);
+        }
+
+        /// <summary>Bootstraps an observing current owner reclaiming a live actor.</summary>
+        public void BootstrapOwnerForReconnect(PlayerID player)
+        {
+            if (_actor.Owner != player)
+                throw new InvalidOperationException("Reconnect bootstrap requires the current owner.");
+            if (_actor.GetComponent<NetworkIdentity>().observers.Contains(player))
+                BootstrapObserver(player);
         }
 
         internal void ApplyReplicatedEntry(Actor actor, ResourceSnapshotEntry entry)

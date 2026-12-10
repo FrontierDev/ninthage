@@ -46,7 +46,6 @@ namespace Game.Shared.Runtime.Actors
                 GetComponent<PlayerTalents>().LoadTalents(data);
                 GetComponent<PlayerReputation>().LoadReputations(data);
                 GetComponent<PlayerQuests>().LoadQuests(data);
-                GetComponent<ActorEvents>().LoadClassEvents(data);
             }
         }
 

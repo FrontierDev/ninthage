@@ -148,8 +148,6 @@ namespace Game.Client
                 actor.GetComponent<PlayerReputation>().LoadReputations(_activeCharacter);
                 actor.GetComponent<PlayerQuests>().LoadQuests(_activeCharacter);
             }
-            actor.GetComponent<ActorEvents>().LoadClassEvents(_activeCharacter);
-
             // Intialize the special resource UI if applicable.
             UI_SpecialResourcePanel.Instance.OnPlayerActorAssigned(actor);
 

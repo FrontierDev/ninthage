@@ -21,7 +21,7 @@ namespace Game.Server.Services
     /// <summary>Admits a character through Master and enters the player into the world.</summary>
     public sealed class EnterWorldService
     {
-        private const string STAT_HEALTH = "health";
+        private const string RESOURCE_HEALTH = "health";
 
         /// <summary>Executes one Master-backed world-entry request.</summary>
         internal IEnumerator Execute(PlayerID playerID, string characterIDValue)
@@ -687,12 +687,11 @@ namespace Game.Server.Services
             if (state.Resources == null)
                 throw new InvalidOperationException("Character persistence state has no resources array.");
 
-            ActorStatDefinitionLibrary library = ActorStatDefinitionLibrary.Instance;
-            ActorStatDefinition healthDefinition = library?.GetDefinition(STAT_HEALTH);
-            if (healthDefinition == null || healthDefinition.Category != ActorStatCategory.Resource)
+            ResourceDefinitionLibrary library = ResourceDefinitionLibrary.Instance;
+            if (library.GetDefinition(RESOURCE_HEALTH) == null)
             {
                 throw new InvalidOperationException(
-                    $"Character '{state.CharacterID}' has no valid '{STAT_HEALTH}' resource definition.");
+                    $"Character '{state.CharacterID}' has no valid '{RESOURCE_HEALTH}' resource definition.");
             }
 
             HashSet<string> resourceIDs = new(StringComparer.Ordinal);
@@ -706,24 +705,21 @@ namespace Game.Server.Services
                     throw new InvalidOperationException(
                         $"Character '{state.CharacterID}' contains an invalid or duplicate resource ID.");
                 }
-                if (float.IsNaN(resource.CurrentValue)
-                    || float.IsInfinity(resource.CurrentValue)
-                    || resource.CurrentValue < 0f)
+                if (float.IsNaN(resource.CurrentValue) || float.IsInfinity(resource.CurrentValue))
                 {
                     throw new InvalidOperationException(
                         $"Character '{state.CharacterID}' contains invalid current value "
                         + $"{resource.CurrentValue} for resource '{resource.ResourceDefinitionID}'.");
                 }
 
-                ActorStatDefinition definition = library?.GetDefinition(resource.ResourceDefinitionID);
-                if (definition == null || definition.Category != ActorStatCategory.Resource)
+                if (library.GetDefinition(resource.ResourceDefinitionID) == null)
                 {
                     throw new InvalidOperationException(
-                        $"Character '{state.CharacterID}' references unknown or non-resource definition "
+                        $"Character '{state.CharacterID}' references unknown resource definition "
                         + $"'{resource.ResourceDefinitionID}'.");
                 }
 
-                if (StringComparer.Ordinal.Equals(resource.ResourceDefinitionID, STAT_HEALTH))
+                if (StringComparer.Ordinal.Equals(resource.ResourceDefinitionID, RESOURCE_HEALTH))
                     hasHealth = true;
             }
 
@@ -733,7 +729,7 @@ namespace Game.Server.Services
                     || state.IsDead))
             {
                 throw new InvalidOperationException(
-                    $"Character '{state.CharacterID}' has no persisted '{STAT_HEALTH}' resource.");
+                    $"Character '{state.CharacterID}' has no persisted '{RESOURCE_HEALTH}' resource.");
             }
         }
 

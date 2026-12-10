@@ -4,6 +4,7 @@ using Game.Shared.Data;
 using Game.Shared.Networking;
 using Game.Shared.Runtime.Actors;
 using Game.Shared.Utility;
+using PurrNet;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -46,6 +47,10 @@ namespace Game.Server.Core
         {
             if (_instance != null)
                 throw new InvalidOperationException("ServerResourceManager is already initialized.");
+
+            ResourceDefinition health = ResourceDefinitionLibrary.Instance.GetDefinition(RESOURCE_HEALTH);
+            if (health == null || health.OfflinePolicy != ResourceOfflinePolicy.Unchanged)
+                throw new InvalidOperationException("Health must use the Unchanged offline policy.");
 
             foreach (var definition in ClassDefinitionLibrary.Instance.GetAllDefinitions())
             {
@@ -135,9 +140,9 @@ namespace Game.Server.Core
             actor.GetComponent<ActorResourceContainer>().InitializeResources(initialResources);
         }
 
-        /// <summary>Initializes an NPC's resources from its authored resource capacities.</summary>
-        /// <param name="actor">The NPC whose ordinary stats are initialized.</param>
-        public void InitializeNPCResources(NPCActor actor)
+        /// <summary>Initializes a non-player actor's authored resource capacities.</summary>
+        /// <param name="actor">The non-player actor whose ordinary stats are initialized.</param>
+        public void InitializeNPCResources(Actor actor)
         {
             var initialResources = ResolveNPCResources(actor);
             actor.GetComponent<ActorResourceContainer>().InitializeResources(initialResources);
@@ -155,11 +160,6 @@ namespace Game.Server.Core
             var container = actor.GetComponent<ActorResourceContainer>();
             var stats = actor.GetComponent<ActorStatContainer>();
             var library = ResourceDefinitionLibrary.Instance;
-
-            ResourceDefinition health = library.GetDefinition(RESOURCE_HEALTH);
-            if (health == null || health.OfflinePolicy != ResourceOfflinePolicy.Unchanged
-                || !container.TryGetResource(RESOURCE_HEALTH, out _))
-                throw new InvalidOperationException("Health must be initialized and use the Unchanged offline policy.");
 
             Dictionary<string, float> pendingChanges = new(StringComparer.Ordinal);
             foreach (MasterPersistenceProtocol.CharacterResourceState row in resources)
@@ -217,9 +217,87 @@ namespace Game.Server.Core
             RegisteredActor registration = _registeredActors[actor];
             Dictionary<string, ResourceInstance> capacities = actor is PlayerActor player
                 ? ResolvePlayerResources(player)
-                : ResolveNPCResources((NPCActor)actor);
+                : ResolveNPCResources(actor);
 
             registration.Resources.ApplyCapacities(capacities);
+        }
+
+        /// <summary>Adds a temporary capacity modifier and applies its resolved effect.</summary>
+        public void AddCapacityModifier(Actor actor, ResourceCapacityModifier modifier)
+        {
+            if (!NetworkManager.isServerStatic)
+                throw new InvalidOperationException("Capacity modifiers require server authority.");
+            RegisteredActor registration = _registeredActors[actor];
+            registration.Resources.AddCapacityModifier(modifier);
+            if (!registration.Resources.TryGetResource(modifier.Resource.DefinitionID, out _))
+                return;
+
+            Dictionary<string, ResourceInstance> capacities;
+            try
+            {
+                capacities = actor is PlayerActor player
+                    ? ResolvePlayerResources(player) : ResolveNPCResources(actor);
+            }
+            catch
+            {
+                registration.Resources.RemoveCapacityModifier(modifier);
+                throw;
+            }
+            try
+            {
+                registration.Resources.ApplyCapacities(capacities);
+            }
+            catch
+            {
+                actor.RetireFromServer();
+                throw;
+            }
+        }
+
+        /// <summary>Removes a temporary capacity modifier and applies its resolved effect.</summary>
+        public bool RemoveCapacityModifier(Actor actor, ResourceCapacityModifier modifier)
+        {
+            if (!NetworkManager.isServerStatic)
+                throw new InvalidOperationException("Capacity modifiers require server authority.");
+            RegisteredActor registration = _registeredActors[actor];
+            var modifiers = registration.Resources.CapacityModifiers;
+            int index = -1;
+            for (int i = 0; i < modifiers.Count; i++)
+            {
+                if (ReferenceEquals(modifiers[i], modifier))
+                {
+                    index = i;
+                    break;
+                }
+            }
+            if (index < 0)
+                return false;
+
+            registration.Resources.RemoveCapacityModifier(modifier);
+            if (!registration.Resources.TryGetResource(modifier.Resource.DefinitionID, out _))
+                return true;
+
+            Dictionary<string, ResourceInstance> capacities;
+            try
+            {
+                capacities = actor is PlayerActor player
+                    ? ResolvePlayerResources(player) : ResolveNPCResources(actor);
+            }
+            catch
+            {
+                registration.Resources.RestoreCapacityModifier(index, modifier);
+                throw;
+            }
+            try
+            {
+                registration.Resources.ApplyCapacities(capacities);
+            }
+            catch
+            {
+                actor.RetireFromServer();
+                throw;
+            }
+            return true;
         }
 
         /// <summary>Resets a registered actor's resources to their authored starting values.</summary>
@@ -322,12 +400,14 @@ namespace Game.Server.Core
             return resources;
         }
 
-        private Dictionary<string, ResourceInstance> ResolveNPCResources(NPCActor actor)
+        private Dictionary<string, ResourceInstance> ResolveNPCResources(Actor actor)
         {
+            Dictionary<string, ResourceInstance> resources = new(StringComparer.Ordinal);
             var profile = actor.GetComponent<NPCStatProfile>();
+            if (profile == null)
+                return resources;
             var modifiers = CollectCapacityModifiers(actor);
 
-            Dictionary<string, ResourceInstance> resources = new(StringComparer.Ordinal);
             foreach (var entry in profile.ResourceCapacities)
             {
                 ResourceDefinition resource = entry.Resource;

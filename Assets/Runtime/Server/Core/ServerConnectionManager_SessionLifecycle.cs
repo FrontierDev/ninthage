@@ -966,9 +966,6 @@ namespace Game.Server.Core
             Guid accountID = session.AccountID;
             Guid characterID = session.CharacterID;
             Actor actor = session.PlayerActor;
-            if (ServerStatManager.IsInitialized)
-                ServerStatManager.Instance.UnregisterActor(actor);
-
             actor.RetireFromServer();
 
             NetworkIdentity identity = actor.GetComponent<NetworkIdentity>();

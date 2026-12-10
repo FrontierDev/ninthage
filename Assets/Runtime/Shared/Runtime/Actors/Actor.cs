@@ -306,7 +306,14 @@ namespace Game.Shared.Runtime.Actors
                 return;
 
             _serverDespawnPublished = true;
-            Game.Shared.Networking.ActorEndpoint.onServerActorDespawned?.Invoke(this);
+            try
+            {
+                GetComponent<ActorEvents>()?.UnloadClassEvents();
+            }
+            finally
+            {
+                Game.Shared.Networking.ActorEndpoint.onServerActorDespawned?.Invoke(this);
+            }
         }
 
         protected override void OnDestroy()

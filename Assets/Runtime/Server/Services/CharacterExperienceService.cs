@@ -1,3 +1,4 @@
+using Game.Server.Core;
 using Game.Shared;
 using Game.Shared.Networking;
 using Game.Shared.Runtime.Actors;
@@ -21,10 +22,17 @@ namespace Game.Server.Services
             this._experience = _playerExperience.Experience;
             this._level = _playerExperience.Level;
 
+            int previousLevel = _level;
             AddExperience(experienceGained);
 
             // Update the player's experience and level on the PlayerExperience component
             _playerExperience.SetExperience(_level, _experience, experienceGained);
+
+            if (_level != previousLevel)
+            {
+                playerActor.level.value = _level;
+                ServerStatManager.Instance.RecalculateActor(playerActor);
+            }
 
             // Notify clients about the experience update
             CharacterEndpoint.Client_ExperienceUpdated(playerActor.owner.Value, _level, _experience, experienceGained);

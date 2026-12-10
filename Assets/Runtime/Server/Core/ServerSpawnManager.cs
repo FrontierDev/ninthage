@@ -649,7 +649,6 @@ namespace Game.Server.Core
 
             bool succeeded = false;
             PlayerActor spawnedPlayerActor = null;
-            bool playerStatsRegistered = false;
             try
             {
             var session = ServerConnectionManager.Instance.GetSessionData(playerID);
@@ -746,6 +745,7 @@ namespace Game.Server.Core
             playerActor.transform.rotation = entryLocation.Facing;
 
             ServerStatManager.Instance.InitializePlayerStats(playerActor);
+            ServerResourceManager.Instance.InitializePlayerResources(playerActor);
             ServerResourceManager.Instance.ApplyOfflineResourcePolicies(
                 playerActor,
                 session.PersistenceState.Resources,
@@ -755,8 +755,6 @@ namespace Game.Server.Core
                 session.PersistenceState.Cooldowns,
                 DateTimeOffset.UtcNow);
             playerActor.isDead = session.PersistenceState.IsDead;
-            ServerStatManager.Instance.RegisterActor(playerActor);
-            playerStatsRegistered = true;
             if (!ServerAuraManager.Instance.TryRestorePersistentAuras(
                 playerActor,
                 session.PersistenceState.PersistentAuras,
@@ -766,6 +764,8 @@ namespace Game.Server.Core
                 throw new InvalidOperationException(
                     $"Persistent aura restoration failed for player {playerID}: {auraRestoreFailureReason}");
             }
+            playerActor.GetComponent<ActorEvents>().LoadClassEvents(characterData);
+            ServerResourceManager.Instance.RegisterActor(playerActor);
 
             // Trigger initial 3x3 chunk interest around the accepted spawn position.
             ServerInterestManager.Instance.UpdatePlayerInterestFromAcceptedPosition(
@@ -825,26 +825,33 @@ namespace Game.Server.Core
             finally
             {
                 if (!succeeded)
-                    CleanupFailedPlayerSpawn(spawnedPlayerActor, playerStatsRegistered);
+                    CleanupFailedPlayerSpawn(spawnedPlayerActor);
                 completed(succeeded);
             }
         }
 
-        private static void CleanupFailedPlayerSpawn(PlayerActor playerActor, bool playerStatsRegistered)
+        private static void CleanupFailedPlayerSpawn(PlayerActor playerActor)
         {
             if (playerActor == null)
                 return;
 
-            if (playerStatsRegistered)
+            try
             {
-                try
-                {
-                    ServerStatManager.Instance.UnregisterActor(playerActor);
-                }
-                catch (Exception exception)
-                {
-                    Debug.Error($"Failed to unregister stats for rejected player spawn: {exception.Message}");
-                }
+                ServerResourceManager.Instance.UnregisterActor(playerActor);
+                ServerStatManager.Instance.UnregisterActor(playerActor);
+            }
+            catch (Exception exception)
+            {
+                Debug.Error($"Failed to unregister rejected player spawn: {exception.Message}");
+            }
+
+            try
+            {
+                playerActor.RetireFromServer();
+            }
+            catch (Exception exception)
+            {
+                Debug.Error($"Failed to retire rejected player spawn: {exception.Message}");
             }
 
             try
@@ -967,7 +974,6 @@ namespace Game.Server.Core
                     PlayerSessionData session = null;
                     Actor previousSessionActor = null;
                     bool sessionActorRegistered = false;
-                    bool npcStatsRegistered = false;
                     bool actorSpawnEventStarted = false;
                     bool spawnSucceeded = false;
 
@@ -1094,8 +1100,7 @@ namespace Game.Server.Core
                         if (!actor.IsPlayer)
                         {
                             ServerStatManager.Instance.InitializeNPCStats(actor);
-                            ServerStatManager.Instance.RegisterActor(actor);
-                            npcStatsRegistered = true;
+                            ServerResourceManager.Instance.InitializeNPCResources(actor);
 
                             // Teach NPCs the auto-attack spell so they can swing.
                             var autoAttack = GameConfigurationManager.Config.AutoAttackSpell;
@@ -1106,6 +1111,8 @@ namespace Game.Server.Core
                         // Fire spawn event after Initialize + GiveOwnership so ECS entity is created with accurate data.
                         actorSpawnEventStarted = true;
                         ServerActorManager.Instance.RegisterSpawnedActor(actor, spawnWorldPosition);
+                        if (!actor.IsPlayer)
+                            ServerResourceManager.Instance.RegisterActor(actor);
                         Game.Shared.Networking.ActorEndpoint.onServerActorSpawned?.Invoke(actor);
 
                         // Link the actor to the player's session data for disconnect cleanup.
@@ -1160,8 +1167,11 @@ namespace Game.Server.Core
 
                             try
                             {
-                                if (npcStatsRegistered)
+                                if (spawnedActor != null)
+                                {
+                                    ServerResourceManager.Instance.UnregisterActor(spawnedActor);
                                     ServerStatManager.Instance.UnregisterActor(spawnedActor);
+                                }
                             }
                             catch (Exception cleanupException)
                             {
@@ -1222,6 +1232,16 @@ namespace Game.Server.Core
 
                             if (spawnedObject != null)
                             {
+                                try
+                                {
+                                    if (spawnedActor != null)
+                                        spawnedActor.RetireFromServer();
+                                }
+                                catch (Exception cleanupException)
+                                {
+                                    Debug.Error($"Failed to retire rejected spawn point {cmd.SpawnPointGUID}: {cleanupException.Message}");
+                                }
+
                                 try
                                 {
                                     PurrNet.UnityProxy.Destroy(spawnedObject);

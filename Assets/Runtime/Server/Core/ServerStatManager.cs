@@ -22,13 +22,7 @@ namespace Game.Server.Core
         /// <summary>Gets whether the stat manager is initialized.</summary>
         public static bool IsInitialized => _initialized;
 
-        private const float REGEN_TICK_INTERVAL = 1f;
-        private const string STAT_HEALTH = "health";
-        private float _regenTimer;
-
-        private readonly List<Actor> _trackedActors = new();
         private readonly Dictionary<Actor, Dictionary<string, float>> _currentEquipmentModifiers = new();
-        private readonly List<string> _changedStatIDs = new();
 
         private void Awake()
         {
@@ -41,6 +35,7 @@ namespace Game.Server.Core
 
             // Subscribe to character service events for stat updates
             Game.Shared.Networking.CharacterEndpoint.onUpdateStatsRequest += OnUpdateStatsRequest;
+            ActorEndpoint.onServerActorDespawned += UnregisterActor;
 
             _initialized = true;
         }
@@ -49,41 +44,31 @@ namespace Game.Server.Core
         {
             Game.Shared.Networking.CharacterEndpoint.onUpdateStatsRequest -= OnUpdateStatsRequest;
 
-            _trackedActors.Clear();
-            _changedStatIDs.Clear();
+            ActorEndpoint.onServerActorDespawned -= UnregisterActor;
+            _currentEquipmentModifiers.Clear();
             _instance = null;
             _initialized = false;
         }
 
         private void OnUpdateStatsRequest(ActorStatContainer container)
         {
+            RecalculateActor(container.GetComponent<Actor>());
+        }
+
+        internal void RecalculateActor(Actor actor)
+        {
+            var container = actor.GetComponent<ActorStatContainer>();
             Recalculate(container);
             FillAttributesToMax(container);
-            SendSnapshot(container.GetComponent<Actor>());
-        }
-
-        private void Update()
-        {
-            _regenTimer += Time.deltaTime;
-            if (_regenTimer >= REGEN_TICK_INTERVAL)
-            {
-                TickRegen(_regenTimer);
-                _regenTimer = 0f;
-            }
-        }
-
-        /// <summary>Registers an actor for server stat updates.</summary>
-        /// <param name="actor">The actor to register.</param>
-        public void RegisterActor(Actor actor)
-        {
-            _trackedActors.Add(actor);
+            ServerResourceManager.Instance.Recalculate(actor);
+            SendSnapshot(actor);
         }
 
         /// <summary>Unregisters an actor from server stat updates.</summary>
         /// <param name="actor">The actor to unregister.</param>
         public void UnregisterActor(Actor actor)
         {
-            _trackedActors.Remove(actor);
+            _currentEquipmentModifiers.Remove(actor);
         }
 
         #region Initialization
@@ -104,12 +89,13 @@ namespace Game.Server.Core
 
             foreach (var entry in npcProfile.BaseStats)
             {
+                if (entry.definition.Category == ActorStatCategory.Resource)
+                    continue;
                 container.SetStat(entry.definition.DefinitionID,
                     new StatInstance(entry.baseValue, 0, 0, entry.baseValue, entry.baseValue));
             }
 
             Recalculate(container);
-            FillResourcesToMax(container);
             FillAttributesToMax(container);
         }
 
@@ -142,53 +128,42 @@ namespace Game.Server.Core
                     $"Race or Class definition not found for player {actor.Name} "
                     + $"(Race: {data.RaceID}, Class: {data.ClassID}).");
 
-            container.BeginInitialStatRestore();
-            try
+            // Initialize all stats from library with their definition base values.
+            var library = ActorStatDefinitionLibrary.Instance;
+            var allDefs = library.GetAllDefinitions();
+            for (int i = 0; i < allDefs.Count; i++)
             {
-                // Initialize all stats from library with their definition base values.
-                var library = ActorStatDefinitionLibrary.Instance;
-                var allDefs = library.GetAllDefinitions();
-                for (int i = 0; i < allDefs.Count; i++)
-                {
-                    var def = allDefs[i];
-                    float baseValue = def.BaseValueMode == ActorStatBaseValueMode.Fixed ? def.BaseValue : 0f;
-                    container.SetStat(def.DefinitionID,
-                        new StatInstance(baseValue, 0, 0, 0, 0));
-                }
-
-                if (!container.TryGetStat(STAT_HEALTH, out _))
-                    throw new InvalidOperationException($"Actor stat definition '{STAT_HEALTH}' is missing for player {actor.Name}.");
-
-                // Apply race base stats.
-                foreach (var entry in race.BaseStats)
-                {
-                    if (entry?.definition == null) continue;
-                    if (container.TryGetStat(entry.definition.DefinitionID, out var existing))
-                    {
-                        container.SetStat(entry.definition.DefinitionID,
-                            new StatInstance(existing.BaseValue + entry.baseValue, 0, 0, 0, 0));
-                    }
-                }
-
-                // Apply class base stats.
-                foreach (var entry in playerClass.BaseStats)
-                {
-                    if (entry?.definition == null) continue;
-                    if (container.TryGetStat(entry.definition.DefinitionID, out var existing))
-                    {
-                        container.SetStat(entry.definition.DefinitionID,
-                            new StatInstance(existing.BaseValue + entry.baseValue, 0, 0, 0, 0));
-                    }
-                }
-
-                Recalculate(container);
-                FillResourcesToMax(container);
-                FillAttributesToMax(container);
+                var def = allDefs[i];
+                if (def.Category == ActorStatCategory.Resource) continue;
+                float baseValue = def.BaseValueMode == ActorStatBaseValueMode.Fixed ? def.BaseValue : 0f;
+                container.SetStat(def.DefinitionID,
+                    new StatInstance(baseValue, 0, 0, 0, 0));
             }
-            finally
+
+            // Apply race base stats.
+            foreach (var entry in race.BaseStats)
             {
-                container.EndInitialStatRestore();
+                if (entry?.definition == null || entry.definition.Category == ActorStatCategory.Resource) continue;
+                if (container.TryGetStat(entry.definition.DefinitionID, out var existing))
+                {
+                    container.SetStat(entry.definition.DefinitionID,
+                        new StatInstance(existing.BaseValue + entry.baseValue, 0, 0, 0, 0));
+                }
             }
+
+            // Apply class base stats.
+            foreach (var entry in playerClass.BaseStats)
+            {
+                if (entry?.definition == null || entry.definition.Category == ActorStatCategory.Resource) continue;
+                if (container.TryGetStat(entry.definition.DefinitionID, out var existing))
+                {
+                    container.SetStat(entry.definition.DefinitionID,
+                        new StatInstance(existing.BaseValue + entry.baseValue, 0, 0, 0, 0));
+                }
+            }
+
+            Recalculate(container);
+            FillAttributesToMax(container);
         }
 
         #endregion
@@ -371,83 +346,6 @@ namespace Game.Server.Core
             SendSnapshot(actor, new[] { statID });
         }
 
-        /// <summary>Resets an actor's Resource-category stats to their authored reset baseline.</summary>
-        /// <param name="actor">The actor whose resource stats should be reset.</param>
-        /// <returns><see langword="true"/> when the actor has a stat container and was reset.</returns>
-        public bool ResetResources(Actor actor)
-        {
-            if (actor == null)
-                return false;
-
-            var container = actor.GetComponent<ActorStatContainer>();
-            if (container == null)
-                return false;
-
-            FillResourcesToMax(container);
-            SendSnapshot(actor);
-            return true;
-        }
-
-        #endregion
-
-        #region Regen
-
-        private void TickRegen(float dt)
-        {
-            var library = ActorStatDefinitionLibrary.Instance;
-            var allDefs = library.GetAllDefinitions();
-
-            for (int a = _trackedActors.Count - 1; a >= 0; a--)
-            {
-                _changedStatIDs.Clear();
-                var actor = _trackedActors[a];
-                if (actor == null) { _trackedActors.RemoveAt(a); continue; }
-
-                var container = actor.GetComponent<ActorStatContainer>();
-                if (container == null) continue;
-
-                for (int i = 0; i < allDefs.Count; i++)
-                {
-                    var def = allDefs[i];
-                    if (def.Category != ActorStatCategory.Resource) continue;
-                    if (!container.TryGetStat(def.DefinitionID, out var stat)) continue;
-                    if (stat.CurrentValue >= stat.EffectiveMaximum) continue;
-
-                    float regenRate = ResolveRegenRate(def, container);
-                    if (regenRate == 0f) continue;
-
-                    float newCurrent = Mathf.Clamp(
-                        stat.CurrentValue + regenRate * dt,
-                        0f, stat.EffectiveMaximum);
-
-                    if (newCurrent != stat.CurrentValue)
-                    {
-                        container.SetStat(def.DefinitionID, new StatInstance(
-                            stat.BaseValue, stat.FlatModifier, stat.PercentModifier,
-                            stat.EffectiveMaximum, newCurrent));
-                        _changedStatIDs.Add(def.DefinitionID);
-                    }
-                }
-
-                if (_changedStatIDs.Count > 0)
-                    SendSnapshot(actor, _changedStatIDs);
-
-                _changedStatIDs.Clear();
-            }
-        }
-
-        private float ResolveRegenRate(ActorStatDefinition def, ActorStatContainer container)
-        {
-            if (def.RegenMode == ActorStatBaseValueMode.Fixed)
-                return def.RegenPerSecond;
-
-            if (def.RegenSourceStat != null
-                && container.TryGetStat(def.RegenSourceStat.DefinitionID, out var source))
-                return source.EffectiveMaximum * def.RegenMultiplier;
-
-            return 0f;
-        }
-
         #endregion
 
         #region Helpers
@@ -527,34 +425,6 @@ namespace Game.Server.Core
                 container.SetStat(def.DefinitionID, new StatInstance(
                     stat.BaseValue, stat.FlatModifier, stat.PercentModifier,
                     stat.EffectiveMaximum, stat.EffectiveMaximum));
-            }
-        }
-
-        private void FillResourcesToMax(ActorStatContainer container)
-        {
-            var allDefs = ActorStatDefinitionLibrary.Instance.GetAllDefinitions();
-            for (int i = 0; i < allDefs.Count; i++)
-            {
-                var def = allDefs[i];
-                bool startsAtZero = def.StartsAtZero;
-
-                if (def.Category != ActorStatCategory.Resource) continue;
-                if (!container.TryGetStat(def.DefinitionID, out var stat)) continue;
-
-                if (startsAtZero)
-                {
-                    container.SetStat(def.DefinitionID, new StatInstance(
-                    stat.BaseValue, stat.FlatModifier, stat.PercentModifier,
-                    stat.EffectiveMaximum, 0));
-                    continue;
-                }
-                else
-                {
-                    container.SetStat(def.DefinitionID, new StatInstance(
-                    stat.BaseValue, stat.FlatModifier, stat.PercentModifier,
-                    stat.EffectiveMaximum, stat.EffectiveMaximum));
-                }
-
             }
         }
 

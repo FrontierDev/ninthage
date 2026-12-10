@@ -25,6 +25,8 @@ namespace Game.Server.Networking
             if (!actor.Owner.HasValue || actor.Owner.Value != playerID)
                 throw new InvalidOperationException("Reconnect publication requires actor ownership by the Player ID.");
 
+            actor.GetComponent<ActorResourceContainer>().BootstrapOwnerForReconnect(playerID);
+
             if (!ServerStatManager.IsInitialized)
                 throw new InvalidOperationException("The server stat manager is unavailable for reconnect publication.");
             ServerStatManager.Instance.SendSnapshot(actor);

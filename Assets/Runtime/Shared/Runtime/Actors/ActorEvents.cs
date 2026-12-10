@@ -11,6 +11,7 @@ namespace Game.Shared.Runtime.Actors
     /// <summary>Exposes actor combat and spell events to shared systems.</summary>
     public class ActorEvents : NetworkBehaviour
     {
+        private ClassBehaviour _activeClassBehaviour;
         // Server events
         /// <summary>Raised when the actor's auto attack hits.</summary>
         public Action<SpellContext, Actor> onServerAutoAttackHit;
@@ -30,20 +31,30 @@ namespace Game.Shared.Runtime.Actors
         /// <summary>Loads the class behavior event handlers from persisted character data.</summary>
         public void LoadClassEvents(CharacterData data)
         {
+            var behaviour = ClassDefinitionLibrary.Instance.GetDefinition(data.ClassID).ClassBehaviour;
+            if (behaviour == null)
+                return;
+            if (_activeClassBehaviour != null)
+                throw new InvalidOperationException("Class events are already active.");
+            _activeClassBehaviour = behaviour;
             try
             {
-                var classDef = ClassDefinitionLibrary.Instance.GetDefinition(data.ClassID);
-                if (classDef.ClassBehaviour != null)
-                {
-                    classDef.ClassBehaviour.OnActivate(GetComponent<PlayerActor>());
-                }
+                behaviour.OnActivate(GetComponent<PlayerActor>());
             }
-            catch (Exception e)
+            catch
             {
-                Debug.LogError($"Error loading class events for class ID {data.ClassID}: {e}");
+                UnloadClassEvents();
+                throw;
             }
+        }
 
-            Debug.Log($"Loaded class events for {data.ClassID} on actor {name}");
+        /// <summary>Deactivates the actor's active class behavior once.</summary>
+        public void UnloadClassEvents()
+        {
+            ClassBehaviour behaviour = _activeClassBehaviour;
+            _activeClassBehaviour = null;
+            if (behaviour != null)
+                behaviour.OnDeactivate(GetComponent<PlayerActor>());
         }
     }
 }

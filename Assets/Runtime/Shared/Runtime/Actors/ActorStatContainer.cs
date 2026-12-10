@@ -77,7 +77,6 @@ namespace Game.Shared.Runtime.Actors
     {
         private Dictionary<string, StatInstance> _stats = new();
         private List<StatModifier> _modifiers = new();
-        private bool _initialStatRestoreActive;
 
         protected override void OnObserverAdded(PlayerID player)
         {
@@ -127,30 +126,6 @@ namespace Game.Shared.Runtime.Actors
         }
 
         #region Stat Management
-        /// <summary>Begins the server-only initial stat restore window.</summary>
-        /// <exception cref="InvalidOperationException">Thrown when called outside the server or more than once.</exception>
-        public void BeginInitialStatRestore()
-        {
-            if (!NetworkManager.isServerStatic)
-                throw new InvalidOperationException("Initial stat restoration may only run on the server.");
-            if (_initialStatRestoreActive)
-                throw new InvalidOperationException("Initial stat restoration is already active.");
-
-            _initialStatRestoreActive = true;
-        }
-
-        /// <summary>Ends the server-only initial stat restore window.</summary>
-        /// <exception cref="InvalidOperationException">Thrown when called outside a matching restore window.</exception>
-        public void EndInitialStatRestore()
-        {
-            if (!NetworkManager.isServerStatic)
-                throw new InvalidOperationException("Initial stat restoration may only run on the server.");
-            if (!_initialStatRestoreActive)
-                throw new InvalidOperationException("Initial stat restoration is not active.");
-
-            _initialStatRestoreActive = false;
-        }
-
         public StatInstance GetStat(string statID)
         {
             if (_stats.TryGetValue(statID, out var stat))
@@ -169,18 +144,6 @@ namespace Game.Shared.Runtime.Actors
         public void SetStat(string statID, StatInstance instance)
         {
             _stats[statID] = instance;
-
-            if (!_initialStatRestoreActive && statID == "health" && instance.CurrentValue <= 0)
-            {
-                Actor actor = GetComponent<Actor>();
-                if (!actor.isDead)
-                {
-                    Debug.Log($"{actor.Name} has died.");
-                    actor.isDead = true;
-                    ActorEndpoint.onServerStopAutoAttack?.Invoke(actor);
-                    ActorEndpoint.onActorDeath?.Invoke(actor);
-                }
-            }
         }
 
         public void AddCurrentValue(string statID, float amount)

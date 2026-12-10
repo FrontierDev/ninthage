@@ -240,11 +240,10 @@ namespace Game.Server.Core
                     $"Cooldown owner could not clear live NPC actor '{npc.ID}'.");
             }
 
-            if (npc.TryGetComponent<ActorStatContainer>(out _)
-                && !ServerStatManager.Instance.ResetResources(npc))
+            if (!ServerResourceManager.Instance.ResetResources(npc))
             {
                 throw new InvalidOperationException(
-                    $"Stat owner could not reset resources for live NPC actor '{npc.ID}'.");
+                    $"Resource owner could not reset resources for live NPC actor '{npc.ID}'.");
             }
 
             if (_npcAggroStates.TryGetValue(npc.ID, out var aggroState))
