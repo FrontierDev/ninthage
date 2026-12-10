@@ -1,0 +1,26 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7804a3300e5791949896cb39d2f5182d, type: 3}
+  m_Name: ActorStat_defence_vs_aberration
+  m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ActorStatDefinition
+  _definitionID: defence_vs_aberration
+  _displayName: Defence vs Aberration
+  _description: Adds to applicable Defence against attacks from Aberration creatures.
+  _icon: {fileID: 0}
+  _baseValueMode: 0
+  _baseValue: 0
+  _sourceStat: {fileID: 0}
+  _multiplier: 0
+  _replicationMode: 1
+  _tags: []
+  _creatureBonusKind: 2
+  _creatureType: 1
