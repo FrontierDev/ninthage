@@ -294,7 +294,9 @@ Several class mechanics remain intentionally unresolved and must not be implemen
 
 ## 6.2 Combat System PDD — Existing
 
-Core combat now includes damage-proportional Injury, capped by target and subject to diminishing generation; healing reduction equals Injury / maximum Health, and Injury Healing removes Injury from raw healing. Player criticals generate Injury; NPCs may author Injury generation or zero. Players can reach 100% Injury; NPC caps protect encounter mechanics. No intrinsic Injury decay in either combat state: Injury Recovery comes only from equipment, talents and consumables. Class-specific Cast Pressure replaces conventional cast pushback: incoming attacks contribute one percentage point per second of base duration; Sorcerer miscast, Cleric output reduction, Occultist increased resolution cost, Naturalist provisional output reduction, Ranger additional miss. Other classes are exempt. Exact curves and caps are provisional.
+The approved playable roster is Exemplar, Agent, Wayfarer, Sorcerer, Votary, Mystic, Occultist and Wildspeaker (three specialisations each); see [Class Design PDD](pdd/Class-Design-PDD.md) for role and mechanic direction. No knockback abilities.
+
+Core combat now includes damage-proportional Injury, capped by target and subject to diminishing generation; healing reduction equals Injury / maximum Health, and Injury Healing removes Injury from raw healing. Player criticals generate Injury; NPCs may author Injury generation or zero. Players can reach 100% Injury; NPC caps protect encounter mechanics. No intrinsic Injury decay in either combat state: Injury Recovery comes only from equipment, talents and consumables. Class-specific Cast Pressure replaces conventional cast pushback: incoming attacks contribute one percentage point per second of base duration; Sorcerer miscast, Votary output reduction on eligible casts (spec application open), Occultist increased resolution cost, Wildspeaker provisional output reduction, Wayfarer additional miss. Exemplar and Agent are exempt; Mystic consequence remains open. Exact curves and caps are provisional.
 
 **Document:**
 

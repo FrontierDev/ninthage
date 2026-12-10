@@ -397,13 +397,14 @@ The **incoming attack** determines its Pressure contribution, not damage magnitu
 | Recipient class | Effect on cast resolution |
 |---|---|
 | Sorcerer | Additional miscast probability |
-| Cleric | Reduced damage/healing magnitude |
+| Votary | Reduced damage/healing magnitude on eligible casts (spec application open) |
 | Occultist | Increased resource cost on resolution |
-| Naturalist | Reduced damage/healing magnitude (provisional) |
-| Ranger | Additional miss probability, independent of ordinary hit cap |
-| All other classes | No Cast Pressure penalty |
+| Wildspeaker | Reduced damage/healing magnitude (provisional) |
+| Wayfarer | Additional miss probability, independent of ordinary hit cap |
+| Mystic | Open; no inherited consequence assumed |
+| Exemplar, Agent | No Cast Pressure penalty |
 
-Default conversion is 1:1 (e.g. 11.1% accumulated Pressure gives 11.1 percentage points of miscast/miss probability, or 11.1% reduced output/increased cost), subject to class-specific coefficients and caps to be tuned. Accumulate linearly; no diminishing-return curve is required initially. A Sorcerer miscast consumes normal cost but produces no effect; an Occultist must be able to pay the increased final cost or the cast fails. Cleric/Naturalist pressure reduces raw healing before Injury removal and Health restoration. Instant recipient actions are unaffected; channel handling, exact caps, cost/cooldown details and multi-target/absorption edge cases require explicit design. Talents/auras may modify Pressure; no equipment Pressure Resistance stat.
+Default conversion is 1:1 (e.g. 11.1% accumulated Pressure gives 11.1 percentage points of miscast/miss probability, or 11.1% reduced output/increased cost), subject to class-specific coefficients and caps to be tuned. Accumulate linearly; no diminishing-return curve is required initially. A Sorcerer miscast consumes normal cost but produces no effect; an Occultist must be able to pay the increased final cost or the cast fails. Votary/Wildspeaker pressure reduces raw healing before Injury removal and Health restoration. Instant recipient actions are unaffected; channel handling, exact caps, cost/cooldown details and multi-target/absorption edge cases require explicit design. Talents/auras may modify Pressure; no equipment Pressure Resistance stat.
 
 ## 9. Global Cooldown and Individual Cooldowns
 
@@ -485,7 +486,7 @@ For example, an ability may be:
 
 For the authored attack category, effective Attack = applicable Melee/Ranged/Spell Attack + Attack vs target creature type. Effective Defence = universal Defence + Bonus Melee/Ranged/Spell Defence matching the incoming attack + Defence vs attacker creature type. Creature bonuses use the authored creature type, not damage school; stacking for multiple creature tags remains an explicit authoring rule to resolve. Do not add another roll for these bonuses.
 
-At parity ordinary hit chance is 100%. Below parity the provisional formula is pHit=0.05+0.95*(A/D)^2 for 0<=A<D; at A>=D, including D=0, pHit=1. Clamp invalid negative values or reject invalid authored stats. A failed proficiency check is **Defended**: contact may still be presented but zero damage, not a literal miss. No independent Hit Rating or level-difference penalty. Explicit misses (e.g. Ranger Pressure) remain distinct.
+At parity ordinary hit chance is 100%. Below parity the provisional formula is pHit=0.05+0.95*(A/D)^2 for 0<=A<D; at A>=D, including D=0, pHit=1. Clamp invalid negative values or reject invalid authored stats. A failed proficiency check is **Defended**: contact may still be presented but zero damage, not a literal miss. No independent Hit Rating or level-difference penalty. Explicit misses (e.g. Wayfarer Pressure) remain distinct.
 
 ### 12.1 Always-hit effects
 
@@ -1167,6 +1168,8 @@ The objective is for creatures to appear to perform attacks, not merely to draw 
 
 ## 38. Collision and Combat Geometry
 
+**Roster constraint (2026-12-10):** no knockback abilities. Voluntary movement and authored control are distinct; generic displacement references elsewhere in this PDD do not authorise knockback, and any other involuntary physical displacement requires explicit design approval.
+
 Normal allied-player hard collision should not be required for combat.
 
 Ordinary combat should not depend on players physically body-blocking one another.
@@ -1255,13 +1258,13 @@ This PDD provides the combat substrate for the class mechanics already identifie
 
 Examples include:
 
-- Fighter defensive and threat tools;
-- Ranger deadzone/close-range/spatial interactions;
-- Exemplar Consecrated Ground;
+- Exemplar defensive and threat tools;
+- Wayfarer deadzone/close-range/spatial interactions;
+- Votary Consecrated Ground candidate;
 - Sorcerer Instability and authored magical auras;
 - Occultist pacts and authored curses/corruptions;
-- Naturalist area effects/totems;
-- Ascetic reactive/flow mechanics.
+- Wildspeaker constructed totem/inscriptions;
+- Mystic spiritual connections/echoes (candidate).
 
 The Combat system should provide reusable primitives rather than hard-code these class identities into the core engine.
 

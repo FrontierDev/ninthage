@@ -1,9 +1,9 @@
-# Ninth Age — Duellist Class Design PDD
+# Ninth Age — Agent Class Design PDD
 
 **Status:** Draft / Preliminary Toolkit Design — **not an implementation specification**  
 **Project:** Ninth Age  
-**Last updated:** 2026-12-06  
-**Scope:** Duellist class fantasy, baseline combat loop, provisional capabilities, progression, specialisations and outstanding authoring decisions
+**Last updated:** 2026-12-10  
+**Scope:** Agent class fantasy, baseline combat loop, provisional capabilities, progression, specialisations and outstanding authoring decisions
 
 ### Shared stat and equipment contract
 
@@ -15,15 +15,17 @@ Use the [Character Stats and Progression PDD](../Character-Stats-and-Progression
 
 This document is subordinate to the [Class Design PDD](../Class-Design-PDD.md) and must be read alongside the [Abilities and Talents PDD](../Abilities-and-Talents-PDD.md), [Combat System PDD](../Combat-System-PDD.md) and [Dungeon and Group Content PDD](../Dungeon-and-Group-Content-PDD.md).
 
-**Established project direction:** Nine-class roster, class-first ability design, shared early baseline, progressively deeper gameplay, level-10 active specialisation with all three talent trees open, mid-to-late emphasis for major specialisation spells, ability replacement when useful, and avoiding class-mandatory group composition.
+**Established project direction:** Eight-class roster, class-first ability design, shared early baseline, progressively deeper gameplay, level-10 active specialisation with all three talent trees open, mid-to-late emphasis for major specialisation spells, ability replacement when useful, and avoiding class-mandatory group composition.
 
 **Provisional in this document:** Proposed individual ability functions, resource loops, specialisation roles, school/weapon access, and every `C/T/?/—` allocation below. These are design candidates to validate, **not** automatically granted abilities, final equipment constraints or numerical balance. Do not implement or name individual abilities solely from this draft.
 
 ## 2. Identity and differentiation
 
+Agent replaces Duellist; Assassin, Fencer and Saboteur are the agreed roster names. Exact combat loops and resource choices remain provisional.
+
 A fast, precise martial opportunist exploiting vulnerability, position, timing, trickery and deception. Fights should reward creating and recognising openings, not merely maintaining damage buffs.
 
-**Design boundary:** Unlike Fighters, Duellists win by exploiting moments instead of controlling broad frontlines. Unlike Rangers, they do not depend on quarry preparation or wilderness mastery.
+**Design boundary:** Unlike Exemplars, Agents win by exploiting moments instead of controlling broad frontlines. Unlike Wayfarers, they do not depend on quarry preparation or wilderness mastery.
 
 ## 3. Class mechanic and expected combat loop
 
@@ -66,21 +68,23 @@ At level 10 a player chooses an active specialisation, but talent points may be 
 | Specialisation | Candidate role | Theme | Mechanical direction |
 |---|---|---|---|
 | Assassin | Burst melee DPS | Preparation, weakness exploitation and execution | Opens planned damage windows; should not monopolise every stealth tool. |
-| Duelist — rename required | Reactive single-target melee | Parry, counter, riposte and pressure | Concept retained provisionally; name conflicts with Duellist class and must be replaced. |
-| Third specialisation — TBD | Disruption / utility | Deception, mobility, dirty fighting or thrown techniques | Identity and name open. **Shadowcraft** is reserved for a profession and cannot be used. |
+| Fencer | Reactive melee DPS | Parry, counter, riposte and pressure | Precision combat in the open; stealth is not a mandatory rotation component. |
+| Saboteur | Melee DPS/disruption | Deception, mobility and dirty fighting | Creates and exploits vulnerabilities with debilitating effects. Shadowcraft remains reserved for the profession. |
 
 These are roles and design themes, **not** fixed eligibility or complete ability inventories. Any role marked tentative needs a tested tank/healer/damage toolkit before being advertised as group-ready.
 
 ## 7. Provisional capability allocation
 
-The following is the Duellist column of the cross-class [capability matrix](../Class-Design-PDD.md#21-preliminary-cross-class-capability-matrix-2026-10-14), transposed here to support ability authoring. **Core** means a candidate base-class capability; **specialisation/talent** means access through at least one possible spec or talent (not all specs); **open** requires a decision; **not proposed** is not a permanent ban.
+**Coverage status:** Candidate capability planning, not an approved ability catalogue. Knockback abilities are excluded across the roster. See the parent PDD for role coverage and the remaining cross-class capability audit.
+
+The following is the Agent column of the cross-class [capability matrix](../Class-Design-PDD.md#21-preliminary-cross-class-capability-matrix-2026-10-14), transposed here to support ability authoring. **Core** means a candidate base-class capability; **specialisation/talent** means access through at least one possible spec or talent (not all specs); **open** requires a decision; **not proposed** is not a permanent ban.
 
 ### Crowd control and debuffs
 
 | Placement | Capabilities |
 |---|---|
 | **Core class** | Stun, Slow, Incapacitate / disorient, Interrupt casting, Disarm, Reduce physical defence, Reduce healing received |
-| **Specialisation/talent** | Silence / spell lockout, Knockback / forced movement, Reduce enemy damage, Drain / disrupt resources |
+| **Specialisation/talent** | Silence / spell lockout, Reduce enemy damage, Drain / disrupt resources |
 | **Undecided** | — |
 | **Not proposed** | Root, Fear / forced fleeing, Taunt, Increase magical vulnerability |
 
@@ -123,13 +127,13 @@ School selection follows the full mechanical toolkit, then names, icons, animati
 
 ## 9. Group play, solo play and capability overlap
 
-A Duellist contributes precision disruption, stealth/skips, controlled target removal and threat management. Encounter design must supply alternatives when stealth or disarm is helpful, rather than requiring Duellist admission.
+A Agent contributes precision disruption, stealth/skips, controlled target removal and threat management. Encounter design must supply alternatives when stealth or disarm is helpful, rather than requiring Agent admission.
 
 Design tests must confirm the class can survive and complete reasonable solo content, and that group encounters can be addressed by **multiple distinct class compositions**. Its unique strengths should be attractive, not required. Equivalent capabilities may differ in cooldown, range, reliability and cost.
 
 ## 10. Further consideration required
 
-1. Name and define the second and third specialisations without the class/spec naming collision.
+- Validate distinct Assassin, Fencer and Saboteur gameplay loops; names are settled.
 2. Choose between Energy/Combo Points, Opportunity, or a hybrid and define payoffs.
 3. Determine whether stealth is essential to all specs or a supporting tool.
 4. Decide the exact scope of poisons and whether they are shared or specialist.
@@ -140,8 +144,8 @@ Design tests must confirm the class can survive and complete reasonable solo con
 
 ## 11. Criteria before ability-list authoring
 
-- Base Duellist makes tactical opportunity decisions without talent investment.
-- All three eventual specialisations reuse opportunities but have distinct routes to exploit them.
-- Stealth and control confer tactical advantage without locking parties into Duellist-only solutions.
+- Base Agent makes tactical opportunity decisions without talent investment.
+- All three specialisations reuse opportunities but have distinct routes to exploit them.
+- Stealth and control confer tactical advantage without locking parties into Agent-only solutions.
 
-Also confirm there is no essential role gap at each level band, no requirement that a party invite Duellist to overcome ordinary boss mechanics, no accidental duplication with adjacent classes, and no school/icon/animation decision driving the original mechanics. Once these are decided, create a full named spell/talent roster and resolve exact levels, cooldowns, costs and numerical balance in a subsequent class-specific design revision.
+Also confirm there is no essential role gap at each level band, no requirement that a party invite Agent to overcome ordinary boss mechanics, no accidental duplication with adjacent classes, and no school/icon/animation decision driving the original mechanics. Once these are decided, create a full named spell/talent roster and resolve exact levels, cooldowns, costs and numerical balance in a subsequent class-specific design revision.
