@@ -1371,7 +1371,7 @@ Critical gameplay information must remain available elsewhere when FCT is disabl
 
 ## 59. Combat Log UI
 
-Distinguish Defended (contact without damage), miss, Dodge, Parry, Block, critical and miscast outcomes, Injury generated/removed, Injury-suppressed healing, actual Health restored, and class-specific Pressure penalties where relevant. Preserve source and target provenance; exact log formatting is open.
+Distinguish Defended (contact without damage), miss, Dodge, Parry, Block, critical and miscast outcomes, Injury generated/removed, Injury-suppressed healing, actual Health restored, and class-specific Pressure penalties where relevant. Preserve source and target provenance; for damage retain Block prevention, pre-absorb damage, absorbed amount, actual Health damage and separate overkill (Combat System PDD §§12.2, 16). A fully absorbed hit is still a landed hit with no Health damage. Show remaining active defence charges and absorption capacity on their associated aura presentation where relevant. Do not present these as passive avoidance percentages or permanent resources. Exact log formatting and replication payload remain implementation design.
 
 
 CombatLogEntry already exists as a gameplay/event foundation.
