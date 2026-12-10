@@ -1,9 +1,9 @@
-# Ninth Age — Ranger Class Design PDD
+# Ninth Age — Wayfarer Class Design PDD
 
 **Status:** Draft / Preliminary Toolkit Design — **not an implementation specification**  
 **Project:** Ninth Age  
-**Last updated:** 2026-12-06  
-**Scope:** Ranger class fantasy, baseline combat loop, provisional capabilities, progression, specialisations and outstanding authoring decisions
+**Last updated:** 2026-12-10  
+**Scope:** Wayfarer class fantasy, baseline combat loop, provisional capabilities, progression, specialisations and outstanding authoring decisions
 
 ### Shared stat and equipment contract
 
@@ -15,15 +15,17 @@ Use the [Character Stats and Progression PDD](../Character-Stats-and-Progression
 
 This document is subordinate to the [Class Design PDD](../Class-Design-PDD.md) and must be read alongside the [Abilities and Talents PDD](../Abilities-and-Talents-PDD.md), [Combat System PDD](../Combat-System-PDD.md) and [Dungeon and Group Content PDD](../Dungeon-and-Group-Content-PDD.md).
 
-**Established project direction:** Nine-class roster, class-first ability design, shared early baseline, progressively deeper gameplay, level-10 active specialisation with all three talent trees open, mid-to-late emphasis for major specialisation spells, ability replacement when useful, and avoiding class-mandatory group composition.
+**Established project direction:** Eight-class roster, class-first ability design, shared early baseline, progressively deeper gameplay, level-10 active specialisation with all three talent trees open, mid-to-late emphasis for major specialisation spells, ability replacement when useful, and avoiding class-mandatory group composition.
 
 **Provisional in this document:** Proposed individual ability functions, resource loops, specialisation roles, school/weapon access, and every `C/T/?/—` allocation below. These are design candidates to validate, **not** automatically granted abilities, final equipment constraints or numerical balance. Do not implement or name individual abilities solely from this draft.
 
 ## 2. Identity and differentiation
 
+Wayfarer replaces Ranger, broadening the class to hunters, scouts, travellers and wilderness specialists. Marksman, Trapper and Stalker remain the three specialisations; Focus and Quarry remain the mechanic direction.
+
 A martial hunter relying on preparation, tracking, range management, terrain and prey knowledge rather than becoming a nature spellcaster.
 
-**Design boundary:** Ranger uses **knowledge of nature**; Naturalist channels **nature's power**. The Ranger's traps, quarry analysis and pursuit should not feel like a renamed magical totem kit.
+**Design boundary:** Wayfarer uses **knowledge of nature**; Wildspeaker channels **nature's power**. The Wayfarer's traps, quarry analysis and pursuit should not feel like a renamed magical totem kit.
 
 ### Cast Pressure and combat proficiency (agreed 2026-12-05)
 
@@ -79,7 +81,7 @@ These are roles and design themes, **not** fixed eligibility or complete ability
 
 ## 7. Provisional capability allocation
 
-The following is the Ranger column of the cross-class [capability matrix](../Class-Design-PDD.md#21-preliminary-cross-class-capability-matrix-2026-10-14), transposed here to support ability authoring. **Core** means a candidate base-class capability; **specialisation/talent** means access through at least one possible spec or talent (not all specs); **open** requires a decision; **not proposed** is not a permanent ban.
+The following is the Wayfarer column of the cross-class [capability matrix](../Class-Design-PDD.md#21-preliminary-cross-class-capability-matrix-2026-10-14), transposed here to support ability authoring. **Core** means a candidate base-class capability; **specialisation/talent** means access through at least one possible spec or talent (not all specs); **open** requires a decision; **not proposed** is not a permanent ban.
 
 ### Crowd control and debuffs
 
@@ -88,7 +90,7 @@ The following is the Ranger column of the cross-class [capability matrix](../Cla
 | **Core class** | Root, Slow, Incapacitate / disorient, Interrupt casting, Reduce physical defence |
 | **Specialisation/talent** | Stun, Disarm, Reduce healing received |
 | **Undecided** | — |
-| **Not proposed** | Fear / forced fleeing, Silence / spell lockout, Knockback / forced movement, Taunt, Reduce enemy damage, Increase magical vulnerability, Drain / disrupt resources |
+| **Not proposed** | Fear / forced fleeing, Silence / spell lockout, Taunt, Reduce enemy damage, Increase magical vulnerability, Drain / disrupt resources |
 
 ### Healing, defence and group support
 
@@ -121,7 +123,7 @@ Shared basics such as direct offense, target selection and enough personal survi
 
 ## 8. Magical schools and equipment — assign after mechanics
 
-**Schools:** Primarily **Physical** martial effects. Nature-related terrain utility should not automatically imply Earth/Air/Water spellcasting; school access remains to be justified, not inherited from Naturalist.
+**Schools:** Primarily **Physical** martial effects. Nature-related terrain utility should not automatically imply Earth/Air/Water spellcasting; school access remains to be justified, not inherited from Wildspeaker.
 
 **Equipment direction:** Bows/crossbows foundational. Melee/dual wield alternatives and precise minimum-range rules are open, particularly for Stalker.
 
@@ -146,8 +148,8 @@ Design tests must confirm the class can survive and complete reasonable solo con
 
 ## 11. Criteria before ability-list authoring
 
-- The Ranger has meaningful ranged preparation and quarry interactions before spec identity is mature.
+- The Wayfarer has meaningful ranged preparation and quarry interactions before spec identity is mature.
 - Trapper has useful encounter contribution without requiring traps to land on every boss.
-- Any Ranger-specific travel/scouting advantage remains nonmandatory for groups.
+- Any Wayfarer-specific travel/scouting advantage remains nonmandatory for groups.
 
-Also confirm there is no essential role gap at each level band, no requirement that a party invite Ranger to overcome ordinary boss mechanics, no accidental duplication with adjacent classes, and no school/icon/animation decision driving the original mechanics. Once these are decided, create a full named spell/talent roster and resolve exact levels, cooldowns, costs and numerical balance in a subsequent class-specific design revision.
+Also confirm there is no essential role gap at each level band, no requirement that a party invite Wayfarer to overcome ordinary boss mechanics, no accidental duplication with adjacent classes, and no school/icon/animation decision driving the original mechanics. Once these are decided, create a full named spell/talent roster and resolve exact levels, cooldowns, costs and numerical balance in a subsequent class-specific design revision.

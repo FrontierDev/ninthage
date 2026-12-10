@@ -119,9 +119,9 @@ Locus healing is based on the **actual positive change in the caster's Instabili
 
 Locus is initially **one marked ally**, potentially including the caster; exact target rules, healing coefficient, duration, mana cost, cooldown and handling of multiple concurrent marks remain balance/authoring decisions. Multiple targets may become possible through later Fluxweaver talents, rather than being granted automatically at level 10.
 
-### 4.2 Phase Shift versus Duellist stealth
+### 4.2 Phase Shift versus Agent stealth
 
-**Duellist:** stealth establishes an opening advantage; its ordinary rotation continues largely **out of stealth**.
+**Agent:** stealth establishes an opening advantage; its ordinary rotation continues largely **out of stealth**.
 
 **Voidbrand:** invisibility or stealth-qualifying states recur **throughout combat**. High Instability interferes with re-entering actual invisibility; the re-entry threshold and other stealth-break conditions are not yet numerically set. Out-of-combat duration is **unlimited**, not a timed buff.
 
@@ -201,7 +201,7 @@ Sorcerer class-wide access at level 10 includes a ranged damaging spell, melee w
 - **Fluxweaver:** reliable shielding and proportional Locus healing, later supplemented by Dissipate and Rewind. It is intentionally **not modelled on a standard direct-heal spell rotation**.
 - **Voidbrand:** melee spell damage using weapon scaling, with invisibility/quasi-stealth and dimensional movement as recurring rotation components.
 
-**Cross-class balance:** Cleric primarily uses direct healing, Exemplar is a candidate sacrificial healer, Naturalist emphasises healing over time, and Fluxweaver uses shielding/Instability conversion. None should become mandatory for an ordinary group encounter because of unique non-substitutable utility.
+**Cross-class balance:** Cleric primarily uses direct healing, Exemplar is a candidate sacrificial healer, Wildspeaker emphasises healing over time, and Fluxweaver uses shielding/Instability conversion. None should become mandatory for an ordinary group encounter because of unique non-substitutable utility.
 
 **Capability-matrix changes relative to the earlier Sorcerer proposal:** self-healing (through Fluxweaver if self-targeting is permitted), direct ally healing and group healing become **specialisation/talent possibilities**; stealth/invisibility becomes a **Voidbrand specialisation mechanic**. This does not give direct-heal filler spells to the entire Sorcerer class. The central [matrix](../Class-Design-PDD.md#21-preliminary-cross-class-capability-matrix-2026-10-14) remains provisional and must be revised if later spell authoring changes access.
 

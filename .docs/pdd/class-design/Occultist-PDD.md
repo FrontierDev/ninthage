@@ -2,7 +2,7 @@
 
 **Status:** Draft / Preliminary Toolkit Design — **not an implementation specification**  
 **Project:** Ninth Age  
-**Last updated:** 2026-12-06  
+**Last updated:** 2026-12-10  
 **Scope:** Occultist class fantasy, baseline combat loop, provisional capabilities, progression, specialisations and outstanding authoring decisions
 
 ### Shared stat and equipment contract
@@ -15,15 +15,15 @@ Use the [Character Stats and Progression PDD](../Character-Stats-and-Progression
 
 This document is subordinate to the [Class Design PDD](../Class-Design-PDD.md) and must be read alongside the [Abilities and Talents PDD](../Abilities-and-Talents-PDD.md), [Combat System PDD](../Combat-System-PDD.md) and [Dungeon and Group Content PDD](../Dungeon-and-Group-Content-PDD.md).
 
-**Established project direction:** Nine-class roster, class-first ability design, shared early baseline, progressively deeper gameplay, level-10 active specialisation with all three talent trees open, mid-to-late emphasis for major specialisation spells, ability replacement when useful, and avoiding class-mandatory group composition.
+**Established project direction:** Eight-class roster, class-first ability design, shared early baseline, progressively deeper gameplay, level-10 active specialisation with all three talent trees open, mid-to-late emphasis for major specialisation spells, ability replacement when useful, and avoiding class-mandatory group composition.
 
 **Provisional in this document:** Proposed individual ability functions, resource loops, specialisation roles, school/weapon access, and every `C/T/?/—` allocation below. These are design candidates to validate, **not** automatically granted abilities, final equipment constraints or numerical balance. Do not implement or name individual abilities solely from this draft.
 
 ## 2. Identity and differentiation
 
-A practitioner of outside and forbidden powers whose strength flows through pacts, obligations, binding and unstable relationships with external entities.
+A practitioner of esoteric magic who manipulates power through curses, voluntary pacts and coercive binding of lesser entities. Forbidden status varies by culture.
 
-**Design boundary:** Sorcerers manipulate primordial magic directly; Occultists borrow or steal power under conditions. Cleric Spirit acts through the soul, not through occult contractual entities.
+**Design boundary:** Sorcerers manipulate primordial magic directly; Occultists manipulate curses or acquire external power under conditions. Mystics manipulate spirit and consciousness directly; Votaries manifest Light through conviction.
 
 ### Cast Pressure and combat proficiency (agreed 2026-12-05)
 
@@ -33,51 +33,33 @@ Use the shared [Combat System PDD](../Combat-System-PDD.md): eligible incoming a
 
 ## 3. Class mechanic and expected combat loop
 
-**Pacts** are the intended central mechanic. A pact should exchange power for obligation, sacrifice, restriction or a consequential trade-off. Patron persistence, changing pacts, debt state and interaction with summoned entities have not been established.
+The class harnesses occult power through esoteric knowledge, voluntary bargains or involuntary extraction. Pacts are the defining Pactbound mechanic, not a compulsory class-wide system.
 
-Candidate moment-to-moment loop:
+**Essence is a candidate, not an approved resource.** A shared loop may acquire and spend Essence via afflictions (Hexwright), fulfilled obligations (Pactbound), or extracted power (Binder). First establish a common early toolkit and ensure these acquisition methods do not become three disconnected resources.
 
-1. Select or maintain a bargain that grants an advantage with a cost the player can understand.
-2. Apply focused debilitating or periodic effects and respond to enemy casting/resource use.
-3. Pay, defer or violate a limited obligation in combat to access different power windows.
-4. Specialise into reliable contracted casting, dangerous breach/exploitation or entity control, without needing all three playstyles at low levels.
-
-This loop must provide meaningful choices without needing every listed step in every fight. Exact resource timing and costs remain open until individual spells are authored.
+Candidate loop: apply a hex or other shared occult effect, acquire power through the relevant discipline, spend it on an authored effect, and manage its cost or limitation. No assumption of permanently available pets or patrons granting power to habitual oathbreakers.
 
 ## 4. Base-class ability toolkit — mechanical responsibilities
 
-All specialisations should retain access to a coherent class foundation. Candidate class-wide ability responsibilities, **not spell names**, are:
-
-- Dependable ranged magical offence and some debilitation or periodic pressure.
-- A class-specific spell disruption or buff removal tool with meaningful restrictions.
-- Resource interference or conditional enemy weakening, unlike the Sorcerer's instability control.
-- A survival mechanism sourced from the bargain—mitigation, sacrifice or a conditional self-recovery—not a generic full healing kit.
-- An introductory pact trade-off early enough to establish identity.
-- Summons are a specialisation candidate, not an automatic pet for every Occultist.
-
-Ability coverage is not the same as an exact spell count. The authoring pass should select the smallest effective number of spells that provides real responses to common combat situations; intentional upgrades/replacements are valid.
+Shared candidates: reliable occult damage; an affliction or curse; a defensive response; interruption/control; a resource acquisition or expenditure interaction; situational utility. All must work for Hexwright without needing a patron, and for Pactbound and Binder without conflating consensual agreements with coercion. Exact named spells and resource model are open. Author only the smallest coherent shared kit within the existing level-10 budget.
 
 ## 5. Progression and talent development
 
-**Early levels (pre-specialisation):** Give ordinary spell offence, a minor bargain with a readable trade-off and one survival option; avoid multiple patron/debt/servant systems before basic combat is learned.
+Introduce the common occult loop before level 10. At level 10 choose Hexwright, Pactbound or Binder and automatically receive an identity-defining ability. All three talent trees remain available for investment. Later talents deepen the chosen method of acquisition and modify shared spells; do not make patron obligations or permanent summons compulsory for the other specialisations.
 
-**Mid levels (from level 10 onward):** Choose Pactbound, Oathbreaker or Binder at level 10; only then unfold deeper contractual obligations and specialised casting or entity interactions.
+## 6. Specialisations
 
-**Late levels:** Mature pacts impose real combat choice and possibly persistent relationship decisions; Oathbreaker should not exploit free consequence-free violations.
+| Specialisation | Intended role | Theme and mechanical direction |
+|---|---|---|
+| Hexwright | Caster DPS/control | Curses, sustained afflictions, debilitating effects, curse interactions and ritual knowledge; no required patron. |
+| Pactbound | Caster DPS/support | Voluntary negotiated agreement with a more powerful entity; fulfil obligations, invoke borrowed power and accept associated costs. |
+| Binder | Caster DPS/control | Forcibly bind lesser entities in vessels or seals, extract their supernatural essence and manifest selected capabilities. Not a conventional permanent-pet spec. |
 
-At level 10 a player chooses an active specialisation, but talent points may be invested across all three trees. Class-wide abilities are learned at trainers, active-specialisation abilities are granted based on authored eligibility, and individual talents can grant or modify abilities as defined in the Abilities and Talents PDD. All three spec trees stay accessible; no default talent-only active loadout cap is assumed.
-
-## 6. Proposed specialisations
-
-| Specialisation | Candidate role | Theme | Mechanical direction |
-|---|---|---|---|
-| Pactbound | Caster DPS/support | Stable, honoured agreements | Turns contract management into dependable, planned spell advantages. |
-| Oathbreaker | Risk-heavy caster/debuffer | Breaking contracts, stolen strength and consequences | Trades stable benefits for deliberate temporary gains and penalties. |
-| Binder | Summoner/control | Binding, delegation and entities | Controls or summons beings, with practical server/network and encounter limits. |
-
-These are roles and design themes, **not** fixed eligibility or complete ability inventories. Any role marked tentative needs a tested tank/healer/damage toolkit before being advertised as group-ready.
+Oathbreaker is removed from the roster. Pactbound honours agreements; Binder's coercive extraction is a distinct relationship, not patron betrayal. Exact resource and summon behaviour are open.
 
 ## 7. Provisional capability allocation
+
+**Coverage status:** Candidate capability planning, not an approved ability catalogue. Knockback abilities are excluded across the roster. See the parent PDD for role coverage and the remaining cross-class capability audit.
 
 The following is the Occultist column of the cross-class [capability matrix](../Class-Design-PDD.md#21-preliminary-cross-class-capability-matrix-2026-10-14), transposed here to support ability authoring. **Core** means a candidate base-class capability; **specialisation/talent** means access through at least one possible spec or talent (not all specs); **open** requires a decision; **not proposed** is not a permanent ban.
 
@@ -86,7 +68,7 @@ The following is the Occultist column of the cross-class [capability matrix](../
 | Placement | Capabilities |
 |---|---|
 | **Core class** | Fear / forced fleeing, Silence / spell lockout, Reduce enemy damage, Increase magical vulnerability, Reduce healing received, Drain / disrupt resources |
-| **Specialisation/talent** | Root, Incapacitate / disorient, Interrupt casting, Knockback / forced movement |
+| **Specialisation/talent** | Root, Incapacitate / disorient, Interrupt casting |
 | **Undecided** | — |
 | **Not proposed** | Stun, Slow, Disarm, Taunt, Reduce physical defence |
 
@@ -135,19 +117,11 @@ Design tests must confirm the class can survive and complete reasonable solo con
 
 ## 10. Further consideration required
 
-1. Define pact object: temporary combat vow, persistent patron choice or both.
-2. Define obligations and costs without punitive hidden randomness.
-3. Decide whether Oathbreaker can literally cancel or violate current pacts.
-4. Define sources, rules and purposes for healing through sacrifice, if present.
-5. Specify Binder summon count, persistence, limits and death/respawn handling.
-6. Ensure boss and dungeon pathing support legitimate summoned creatures.
-7. Resolve visual/mechanical overlap with Sorcerer Voidbrand and Cleric Spirit.
-8. Define which magic schools a pact can unlock, and whether it alters ability school.
+- Establish a shared class mechanic and author a coherent base toolkit; test Essence as a candidate.
+- Define Hexwright curse stacking, interaction and boss viability; Pactbound patron/obligation scope and costs; Binder vessel, extraction, entity eligibility and manifestation limits.
+- Decide resource, equipment, school access and Cast Pressure tuning without changing the existing increased-resolution-cost direction.
+- Ensure no mandatory class slot or excessive summon/network burden.
 
 ## 11. Criteria before ability-list authoring
 
-- Low-level Occultist sees a consequential exchange rather than a passive damage bonus.
-- Pactbound, Oathbreaker and Binder have different answers to the same pact obligation.
-- A group gains alternatives through pacts without being forced to include an Occultist.
-
-Also confirm there is no essential role gap at each level band, no requirement that a party invite Occultist to overcome ordinary boss mechanics, no accidental duplication with adjacent classes, and no school/icon/animation decision driving the original mechanics. Once these are decided, create a full named spell/talent roster and resolve exact levels, cooldowns, costs and numerical balance in a subsequent class-specific design revision.
+All three specs share meaningful ordinary abilities and have distinct, readable power-acquisition loops. Hexwright functions without a patron; Pactbound agreements are honoured; Binder extracts from lesser entities. Verify solo and group DPS, control immunity counterplay, role completeness and ordinary encounter composition flexibility. Numerical costs, spells and talents remain open.
