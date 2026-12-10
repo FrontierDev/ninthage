@@ -200,23 +200,51 @@ namespace Game.Server.Core
             {
                 if (!TryGetAuthoritativeActorEntity(actorID, out _)
                     || !TryGetPendingCooldownExpiry(actorID, spellID, out long currentExpiryTickID))
-                {
                     return false;
-                }
 
-                var newExpiryTickID = currentExpiryTickID - durationTicks;
-                _pendingCooldowns[(actorID, spellID)] = newExpiryTickID > ServerSimulationClock.CurrentTickID
-                    ? newExpiryTickID
-                    : null;
-                _pendingMutations.Enqueue(new CooldownMutation(
-                    CooldownMutationKind.Reduce,
-                    actorID,
-                    spellID,
-                    durationTicks));
+                QueueCooldownReduction(actorID, spellID, currentExpiryTickID, durationTicks);
                 return true;
             }
 
             return ReduceCooldownNow(actorID, spellID, durationTicks);
+        }
+
+        private void QueueCooldownReduction(
+            Guid actorID, string spellID, long currentExpiryTickID, long durationTicks)
+        {
+            long newExpiryTickID = currentExpiryTickID - durationTicks;
+            _pendingCooldowns[(actorID, spellID)] = newExpiryTickID > ServerSimulationClock.CurrentTickID
+                ? newExpiryTickID
+                : null;
+            _pendingMutations.Enqueue(new CooldownMutation(
+                CooldownMutationKind.Reduce, actorID, spellID, durationTicks));
+        }
+
+        /// <summary>Reduces only the remaining active cooldown by a fraction, rounding the remaining ticks upward.</summary>
+        internal bool ReduceRemainingCooldownFraction(Guid actorID, string spellID, double reductionFraction)
+        {
+            if (string.IsNullOrWhiteSpace(spellID))
+                throw new ArgumentException("A cooldown identifier is required.", nameof(spellID));
+            if (!(reductionFraction >= 0d && reductionFraction <= 1d))
+                throw new ArgumentOutOfRangeException(nameof(reductionFraction));
+
+            if (reductionFraction == 0d
+                || !TryGetPendingCooldownExpiry(actorID, spellID, out long expiryTickID))
+                return false;
+
+            long remainingTicks = expiryTickID - ServerSimulationClock.CurrentTickID;
+            long newRemainingTicks = (long)Math.Ceiling(remainingTicks * (1d - reductionFraction));
+            long reductionTicks = remainingTicks - newRemainingTicks;
+            if (reductionTicks <= 0)
+                return false;
+
+            if (ServerECSManager.IsMutationBoundaryActive)
+            {
+                QueueCooldownReduction(actorID, spellID, expiryTickID, reductionTicks);
+                return true;
+            }
+
+            return ReduceCooldownNow(actorID, spellID, reductionTicks);
         }
 
         /// <summary>Increases an actor's active cooldown by a duration.</summary>

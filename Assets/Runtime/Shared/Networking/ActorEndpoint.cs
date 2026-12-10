@@ -1,4 +1,5 @@
 using Game.Shared.Data;
+using Game.Shared.Data.AuraEffectDefinitions;
 using Game.Shared.Runtime.Actors;
 using Game.Shared.Runtime.Spellcasting;
 using PurrNet;
@@ -139,6 +140,9 @@ namespace Game.Shared.Networking
         // ... Aura callbacks
         /// <summary>Raised to apply an aura on the server.</summary>
         public static Action<AuraDefinition, Actor, Actor, int> onServerApplyAura;
+        /// <summary>Resolves and consumes one eligible active defence; BlockAmount is the selected flat prevention before damage clamping.</summary>
+        public static Func<Actor, Actor, SpellDamageType, (ActiveDefenceType Type, float BlockAmount)>
+            onServerResolveActiveDefence;
         /// <summary>Raised when a server aura is applied.</summary>
         public static Action<System.Guid, string, int> onServerAuraApplied;
         /// <summary>Raised when a server aura ticks.</summary>

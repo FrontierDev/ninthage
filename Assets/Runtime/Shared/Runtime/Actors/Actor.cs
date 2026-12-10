@@ -42,6 +42,8 @@ namespace Game.Shared.Runtime.Actors
             new(sendIntervalInSeconds: ACCEPTED_POSITION_REPLICATION_INTERVAL_SECONDS);
         private long _lastClientAcceptedPositionTick = long.MinValue;
         private bool _serverDespawnPublished;
+        /// <summary>Gets whether authoritative server retirement has begun.</summary>
+        public bool IsRetiredFromServer => _serverDespawnPublished;
 
         private float? _cachedHitboxRadius;
 

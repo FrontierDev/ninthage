@@ -5,6 +5,7 @@ using Game.Shared;
 using Game.Shared.Data;
 using Game.Shared.Data.AuraEffectDefinitions;
 using Game.Shared.Networking;
+using Game.Shared.Utility;
 using Game.Shared.Runtime.Actors;
 using Game.Shared.Runtime.Spellcasting;
 using PurrNet;
@@ -83,6 +84,7 @@ namespace Game.Server.Core
             _entityManager = world.EntityManager;
 
             ActorEndpoint.onServerApplyAura += OnApplyAuraRequest;
+            ActorEndpoint.onServerResolveActiveDefence += ResolveActiveDefence;
             ActorEndpoint.onServerAuraTick += OnAuraTick;
             ActorEndpoint.onServerAuraStackExpired += OnAuraStackExpired;
             ActorEndpoint.onServerAuraExpired += OnAuraExpired;
@@ -100,6 +102,7 @@ namespace Game.Server.Core
                 return;
 
             ActorEndpoint.onServerApplyAura -= OnApplyAuraRequest;
+            ActorEndpoint.onServerResolveActiveDefence -= ResolveActiveDefence;
             ActorEndpoint.onServerAuraTick -= OnAuraTick;
             ActorEndpoint.onServerAuraStackExpired -= OnAuraStackExpired;
             ActorEndpoint.onServerAuraExpired -= OnAuraExpired;
@@ -2012,6 +2015,124 @@ namespace Game.Server.Core
 
                 context.Definition.AuraBehaviour?.OnRemoved(context.Caster, context.Target);
             }
+        }
+
+        private (ActiveDefenceType Type, float BlockAmount) ResolveActiveDefence(
+            Actor source, Actor target, SpellDamageType damageType)
+        {
+            if (target == null || target.isDead || target.IsRetiredFromServer
+                || !TryFindActorEntity(target.ID, out Entity entity))
+                return (ActiveDefenceType.None, 0f);
+
+            var family = damageType switch
+            {
+                SpellDamageType.Melee => ActiveDefenceAttackFamilies.Melee,
+                SpellDamageType.Ranged => ActiveDefenceAttackFamilies.Ranged,
+                SpellDamageType.Spell => ActiveDefenceAttackFamilies.Spell,
+                _ => throw new ArgumentOutOfRangeException(nameof(damageType))
+            };
+
+            AuraContext selectedContext = null;
+            string selectedGUID = null;
+            ActiveDefenceType selectedType = ActiveDefenceType.None;
+            (int Type, long Expiry, int InstanceID, int ComponentIndex) selectedKey = default;
+            double? facingDot = null;
+
+            // No effects or callbacks execute while enumerating the ECS buffer.
+            {
+                var buffer = _entityManager.GetBuffer<Systems.AuraElement>(entity, true);
+                for (int i = 0; i < buffer.Length; i++)
+                {
+                    var element = buffer[i];
+                    if (!TryGetLiveDefensiveContext(target, element, out var context))
+                        continue;
+
+                    var components = context.Definition.Components;
+                    for (int index = 0; index < components.Count; index++)
+                    {
+                        var component = components[index];
+                        if (component.EffectDefinition is not AuraEffect_ActiveDefence effect
+                            || (effect.AttackFamilies & family) == 0
+                            || context.GetRemainingDefenceCharges(component.GUID) <= 0)
+                            continue;
+
+                        var key = ((int)effect.Type, element.ExpiryTickID, element.InstanceID, index);
+                        if (selectedContext != null && key.CompareTo(selectedKey) >= 0)
+                            continue;
+
+                        float arc = effect.FacingArcDegrees;
+                        if (arc < 360f)
+                        {
+                            facingDot ??= GetDefensiveFacingDot(source, target);
+                            double minimumDot = arc == 180f ? 0d : Math.Cos(arc * Math.PI / 360d);
+                            if (double.IsNaN(facingDot.Value) || facingDot.Value < minimumDot)
+                                continue;
+                        }
+
+                        selectedContext = context;
+                        selectedGUID = component.GUID;
+                        selectedType = effect.Type;
+                        selectedKey = key;
+                    }
+                }
+            }
+
+            if (selectedContext == null)
+                return (ActiveDefenceType.None, 0f);
+
+            string statID = selectedType switch
+            {
+                ActiveDefenceType.Block => "block",
+                ActiveDefenceType.Dodge => "dodge",
+                ActiveDefenceType.Parry => "parry",
+                _ => throw new InvalidOperationException("Invalid selected active defence.")
+            };
+            float rating = target.TryGetComponent<ActorStatContainer>(out var stats)
+                && stats.TryGetStat(statID, out var stat) ? Mathf.Max(0f, stat.CurrentValue) : 0f;
+
+            float blockAmount = selectedType == ActiveDefenceType.Block ? rating : 0f;
+            bool preserve = selectedType == ActiveDefenceType.Dodge && rating > 0f
+                && UnityEngine.Random.value < 0.5d * rating / (rating + 150d);
+            if (!preserve)
+                selectedContext.ConsumeDefenceCharge(selectedGUID);
+
+            if (selectedType == ActiveDefenceType.Parry && rating > 0f)
+            {
+                var autoAttack = GameConfigurationManager.Config.AutoAttackSpell;
+                if (autoAttack != null)
+                    ServerCooldownManager.Instance.ReduceRemainingCooldownFraction(
+                        target.ID, autoAttack.DefinitionID, 0.5d * rating / (rating + 100d));
+            }
+
+            RetireIfConsumableEffectsExhausted(target, selectedKey.InstanceID, selectedContext);
+            return (selectedType, blockAmount);
+        }
+
+        // NaN denotes unavailable directional eligibility, not an authored value.
+        private static double GetDefensiveFacingDot(Actor source, Actor target)
+        {
+            if (source == null || source.IsRetiredFromServer || ReferenceEquals(source, target)
+                || !source.SpatialContext.IsCompatibleWith(target.SpatialContext))
+                return double.NaN;
+
+            var actors = ServerActorManager.Instance;
+            if (!actors.TryGetAcceptedWorldPosition(source.ID, out WorldPosition sourcePosition)
+                || !actors.TryGetAcceptedWorldPosition(target.ID, out WorldPosition targetPosition))
+                return double.NaN;
+
+            double dx = sourcePosition.x - targetPosition.x;
+            double dz = sourcePosition.z - targetPosition.z;
+            Vector3 forward = target.transform.forward;
+            double fx = forward.x;
+            double fz = forward.z;
+            double distance = Math.Sqrt(dx * dx + dz * dz);
+            double facingLength = Math.Sqrt(fx * fx + fz * fz);
+            if (!double.IsFinite(distance) || distance == 0d
+                || !double.IsFinite(facingLength) || facingLength == 0d)
+                return double.NaN;
+
+            return Math.Clamp((dx / distance) * (fx / facingLength)
+                + (dz / distance) * (fz / facingLength), -1d, 1d);
         }
 
         private static bool HasConsumableEffects(AuraDefinition definition)
