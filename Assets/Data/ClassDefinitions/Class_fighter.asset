@@ -25,9 +25,6 @@ MonoBehaviour:
     flatPerLevel: 1.2
   - stat: {fileID: 11400000, guid: b5494d9af5176d34e85916b29ff7fe8f, type: 2}
     flatPerLevel: 18
-  _legacyResourceGrowth:
-  - resource: {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
-    flatPerLevel: 18
   _resourceBases: []
   _baseStats:
   - definition: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
