@@ -2378,10 +2378,9 @@ MonoBehaviour:
   _container: {fileID: 5036084498879678015}
   _statEntryPrefab: {fileID: 2673904382641570204, guid: 779156a9048b0804bbbc1726ecf5fe24, type: 3}
   _statDefinitions:
-  - {fileID: 11400000, guid: 742a2a470ab5efa43ba7bc4556e86522, type: 2}
+  - {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f00a, type: 2}
   - {fileID: 11400000, guid: ea3fd91ebf598404a885c6d92dff3c71, type: 2}
   - {fileID: 11400000, guid: ad493abc4312e334894da03b7fcccf90, type: 2}
-  - {fileID: 11400000, guid: c2be07486015d1842a2c002cd76aefed, type: 2}
   - {fileID: 11400000, guid: 1f572724e896dd140a23b1e429cf039e, type: 2}
 --- !u!225 &4948083897059436514
 CanvasGroup:
@@ -2659,15 +2658,8 @@ MonoBehaviour:
   _statEntryPrefab: {fileID: 2673904382641570204, guid: 779156a9048b0804bbbc1726ecf5fe24, type: 3}
   _statDefinitions:
   - {fileID: 11400000, guid: d0d2bcde22232754eb3fa001ef4dc8a3, type: 2}
-  - {fileID: 11400000, guid: a4418ec479c97874d9516bb05249340d, type: 2}
-  - {fileID: 11400000, guid: b6408f7302681c549993cc7e5b8bf959, type: 2}
   - {fileID: 11400000, guid: 8a758882b6dd7eb43a69d8900854804e, type: 2}
-  - {fileID: 11400000, guid: 00c532e39d83b924d8a6aab0a57e384a, type: 2}
-  - {fileID: 11400000, guid: 57c0982004949b1478f26d8295a2f3f7, type: 2}
   - {fileID: 11400000, guid: 52b7c28d0182dc141b9da4fe0624a65c, type: 2}
-  - {fileID: 11400000, guid: 175853e989f895a4a91c548545324ba9, type: 2}
-  - {fileID: 11400000, guid: a17e7154f2081cb478dff2ffd882f42f, type: 2}
-  - {fileID: 11400000, guid: bf3b98b0d0749db4c9c8026287687381, type: 2}
 --- !u!225 &2108850202929152392
 CanvasGroup:
   m_ObjectHideFlags: 0

@@ -37,8 +37,6 @@ MonoBehaviour:
   _stats:
   - _stat: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
     _value: 2
-  - _stat: {fileID: 11400000, guid: bf3b98b0d0749db4c9c8026287687381, type: 2}
-    _value: 20
   _conditions:
   - rid: 8657688841039904849
   references:

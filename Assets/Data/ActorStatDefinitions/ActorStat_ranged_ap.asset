@@ -13,14 +13,14 @@ MonoBehaviour:
   m_Name: ActorStat_ranged_ap
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ActorStatDefinition
   definitionId: ranged_ap
-  displayName: Ranged Attack Power
-  description: Increases the damage of all ranged attacks.
+  displayName: Ranged Power
+  description: Increases raw ranged damage according to the ability's authored coefficient.
   icon: {fileID: 21300000, guid: f23137aa68908554badc6ec8bd9f381f, type: 3}
   category: 0
-  baseValueMode: 1
+  baseValueMode: 0
   baseValue: 0
-  sourceStat: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
-  multiplier: 2
+  sourceStat: {fileID: 0}
+  multiplier: 0
   startsAtZero: 0
   regenMode: 0
   regenPerSecond: 0

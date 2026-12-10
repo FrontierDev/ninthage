@@ -13,8 +13,8 @@ MonoBehaviour:
   m_Name: ActorStat_hp_regen
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ActorStatDefinition
   definitionId: hp_regen
-  displayName: HP per sec.
-  description: Restores $stat.hp_regen$ health per second while in combat.
+  displayName: Health Recovery
+  description: Additional Health restored per five seconds from explicit recovery contributions.
   icon: {fileID: 21300000, guid: ab11f6610c2e25b459df6cb62f24c884, type: 3}
   category: 0
   baseValueMode: 0

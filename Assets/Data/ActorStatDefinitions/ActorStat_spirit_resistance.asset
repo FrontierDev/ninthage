@@ -10,21 +10,18 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 7804a3300e5791949896cb39d2f5182d, type: 3}
-  m_Name: ActorStat_NewActor Stat
+  m_Name: ActorStat_spirit_resistance
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ActorStatDefinition
-  definitionId: haste_pct
-  displayName: Haste Percent
-  description: 
-  category: 0
-  baseValueMode: 2
-  baseValue: 0
-  sourceStat: {fileID: 11400000, guid: bf3b98b0d0749db4c9c8026287687381, type: 2}
-  multiplier: 14
-  startsAtZero: 0
-  regenMode: 0
-  regenPerSecond: 0
-  regenSourceStat: {fileID: 0}
-  regenMultiplier: 0
-  replicationMode: 0
-  tags:
-  - chance
+  _definitionID: spirit_resistance
+  _displayName: Spirit Resistance
+  _description: 
+  _icon: {fileID: 21300000, guid: 34a545e2e068b54488f2d6ff2e95707e, type: 3}
+  _baseValueMode: 0
+  _baseValue: 0
+  _sourceStat: {fileID: 0}
+  _multiplier: 0
+  _replicationMode: 1
+  _tags:
+  - rating
+  _creatureBonusKind: 0
+  _creatureType: 0

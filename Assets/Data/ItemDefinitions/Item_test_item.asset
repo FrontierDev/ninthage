@@ -35,8 +35,6 @@ MonoBehaviour:
   damageSchool: {fileID: 11400000, guid: ddb6f7b526f51d040a75c74efba6fa4a, type: 2}
   validSlots: 0b000000
   stats:
-  - stat: {fileID: 11400000, guid: a17e7154f2081cb478dff2ffd882f42f, type: 2}
-    value: 1
   - stat: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
     value: 1
   conditions: []

@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Editor::Game.Editor.Data.ItemStatTemplate
   templateName: Strength Armor
   stats:
-  - stat: {fileID: 11400000, guid: 742a2a470ab5efa43ba7bc4556e86522, type: 2}
+  - stat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f00a, type: 2}
     value: 0
   - stat: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
     value: 0

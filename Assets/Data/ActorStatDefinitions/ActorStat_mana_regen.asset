@@ -13,8 +13,8 @@ MonoBehaviour:
   m_Name: ActorStat_mana_regen
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ActorStatDefinition
   definitionId: mana_regen
-  displayName: Mana per sec.
-  description: Restores $stat.mana_regen$ health per second while in combat.
+  displayName: Mana Recovery
+  description: Additional Mana restored per five seconds from explicit recovery contributions.
   icon: {fileID: 21300000, guid: 16753469972243a4a9bbb06317c711ad, type: 3}
   category: 0
   baseValueMode: 0

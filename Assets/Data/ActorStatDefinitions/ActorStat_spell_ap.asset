@@ -14,13 +14,13 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ActorStatDefinition
   definitionId: spell_ap
   displayName: Spell Power
-  description: Increases the damage of damaging and healing spells.
+  description: Increases raw spell damage according to the ability's authored coefficient.
   icon: {fileID: 21300000, guid: e448796518f5cf943882ee7bb58668c2, type: 3}
   category: 0
-  baseValueMode: 1
+  baseValueMode: 0
   baseValue: 0
-  sourceStat: {fileID: 11400000, guid: 07b784ea1318c6e43b7aa4b4e4366ffe, type: 2}
-  multiplier: 2
+  sourceStat: {fileID: 0}
+  multiplier: 0
   startsAtZero: 0
   regenMode: 0
   regenPerSecond: 0

@@ -13,14 +13,14 @@ MonoBehaviour:
   m_Name: ActorStat_parry
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ActorStatDefinition
   definitionId: parry
-  displayName: Parry Rating
-  description: Increases your chance to parry attacks by $stat.parry_chance$.
+  displayName: Parry
+  description: Reduces the remaining auto-attack timer after a successful Parry.
   icon: {fileID: 21300000, guid: d195af55017410b4a8e443c475b2c998, type: 3}
   category: 0
-  baseValueMode: 1
-  baseValue: 5
-  sourceStat: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
-  multiplier: 0.2
+  baseValueMode: 0
+  baseValue: 0
+  sourceStat: {fileID: 0}
+  multiplier: 0
   startsAtZero: 0
   regenMode: 0
   regenPerSecond: 0
@@ -30,4 +30,3 @@ MonoBehaviour:
   tags:
   - defensive
   - secondary
-  - rating

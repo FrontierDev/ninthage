@@ -15,5 +15,5 @@ MonoBehaviour:
   definitionId: physical
   displayName: Physical
   icon: {fileID: 21300000, guid: 9ef64118b67b30c4abc9431a6079d484, type: 3}
-  mitigationRatingStat: {fileID: 11400000, guid: 742a2a470ab5efa43ba7bc4556e86522, type: 2}
+  mitigationRatingStat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f00a, type: 2}
   ratingPerPercent: 100

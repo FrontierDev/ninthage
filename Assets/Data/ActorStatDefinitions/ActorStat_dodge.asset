@@ -13,13 +13,13 @@ MonoBehaviour:
   m_Name: ActorStat_dodge
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ActorStatDefinition
   definitionId: dodge
-  displayName: Dodge Rating
-  description: Increases your chance to dodge attacks by $stat.dodge_chance$.
+  displayName: Dodge
+  description: Increases the chance to preserve an active Dodge opportunity after a successful Dodge.
   category: 0
-  baseValueMode: 1
+  baseValueMode: 0
   baseValue: 0
-  sourceStat: {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
-  multiplier: 0.2
+  sourceStat: {fileID: 0}
+  multiplier: 0
   startsAtZero: 0
   regenMode: 0
   regenPerSecond: 0
@@ -29,4 +29,3 @@ MonoBehaviour:
   tags:
   - defensive
   - secondary
-  - rating
