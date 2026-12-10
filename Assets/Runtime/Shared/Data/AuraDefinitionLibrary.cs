@@ -32,6 +32,9 @@ namespace Game.Shared.Data
             if (_instance != null)
                 throw new InvalidOperationException("AuraDefinitionLibrary is already initialized.");
 
+            if (!library.ValidateLibrary())
+                throw new InvalidOperationException("AuraDefinitionLibrary contains invalid definitions.");
+
             _instance = library;
         }
 

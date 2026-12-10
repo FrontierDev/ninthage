@@ -26,20 +26,16 @@ namespace Game.Shared.Data.AuraEffectDefinitions
         /// <summary>Gets the authored effect description.</summary>
         public override string Description => $"{_type}: {_maximumCharges} charges.";
 
-        /// <summary>Validates the effect and its aura lifetime.</summary>
+        /// <summary>Validates the authored effect payload.</summary>
         public override bool IsValid(AuraDefinition definition)
         {
-            if (definition == null || definition.PersistencePolicy != AuraPersistencePolicy.RuntimeOnly
-                || definition.StackBehavior != AuraStackBehavior.RefreshDuration
-                || float.IsNaN(definition.BaseDuration) || float.IsInfinity(definition.BaseDuration) || definition.BaseDuration <= 0f
-                || (_type != ActiveDefenceType.Block && _type != ActiveDefenceType.Dodge && _type != ActiveDefenceType.Parry)
-                || _maximumCharges <= 0)
+            if (_type != ActiveDefenceType.Block && _type != ActiveDefenceType.Dodge && _type != ActiveDefenceType.Parry)
+                return false;
+            if (_maximumCharges <= 0)
                 return false;
             var allowed = _type == ActiveDefenceType.Parry ? ActiveDefenceAttackFamilies.Melee : ActiveDefenceAttackFamilies.All;
-            if ((AttackFamilies & ~allowed) != 0 || AttackFamilies == ActiveDefenceAttackFamilies.Default)
-                return false;
-            return !_overrideFacingArc || (!float.IsNaN(_facingArcDegrees) && !float.IsInfinity(_facingArcDegrees)
-                && _facingArcDegrees > 0f && _facingArcDegrees <= 360f);
+            return (AttackFamilies & ~allowed) == 0
+                && (!_overrideFacingArc || (_facingArcDegrees > 0f && _facingArcDegrees <= 360f));
         }
     }
 }

@@ -749,8 +749,6 @@ namespace Game.Server.Core
                         $"persistent aura '{savedAura.AuraDefinitionID}' does not resolve to an authored definition",
                         out failureReason);
                 }
-                if (!definition.HasValidPersistentEffects())
-                    return FailPersistentAuraRestore($"persistent aura '{savedAura.AuraDefinitionID}' has invalid persistent effects", out failureReason);
                 if (definition.HasPersistentEffects)
                     return FailPersistentAuraRestore("persistent runtime effect support not installed", out failureReason);
                 if (!Enum.IsDefined(typeof(AuraPersistencePolicy), definition.PersistencePolicy)
@@ -1213,11 +1211,6 @@ namespace Game.Server.Core
             if (definition.Components == null)
             {
                 failureReason = $"Aura '{definition.DefinitionID}' has no component list.";
-                return false;
-            }
-            if (!definition.HasValidPersistentEffects())
-            {
-                failureReason = $"Aura '{definition.DefinitionID}' has invalid persistent effects.";
                 return false;
             }
             if (definition.HasPersistentEffects)

@@ -5,6 +5,7 @@ using UnityEngine.Serialization;
 
 using Game.Shared.Runtime.Actors;
 using Game.Shared.Data.AuraTargetDefinitions;
+using Game.Shared.Data.AuraEffectDefinitions;
 namespace Game.Shared.Data
 {
     /// <summary>Defines behaviour executed when an aura changes state.</summary>
@@ -139,26 +140,28 @@ namespace Game.Shared.Data
         public bool HasValidPersistentEffects()
         {
             if (_components == null) return false;
-            var ids = new HashSet<string>(StringComparer.Ordinal);
-            var duplicates = new HashSet<string>(StringComparer.Ordinal);
-            var persistent = new List<AuraComponent>();
+            bool hasConsumable = false;
+            bool hasAbsorption = false;
             foreach (var component in _components)
             {
-                if (component == null)
+                if (component?.EffectDefinition is not AuraPersistentEffectDefinition effect)
                     continue;
-                if (!string.IsNullOrEmpty(component.GUID) && !ids.Add(component.GUID))
-                    duplicates.Add(component.GUID);
-                if (component.EffectDefinition is AuraPersistentEffectDefinition)
-                    persistent.Add(component);
-            }
-            foreach (var component in persistent)
-            {
-                var effect = (AuraPersistentEffectDefinition)component.EffectDefinition;
                 if (string.IsNullOrWhiteSpace(component.GUID) || component.CastPhase != AuraPhase.OnApply
                     || (component.TargetDefinition != null && component.TargetDefinition.GetType() != typeof(AuraTarget_Target))
-                    || duplicates.Contains(component.GUID) || !effect.IsValid(this))
+                    || !effect.IsValid(this))
                     return false;
+                int matches = 0;
+                foreach (var other in _components)
+                    if (other != null && string.Equals(other.GUID, component.GUID, StringComparison.Ordinal))
+                        matches++;
+                if (matches != 1) return false;
+                if (effect is AuraEffect_Absorb) { hasAbsorption = true; hasConsumable = true; }
+                else if (effect is AuraEffect_ActiveDefence) hasConsumable = true;
             }
+            if (hasConsumable && (_persistencePolicy != AuraPersistencePolicy.RuntimeOnly
+                || _stackBehavior != AuraStackBehavior.RefreshDuration || !float.IsFinite(_baseDuration)
+                || _baseDuration <= 0f || (hasAbsorption && _maxStacks != 1)))
+                return false;
             return true;
         }
 
