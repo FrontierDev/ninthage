@@ -51,7 +51,9 @@ namespace Game.Shared.Runtime.Actors
             foreach (var entry in data.SavedTalents)
             {
                 var def = TalentDefinitionLibrary.Instance.GetDefinition(entry.TalentID);
-                if (def != null && entry.Rank > 0)
+                if (def != null && !IsValidLearnedRank(def, entry.Rank))
+                    Debug.LogWarning($"Ignoring invalid rank {entry.Rank} for talent '{entry.TalentID}' (maximum {def.MaxRank}).");
+                if (IsValidLearnedRank(def, entry.Rank))
                 {
                     _talents.Add(def, entry.Rank);
                     AddSpentPoints(def, entry.Rank);
@@ -74,7 +76,8 @@ namespace Game.Shared.Runtime.Actors
         public void AddTalent(string talentID, int rank)
         {
             var def = TalentDefinitionLibrary.Instance.GetDefinition(talentID);
-            if (def == null) return;
+            if (!IsValidLearnedRank(def, rank)) return;
+            if (_talents.TryGetValue(def, out int currentRank) && currentRank == rank) return;
 
             var rankDelta = rank - (_talents.ContainsKey(def) ? _talents[def] : 0);
             if (_talents.ContainsKey(def))
@@ -122,6 +125,9 @@ namespace Game.Shared.Runtime.Actors
                     def.TalentBehaviour.OnDeactivate(GetComponent<PlayerActor>());
             }
         }
+
+        private static bool IsValidLearnedRank(TalentDefinition definition, int rank) =>
+            definition != null && rank >= 1 && rank <= definition.MaxRank;
 
         private void ClearTalentModifiers()
         {
@@ -186,7 +192,7 @@ namespace Game.Shared.Runtime.Actors
         {
             // TODO: Validate first...
             if (rank == 0) RemoveTalent(talentID);
-            else AddTalent(talentID, rank);
+            else if (rank > 0) AddTalent(talentID, rank);
 
             NetworkingPerformanceMetrics.RecordOwnerPrivateTargetPublication();
             PublishOwnerBootstrap(rpcInfo.sender);
@@ -208,7 +214,9 @@ namespace Game.Shared.Runtime.Actors
             foreach (var entry in updatedTalents)
             {
                 var def = TalentDefinitionLibrary.Instance.GetDefinition(entry.TalentID);
-                if (def != null && entry.Rank > 0)
+                if (def != null && !IsValidLearnedRank(def, entry.Rank))
+                    Debug.LogWarning($"Ignoring invalid rank {entry.Rank} for talent '{entry.TalentID}' (maximum {def.MaxRank}).");
+                if (IsValidLearnedRank(def, entry.Rank))
                 {
                     _talents.Add(def, entry.Rank);
                     AddSpentPoints(def, entry.Rank);
