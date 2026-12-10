@@ -29,7 +29,8 @@ namespace Game.Shared.Data.AuraEffectDefinitions
         /// <summary>Executes damage for an aura target.</summary>
         public override void Execute(AuraContext ctx, Actor target)
         {
-            if (target == null) return;
+            if (target == null || target.isDead || target.IsRetiredFromServer)
+                return;
 
             var targetStats = target.GetComponent<ActorStatContainer>();
             if (targetStats == null) return;
@@ -50,38 +51,59 @@ namespace Game.Shared.Data.AuraEffectDefinitions
             }
             if (damage <= 0) return;
 
-            ApplyDamage(ctx.Caster, target, damage);
-            if (ctx.Caster != null)
-                NotifyDamage(ctx.Caster, target, targetStats, damage);
-        }
-
-        private void ApplyDamage(Actor source, Actor target, int damage)
-        {
-            var targetResources = target.GetComponent<ActorResourceContainer>();
-            if (!targetResources.TryGetResource(STAT_HEALTH, out var health))
-                return;
-
-            if (source != null)
-                ActorEndpoint.onServerHostileCombatActivity?.Invoke(source, target);
-
-            float previousCurrent = health.CurrentValue;
-            ResourceInstance committed = targetResources.AddCurrentValue(STAT_HEALTH, -damage);
-            float committedDamage = previousCurrent - committed.CurrentValue;
-            if (source != null && committedDamage > 0f)
-                ActorEndpoint.onServerHostileDamageCommitted?.Invoke(source, target);
-
-            if (target.TryGetComponent<NPCBehavior>(out var npcBehavior))
-                npcBehavior.OnDamaged(source, damage);
-
-            if (damage > 0
-                && target is NPCActor
-                && !target.isDead)
+            if (TryApplyDamage(ctx.Caster, target, damage, out float appliedDamage, out float absorbed)
+                && ctx.Caster != null && !ctx.Caster.IsRetiredFromServer)
             {
-                ActorEndpoint.onServerNPCDamaged?.Invoke(target);
+                var result = absorbed >= damage ? CombatLogResultType.Absorbed : CombatLogResultType.Hit;
+                NotifyDamage(ctx.Caster, target, Mathf.RoundToInt(appliedDamage), result);
             }
         }
 
-        private void NotifyDamage(Actor source, Actor target, ActorStatContainer targetStats, int damage)
+        private bool TryApplyDamage(
+            Actor source, Actor target, int damage, out float appliedDamage, out float absorbed)
+        {
+            appliedDamage = 0f;
+            absorbed = 0f;
+            var targetResources = target.GetComponent<ActorResourceContainer>();
+            if (!targetResources.TryGetResource(STAT_HEALTH, out var health))
+                return false;
+
+            if (source != null)
+            {
+                ActorEndpoint.onServerHostileCombatActivity?.Invoke(source, target);
+                if (target == null || target.isDead || target.IsRetiredFromServer)
+                    return false;
+            }
+
+            absorbed = ActorEndpoint.onServerConsumeAbsorption(target, DamageSchools, damage);
+            float healthDamage = Mathf.Max(0f, damage - absorbed);
+            if (target == null || target.isDead || target.IsRetiredFromServer)
+                return false;
+            if (!targetResources.TryGetResource(STAT_HEALTH, out health))
+                return false;
+
+            if (healthDamage == 0f)
+                return true;
+
+            float previousCurrent = health.CurrentValue;
+            ResourceInstance committed = targetResources.AddCurrentValue(STAT_HEALTH, -healthDamage);
+            appliedDamage = previousCurrent - committed.CurrentValue;
+
+            if (appliedDamage > 0f)
+            {
+                if (source != null)
+                    ActorEndpoint.onServerHostileDamageCommitted?.Invoke(source, target);
+                if (target.TryGetComponent<NPCBehavior>(out var npcBehavior))
+                    npcBehavior.OnDamaged(source, Mathf.RoundToInt(appliedDamage));
+                if (target is NPCActor && !target.isDead)
+                    ActorEndpoint.onServerNPCDamaged?.Invoke(target);
+            }
+
+            return true;
+        }
+
+        private void NotifyDamage(
+            Actor source, Actor target, int damage, CombatLogResultType result)
         {
             source.PublishCombatLogToObservers(new CombatLogEntry
             {
@@ -89,7 +111,7 @@ namespace Game.Shared.Data.AuraEffectDefinitions
                 Target = target,
                 Amount = damage,
                 EntryType = CombatHistoryEntryType.Damage,
-                ResultType = CombatLogResultType.Hit,
+                ResultType = result,
                 HitType = SpellHitType.Ability,
                 DamageTypes = DamageSchools
             });

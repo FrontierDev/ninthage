@@ -143,6 +143,9 @@ namespace Game.Shared.Networking
         /// <summary>Resolves and consumes one eligible active defence; BlockAmount is the selected flat prevention before damage clamping.</summary>
         public static Func<Actor, Actor, SpellDamageType, (ActiveDefenceType Type, float BlockAmount)>
             onServerResolveActiveDefence;
+        /// <summary>Consumes eligible live absorption pools and returns the total absorbed damage, not the remaining damage.</summary>
+        public static Func<Actor, IReadOnlyList<DamageSchoolDefinition>, float, float>
+            onServerConsumeAbsorption;
         /// <summary>Raised when a server aura is applied.</summary>
         public static Action<System.Guid, string, int> onServerAuraApplied;
         /// <summary>Raised when a server aura ticks.</summary>

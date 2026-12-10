@@ -85,6 +85,7 @@ namespace Game.Server.Core
 
             ActorEndpoint.onServerApplyAura += OnApplyAuraRequest;
             ActorEndpoint.onServerResolveActiveDefence += ResolveActiveDefence;
+            ActorEndpoint.onServerConsumeAbsorption += ConsumeAbsorption;
             ActorEndpoint.onServerAuraTick += OnAuraTick;
             ActorEndpoint.onServerAuraStackExpired += OnAuraStackExpired;
             ActorEndpoint.onServerAuraExpired += OnAuraExpired;
@@ -103,6 +104,7 @@ namespace Game.Server.Core
 
             ActorEndpoint.onServerApplyAura -= OnApplyAuraRequest;
             ActorEndpoint.onServerResolveActiveDefence -= ResolveActiveDefence;
+            ActorEndpoint.onServerConsumeAbsorption -= ConsumeAbsorption;
             ActorEndpoint.onServerAuraTick -= OnAuraTick;
             ActorEndpoint.onServerAuraStackExpired -= OnAuraStackExpired;
             ActorEndpoint.onServerAuraExpired -= OnAuraExpired;
@@ -2133,6 +2135,103 @@ namespace Game.Server.Core
 
             return Math.Clamp((dx / distance) * (fx / facingLength)
                 + (dz / distance) * (fz / facingLength), -1d, 1d);
+        }
+
+        private float ConsumeAbsorption(
+            Actor target, IReadOnlyList<DamageSchoolDefinition> incomingSchools, float damage)
+        {
+            if (!float.IsFinite(damage))
+                throw new ArgumentOutOfRangeException(nameof(damage));
+            if (damage <= 0f || target == null || target.isDead || target.IsRetiredFromServer
+                || !TryFindActorEntity(target.ID, out Entity entity))
+                return 0f;
+
+            List<((int Priority, long Expiry, int InstanceID, int ComponentIndex) Key,
+                AuraContext Context, string ComponentGUID)> candidates = null;
+
+            // Finish enumeration before any operation can trigger retirement callbacks.
+            {
+                var buffer = _entityManager.GetBuffer<Systems.AuraElement>(entity, true);
+                for (int i = 0; i < buffer.Length; i++)
+                {
+                    var element = buffer[i];
+                    if (!TryGetLiveDefensiveContext(target, element, out var context))
+                        continue;
+
+                    var components = context.Definition.Components;
+                    for (int index = 0; index < components.Count; index++)
+                    {
+                        var component = components[index];
+                        if (component.EffectDefinition is not AuraEffect_Absorb effect
+                            || !context.TryGetAbsorptionPool(component.GUID, out _, out float remaining)
+                            || remaining <= 0f
+                            || !MatchesAbsorptionSchools(effect.DamageSchools, incomingSchools))
+                            continue;
+
+                        int priority = effect.DamageSchools.Count > 0 ? 0 : 1;
+                        candidates ??= new();
+                        candidates.Add(((priority, element.ExpiryTickID, element.InstanceID, index),
+                            context, component.GUID));
+                    }
+                }
+            }
+
+            if (candidates == null)
+                return 0f;
+
+            candidates.Sort(static (left, right) => left.Key.CompareTo(right.Key));
+
+            double totalAbsorbed = 0d;
+            List<(int InstanceID, AuraContext Context)> exhausted = null;
+            foreach (var candidate in candidates)
+            {
+                float remainingDamage = (float)Math.Max(0d, damage - totalAbsorbed);
+                if (remainingDamage <= 0f)
+                    break;
+
+                float consumed = candidate.Context.ConsumeAbsorption(
+                    candidate.ComponentGUID, remainingDamage);
+                if (consumed <= 0f)
+                    continue;
+
+                totalAbsorbed += consumed;
+                if (candidate.Context.AreConsumableEffectsExhausted)
+                {
+                    exhausted ??= new();
+                    exhausted.Add((candidate.Key.InstanceID, candidate.Context));
+                }
+            }
+
+            // All capacity mutations for this hit precede the first removal callback.
+            if (exhausted != null)
+            {
+                foreach (var entry in exhausted)
+                    RetireIfConsumableEffectsExhausted(target, entry.InstanceID, entry.Context);
+            }
+
+            return (float)Math.Min(damage, totalAbsorbed);
+        }
+
+        private static bool MatchesAbsorptionSchools(
+            IReadOnlyList<DamageSchoolDefinition> restrictedSchools,
+            IReadOnlyList<DamageSchoolDefinition> incomingSchools)
+        {
+            if (restrictedSchools.Count == 0)
+                return true;
+            if (incomingSchools == null || incomingSchools.Count == 0)
+                return false;
+
+            foreach (var restrictedSchool in restrictedSchools)
+            {
+                foreach (var incomingSchool in incomingSchools)
+                {
+                    if (string.Equals(restrictedSchool.DefinitionID,
+                        incomingSchool.DefinitionID, StringComparison.Ordinal))
+                        return true;
+                }
+            }
+
+            return false;
         }
 
         private static bool HasConsumableEffects(AuraDefinition definition)

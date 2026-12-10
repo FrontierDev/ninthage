@@ -243,14 +243,22 @@ namespace Game.Shared.Data.SpellEffectDefinitions
             if (activeDefence == ActiveDefenceType.Block)
                 remainingDamage -= Mathf.Min(blockAmount, remainingDamage);
 
-            // Absorption is integrated by #736 here.
-            float healthDamage = remainingDamage;
-            var result = activeDefence == ActiveDefenceType.Block
-                ? CombatLogResultType.Blocked
-                : isCrit ? CombatLogResultType.CriticalHit : CombatLogResultType.Hit;
+            float preAbsorbDamage = remainingDamage;
+            float absorbed = preAbsorbDamage > 0f
+                ? ActorEndpoint.onServerConsumeAbsorption(target, DamageSchools, preAbsorbDamage)
+                : 0f;
+            float healthDamage = Mathf.Max(0f, preAbsorbDamage - absorbed);
 
+            if (target == null || target.isDead || target.IsRetiredFromServer)
+                return;
             if (!targetResources.TryGetResource(StatHealth, out health))
                 return;
+
+            var result = preAbsorbDamage > 0f && healthDamage == 0f
+                ? CombatLogResultType.Absorbed
+                : activeDefence == ActiveDefenceType.Block
+                    ? CombatLogResultType.Blocked
+                    : isCrit ? CombatLogResultType.CriticalHit : CombatLogResultType.Hit;
 
             float committedDamage = 0f;
             if (healthDamage > 0f)
@@ -264,7 +272,7 @@ namespace Game.Shared.Data.SpellEffectDefinitions
             {
                 ActorEndpoint.onServerHostileDamageCommitted?.Invoke(ctx.Caster, target);
                 if (target.TryGetComponent<NPCBehavior>(out var npcBehavior))
-                    npcBehavior.onDamaged?.Invoke(ctx.Caster, Mathf.RoundToInt(healthDamage));
+                    npcBehavior.onDamaged?.Invoke(ctx.Caster, Mathf.RoundToInt(committedDamage));
                 if (target is NPCActor && !target.isDead)
                     ActorEndpoint.onServerNPCDamaged?.Invoke(target);
             }
@@ -279,7 +287,7 @@ namespace Game.Shared.Data.SpellEffectDefinitions
             {
                 Source = ctx.Caster,
                 Target = target,
-                Amount = Mathf.RoundToInt(healthDamage),
+                Amount = Mathf.RoundToInt(committedDamage),
                 EntryType = CombatHistoryEntryType.Damage,
                 ResultType = result,
                 HitType = HitType,
