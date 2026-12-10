@@ -12,9 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 5a17d85240a7cbf40a50978174868d6d, type: 3}
   m_Name: ItemStatTemplate_armor_str
   m_EditorClassIdentifier: Game.Editor::Game.Editor.Data.ItemStatTemplate
-  templateName: Strength Armor
+  templateName: Physical Resistance Armor
   stats:
   - stat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f00a, type: 2}
-    value: 0
-  - stat: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
     value: 0

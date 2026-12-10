@@ -34,9 +34,7 @@ MonoBehaviour:
   _swingTimer: 3.4
   _damageSchool: {fileID: 11400000, guid: ddb6f7b526f51d040a75c74efba6fa4a, type: 2}
   _validSlots: 0b000000
-  _stats:
-  - _stat: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
-    _value: 2
+  _stats: []
   _conditions:
   - rid: 8657688841039904849
   references:

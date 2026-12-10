@@ -16,22 +16,8 @@ MonoBehaviour:
   _displayName: Agent
   _description: Specialists in precision, deception and exploiting vulnerabilities through ambushes, counters and disruption.
   _icon: {fileID: 21300000, guid: 946bbdddb75b5314094b406ca4de4a43, type: 3}
-  _statGrowthPerLevel:
-  - stat: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
-    flatPerLevel: 2
-  - stat: {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
-    flatPerLevel: 1
-  - stat: {fileID: 11400000, guid: 07b784ea1318c6e43b7aa4b4e4366ffe, type: 2}
-    flatPerLevel: 1
-  - stat: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
-    flatPerLevel: 1
-  _baseStats:
-  - definition: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
-    baseValue: 3
-  - definition: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
-    baseValue: 1
-  - definition: {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
-    baseValue: 0
+  _statGrowthPerLevel: []
+  _baseStats: []
   _resourceCurves:
   - _resource: {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
     _levelOneCapacity: 100
@@ -201,14 +187,10 @@ MonoBehaviour:
   - spell: {fileID: 11400000, guid: d627f7f6bdadf394c995cbd05a7ca084, type: 2}
     levelRequirement: 0
   _focusDefinitions:
-  - {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
   - {fileID: 11400000, guid: 52b7c28d0182dc141b9da4fe0624a65c, type: 2}
   - {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f001, type: 2}
   - {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
   _relevantStats:
-  - {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
-  - {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
-  - {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
   - {fileID: 11400000, guid: ad493abc4312e334894da03b7fcccf90, type: 2}
   - {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f00a, type: 2}
   - {fileID: 11400000, guid: 52b7c28d0182dc141b9da4fe0624a65c, type: 2}
@@ -218,7 +200,6 @@ MonoBehaviour:
   - {fileID: 11400000, guid: 7ff664c019fca674eb1cff975ad43692, type: 2}
   - {fileID: 11400000, guid: 6cdeedc0c47c372409520b4d3481d3bf, type: 2}
   - {fileID: 11400000, guid: 1c0a26541c11bff42bdae31763ee737f, type: 2}
-  - {fileID: 11400000, guid: 3b499f809a66d294a9388277d53c5382, type: 2}
   - {fileID: 11400000, guid: a6a9a066726b6844ca3ca6693862c64a, type: 2}
   - {fileID: 11400000, guid: b7d584c6d9ecb0444b04a10118e15a2f, type: 2}
   _weaponTypes: 040000000100000007000000
