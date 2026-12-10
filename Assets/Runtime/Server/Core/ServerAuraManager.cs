@@ -3,6 +3,7 @@ using Game.Server.Networking.Master;
 using Game.Server.Persistence;
 using Game.Shared;
 using Game.Shared.Data;
+using Game.Shared.Data.AuraEffectDefinitions;
 using Game.Shared.Networking;
 using Game.Shared.Runtime.Actors;
 using Game.Shared.Runtime.Spellcasting;
@@ -38,6 +39,7 @@ namespace Game.Server.Core
             Apply,
             Dispel,
             RemoveAll,
+            ExpireDefensive,
         }
 
         private readonly struct AuraMutation
@@ -49,7 +51,8 @@ namespace Game.Server.Core
                 Actor target,
                 Guid targetID,
                 int instanceID,
-                int stacks)
+                int stacks,
+                bool dueToDeath = false)
             {
                 Kind = kind;
                 Definition = definition;
@@ -58,6 +61,7 @@ namespace Game.Server.Core
                 TargetID = targetID;
                 InstanceID = instanceID;
                 Stacks = stacks;
+                DueToDeath = dueToDeath;
             }
 
             internal AuraMutationKind Kind { get; }
@@ -67,6 +71,7 @@ namespace Game.Server.Core
             internal Guid TargetID { get; }
             internal int InstanceID { get; }
             internal int Stacks { get; }
+            internal bool DueToDeath { get; }
         }
 
         private void Awake()
@@ -84,6 +89,7 @@ namespace Game.Server.Core
             ActorEndpoint.onServerAuraDispelled += OnAuraDispelled;
             ActorEndpoint.onServerActorDespawned += OnActorDespawned;
             ActorEndpoint.onServerActorObserverAdded += OnActorObserverAdded;
+            ActorEndpoint.onActorDeath += OnActorDeath;
 
             _instance = this;
         }
@@ -100,7 +106,10 @@ namespace Game.Server.Core
             ActorEndpoint.onServerAuraDispelled -= OnAuraDispelled;
             ActorEndpoint.onServerActorDespawned -= OnActorDespawned;
             ActorEndpoint.onServerActorObserverAdded -= OnActorObserverAdded;
+            ActorEndpoint.onActorDeath -= OnActorDeath;
 
+            foreach (var pair in _activeAuras)
+                pair.Value.ClearConsumableEffectStates();
             foreach (var pair in _activeAuras)
                 RemoveAuraHaste(pair.Key, pair.Value);
             _activeAuras.Clear();
@@ -124,6 +133,9 @@ namespace Game.Server.Core
                     cancelledInstanceIDs.Add(pair.Key);
                 }
             }
+
+            foreach (int instanceID in cancelledInstanceIDs)
+                _activeAuras[instanceID].ClearConsumableEffectStates();
 
             foreach (int instanceID in cancelledInstanceIDs)
             {
@@ -236,9 +248,25 @@ namespace Game.Server.Core
                             }
                             break;
                         case AuraMutationKind.Dispel:
-                            _pendingRemovalInstanceIDs.Remove(mutation.InstanceID);
-                            if (TryGetCurrentActor(mutation.TargetID, mutation.Target, out target))
-                                DispelAuraNow(target, mutation.InstanceID);
+                            if (TryGetCurrentActor(mutation.TargetID, mutation.Target, out target)
+                                && _activeAuras.TryGetValue(mutation.InstanceID, out var dying)
+                                && ReferenceEquals(dying.Target, target))
+                            {
+                                _pendingRemovalInstanceIDs.Remove(mutation.InstanceID);
+                                if (target.isDead && HasConsumableEffects(dying.Definition))
+                                    RetireDefensiveNow(target, mutation.InstanceID, true);
+                                else
+                                    DispelAuraNow(target, mutation.InstanceID);
+                            }
+                            break;
+                        case AuraMutationKind.ExpireDefensive:
+                            if (TryGetCurrentActor(mutation.TargetID, mutation.Target, out target)
+                                && _activeAuras.TryGetValue(mutation.InstanceID, out var retiring)
+                                && ReferenceEquals(retiring.Target, target))
+                            {
+                                _pendingRemovalInstanceIDs.Remove(mutation.InstanceID);
+                                RetireDefensiveNow(target, mutation.InstanceID, mutation.DueToDeath || target.isDead);
+                            }
                             break;
                         case AuraMutationKind.RemoveAll:
                             RemoveAllAurasNow(mutation.TargetID);
@@ -374,6 +402,8 @@ namespace Game.Server.Core
                         out failureReason);
                 if (definition.PersistencePolicy != AuraPersistencePolicy.PersistAcrossActorLifetime)
                     continue;
+                if (HasConsumableEffects(definition))
+                    return FailPersistentAuraCapture($"persistent aura '{definitionID}' contains runtime-only consumable effects", out failureReason);
 
                 if (!_activeAuras.TryGetValue(entry.InstanceID, out AuraContext context)
                     || context == null
@@ -749,8 +779,8 @@ namespace Game.Server.Core
                         $"persistent aura '{savedAura.AuraDefinitionID}' does not resolve to an authored definition",
                         out failureReason);
                 }
-                if (definition.HasPersistentEffects)
-                    return FailPersistentAuraRestore("persistent runtime effect support not installed", out failureReason);
+                if (HasConsumableEffects(definition))
+                    return FailPersistentAuraRestore($"persistent aura '{savedAura.AuraDefinitionID}' contains runtime-only consumable effects", out failureReason);
                 if (!Enum.IsDefined(typeof(AuraPersistencePolicy), definition.PersistencePolicy)
                     || definition.PersistencePolicy != AuraPersistencePolicy.PersistAcrossActorLifetime)
                 {
@@ -1213,9 +1243,9 @@ namespace Game.Server.Core
                 failureReason = $"Aura '{definition.DefinitionID}' has no component list.";
                 return false;
             }
-            if (definition.HasPersistentEffects)
+            if (!definition.HasValidPersistentEffects())
             {
-                failureReason = "persistent runtime effect support not installed";
+                failureReason = $"Aura '{definition.DefinitionID}' has invalid persistent effects.";
                 return false;
             }
             foreach (AuraComponent component in definition.Components)
@@ -1245,6 +1275,8 @@ namespace Game.Server.Core
                 Debug.Warning(failureReason);
                 return false;
             }
+            if (target.isDead && HasConsumableEffects(definition))
+                return false;
             if (definition.HastePercentagePerStack > 0f && !target.TryGetComponent<ActorSpellcaster>(out _))
             {
                 Debug.Warning($"Aura '{definition.DefinitionID}' requires an ActorSpellcaster on its target.");
@@ -1288,6 +1320,8 @@ namespace Game.Server.Core
             int stacks,
             int expectedInstanceID = NO_EXPECTED_AURA_INSTANCE_ID)
         {
+            if (target.isDead && HasConsumableEffects(definition))
+                return false;
             if (definition.HastePercentagePerStack > 0f && !target.TryGetComponent<ActorSpellcaster>(out _))
             {
                 Debug.Warning($"Aura '{definition.DefinitionID}' requires an ActorSpellcaster on its target.");
@@ -1298,6 +1332,9 @@ namespace Game.Server.Core
                 Debug.Warning($"Could not find ECS entity for actor {target.Name} (ID: {target.ID})");
                 return false;
             }
+
+            if (!TryStageConsumableEffects(definition, caster, out var charges, out var pools))
+                return false;
 
             long firstProgressTickID = GetFirstAuraProgressTickID();
             if (!TryResolveStacking(
@@ -1331,6 +1368,7 @@ namespace Game.Server.Core
                     $"Aura instance {instanceID} was created without an ECS element.");
             }
 
+            ctx.SetConsumableEffectStates(charges, pools);
             if (definition.HastePercentagePerStack > 0f)
                 target.GetComponent<ActorSpellcaster>().SetAuraHaste(instanceID, definition.HastePercentagePerStack, ctx.Stacks);
 
@@ -1338,7 +1376,7 @@ namespace Game.Server.Core
             ctx.Phase = AuraPhase.OnApply;
             foreach (var auraComponent in definition.Components)
             {
-                if (auraComponent.CastPhase == AuraPhase.OnApply)
+                if (auraComponent.CastPhase == AuraPhase.OnApply && auraComponent.EffectDefinition is AuraImmediateEffectDefinition)
                     ExecuteAuraComponent(ctx, auraComponent);
             }
 
@@ -1355,6 +1393,7 @@ namespace Game.Server.Core
                 GetRemainingAuraDuration(appliedElement.ExpiryTickID),
                 ctx.Stacks);
 
+            RetireIfConsumableEffectsExhausted(target, instanceID, ctx);
             return true;
         }
 
@@ -1381,6 +1420,9 @@ namespace Game.Server.Core
                         {
                             var entry = buffer[i];
                             if (entry.AuraDefinitionID.ToString() != definition.DefinitionID)
+                                continue;
+                            if (HasConsumableEffects(definition) && (_pendingRemovalInstanceIDs.Contains(entry.InstanceID)
+                                || entry.ExpiryTickID <= GetCurrentDefensiveTickID()))
                                 continue;
                             if (expectedInstanceID != NO_EXPECTED_AURA_INSTANCE_ID
                                 && entry.InstanceID != expectedInstanceID)
@@ -1702,6 +1744,7 @@ namespace Game.Server.Core
                 || !_activeAuras.Remove(instanceID))
                 return;
 
+            ctx.ClearConsumableEffectStates();
             RemoveAuraHaste(instanceID, ctx);
             _pendingRemovalInstanceIDs.Remove(instanceID);
 
@@ -1734,6 +1777,7 @@ namespace Game.Server.Core
                 || !_activeAuras.Remove(instanceID))
                 return;
 
+            ctx.ClearConsumableEffectStates();
             RemoveAuraHaste(instanceID, ctx);
             _pendingRemovalInstanceIDs.Remove(instanceID);
 
@@ -1824,6 +1868,14 @@ namespace Game.Server.Core
             }
 
             string auraDefID = context.Definition.DefinitionID;
+            RemoveAuraElement(target, instanceID);
+
+            ActorEndpoint.onServerAuraDispelled?.Invoke(target.ID, auraDefID, instanceID);
+            return true;
+        }
+
+        private void RemoveAuraElement(Actor target, int instanceID)
+        {
             if (TryFindActorEntity(target.ID, out Entity entity))
             {
                 var buffer = _entityManager.GetBuffer<Systems.AuraElement>(entity);
@@ -1842,9 +1894,6 @@ namespace Game.Server.Core
                         false);
                 }
             }
-
-            ActorEndpoint.onServerAuraDispelled?.Invoke(target.ID, auraDefID, instanceID);
-            return true;
         }
 
         /// <summary>Removes all active auras from an actor.</summary>
@@ -1927,17 +1976,19 @@ namespace Game.Server.Core
             }
 
             for (int i = 0; i < contexts.Count; i++)
+                contexts[i].ClearConsumableEffectStates();
+            for (int i = 0; i < contexts.Count; i++)
                 RemoveAuraHaste(instanceIDs[i], contexts[i]);
 
             for (int i = 0; i < contexts.Count; i++)
             {
                 AuraContext context = contexts[i];
-                if (hasCurrentActor && context.Definition.HastePercentagePerStack > 0f)
+                if (hasCurrentActor && (context.Definition.HastePercentagePerStack > 0f || HasConsumableEffects(context.Definition)))
                 {
                     NetworkingPerformanceMetrics.RecordCombatCriticalObserverPublication(currentActor.GetComponent<NetworkIdentity>());
                     currentActor.Observers_ExpireAura(instanceIDs[i]);
                 }
-                if (hasCurrentActor)
+                if (hasCurrentActor && !(currentActor.isDead && HasConsumableEffects(context.Definition)))
                 {
                     context.Phase = AuraPhase.OnExpire;
                     foreach (var auraComponent in context.Definition.Components)
@@ -1949,6 +2000,179 @@ namespace Game.Server.Core
 
                 context.Definition.AuraBehaviour?.OnRemoved(context.Caster, context.Target);
             }
+        }
+
+        private static bool HasConsumableEffects(AuraDefinition definition)
+        {
+            if (definition.Components == null)
+                return false;
+            foreach (var component in definition.Components)
+                if (component?.EffectDefinition is AuraEffect_ActiveDefence or AuraEffect_Absorb)
+                    return true;
+            return false;
+        }
+
+        private static bool IsConsumableOnlyAura(AuraDefinition definition)
+        {
+            if (definition.Components.Count == 0 || definition.AuraBehaviour != null || definition.HastePercentagePerStack != 0f)
+                return false;
+            foreach (var component in definition.Components)
+                if (component.EffectDefinition is not AuraEffect_ActiveDefence && component.EffectDefinition is not AuraEffect_Absorb)
+                    return false;
+            return true;
+        }
+
+        private static bool TryStageConsumableEffects(
+            AuraDefinition definition, Actor caster,
+            out Dictionary<string, int> charges,
+            out Dictionary<string, (float Maximum, float Remaining)> pools)
+        {
+            charges = null;
+            pools = null;
+            ActorStatContainer stats = null;
+            foreach (var component in definition.Components)
+            {
+                if (component.EffectDefinition is AuraEffect_ActiveDefence defence)
+                {
+                    charges ??= new Dictionary<string, int>(StringComparer.Ordinal);
+                    charges.Add(component.GUID, defence.MaximumCharges);
+                }
+                else if (component.EffectDefinition is AuraEffect_Absorb absorb)
+                {
+                    if (absorb.StatScaling.Count > 0 && stats == null && !caster.TryGetComponent(out stats))
+                    {
+                        Debug.Warning($"Aura '{definition.DefinitionID}' requires caster stats for absorption scaling.");
+                        return false;
+                    }
+                    double amount = absorb.BaseAbsorption;
+                    foreach (var scaling in absorb.StatScaling)
+                        if (stats.TryGetStat(scaling.Stat.DefinitionID, out var stat))
+                            amount += (double)stat.CurrentValue * scaling.Coefficient;
+                    if (double.IsNaN(amount) || double.IsInfinity(amount) || amount > float.MaxValue || amount < -float.MaxValue)
+                    {
+                        Debug.Warning($"Aura '{definition.DefinitionID}' has an invalid absorption magnitude.");
+                        return false;
+                    }
+                    float maximum = (float)Math.Max(0d, amount);
+                    pools ??= new Dictionary<string, (float Maximum, float Remaining)>(StringComparer.Ordinal);
+                    pools.Add(component.GUID, (maximum, maximum));
+                }
+            }
+            return true;
+        }
+
+        private static long GetCurrentDefensiveTickID() => ServerECSManager.CurrentSimulationTickID > 0
+            ? ServerECSManager.CurrentSimulationTickID : ServerSimulationClock.CurrentTickID;
+
+        private bool TryGetLiveDefensiveContext(Actor target, int instanceID, out AuraContext context, out long expiryTickID)
+        {
+            context = null;
+            expiryTickID = 0;
+            if (target == null || target.isDead || _pendingRemovalInstanceIDs.Contains(instanceID)
+                || !_activeAuras.TryGetValue(instanceID, out var candidate)
+                || candidate.Definition == null
+                || !TryGetAuraElement(target.ID, candidate.Definition.DefinitionID, instanceID, out _, out _, out var element)
+                || !TryGetLiveDefensiveContext(target, element, out context))
+                return false;
+            expiryTickID = element.ExpiryTickID;
+            return true;
+        }
+
+        private bool TryGetLiveDefensiveContext(Actor target, Systems.AuraElement element, out AuraContext context)
+        {
+            context = null;
+            if (target == null || target.isDead || _pendingRemovalInstanceIDs.Contains(element.InstanceID)
+                || element.ExpiryTickID <= GetCurrentDefensiveTickID()
+                || !_activeAuras.TryGetValue(element.InstanceID, out var candidate)
+                || !ReferenceEquals(candidate.Target, target) || candidate.TargetID != target.ID
+                || candidate.Definition == null || candidate.Definition.DefinitionID != element.AuraDefinitionID.ToString()
+                || !candidate.HasConsumableEffects)
+                return false;
+            context = candidate;
+            return true;
+        }
+
+        private void RetireIfConsumableEffectsExhausted(Actor target, int instanceID, AuraContext context)
+        {
+            if (_activeAuras.TryGetValue(instanceID, out var current) && ReferenceEquals(current, context)
+                && context.AreConsumableEffectsExhausted && IsConsumableOnlyAura(context.Definition))
+                RequestDefensiveRetirement(target, instanceID, false);
+        }
+
+        private void RequestDefensiveRetirement(Actor target, int instanceID, bool dueToDeath)
+        {
+            if (!_activeAuras.TryGetValue(instanceID, out var context) || !ReferenceEquals(context.Target, target)
+                || _pendingRemovalInstanceIDs.Contains(instanceID))
+                return;
+            if (!ServerECSManager.IsMutationBoundaryActive)
+            {
+                RetireDefensiveNow(target, instanceID, dueToDeath);
+                return;
+            }
+            _pendingRemovalInstanceIDs.Add(instanceID);
+            try
+            {
+                _pendingMutations.Enqueue(new AuraMutation(AuraMutationKind.ExpireDefensive, null, null, target, target.ID, instanceID, 0, dueToDeath));
+            }
+            catch
+            {
+                _pendingRemovalInstanceIDs.Remove(instanceID);
+                throw;
+            }
+        }
+
+        private void RetireDefensiveNow(Actor target, int instanceID, bool dueToDeath)
+        {
+            if (!_activeAuras.TryGetValue(instanceID, out var context) || !ReferenceEquals(context.Target, target))
+                return;
+            RemoveAuraElement(target, instanceID);
+            if (!dueToDeath)
+            {
+                OnAuraExpired(target.ID, context.Definition.DefinitionID, instanceID);
+                return;
+            }
+            _activeAuras.Remove(instanceID);
+            context.ClearConsumableEffectStates();
+            RemoveAuraHaste(instanceID, context);
+            context.Definition.AuraBehaviour?.OnRemoved(context.Caster, target);
+            if (TryGetCurrentActor(target.ID, target, out _))
+            {
+                NetworkingPerformanceMetrics.RecordCombatCriticalObserverPublication(target.GetComponent<NetworkIdentity>());
+                target.Observers_ExpireAura(instanceID);
+            }
+        }
+
+        private void OnActorDeath(Actor target)
+        {
+            if (target == null) return;
+            var instanceIDs = new List<int>();
+            var collected = new HashSet<int>();
+            if (TryFindActorEntity(target.ID, out Entity entity))
+            {
+                var buffer = _entityManager.GetBuffer<Systems.AuraElement>(entity);
+                for (int i = 0; i < buffer.Length; i++)
+                {
+                    int instanceID = buffer[i].InstanceID;
+                    if (_activeAuras.TryGetValue(instanceID, out var context)
+                        && ReferenceEquals(context.Target, target) && HasConsumableEffects(context.Definition))
+                    {
+                        context.ClearConsumableEffectStates();
+                        collected.Add(instanceID);
+                        instanceIDs.Add(instanceID);
+                    }
+                }
+            }
+            foreach (var pair in _activeAuras)
+            {
+                if (!collected.Contains(pair.Key) && ReferenceEquals(pair.Value.Target, target)
+                    && HasConsumableEffects(pair.Value.Definition))
+                {
+                    pair.Value.ClearConsumableEffectStates();
+                    instanceIDs.Add(pair.Key);
+                }
+            }
+            foreach (int instanceID in instanceIDs)
+                RequestDefensiveRetirement(target, instanceID, true);
         }
 
         private static long GetFirstAuraProgressTickID()

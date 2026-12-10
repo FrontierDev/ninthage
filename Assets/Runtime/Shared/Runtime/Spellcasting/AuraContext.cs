@@ -8,6 +8,77 @@ namespace Game.Shared.Runtime.Spellcasting
     /// <summary>Contains mutable state for an aura execution.</summary>
     public sealed class AuraContext
     {
+        private Dictionary<string, int> _remainingDefenceCharges;
+        private Dictionary<string, (float Maximum, float Remaining)> _absorptionPools;
+
+        /// <summary>Gets whether this instance has consumable effect state.</summary>
+        public bool HasConsumableEffects => (_remainingDefenceCharges?.Count ?? 0) > 0 || (_absorptionPools?.Count ?? 0) > 0;
+
+        /// <summary>Gets whether all consumable effects have been exhausted.</summary>
+        public bool AreConsumableEffectsExhausted
+        {
+            get
+            {
+                if (!HasConsumableEffects) return false;
+                if (_remainingDefenceCharges != null)
+                    foreach (int remaining in _remainingDefenceCharges.Values)
+                        if (remaining > 0) return false;
+                if (_absorptionPools != null)
+                    foreach (var pool in _absorptionPools.Values)
+                        if (pool.Remaining > 0f) return false;
+                return true;
+            }
+        }
+
+        /// <summary>Replaces the staged component states, transferring ownership to this context.</summary>
+        public void SetConsumableEffectStates(Dictionary<string, int> charges, Dictionary<string, (float Maximum, float Remaining)> pools)
+        {
+            _remainingDefenceCharges = charges;
+            _absorptionPools = pools;
+        }
+
+        /// <summary>Gets the remaining charges for a component.</summary>
+        public int GetRemainingDefenceCharges(string componentGUID) =>
+            _remainingDefenceCharges != null && _remainingDefenceCharges.TryGetValue(componentGUID, out int remaining) ? remaining : 0;
+
+        /// <summary>Consumes one charge and returns the remaining count.</summary>
+        public int ConsumeDefenceCharge(string componentGUID)
+        {
+            int remaining = GetRemainingDefenceCharges(componentGUID);
+            if (remaining > 0) _remainingDefenceCharges[componentGUID] = --remaining;
+            return remaining;
+        }
+
+        /// <summary>Gets the maximum and remaining capacity of a component's pool.</summary>
+        public bool TryGetAbsorptionPool(string componentGUID, out float maximum, out float remaining)
+        {
+            if (_absorptionPools != null && _absorptionPools.TryGetValue(componentGUID, out var pool))
+            {
+                maximum = pool.Maximum;
+                remaining = pool.Remaining;
+                return true;
+            }
+            maximum = remaining = 0f;
+            return false;
+        }
+
+        /// <summary>Consumes and returns up to the requested damage from a pool.</summary>
+        public float ConsumeAbsorption(string componentGUID, float damage)
+        {
+            if (damage <= 0f || _absorptionPools == null || !_absorptionPools.TryGetValue(componentGUID, out var pool) || pool.Remaining <= 0f)
+                return 0f;
+            float consumed = Math.Min(pool.Remaining, damage);
+            _absorptionPools[componentGUID] = (pool.Maximum, pool.Remaining - consumed);
+            return consumed;
+        }
+
+        /// <summary>Discards all consumable effect state.</summary>
+        public void ClearConsumableEffectStates()
+        {
+            _remainingDefenceCharges = null;
+            _absorptionPools = null;
+        }
+
         /// <summary>Gets or sets the current aura phase.</summary>
         public AuraPhase Phase = AuraPhase.OnApply;
 
