@@ -9,16 +9,6 @@ using UnityEngine.Serialization;
 
 namespace Game.Shared.Data
 {
-    /// <summary>Defines an authored base value for a resource.</summary>
-    [Serializable]
-    public sealed class ResourceBaseEntry
-    {
-        /// <summary>Gets or sets the resource definition.</summary>
-        public ResourceDefinition definition;
-        /// <summary>Gets or sets the base resource value.</summary>
-        public float baseValue;
-    }
-
     /// <summary>Stores an authored resource capacity curve for one class.</summary>
     [Serializable]
     public sealed class ClassResourceCurve
@@ -62,16 +52,6 @@ namespace Game.Shared.Data
 
         private static bool IsFiniteNonnegative(float value) =>
             !float.IsNaN(value) && !float.IsInfinity(value) && value >= 0f;
-    }
-
-    /// <summary>Defines stat growth for a class level.</summary>
-    [Serializable]
-    public struct ClassStatGrowth
-    {
-        /// <summary>Gets or sets the stat affected by the growth.</summary>
-        public ActorStatDefinition stat;
-        /// <summary>Gets or sets the flat growth per level.</summary>
-        public float flatPerLevel;
     }
 
     /// <summary>Defines a spell available to a class.</summary>
@@ -123,13 +103,8 @@ namespace Game.Shared.Data
         [DefinitionEditorField("General", 0, 20)]
         [SerializeField, FormerlySerializedAs("icon")] private Sprite _icon;
 
-        [DefinitionEditorField("Growth", 20, 20, Renderer = "ClassStatGrowth")]
-        [SerializeField, FormerlySerializedAs("statGrowthPerLevel")] private List<ClassStatGrowth> _statGrowthPerLevel = new();
-
         [DefinitionEditorField("Base Stats", 10, 20, Renderer = "ClassBaseStats")]
         [SerializeField, FormerlySerializedAs("baseStats")] private List<ActorStatBaseEntry> _baseStats = new();
-        [DefinitionEditorField("Base Stats", 10, 30)]
-        [SerializeField] private List<ResourceBaseEntry> _resourceBases = new();
         [DefinitionEditorField("Resource Curves", 25, 20, Renderer = "ClassResourceCurves")]
         [SerializeField] private List<ClassResourceCurve> _resourceCurves = new();
 
@@ -173,16 +148,10 @@ namespace Game.Shared.Data
         /// </summary>
         public Sprite Icon => _icon;
 
-        /// <summary>
-        /// Stat growth per level for this class.
-        /// </summary>
-        public List<ClassStatGrowth> StatGrowthPerLevel => _statGrowthPerLevel;
         /// <summary>Gets the spells available to the class.</summary>
         public List<ClassSpell> ClassSpellList => _classSpellList;
         /// <summary>Gets the class base stats.</summary>
         public IReadOnlyList<ActorStatBaseEntry> BaseStats => _baseStats;
-        /// <summary>Gets the class base resource entries.</summary>
-        public IReadOnlyList<ResourceBaseEntry> ResourceBases => _resourceBases;
         /// <summary>Gets the authored resource capacity curves for this class.</summary>
         public IReadOnlyList<ClassResourceCurve> ResourceCurves => _resourceCurves?.AsReadOnly();
 

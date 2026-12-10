@@ -45,7 +45,6 @@ namespace Game.Editor.Windows
             {
                 case "ClassResourceCurves": DrawResourceCurves(property); return true;
                 case "ClassBaseStats": DrawBaseStats(property); return true;
-                case "ClassStatGrowth": DrawGrowth(property); return true;
                 case "ClassSpells": DrawSpells(property); return true;
                 case "ClassFocusStats": DrawStatsListWithExplorer("Focus Stats", property); return true;
                 case "ClassRelevantStats": DrawStatsListWithExplorer("Relevant Stats", property); return true;
@@ -327,98 +326,6 @@ namespace Game.Editor.Windows
                 var newElem = currentArrayProp.GetArrayElementAtIndex(newIndex);
                 newElem.FindPropertyRelative("definition").objectReferenceValue = selected;
                 newElem.FindPropertyRelative("baseValue").floatValue = 0f;
-                serializedObject.ApplyModifiedProperties();
-            });
-        }
-
-        private void DrawGrowth(SerializedProperty arrayProp)
-        {
-            DrawStatArrayHeader("Stat Growth Per Level", arrayProp, () => OpenGrowthStatExplorer(arrayProp));
-
-            if (arrayProp.arraySize == 0)
-            {
-                DrawInlineArrayEmpty();
-                return;
-            }
-
-            EditorGUI.indentLevel++;
-            var bgRect = EditorGUILayout.BeginVertical();
-            EditorGUI.DrawRect(bgRect, new Color(0f, 0f, 0f, 0.08f));
-
-            for (int i = 0; i < arrayProp.arraySize; i++)
-            {
-                var element = arrayProp.GetArrayElementAtIndex(i);
-                var statProp = element.FindPropertyRelative("stat");
-                var growthProp = element.FindPropertyRelative("flatPerLevel");
-                var currentStat = statProp.objectReferenceValue as ActorStatDefinition;
-
-                EditorGUILayout.BeginHorizontal();
-
-                string displayText = currentStat != null ? currentStat.DefinitionID : "None";
-                EditorGUILayout.LabelField(displayText, EditorStyles.textField, GUILayout.ExpandWidth(true));
-                EditorGUILayout.PropertyField(growthProp, GUIContent.none, GUILayout.Width(80));
-
-                bool shouldDelete = DrawInlineRemoveButton();
-
-                EditorGUILayout.EndHorizontal();
-
-                if (shouldDelete)
-                {
-                    arrayProp.DeleteArrayElementAtIndex(i);
-                    break;
-                }
-
-                if (i < arrayProp.arraySize - 1)
-                    DrawInlineSeparator();
-            }
-
-            EditorGUILayout.EndVertical();
-            EditorGUI.indentLevel--;
-        }
-
-        private void OpenGrowthStatExplorer(SerializedProperty arrayProp)
-        {
-            var target = arrayProp.serializedObject.targetObject as ClassDefinition;
-            string propertyPath = arrayProp.propertyPath;
-            var library = GetAuthoringLibraryAsset<ActorStatDefinitionLibrary>();
-            if (library == null)
-            {
-                EditorUtility.DisplayDialog("Error", "Could not load ActorStatDefinitionLibrary", "OK");
-                return;
-            }
-
-            DefinitionExplorerWindow.Open(library, (selected) =>
-            {
-                if (target == null)
-                    return;
-
-                var serializedObject = new SerializedObject(target);
-                serializedObject.Update();
-                var currentArrayProp = serializedObject.FindProperty(propertyPath);
-                if (currentArrayProp == null)
-                {
-                    Debug.LogError($"{target.GetType().Name}.{propertyPath}: serialized property is missing from the original class definition.");
-                    return;
-                }
-
-                // Check if already in list
-                for (int i = 0; i < currentArrayProp.arraySize; i++)
-                {
-                    var elem = currentArrayProp.GetArrayElementAtIndex(i);
-                    var statProp = elem.FindPropertyRelative("stat");
-                    if (statProp.objectReferenceValue == selected)
-                    {
-                        EditorUtility.DisplayDialog("Already Added", $"Stat '{selected.DefinitionID}' is already in this list.", "OK");
-                        return;
-                    }
-                }
-
-                // Add new entry
-                int newIndex = currentArrayProp.arraySize;
-                currentArrayProp.arraySize++;
-                var newElem = currentArrayProp.GetArrayElementAtIndex(newIndex);
-                newElem.FindPropertyRelative("stat").objectReferenceValue = selected;
-                newElem.FindPropertyRelative("flatPerLevel").floatValue = 0f;
                 serializedObject.ApplyModifiedProperties();
             });
         }

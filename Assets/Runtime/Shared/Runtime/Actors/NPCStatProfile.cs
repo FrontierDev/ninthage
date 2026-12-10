@@ -25,10 +25,6 @@ namespace Game.Shared.Runtime.Actors
         /// <summary>Gets the configured base stats.</summary>
         public List<ActorStatBaseEntry> BaseStats => _baseStats;
 
-        [SerializeField] private List<ResourceBaseEntry> _resourceBases = new();
-        /// <summary>Gets the configured base resource entries.</summary>
-        public IReadOnlyList<ResourceBaseEntry> ResourceBases => _resourceBases;
-
         [SerializeField, FormerlySerializedAs("mainHandDPS")] private float _mainHandDPS = 1;
         [SerializeField, FormerlySerializedAs("offHandDPS")] private float _offHandDPS = 0;
         [SerializeField, FormerlySerializedAs("mainHandSwingSpeed")] private float _mainHandSwingSpeed = 2.0f;

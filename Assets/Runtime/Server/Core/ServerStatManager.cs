@@ -182,18 +182,6 @@ namespace Game.Server.Core
                     }
                 }
 
-                // Apply class growth per level.
-                foreach (var growth in playerClass.StatGrowthPerLevel)
-                {
-                    if (growth.stat == null) continue;
-                    if (container.TryGetStat(growth.stat.DefinitionID, out var existing))
-                    {
-                        float levelBonus = growth.flatPerLevel * data.Level;
-                        container.SetStat(growth.stat.DefinitionID,
-                            new StatInstance(existing.BaseValue, levelBonus, 0, 0, 0));
-                    }
-                }
-
                 Recalculate(container);
                 FillResourcesToMax(container);
                 FillAttributesToMax(container);
