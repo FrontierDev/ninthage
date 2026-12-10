@@ -102,6 +102,81 @@ MonoBehaviour:
     - 3151.10156
     - 3205.4707
     - 3260
+  - _resource: {fileID: 11400000, guid: 70aec90e3a9a4f5c80ee90ac19f3bc26, type: 2}
+    _levelOneCapacity: 3
+    _levelSeventyCapacity: 3
+    _exponent: 1
+    _capacities:
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
+    - 3
   _classSpellList: []
   _focusDefinitions: []
   _relevantStats: []
