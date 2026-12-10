@@ -424,6 +424,8 @@ Abilities may have individual cooldowns.
 
 Haste is a flat percentage modifier from abilities, auras or talents, never equipment or a level-scaled rating. Where applicable, timing = base timing / (1 + Haste). Individual cooldowns, GCD and periodic timing are separate authored decisions, not automatically modified by Haste.
 
+Aura-granted Haste is authored as a persistent `AuraEffect_Haste` component (§20), not a Haste field on `AuraDefinition`. Each component supplies nonnegative flat percentage points per accepted stack; contributions are additive, including from distinct aura instances. Derive the contribution from the authored effects and current accepted stacks and register or replace the existing instance-specific Haste modifier source. Refresh and partial stack expiry update that source; removal clears it. Preserve the existing applicable timing rules, stacking modes, permitted persistent restore and client projection. Do not introduce a Haste stat, a separate timer or a second modifier registry.
+
 ### 9.3 Charges
 
 Abilities may use cooldown charges where authored.
@@ -550,7 +552,9 @@ Absorption is a consumable defensive pool that removes damage before it reaches 
 
 ### 16.1 Authored pools
 
-Follow the RPE2 absorption model, adapted to real-time aura instances. Each absorption effect on an active aura owns its own maximum and remaining capacity, computed from authored base absorption and applicable explicit stat scaling when the aura is applied. Store capacity as absolute damage units; subsequent damage consumes remaining capacity, not maximum capacity. Reapplication of the same aura instance recalculates and replenishes its pools, replacing remaining capacity rather than adding to it; ordinary ticks do not replenish them. Separate aura instances (including distinct casters) retain separate pools.
+Follow the RPE2 absorption model, adapted to real-time aura instances. Author base absorption, explicit stat scaling and damage-school restrictions on each persistent `AuraEffect_Absorb` in the existing aura Components list (§20), not on `AuraDefinition` or a separate absorption list. Register the effect against the aura host when application is committed.
+
+Each absorption effect on an active aura owns its own maximum and remaining capacity, computed from authored base absorption and applicable explicit stat scaling when the aura is applied. Store capacity as absolute damage units in `AuraContext`, keyed by the component GUID within the server aura instance. Subsequent damage consumes remaining capacity, not maximum capacity. Reapplication of the same aura instance recalculates and replenishes its pools, replacing remaining capacity rather than adding to it; ordinary ticks do not replenish them. Separate aura instances (including distinct casters) retain separate pools.
 
 An effect may absorb all damage schools (empty restriction list) or only listed schools. An incoming multi-school effect qualifies when at least one of its authored schools matches the restriction; the pool absorbs the remaining eligible attack magnitude, not an invented division by school. A restricted pool does not match an empty incoming school list. Initial absorption auras use maximum stacks of one and Refresh Duration, not Independent Duration; multiple independent absorption effects on one aura remain supported. Absorption capacity is not multiplied by aura duration.
 
@@ -560,13 +564,15 @@ Use only live eligible pools with positive remaining capacity, in deterministic 
 
 1. School-restricted pools before universal pools.
 2. Within each category, soonest absolute expiry first.
-3. For equal expiry, ascending server aura instance ID, then authored effect index.
+3. For equal expiry, ascending server aura instance ID, then authored effect index in the Components list. The component GUID identifies the pool; the index is only an ordering tie-break.
 
 For each eligible pool, absorb the lesser of remaining damage and remaining pool capacity, reduce both by that amount and continue until damage is exhausted or no eligible pool remains. Commit consumption before subsequent attacks or callbacks may reuse a pool. A fully depleted absorption-only aura is removed once all its absorption effects reach zero. Mixed-effect auras retain their other effects and depleted pools cannot absorb again until explicit reapplication; their normal lifetime remains unchanged. Expiry, dispel, death and retirement discard the corresponding remaining pools. No absorption pool or charge state is persisted (§42).
 
 ### 16.3 Resolved damage
 
 Retain pre-absorb damage (after Resistance and Block), total absorbed amount and final actual Health damage, with overkill separate. Preserve absorption source provenance and remaining capacity for presentation and relevant combat events. A fully absorbed hit remains a landed hit with zero actual Health damage, without a zero-value Health mutation. Absorbed and overkill damage do not count as Health damage dealt or generate damage-based threat or Injury. Cast Pressure remains governed by its own design decisions. Injury generation and death reset follow §17.
+
+The full resolved-damage result and combat-event ordering, including actual Health damage and the ordering of threat and death callbacks, remain a separate implementation follow-up. The initial absorption implementation must not be treated as completing that contract or authorize a new Injury or event-order rule.
 
 Reference: RPE2 `core/classes/Aura.lua` absorb effect validation and `client/spellcasting/AuraManager.lua` (`rebuildAuraAbsorptionEffectStates`, `compareAbsorptionSources`, `ConsumeAbsorption`, `RemoveDepletedAbsorbAuras`). Reuse Ninth Age's authoritative server aura lifetime rather than RPE2's client-side synchronization architecture.
 
@@ -651,13 +657,13 @@ Using the initial parameters and H=C=10000 unless stated otherwise:
 
 No universal twitch controls or frame-perfect defensive windows. Class abilities grant latency-tolerant guaranteed opportunities through authored aura/effect rules, for example block the next eligible attack received within four seconds or parry the next melee attack within three seconds. Keep class identity and authored cooldowns. No itemised general cooldown reduction or passive avoidance RNG.
 
-Each active defensive grant has an authored positive integer maximum charge count and aura duration. Store remaining charges with the active aura instance, separately from ordinary aura stacks. Reapplication replenishes charges to the authored maximum and refreshes the lifetime according to the authored refresh policy; ordinary aura ticks and consumption do not replenish or extend them. For the initial charge-based grants use Refresh Duration; do not infer per-stack independent timers or charges from ordinary stacking. Distinct casters' aura instances remain independent.
+Each active defensive grant is a persistent `AuraEffect_ActiveDefence` component on the aura (§20). Author the defence type, positive integer maximum charge count, attack-family eligibility and facing restrictions on the effect; author the duration and stacking policy on the containing aura. Store remaining charges in `AuraContext` by component GUID within the active server aura instance, separately from ordinary aura stacks. Reapplication replenishes charges to the authored maximum and refreshes the lifetime according to the authored refresh policy; ordinary aura ticks and consumption do not replenish or extend them. For the initial charge-based grants use Refresh Duration; do not infer per-stack independent timers or charges from ordinary stacking. Distinct casters' aura instances remain independent.
 
 Use §13 eligibility and priority at damage resolution. Among eligible grants of the selected type, use soonest expiry first, then ascending aura instance ID and authored effect index. Consume exactly one charge immediately upon selection, even for zero-damage landed direct hits. Defended attacks, periodic damage and ineligible attacks consume none. A successful Dodge may preserve that charge according to §13 (including subsequent preservation of the same charge); preservation does not refresh its expiry. Successful Parry reduces only the remaining pending auto-attack swing timer by the §13 factor, quantized to server ticks by rounding the remaining duration upward; no pending swing means no timer adjustment. Block is flat prevention after Resistance and excludes lower-priority opportunities on the same attack.
 
 An exhausted grant is immediately ineligible for subsequent attacks, even when aura removal must be deferred by server simulation scheduling. Remove a depleted defence-only aura once all its defensive charges are exhausted; mixed-effect auras retain unrelated effects until normal expiry or removal. If an aura carries both defensive grants and absorption pools only, remove it when all of those grants and pools are exhausted. Explicit aura expiry or dispel removes remaining charges/pools. Defence and absorption grants use RuntimeOnly persistence and clear on target death, logout, world transfer or actor retirement; ordinary terrain streaming does not clear them while the same actor remains active. They do not inherit persistent aura policy from duration.
 
-Track active grant/pool state in the existing authoritative aura lifecycle; do not introduce independent duplicate lifetime timers. Expose remaining charges and absorption capacity through appropriate aura presentation, not an additional passive ActorStat.
+Track active grant/pool state in the existing authoritative aura lifecycle (§20); do not introduce independent duplicate lifetime timers. The authored component index is an ordering tie-break, not the identity of the grant. Expose remaining charges and absorption capacity through appropriate aura presentation, not an additional passive ActorStat or independent replicated stat.
 
 ---
 
@@ -671,21 +677,11 @@ There is no requirement for an ability to reduce itself to a shared player-facin
 
 Instead:
 
-> **Every meaningful ongoing player-facing combat effect is an individually authored AuraDefinition.**
+> **Every meaningful ongoing player-facing combat state (buff or debuff) is represented by an individually authored AuraDefinition, composed of reusable typed aura effects.**
 
-The aura retains:
+`AuraDefinition` is the container for the aura's identity, presentation, common lifetime and stacking policy, components and triggered behaviours. The active instance identifies its caster/source and host target. Mechanic-specific values belong to the typed effect components, not to the containing definition. An aura may combine several effects under one name, icon and tooltip identity; it is not itself a damage, healing, absorption, defence or stat-modifier effect.
 
-- its own name;
-- icon;
-- duration;
-- tick rate;
-- stacking behaviour;
-- caster/source;
-- target;
-- effect values;
-- triggered behaviours;
-- tags;
-- tooltip identity.
+Adding a combat mechanic should extend the reusable effect types, not add a dedicated field, list or authoring tab to `AuraDefinition` for that mechanic. Haste, active defence and absorption use the same component authoring system as damage and healing.
 
 The architecture follows the successful RPE2 model, adapted from turn-based timing to real-time timing.
 
@@ -711,18 +707,29 @@ An authored aura must contain, conceptually:
 - duration;
 - tick interval where periodic;
 - maximum stacks;
-- stacking behaviour.
+- stacking behaviour;
+- persistence policy.
 
 ### Components
 
-One or more reusable effects associated with an execution phase.
+Use the existing ordered `AuraDefinition.Components` collection of `AuraComponent` entries. Each entry has a stable component GUID, an authored phase, a target definition and a typed `AuraEffectDefinition` payload. Each persistent component has a nonempty GUID unique within its definition. A component's authored index is used for deterministic ordering where required; its GUID identifies its runtime state within the aura instance. Multiple components of the same effect type remain independently authored.
 
-Supported phases include at least:
+Separate reusable effects into two categories:
 
-- On Apply;
-- On Tick;
-- On Expire;
-- On Dispel.
+- **Immediate effects (`AuraImmediateEffectDefinition`):** execute against their evaluated targets when the authored phase is dispatched, such as damage or healing. Supported phases include On Apply, On Tick, On Expire and On Dispel. Preserve existing phase and target semantics.
+- **Persistent effects (`AuraPersistentEffectDefinition`):** establish a contribution or mutable effect state when the aura application is committed, maintain it for the accepted instance lifetime, and clear it before removal callbacks. Initial persistent effects are authored as On Apply components targeting the aura host. On Apply denotes registration for these effects, not phase execution; they are not tick-executed and do not implement an empty `Execute` method. Validate their authored configuration, phase, host targeting and lifetime requirements before application is accepted.
+
+Initial persistent effects are `AuraEffect_Haste` (flat Haste per accepted stack, §9.2), `AuraEffect_ActiveDefence` (independent charges, §18) and `AuraEffect_Absorb` (independent maximum/remaining pools, §16). A mixed aura may contain immediate and persistent effects together.
+
+### Runtime ownership
+
+`ServerAuraManager` owns the authoritative aura instance and `AuraContext`; the existing ECS aura element owns expiry/progression and the existing mutation queue controls deferred application/removal. Store mutable persistent effect state in `AuraContext` under the component GUID within that instance. Do not store charges, remaining capacity or other mutable instance state on a shared definition. No second authoring collection, parallel authoritative registry, per-actor cache or duplicate lifetime timer is introduced.
+
+At committed application or reapplication, establish or replace persistent state using accepted stacks and any required source snapshot before immediate On Apply effects and callbacks. An unaccepted or stale application must not change existing state. Ordinary ticks do not replenish consumable state. Eligibility and consumption use live, unexpired instances and immediately exclude exhausted effects or pending retirement; commit consumption before callbacks can reuse the same state. Clear persistent contributions and state before expiry, dispel or other removal callbacks, respecting the existing authoritative lifecycle and queue.
+
+Haste is a derived contribution, not a mutable pool: reuse the existing instance-specific spell modifier source and accepted stacks for application, stack changes, restoration and removal. Reconstruct the client contribution from existing aura snapshots; no new Haste payload or client authority is required. Defence and absorption state are RuntimeOnly (§42); present their remaining values through aura presentation, not new passive or replicated ActorStats.
+
+A depleted aura containing only consumable defence/absorption components and no other behaviour is removed once all charges and pools are exhausted. If the aura contains other effects or triggered behaviour, depletion alone must not remove those unrelated contributions; the aura retains its ordinary lifetime. The containing aura still follows its authored lifetime and applicable death/retirement rules. This adapts RPE2's typed effect collection and per-effect state to Ninth Age's real-time server ownership, not its turn timers or client-side synchronization.
 
 ### Triggered events
 
@@ -1414,7 +1421,9 @@ The following are **not** intended to persist through a server restart as an in-
 - NPC combat target;
 - temporary encounter mechanics.
 
-Active defence grants and absorption pools are always RuntimeOnly (§§16, 18): discard them on target death, logout, world transfer, actor retirement or restart; ordinary streaming of an unchanged runtime actor is not retirement. Other long-duration world buffs or special persistent aura-like effects may opt into persistence if another system explicitly requires it.
+Any aura containing an active defence or absorption effect, including a mixed-effect aura, must use RuntimeOnly (§§16, 18, 20): discard remaining charges and pools on target death, logout, world transfer, actor retirement or restart; ordinary streaming of an unchanged runtime actor is not retirement. Never serialize these per-component consumable values or reconstruct them from authored maxima on admission.
+
+Other long-duration world buffs or special persistent aura-like effects may opt into persistence if another system explicitly requires it. Preserve existing allowed persistent aura forms: reconstruct derived Haste contributions from the restored instance's authored Haste components and accepted stacks using the existing spell modifier source, without replaying immediate On Apply effects or adding a persistence field for Haste.
 
 Player Health/resource persistence belongs to the character/persistence design.
 
