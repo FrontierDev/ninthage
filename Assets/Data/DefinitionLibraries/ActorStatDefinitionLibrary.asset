@@ -13,9 +13,6 @@ MonoBehaviour:
   m_Name: ActorStatDefinitionLibrary
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ActorStatDefinitionLibrary
   definitions:
-  - {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
-  - {fileID: 11400000, guid: 07b784ea1318c6e43b7aa4b4e4366ffe, type: 2}
-  - {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
   - {fileID: 11400000, guid: 52b7c28d0182dc141b9da4fe0624a65c, type: 2}
   - {fileID: 11400000, guid: d0d2bcde22232754eb3fa001ef4dc8a3, type: 2}
   - {fileID: 11400000, guid: 8a758882b6dd7eb43a69d8900854804e, type: 2}
@@ -24,15 +21,11 @@ MonoBehaviour:
   - {fileID: 11400000, guid: ea3fd91ebf598404a885c6d92dff3c71, type: 2}
   - {fileID: 11400000, guid: b7d584c6d9ecb0444b04a10118e15a2f, type: 2}
   - {fileID: 11400000, guid: 242021dfcc58c1a458f97ca8945ac575, type: 2}
-  - {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
   - {fileID: 11400000, guid: 6cdeedc0c47c372409520b4d3481d3bf, type: 2}
   - {fileID: 11400000, guid: 1c0a26541c11bff42bdae31763ee737f, type: 2}
-  - {fileID: 11400000, guid: a438cf51b9b35744ba245e3796578947, type: 2}
   - {fileID: 11400000, guid: 932e7f4b2b8c4094eb11fdb6f3c058af, type: 2}
   - {fileID: 11400000, guid: 7ff664c019fca674eb1cff975ad43692, type: 2}
   - {fileID: 11400000, guid: a6a9a066726b6844ca3ca6693862c64a, type: 2}
-  - {fileID: 11400000, guid: 3b499f809a66d294a9388277d53c5382, type: 2}
-  - {fileID: 11400000, guid: 9068c235736417a48a7b16d49d2171c0, type: 2}
   - {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f001, type: 2}
   - {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f002, type: 2}
   - {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f003, type: 2}

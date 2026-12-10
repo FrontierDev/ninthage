@@ -15,5 +15,5 @@ MonoBehaviour:
   definitionId: light
   displayName: Light
   icon: {fileID: 0}
-  mitigationRatingStat: {fileID: 11400000, guid: 3b499f809a66d294a9388277d53c5382, type: 2}
+  mitigationRatingStat: {fileID: 11400000, guid: a6a9a066726b6844ca3ca6693862c64a, type: 2}
   ratingPerPercent: 2.3
