@@ -265,15 +265,11 @@ Directional cones, cleaves and similar abilities naturally use facing as part of
 
 ### 6.2 Defensive facing
 
-Normal **Parry** and **Block** opportunities require the defender to be facing the attacker within an appropriate defensive arc.
-
-**Dodge** does not require facing by default.
-
-Individual abilities may override these rules.
+Normal **Parry** and **Block** opportunities require the attacker to be within the defender's frontal 180-degree horizontal arc (90 degrees either side of forward, inclusive), using server-accepted facing and positions when the attack resolves. **Dodge** is omnidirectional. A directional opportunity cannot qualify without a valid attacker direction. Individual abilities may explicitly author a different facing requirement.
 
 ### 6.3 Exact arcs
 
-Exact frontal/block/parry arc widths are balance parameters.
+Offensive frontal arc widths remain authored balance parameters. The initial default defensive arc for Block and Parry is 180 degrees; individual ability overrides and later tuning must remain explicit.
 
 They should be generous enough to tolerate latency and ordinary character-control imprecision.
 
@@ -497,18 +493,26 @@ Authored effects may bypass the ordinary proficiency check; essential utility su
 1. Validate target, range, facing and line of sight.
 2. Resolve proficiency (Defended or successful attack); resolve conditional critical outcome. These probabilities can share a single outcome roll.
 3. Calculate raw normal/critical magnitude.
-4. Apply eligible active Dodge or Parry (complete avoidance), then applicable school Resistance.
-5. Apply eligible active Block (flat prevention), then absorption.
-6. Apply final Health damage, then eligible Injury generation.
-7. Accumulate eligible Cast Pressure according to its authored rules; emit resolved combat events and threat.
+4. For an eligible landed direct attack, select at most one active defensive opportunity in priority order **Block, Dodge, Parry** (§13). Commit its charge consumption or Dodge preservation immediately, before another attack can select that opportunity. A selected Dodge or Parry fully avoids the attack; a selected Block excludes Dodge and Parry for that attack.
+5. If not avoided, apply applicable school Resistance. Apply flat Block prevention if Block was selected, then eligible absorption pools (§16). Periodic damage bypasses active opportunity selection but still uses Resistance and absorption.
+6. Apply remaining Health damage, clamped to actually removable Health; retain overkill separately from applied damage. Eligible Injury generation uses actual Health damage (see §17; lethal-hit and Injury lifecycle details remain open).
+7. Emit resolved combat events and threat using the resolved amounts; accumulate eligible Cast Pressure according to its authored rules. Pressure eligibility for zero-damage contacts and exact callback ordering around Injury/death remain open.
 
-A Defended attack does not consume a defensive opportunity by default (provisional). Opportunity priority, charge/window semantics, pressure eligibility on zero-damage contacts, absorption/overkill and event ordering edge cases remain open. No passive avoidance selection roll.
+Defended attacks and periodic damage do not consume defensive opportunities. A landed direct attack that resolves to zero damage still selects and consumes an eligible opportunity, subject to Dodge's normal preservation rule. Always-hit bypasses ordinary proficiency only, not active defence or absorption. No passive avoidance selection roll.
 
 ---
 
 ## 13. Avoidance and Defensive Resolution
 
-Active class abilities grant guaranteed eligible defensive opportunities, not passive Dodge/Parry/Block chances. Default melee eligibility: Dodge, Parry, Block; ranged: Dodge and appropriate Block; spell: none unless explicitly authored. Parry and Block are directional by default; Dodge is not. Dodge/Parry fully avoid eligible damage. Block reduces damage rather than automatically avoiding it, and replaces Deflection.
+Active class abilities grant guaranteed eligible defensive opportunities, not passive Dodge/Parry/Block chances. Default eligibility is:
+
+| Opportunity | Melee | Ranged | Spell | Facing |
+| --- | --- | --- | --- | --- |
+| Block | Yes | Yes | Yes | Frontal 180 degrees |
+| Dodge | Yes | Yes | Yes | Any direction |
+| Parry | Yes | No | No | Frontal 180 degrees |
+
+Resolve by attack family, not damage school. Individual ability/effect requirements may further restrict eligibility (including equipment requirements such as a shield); no universal shield requirement is inferred merely from Block. Block is selected first, then Dodge, then Parry. Only one opportunity may resolve per attack, even if a selected Block prevents zero or only part of the damage. Dodge and Parry fully avoid eligible damage. Block reduces damage rather than automatically avoiding it, and replaces Deflection.
 
 Provisional conversions with nonnegative equipment stat R:
 
@@ -516,7 +520,7 @@ Provisional conversions with nonnegative equipment stat R:
 - Parry: remaining auto-attack timer multiplied by 1-0.5*R/(R+100) after successful Parry, only if a swing is pending. At 100 Parry, remaining time falls by 25%. No change to full weapon interval or cooldowns.
 - Block: prevent min(Block, remaining damage) after school mitigation and before absorption; one point prevents one damage. At 250 Block, a 1000-damage mitigated attack becomes 750 before absorption.
 
-Reference specialised full-set values at 70: Dodge/Parry 100 (dedicated 200–300), Block 250 (dedicated 500–750). Dodge/Parry are horizontal endgame stats; Block grows with magnitude. Costs assume illustrative three successful opportunities/minute, not an authored universal cooldown. Duration, charges, eligibility, precedence and exact class opportunity rates require validation. No universal cooldown reduction or damage-driven recovery system.
+Reference specialised full-set values at 70: Dodge/Parry 100 (dedicated 200–300), Block 250 (dedicated 500–750). Dodge/Parry are horizontal endgame stats; Block grows with magnitude. Costs assume illustrative three successful opportunities/minute, not an authored universal cooldown. Authored durations, charge counts and exact class opportunity rates require balance validation; selection, consumption and precedence follow §§12.2, 13 and 18. No universal cooldown reduction or damage-driven recovery system.
 
 ---
 
@@ -542,25 +546,29 @@ Raw damage/healing = authored base magnitude + applicable Melee/Ranged/Spell/Hea
 
 ## 16. Absorption
 
-Absorption is a consumable defensive pool that removes damage before it reaches Health.
+Absorption is a consumable defensive pool that removes damage before it reaches Health. It applies to landed direct and periodic damage after Resistance and any selected Block. Avoided or Defended attacks and zero remaining damage do not consume absorption.
 
-Absorption occurs after normal damage mitigation unless a specific effect explicitly defines another order.
+### 16.1 Authored pools
 
-The combat result should retain:
+Follow the RPE2 absorption model, adapted to real-time aura instances. Each absorption effect on an active aura owns its own maximum and remaining capacity, computed from authored base absorption and applicable explicit stat scaling when the aura is applied. Store capacity as absolute damage units; subsequent damage consumes remaining capacity, not maximum capacity. Reapplication of the same aura instance recalculates and replenishes its pools, replacing remaining capacity rather than adding to it; ordinary ticks do not replenish them. Separate aura instances (including distinct casters) retain separate pools.
 
-- pre-absorb damage;
-- absorbed amount;
-- final health damage.
+An effect may absorb all damage schools (empty restriction list) or only listed schools. An incoming multi-school effect qualifies when at least one of its authored schools matches the restriction; the pool absorbs the remaining eligible attack magnitude, not an invented division by school. A restricted pool does not match an empty incoming school list. Initial absorption auras use maximum stacks of one and Refresh Duration, not Independent Duration; multiple independent absorption effects on one aura remain supported. Absorption capacity is not multiplied by aura duration.
 
-This is important for:
+### 16.2 Consumption
 
-- combat logging;
-- threat;
-- talents;
-- damage meters;
-- encounter logic.
+Use only live eligible pools with positive remaining capacity, in deterministic order:
 
-Absorbed damage does not count as health damage dealt.
+1. School-restricted pools before universal pools.
+2. Within each category, soonest absolute expiry first.
+3. For equal expiry, ascending server aura instance ID, then authored effect index.
+
+For each eligible pool, absorb the lesser of remaining damage and remaining pool capacity, reduce both by that amount and continue until damage is exhausted or no eligible pool remains. Commit consumption before subsequent attacks or callbacks may reuse a pool. A fully depleted absorption-only aura is removed once all its absorption effects reach zero. Mixed-effect auras retain their other effects and depleted pools cannot absorb again until explicit reapplication; their normal lifetime remains unchanged. Expiry, dispel, death and retirement discard the corresponding remaining pools. No absorption pool or charge state is persisted (§42).
+
+### 16.3 Resolved damage
+
+Retain pre-absorb damage (after Resistance and Block), total absorbed amount and final actual Health damage, with overkill separate. Preserve absorption source provenance and remaining capacity for presentation and relevant combat events. A fully absorbed hit remains a landed hit with zero actual Health damage, without a zero-value Health mutation. Absorbed and overkill damage do not count as Health damage dealt or generate damage-based threat or Injury. Cast Pressure and exact Injury/death callback ordering remain governed by their own design decisions.
+
+Reference: RPE2 `core/classes/Aura.lua` absorb effect validation and `client/spellcasting/AuraManager.lua` (`rebuildAuraAbsorptionEffectStates`, `compareAbsorptionSources`, `ConsumeAbsorption`, `RemoveDepletedAbsorbAuras`). Reuse Ninth Age's authoritative server aura lifetime rather than RPE2's client-side synchronization architecture.
 
 ---
 
@@ -590,7 +598,15 @@ Higher boss Attack increases hits/crits and Injury against undergeared tanks; co
 
 ## 18. Active Defence
 
-No universal twitch controls or frame-perfect defensive windows. Class abilities grant latency-tolerant guaranteed opportunities, e.g. block next eligible attack within four seconds, parry next melee attack within three seconds, dodge next eligible attack, absorb a stated amount. Use authored aura/effect/event rules. Dodge/Parry/Block stats improve the opportunity as in §13. Keep class identity and authored cooldowns; exact charge consumption, overlap and priority rules require design. No itemised general cooldown reduction or passive avoidance RNG.
+No universal twitch controls or frame-perfect defensive windows. Class abilities grant latency-tolerant guaranteed opportunities through authored aura/effect rules, for example block the next eligible attack received within four seconds or parry the next melee attack within three seconds. Keep class identity and authored cooldowns. No itemised general cooldown reduction or passive avoidance RNG.
+
+Each active defensive grant has an authored positive integer maximum charge count and aura duration. Store remaining charges with the active aura instance, separately from ordinary aura stacks. Reapplication replenishes charges to the authored maximum and refreshes the lifetime according to the authored refresh policy; ordinary aura ticks and consumption do not replenish or extend them. For the initial charge-based grants use Refresh Duration; do not infer per-stack independent timers or charges from ordinary stacking. Distinct casters' aura instances remain independent.
+
+Use §13 eligibility and priority at damage resolution. Among eligible grants of the selected type, use soonest expiry first, then ascending aura instance ID and authored effect index. Consume exactly one charge immediately upon selection, even for zero-damage landed direct hits. Defended attacks, periodic damage and ineligible attacks consume none. A successful Dodge may preserve that charge according to §13 (including subsequent preservation of the same charge); preservation does not refresh its expiry. Successful Parry reduces only the remaining pending auto-attack swing timer by the §13 factor, quantized to server ticks by rounding the remaining duration upward; no pending swing means no timer adjustment. Block is flat prevention after Resistance and excludes lower-priority opportunities on the same attack.
+
+An exhausted grant is immediately ineligible for subsequent attacks, even when aura removal must be deferred by server simulation scheduling. Remove a depleted defence-only aura once all its defensive charges are exhausted; mixed-effect auras retain unrelated effects until normal expiry or removal. If an aura carries both defensive grants and absorption pools only, remove it when all of those grants and pools are exhausted. Explicit aura expiry or dispel removes remaining charges/pools. Defence and absorption grants use RuntimeOnly persistence and clear on target death, logout, world transfer or actor retirement; ordinary terrain streaming does not clear them while the same actor remains active. They do not inherit persistent aura policy from duration.
+
+Track active grant/pool state in the existing authoritative aura lifecycle; do not introduce independent duplicate lifetime timers. Expose remaining charges and absorption capacity through appropriate aura presentation, not an additional passive ActorStat.
 
 ---
 
@@ -1347,7 +1363,7 @@ The following are **not** intended to persist through a server restart as an in-
 - NPC combat target;
 - temporary encounter mechanics.
 
-Long-duration world buffs or special persistent aura-like effects may opt into persistence if another system explicitly requires it.
+Active defence grants and absorption pools are always RuntimeOnly (§§16, 18): discard them on target death, logout, world transfer, actor retirement or restart; ordinary streaming of an unchanged runtime actor is not retirement. Other long-duration world buffs or special persistent aura-like effects may opt into persistence if another system explicitly requires it.
 
 Player Health/resource persistence belongs to the character/persistence design.
 
@@ -1693,8 +1709,7 @@ The remaining open work is primarily tuning or dependent-system detail.
 ### 49.2 Facing
 
 - exact frontal attack arc;
-- exact Parry arc;
-- exact Block arc.
+- tuning of the authored default/override defensive arcs (initial default 180 degrees).
 
 ### 49.3 Range
 
@@ -1707,7 +1722,7 @@ The remaining open work is primarily tuning or dependent-system detail.
 - shared Resistance curve calibration;
 - resistance curve;
 - multi-school mitigation rule;
-- active opportunity timing, priority and Block ordering edge cases.
+- balance validation of authored active opportunity durations, charge counts and frequency; verify fixed Block → Dodge → Parry selection and Resistance → Block → absorption magnitude order.
 
 ### 49.5 Crowd control
 
@@ -1778,11 +1793,11 @@ The Combat system can be considered correctly implemented when the following are
 
 - Melee/Ranged/Spell compare the correct Attack against Defence; excess rating produces bounded critical benefits.
 - Melee supports Dodge/Parry/Block.
-- Ranged supports Dodge/Block.
-- Spell attacks use effective Spell Attack versus effective Defence and school mitigation rather than generic melee avoidance.
+- Ranged and Spell support Dodge/Block, not Parry; attack-family eligibility is independent of school mitigation.
+- Select at most one eligible active opportunity per landed direct attack (Block → Dodge → Parry); zero-damage hits consume charges subject to Dodge preservation, periodic and Defended attacks do not.
 - Active Block prevents flat damage; no separate Deflection or passive Block chance.
 - All seven Resistances share the same numerical scale and school mitigation.
-- Absorption reports pre-absorb, absorbed and final Health damage.
+- Absorption consumes school-restricted before universal pools, earliest expiry first; reports pre-absorb, absorbed, actual Health damage and separate overkill. Fully absorbed direct or periodic damage does not change Health.
 
 ### 50.6 Healing
 
@@ -1824,7 +1839,7 @@ The Combat system can be considered correctly implemented when the following are
 
 - Server validation controls all combat outcomes.
 - Latency buffers exist where necessary without making invalid attacks legal.
-- Players can see their own aura durations/contributions.
+- Players can see their own aura durations/contributions, including remaining defensive charges and absorption capacity where applicable.
 - Combat logs preserve source, target, aura/ability provenance and meaningful resolution results.
 
 ---
