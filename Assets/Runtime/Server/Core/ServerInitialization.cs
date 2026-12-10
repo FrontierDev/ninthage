@@ -1312,6 +1312,10 @@ namespace Game.Server.Core
             yield return new WaitUntil(() => ServerStatManager.IsInitialized == true);
             Debug.Log(" - Step 8: Server stat manager initialized.");
 
+            NetworkManager.main.gameObject.AddComponent<ServerResourceManager>();
+            yield return new WaitUntil(() => ServerResourceManager.IsInitialized == true);
+            Debug.Log(" - Step 8: Server resource manager initialized.");
+
             NetworkManager.main.gameObject.AddComponent<ServerSpellCastManager>();
             yield return new WaitUntil(() => ServerSpellCastManager.IsInitialized == true);
             Debug.Log(" - Step 8: Server spell cast manager initialized.");
