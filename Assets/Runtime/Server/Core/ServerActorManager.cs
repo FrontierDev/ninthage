@@ -455,18 +455,32 @@ namespace Game.Server.Core
             Guid actorID,
             out WorldPosition position)
         {
+            return TryGetAcceptedWorldPosition(actorID, out position, out _);
+        }
+
+        /// <summary>Reads the accepted position and its registered ECS entity in one lookup.</summary>
+        /// <param name="actorID">The registered actor identifier.</param>
+        /// <param name="position">The canonical accepted world position.</param>
+        /// <param name="entity">The registered ECS entity.</param>
+        /// <returns>Whether a registration exists.</returns>
+        internal bool TryGetAcceptedWorldPosition(
+            Guid actorID,
+            out WorldPosition position,
+            out Entity entity)
+        {
             if (!_actors.TryGetValue(actorID, out ActorRegistration registration))
             {
                 position = default;
+                entity = default;
                 return false;
             }
 
-            var component = _entityManager.GetComponentData<Systems.ActorComponent>(registration.Entity);
+            entity = registration.Entity;
+            var component = _entityManager.GetComponentData<Systems.ActorComponent>(entity);
             position = new WorldPosition(
                 component.WorldPositionD.x,
                 component.WorldPositionD.y,
                 component.WorldPositionD.z);
-
             return true;
         }
 
