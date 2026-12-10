@@ -321,6 +321,56 @@ namespace Game.Server.Core
             return true;
         }
 
+        private static bool CanAffordResources(Actor caster, SpellDefinition definition)
+        {
+            if (definition.BaseResourceCosts.Count == 0)
+                return true;
+
+            var resources = caster.GetComponent<ActorResourceContainer>();
+            foreach (var cost in definition.BaseResourceCosts)
+            {
+                if (cost.TypedResource == null
+                    || float.IsNaN(cost.Amount)
+                    || float.IsInfinity(cost.Amount)
+                    || cost.Amount < 0f)
+                {
+                    Debug.Warning($"Spell '{definition.DefinitionID}' has an invalid resource cost.");
+                    return false;
+                }
+
+                string resourceID = cost.TypedResource.DefinitionID;
+                if (!resources.TryGetResource(resourceID, out var resource))
+                {
+                    Debug.Warning($"Actor {caster.Name} attempted to cast '{definition.DefinitionID}' but does not have resource '{resourceID}'.");
+                    return false;
+                }
+
+                if (resource.CurrentValue < cost.Amount)
+                {
+                    Debug.Warning($"Actor {caster.Name} attempted to cast '{definition.DefinitionID}' which costs {cost.Amount} {resourceID}, but has {resource.CurrentValue}.");
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static void ApplyResourceCosts(
+            Actor caster, SpellDefinition definition, SpellCastPhase phase)
+        {
+            if (definition.BaseResourceCosts.Count == 0)
+                return;
+
+            var resources = caster.GetComponent<ActorResourceContainer>();
+            foreach (var cost in definition.BaseResourceCosts)
+            {
+                if (cost.CastPhase != phase)
+                    continue;
+
+                resources.AddCurrentValue(cost.TypedResource.DefinitionID, -cost.Amount);
+            }
+        }
+
         /// <summary>Resolves spell recipients from current server actor state and spatial membership.</summary>
         private List<Actor> ResolveSpellTargets(
             SpellContext context,
@@ -564,6 +614,8 @@ namespace Game.Server.Core
             }
 
             if (!IsValidated(caster, spell)) return false;
+            if (!CanAffordResources(caster, spell.BaseDefinition))
+                return false;
 
             if (!TryFindActorEntity(caster.ID, out Entity entity))
             {
@@ -689,36 +741,7 @@ namespace Game.Server.Core
                 }
             }
 
-            // Apply resource costs here.
-            var statContainer = caster.GetComponent<ActorStatContainer>();
-            foreach (var cost in spell.BaseDefinition.BaseResourceCosts)
-            {
-                if (cost.CastPhase != SpellCastPhase.OnCastStart) continue;
-
-                var stat = statContainer.GetStat(cost.ResourceType.DefinitionID);
-                float newCurrent = Mathf.Max(0f, stat.CurrentValue - cost.Amount);
-                statContainer.SetStat(cost.ResourceType.DefinitionID, new StatInstance(
-                    stat.BaseValue, stat.FlatModifier, stat.PercentModifier,
-                    stat.EffectiveMaximum, newCurrent));
-
-                var changedStatIDs = new[] { cost.ResourceType.DefinitionID };
-                if (cost.ResourceType.ReplicationMode == ActorStatReplicationMode.Observers)
-                {
-                    var snapshot = statContainer.BuildSnapshot(
-                        ActorStatReplicationMode.Observers,
-                        changedStatIDs);
-                    if (snapshot.Stats.Length > 0)
-                        statContainer.PublishObserverSnapshot(snapshot);
-                }
-                else if (cost.ResourceType.ReplicationMode == ActorStatReplicationMode.Owner)
-                {
-                    var snapshot = statContainer.BuildSnapshot(
-                        ActorStatReplicationMode.Owner,
-                        changedStatIDs);
-                    if (snapshot.Stats.Length > 0)
-                        statContainer.PublishOwnerSnapshot(ctx.Caster.Owner.Value, snapshot);
-                }
-            }
+            ApplyResourceCosts(caster, spell.BaseDefinition, SpellCastPhase.OnCastStart);
 
             return true;
         }
@@ -775,35 +798,7 @@ namespace Game.Server.Core
                 }
             }
 
-            var statContainer = ctx.Caster.GetComponent<ActorStatContainer>();
-            foreach (var cost in ctx.Spell.BaseDefinition.BaseResourceCosts)
-            {
-                if (cost.CastPhase != SpellCastPhase.OnChannelTick) continue;
-
-                var stat = statContainer.GetStat(cost.ResourceType.DefinitionID);
-                float newCurrent = Mathf.Max(0f, stat.CurrentValue - cost.Amount);
-                statContainer.SetStat(cost.ResourceType.DefinitionID, new StatInstance(
-                    stat.BaseValue, stat.FlatModifier, stat.PercentModifier,
-                    stat.EffectiveMaximum, newCurrent));
-
-                var changedStatIDs = new[] { cost.ResourceType.DefinitionID };
-                if (cost.ResourceType.ReplicationMode == ActorStatReplicationMode.Observers)
-                {
-                    var snapshot = statContainer.BuildSnapshot(
-                        ActorStatReplicationMode.Observers,
-                        changedStatIDs);
-                    if (snapshot.Stats.Length > 0)
-                        statContainer.PublishObserverSnapshot(snapshot);
-                }
-                else if (cost.ResourceType.ReplicationMode == ActorStatReplicationMode.Owner)
-                {
-                    var snapshot = statContainer.BuildSnapshot(
-                        ActorStatReplicationMode.Owner,
-                        changedStatIDs);
-                    if (snapshot.Stats.Length > 0)
-                        statContainer.PublishOwnerSnapshot(ctx.Caster.Owner.Value, snapshot);
-                }
-            }
+            ApplyResourceCosts(ctx.Caster, ctx.Spell.BaseDefinition, SpellCastPhase.OnChannelTick);
 
             if (IsCurrentCast(actorID, spellID, castID, ctx))
             {
@@ -1021,36 +1016,7 @@ namespace Game.Server.Core
                 }
             }
 
-            // Apply resource costs.
-            var statContainer = ctx.Caster.GetComponent<ActorStatContainer>();
-            foreach (var cost in ctx.Spell.BaseDefinition.BaseResourceCosts)
-            {
-                if (cost.CastPhase != SpellCastPhase.OnCastEnd) continue;
-
-                var stat = statContainer.GetStat(cost.ResourceType.DefinitionID);
-                float newCurrent = Mathf.Max(0f, stat.CurrentValue - cost.Amount);
-                statContainer.SetStat(cost.ResourceType.DefinitionID, new StatInstance(
-                    stat.BaseValue, stat.FlatModifier, stat.PercentModifier,
-                    stat.EffectiveMaximum, newCurrent));
-
-                var changedStatIDs = new[] { cost.ResourceType.DefinitionID };
-                if (cost.ResourceType.ReplicationMode == ActorStatReplicationMode.Observers)
-                {
-                    var snapshot = statContainer.BuildSnapshot(
-                        ActorStatReplicationMode.Observers,
-                        changedStatIDs);
-                    if (snapshot.Stats.Length > 0)
-                        statContainer.PublishObserverSnapshot(snapshot);
-                }
-                else if (cost.ResourceType.ReplicationMode == ActorStatReplicationMode.Owner)
-                {
-                    var snapshot = statContainer.BuildSnapshot(
-                        ActorStatReplicationMode.Owner,
-                        changedStatIDs);
-                    if (snapshot.Stats.Length > 0)
-                        statContainer.PublishOwnerSnapshot(ctx.Caster.Owner.Value, snapshot);
-                }
-            }
+            ApplyResourceCosts(ctx.Caster, ctx.Spell.BaseDefinition, SpellCastPhase.OnCastEnd);
 
             // If it was a weapon skill, add experience to the character's weapon skill.
             if (ctx.Spell.BaseDefinition.Tags.Contains("weapon") && ctx.Caster.TryGetComponent<PlayerEquipment>(out var equipment))

@@ -64,7 +64,7 @@ namespace Game.Shared.Data
     {
         /// <summary>Gets or sets the resource consumed.</summary>
         public ActorStatDefinition ResourceType;  // e.g., mana, stamina
-        /// <summary>Gets or sets the staged resource definition, serialized as <c>TypedResource</c>.</summary>
+        /// <summary>Gets or sets the resource consumed.</summary>
         public ResourceDefinition TypedResource;
         /// <summary>Gets or sets the cast phase when the cost is applied.</summary>
         public SpellCastPhase CastPhase;  // When the cost is applied
@@ -206,8 +206,8 @@ namespace Game.Shared.Data
 
             foreach (SpellResourceCost cost in _baseResourceCosts)
             {
-                if (cost.ResourceType != null)
-                    _internalTags.Add($"costs_{cost.ResourceType.DefinitionID.ToLower()}");
+                if (cost.TypedResource != null)
+                    _internalTags.Add($"costs_{cost.TypedResource.DefinitionID.ToLower()}");
             }
 
             foreach (SpellComponent component in _baseComponents)

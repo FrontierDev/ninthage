@@ -387,26 +387,6 @@ namespace Game.Shared.Runtime.Actors
                 // which owns access to canonical server positions.
             }
 
-            // ❓ Resource check
-            if (spellDef.BaseResourceCosts.Count > 0)
-            {
-                var statContainer = GetComponent<ActorStatContainer>();
-                foreach (var cost in spellDef.BaseResourceCosts)
-                {
-                    if (!statContainer.TryGetStat(cost.ResourceType.DefinitionID, out var stat))
-                    {
-                        Debug.Warning($"Actor {name} attempted to cast '{spellID}' which costs {cost.ResourceType.DefinitionID}, but they do not have that stat.");
-                        return false;
-                    }
-
-                    if (stat.CurrentValue < cost.Amount)
-                    {
-                        Debug.Warning($"Actor {name} attempted to cast '{spellID}' which costs {cost.Amount} {cost.ResourceType.DefinitionID}, but they only have {stat.CurrentValue}.");
-                        return false;
-                    }
-                }
-            }
-
             spell = spellOverride;
             return true;
         }
