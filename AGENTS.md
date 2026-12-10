@@ -12,6 +12,8 @@ When the user updates `task.md` and requests implementation, treat that request 
 6. Perform all available static validation and tests. Do not claim validation that was not performed.
 7. Review the final diff for correctness, regressions and unintended changes.
 
+**Production validation must be minimal and owned.** Do not add defensive checks merely because a value could theoretically be invalid. Establish stable invariants once at their authoritative owner, preferably during configuration, definition loading, initialization, registration or admission where appropriate. Downstream trusted internal operations must rely on those guarantees, particularly repeated ticks, per-actor work, recurring checkpoints and projection/mapping helpers. Before proposing any additional check, identify the concrete failure that can still occur at that call site, why an existing owner does not already prevent it, and why the check must run there. If there is no distinct failure, omit the check; do not move it to another helper or replace it with an assertion. Revalidate only genuinely new untrusted input or state that can change between proof and use (including authorization, lease/revision, async completion and mutable lifecycle facts). Apply the owner's specified normalization policy rather than rejecting recoverable values; for example, clamp finite negative resource current values to zero at their owning mutation/restore boundary, while rejecting nonfinite values at the appropriate input boundary. Do not remove existing security, transactional integrity or necessary dynamic checks by implication. This is a rule for new/revised work, not permission for unrelated cleanup.
+
 Do not commit or push changes.
 
 When finished, provide a concise summary of:
