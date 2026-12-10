@@ -1,5 +1,6 @@
 using Game.Shared;
 using Game.Shared.Data;
+using Game.Shared.Networking;
 using Game.Shared.Runtime.Actors;
 using System.Collections.Generic;
 using System.Linq;
@@ -23,72 +24,88 @@ namespace Game.Client.UI
         [FormerlySerializedAs("percentageText")]
         [SerializeField] private TMP_Text _percentageText;
 
+        private Actor _boundTarget;
+        private ActorResourceContainer _resources;
+
         private void Awake()
         {
             SetMaterial(graphics.material);
-            Game.Shared.Networking.ActorEndpoint.onClientLateTargetedActorChanged += OnClientLateTargetedActorChanged;
-            Game.Shared.Networking.StatEndpoint.onStatsUpdated += OnStatsUpdated;
+            ActorEndpoint.onClientLateTargetedActorChanged += OnClientLateTargetedActorChanged;
+            ActorEndpoint.onPlayerActorAssigned += OnPlayerActorAssigned;
+            ActorEndpoint.onActorOwnerChanged += OnActorOwnerChanged;
+            ResourceEndpoint.onResourcesUpdated += OnResourcesUpdated;
+            OnPlayerActorAssigned(ClientAccountManager.PlayerActor);
         }
 
-        private void OnStatsUpdated(Actor actor, ActorStatContainer statContainer)
+        protected override void OnDestroy()
         {
-            if (ClientAccountManager.PlayerActor == null) return;
-
-            if (ClientAccountManager.PlayerActor.Target == actor)
-            {
-                foreach (var resourceDef in _trackedResources)
-                {
-                    if (statContainer.TryGetStat(resourceDef.DefinitionID, out StatInstance stat))
-                    {
-                        float progress = stat.EffectiveMaximum > 0 ? stat.CurrentValue / stat.EffectiveMaximum : 0f;
-                        SetProgress(progress);
-
-                        if (_valueText != null)
-                            _valueText.text = $"{stat.CurrentValue:0}";
-
-                        if (_percentageText != null)
-                            _percentageText.text = $"{progress * 100:0}%";
-
-                        return;
-                    }
-                }
-
-                SetProgress(0f);
-            }
+            ActorEndpoint.onClientLateTargetedActorChanged -= OnClientLateTargetedActorChanged;
+            ActorEndpoint.onPlayerActorAssigned -= OnPlayerActorAssigned;
+            ActorEndpoint.onActorOwnerChanged -= OnActorOwnerChanged;
+            ResourceEndpoint.onResourcesUpdated -= OnResourcesUpdated;
+            base.OnDestroy();
         }
 
-        private void OnClientLateTargetedActorChanged(Game.Shared.Runtime.Actors.Actor oldTarget, Game.Shared.Runtime.Actors.Actor newTarget)
+        private void OnPlayerActorAssigned(Actor actor)
         {
-            if (ClientAccountManager.PlayerActor == null) return;
+            BindTarget(actor != null ? actor.Target : null);
+        }
 
-            if (newTarget != null)
+        private void OnActorOwnerChanged(Actor actor)
+        {
+            if (ClientAccountManager.PlayerActor == null
+                || (actor == ClientAccountManager.PlayerActor
+                    && (!actor.Owner.HasValue || actor.Owner.Value != PurrNet.NetworkManager.main.localPlayer)))
+                BindTarget(null);
+        }
+
+        private void OnClientLateTargetedActorChanged(Actor oldTarget, Actor newTarget)
+        {
+            BindTarget(ClientAccountManager.PlayerActor != null ? newTarget : null);
+        }
+
+        private void BindTarget(Actor actor)
+        {
+            _boundTarget = actor;
+            _resources = actor != null ? actor.GetComponent<ActorResourceContainer>() : null;
+            Refresh();
+        }
+
+        private void OnResourcesUpdated(Actor actor, ActorResourceContainer resources)
+        {
+            if (actor == _boundTarget)
+                Refresh();
+        }
+
+        private void Refresh()
+        {
+            if (_resources != null)
             {
-                var actorStatContainer = newTarget.GetComponent<ActorStatContainer>();
-
-                foreach (var resourceDef in _trackedResources)
+                foreach (var definition in _resourceDefinitions)
                 {
-                    if (actorStatContainer.TryGetStat(resourceDef.DefinitionID, out StatInstance stat))
-                    {
-                        float progress = stat.EffectiveMaximum > 0 ? stat.CurrentValue / stat.EffectiveMaximum : 0f;
-                        SetProgress(progress);
+                    if (definition == null
+                        || !_resources.TryGetResource(definition.DefinitionID, out var resource))
+                        continue;
 
-                        if (_valueText != null)
-                            _valueText.text = $"{stat.CurrentValue:0}";
-
-                        if (_percentageText != null)
-                            _percentageText.text = $"{progress * 100:0}%";
-
-                        Show();
-                        return;
-                    }
+                    float progress = resource.EffectiveMaximum > 0f
+                        ? resource.CurrentValue / resource.EffectiveMaximum : 0f;
+                    SetColor(definition.BarColor);
+                    SetProgress(progress);
+                    if (_valueText != null)
+                        _valueText.text = $"{resource.CurrentValue:0}";
+                    if (_percentageText != null)
+                        _percentageText.text = $"{progress * 100f:0}%";
+                    Show();
+                    return;
                 }
+            }
 
-                Hide();
-            }
-            else
-            {
-                Hide();
-            }
+            SetProgress(0f);
+            if (_valueText != null)
+                _valueText.text = string.Empty;
+            if (_percentageText != null)
+                _percentageText.text = string.Empty;
+            Hide();
         }
 
     }

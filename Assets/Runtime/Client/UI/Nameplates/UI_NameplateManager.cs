@@ -119,7 +119,7 @@ namespace Game.Client.UI
             ActorEndpoint.onSpellCastStarted += OnSpellCastStarted;
             ActorEndpoint.onSpellCastInterrupted += OnSpellCastInterrupted;
             ActorEndpoint.onSpellCastCompleted += OnSpellCastCompleted;
-            StatEndpoint.onStatsUpdated += OnStatsUpdated;
+            ResourceEndpoint.onResourcesUpdated += OnResourcesUpdated;
             ClientSettingsManager.onSettingChanged += OnSettingChanged;
             ClientSettingsManager.onSettingsLoaded += OnSettingsLoaded;
         }
@@ -133,7 +133,7 @@ namespace Game.Client.UI
             ActorEndpoint.onSpellCastStarted -= OnSpellCastStarted;
             ActorEndpoint.onSpellCastInterrupted -= OnSpellCastInterrupted;
             ActorEndpoint.onSpellCastCompleted -= OnSpellCastCompleted;
-            StatEndpoint.onStatsUpdated -= OnStatsUpdated;
+            ResourceEndpoint.onResourcesUpdated -= OnResourcesUpdated;
             ClientSettingsManager.onSettingChanged -= OnSettingChanged;
             ClientSettingsManager.onSettingsLoaded -= OnSettingsLoaded;
 
@@ -354,11 +354,11 @@ namespace Game.Client.UI
             }
         }
 
-        private void OnStatsUpdated(Actor actor, ActorStatContainer statContainer)
+        private void OnResourcesUpdated(Actor actor, ActorResourceContainer resources)
         {
             if (activeNameplates.TryGetValue(actor, out var nameplate))
             {
-                nameplate.OnStatsUpdated(actor, statContainer);
+                nameplate.OnResourcesUpdated(actor, resources);
             }
         }
 

@@ -81,7 +81,7 @@ namespace Game.Client.UI
             {
                 var relation = _actor.GetFactionRelation(playerActor.GetComponent<PlayerReputation>());
                 _healthBar.SetRelation(relation);
-                OnStatsUpdated(_actor, _actor.GetComponent<ActorStatContainer>());
+                OnResourcesUpdated(_actor, _actor.GetComponent<ActorResourceContainer>());
                 _initialized = true;
             }
         }
@@ -109,7 +109,7 @@ namespace Game.Client.UI
             {
                 var relation = _actor.GetFactionRelation(playerActor.GetComponent<PlayerReputation>());
                 _healthBar.SetRelation(relation);
-                OnStatsUpdated(_actor, _actor.GetComponent<ActorStatContainer>());
+                OnResourcesUpdated(_actor, _actor.GetComponent<ActorResourceContainer>());
                 _initialized = true;
             }
 
@@ -156,18 +156,17 @@ namespace Game.Client.UI
         }
 
         /// <summary>
-        /// Handles the <c>OnStatsUpdated</c> callback.
+        /// Handles the <c>OnResourcesUpdated</c> callback.
         /// </summary>
-        public void OnStatsUpdated(Actor actor, ActorStatContainer statContainer)
+        public void OnResourcesUpdated(Actor actor, ActorResourceContainer resources)
         {
-            if (this._actor != actor)
+            if (_actor != actor)
                 return;
 
-            if (statContainer.TryGetStat("health", out var healthStat))
-            {
-                float healthPercent = healthStat.CurrentValue / healthStat.EffectiveMaximum;
-                _healthBar.SetHealthPercent(healthPercent);
-            }
+            float progress = resources.TryGetResource("health", out var health)
+                && health.EffectiveMaximum > 0f
+                ? health.CurrentValue / health.EffectiveMaximum : 0f;
+            _healthBar.SetHealthPercent(progress);
         }
 
         /// <summary>

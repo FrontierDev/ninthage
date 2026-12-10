@@ -17,45 +17,48 @@ namespace Game.Client.UI
     {
         [FormerlySerializedAs("playerStatContainer")]
         [SerializeField] private ActorStatContainer _playerStatContainer;
+        private Actor _boundActor;
+        private ActorResourceContainer _resources;
 
         /// <summary>
         /// Executes the client-side <c>Initialize</c> operation.
         /// </summary>
         public void Initialize(Actor playerActor)
         {
-            if (playerActor != null)
-            {
-                _playerStatContainer = playerActor.GetComponent<ActorStatContainer>();
-                if (_playerStatContainer != null)
-                {
-                    StatEndpoint.onStatsUpdated += OnStatsUpdated;
-                    SetMaterial(graphics.material);
-                    SetProgress(0f);
-                    Refresh();
-                }
-            }
+            ResourceEndpoint.onResourcesUpdated -= OnResourcesUpdated;
+            _boundActor = playerActor;
+            _resources = playerActor != null
+                ? playerActor.GetComponent<ActorResourceContainer>() : null;
+            SetMaterial(graphics.material);
+            ResourceEndpoint.onResourcesUpdated += OnResourcesUpdated;
+            Refresh();
         }
 
-        private void OnStatsUpdated(Actor actor, ActorStatContainer statContainer)
+        protected override void OnDestroy()
         {
-            if (actor == ClientAccountManager.PlayerActor)
-            {
+            ResourceEndpoint.onResourcesUpdated -= OnResourcesUpdated;
+            base.OnDestroy();
+        }
+
+        private void OnResourcesUpdated(Actor actor, ActorResourceContainer resources)
+        {
+            if (actor == _boundActor)
                 Refresh();
-            }
         }
 
         private void Refresh()
         {
-            if (_playerStatContainer == null) return;
-
-            if (_playerStatContainer.TryGetStat("instability", out var stat))
+            if (_resources != null && _resources.TryGetResource("instability", out var resource))
             {
-                var currentValue = stat.CurrentValue;
-                var maxValue = stat.EffectiveMaximum;
-
-                SetProgress(currentValue / maxValue);
+                SetProgress(resource.EffectiveMaximum > 0f
+                    ? resource.CurrentValue / resource.EffectiveMaximum : 0f);
+                SetColor(ResourceDefinitionLibrary.Instance.GetDefinition("instability").BarColor);
+                Show();
                 return;
             }
+
+            SetProgress(0f);
+            Hide();
         }
     }
 }

@@ -21,8 +21,9 @@ namespace Game.Client.UI
         /// </summary>
         public static UI_CharacterSpecialBar Instance => _instance;
 
-        private ActorStatContainer _playerStatContainer;
-        private ActorStatDefinition _trackedStat;
+        private Actor _boundActor;
+        private ActorResourceContainer _resources;
+        private ResourceDefinition _trackedResource;
 
         [FormerlySerializedAs("container")]
         [SerializeField] private GameObject _container;
@@ -49,69 +50,90 @@ namespace Game.Client.UI
             }
 
             ActorEndpoint.onPlayerActorAssigned += OnPlayerActorAssigned;
+            ActorEndpoint.onActorOwnerChanged += OnActorOwnerChanged;
+            ResourceEndpoint.onResourcesUpdated += OnResourcesUpdated;
 
             _instance = this;
+            OnPlayerActorAssigned(ClientAccountManager.PlayerActor);
+        }
+
+        private void OnDestroy()
+        {
+            if (_instance != this)
+                return;
+
+            ActorEndpoint.onPlayerActorAssigned -= OnPlayerActorAssigned;
+            ActorEndpoint.onActorOwnerChanged -= OnActorOwnerChanged;
+            ResourceEndpoint.onResourcesUpdated -= OnResourcesUpdated;
+            _instance = null;
         }
 
         private void OnPlayerActorAssigned(Actor playerActor)
         {
-            _playerStatContainer = playerActor.GetComponent<ActorStatContainer>();
+            foreach (var entry in currentEntries)
+                Destroy(entry.gameObject);
+            currentEntries.Clear();
+            _currentMax = 0;
+            _currentValue = 0;
+            _boundActor = playerActor;
+            _resources = playerActor != null
+                ? playerActor.GetComponent<ActorResourceContainer>() : null;
+            _trackedResource = null;
 
-            // Get the tracked stat from the class definition.
-            var classID = ClientAccountManager.ActiveCharacter.ClassID;
-            var def = ClassDefinitionLibrary.Instance.GetDefinition(classID);
-            _trackedStat = def.BaseStats.FirstOrDefault(x => x.definition.Tags.Any(tag => tag == "special"))?.definition;
-
-            if (_trackedStat == null)
+            if (playerActor != null)
             {
-                canvasGroup.alpha = 0f;
-                canvasGroup.blocksRaycasts = false;
-                canvasGroup.interactable = false;
-            }
-            else
-            {
-                canvasGroup.alpha = 1f;
-                canvasGroup.blocksRaycasts = false;
-                canvasGroup.interactable = false;
-
-                if (_playerStatContainer != null)
+                var definition = ClassDefinitionLibrary.Instance.GetDefinition(
+                    ClientAccountManager.ActiveCharacter.ClassID);
+                if (definition.ClassBehaviour == null || definition.ClassBehaviour.ResourcePrefab == null)
                 {
-                    StatEndpoint.onStatsUpdated += OnStatsUpdated;
-                    Refresh();
+                    _trackedResource = definition.ResourceCurves
+                        .Select(curve => curve.Resource)
+                        .FirstOrDefault(resource => resource.IsSpecial
+                            && resource.ReplicationMode != ResourceReplicationMode.Server);
                 }
             }
+
+            Refresh();
         }
 
-        private void OnStatsUpdated(Actor actor, ActorStatContainer statContainer)
+        private void OnActorOwnerChanged(Actor actor)
         {
-            if (actor == ClientAccountManager.PlayerActor)
-            {
+            if (actor == _boundActor
+                && (!actor.Owner.HasValue || actor.Owner.Value != PurrNet.NetworkManager.main.localPlayer))
+                OnPlayerActorAssigned(null);
+        }
+
+        private void OnResourcesUpdated(Actor actor, ActorResourceContainer resources)
+        {
+            if (actor == _boundActor && actor == ClientAccountManager.PlayerActor)
                 Refresh();
-            }
         }
 
         /// <inheritdoc/>
         public override void Refresh()
         {
-            if (_playerStatContainer == null || _trackedStat == null) return;
+            ResourceInstance resource = default;
+            bool visible = _resources != null && _trackedResource != null
+                && _resources.TryGetResource(_trackedResource.DefinitionID, out resource);
+            canvasGroup.alpha = visible ? 1f : 0f;
+            canvasGroup.blocksRaycasts = false;
+            canvasGroup.interactable = false;
+            if (!visible)
+                return;
+
             base.Refresh();
-
-            if (!_playerStatContainer.TryGetStat(_trackedStat.DefinitionID, out var stat)) return;
-
-            if (Mathf.FloorToInt(stat.EffectiveMaximum) != _currentMax)
+            int maximum = Mathf.FloorToInt(resource.EffectiveMaximum);
+            if (maximum != _currentMax)
             {
-                _currentMax = Mathf.FloorToInt(stat.EffectiveMaximum);
+                _currentMax = maximum;
                 PopulateList(true);
             }
 
-            _currentValue = Mathf.FloorToInt(stat.CurrentValue);
+            _currentValue = Mathf.FloorToInt(resource.CurrentValue);
             for (int i = 0; i < currentEntries.Count; i++)
             {
-                var counter = currentEntries[i] as UI_SpecialResourceCounter;
-                if (counter != null)
-                {
+                if (currentEntries[i] is UI_SpecialResourceCounter counter)
                     counter.SetFilled(i < _currentValue);
-                }
             }
         }
 
@@ -133,7 +155,7 @@ namespace Game.Client.UI
             for (int i = 0; i < _currentMax; i++)
             {
                 var entry = Instantiate(_counterPrefab, _container.transform);
-                entry.Initialize(_trackedStat.Icon, index);
+                entry.Initialize(_trackedResource.Icon, index);
                 entry.Register(this);
                 index++;
             }

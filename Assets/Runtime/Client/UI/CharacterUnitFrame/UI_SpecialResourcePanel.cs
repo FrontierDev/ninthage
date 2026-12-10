@@ -26,6 +26,9 @@ namespace Game.Client.UI
     {
         private static UI_SpecialResourcePanel _instance;
         private GameObject _activeResourceBar;
+        private Actor _boundActor;
+        private GameObject _resourcePrefab;
+        private ResourceDefinition _trackedResource;
         /// <summary>
         /// Gets the shared client-side instance.
         /// </summary>
@@ -35,6 +38,16 @@ namespace Game.Client.UI
         {
             base.Awake();
             _instance = this;
+            ResourceEndpoint.onResourcesUpdated += OnResourcesUpdated;
+            ActorEndpoint.onActorOwnerChanged += OnActorOwnerChanged;
+        }
+
+        private void OnDestroy()
+        {
+            ResourceEndpoint.onResourcesUpdated -= OnResourcesUpdated;
+            ActorEndpoint.onActorOwnerChanged -= OnActorOwnerChanged;
+            if (_instance == this)
+                _instance = null;
         }
 
         /// <summary>
@@ -42,34 +55,60 @@ namespace Game.Client.UI
         /// </summary>
         public void OnPlayerActorAssigned(Actor playerActor)
         {
-            if (Game.Shared.Runtime.Runtime.IsServer()) return; // This UI should not be active on the server.
+            if (Game.Shared.Runtime.Runtime.IsServer())
+                return;
 
             if (_activeResourceBar != null)
                 Destroy(_activeResourceBar);
             _activeResourceBar = null;
+            _boundActor = playerActor;
+            _trackedResource = null;
+            _resourcePrefab = null;
 
-            var classID = ClientAccountManager.ActiveCharacter.ClassID;
-            var def = ClassDefinitionLibrary.Instance.GetDefinition(classID);
-            var trackedStat = def.BaseStats.FirstOrDefault(x => x.definition.Tags.Any(tag => tag == "special"))?.definition;
-            var resourcePrefab = def.ClassBehaviour != null ? def.ClassBehaviour.ResourcePrefab : null;
-
-            if (trackedStat != null && resourcePrefab != null)
+            if (playerActor != null)
             {
-                canvasGroup.alpha = 1f;
-                canvasGroup.blocksRaycasts = true;
-                canvasGroup.interactable = true;
+                var definition = ClassDefinitionLibrary.Instance.GetDefinition(
+                    ClientAccountManager.ActiveCharacter.ClassID);
+                _resourcePrefab = definition.ClassBehaviour != null
+                    ? definition.ClassBehaviour.ResourcePrefab : null;
+                _trackedResource = definition.ResourceCurves
+                    .Select(curve => curve.Resource)
+                    .FirstOrDefault(resource => resource.IsSpecial
+                        && resource.ReplicationMode != ResourceReplicationMode.Server);
+            }
 
-                // Instantiate the resource bar prefab as a child of this panel.
-                _activeResourceBar = Instantiate(resourcePrefab, transform);
-                _activeResourceBar.transform.SetSiblingIndex(0); // Ensure it is behind the other UI
-                _activeResourceBar.GetComponent<ISpecialResourceBar>()?.Initialize(playerActor);
-            }
-            else
-            {
-                canvasGroup.alpha = 0f;
-                canvasGroup.blocksRaycasts = false;
-                canvasGroup.interactable = false;
-            }
+            RefreshResourceBar();
+        }
+
+        private void OnResourcesUpdated(Actor actor, ActorResourceContainer resources)
+        {
+            if (actor == _boundActor && actor == ClientAccountManager.PlayerActor)
+                RefreshResourceBar();
+        }
+
+        private void OnActorOwnerChanged(Actor actor)
+        {
+            if (actor == _boundActor
+                && (!actor.Owner.HasValue || actor.Owner.Value != PurrNet.NetworkManager.main.localPlayer))
+                OnPlayerActorAssigned(null);
+        }
+
+        private void RefreshResourceBar()
+        {
+            bool visible = _boundActor != null && _resourcePrefab != null
+                && _trackedResource != null
+                && _boundActor.GetComponent<ActorResourceContainer>().TryGetResource(
+                    _trackedResource.DefinitionID, out _);
+
+            canvasGroup.alpha = visible ? 1f : 0f;
+            canvasGroup.blocksRaycasts = visible;
+            canvasGroup.interactable = visible;
+            if (!visible || _activeResourceBar != null)
+                return;
+
+            _activeResourceBar = Instantiate(_resourcePrefab, transform);
+            _activeResourceBar.transform.SetSiblingIndex(0);
+            _activeResourceBar.GetComponent<ISpecialResourceBar>()?.Initialize(_boundActor);
         }
     }
 }

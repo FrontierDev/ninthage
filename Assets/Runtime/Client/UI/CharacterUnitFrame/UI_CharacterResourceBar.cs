@@ -24,56 +24,74 @@ namespace Game.Client.UI
         [SerializeField] private List<ActorStatDefinition> _trackedResources = new();
         [SerializeField] private List<ResourceDefinition> _resourceDefinitions = new();
 
+        private ActorResourceContainer _resources;
+        private Actor _boundActor;
+
         private void Awake()
         {
-            Game.Shared.Networking.ActorEndpoint.onPlayerActorAssigned += OnPlayerActorAssigned;
+            ActorEndpoint.onPlayerActorAssigned += OnPlayerActorAssigned;
+            ActorEndpoint.onActorOwnerChanged += OnActorOwnerChanged;
+            ResourceEndpoint.onResourcesUpdated += OnResourcesUpdated;
             SetMaterial(graphics.material);
+            OnPlayerActorAssigned(ClientAccountManager.PlayerActor);
         }
 
-        private void OnPlayerActorAssigned(Actor playerActor)
+        protected override void OnDestroy()
         {
-            StatEndpoint.onStatsUpdated -= OnStatsUpdated;
-            if (playerActor != null)
-            {
-                _playerStatContainer = playerActor.GetComponent<ActorStatContainer>();
-                if (_playerStatContainer != null)
-                {
-                    StatEndpoint.onStatsUpdated += OnStatsUpdated;
-                    Refresh();
-                }
-            }
+            ActorEndpoint.onPlayerActorAssigned -= OnPlayerActorAssigned;
+            ActorEndpoint.onActorOwnerChanged -= OnActorOwnerChanged;
+            ResourceEndpoint.onResourcesUpdated -= OnResourcesUpdated;
+            base.OnDestroy();
         }
 
-        private void OnStatsUpdated(Actor actor, ActorStatContainer statContainer)
+        private void OnPlayerActorAssigned(Actor actor)
         {
-            if (actor == ClientAccountManager.PlayerActor)
-            {
+            _boundActor = actor;
+            _resources = actor != null ? actor.GetComponent<ActorResourceContainer>() : null;
+            Refresh();
+        }
+
+        private void OnActorOwnerChanged(Actor actor)
+        {
+            if (actor == _boundActor && (!actor.Owner.HasValue || actor.Owner.Value != PurrNet.NetworkManager.main.localPlayer))
+                OnPlayerActorAssigned(null);
+        }
+
+        private void OnResourcesUpdated(Actor actor, ActorResourceContainer resources)
+        {
+            if (actor == _boundActor && actor == ClientAccountManager.PlayerActor)
                 Refresh();
-            }
         }
 
         private void Refresh()
         {
-            if (_playerStatContainer == null) return;
-
-            // For now we just display the first resource stat we find, if any.
-            foreach (var def in _trackedResources)
+            if (_resources != null)
             {
-                if (_playerStatContainer.TryGetStat(def.DefinitionID, out var stat))
+                foreach (var definition in _resourceDefinitions)
                 {
-                    var currentValue = stat.CurrentValue;
-                    var maxValue = stat.EffectiveMaximum;
+                    if (definition == null
+                        || !_resources.TryGetResource(definition.DefinitionID, out var resource))
+                        continue;
 
-                    SetProgress(currentValue / maxValue);
+                    float progress = resource.EffectiveMaximum > 0f
+                        ? resource.CurrentValue / resource.EffectiveMaximum : 0f;
+                    SetColor(definition.BarColor);
+                    SetProgress(progress);
                     if (_valueText != null)
-                        _valueText.text = $"{currentValue:0}";
-
+                        _valueText.text = $"{resource.CurrentValue:0}";
                     if (_percentageText != null)
-                        _percentageText.text = $"{(maxValue > 0 ? (currentValue / maxValue) * 100 : 0):0}%";
-
+                        _percentageText.text = $"{progress * 100f:0}%";
+                    Show();
                     return;
                 }
             }
+
+            SetProgress(0f);
+            if (_valueText != null)
+                _valueText.text = string.Empty;
+            if (_percentageText != null)
+                _percentageText.text = string.Empty;
+            Hide();
         }
     }
 }
