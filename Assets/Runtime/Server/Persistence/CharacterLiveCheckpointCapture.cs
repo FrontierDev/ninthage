@@ -17,7 +17,7 @@ namespace Game.Server.Persistence
     /// <summary>Captures one validated checkpoint from a live authoritative player actor.</summary>
     internal static class CharacterLiveCheckpointCapture
     {
-        private const string STAT_HEALTH = "health";
+        private const string RESOURCE_HEALTH = "health";
 
         /// <summary>
         /// Captures the current authoritative actor state for persistence.
@@ -89,12 +89,12 @@ namespace Game.Server.Persistence
             if (!TryNormalizeFacing(rawFacing, out Quaternion facing))
                 return Fail("the player actor facing is not a finite quaternion with positive norm", out failureReason);
 
-            ActorStatContainer statContainer = actor.GetComponent<ActorStatContainer>();
-            if (statContainer == null)
-                return Fail("the player actor has no stat container", out failureReason);
+            ActorResourceContainer resourceContainer = actor.GetComponent<ActorResourceContainer>();
+            if (resourceContainer == null)
+                return Fail("the player actor has no resource container", out failureReason);
 
             if (!TryCaptureResources(
-                statContainer,
+                resourceContainer,
                 capturedAtUtc,
                 out WorldPersistenceCheckpoint.Resource[] resources,
                 out bool hasHealth,
@@ -342,7 +342,7 @@ namespace Game.Server.Persistence
         }
 
         private static bool TryCaptureResources(
-            ActorStatContainer statContainer,
+            ActorResourceContainer resourceContainer,
             DateTimeOffset capturedAtUtc,
             out WorldPersistenceCheckpoint.Resource[] resources,
             out bool hasHealth,
@@ -352,69 +352,33 @@ namespace Game.Server.Persistence
             hasHealth = false;
             failureReason = null;
 
-            ActorStatDefinitionLibrary library = ActorStatDefinitionLibrary.Instance;
+            ResourceDefinitionLibrary library = ResourceDefinitionLibrary.Instance;
             if (library == null)
-                return Fail("the actor stat definition library is unavailable", out failureReason);
+                return Fail("the resource definition library is unavailable", out failureReason);
 
             List<WorldPersistenceCheckpoint.Resource> capturedResources = new();
             HashSet<string> resourceIDs = new(StringComparer.Ordinal);
-            foreach (KeyValuePair<string, StatInstance> entry in statContainer.All)
+            foreach (KeyValuePair<string, ResourceInstance> entry in resourceContainer.All)
             {
-                if (string.IsNullOrWhiteSpace(entry.Key))
-                    return Fail("the player actor contains a stat with an invalid ID", out failureReason);
-
-                ActorStatDefinition definition = library.GetDefinition(entry.Key);
-                if (definition == null)
-                {
-                    return Fail(
-                        $"the player actor references unknown stat definition '{entry.Key}'",
-                        out failureReason);
-                }
-                if (definition.Category != ActorStatCategory.Resource)
-                    continue;
-
+                if (string.IsNullOrWhiteSpace(entry.Key) || !library.HasDefinition(entry.Key))
+                    return Fail($"the player actor references unknown resource definition '{entry.Key}'", out failureReason);
                 if (!resourceIDs.Add(entry.Key))
-                    return Fail(
-                        $"the player actor contains duplicate resource '{entry.Key}'",
-                        out failureReason);
-                if (entry.Value == null)
-                    return Fail(
-                        $"the player actor resource '{entry.Key}' has no stat instance",
-                        out failureReason);
+                    return Fail($"the player actor contains duplicate resource '{entry.Key}'", out failureReason);
 
-                float effectiveMaximum = entry.Value.EffectiveMaximum;
-                float currentValue = entry.Value.CurrentValue;
-                if (float.IsNaN(effectiveMaximum)
-                    || float.IsInfinity(effectiveMaximum)
-                    || effectiveMaximum < 0f)
-                {
-                    return Fail(
-                        $"the player actor resource '{entry.Key}' has an invalid effective maximum",
-                        out failureReason);
-                }
-                if (float.IsNaN(currentValue)
-                    || float.IsInfinity(currentValue)
-                    || currentValue < 0f
-                    || currentValue > effectiveMaximum)
-                {
-                    return Fail(
-                        $"the player actor resource '{entry.Key}' has an invalid current value",
-                        out failureReason);
-                }
+                float maximum = entry.Value.EffectiveMaximum;
+                float current = entry.Value.CurrentValue;
+                if (float.IsNaN(maximum) || float.IsInfinity(maximum) || maximum < 0f)
+                    return Fail($"the player actor resource '{entry.Key}' has an invalid effective maximum", out failureReason);
+                if (float.IsNaN(current) || float.IsInfinity(current) || current < 0f || current > maximum)
+                    return Fail($"the player actor resource '{entry.Key}' has an invalid current value", out failureReason);
 
-                capturedResources.Add(
-                    new WorldPersistenceCheckpoint.Resource(
-                        entry.Key,
-                        currentValue,
-                        capturedAtUtc));
-                if (StringComparer.Ordinal.Equals(entry.Key, STAT_HEALTH))
+                capturedResources.Add(new WorldPersistenceCheckpoint.Resource(entry.Key, current, capturedAtUtc));
+                if (StringComparer.Ordinal.Equals(entry.Key, RESOURCE_HEALTH))
                     hasHealth = true;
             }
 
-            capturedResources.Sort(
-                (first, second) => StringComparer.Ordinal.Compare(
-                    first.ResourceDefinitionID,
-                    second.ResourceDefinitionID));
+            capturedResources.Sort((first, second) => StringComparer.Ordinal.Compare(
+                first.ResourceDefinitionID, second.ResourceDefinitionID));
             resources = capturedResources.ToArray();
             return true;
         }
