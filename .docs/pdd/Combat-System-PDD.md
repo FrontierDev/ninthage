@@ -495,8 +495,8 @@ Authored effects may bypass the ordinary proficiency check; essential utility su
 3. Calculate raw normal/critical magnitude.
 4. For an eligible landed direct attack, select at most one active defensive opportunity in priority order **Block, Dodge, Parry** (§13). Commit its charge consumption or Dodge preservation immediately, before another attack can select that opportunity. A selected Dodge or Parry fully avoids the attack; a selected Block excludes Dodge and Parry for that attack.
 5. If not avoided, apply applicable school Resistance. Apply flat Block prevention if Block was selected, then eligible absorption pools (§16). Periodic damage bypasses active opportunity selection but still uses Resistance and absorption.
-6. Apply remaining Health damage, clamped to actually removable Health; retain overkill separately from applied damage. Eligible Injury generation uses actual Health damage (see §17; lethal-hit and Injury lifecycle details remain open).
-7. Emit resolved combat events and threat using the resolved amounts; accumulate eligible Cast Pressure according to its authored rules. Pressure eligibility for zero-damage contacts and exact callback ordering around Injury/death remain open.
+6. Apply remaining Health damage, clamped to actually removable Health; retain overkill separately from applied damage. If lethal, clear Injury as part of the authoritative death transition before death callbacks and do not generate Injury from that lethal hit. Otherwise apply eligible Injury generation using actual Health damage (§17).
+7. Emit resolved combat events and threat using the resolved amounts; accumulate eligible Cast Pressure according to its authored rules. Pressure eligibility for zero-damage contacts remains open. Publish resolved effects only after the relevant Health/Injury mutations are committed; the death transition clears Injury before death callbacks.
 
 Defended attacks and periodic damage do not consume defensive opportunities. A landed direct attack that resolves to zero damage still selects and consumes an eligible opportunity, subject to Dodge's normal preservation rule. Always-hit bypasses ordinary proficiency only, not active defence or absorption. No passive avoidance selection roll.
 
@@ -566,7 +566,7 @@ For each eligible pool, absorb the lesser of remaining damage and remaining pool
 
 ### 16.3 Resolved damage
 
-Retain pre-absorb damage (after Resistance and Block), total absorbed amount and final actual Health damage, with overkill separate. Preserve absorption source provenance and remaining capacity for presentation and relevant combat events. A fully absorbed hit remains a landed hit with zero actual Health damage, without a zero-value Health mutation. Absorbed and overkill damage do not count as Health damage dealt or generate damage-based threat or Injury. Cast Pressure and exact Injury/death callback ordering remain governed by their own design decisions.
+Retain pre-absorb damage (after Resistance and Block), total absorbed amount and final actual Health damage, with overkill separate. Preserve absorption source provenance and remaining capacity for presentation and relevant combat events. A fully absorbed hit remains a landed hit with zero actual Health damage, without a zero-value Health mutation. Absorbed and overkill damage do not count as Health damage dealt or generate damage-based threat or Injury. Cast Pressure remains governed by its own design decisions. Injury generation and death reset follow §17.
 
 Reference: RPE2 `core/classes/Aura.lua` absorb effect validation and `client/spellcasting/AuraManager.lua` (`rebuildAuraAbsorptionEffectStates`, `compareAbsorptionSources`, `ConsumeAbsorption`, `RemoveDepletedAbsorbAuras`). Reuse Ninth Age's authoritative server aura lifetime rather than RPE2's client-side synchronization architecture.
 
@@ -574,25 +574,76 @@ Reference: RPE2 `core/classes/Aura.lua` absorb effect validation and `client/spe
 
 ## 17. Healing and Injury
 
-Healing Power governs raw healing magnitude. Injury Healing governs the fraction of raw healing used for additional Injury removal, not a deduction from Health healing.
+Healing Power governs raw healing magnitude. Injury Healing governs the fraction of raw healing used for additional Injury removal, not a deduction from Health healing. Injury suppresses ordinary Health restoration; it does not reduce maximum Health.
 
-### 17.1 Generation and cap
+### 17.1 State, generation and cap
 
-Injury is absolute Health units. Player critical strikes generate Injury; NPC eligibility and coefficients are authored (including zero). Provisional 25% of actual post-mitigation Health damage, with target-wide diminishing generation:
-AddedInjury=min(cap-I, damageTaken*coefficient*(1-0.9*I/cap)), with cap<=0 disabling generation. Players may reach 100% maximum Health; NPCs have individually authored caps to protect healing-dependent encounters. Avoided damage generates none. Absorption, overkill and maximum-Health changes require explicit handling.
+Injury is an absolute quantity measured in Health units. Store it as the typed resource `injury` in the existing authoritative actor resource container for Health-bearing combat actors. It starts at zero; a zero capacity disables Injury. Do not introduce a separate Injury manager, stat instance, per-class Injury level table or independent persistence owner.
 
-### 17.2 Active removal
+Let H be effective maximum Health, I current Injury and C the Injury cap. The player cap is initially 100% of H; each NPC has an authored cap fraction of its own effective maximum Health (including zero). Fractions are in [0,1]. Recalculate Injury capacity alongside Health capacity; preserve absolute I when maximum Health changes and clamp to [0,C] only when necessary. Increasing Health does not manufacture Injury or scale its absolute amount. No additional item budget or independent capacity modifier for Injury.
 
-HealthHealing=RawHealing*(1-I/MaxHealth).
-InjuryRemoved=min(I, RawHealing*0.10*R/(R+4000)), where R is Injury Healing. Provisional conversion ceiling 10%, reference 800 at level 70 gives 1.667%, +10 per raid tier. Reference 600 raw HPS gives 600 removal/minute before availability constraints. Raw healing includes Pressure/output modifiers but precedes Injury suppression and Health overhealing; removal must work even at 100% Injury. Candidate ordering uses pre-heal Injury for Health restoration, then removes Injury. Exact overhealing eligibility, healing criticals, periodic/self-healing and absorption cases remain open. No generation diminishing returns on removal. Default healing threat uses actual Health restored.
+Player critical strikes that land and commit positive nonlethal Health damage generate Injury irrespective of attack family or damage school. Periodic damage does not implicitly become critical or generate player Injury; an eligible actual critical outcome is required. NPC Injury generation is explicitly authored (coefficient zero disables it); the authored eligibility may include ordinary or critical direct attacks and explicitly eligible periodic damage. Do not automatically grant generation to every NPC attack, or invent a periodic critical rule. A source-less damage effect does not implicitly inherit player/NPC generation.
 
-### 17.3 Passive removal and persistence
+For eligible nonlethal damage, let D be actual Health damage committed after Resistance, active defence, absorption and Health clamping. Use target-wide diminishing returns:
 
-Injury Recovery is a Rare flat per-five-second stat from equipment, talents and consumables only. It may function in combat but must remain small; reference ordinary 0–2, specialised 5–10, extreme 15 per five seconds. **No intrinsic Injury Recovery or natural decay in either combat state.** Ending combat does not clear Injury. No implicit offline decay; explicit death/reset/offline granted-Recovery policy remains open. Ensure accessible medical consumables or active Injury Healing wherever ordinary players can acquire Injury. Health Recovery is provisionally subject to Injury penalty and never removes Injury itself.
+```text
+AddedInjury = min(C - I, D * coefficient * (1 - diminishingCoefficient * I / C))
+```
+
+If C <= 0, D <= 0, or the attack is not eligible, generation is zero. Clamp the accepted Injury to its cap. No Injury from Defended, avoided, fully absorbed, or overkill damage. A lethal hit clears Injury on death and adds none afterwards, regardless of critical outcome. Injury is reset to zero within the authoritative alive-to-dead transition, before death callbacks/retirement/persistence capture. Keep existing death authority; do not resurrect actors or delay the death transition to generate Injury.
+
+Author global initial balance parameters in Game Configuration rather than hard-coding them in effect implementations:
+
+| Parameter | Initial proposed value |
+| --- | ---: |
+| Player Injury generation coefficient | 0.25 |
+| Player Injury cap fraction | 1.0 |
+| Target-wide generation diminishing coefficient | 0.9 |
+| Injury Healing conversion ceiling | 0.10 |
+| Injury Healing half-saturation constant | 4000 |
+
+Use finite nonnegative generation coefficients, cap/diminishing/ceiling fractions in [0,1] and a finite positive half-saturation constant. Validate authored inputs at their owning definition/configuration boundary. NPC generation coefficients and cap fractions remain individually authored, not derived from level or raid tier. The defaults are initial calibration targets, not fixed balance values for all content.
+
+### 17.2 Active healing and removal
+
+All ordinary positive Health healing, including direct, periodic, self-healing and consumables, suffers Injury suppression. Let B be raw healing after applicable Healing Power, explicit modifiers, sampling, any already-authorized critical magnitude and Cast Pressure, but before Injury suppression or overhealing. Let R be the healer's nonnegative Injury Healing contribution, A the authored conversion ceiling and K the authored half-saturation constant. Use the same pre-heal I and H for both calculations:
+
+```text
+HealthHealing = B * clamp01(1 - I / H)
+InjuryRemoved = min(I, B * A * R / (R + K))
+```
+
+At H <= 0 or for dead targets, ordinary healing/removal is not applied. For positive B and a living target, commit Health restoration subject to missing Health, then remove the separately calculated Injury amount. The removal is independent of actual Health restored, works at full Health or 100% Injury, does not subtract from Health healing, and has no generation diminishing returns. Zero or negative raw healing produces neither ordinary healing nor Injury removal. Preserve fractional resource amounts internally; rounding for combat presentation does not determine Injury state.
+
+For direct delayed effects, snapshot the Injury Healing contribution alongside the existing raw magnitude snapshot; use the target's current Health maximum and Injury at impact. Periodic healing uses source contributions at each resolved tick; if the source is absent, its Injury Healing contribution is zero unless an explicit authored effect supplies removal. Retain the existing periodic stack/raw-magnitude semantics. Self-healing uses the same rules as healing others. Do not introduce new healing critical eligibility or periodic critical rolls as part of Injury; any separately authorized critical heal enters B before suppression. Direct medical removal effects may explicitly remove absolute Injury without restoring Health; they are not subject to Health healing suppression. No ordinary heal or recovery operation implicitly resurrects a dead actor.
+
+With A=0.10, K=4000 and R=800, conversion is 1.667%; reference 600 raw HPS gives 600 Injury removal/minute before availability constraints. Keep raw healing, Injury-suppressed amount, effective Health restored, overhealing and Injury removed distinguishable. Overhealing is the suppressed HealthHealing amount beyond missing Health; Injury-suppressed output is not overhealing. Default healing threat uses actual Health restored, not raw output, overhealing or Injury removed, unless an explicit effect authors another threat rule.
+
+### 17.3 Online recovery and persistence
+
+Injury Recovery is a Rare flat stat from equipment, talents and consumables, measured in units per five seconds; reference ordinary 0–2, specialised 5–10, extreme 15. It operates independently of Health Recovery during both combat states while alive. In the existing authoritative resource regeneration cadence, remove min(I, InjuryRecovery / 5 * elapsedSeconds). There is no intrinsic Injury Recovery, natural decay, combat-exit reset, offline recovery (even for explicitly granted Injury Recovery), or recovery while dead. Do not introduce a second timer or multiply Injury Recovery by a Health-capacity fraction.
+
+Both intrinsic and explicit Health Recovery are multiplied by clamp01(1 - I/H), using Injury and maximum Health at the start of the recovery tick. Apply Health Recovery first, then Injury Recovery; the latter affects suppression on subsequent ticks. Mana Recovery is unchanged. Health Recovery alone cannot remove Injury. Preserve existing Health/Mana recovery cadence and ordinary resource ownership.
+
+Death clears all Injury, and resurrection starts with zero Injury. Ordinary despawn, logout, reconnect, world transfer, server restart and terrain streaming do not clear a living character's Injury. Persist absolute current Injury through the existing typed resource checkpoint/restore path with Unchanged offline policy. Save the cleared Injury and dead state consistently at the applicable authoritative checkpoint; keep the existing accepted checkpoint recovery window. Reconstruct capacity from authoritative Health and cap fraction before restoring and clamping saved Injury. A dead saved character must restore with zero Injury, without becoming alive. Existing pre-Injury characters require an explicit compatibility/migration policy initializing missing Injury to zero; after migration, missing required rows are invalid, not a recurring logout reset. Verify World/Master resource admission, validation and checkpoint contracts before implementing; this design does not itself authorize a database schema change.
+
+Replicate the typed Injury quantity and capacity to the owner and relevant observers using existing resource visibility conventions. Show Injury separately from missing Health, including current Injury, cap and healing suppression relative to effective maximum Health. Ensure accessible medical consumables or active Injury Healing wherever ordinary players acquire Injury.
 
 ### 17.4 Sustained pressure
 
 Higher boss Attack increases hits/crits and Injury against undergeared tanks; coefficients need not automatically increase. Test actual contemporary and behind-tier tanks, sustainable healing rotations and burst clusters. Player critical stacking and healer resource exhaustion create attrition; Defence, active defences, Injury Healing and limited Injury Recovery provide counterplay. Do not treat mean removal greater than mean generation as proof that transient Injury never occurs.
+
+### 17.5 Resolution examples
+
+Using the initial parameters and H=C=10000 unless stated otherwise:
+
+- At I=0, 1000 actual nonlethal Health damage from an eligible critical hit adds 250 Injury. If 1000 pre-absorb damage loses 400 to absorption, only 600 applied Health damage contributes, adding 150 Injury.
+- At I=9000, 1000 eligible actual damage adds 47.5 Injury. At I=9995, 1000 eligible damage is capped to 5 added Injury.
+- A lethal 1000 incoming damage against 200 remaining Health applies 200 Health damage, records 800 overkill and clears Injury to zero; it cannot re-add Injury after death.
+- At I=4000, B=1000 and R=800, HealthHealing=600 and InjuryRemoved=16.667. If only 100 Health is missing, restore 100, record 500 overhealing and 400 suppressed output, and still remove 16.667 Injury. At full Health, restore zero and still remove 16.667. At I=H, restore zero and still remove 16.667. At R=0, no Injury is removed.
+- At I=4000, increasing H to 12000 leaves I unchanged and reduces suppression to 33.333%; reducing H to 3000 with C=3000 clamps I to 3000, giving 100% suppression.
+- At I/H=0.4, raw Health Recovery of 20/s yields 12/s; Injury Recovery of 10 per five seconds removes 2/s independently. The next recovery tick reads the updated Injury. Mana Recovery is unaffected.
+- Logging out or transferring with 4000 Injury and returning after an hour retains 4000 (subject only to reconstructed cap); dying instead clears it, and resurrection starts with zero.
 
 ---
 
@@ -1055,7 +1106,7 @@ Default formula:
 
 The default healing-threat coefficient is **0.5** unless an effect specifies otherwise.
 
-Overhealing generates no normal healing threat.
+Overhealing, Injury-suppressed healing and Injury removal generate no normal healing threat; only actual Health restored contributes unless explicitly authored otherwise.
 
 Healing threat is applied to hostile NPCs for which the healing action is relevant to the active engagement, rather than magically aggroing unrelated creatures across the world.
 
@@ -1703,7 +1754,7 @@ The remaining open work is primarily tuning or dependent-system detail.
 - exact critical curves;
 - exact critical-damage/healing multipliers;
 - calibration of opposed Attack/Defence curves (100% parity hit, 4% baseline crit, 40% soft ceiling fixed design targets);
-- Haste relationships (flat percentage effects only); Injury conversion, NPC caps, removal curves and explicit reset policy; Cast Pressure caps and channel rules;
+- Haste relationships (flat percentage effects only); calibration of authored Injury generation/removal parameters and NPC caps (death clears Injury and no offline recovery); Cast Pressure caps and channel rules;
 - exact GCD tuning if changed from the current 1.0-second baseline.
 
 ### 49.2 Facing
@@ -1803,7 +1854,9 @@ The Combat system can be considered correctly implemented when the following are
 
 - Healing Power governs magnitude; Injury Healing only removes Injury; Injury Recovery has no intrinsic source.
 - Eligible healing criticals use authored rules, not itemised critical rating; Injury suppresses Health restoration but cannot prevent raw-heal-based removal at 100% Injury.
-- Effective healing and overhealing are distinguishable.
+- Raw healing, Injury suppression, actual Health restored, overhealing and Injury removed are distinguishable; ordinary direct/periodic/self-healing follows §17.
+- Injury persists in absolute Health units across combat exit, logout and transfer, with no offline recovery; death clears it before callbacks and resurrection begins at zero. Maximum Health changes clamp only to the new cap.
+- Both intrinsic and explicit online Health Recovery are suppressed using pre-tick Injury; Injury Recovery then removes its independent flat amount while alive.
 
 ### 50.7 Auras
 
