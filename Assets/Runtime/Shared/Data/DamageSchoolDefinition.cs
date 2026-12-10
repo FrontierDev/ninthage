@@ -33,18 +33,7 @@ namespace Game.Shared.Data
             float resistance = Mathf.Max(0f, stat.CurrentValue);
             if (resistance <= 0f)
                 return 0f;
-            return resistance / (resistance + GetMitigationConstant(attackerLevel));
-        }
-
-        private static float GetMitigationConstant(int attackerLevel)
-        {
-            var curve = GameConfigurationManager.Config.ResistanceMitigationCurve;
-            if (curve == null || curve.length == 0)
-                throw new InvalidOperationException("ResistanceMitigationCurve must be authored.");
-            float constant = curve.Evaluate(attackerLevel);
-            if (float.IsNaN(constant) || float.IsInfinity(constant) || constant <= 0f)
-                throw new InvalidOperationException("ResistanceMitigationCurve must evaluate to a finite positive value.");
-            return constant;
+            return resistance / (resistance + GameConfigurationManager.Config.GetResistanceMitigationConstant(attackerLevel));
         }
 
         protected override string AssetPrefix => "DamageSchool";

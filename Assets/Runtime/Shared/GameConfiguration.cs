@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using Game.Shared.Data;
+using Game.Shared.Utility;
 using UnityEngine;
 
 namespace Game.Shared
@@ -95,8 +97,10 @@ namespace Game.Shared
         public float GlobalCooldownDuration = 1.0f;
 
         [Header("Combat Settings")]
-        /// <summary>Gets or sets the shared resistance mitigation constant by attacker level.</summary>
-        public AnimationCurve ResistanceMitigationCurve = new();
+        [SerializeField] private float _resistanceMitigationMinLevelK;
+        [SerializeField] private float _resistanceMitigationMaxLevelK;
+        [SerializeField] private float _resistanceMitigationExponent;
+        [SerializeField] private List<float> _resistanceMitigationTable = new();
 
         [Header("Server Simulation Settings")]
         [SerializeField]
@@ -219,6 +223,39 @@ namespace Game.Shared
                 throw new InvalidOperationException(
                     $"{nameof(DisconnectGraceSeconds)} must be greater than or equal to 30 seconds.");
             }
+        }
+
+        /// <summary>Gets the saved resistance mitigation constant for an attacker level.</summary>
+        public float GetResistanceMitigationConstant(int attackerLevel)
+        {
+            int level = Mathf.Clamp(attackerLevel, ExperienceCalculator.MIN_LEVEL, ExperienceCalculator.MAX_LEVEL);
+            return _resistanceMitigationTable[level - ExperienceCalculator.MIN_LEVEL];
+        }
+
+        /// <summary>Validates the authored resistance mitigation coefficients and table.</summary>
+        public void ValidateResistanceMitigationConfiguration()
+        {
+            if (_resistanceMitigationTable == null || _resistanceMitigationTable.Count == 0)
+                throw new InvalidOperationException("Resistance mitigation table is not authored; use Save Curve in the GameConfiguration Inspector.");
+
+            ValidatePositiveFinite(_resistanceMitigationMinLevelK, nameof(_resistanceMitigationMinLevelK));
+            ValidatePositiveFinite(_resistanceMitigationMaxLevelK, nameof(_resistanceMitigationMaxLevelK));
+            ValidatePositiveFinite(_resistanceMitigationExponent, nameof(_resistanceMitigationExponent));
+            if (_resistanceMitigationMaxLevelK < _resistanceMitigationMinLevelK)
+                throw new InvalidOperationException("_resistanceMitigationMaxLevelK must be at least _resistanceMitigationMinLevelK.");
+            int count = ExperienceCalculator.MAX_LEVEL - ExperienceCalculator.MIN_LEVEL + 1;
+            if (_resistanceMitigationTable.Count != count)
+                throw new InvalidOperationException("_resistanceMitigationTable has an invalid number of levels.");
+            for (int i = 0; i < count; i++)
+            {
+                float value = _resistanceMitigationTable[i];
+                ValidatePositiveFinite(value, $"_resistanceMitigationTable level {ExperienceCalculator.MIN_LEVEL + i}");
+                if (i > 0 && value < _resistanceMitigationTable[i - 1])
+                    throw new InvalidOperationException($"_resistanceMitigationTable decreases at level {ExperienceCalculator.MIN_LEVEL + i}.");
+            }
+            if (_resistanceMitigationTable[0] != _resistanceMitigationMinLevelK
+                || _resistanceMitigationTable[count - 1] != _resistanceMitigationMaxLevelK)
+                throw new InvalidOperationException("_resistanceMitigationTable endpoints must match the authored coefficients.");
         }
 
         private static void ValidatePositiveFinite(float value, string settingName)

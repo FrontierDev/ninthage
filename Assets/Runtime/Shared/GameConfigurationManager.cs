@@ -40,6 +40,7 @@ namespace Game.Shared
             config.ValidateWorldGridConfiguration();
             config.ValidateSpatialConfiguration();
             config.ValidateSessionLifecycleConfiguration();
+            config.ValidateResistanceMitigationConfiguration();
 
             _config = config;
             _initialized = true;
