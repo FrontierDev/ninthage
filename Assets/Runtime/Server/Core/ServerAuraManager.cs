@@ -2138,19 +2138,18 @@ namespace Game.Server.Core
                 + (dz / distance) * (fz / facingLength), -1d, 1d);
         }
 
-        private float ConsumeAbsorption(
+        private AbsorptionResolution ConsumeAbsorption(
             Actor target, IReadOnlyList<DamageSchoolDefinition> incomingSchools, float damage)
         {
             if (!float.IsFinite(damage))
                 throw new ArgumentOutOfRangeException(nameof(damage));
             if (damage <= 0f || target == null || target.isDead || target.IsRetiredFromServer
                 || !TryFindActorEntity(target.ID, out Entity entity))
-                return 0f;
+                return default;
 
             List<((int Priority, long Expiry, int InstanceID, int ComponentIndex) Key,
                 AuraContext Context, string ComponentGUID)> candidates = null;
 
-            // Finish enumeration before any operation can trigger retirement callbacks.
             {
                 var buffer = _entityManager.GetBuffer<Systems.AuraElement>(entity, true);
                 for (int i = 0; i < buffer.Length; i++)
@@ -2178,11 +2177,12 @@ namespace Game.Server.Core
             }
 
             if (candidates == null)
-                return 0f;
+                return default;
 
             candidates.Sort(static (left, right) => left.Key.CompareTo(right.Key));
 
             double totalAbsorbed = 0d;
+            List<AbsorptionConsumption> consumptions = null;
             List<(int InstanceID, AuraContext Context)> exhausted = null;
             foreach (var candidate in candidates)
             {
@@ -2191,11 +2191,17 @@ namespace Game.Server.Core
                     break;
 
                 float consumed = candidate.Context.ConsumeAbsorption(
-                    candidate.ComponentGUID, remainingDamage);
+                    candidate.ComponentGUID, remainingDamage, out float remainingCapacity);
                 if (consumed <= 0f)
                     continue;
 
                 totalAbsorbed += consumed;
+                consumptions ??= new();
+                consumptions.Add(new AbsorptionConsumption(
+                    candidate.Key.InstanceID, candidate.Context.Definition.DefinitionID,
+                    candidate.ComponentGUID, candidate.Context.CasterID,
+                    consumed, remainingCapacity));
+
                 if (candidate.Context.AreConsumableEffectsExhausted)
                 {
                     exhausted ??= new();
@@ -2203,14 +2209,19 @@ namespace Game.Server.Core
                 }
             }
 
-            // All capacity mutations for this hit precede the first removal callback.
+            var resolution = consumptions == null
+                ? default
+                : new AbsorptionResolution((float)Math.Min(damage, totalAbsorbed),
+                    consumptions.AsReadOnly());
+
+            // All capacity mutations and immutable snapshots precede removal callbacks.
             if (exhausted != null)
             {
                 foreach (var entry in exhausted)
                     RetireIfConsumableEffectsExhausted(target, entry.InstanceID, entry.Context);
             }
 
-            return (float)Math.Min(damage, totalAbsorbed);
+            return resolution;
         }
 
         private static bool MatchesAbsorptionSchools(

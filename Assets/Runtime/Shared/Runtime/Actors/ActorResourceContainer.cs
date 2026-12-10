@@ -1,6 +1,8 @@
 using Debug = Game.Shared.Utility.FormattedDebug;
 using Game.Shared.Data;
+using Game.Shared.Data.AuraEffectDefinitions;
 using Game.Shared.Networking;
+using Game.Shared.Runtime.Spellcasting;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -232,22 +234,86 @@ namespace Game.Shared.Runtime.Actors
 
             ResourceInstance committed = previous.WithCurrentValue(value);
             _resources[resourceID] = committed;
+            return CompleteCurrentValueCommit(resourceID, previous, committed);
+        }
 
+        private ResourceInstance CompleteCurrentValueCommit(
+            string resourceID, ResourceInstance previous, ResourceInstance committed)
+        {
             if (resourceID == RESOURCE_HEALTH && committed.CurrentValue <= 0f && !_actor.isDead)
             {
-                Debug.Log($"{_actor.Name} has died.");
                 _actor.isDead = true;
                 if (_resources["injury"].CurrentValue > 0f)
                     SetCurrentValue("injury", 0f);
+
+                Debug.Log($"{_actor.Name} has died.");
                 ActorEndpoint.onServerStopAutoAttack?.Invoke(_actor);
                 ActorEndpoint.onActorDeath?.Invoke(_actor);
                 committed = _resources[resourceID];
             }
 
-            if (_replicationEnabled && committed.CurrentValue != previous.CurrentValue)
+            if (_replicationEnabled && _actor != null && committed.CurrentValue != previous.CurrentValue)
                 _actor.PublishResourceEntry(CreateEntry(resourceID, committed), GetReplicationMode(resourceID));
 
             return committed;
+        }
+
+        /// <summary>Commits one landed damage resolution and captures Health loss before outward callbacks.</summary>
+        internal bool TryCommitHealthDamage(
+            Actor source, Guid sourceID, DamageDelivery delivery, bool isCritical,
+            ActiveDefenceType activeDefence, CombatLogResultType resultType,
+            SpellHitType hitType, IReadOnlyList<DamageSchoolDefinition> damageSchools,
+            float rawDamage, float damageAfterResistance, float blockPrevented,
+            AbsorptionResolution absorption, out ResolvedDamage resolved)
+        {
+            resolved = default;
+            if (_actor == null || _actor.isDead || _actor.IsRetiredFromServer
+                || !_resources.TryGetValue(RESOURCE_HEALTH, out var health))
+                return false;
+
+            float requestedDamage = Mathf.Max(0f,
+                damageAfterResistance - blockPrevented - absorption.TotalAbsorbed);
+            var committed = requestedDamage > 0f
+                ? health.WithCurrentValue(health.CurrentValue - requestedDamage)
+                : health;
+            float appliedDamage = health.CurrentValue - committed.CurrentValue;
+            float overkill = Mathf.Max(0f, requestedDamage - health.CurrentValue);
+            bool lethal = requestedDamage > 0f && committed.CurrentValue <= 0f;
+
+            resolved = new ResolvedDamage(
+                source, sourceID, _actor, delivery, isCritical, activeDefence,
+                resultType, hitType, damageSchools, rawDamage, damageAfterResistance,
+                blockPrevented, absorption, appliedDamage, overkill, lethal);
+
+            if (requestedDamage == 0f)
+                return true;
+
+            _resources[RESOURCE_HEALTH] = committed;
+
+            NPCBehavior npcBehavior = null;
+            if (appliedDamage > 0f && _actor.TryGetComponent(out npcBehavior))
+                npcBehavior.RecordDamageThreat(source, appliedDamage);
+
+            CompleteCurrentValueCommit(RESOURCE_HEALTH, health, committed);
+
+            if (appliedDamage <= 0f || _actor == null || _actor.IsRetiredFromServer)
+                return true;
+
+            if (source != null && !source.IsRetiredFromServer)
+                ActorEndpoint.onServerHostileDamageCommitted?.Invoke(source, _actor);
+
+            if (_actor == null || _actor.IsRetiredFromServer)
+                return true;
+
+            if (delivery == DamageDelivery.Direct && npcBehavior != null
+                && source != null && !source.IsRetiredFromServer)
+                npcBehavior.onDamaged?.Invoke(source, Mathf.RoundToInt(appliedDamage));
+
+            if (!lethal && _actor != null && !_actor.isDead && !_actor.IsRetiredFromServer
+                && _actor is NPCActor)
+                ActorEndpoint.onServerNPCDamaged?.Invoke(_actor);
+
+            return true;
         }
 
         /// <summary>Tries to get a resource by its definition identifier.</summary>

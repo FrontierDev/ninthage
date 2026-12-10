@@ -107,6 +107,29 @@ namespace Game.Shared.Networking
         public static Action<Actor, Actor> onServerHostileCombatActivity;
         /// <summary>Raised after positive hostile damage has been committed to a live target.</summary>
         public static Action<Actor, Actor> onServerHostileDamageCommitted;
+        /// <summary>Raised once for each completed server damage resolution, after the relevant resource mutations.</summary>
+        public static Action<ResolvedDamage> onServerDamageResolved;
+
+        internal static void PublishDamageLog(
+            ResolvedDamage resolved, List<DamageSchoolDefinition> damageSchools)
+        {
+            Actor source = resolved.Source;
+            Actor target = resolved.Target;
+            if (source == null || source.IsRetiredFromServer
+                || target == null || target.IsRetiredFromServer)
+                return;
+
+            source.PublishCombatLogToObservers(new CombatLogEntry
+            {
+                Source = source,
+                Target = target,
+                Amount = Mathf.RoundToInt(resolved.AppliedHealthDamage),
+                EntryType = CombatHistoryEntryType.Damage,
+                ResultType = resolved.ResultType,
+                HitType = resolved.HitType,
+                DamageTypes = damageSchools
+            });
+        }
         /// <summary>Raised when a client requests an instance validation toggle.</summary>
         public static Action<PlayerID> onServerInstanceValidationToggleRequested;
         /// <summary>
@@ -143,8 +166,8 @@ namespace Game.Shared.Networking
         /// <summary>Resolves and consumes one eligible active defence; BlockAmount is the selected flat prevention before damage clamping.</summary>
         public static Func<Actor, Actor, SpellDamageType, (ActiveDefenceType Type, float BlockAmount)>
             onServerResolveActiveDefence;
-        /// <summary>Consumes eligible live absorption pools and returns the total absorbed damage, not the remaining damage.</summary>
-        public static Func<Actor, IReadOnlyList<DamageSchoolDefinition>, float, float>
+        /// <summary>Consumes eligible live absorption pools and returns the committed total and ordered provenance.</summary>
+        public static Func<Actor, IReadOnlyList<DamageSchoolDefinition>, float, AbsorptionResolution>
             onServerConsumeAbsorption;
         /// <summary>Raised when a server aura is applied.</summary>
         public static Action<System.Guid, string, int> onServerAuraApplied;

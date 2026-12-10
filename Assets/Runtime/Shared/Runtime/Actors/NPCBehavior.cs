@@ -24,9 +24,10 @@ namespace Game.Shared.Runtime.Actors
     /// <summary>Manages shared NPC combat, threat, dialogue, and loot state.</summary>
     public class NPCBehavior : NetworkBehaviour
     {
-        private Dictionary<PlayerActor, int> threatTable = new();
-        /// <summary>Gets threat values by player.</summary>
-        public IReadOnlyDictionary<PlayerActor, int> ThreatTable => threatTable;
+        private readonly Dictionary<PlayerActor, double> _threatTable = new();
+
+        /// <summary>Gets accumulated damage threat by exact player actor lifetime.</summary>
+        public IReadOnlyDictionary<PlayerActor, double> ThreatTable => _threatTable;
 
         [SerializeField] private int baseExperience = 100;
         /// <summary>Gets the experience awarded by this NPC.</summary>
@@ -55,13 +56,12 @@ namespace Game.Shared.Runtime.Actors
 
         /// <summary>Raised when the NPC dies.</summary>
         public Action onDeath;
-        /// <summary>Raised when the NPC takes damage.</summary>
+        /// <summary>Raised for direct hits with rounded actual Health loss; does not record threat.</summary>
         public Action<Actor, int> onDamaged;
 
         private void Awake()
         {
             onDeath += OnDeath;
-            onDamaged += OnDamaged;
         }
 
         /// <summary>
@@ -79,19 +79,15 @@ namespace Game.Shared.Runtime.Actors
                 agent.isStopped = true;
         }
 
-        /// <summary>Records damage from an actor in the threat table.</summary>
-        public void OnDamaged(Actor source, int damage)
+        /// <summary>Records actual Health loss as damage threat before any death or damage notification.</summary>
+        internal void RecordDamageThreat(Actor source, float appliedDamage)
         {
-            if (source is PlayerActor playerSource)
-            {
-                // Increase threat for the attacking player.
-                if (!threatTable.ContainsKey(playerSource))
-                {
-                    threatTable[playerSource] = 0;
-                }
+            if (source is not PlayerActor playerSource || playerSource == null
+                || playerSource.IsRetiredFromServer)
+                return;
 
-                threatTable[playerSource] += damage;
-            }
+            _threatTable.TryGetValue(playerSource, out double previous);
+            _threatTable[playerSource] = previous + appliedDamage;
         }
 
         /// <summary>Removes one player actor lifetime from this NPC's threat table.</summary>
@@ -102,13 +98,13 @@ namespace Game.Shared.Runtime.Actors
             if (player == null)
                 return false;
 
-            return threatTable.Remove(player);
+            return _threatTable.Remove(player);
         }
 
         /// <summary>Clears all entries from this NPC's threat table.</summary>
         public void ClearThreat()
         {
-            threatTable.Clear();
+            _threatTable.Clear();
         }
     }
 }

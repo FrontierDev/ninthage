@@ -33,88 +33,70 @@ namespace Game.Shared.Data.AuraEffectDefinitions
                 return;
 
             var targetStats = target.GetComponent<ActorStatContainer>();
-            if (targetStats == null) return;
+            if (targetStats == null)
+                return;
 
-            var casterStats = ctx.Caster != null ? ctx.Caster.GetComponent<ActorStatContainer>() : null;
-            int attackerLevel = ctx.Caster != null ? ctx.Caster.GetLevel() : target.GetLevel();
+            Actor source = ctx.Caster;
+            if (source != null && source.IsRetiredFromServer)
+                source = null;
+
+            var sourceID = ctx.CasterID;
+            var delivery = ctx.Phase == AuraPhase.OnTick
+                ? DamageDelivery.Periodic : DamageDelivery.ImmediateAura;
+            var casterStats = source != null ? source.GetComponent<ActorStatContainer>() : null;
+            int attackerLevel = source != null ? source.GetLevel() : target.GetLevel();
             float mitigation = CalculateMitigation(targetStats, attackerLevel);
 
             int stackCount = ctx.Definition.StackBehavior == AuraStackBehavior.IndependentDuration
-                ? ctx.Stacks
-                : 1;
+                ? ctx.Stacks : 1;
+            float rawDamage = 0f;
             int damage = 0;
             for (int stackIndex = 0; stackIndex < stackCount; stackIndex++)
             {
                 int stackDamage = CalculateDamage(casterStats);
+                rawDamage += stackDamage;
                 stackDamage = Mathf.RoundToInt(stackDamage * mitigation);
                 damage += stackDamage;
             }
-            if (damage <= 0) return;
 
-            if (TryApplyDamage(ctx.Caster, target, damage, out float appliedDamage, out float absorbed)
-                && ctx.Caster != null && !ctx.Caster.IsRetiredFromServer)
-            {
-                var result = absorbed >= damage ? CombatLogResultType.Absorbed : CombatLogResultType.Hit;
-                NotifyDamage(ctx.Caster, target, Mathf.RoundToInt(appliedDamage), result);
-            }
+            if (damage <= 0)
+                return;
+
+            TryApplyDamage(source, sourceID, delivery, target, Mathf.Max(0f, rawDamage), damage);
         }
 
-        private bool TryApplyDamage(
-            Actor source, Actor target, int damage, out float appliedDamage, out float absorbed)
+        private void TryApplyDamage(
+            Actor source, System.Guid sourceID, DamageDelivery delivery,
+            Actor target, float rawDamage, int damage)
         {
-            appliedDamage = 0f;
-            absorbed = 0f;
             var targetResources = target.GetComponent<ActorResourceContainer>();
-            if (!targetResources.TryGetResource(STAT_HEALTH, out var health))
-                return false;
+            if (!targetResources.TryGetResource(STAT_HEALTH, out _))
+                return;
 
-            if (source != null)
+            if (source != null && !source.IsRetiredFromServer)
             {
                 ActorEndpoint.onServerHostileCombatActivity?.Invoke(source, target);
                 if (target == null || target.isDead || target.IsRetiredFromServer)
-                    return false;
+                    return;
             }
 
-            absorbed = ActorEndpoint.onServerConsumeAbsorption(target, DamageSchools, damage);
-            float healthDamage = Mathf.Max(0f, damage - absorbed);
+            AbsorptionResolution absorption =
+                ActorEndpoint.onServerConsumeAbsorption(target, DamageSchools, damage);
+
             if (target == null || target.isDead || target.IsRetiredFromServer)
-                return false;
-            if (!targetResources.TryGetResource(STAT_HEALTH, out health))
-                return false;
+                return;
 
-            if (healthDamage == 0f)
-                return true;
+            var result = absorption.TotalAbsorbed >= damage
+                ? CombatLogResultType.Absorbed : CombatLogResultType.Hit;
 
-            float previousCurrent = health.CurrentValue;
-            ResourceInstance committed = targetResources.AddCurrentValue(STAT_HEALTH, -healthDamage);
-            appliedDamage = previousCurrent - committed.CurrentValue;
+            if (!targetResources.TryCommitHealthDamage(
+                source, sourceID, delivery, false, ActiveDefenceType.None, result,
+                SpellHitType.Ability, DamageSchools, rawDamage, damage, 0f, absorption,
+                out var resolved))
+                return;
 
-            if (appliedDamage > 0f)
-            {
-                if (source != null)
-                    ActorEndpoint.onServerHostileDamageCommitted?.Invoke(source, target);
-                if (target.TryGetComponent<NPCBehavior>(out var npcBehavior))
-                    npcBehavior.OnDamaged(source, Mathf.RoundToInt(appliedDamage));
-                if (target is NPCActor && !target.isDead)
-                    ActorEndpoint.onServerNPCDamaged?.Invoke(target);
-            }
-
-            return true;
-        }
-
-        private void NotifyDamage(
-            Actor source, Actor target, int damage, CombatLogResultType result)
-        {
-            source.PublishCombatLogToObservers(new CombatLogEntry
-            {
-                Source = source,
-                Target = target,
-                Amount = damage,
-                EntryType = CombatHistoryEntryType.Damage,
-                ResultType = result,
-                HitType = SpellHitType.Ability,
-                DamageTypes = DamageSchools
-            });
+            ActorEndpoint.onServerDamageResolved?.Invoke(resolved);
+            ActorEndpoint.PublishDamageLog(resolved, DamageSchools);
         }
 
         private int CalculateDamage(ActorStatContainer casterStats)

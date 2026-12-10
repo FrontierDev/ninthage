@@ -158,12 +158,17 @@ namespace Game.Shared.Data.SpellEffectDefinitions
 
         private void ApplyDamage(SpellContext ctx, ActorStatContainer casterStats, Actor target, int damage)
         {
-            if (target == null || target.isDead || target.IsRetiredFromServer)
+            Actor source = ctx.Caster;
+            if (source == null || source.IsRetiredFromServer
+                || target == null || target.isDead || target.IsRetiredFromServer)
                 return;
 
-            ActorEndpoint.onServerHostileCombatActivity?.Invoke(ctx.Caster, target);
-            if (target.isDead || target.IsRetiredFromServer)
+            var sourceID = source.ID;
+            ActorEndpoint.onServerHostileCombatActivity?.Invoke(source, target);
+            if (source == null || source.IsRetiredFromServer
+                || target == null || target.isDead || target.IsRetiredFromServer)
                 return;
+
             var targetStats = target.GetComponent<ActorStatContainer>();
             var (attackID, defenceID) = DamageType switch
             {
@@ -172,9 +177,9 @@ namespace Game.Shared.Data.SpellEffectDefinitions
                 SpellDamageType.Spell => ("spell_attack", "bonus_spell_defence"),
                 _ => throw new System.ArgumentOutOfRangeException(nameof(DamageType), DamageType, "Invalid damage type.")
             };
-            float attack = GetFamilyAttack(ctx.Caster, casterStats, attackID);
+            float attack = GetFamilyAttack(source, casterStats, attackID);
             string attackBonusID = GetCreatureBonusStatID(target.GetCreatureType(), true);
-            string defenceBonusID = GetCreatureBonusStatID(ctx.Caster.GetCreatureType(), false);
+            string defenceBonusID = GetCreatureBonusStatID(source.GetCreatureType(), false);
             if (attackBonusID != null)
                 attack += ReadStat(casterStats, attackBonusID);
             float defence = ReadStat(targetStats, "defence") + ReadStat(targetStats, defenceID);
@@ -186,25 +191,22 @@ namespace Game.Shared.Data.SpellEffectDefinitions
 
             if (!AlwaysHits && hitProbability < 1f && Random.value >= hitProbability)
             {
-                ctx.Caster.PublishCombatLogToObservers(new CombatLogEntry
-                {
-                    Source = ctx.Caster,
-                    Target = target,
-                    Amount = 0,
-                    EntryType = CombatHistoryEntryType.Damage,
-                    ResultType = CombatLogResultType.Defended,
-                    HitType = HitType,
-                    DamageTypes = DamageSchools
-                });
+                var defended = new ResolvedDamage(
+                    source, sourceID, target, DamageDelivery.Direct, false, ActiveDefenceType.None,
+                    CombatLogResultType.Defended, HitType, DamageSchools, Mathf.Max(0f, damage),
+                    0f, 0f, default, 0f, 0f, false);
+                ActorEndpoint.onServerDamageResolved?.Invoke(defended);
+                ActorEndpoint.PublishDamageLog(defended, DamageSchools);
                 return;
             }
 
             bool isCrit = false;
             if (CanCrit)
             {
-                float efficiency = ctx.Caster is PlayerActor player ? player.GetCriticalConversionEfficiency() : 1f;
+                float efficiency = source is PlayerActor player ? player.GetCriticalConversionEfficiency() : 1f;
                 isCrit = Random.value < GetCriticalProbability(attack, defence, efficiency);
             }
+
             float magnitude = damage;
             if (isCrit)
             {
@@ -213,113 +215,93 @@ namespace Game.Shared.Data.SpellEffectDefinitions
                     : ActorStatDefinitionLibrary.Instance.GetDefinition("critical_damage").BaseValue;
                 magnitude *= Mathf.Max(0f, criticalDamage / 100f);
             }
+
             var targetResources = target.GetComponent<ActorResourceContainer>();
-            if (!targetResources.TryGetResource(StatHealth, out var health))
+            if (!targetResources.TryGetResource(StatHealth, out _))
                 return;
 
+            int attackerLevel = source.GetLevel();
             var (activeDefence, blockAmount) =
-                ActorEndpoint.onServerResolveActiveDefence(ctx.Caster, target, DamageType);
+                ActorEndpoint.onServerResolveActiveDefence(source, target, DamageType);
             if (target == null || target.isDead || target.IsRetiredFromServer)
                 return;
 
             if (activeDefence is ActiveDefenceType.Dodge or ActiveDefenceType.Parry)
             {
-                ctx.Caster.PublishCombatLogToObservers(new CombatLogEntry
-                {
-                    Source = ctx.Caster,
-                    Target = target,
-                    Amount = 0,
-                    EntryType = CombatHistoryEntryType.Damage,
-                    ResultType = activeDefence == ActiveDefenceType.Dodge
+                var avoided = new ResolvedDamage(
+                    source, sourceID, target, DamageDelivery.Direct, isCrit, activeDefence,
+                    activeDefence == ActiveDefenceType.Dodge
                         ? CombatLogResultType.Dodged : CombatLogResultType.Parried,
-                    HitType = HitType,
-                    DamageTypes = DamageSchools
-                });
+                    HitType, DamageSchools, Mathf.Max(0f, magnitude),
+                    0f, 0f, default, 0f, 0f, false);
+                ActorEndpoint.onServerDamageResolved?.Invoke(avoided);
+                ActorEndpoint.PublishDamageLog(avoided, DamageSchools);
                 return;
             }
 
-            float remainingDamage = Mathf.Max(0f,
-                Mathf.RoundToInt(magnitude * CalculateMitigation(targetStats, ctx.Caster.GetLevel())));
-            if (activeDefence == ActiveDefenceType.Block)
-                remainingDamage -= Mathf.Min(blockAmount, remainingDamage);
-
-            float preAbsorbDamage = remainingDamage;
-            float absorbed = preAbsorbDamage > 0f
+            float damageAfterResistance = Mathf.Max(0f,
+                Mathf.RoundToInt(magnitude * CalculateMitigation(targetStats, attackerLevel)));
+            float blockPrevented = activeDefence == ActiveDefenceType.Block
+                ? Mathf.Min(blockAmount, damageAfterResistance) : 0f;
+            float preAbsorbDamage = damageAfterResistance - blockPrevented;
+            AbsorptionResolution absorption = preAbsorbDamage > 0f
                 ? ActorEndpoint.onServerConsumeAbsorption(target, DamageSchools, preAbsorbDamage)
-                : 0f;
-            float healthDamage = Mathf.Max(0f, preAbsorbDamage - absorbed);
+                : default;
 
             if (target == null || target.isDead || target.IsRetiredFromServer)
                 return;
-            if (!targetResources.TryGetResource(StatHealth, out health))
-                return;
 
-            var result = preAbsorbDamage > 0f && healthDamage == 0f
+            var result = preAbsorbDamage > 0f && absorption.TotalAbsorbed >= preAbsorbDamage
                 ? CombatLogResultType.Absorbed
                 : activeDefence == ActiveDefenceType.Block
                     ? CombatLogResultType.Blocked
                     : isCrit ? CombatLogResultType.CriticalHit : CombatLogResultType.Hit;
 
-            float committedDamage = 0f;
-            if (healthDamage > 0f)
-            {
-                float previousCurrent = health.CurrentValue;
-                ResourceInstance committed = targetResources.AddCurrentValue(StatHealth, -healthDamage);
-                committedDamage = previousCurrent - committed.CurrentValue;
-            }
+            if (!targetResources.TryCommitHealthDamage(
+                source, sourceID, DamageDelivery.Direct, isCrit, activeDefence, result,
+                HitType, DamageSchools, Mathf.Max(0f, magnitude), damageAfterResistance,
+                blockPrevented, absorption, out var resolved))
+                return;
 
-            if (committedDamage > 0f)
-            {
-                ActorEndpoint.onServerHostileDamageCommitted?.Invoke(ctx.Caster, target);
-                if (target.TryGetComponent<NPCBehavior>(out var npcBehavior))
-                    npcBehavior.onDamaged?.Invoke(ctx.Caster, Mathf.RoundToInt(committedDamage));
-                if (target is NPCActor && !target.isDead)
-                    ActorEndpoint.onServerNPCDamaged?.Invoke(target);
-            }
+            ActorEndpoint.onServerDamageResolved?.Invoke(resolved);
+            InvokeEvents(SpellActorEventTarget.Caster, ctx, source, target);
+            InvokeEvents(SpellActorEventTarget.Target, ctx, source, target);
+            ActorEndpoint.PublishDamageLog(resolved, DamageSchools);
 
-            if (!target.IsRetiredFromServer)
-            {
-                InvokeEvents(SpellActorEventTarget.Caster, ctx, target);
-                InvokeEvents(SpellActorEventTarget.Target, ctx, target);
-            }
-
-            ctx.Caster.PublishCombatLogToObservers(new CombatLogEntry
-            {
-                Source = ctx.Caster,
-                Target = target,
-                Amount = Mathf.RoundToInt(committedDamage),
-                EntryType = CombatHistoryEntryType.Damage,
-                ResultType = result,
-                HitType = HitType,
-                DamageTypes = DamageSchools
-            });
-
-            if (ApplyAura && Aura != null && !target.isDead && !target.IsRetiredFromServer)
-                ActorEndpoint.onServerApplyAura?.Invoke(Aura, ctx.Caster, target, AuraStacks);
+            if (ApplyAura && Aura != null && source != null && !source.IsRetiredFromServer
+                && target != null && !target.isDead && !target.IsRetiredFromServer)
+                ActorEndpoint.onServerApplyAura?.Invoke(Aura, source, target, AuraStacks);
         }
 
-        private void InvokeEvents(SpellActorEventTarget mode, SpellContext ctx, Actor target)
+        private void InvokeEvents(SpellActorEventTarget mode, SpellContext ctx, Actor source, Actor target)
         {
-            // Fire configured actor events on the specified target
+            if (source == null || source.IsRetiredFromServer
+                || target == null || target.IsRetiredFromServer)
+                return;
+
             var events = mode == SpellActorEventTarget.Caster ? CasterEvents : TargetEvents;
-            if (events.Count > 0)
+            if (events.Count == 0)
+                return;
+
+            var actorEvents = (mode == SpellActorEventTarget.Caster ? source : target).GetComponent<ActorEvents>();
+            if (actorEvents == null)
+                return;
+
+            foreach (var evt in events)
             {
-                var actorEvents = (mode == SpellActorEventTarget.Caster ? ctx.Caster : target).GetComponent<ActorEvents>();
-                if (actorEvents != null)
+                switch (evt)
                 {
-                    foreach (var evt in events)
-                    {
-                        switch (evt)
-                        {
-                            case SpellActorEvent.onAutoAttackHit:
-                                actorEvents.onServerAutoAttackHit?.Invoke(ctx, target);
-                                break;
-                            case SpellActorEvent.onAutoAttackTaken:
-                                actorEvents.onServerAutoAttackTaken?.Invoke(ctx, target);
-                                break;
-                        }
-                    }
+                    case SpellActorEvent.onAutoAttackHit:
+                        actorEvents.onServerAutoAttackHit?.Invoke(ctx, target);
+                        break;
+                    case SpellActorEvent.onAutoAttackTaken:
+                        actorEvents.onServerAutoAttackTaken?.Invoke(ctx, target);
+                        break;
                 }
+
+                if (source == null || source.IsRetiredFromServer
+                    || target == null || target.IsRetiredFromServer)
+                    return;
             }
         }
 

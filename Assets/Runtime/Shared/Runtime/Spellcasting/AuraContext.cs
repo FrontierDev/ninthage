@@ -62,13 +62,18 @@ namespace Game.Shared.Runtime.Spellcasting
             return false;
         }
 
-        /// <summary>Consumes and returns up to the requested damage from a pool.</summary>
-        public float ConsumeAbsorption(string componentGUID, float damage)
+        /// <summary>Consumes up to the requested damage and returns the committed pool remainder on positive consumption.</summary>
+        public float ConsumeAbsorption(string componentGUID, float damage, out float remainingCapacity)
         {
-            if (damage <= 0f || _absorptionPools == null || !_absorptionPools.TryGetValue(componentGUID, out var pool) || pool.Remaining <= 0f)
+            remainingCapacity = 0f;
+            if (damage <= 0f || _absorptionPools == null
+                || !_absorptionPools.TryGetValue(componentGUID, out var pool)
+                || pool.Remaining <= 0f)
                 return 0f;
+
             float consumed = Math.Min(pool.Remaining, damage);
-            _absorptionPools[componentGUID] = (pool.Maximum, pool.Remaining - consumed);
+            remainingCapacity = pool.Remaining - consumed;
+            _absorptionPools[componentGUID] = (pool.Maximum, remainingCapacity);
             return consumed;
         }
 
