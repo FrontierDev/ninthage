@@ -69,6 +69,8 @@ namespace Game.Server.Core
                 return;
 
             ActorEndpoint.onServerActorDespawned -= UnregisterActor;
+            foreach (var registration in _registeredActors.Values)
+                registration.Resources.DisableReplication();
             _registeredActors.Clear();
             _regenSnapshot.Clear();
             _regenTimer = 0f;
@@ -105,13 +107,24 @@ namespace Game.Server.Core
 
             _registeredActors.Add(actor,
                 new RegisteredActor(resources, stats, definitions.ToArray()));
+            try
+            {
+                resources.EnableReplication();
+            }
+            catch
+            {
+                resources.DisableReplication();
+                _registeredActors.Remove(actor);
+                throw;
+            }
         }
 
         /// <summary>Stops resource processing for the actor; already removed is a no-op.</summary>
         /// <param name="actor">The retiring actor.</param>
         public void UnregisterActor(Actor actor)
         {
-            _registeredActors.Remove(actor);
+            if (_registeredActors.Remove(actor, out var registration))
+                registration.Resources.DisableReplication();
         }
 
         /// <summary>Initializes a player's resources from the current authored capacities.</summary>

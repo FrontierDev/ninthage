@@ -326,6 +326,7 @@ namespace Game.Shared.Runtime.Actors
             if (!isServer)
                 return;
 
+            GetComponent<ActorResourceContainer>().BootstrapObserver(player);
             ActorEndpoint.onServerActorObserverAdded?.Invoke(this, player);
 
             NetworkingPerformanceMetrics.RecordCombatCriticalTargetPublication();
@@ -475,10 +476,13 @@ namespace Game.Shared.Runtime.Actors
 
             if (NetworkManager.isServerStatic)
             {
+                GetComponent<ActorResourceContainer>().BootstrapOwner();
                 Game.Shared.Networking.ActorEndpoint.onServerActorOwnerChanged?.Invoke(this);
             }
             else
             {
+                if (oldOwner.HasValue && NetworkManager.main != null && oldOwner.Value == NetworkManager.main.localPlayer)
+                    GetComponent<ActorResourceContainer>().ClearOwnerResources(this);
                 Game.Shared.Networking.ActorEndpoint.onActorOwnerChanged?.Invoke(this);
             }
 
@@ -501,6 +505,97 @@ namespace Game.Shared.Runtime.Actors
         public void SetSpawnPointGUID(Guid spawnPointGUID)
         {
             SpawnPointGUID = spawnPointGUID;
+        }
+
+        internal void PublishResourceEntry(ResourceSnapshotEntry entry, ResourceReplicationMode mode)
+        {
+            if (_serverDespawnPublished)
+                return;
+
+            if (mode == ResourceReplicationMode.Observers)
+            {
+                NetworkingPerformanceMetrics.RecordCombatCriticalObserverPublication(GetComponent<NetworkIdentity>());
+                Observers_ReceiveResourceEntry(entry);
+            }
+            else if (mode == ResourceReplicationMode.Owner
+                && Owner.HasValue && GetComponent<NetworkIdentity>().observers.Contains(Owner.Value))
+            {
+                NetworkingPerformanceMetrics.RecordOwnerPrivateTargetPublication();
+                Client_ReceiveResourceEntry(Owner.Value, entry);
+            }
+        }
+
+        internal void PublishResourceSnapshot(
+            ResourceSnapshot snapshot, ResourceReplicationMode mode, PlayerID? enteringPlayer = null)
+        {
+            if (_serverDespawnPublished || snapshot.Entries.Length == 0)
+                return;
+
+            if (mode == ResourceReplicationMode.Observers)
+            {
+                if (enteringPlayer.HasValue)
+                {
+                    NetworkingPerformanceMetrics.RecordCombatCriticalTargetPublication();
+                    Client_ReceiveResourceSnapshot(enteringPlayer.Value, snapshot);
+                }
+                else
+                {
+                    NetworkingPerformanceMetrics.RecordCombatCriticalObserverPublication(GetComponent<NetworkIdentity>());
+                    Observers_ReceiveResourceSnapshot(snapshot);
+                }
+            }
+            else if (mode == ResourceReplicationMode.Owner && Owner.HasValue
+                && (enteringPlayer.HasValue
+                    ? enteringPlayer.Value == Owner.Value
+                    : GetComponent<NetworkIdentity>().observers.Contains(Owner.Value)))
+            {
+                NetworkingPerformanceMetrics.RecordOwnerPrivateTargetPublication();
+                Client_ReceiveResourceSnapshot(Owner.Value, snapshot);
+            }
+        }
+
+        [ObserversRpc]
+        private void Observers_ReceiveResourceEntry(ResourceSnapshotEntry entry)
+        {
+            ReceiveResourceEntry(entry);
+        }
+
+        [TargetRpc]
+        private void Client_ReceiveResourceEntry(PlayerID player, ResourceSnapshotEntry entry)
+        {
+            ReceiveResourceEntry(entry);
+        }
+
+        [ObserversRpc]
+        private void Observers_ReceiveResourceSnapshot(ResourceSnapshot snapshot)
+        {
+            ReceiveResourceSnapshot(snapshot);
+        }
+
+        [TargetRpc]
+        private void Client_ReceiveResourceSnapshot(PlayerID player, ResourceSnapshot snapshot)
+        {
+            ReceiveResourceSnapshot(snapshot);
+        }
+
+        private void ReceiveResourceEntry(ResourceSnapshotEntry entry)
+        {
+            if (NetworkManager.isServerStatic)
+                return;
+
+            NetworkingPerformanceMetrics.RecordRpcHandlerInvocation(
+                NetworkingPerformanceMetrics.RPC_RESOURCE_CLIENT_SNAPSHOT_HANDLER_INVOCATION_COUNT);
+            GetComponent<ActorResourceContainer>().ApplyReplicatedEntry(this, entry);
+        }
+
+        private void ReceiveResourceSnapshot(ResourceSnapshot snapshot)
+        {
+            if (NetworkManager.isServerStatic)
+                return;
+
+            NetworkingPerformanceMetrics.RecordRpcHandlerInvocation(
+                NetworkingPerformanceMetrics.RPC_RESOURCE_CLIENT_SNAPSHOT_HANDLER_INVOCATION_COUNT);
+            GetComponent<ActorResourceContainer>().ApplyReplicatedSnapshot(this, snapshot);
         }
 
         /// <summary>Publishes a combat-log entry to this actor's current observers.</summary>

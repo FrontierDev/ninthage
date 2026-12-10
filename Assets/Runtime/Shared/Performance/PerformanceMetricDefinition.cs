@@ -271,6 +271,7 @@ namespace Game.Shared.Performance
         public const string NETWORK_RPC_ACTOR_CLIENT_VFX_HANDLER_INVOCATION_COUNT = "network.rpc.actor.client_vfx.handler_invocation_count";
         public const string NETWORK_RPC_ACTOR_CLIENT_SFX_HANDLER_INVOCATION_COUNT = "network.rpc.actor.client_sfx.handler_invocation_count";
         public const string NETWORK_RPC_STAT_CLIENT_SNAPSHOT_HANDLER_INVOCATION_COUNT = "network.rpc.stat.client_snapshot.handler_invocation_count";
+        public const string NETWORK_RPC_RESOURCE_CLIENT_SNAPSHOT_HANDLER_INVOCATION_COUNT = "network.rpc.resource.client_snapshot.handler_invocation_count";
         public const string NETWORK_SERIALIZER_OPERATION_COUNT = "network.serializer.operation_count";
         public const string NETWORK_SERIALIZER_APPLICATION_PAYLOAD_ESTIMATED_BYTES = "network.serializer.application_payload_estimated_bytes";
         public const string NETWORK_SERIALIZER_WORLD_POSITION_WRITE_DURATION = "network.serializer.world_position.write_duration";

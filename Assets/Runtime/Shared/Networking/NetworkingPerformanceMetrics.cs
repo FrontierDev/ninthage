@@ -424,6 +424,9 @@ namespace Game.Shared.Networking
         public static readonly PerformanceMetricDefinition RPC_STAT_CLIENT_SNAPSHOT_HANDLER_INVOCATION_COUNT = RpcHandlerMetric(
             PerformanceMetricIds.NETWORK_RPC_STAT_CLIENT_SNAPSHOT_HANDLER_INVOCATION_COUNT,
             PerformanceMetricSide.Client);
+        public static readonly PerformanceMetricDefinition RPC_RESOURCE_CLIENT_SNAPSHOT_HANDLER_INVOCATION_COUNT = RpcHandlerMetric(
+            PerformanceMetricIds.NETWORK_RPC_RESOURCE_CLIENT_SNAPSHOT_HANDLER_INVOCATION_COUNT,
+            PerformanceMetricSide.Client);
 
         public static readonly PerformanceMetricDefinition SERVER_NETWORK_PAYLOAD_BYTES = Metric(
             PerformanceMetricIds.SERVER_NETWORK_PAYLOAD_BYTES,
@@ -609,6 +612,7 @@ namespace Game.Shared.Networking
             RegisterMeasured(RPC_ACTOR_CLIENT_VFX_HANDLER_INVOCATION_COUNT);
             RegisterMeasured(RPC_ACTOR_CLIENT_SFX_HANDLER_INVOCATION_COUNT);
             RegisterMeasured(RPC_STAT_CLIENT_SNAPSHOT_HANDLER_INVOCATION_COUNT);
+            RegisterMeasured(RPC_RESOURCE_CLIENT_SNAPSHOT_HANDLER_INVOCATION_COUNT);
 
             RegisterSharedMetrics();
         }

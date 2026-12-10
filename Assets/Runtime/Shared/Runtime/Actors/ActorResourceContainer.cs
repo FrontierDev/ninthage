@@ -87,6 +87,7 @@ namespace Game.Shared.Runtime.Actors
         private const string RESOURCE_HEALTH = "health";
         private Actor _actor;
         private bool _initialized;
+        private bool _replicationEnabled;
         private readonly Dictionary<string, ResourceInstance> _resources = new(StringComparer.Ordinal);
         private readonly List<ResourceCapacityModifier> _capacityModifiers = new();
 
@@ -159,8 +160,32 @@ namespace Game.Shared.Runtime.Actors
                 replacements.Add(entry.Key, entry.Value.WithCurrentValue(previous.CurrentValue));
             }
 
+            List<ResourceSnapshotEntry> observerChanges = null;
+            List<ResourceSnapshotEntry> ownerChanges = null;
             foreach (var entry in replacements)
+            {
+                ResourceInstance previous = _resources[entry.Key];
                 _resources[entry.Key] = entry.Value;
+
+                if (!_replicationEnabled
+                    || (previous.IntrinsicMaximum == entry.Value.IntrinsicMaximum
+                        && previous.EffectiveMaximum == entry.Value.EffectiveMaximum
+                        && previous.CurrentValue == entry.Value.CurrentValue))
+                    continue;
+
+                ResourceReplicationMode mode = GetReplicationMode(entry.Key);
+                if (mode == ResourceReplicationMode.Observers)
+                    (observerChanges ??= new()).Add(CreateEntry(entry.Key, entry.Value));
+                else if (mode == ResourceReplicationMode.Owner)
+                    (ownerChanges ??= new()).Add(CreateEntry(entry.Key, entry.Value));
+            }
+
+            if (observerChanges != null)
+                _actor.PublishResourceSnapshot(
+                    new ResourceSnapshot { Entries = observerChanges.ToArray() }, ResourceReplicationMode.Observers);
+            if (ownerChanges != null)
+                _actor.PublishResourceSnapshot(
+                    new ResourceSnapshot { Entries = ownerChanges.ToArray() }, ResourceReplicationMode.Owner);
         }
 
         /// <summary>Gets an initialized resource by its identifier.</summary>
@@ -202,8 +227,11 @@ namespace Game.Shared.Runtime.Actors
                 _actor.isDead = true;
                 ActorEndpoint.onServerStopAutoAttack?.Invoke(_actor);
                 ActorEndpoint.onActorDeath?.Invoke(_actor);
-                return _resources[resourceID];
+                committed = _resources[resourceID];
             }
+
+            if (_replicationEnabled && committed.CurrentValue != previous.CurrentValue)
+                _actor.PublishResourceEntry(CreateEntry(resourceID, committed), GetReplicationMode(resourceID));
 
             return committed;
         }
@@ -234,6 +262,102 @@ namespace Game.Shared.Runtime.Actors
                 ResourceInstance previous = _resources[entry.Key];
                 _resources[entry.Key] = previous.WithCurrentValue(entry.Value);
             }
+        }
+
+        private static ResourceSnapshotEntry CreateEntry(string resourceID, ResourceInstance resource)
+        {
+            return new ResourceSnapshotEntry
+            {
+                ResourceID = resourceID,
+                IntrinsicMaximum = resource.IntrinsicMaximum,
+                EffectiveMaximum = resource.EffectiveMaximum,
+                CurrentValue = resource.CurrentValue
+            };
+        }
+
+        private static ResourceReplicationMode GetReplicationMode(string resourceID)
+        {
+            return ResourceDefinitionLibrary.Instance.GetDefinition(resourceID).ReplicationMode;
+        }
+
+        private ResourceSnapshot BuildResourceSnapshot(ResourceReplicationMode mode)
+        {
+            var entries = new List<ResourceSnapshotEntry>();
+            foreach (var entry in _resources)
+            {
+                if (GetReplicationMode(entry.Key) == mode)
+                    entries.Add(CreateEntry(entry.Key, entry.Value));
+            }
+
+            return new ResourceSnapshot { Entries = entries.ToArray() };
+        }
+
+        /// <summary>Enables publication after initialization and admission restoration.</summary>
+        public void EnableReplication()
+        {
+            _replicationEnabled = true;
+            _actor.PublishResourceSnapshot(
+                BuildResourceSnapshot(ResourceReplicationMode.Observers), ResourceReplicationMode.Observers);
+            BootstrapOwner();
+        }
+
+        /// <summary>Stops publication before authoritative retirement.</summary>
+        public void DisableReplication()
+        {
+            _replicationEnabled = false;
+        }
+
+        internal void BootstrapObserver(PlayerID player)
+        {
+            if (!_replicationEnabled)
+                return;
+
+            _actor.PublishResourceSnapshot(
+                BuildResourceSnapshot(ResourceReplicationMode.Observers), ResourceReplicationMode.Observers, player);
+            if (_actor.Owner == player)
+                _actor.PublishResourceSnapshot(
+                    BuildResourceSnapshot(ResourceReplicationMode.Owner), ResourceReplicationMode.Owner, player);
+        }
+
+        internal void BootstrapOwner()
+        {
+            if (!_replicationEnabled || !_actor.Owner.HasValue)
+                return;
+
+            _actor.PublishResourceSnapshot(
+                BuildResourceSnapshot(ResourceReplicationMode.Owner), ResourceReplicationMode.Owner);
+        }
+
+        internal void ApplyReplicatedEntry(Actor actor, ResourceSnapshotEntry entry)
+        {
+            _resources[entry.ResourceID] = new ResourceInstance(
+                entry.IntrinsicMaximum, entry.EffectiveMaximum, entry.CurrentValue);
+            ResourceEndpoint.onResourcesUpdated?.Invoke(actor, this);
+        }
+
+        internal void ApplyReplicatedSnapshot(Actor actor, ResourceSnapshot snapshot)
+        {
+            foreach (var entry in snapshot.Entries)
+                _resources[entry.ResourceID] = new ResourceInstance(
+                    entry.IntrinsicMaximum, entry.EffectiveMaximum, entry.CurrentValue);
+
+            ResourceEndpoint.onResourcesUpdated?.Invoke(actor, this);
+        }
+
+        internal void ClearOwnerResources(Actor actor)
+        {
+            var ownerIDs = new List<string>();
+            foreach (var entry in _resources)
+            {
+                if (GetReplicationMode(entry.Key) == ResourceReplicationMode.Owner)
+                    ownerIDs.Add(entry.Key);
+            }
+
+            foreach (string resourceID in ownerIDs)
+                _resources.Remove(resourceID);
+
+            if (ownerIDs.Count > 0)
+                ResourceEndpoint.onResourcesUpdated?.Invoke(actor, this);
         }
     }
 }
