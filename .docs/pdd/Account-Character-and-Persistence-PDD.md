@@ -689,7 +689,7 @@ The initial policies are:
 - `RuntimeOnly`;
 - `PersistAcrossActorLifetime`.
 
-Only auras marked `PersistAcrossActorLifetime` are serialized. Ordinary runtime combat aura state should not be stored redundantly once it can no longer affect the character.
+Only auras marked `PersistAcrossActorLifetime` are serialized. Ordinary runtime combat aura state should not be stored redundantly once it can no longer affect the character. As specified in the Combat System PDD §§16, 18 and 42, active defence charges and absorption pools are always `RuntimeOnly`, including auras containing these grants alongside other effects. Clear them on target death, logout, world transfer, actor retirement or restart; do not reconstruct them from their authored maximum on admission. Ordinary terrain streaming preserves them while the same runtime actor remains active. This does not change the persistence of other explicitly persistent auras.
 
 ---
 
