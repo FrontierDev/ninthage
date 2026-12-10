@@ -1243,11 +1243,6 @@ namespace Game.Server.Core
                 failureReason = $"Aura '{definition.DefinitionID}' has no component list.";
                 return false;
             }
-            if (!definition.HasValidPersistentEffects())
-            {
-                failureReason = $"Aura '{definition.DefinitionID}' has invalid persistent effects.";
-                return false;
-            }
             foreach (AuraComponent component in definition.Components)
             {
                 if (component == null || component.EffectDefinition == null)
@@ -1369,6 +1364,11 @@ namespace Game.Server.Core
             }
 
             ctx.SetConsumableEffectStates(charges, pools);
+            bool hasConsumables = ctx.HasConsumableEffects;
+            bool ApplicationRetired() => hasConsumables
+                && (target.isDead || _pendingRemovalInstanceIDs.Contains(instanceID)
+                    || !_activeAuras.TryGetValue(instanceID, out var current)
+                    || !ReferenceEquals(current, ctx));
             if (definition.HastePercentagePerStack > 0f)
                 target.GetComponent<ActorSpellcaster>().SetAuraHaste(instanceID, definition.HastePercentagePerStack, ctx.Stacks);
 
@@ -1376,13 +1376,23 @@ namespace Game.Server.Core
             ctx.Phase = AuraPhase.OnApply;
             foreach (var auraComponent in definition.Components)
             {
-                if (auraComponent.CastPhase == AuraPhase.OnApply && auraComponent.EffectDefinition is AuraImmediateEffectDefinition)
+                if (auraComponent.CastPhase == AuraPhase.OnApply)
+                {
                     ExecuteAuraComponent(ctx, auraComponent);
+                    if (auraComponent.EffectDefinition is AuraImmediateEffectDefinition && ApplicationRetired())
+                        return true;
+                }
             }
 
             ActorEndpoint.onServerAuraApplied?.Invoke(target.ID, definition.DefinitionID, instanceID);
-            if (createdInstance)
-                definition.AuraBehaviour?.OnApplied(caster, target, ctx.Stacks);
+            if (ApplicationRetired())
+                return true;
+            if (createdInstance && definition.AuraBehaviour != null)
+            {
+                definition.AuraBehaviour.OnApplied(caster, target, ctx.Stacks);
+                if (ApplicationRetired())
+                    return true;
+            }
 
             Debug.Log($"Aura '{definition.DisplayName}' applied to {target.Name} by {caster.Name} (instance {instanceID})");
 
@@ -1416,13 +1426,15 @@ namespace Game.Server.Core
             {
                 case AuraStackBehavior.RefreshDuration:
                     {
+                        bool hasConsumables = HasConsumableEffects(definition);
+                        long currentTickID = hasConsumables ? GetCurrentDefensiveTickID() : 0;
                         for (int i = 0; i < buffer.Length; i++)
                         {
                             var entry = buffer[i];
                             if (entry.AuraDefinitionID.ToString() != definition.DefinitionID)
                                 continue;
-                            if (HasConsumableEffects(definition) && (_pendingRemovalInstanceIDs.Contains(entry.InstanceID)
-                                || entry.ExpiryTickID <= GetCurrentDefensiveTickID()))
+                            if (hasConsumables && (_pendingRemovalInstanceIDs.Contains(entry.InstanceID)
+                                || entry.ExpiryTickID <= currentTickID))
                                 continue;
                             if (expectedInstanceID != NO_EXPECTED_AURA_INSTANCE_ID
                                 && entry.InstanceID != expectedInstanceID)
@@ -2034,7 +2046,7 @@ namespace Game.Server.Core
             {
                 if (component.EffectDefinition is AuraEffect_ActiveDefence defence)
                 {
-                    charges ??= new Dictionary<string, int>(StringComparer.Ordinal);
+                    charges ??= new(StringComparer.Ordinal);
                     charges.Add(component.GUID, defence.MaximumCharges);
                 }
                 else if (component.EffectDefinition is AuraEffect_Absorb absorb)
@@ -2048,13 +2060,13 @@ namespace Game.Server.Core
                     foreach (var scaling in absorb.StatScaling)
                         if (stats.TryGetStat(scaling.Stat.DefinitionID, out var stat))
                             amount += (double)stat.CurrentValue * scaling.Coefficient;
-                    if (double.IsNaN(amount) || double.IsInfinity(amount) || amount > float.MaxValue || amount < -float.MaxValue)
+                    if (!double.IsFinite(amount) || amount > float.MaxValue)
                     {
                         Debug.Warning($"Aura '{definition.DefinitionID}' has an invalid absorption magnitude.");
                         return false;
                     }
                     float maximum = (float)Math.Max(0d, amount);
-                    pools ??= new Dictionary<string, (float Maximum, float Remaining)>(StringComparer.Ordinal);
+                    pools ??= new(StringComparer.Ordinal);
                     pools.Add(component.GUID, (maximum, maximum));
                 }
             }
@@ -2068,12 +2080,11 @@ namespace Game.Server.Core
         {
             context = null;
             expiryTickID = 0;
-            if (target == null || target.isDead || _pendingRemovalInstanceIDs.Contains(instanceID)
-                || !_activeAuras.TryGetValue(instanceID, out var candidate)
-                || candidate.Definition == null
+            if (!TryResolveLiveDefensiveCandidate(target, instanceID, out var candidate)
                 || !TryGetAuraElement(target.ID, candidate.Definition.DefinitionID, instanceID, out _, out _, out var element)
-                || !TryGetLiveDefensiveContext(target, element, out context))
+                || element.ExpiryTickID <= GetCurrentDefensiveTickID())
                 return false;
+            context = candidate;
             expiryTickID = element.ExpiryTickID;
             return true;
         }
@@ -2081,12 +2092,19 @@ namespace Game.Server.Core
         private bool TryGetLiveDefensiveContext(Actor target, Systems.AuraElement element, out AuraContext context)
         {
             context = null;
-            if (target == null || target.isDead || _pendingRemovalInstanceIDs.Contains(element.InstanceID)
-                || element.ExpiryTickID <= GetCurrentDefensiveTickID()
-                || !_activeAuras.TryGetValue(element.InstanceID, out var candidate)
-                || !ReferenceEquals(candidate.Target, target) || candidate.TargetID != target.ID
-                || candidate.Definition == null || candidate.Definition.DefinitionID != element.AuraDefinitionID.ToString()
-                || !candidate.HasConsumableEffects)
+            if (!TryResolveLiveDefensiveCandidate(target, element.InstanceID, out var candidate)
+                || element.ExpiryTickID <= GetCurrentDefensiveTickID())
+                return false;
+            context = candidate;
+            return true;
+        }
+
+        private bool TryResolveLiveDefensiveCandidate(Actor target, int instanceID, out AuraContext context)
+        {
+            context = null;
+            if (target == null || target.isDead || _pendingRemovalInstanceIDs.Contains(instanceID)
+                || !_activeAuras.TryGetValue(instanceID, out var candidate)
+                || !ReferenceEquals(candidate.Target, target) || !candidate.HasConsumableEffects)
                 return false;
             context = candidate;
             return true;
@@ -2101,15 +2119,17 @@ namespace Game.Server.Core
 
         private void RequestDefensiveRetirement(Actor target, int instanceID, bool dueToDeath)
         {
-            if (!_activeAuras.TryGetValue(instanceID, out var context) || !ReferenceEquals(context.Target, target)
-                || _pendingRemovalInstanceIDs.Contains(instanceID))
+            if (!_activeAuras.TryGetValue(instanceID, out var context) || !ReferenceEquals(context.Target, target))
                 return;
             if (!ServerECSManager.IsMutationBoundaryActive)
             {
+                if (_pendingRemovalInstanceIDs.Contains(instanceID))
+                    return;
                 RetireDefensiveNow(target, instanceID, dueToDeath);
                 return;
             }
-            _pendingRemovalInstanceIDs.Add(instanceID);
+            if (!_pendingRemovalInstanceIDs.Add(instanceID))
+                return;
             try
             {
                 _pendingMutations.Enqueue(new AuraMutation(AuraMutationKind.ExpireDefensive, null, null, target, target.ID, instanceID, 0, dueToDeath));
@@ -2146,25 +2166,9 @@ namespace Game.Server.Core
         {
             if (target == null) return;
             var instanceIDs = new List<int>();
-            var collected = new HashSet<int>();
-            if (TryFindActorEntity(target.ID, out Entity entity))
-            {
-                var buffer = _entityManager.GetBuffer<Systems.AuraElement>(entity);
-                for (int i = 0; i < buffer.Length; i++)
-                {
-                    int instanceID = buffer[i].InstanceID;
-                    if (_activeAuras.TryGetValue(instanceID, out var context)
-                        && ReferenceEquals(context.Target, target) && HasConsumableEffects(context.Definition))
-                    {
-                        context.ClearConsumableEffectStates();
-                        collected.Add(instanceID);
-                        instanceIDs.Add(instanceID);
-                    }
-                }
-            }
             foreach (var pair in _activeAuras)
             {
-                if (!collected.Contains(pair.Key) && ReferenceEquals(pair.Value.Target, target)
+                if (ReferenceEquals(pair.Value.Target, target)
                     && HasConsumableEffects(pair.Value.Definition))
                 {
                     pair.Value.ClearConsumableEffectStates();
