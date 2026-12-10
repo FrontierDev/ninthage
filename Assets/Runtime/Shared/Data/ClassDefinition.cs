@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Game.Shared.Data.ClassBehaviours;
 using Game.Shared.Runtime.Actors;
+using Game.Shared.Utility;
 using UnityEngine;
 using UnityEngine.Serialization;
 
@@ -18,14 +19,49 @@ namespace Game.Shared.Data
         public float baseValue;
     }
 
-    /// <summary>Preserves an authored legacy resource growth coefficient.</summary>
+    /// <summary>Stores an authored resource capacity curve for one class.</summary>
     [Serializable]
-    public struct LegacyResourceGrowthEntry
+    public sealed class ClassResourceCurve
     {
-        /// <summary>Gets or sets the resource affected by the growth.</summary>
-        public ResourceDefinition resource;
-        /// <summary>Gets or sets the flat growth per level.</summary>
-        public float flatPerLevel;
+        [SerializeField] private ResourceDefinition _resource;
+        [SerializeField] private float _levelOneCapacity;
+        [SerializeField] private float _levelSeventyCapacity;
+        [SerializeField] private float _exponent;
+        [SerializeField] private List<float> _capacities = new();
+
+        /// <summary>Gets the resource associated with this curve.</summary>
+        public ResourceDefinition Resource => _resource;
+        /// <summary>Gets the level-one capacity coefficient.</summary>
+        public float LevelOneCapacity => _levelOneCapacity;
+        /// <summary>Gets the level-seventy capacity coefficient.</summary>
+        public float LevelSeventyCapacity => _levelSeventyCapacity;
+        /// <summary>Gets the curve exponent.</summary>
+        public float Exponent => _exponent;
+        /// <summary>Gets the generated capacities in level order.</summary>
+        public IReadOnlyList<float> Capacities => _capacities?.AsReadOnly();
+
+        internal bool HasValidTable()
+        {
+            if (_resource == null || !IsFiniteNonnegative(_levelOneCapacity)
+                || !IsFiniteNonnegative(_levelSeventyCapacity) || _levelSeventyCapacity < _levelOneCapacity
+                || float.IsNaN(_exponent) || float.IsInfinity(_exponent) || _exponent <= 0f
+                || _capacities == null || _capacities.Count != ExperienceCalculator.MAX_LEVEL - ExperienceCalculator.MIN_LEVEL + 1)
+                return false;
+
+            float previous = 0f;
+            for (int i = 0; i < _capacities.Count; i++)
+            {
+                float value = _capacities[i];
+                if (!IsFiniteNonnegative(value) || (i > 0 && value < previous))
+                    return false;
+                previous = value;
+            }
+
+            return _capacities[0] == _levelOneCapacity && _capacities[_capacities.Count - 1] == _levelSeventyCapacity;
+        }
+
+        private static bool IsFiniteNonnegative(float value) =>
+            !float.IsNaN(value) && !float.IsInfinity(value) && value >= 0f;
     }
 
     /// <summary>Defines stat growth for a class level.</summary>
@@ -94,8 +130,8 @@ namespace Game.Shared.Data
         [SerializeField, FormerlySerializedAs("baseStats")] private List<ActorStatBaseEntry> _baseStats = new();
         [DefinitionEditorField("Base Stats", 10, 30)]
         [SerializeField] private List<ResourceBaseEntry> _resourceBases = new();
-        [DefinitionEditorField("Growth", 20, 30, Hidden = true)]
-        [SerializeField] private List<LegacyResourceGrowthEntry> _legacyResourceGrowth = new();
+        [DefinitionEditorField("Resource Curves", 25, 20, Renderer = "ClassResourceCurves")]
+        [SerializeField] private List<ClassResourceCurve> _resourceCurves = new();
 
         [DefinitionEditorField("Spells", 30, 20, Renderer = "ClassSpells")]
         [SerializeField, FormerlySerializedAs("classSpellList")] private List<ClassSpell> _classSpellList = new();
@@ -147,8 +183,37 @@ namespace Game.Shared.Data
         public IReadOnlyList<ActorStatBaseEntry> BaseStats => _baseStats;
         /// <summary>Gets the class base resource entries.</summary>
         public IReadOnlyList<ResourceBaseEntry> ResourceBases => _resourceBases;
-        /// <summary>Gets the staged legacy resource growth coefficients.</summary>
-        public IReadOnlyList<LegacyResourceGrowthEntry> LegacyResourceGrowth => _legacyResourceGrowth;
+        /// <summary>Gets the authored resource capacity curves for this class.</summary>
+        public IReadOnlyList<ClassResourceCurve> ResourceCurves => _resourceCurves?.AsReadOnly();
+
+        /// <summary>Reads the stored capacity for a resource at the specified level.</summary>
+        /// <param name="resourceDefinition">The resource definition.</param>
+        /// <param name="level">The character level.</param>
+        /// <param name="capacity">The stored capacity, or zero when unavailable.</param>
+        /// <returns>Whether a unique valid curve contains the requested level.</returns>
+        public bool TryGetResourceCapacity(ResourceDefinition resourceDefinition, int level, out float capacity)
+        {
+            capacity = default;
+            if (resourceDefinition == null || _resourceCurves == null
+                || level < ExperienceCalculator.MIN_LEVEL || level > ExperienceCalculator.MAX_LEVEL)
+                return false;
+
+            ClassResourceCurve match = null;
+            foreach (var curve in _resourceCurves)
+            {
+                if (curve == null || curve.Resource != resourceDefinition)
+                    continue;
+                if (match != null || !curve.HasValidTable())
+                    return false;
+                match = curve;
+            }
+
+            if (match == null)
+                return false;
+
+            capacity = match.Capacities[level - ExperienceCalculator.MIN_LEVEL];
+            return true;
+        }
         /// <summary>Gets the class focus stats.</summary>
         public IReadOnlyList<ActorStatDefinition> FocusStats => _focusStats;
         /// <summary>Gets the staged mixed focus definitions in presentation order.</summary>
@@ -175,6 +240,30 @@ namespace Game.Shared.Data
         public Sprite CreationIllustration => _creationIllustration;
 
         protected override string AssetPrefix => "Class";
+
+        /// <inheritdoc />
+        public override bool IsValid()
+        {
+            if (!base.IsValid())
+                return false;
+            if (_resourceCurves == null)
+            {
+                Debug.LogError($"[{GetType().Name}] Class '{DefinitionID}' has a null resource curve list");
+                return false;
+            }
+
+            var keys = new HashSet<ResourceDefinition>();
+            foreach (var curve in _resourceCurves)
+            {
+                if (curve == null || !curve.HasValidTable() || !keys.Add(curve.Resource))
+                {
+                    Debug.LogError($"[{GetType().Name}] Class '{DefinitionID}' has an invalid or duplicate resource curve");
+                    return false;
+                }
+            }
+
+            return true;
+        }
 
         protected override void OnDefinitionValidate()
         {

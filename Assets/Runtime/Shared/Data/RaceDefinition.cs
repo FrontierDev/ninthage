@@ -1,60 +1,11 @@
 using System;
 using System.Collections.Generic;
 using Game.Shared.Runtime.Actors;
-using Game.Shared.Utility;
 using UnityEngine;
 using UnityEngine.Serialization;
 
 namespace Game.Shared.Data
 {
-    /// <summary>Stores an authored resource capacity curve for one class.</summary>
-    [Serializable]
-    public sealed class RaceResourceCurve
-    {
-        [SerializeField] private ClassDefinition _class;
-        [SerializeField] private ResourceDefinition _resource;
-        [SerializeField] private float _levelOneCapacity;
-        [SerializeField] private float _levelSeventyCapacity;
-        [SerializeField] private float _exponent;
-        [SerializeField] private List<float> _capacities = new();
-
-        /// <summary>Gets the class associated with this curve.</summary>
-        public ClassDefinition Class => _class;
-        /// <summary>Gets the resource associated with this curve.</summary>
-        public ResourceDefinition Resource => _resource;
-        /// <summary>Gets the level-one capacity coefficient.</summary>
-        public float LevelOneCapacity => _levelOneCapacity;
-        /// <summary>Gets the level-seventy capacity coefficient.</summary>
-        public float LevelSeventyCapacity => _levelSeventyCapacity;
-        /// <summary>Gets the curve exponent.</summary>
-        public float Exponent => _exponent;
-        /// <summary>Gets the generated capacities in level order.</summary>
-        public IReadOnlyList<float> Capacities => _capacities?.AsReadOnly();
-
-        internal bool HasValidTable()
-        {
-            if (_class == null || _resource == null || !IsFiniteNonnegative(_levelOneCapacity)
-                || !IsFiniteNonnegative(_levelSeventyCapacity) || _levelSeventyCapacity < _levelOneCapacity
-                || float.IsNaN(_exponent) || float.IsInfinity(_exponent) || _exponent <= 0f
-                || _capacities == null || _capacities.Count != ExperienceCalculator.MAX_LEVEL - ExperienceCalculator.MIN_LEVEL + 1)
-                return false;
-
-            float previous = 0f;
-            for (int i = 0; i < _capacities.Count; i++)
-            {
-                float value = _capacities[i];
-                if (!IsFiniteNonnegative(value) || (i > 0 && value < previous))
-                    return false;
-                previous = value;
-            }
-
-            return _capacities[0] == _levelOneCapacity && _capacities[_capacities.Count - 1] == _levelSeventyCapacity;
-        }
-
-        private static bool IsFiniteNonnegative(float value) =>
-            !float.IsNaN(value) && !float.IsInfinity(value) && value >= 0f;
-    }
-
     [System.Serializable]
     /// <summary>Defines a faction reputation granted when a character starts.</summary>
     public class PlayerStartingReputation
@@ -205,40 +156,6 @@ namespace Game.Shared.Data
         /// <summary>Gets the base stats for the race.</summary>
         public IReadOnlyList<ActorStatBaseEntry> BaseStats => _baseStats;
 
-        [DefinitionEditorField("Resource Curves", 30, 20, Renderer = "RaceResourceCurves")]
-        [SerializeField] private List<RaceResourceCurve> _resourceCurves = new();
-        /// <summary>Gets the authored class and resource capacity curves.</summary>
-        public IReadOnlyList<RaceResourceCurve> ResourceCurves => _resourceCurves?.AsReadOnly();
-
-        /// <summary>Tries to read an authored resource capacity for a class and level.</summary>
-        /// <param name="classDefinition">The class associated with the curve.</param>
-        /// <param name="resourceDefinition">The resource associated with the curve.</param>
-        /// <param name="level">The level to read.</param>
-        /// <param name="capacity">The authored capacity, or zero if unavailable.</param>
-        /// <returns>Whether a unique valid curve contains the requested level.</returns>
-        public bool TryGetResourceCapacity(ClassDefinition classDefinition, ResourceDefinition resourceDefinition, int level, out float capacity)
-        {
-            capacity = default;
-            if (!AllowsClass(classDefinition) || resourceDefinition == null || _resourceCurves == null
-                || level < ExperienceCalculator.MIN_LEVEL || level > ExperienceCalculator.MAX_LEVEL)
-                return false;
-
-            RaceResourceCurve match = null;
-            foreach (RaceResourceCurve curve in _resourceCurves)
-            {
-                if (curve == null || curve.Class != classDefinition || curve.Resource != resourceDefinition)
-                    continue;
-                if (match != null || !curve.HasValidTable())
-                    return false;
-                match = curve;
-            }
-
-            if (match == null)
-                return false;
-            capacity = match.Capacities[level - ExperienceCalculator.MIN_LEVEL];
-            return true;
-        }
-
         /// <summary>
         /// Detailed description of this race.
         /// </summary>
@@ -278,23 +195,6 @@ namespace Game.Shared.Data
             {
                 Debug.LogError($"[{GetType().Name}] Playable race '{DefinitionID}' has no StartingLocationID");
                 return false;
-            }
-
-            if (_resourceCurves == null)
-            {
-                Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has a null resource curve list");
-                return false;
-            }
-
-            var curveKeys = new HashSet<(ClassDefinition, ResourceDefinition)>();
-            foreach (RaceResourceCurve curve in _resourceCurves)
-            {
-                if (curve == null || !curve.HasValidTable() || !AllowsClass(curve.Class)
-                    || !curveKeys.Add((curve.Class, curve.Resource)))
-                {
-                    Debug.LogError($"[{GetType().Name}] Race '{DefinitionID}' has an invalid, disallowed, or duplicate resource curve");
-                    return false;
-                }
             }
 
             return true;
