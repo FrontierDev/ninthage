@@ -28,28 +28,6 @@ namespace Game.Editor.Windows
             return GetAuthoringLibraryAsset<ActorStatDefinitionLibrary>();
         }
 
-        protected override bool DrawCustomDefinitionField(string renderer, SerializedProperty property, GUIContent label)
-        {
-            if (renderer != "ActorStatMultiplier")
-                return base.DrawCustomDefinitionField(renderer, property, label);
-
-            SerializedProperty modeProperty = property.serializedObject.FindProperty("_baseValueMode");
-            if (modeProperty == null || modeProperty.enumValueIndex < 0 || modeProperty.enumValueIndex >= modeProperty.enumNames.Length)
-            {
-                EditorGUILayout.HelpBox("ActorStatDefinition._baseValueMode: serialized property is missing or has an invalid enum value.", MessageType.Error);
-                return true;
-            }
-
-            bool isRating = modeProperty.enumNames[modeProperty.enumValueIndex] == nameof(ActorStatBaseValueMode.Rating);
-            GUIContent resolvedLabel = isRating ? new GUIContent("Rating Per Percent", label.tooltip) : label;
-            EditorGUILayout.PropertyField(property, resolvedLabel, includeChildren: true);
-
-            if (isRating && GUILayout.Button("Preview Scaling"))
-                RatingScalingPreviewWindow.Show(property.floatValue);
-
-            return true;
-        }
-
         protected override bool SupportsTags => true;
 
         protected override IReadOnlyList<string> GetTags(ActorStatDefinition definition)

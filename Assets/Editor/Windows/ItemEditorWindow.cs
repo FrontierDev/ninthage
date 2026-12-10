@@ -17,7 +17,6 @@ namespace Game.Editor.Windows
     public class ItemEditorWindow : DataDefinitionEditorWindow<ItemDefinition, ItemDefinitionLibrary>
     {
         private int selectedTemplateIndex;
-        private int _previewLevel = ExperienceCalculator.MAX_LEVEL;
 
         private GameConfiguration cachedGameConfig;
         private bool pendingTooltip;
@@ -390,43 +389,16 @@ namespace Game.Editor.Windows
             serializedObject.ApplyModifiedProperties();
         }
 
-        private Dictionary<ActorStatDefinition, List<DerivedStatInfo>> derivedStatsMap;
-
-        private struct DerivedStatInfo
-        {
-            public string label;
-            public float ratingPerPercent;
-            public bool isRating;
-            public float multiplier;
-        }
-
         private void DrawStatPreview(SerializedObject serializedObject)
         {
             var statsProp = serializedObject.FindProperty("_stats");
             if (statsProp == null || statsProp.arraySize == 0)
                 return;
 
-            if (derivedStatsMap == null)
-                BuildDerivedStatsMap();
-
             EditorGUILayout.LabelField("Stat Preview", EditorStyles.boldLabel);
 
             var bgRect = EditorGUILayout.BeginVertical();
             EditorGUI.DrawRect(bgRect, new Color(0f, 0f, 0f, 0.08f));
-
-            EditorGUILayout.BeginHorizontal();
-            _previewLevel = EditorGUILayout.IntSlider(
-                "Character Level",
-                _previewLevel,
-                ExperienceCalculator.MIN_LEVEL,
-                ExperienceCalculator.MAX_LEVEL);
-            if (GUILayout.Button("Refresh", GUILayout.Width(60)))
-            {
-                derivedStatsMap = null;
-            }
-            EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space(4);
 
             for (int i = 0; i < statsProp.arraySize; i++)
             {
@@ -446,29 +418,7 @@ namespace Game.Editor.Windows
                 EditorGUILayout.LabelField(statDef.DisplayName, GUILayout.Width(150));
 
                 // Column 2: Raw value
-                EditorGUILayout.LabelField($"+{rawValue:F0}", GUILayout.Width(60));
-
-                // Column 3: Derived stats
-                if (derivedStatsMap.TryGetValue(statDef, out var derivedList) && derivedList.Count > 0)
-                {
-                    EditorGUILayout.BeginVertical();
-                    foreach (var derived in derivedList)
-                    {
-                        if (derived.isRating)
-                        {
-                            // If this derived entry has a multiplier, the intermediate value is rawValue * multiplier
-                            float ratingValue = derived.multiplier > 0 ? rawValue * derived.multiplier : rawValue;
-                            float percent = CombatRatingHelper.RatingToPercent(ratingValue, _previewLevel, derived.ratingPerPercent);
-                            EditorGUILayout.LabelField($"({percent:F2}% {derived.label})", EditorStyles.miniLabel);
-                        }
-                        else
-                        {
-                            float derivedValue = rawValue * derived.multiplier;
-                            EditorGUILayout.LabelField($"(+{derivedValue:F1} {derived.label})", EditorStyles.miniLabel);
-                        }
-                    }
-                    EditorGUILayout.EndVertical();
-                }
+                EditorGUILayout.LabelField(rawValue.ToString("+#,0.##;-#,0.##;0"), GUILayout.Width(60));
 
                 EditorGUILayout.EndHorizontal();
 
@@ -480,104 +430,6 @@ namespace Game.Editor.Windows
             }
 
             EditorGUILayout.EndVertical();
-        }
-
-        private void BuildDerivedStatsMap()
-        {
-            derivedStatsMap = new Dictionary<ActorStatDefinition, List<DerivedStatInfo>>();
-
-            // First pass: load all stat definitions and index by source
-            var allStats = new List<ActorStatDefinition>();
-            var statGuids = AssetDatabase.FindAssets("t:ActorStatDefinition");
-            foreach (var guid in statGuids)
-            {
-                string path = AssetDatabase.GUIDToAssetPath(guid);
-                var stat = AssetDatabase.LoadAssetAtPath<ActorStatDefinition>(path);
-                if (stat != null)
-                    allStats.Add(stat);
-            }
-
-            // Build a map of rating stat -> its chance stat (Rating mode stats that reference it)
-            var ratingToChance = new Dictionary<ActorStatDefinition, ActorStatDefinition>();
-            foreach (var stat in allStats)
-            {
-                if (stat.BaseValueMode == ActorStatBaseValueMode.Rating && stat.SourceStat != null)
-                {
-                    ratingToChance[stat.SourceStat] = stat;
-                }
-            }
-
-            // Second pass: build derived stats map
-            foreach (var stat in allStats)
-            {
-                if (stat.SourceStat == null)
-                    continue;
-
-                if (!derivedStatsMap.TryGetValue(stat.SourceStat, out var list))
-                {
-                    list = new List<DerivedStatInfo>();
-                    derivedStatsMap[stat.SourceStat] = list;
-                }
-
-                if (stat.BaseValueMode == ActorStatBaseValueMode.Rating)
-                {
-                    // This is a chance stat derived from a rating - show as rating percentage
-                    list.Add(new DerivedStatInfo
-                    {
-                        label = stat.DisplayName,
-                        ratingPerPercent = stat.Multiplier,
-                        isRating = true
-                    });
-                }
-                else if (stat.BaseValueMode == ActorStatBaseValueMode.Derived)
-                {
-                    // If this derived stat is itself a rating stat with its own chance stat,
-                    // show the chance stat percentage instead
-                    if (ratingToChance.TryGetValue(stat, out var chanceStat))
-                    {
-                        list.Add(new DerivedStatInfo
-                        {
-                            label = chanceStat.DisplayName,
-                            ratingPerPercent = chanceStat.Multiplier,
-                            isRating = true,
-                            multiplier = stat.Multiplier
-                        });
-                    }
-                    else
-                    {
-                        list.Add(new DerivedStatInfo
-                        {
-                            label = stat.DisplayName,
-                            multiplier = stat.Multiplier,
-                            isRating = false
-                        });
-                    }
-                }
-            }
-
-            // Find damage school mitigations
-            var schoolGuids = AssetDatabase.FindAssets("t:DamageSchoolDefinition");
-            foreach (var guid in schoolGuids)
-            {
-                string path = AssetDatabase.GUIDToAssetPath(guid);
-                var school = AssetDatabase.LoadAssetAtPath<DamageSchoolDefinition>(path);
-
-                if (school == null || school.MitigationRatingStat == null)
-                    continue;
-
-                if (!derivedStatsMap.TryGetValue(school.MitigationRatingStat, out var list))
-                {
-                    list = new List<DerivedStatInfo>();
-                    derivedStatsMap[school.MitigationRatingStat] = list;
-                }
-
-                list.Add(new DerivedStatInfo
-                {
-                    label = $"{school.DisplayName} Mitigation",
-                    ratingPerPercent = school.RatingPerPercent,
-                    isRating = true
-                });
-            }
         }
 
         private void DrawConditionsList(SerializedProperty arrayProp)

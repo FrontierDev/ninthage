@@ -73,19 +73,6 @@ namespace Game.Client.Utility
             if (LocalContainer == null)
                 return def.DisplayName;
 
-            // Chance stats are not stored in the container — compute from the source rating stat
-            if (def.Tags != null && def.Tags.Contains("chance") &&
-                def.BaseValueMode == ActorStatBaseValueMode.Rating &&
-                def.SourceStat != null)
-            {
-                if (!LocalContainer.TryGetStat(def.SourceStat.DefinitionID, out var sourceStat))
-                    return def.DisplayName;
-
-                int level = ClientAccountManager.PlayerActor.GetLevel();
-                float percent = CombatRatingHelper.RatingToPercent(sourceStat.EffectiveMaximum, level, def.Multiplier);
-                return $"{percent.ToString("F1")}%";
-            }
-
             if (!LocalContainer.TryGetStat(id, out var stat))
                 return def.DisplayName;
 

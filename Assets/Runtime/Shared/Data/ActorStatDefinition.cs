@@ -5,8 +5,6 @@ using UnityEngine.Serialization;
 
 namespace Game.Shared.Data
 {
-    /// <summary>Identifies how a stat's base value is calculated.</summary>
-    public enum ActorStatBaseValueMode { Fixed, Derived, Rating }
     /// <summary>Identifies which clients receive stat updates.</summary>
     public enum ActorStatReplicationMode { Server, Owner, Observers }
 
@@ -37,25 +35,10 @@ namespace Game.Shared.Data
         /// <summary>Gets the stat icon.</summary>
         public Sprite Icon => _icon;
 
-        [DefinitionEditorField("Base Value", 10, 20)]
-        [SerializeField]
-        [FormerlySerializedAs("baseValueMode")]
-        private ActorStatBaseValueMode _baseValueMode;
-
-        [DefinitionEditorField("Base Value", 10, 30, ShowWhenField = nameof(_baseValueMode), ShowWhenValues = new string[] { nameof(ActorStatBaseValueMode.Fixed) })]
+        [DefinitionEditorField("Base Value", 10, 30)]
         [SerializeField]
         [FormerlySerializedAs("baseValue")]
         private float _baseValue;
-
-        [DefinitionEditorField("Base Value", 10, 40, ShowWhenField = nameof(_baseValueMode), ShowWhenValues = new string[] { nameof(ActorStatBaseValueMode.Derived), nameof(ActorStatBaseValueMode.Rating) })]
-        [SerializeField]
-        [FormerlySerializedAs("sourceStat")]
-        private ActorStatDefinition _sourceStat;
-
-        [DefinitionEditorField("Base Value", 10, 50, ShowWhenField = nameof(_baseValueMode), ShowWhenValues = new string[] { nameof(ActorStatBaseValueMode.Derived), nameof(ActorStatBaseValueMode.Rating) }, Renderer = "ActorStatMultiplier")]
-        [SerializeField]
-        [FormerlySerializedAs("multiplier")]
-        private float _multiplier = 0f;
 
         [DefinitionEditorField("General", 0, 50)]
         [SerializeField]
@@ -94,29 +77,8 @@ namespace Game.Shared.Data
         /// </summary>
         public string Description => _description;
 
-        /// <summary>
-        /// Determines how the base value of this stat is calculated (e.g. fixed value, derived from other stats).
-        /// This can be used to control how the stat is initialized and updated.
-        /// </summary>
-        public ActorStatBaseValueMode BaseValueMode => _baseValueMode;
-
-        /// <summary>
-        /// The base value of this stat. Its meaning depends on the BaseValueMode (e.g. fixed value, multiplier, etc.).
-        /// This can be used as the starting point for calculating the current value of the stat.
-        /// </summary>
+        /// <summary>Gets the authored baseline before explicit intrinsic contributions and modifiers.</summary>
         public float BaseValue => _baseValue;
-
-        /// <summary>
-        /// For derived stats, this is the source stat that this stat is based on.
-        /// This can be used to establish dependencies between stats and control how derived stats are calculated.
-        /// </summary>
-        public ActorStatDefinition SourceStat => _sourceStat;
-
-        /// <summary>
-        /// Multiplier applied to the source stat to calculate the derived stat's value.
-        /// This can be used to scale the effect of the source stat on the derived stat.
-        /// </summary>
-        public float Multiplier => _multiplier;
 
         protected override string AssetPrefix => "ActorStat";
 
@@ -162,27 +124,9 @@ namespace Game.Shared.Data
                 return false;
             }
 
-            if (BaseValueMode != ActorStatBaseValueMode.Fixed)
-            {
-                Debug.LogError($"[ActorStatDefinition] Definition '{DefinitionID}' must use Fixed BaseValueMode for a creature bonus.", this);
-                return false;
-            }
-
             if (BaseValue != 0f)
             {
                 Debug.LogError($"[ActorStatDefinition] Definition '{DefinitionID}' must have BaseValue 0 for a creature bonus.", this);
-                return false;
-            }
-
-            if (SourceStat != null)
-            {
-                Debug.LogError($"[ActorStatDefinition] Definition '{DefinitionID}' must have no SourceStat for a creature bonus.", this);
-                return false;
-            }
-
-            if (Multiplier != 0f)
-            {
-                Debug.LogError($"[ActorStatDefinition] Definition '{DefinitionID}' must have Multiplier 0 for a creature bonus.", this);
                 return false;
             }
 

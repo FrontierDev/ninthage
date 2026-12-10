@@ -22,24 +22,7 @@ namespace Game.Shared.Runtime.Spellcasting.SpellModifiers
 
         public void Apply(SpellOverride spell, Actor actor)
         {
-            var hastePct = 0f;
-            if (Game.Shared.Runtime.Runtime.IsServer())
-            {
-                if (actor.GetComponent<ActorStatContainer>().TryGetStat("haste_pct", out var stat))
-                    hastePct = stat.EffectiveMaximum / 100f;
-            }
-            else
-            {
-                var hasteRating = actor.GetComponent<ActorStatContainer>().GetStat("haste");
-
-
-                if (hasteRating == null) return;
-
-                var level = actor.GetLevel();
-                var scaling = ActorStatDefinitionLibrary.Instance.GetDefinition("haste").Multiplier;
-                hastePct = CombatRatingHelper.RatingToPercent(hasteRating.EffectiveMaximum, level, scaling) / 100;
-            }
-            spell.CastTime *= (1 - hastePct);
+            // Legacy rating-based Haste is retired pending explicit modifiers.
         }
 
         public void Combine(ISpellModifier other) { }

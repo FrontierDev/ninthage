@@ -59,7 +59,6 @@ namespace Game.Server.Core
         {
             var container = actor.GetComponent<ActorStatContainer>();
             Recalculate(container);
-            FillAttributesToMax(container);
             ServerResourceManager.Instance.Recalculate(actor);
             SendSnapshot(actor);
         }
@@ -94,14 +93,10 @@ namespace Game.Server.Core
             }
 
             Recalculate(container);
-            FillAttributesToMax(container);
         }
 
         /// <summary>
-        /// Initializes player stats based on their race, class, and level. 
-        /// This should be called when a player first spawns in the world or when their character data is loaded. 
-        /// It sets up the base stats from the libraries, applies race and class modifiers, 
-        /// and calculates level-based growth.
+        /// Initializes player stats from authored definition baselines.
         /// </summary>
         /// <param name="actor"></param>
         public void InitializePlayerStats(Actor actor)
@@ -132,35 +127,12 @@ namespace Game.Server.Core
             for (int i = 0; i < allDefs.Count; i++)
             {
                 var def = allDefs[i];
-                float baseValue = def.BaseValueMode == ActorStatBaseValueMode.Fixed ? def.BaseValue : 0f;
+                float baseValue = def.BaseValue;
                 container.SetStat(def.DefinitionID,
                     new StatInstance(baseValue, 0, 0, 0, 0));
             }
 
-            // Apply race base stats.
-            foreach (var entry in race.BaseStats)
-            {
-                if (entry?.definition == null) continue;
-                if (container.TryGetStat(entry.definition.DefinitionID, out var existing))
-                {
-                    container.SetStat(entry.definition.DefinitionID,
-                        new StatInstance(existing.BaseValue + entry.baseValue, 0, 0, 0, 0));
-                }
-            }
-
-            // Apply class base stats.
-            foreach (var entry in playerClass.BaseStats)
-            {
-                if (entry?.definition == null) continue;
-                if (container.TryGetStat(entry.definition.DefinitionID, out var existing))
-                {
-                    container.SetStat(entry.definition.DefinitionID,
-                        new StatInstance(existing.BaseValue + entry.baseValue, 0, 0, 0, 0));
-                }
-            }
-
             Recalculate(container);
-            FillAttributesToMax(container);
         }
 
         #endregion
@@ -173,45 +145,15 @@ namespace Game.Server.Core
         {
             UpdateEquipmentModifiers(container);
 
-            var library = ActorStatDefinitionLibrary.Instance;
-            var allDefs = library.GetAllDefinitions();
-
-            // Pass 1: fixed stats
+            var allDefs = ActorStatDefinitionLibrary.Instance.GetAllDefinitions();
             for (int i = 0; i < allDefs.Count; i++)
             {
-                var def = allDefs[i];
-                if (def.BaseValueMode != ActorStatBaseValueMode.Fixed) continue;
-                if (!container.TryGetStat(def.DefinitionID, out var stat)) continue;
+                if (!container.TryGetStat(allDefs[i].DefinitionID, out var stat))
+                    continue;
                 stat.RecalculateEffectiveMax();
             }
 
-            // Pass 2: derived stats
-            for (int i = 0; i < allDefs.Count; i++)
-            {
-                var def = allDefs[i];
-                if (def.BaseValueMode != ActorStatBaseValueMode.Derived) continue;
-                if (def.SourceStat == null) continue;
-                if (!container.TryGetStat(def.DefinitionID, out var stat)) continue;
-                if (!container.TryGetStat(def.SourceStat.DefinitionID, out var source)) continue;
-
-                stat.SetBaseValue(source.EffectiveMaximum * def.Multiplier);
-                stat.RecalculateEffectiveMax();
-            }
-
-            // Pass 3: rating conversions
-            for (int i = 0; i < allDefs.Count; i++)
-            {
-                var def = allDefs[i];
-                if (def.BaseValueMode != ActorStatBaseValueMode.Rating) continue;
-                if (def.SourceStat == null) continue;
-                if (!container.TryGetStat(def.DefinitionID, out var stat)) continue;
-                if (!container.TryGetStat(def.SourceStat.DefinitionID, out var source)) continue;
-
-                int level = GetActorLevel(container); // resolve from PlayerActor or NPCStatProfile
-                float percent = CombatRatingHelper.RatingToPercent(source.EffectiveMaximum, level, def.Multiplier);
-                stat.SetBaseValue(percent);
-                stat.RecalculateEffectiveMax();
-            }
+            FillAttributesToMax(container);
         }
 
         private void UpdateEquipmentModifiers(ActorStatContainer container)
@@ -265,40 +207,6 @@ namespace Game.Server.Core
 
         #region Modifiers
 
-        private void ApplyEquipmentModifiers(ActorStatContainer container)
-        {
-            var actor = container.GetComponent<Actor>();
-            if (actor == null) return;
-
-            // Only players have equipment
-            if (actor is not PlayerActor playerActor) return;
-
-            var equipment = actor.GetComponent<PlayerEquipment>();
-            if (equipment == null) return;
-
-            // Iterate through all equipped items and collect their stat bonuses
-            foreach (var kvp in equipment.Equipment)
-            {
-                var itemInstance = kvp.Value;
-                if (itemInstance == null) continue;
-
-                var itemDef = itemInstance.BaseItem;
-                if (itemDef == null) continue;
-
-                // Extract all stats from the item definition
-                foreach (var itemStat in itemDef.Stats)
-                {
-                    if (itemStat?.Stat == null) continue;
-
-                    // Apply the stat bonus as a flat modifier
-                    if (container.TryGetStat(itemStat.Stat.DefinitionID, out var stat))
-                    {
-                        stat.SetFlatModifier(stat.FlatModifier + itemStat.Value);
-                    }
-                }
-            }
-        }
-
         /// <summary>Adds a flat and percentage modifier to an actor statistic.</summary>
         /// <param name="actor">The actor whose statistic changes.</param>
         /// <param name="statID">The statistic identifier.</param>
@@ -346,24 +254,6 @@ namespace Game.Server.Core
         #endregion
 
         #region Helpers
-        private int GetActorLevel(ActorStatContainer container)
-        {
-            // Try to resolve level from PlayerActor or NPCStatProfile. Default to 1 if not found.
-            var actor = container.GetComponent<Actor>();
-            if (actor == null) return 1;
-
-            if (actor is PlayerActor player && player.CharacterData != null)
-                return player.GetLevel();
-            else if (actor is PlayerActor playerActor && playerActor.CharacterData == null)
-                Debug.Warning($"CharacterData found on PlayerActor {actor.Name} but it was null. Defaulting level to 1.");
-
-            var npcActor = actor.GetComponent<NPCActor>();
-            if (npcActor != null)
-                return npcActor.GetLevel();
-
-            return 1;
-        }
-
         /// <summary>Sends the actor's current stat snapshot to its client.</summary>
         /// <param name="actor">The actor whose stats are sent.</param>
         public void SendSnapshot(Actor actor)
