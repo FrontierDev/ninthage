@@ -94,6 +94,10 @@ namespace Game.Shared
         /// <summary>Gets or sets the global cooldown duration.</summary>
         public float GlobalCooldownDuration = 1.0f;
 
+        [Header("Combat Settings")]
+        /// <summary>Gets or sets the shared resistance mitigation constant by attacker level.</summary>
+        public AnimationCurve ResistanceMitigationCurve = new();
+
         [Header("Server Simulation Settings")]
         [SerializeField]
         /// <summary>Gets or sets the authoritative server simulation tick duration in seconds.</summary>

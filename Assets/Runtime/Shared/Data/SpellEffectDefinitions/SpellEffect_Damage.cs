@@ -202,7 +202,7 @@ namespace Game.Shared.Data.SpellEffectDefinitions
                     : ActorStatDefinitionLibrary.Instance.GetDefinition("critical_damage").BaseValue;
                 magnitude *= Mathf.Max(0f, criticalDamage / 100f);
             }
-            damage = Mathf.RoundToInt(magnitude * CalculateMitigation(targetStats));
+            damage = Mathf.RoundToInt(magnitude * CalculateMitigation(targetStats, ctx.Caster.GetLevel()));
 
             // Subtract absorption.
             // TO DO
@@ -344,11 +344,11 @@ namespace Game.Shared.Data.SpellEffectDefinitions
             return 0.04f + 0.36f * surplus / (100f + surplus);
         }
 
-        private float CalculateMitigation(ActorStatContainer targetStats)
+        private float CalculateMitigation(ActorStatContainer targetStats, int attackerLevel)
         {
             float maxMitigation = 0f;
             for (int i = 0; i < DamageSchools.Count; i++)
-                maxMitigation = Mathf.Max(maxMitigation, DamageSchools[i].CalculateMitigation(targetStats));
+                maxMitigation = Mathf.Max(maxMitigation, DamageSchools[i].CalculateMitigation(targetStats, attackerLevel));
             return 1f - maxMitigation;
         }
 

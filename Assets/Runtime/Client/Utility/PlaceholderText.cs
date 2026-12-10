@@ -104,12 +104,8 @@ namespace Game.Client.Utility
                 return school.DisplayName;
 
             int level = ClientAccountManager.PlayerActor.GetLevel();
-            if (school.MitigationRatingStat == null) return "0.0%";
-            if (!LocalContainer.TryGetStat(school.MitigationRatingStat.DefinitionID, out var ratingStat))
-                return "0.0%";
-
-            float mitigation = CombatRatingHelper.RatingToPercent(ratingStat.EffectiveMaximum, level, school.RatingPerPercent);
-            return $"{mitigation.ToString("F1")}%";
+            float mitigation = school.CalculateMitigation(LocalContainer, level) * 100f;
+            return $"{mitigation:F1}% vs level {level}";
         }
 
         /// <summary>

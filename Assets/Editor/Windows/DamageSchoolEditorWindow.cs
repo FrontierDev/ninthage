@@ -23,14 +23,5 @@ namespace Game.Editor.Windows
             return GetAuthoringLibraryAsset<DamageSchoolDefinitionLibrary>();
         }
 
-        protected override void DrawAfterDefinitionTab(string tab, SerializedObject serializedObject)
-        {
-            if (tab != "Mitigation")
-                return;
-
-            EditorGUILayout.Space();
-            if (GUILayout.Button("Preview Scaling"))
-                RatingScalingPreviewWindow.Show(serializedObject.FindProperty("_ratingPerPercent").floatValue);
-        }
     }
 }

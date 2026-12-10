@@ -35,6 +35,8 @@ namespace Game.Shared.Data.AuraEffectDefinitions
             if (targetStats == null) return;
 
             var casterStats = ctx.Caster != null ? ctx.Caster.GetComponent<ActorStatContainer>() : null;
+            int attackerLevel = ctx.Caster != null ? ctx.Caster.GetLevel() : target.GetLevel();
+            float mitigation = CalculateMitigation(targetStats, attackerLevel);
 
             int stackCount = ctx.Definition.StackBehavior == AuraStackBehavior.IndependentDuration
                 ? ctx.Stacks
@@ -43,7 +45,7 @@ namespace Game.Shared.Data.AuraEffectDefinitions
             for (int stackIndex = 0; stackIndex < stackCount; stackIndex++)
             {
                 int stackDamage = CalculateDamage(casterStats);
-                stackDamage = Mathf.RoundToInt(stackDamage * CalculateMitigation(targetStats));
+                stackDamage = Mathf.RoundToInt(stackDamage * mitigation);
                 damage += stackDamage;
             }
             if (damage <= 0) return;
@@ -108,11 +110,11 @@ namespace Game.Shared.Data.AuraEffectDefinitions
             return Mathf.RoundToInt(damage);
         }
 
-        private float CalculateMitigation(ActorStatContainer targetStats)
+        private float CalculateMitigation(ActorStatContainer targetStats, int attackerLevel)
         {
             float maxMitigation = 0f;
             for (int i = 0; i < DamageSchools.Count; i++)
-                maxMitigation = Mathf.Max(maxMitigation, DamageSchools[i].CalculateMitigation(targetStats));
+                maxMitigation = Mathf.Max(maxMitigation, DamageSchools[i].CalculateMitigation(targetStats, attackerLevel));
             return 1f - maxMitigation;
         }
     }
