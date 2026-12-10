@@ -1,6 +1,5 @@
 using Actor = Game.Shared.Runtime.Actors.Actor;
 using Debug = Game.Shared.Utility.FormattedDebug;
-using Game.Server.Networking.Master;
 using Game.Shared;
 using Game.Shared.Data;
 using Game.Shared.Networking;
@@ -190,92 +189,6 @@ namespace Game.Server.Core
             {
                 container.EndInitialStatRestore();
             }
-        }
-
-        /// <summary>Restores current resource values and applies their explicit offline policies.</summary>
-        /// <param name="actor">The player actor whose initialized stats are updated.</param>
-        /// <param name="resources">The accepted Master resource state for the character.</param>
-        /// <param name="observedAtUtc">The single World Server UTC observation time for this resolution.</param>
-        /// <exception cref="InvalidOperationException">
-        /// Thrown when the accepted resource state or authored offline policy is invalid.
-        /// </exception>
-        internal void ApplyOfflineResourcePolicies(
-            PlayerActor actor,
-            MasterPersistenceProtocol.CharacterResourceState[] resources,
-            DateTimeOffset observedAtUtc)
-        {
-            if (actor == null)
-                throw new ArgumentNullException(nameof(actor));
-            if (resources == null || observedAtUtc.Offset != TimeSpan.Zero)
-                throw new InvalidOperationException("Invalid accepted resource state or observation timestamp.");
-
-            var container = actor.GetComponent<ActorResourceContainer>();
-            var stats = actor.GetComponent<ActorStatContainer>();
-            var library = ResourceDefinitionLibrary.Instance;
-            if (container == null || stats == null || library == null)
-                throw new InvalidOperationException($"Missing resource restoration dependency for {actor.Name}.");
-
-            ResourceDefinition health = library.GetDefinition(STAT_HEALTH);
-            if (health == null || health.OfflinePolicy != ResourceOfflinePolicy.Unchanged
-                || !container.TryGetResource(STAT_HEALTH, out _))
-                throw new InvalidOperationException("Health must be initialized and use the Unchanged offline policy.");
-
-            HashSet<string> resourceIDs = new(StringComparer.Ordinal);
-            Dictionary<string, float> pendingChanges = new(StringComparer.Ordinal);
-            foreach (MasterPersistenceProtocol.CharacterResourceState row in resources)
-            {
-                if (row == null || string.IsNullOrWhiteSpace(row.ResourceDefinitionID)
-                    || !resourceIDs.Add(row.ResourceDefinitionID)
-                    || !IsFinite(row.CurrentValue)
-                    || row.LastAuthoritativeUpdateUtc.Offset != TimeSpan.Zero)
-                    throw new InvalidOperationException("Invalid saved resource row.");
-
-                ResourceDefinition definition = library.GetDefinition(row.ResourceDefinitionID);
-                if (definition == null || !Enum.IsDefined(typeof(ResourceOfflinePolicy), definition.OfflinePolicy))
-                    throw new InvalidOperationException($"Unknown resource or invalid offline policy '{row.ResourceDefinitionID}'.");
-                if (!container.TryGetResource(row.ResourceDefinitionID, out ResourceInstance resource))
-                {
-                    Debug.Warning($"Saved resource '{row.ResourceDefinitionID}' is not applicable to {actor.Name}; durable value retained.");
-                    continue;
-                }
-
-                double elapsedSeconds = row.LastAuthoritativeUpdateUtc > observedAtUtc
-                    ? 0d : (observedAtUtc - row.LastAuthoritativeUpdateUtc).TotalSeconds;
-                double resolved = Math.Max(0d, row.CurrentValue);
-                switch (definition.OfflinePolicy)
-                {
-                    case ResourceOfflinePolicy.Unchanged:
-                        break;
-                    case ResourceOfflinePolicy.Regenerate:
-                    case ResourceOfflinePolicy.Decay:
-                        float rate;
-                        if (definition.RegenMode == ResourceRegenMode.Fixed)
-                            rate = definition.RegenPerSecond;
-                        else if (definition.RegenMode == ResourceRegenMode.Derived)
-                            rate = definition.RegenSourceStat != null
-                                && stats.TryGetStat(definition.RegenSourceStat.DefinitionID, out var source)
-                                ? source.EffectiveMaximum * definition.RegenMultiplier : 0f;
-                        else
-                            throw new InvalidOperationException($"Invalid regeneration mode for '{row.ResourceDefinitionID}'.");
-                        if (!IsFinite(rate)
-                            || (definition.OfflinePolicy == ResourceOfflinePolicy.Regenerate && rate < 0f)
-                            || (definition.OfflinePolicy == ResourceOfflinePolicy.Decay && rate > 0f))
-                            throw new InvalidOperationException($"Invalid offline rate for '{row.ResourceDefinitionID}'.");
-                        resolved += (double)rate * elapsedSeconds;
-                        break;
-                    case ResourceOfflinePolicy.Reset:
-                        resolved = definition.StartsAtZero ? 0f : resource.EffectiveMaximum;
-                        break;
-                    default:
-                        throw new InvalidOperationException($"Unknown offline policy for '{row.ResourceDefinitionID}'.");
-                }
-
-                if (!IsFinite(resolved))
-                    throw new InvalidOperationException($"Non-finite restored value for '{row.ResourceDefinitionID}'.");
-                pendingChanges.Add(row.ResourceDefinitionID,
-                    (float)Math.Max(0d, Math.Min(resource.EffectiveMaximum, resolved)));
-            }
-            container.RestoreCurrentValues(pendingChanges);
         }
 
         #endregion
@@ -533,16 +446,6 @@ namespace Game.Server.Core
                 return source.EffectiveMaximum * def.RegenMultiplier;
 
             return 0f;
-        }
-
-        private static bool IsFinite(float value)
-        {
-            return !float.IsNaN(value) && !float.IsInfinity(value);
-        }
-
-        private static bool IsFinite(double value)
-        {
-            return !double.IsNaN(value) && !double.IsInfinity(value);
         }
 
         #endregion

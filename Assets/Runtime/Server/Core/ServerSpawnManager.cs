@@ -746,7 +746,7 @@ namespace Game.Server.Core
             playerActor.transform.rotation = entryLocation.Facing;
 
             ServerStatManager.Instance.InitializePlayerStats(playerActor);
-            ServerStatManager.Instance.ApplyOfflineResourcePolicies(
+            ServerResourceManager.Instance.ApplyOfflineResourcePolicies(
                 playerActor,
                 session.PersistenceState.Resources,
                 DateTimeOffset.UtcNow);

@@ -1,3 +1,5 @@
+using Debug = Game.Shared.Utility.FormattedDebug;
+using Game.Server.Networking.Master;
 using Game.Shared.Data;
 using Game.Shared.Networking;
 using Game.Shared.Runtime.Actors;
@@ -126,6 +128,73 @@ namespace Game.Server.Core
         {
             var initialResources = ResolveNPCResources(actor);
             actor.GetComponent<ActorResourceContainer>().InitializeResources(initialResources);
+        }
+
+        /// <summary>Resolves saved current values using the initialized resources' offline policies.</summary>
+        /// <param name="actor">The player whose resources have been initialized but not admitted.</param>
+        /// <param name="resources">The accepted Master resource rows.</param>
+        /// <param name="observedAtUtc">The canonical UTC observation time.</param>
+        internal void ApplyOfflineResourcePolicies(
+            PlayerActor actor,
+            MasterPersistenceProtocol.CharacterResourceState[] resources,
+            DateTimeOffset observedAtUtc)
+        {
+            var container = actor.GetComponent<ActorResourceContainer>();
+            var stats = actor.GetComponent<ActorStatContainer>();
+            var library = ResourceDefinitionLibrary.Instance;
+
+            ResourceDefinition health = library.GetDefinition(RESOURCE_HEALTH);
+            if (health == null || health.OfflinePolicy != ResourceOfflinePolicy.Unchanged
+                || !container.TryGetResource(RESOURCE_HEALTH, out _))
+                throw new InvalidOperationException("Health must be initialized and use the Unchanged offline policy.");
+
+            Dictionary<string, float> pendingChanges = new(StringComparer.Ordinal);
+            foreach (MasterPersistenceProtocol.CharacterResourceState row in resources)
+            {
+                if (float.IsNaN(row.CurrentValue) || float.IsInfinity(row.CurrentValue)
+                    || row.LastAuthoritativeUpdateUtc.Offset != TimeSpan.Zero)
+                    throw new InvalidOperationException("Invalid saved resource value or timestamp.");
+
+                ResourceDefinition definition = library.GetDefinition(row.ResourceDefinitionID);
+                if (definition == null)
+                    throw new InvalidOperationException($"Unknown resource '{row.ResourceDefinitionID}'.");
+
+                if (!container.TryGetResource(row.ResourceDefinitionID, out ResourceInstance resource))
+                {
+                    Debug.Warning($"Saved resource '{row.ResourceDefinitionID}' is not applicable to {actor.Name}; durable value retained.");
+                    continue;
+                }
+
+                double elapsedSeconds = row.LastAuthoritativeUpdateUtc > observedAtUtc
+                    ? 0d : (observedAtUtc - row.LastAuthoritativeUpdateUtc).TotalSeconds;
+                double resolved = Math.Max(0d, row.CurrentValue);
+
+                switch (definition.OfflinePolicy)
+                {
+                    case ResourceOfflinePolicy.Unchanged:
+                        break;
+                    case ResourceOfflinePolicy.Regenerate:
+                    case ResourceOfflinePolicy.Decay:
+                        float rate = ResolveRegenRate(definition, stats);
+                        if (float.IsNaN(rate) || float.IsInfinity(rate)
+                            || (definition.OfflinePolicy == ResourceOfflinePolicy.Regenerate && rate < 0f)
+                            || (definition.OfflinePolicy == ResourceOfflinePolicy.Decay && rate > 0f))
+                            throw new InvalidOperationException($"Invalid offline rate for '{row.ResourceDefinitionID}'.");
+
+                        resolved += (double)rate * elapsedSeconds;
+                        break;
+                    case ResourceOfflinePolicy.Reset:
+                        resolved = definition.StartsAtZero ? 0f : resource.EffectiveMaximum;
+                        break;
+                    default:
+                        throw new InvalidOperationException($"Unknown offline policy for '{row.ResourceDefinitionID}'.");
+                }
+
+                pendingChanges.Add(row.ResourceDefinitionID,
+                    (float)Math.Max(0d, Math.Min(resource.EffectiveMaximum, resolved)));
+            }
+
+            container.RestoreCurrentValues(pendingChanges);
         }
 
         /// <summary>Recalculates the capacities of an initialized actor.</summary>
