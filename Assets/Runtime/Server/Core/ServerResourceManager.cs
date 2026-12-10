@@ -89,6 +89,22 @@ namespace Game.Server.Core
             _registeredActors.Remove(actor);
         }
 
+        /// <summary>Initializes a player's resources from the current authored capacities.</summary>
+        /// <param name="actor">The player whose ordinary stats and equipment are initialized.</param>
+        public void InitializePlayerResources(PlayerActor actor)
+        {
+            var initialResources = ResolvePlayerResources(actor);
+            actor.GetComponent<ActorResourceContainer>().InitializeResources(initialResources);
+        }
+
+        /// <summary>Initializes an NPC's resources from its authored resource capacities.</summary>
+        /// <param name="actor">The NPC whose ordinary stats are initialized.</param>
+        public void InitializeNPCResources(NPCActor actor)
+        {
+            var initialResources = ResolveNPCResources(actor);
+            actor.GetComponent<ActorResourceContainer>().InitializeResources(initialResources);
+        }
+
         private Dictionary<string, ResourceInstance> ResolvePlayerResources(PlayerActor actor)
         {
             var definition = ClassDefinitionLibrary.Instance.GetDefinition(actor.CharacterData.ClassID);
