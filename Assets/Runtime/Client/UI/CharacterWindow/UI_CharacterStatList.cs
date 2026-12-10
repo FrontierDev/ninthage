@@ -1,7 +1,9 @@
 using Game.Shared;
 using Game.Shared.Data;
+using Game.Shared.Networking;
 using Game.Shared.Runtime.Actors;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.Serialization;
 
@@ -35,38 +37,57 @@ namespace Game.Client.UI
         [SerializeField] private List<ActorStatDefinition> _focusStatDefinitions = new();
         [FormerlySerializedAs("relevantStatDefinitions")]
         [SerializeField] private List<ActorStatDefinition> _relevantStatDefinitions = new();
+        private IReadOnlyList<DataDefinition> _focusDefinitions = System.Array.Empty<DataDefinition>();
+        private IReadOnlyList<ClassResourceCurve> _resourceCurves = System.Array.Empty<ClassResourceCurve>();
+        private Actor _boundActor;
         private ActorStatContainer _currentStats;
+        private ActorResourceContainer _currentResources;
 
         protected override void Awake()
         {
             _instance = this;
 
-            Game.Shared.Networking.StatEndpoint.onStatsUpdated += OnStatsUpdated;
-            Game.Shared.Networking.ActorEndpoint.onPlayerActorAssigned += OnPlayerActorAssigned;
+            StatEndpoint.onStatsUpdated += OnStatsUpdated;
+            ActorEndpoint.onPlayerActorAssigned += OnPlayerActorAssigned;
+            ResourceEndpoint.onResourcesUpdated += OnResourcesUpdated;
+            ActorEndpoint.onActorOwnerChanged += OnActorOwnerChanged;
 
             base.Awake();
+            OnPlayerActorAssigned(ClientAccountManager.PlayerActor);
+        }
+
+        private void OnDestroy()
+        {
+            StatEndpoint.onStatsUpdated -= OnStatsUpdated;
+            ActorEndpoint.onPlayerActorAssigned -= OnPlayerActorAssigned;
+            ResourceEndpoint.onResourcesUpdated -= OnResourcesUpdated;
+            ActorEndpoint.onActorOwnerChanged -= OnActorOwnerChanged;
+            if (_instance == this)
+                _instance = null;
         }
 
         private void OnPlayerActorAssigned(Actor actor)
         {
-            // Which stats should the focus stats panel display? This comes from
-            // the character's class definition.
-            var charClassID = ClientAccountManager.GetCharacterData()?.ClassID;
-            var def = ClassDefinitionLibrary.Instance.GetDefinition(charClassID);
-
-            _focusStatDefinitions = def.FocusStats as List<ActorStatDefinition> ?? new();
-            _relevantStatDefinitions = def.RelevantStats as List<ActorStatDefinition> ?? new();
-            PopulateList(forceClear: true);
-
-            if (ClientAccountManager.PlayerActor != null)
+            _boundActor = actor;
+            _currentStats = actor != null ? actor.GetComponent<ActorStatContainer>() : null;
+            _currentResources = actor != null ? actor.GetComponent<ActorResourceContainer>() : null;
+            if (actor != null)
             {
-                var stats = ClientAccountManager.PlayerActor.GetComponent<ActorStatContainer>();
-                if (stats != null)
-                {
-                    _currentStats = stats;
-                    Refresh();
-                }
+                var definition = ClassDefinitionLibrary.Instance.GetDefinition(
+                    ClientAccountManager.GetCharacterData().ClassID);
+                _focusDefinitions = definition.FocusDefinitions;
+                _resourceCurves = definition.ResourceCurves;
+                _relevantStatDefinitions = new List<ActorStatDefinition>(definition.RelevantStats);
             }
+            else
+            {
+                _focusDefinitions = System.Array.Empty<DataDefinition>();
+                _resourceCurves = System.Array.Empty<ClassResourceCurve>();
+                _relevantStatDefinitions.Clear();
+            }
+
+            PopulateList(true);
+            Refresh();
         }
 
 
@@ -75,24 +96,38 @@ namespace Game.Client.UI
         {
             base.Refresh();
 
-            if (_currentStats == null) return;
-
             foreach (var entry in currentEntries)
             {
-                if ((UI_CharacterStatEntry)entry is UI_CharacterStatEntry statEntry)
+                if (entry is UI_CharacterStatEntry statEntry)
                 {
                     statEntry.Refresh(_currentStats);
+                    statEntry.Refresh(_currentResources);
                 }
             }
         }
 
         private void OnStatsUpdated(Actor actor, ActorStatContainer statContainer)
         {
-            // Only update for the player's own actor.
-            if (ClientAccountManager.PlayerActor == null) return;
-            if (actor.ID != ClientAccountManager.PlayerActor.ID) return;
+            if (actor != _boundActor || actor != ClientAccountManager.PlayerActor)
+                return;
             _currentStats = statContainer;
             Refresh();
+        }
+
+        private void OnResourcesUpdated(Actor actor, ActorResourceContainer resources)
+        {
+            if (actor != _boundActor || actor != ClientAccountManager.PlayerActor)
+                return;
+
+            _currentResources = resources;
+            Refresh();
+        }
+
+        private void OnActorOwnerChanged(Actor actor)
+        {
+            if (actor == _boundActor
+                && (!actor.Owner.HasValue || actor.Owner.Value != PurrNet.NetworkManager.main.localPlayer))
+                OnPlayerActorAssigned(null);
         }
 
         private void ClearEntries()
@@ -109,25 +144,35 @@ namespace Game.Client.UI
         /// </summary>
         public void PopulateList(bool forceClear = false)
         {
-            if (ClientAccountManager.PlayerActor == null) return;
-
             if (forceClear)
-            {
                 ClearEntries();
-            }
+            if (_boundActor == null)
+                return;
 
             int index = 0;
-            foreach (var statDef in _statDefinitions)
+            foreach (var curve in _resourceCurves)
             {
-                if (!_focusStatDefinitions.Contains(statDef) && !_relevantStatDefinitions.Contains(statDef))
+                ResourceDefinition resource = curve.Resource;
+                if (resource.ReplicationMode == ResourceReplicationMode.Server)
                     continue;
 
-                var entryObj = Instantiate(_statEntryPrefab, _container.transform);
-                var entry = entryObj.GetComponent<UI_CharacterStatEntry>();
-                entry.Initialize(statDef, index);
+                var entry = Instantiate(_statEntryPrefab, _container.transform)
+                    .GetComponent<UI_CharacterStatEntry>();
+                entry.Initialize(resource, index++);
                 entry.Register(this);
-                currentEntries.Add(entry);
-                index++;
+            }
+
+            foreach (var statDef in _statDefinitions)
+            {
+                if (statDef == null || statDef.Category == ActorStatCategory.Resource)
+                    continue;
+                if (!_focusDefinitions.Contains(statDef) && !_relevantStatDefinitions.Contains(statDef))
+                    continue;
+
+                var entry = Instantiate(_statEntryPrefab, _container.transform)
+                    .GetComponent<UI_CharacterStatEntry>();
+                entry.Initialize(statDef, index++);
+                entry.Register(this);
             }
         }
     }

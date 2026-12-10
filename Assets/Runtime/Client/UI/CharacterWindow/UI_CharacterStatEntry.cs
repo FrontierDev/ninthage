@@ -26,6 +26,7 @@ namespace Game.Client.UI
         /// Stores the <c>statDefinition</c> value.
         /// </summary>
         public ActorStatDefinition statDefinition;
+        private ResourceDefinition _resourceDefinition;
         private int _index;
 
         /// <summary>
@@ -42,42 +43,52 @@ namespace Game.Client.UI
         /// </summary>
         public void Refresh(ActorStatContainer statContainer)
         {
-            var statEntry = statContainer.GetStat(statDefinition.DefinitionID);
-            if (statEntry != null)
-            {
-                if (statDefinition.Category == ActorStatCategory.Resource)
-                {
-                    _currentValueText.text = statEntry.EffectiveMaximum.ToString("0");
-                }
-                else
-                {
-                    _currentValueText.text = statEntry.CurrentValue.ToString("0");
-                }
-            }
+            if (statDefinition != null && statContainer != null
+                && statContainer.TryGetStat(statDefinition.DefinitionID, out var stat))
+                _currentValueText.text = stat.CurrentValue.ToString("0");
+        }
+
+        /// <summary>Refreshes the typed resource row from replicated values.</summary>
+        public void Refresh(ActorResourceContainer resources)
+        {
+            if (_resourceDefinition == null)
+                return;
+
+            _currentValueText.text = resources != null
+                && resources.TryGetResource(_resourceDefinition.DefinitionID, out var resource)
+                ? resource.EffectiveMaximum.ToString("0")
+                : "—";
         }
 
         /// <inheritdoc/>
         public override void Initialize(ActorStatDefinition _statDefinition, int _index)
         {
-            // Metadata setup.
             this._index = _index;
             statDefinition = _statDefinition;
+            _resourceDefinition = null;
+            InitializePresentation(statDefinition.DisplayName, statDefinition.Icon);
+            _currentValueText.text = "0";
+        }
 
-            // UI setup.
-            _statNameText.text = statDefinition.DisplayName;
-            _currentValueText.text = "0"; // Will be updated when stats are received.
+        /// <summary>Initializes a row for an explicitly authored resource.</summary>
+        public void Initialize(ResourceDefinition definition, int index)
+        {
+            _index = index;
+            statDefinition = null;
+            _resourceDefinition = definition;
+            InitializePresentation(definition.DisplayName, definition.Icon);
+        }
 
-            if (_statIcon == null) return;
+        private void InitializePresentation(string displayName, Sprite icon)
+        {
+            _statNameText.text = displayName;
+            _currentValueText.text = "—";
+            if (_statIcon == null)
+                return;
 
-            if (statDefinition.Icon == null)
-            {
-                _statIcon.gameObject.SetActive(false);
-            }
-            else
-            {
-                _statIcon.gameObject.SetActive(true);
-                _statIcon.sprite = statDefinition.Icon;
-            }
+            _statIcon.gameObject.SetActive(icon != null);
+            if (icon != null)
+                _statIcon.sprite = icon;
         }
 
         /// <inheritdoc/>
@@ -95,7 +106,7 @@ namespace Game.Client.UI
                 string.Empty,
                 new UI_TooltipLine[]
                 {
-                    new UI_TooltipLine { text = new string[] { PlaceholderText.ResolveAll(statDefinition.Description) } },
+                    new UI_TooltipLine { text = new string[] { PlaceholderText.ResolveAll(_resourceDefinition != null ? _resourceDefinition.Description : statDefinition.Description) } },
                 },
                 string.Empty,
                 null

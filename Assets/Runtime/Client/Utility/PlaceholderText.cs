@@ -12,7 +12,7 @@ namespace Game.Client.Utility
     /// <summary>
     /// Resolves $Category.ID$ placeholders in text strings.
     /// Register custom handlers per category using RegisterResolver.
-    /// The "stat" category is built-in; set LocalContainer to resolve live values.
+    /// The "stat" category uses LocalContainer; $resource.ID$ resolves a typed effective maximum.
     /// </summary>
     public static class PlaceholderText
     {
@@ -54,6 +54,9 @@ namespace Game.Client.Utility
             if (category == "stat")
                 return ResolveStat(id);
 
+            if (category == "resource")
+                return ResolveResource(id);
+
             if (category == "mit")
                 return ResolveMitigation(id);
 
@@ -67,6 +70,8 @@ namespace Game.Client.Utility
         {
             var def = ActorStatDefinitionLibrary.Instance.GetDefinition(id);
             if (def == null) return $"$PH ERROR: {id}$";
+            if (def.Category == ActorStatCategory.Resource)
+                return ResolveResource(id);
 
             if (LocalContainer == null)
                 return def.DisplayName;
@@ -88,6 +93,22 @@ namespace Game.Client.Utility
                 return def.DisplayName;
 
             return stat.EffectiveMaximum.ToString("F1");
+        }
+
+        private static string ResolveResource(string id)
+        {
+            var definition = ResourceDefinitionLibrary.Instance.GetDefinition(id);
+            if (definition == null)
+                return $"$PH ERROR: {id}$";
+
+            Actor actor = ClientAccountManager.PlayerActor;
+            if (actor == null)
+                return definition.DisplayName;
+
+            var resources = actor.GetComponent<ActorResourceContainer>();
+            return resources.TryGetResource(id, out var resource)
+                ? resource.EffectiveMaximum.ToString("F1")
+                : definition.DisplayName;
         }
 
         private static string ResolveMitigation(string id)

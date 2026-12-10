@@ -86,6 +86,9 @@ namespace Game.Client.Utility
 
             foreach (var stat in item.BaseItem.Stats)
             {
+                if (stat.Stat.Category == ActorStatCategory.Resource)
+                    continue;
+
                 var plusString = stat.Value > 0 ? "+" : "";
                 if (stat.Value < 0)
                     plusString = "-"; // Don't show plus for negative stats
@@ -95,6 +98,15 @@ namespace Game.Client.Utility
                 var statLine = new UI_TooltipLine()
                 { text = new string[] { $"{plusString}{stat.Value} {stat.Stat.DisplayName}" } };
                 lines.Add(statLine);
+            }
+
+            foreach (var entry in item.BaseItem.ResourceCapacityBonuses)
+            {
+                string sign = entry.Value >= 0f ? "+" : string.Empty;
+                lines.Add(new UI_TooltipLine
+                {
+                    text = new string[] { $"{sign}{entry.Value} {entry.Resource.DisplayName}" }
+                });
             }
 
             return lines.ToArray();
