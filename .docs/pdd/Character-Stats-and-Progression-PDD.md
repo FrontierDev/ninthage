@@ -643,7 +643,7 @@ Fixed or event-driven player resources still declare their intrinsic capacity wi
 
 Health Recovery and Mana Recovery have class-authored intrinsic in-combat and out-of-combat rates based on intrinsic resource capacity, plus additive equipment/talent/consumable contributions. The reference rates are 0.25% intrinsic capacity per second in combat and 0.75% outside combat (three times the intrinsic combat rate). Equipment Recovery is expressed as resource units per five seconds and is equally effective in both states. Actual tick scheduling is implementation detail. Other class resources may author their own recovery or decay behaviour.
 
-Injury Recovery has **no intrinsic contribution in either state**. It comes only from equipment, talents and consumables; Injury Healing is the separate active removal mechanism. No automatic out-of-combat or offline Injury decay. Death/reset and offline treatment of explicitly granted Recovery remain open. Health Recovery is provisionally subject to Injury's healing penalty and does not remove Injury. Avoid rapid combat resets in PvP; consumables and active healing remain important.
+Injury Recovery has **no intrinsic contribution in either state**. It comes only from equipment, talents and consumables and removes absolute Injury in units per five seconds while online and alive; Injury Healing is the separate active removal mechanism. No automatic out-of-combat or offline Injury decay, even with explicitly granted Injury Recovery. Death clears Injury; resurrection begins at zero. Logout, world transfer and ending combat do not reset it. Both intrinsic and explicit Health Recovery are suppressed by the pre-tick Injury/maximum Health fraction; apply Health Recovery before Injury Recovery in the existing cadence. Health Recovery does not remove Injury; Mana Recovery is unaffected. See Combat System PDD §17.
 
 Reference equipment at level 70: 50 Health Recovery and 20 Mana Recovery per five seconds. Injury Recovery is Rare: ordinarily zero, moderate investment 2, focused 5, dedicated 10, extreme 15 per five seconds (not caps). At level 70, 2700 intrinsic/9000 total Health and 3600 intrinsic/6000 total Mana yield 16.75/30.25 HP/s and 13/31 Mana/s in/out of combat including reference equipment. Full-pool recovery outside combat is approximately 298 s and 194 s respectively, before Injury or other effects.
 
@@ -732,7 +732,7 @@ Raid tier T=0 denotes level-70 pre-raid equipment. Target boss Attack/Defence an
 
 ### 38.1 Raid-tier reference checkpoints (provisional)
 
-Tier 30 is a long-horizon sensitivity check, not a content limit. Equipment Power, Heavy Physical Resistance, standard maximum Health/Mana and Recovery follow the additive magnitude reference; tank Defence follows the standard Attack column, not the standard Health column. Injury removal assumes continuous reference raw HPS, existing Injury and no overhealing/eligibility restriction; it is a capacity estimate, not guaranteed sustainable output. Last column is full-pool out-of-combat recovery in seconds (Health / Mana), ignoring Injury.
+Tier 30 is a long-horizon sensitivity check, not a content limit. Equipment Power, Heavy Physical Resistance, standard maximum Health/Mana and Recovery follow the additive magnitude reference; tank Defence follows the standard Attack column, not the standard Health column. Injury removal assumes continuous reference raw HPS, existing Injury and eligible positive raw healing (overhealing does not prevent removal); it is a capacity estimate, not guaranteed sustainable output. Last column is full-pool out-of-combat recovery in seconds (Health / Mana), ignoring Injury.
 
 | Tier | Boss proficiency | Standard player Attack / tank Defence | Injury Healing | Standard Health | Mana | Equipment Power | Heavy Physical Resistance | Raw DPS/HPS | Injury removal/min | Recovery seconds HP / Mana |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -749,7 +749,7 @@ Tier-entry validation: a standard T0 attacker with Attack 370 has 10% conditiona
 
 ## 39. Conversion Reference
 
-Combat System PDD owns the actual resolution rules and prototype formulas. Hit is 100% at parity; critical baseline 4%, diminishing surplus conversion approaches 40%, with class-specific efficiency applied before conversion. Resistance conversion is shared across schools, with provisional K=1500 at 70; during levelling K(L)=1500*max(0.015,g(L)) based on actual attacker level (not effective raid proficiency). No additional level-difference hit penalty. Previous independent rating exponent is not the new combat formula. Fixed endgame constants do not rise with raid tier. Injury Healing uses the provisional 0.10*R/(R+4000) conversion. All candidate constants and item costs must be validated against rotation-level, raid, PvP and levelling models.
+Combat System PDD owns the actual resolution rules and prototype formulas. Hit is 100% at parity; critical baseline 4%, diminishing surplus conversion approaches 40%, with class-specific efficiency applied before conversion. Resistance conversion is shared across schools, with provisional K=1500 at 70; during levelling K(L)=1500*max(0.015,g(L)) based on actual attacker level (not effective raid proficiency). No additional level-difference hit penalty. Previous independent rating exponent is not the new combat formula. Fixed endgame constants do not rise with raid tier. Injury Healing uses the authorable conversion A*R/(R+K), with initial reference A=0.10 and K=4000 in Game Configuration. It removes Injury from raw positive healing independently of Health restored. All candidate constants and item costs must be validated against rotation-level, raid, PvP and levelling models.
 
 ---
 
@@ -1206,7 +1206,7 @@ Preserve resource IDs (`health`, `mana` and class-specific IDs), existing asset 
 
 ### 58.3 Derived resource recovery
 
-Health Recovery and Mana Recovery derive from intrinsic resource capacity and authored combat/rest rates (§35); additive equipment/talent/consumable recovery remains. Injury Recovery has no intrinsic contribution. Do not create recovery resource level tables or change regen scheduling by assumption.
+Health Recovery and Mana Recovery derive from intrinsic resource capacity and authored combat/rest rates (§35); additive equipment/talent/consumable recovery remains. Injury Recovery has no intrinsic contribution. Injury itself is a typed resource with capacity derived from effective maximum Health and the authored player/NPC cap fraction (Combat System PDD §17); it has no independent class progression curve or equipment capacity budget. Do not create recovery resource level tables or change regen scheduling by assumption.
 
 ### 58.4 Multiple derived sources
 
