@@ -160,6 +160,9 @@ namespace Game.Client.UI
                         case CombatLogResultType.Miss:
                             content = "Miss";
                             break;
+                        case CombatLogResultType.Defended:
+                            content = "Defended";
+                            break;
                         case CombatLogResultType.Dodged:
                             content = "Dodge";
                             break;

@@ -38,6 +38,8 @@ namespace Game.Shared.Data.SpellEffectDefinitions
         public SpellDamageType DamageType = SpellDamageType.Spell;
         /// <summary>Gets or sets whether the effect bypasses hit checks.</summary>
         public bool AlwaysHits = false;
+        /// <summary>Gets or sets whether this damage can critically hit.</summary>
+        public bool CanCrit = true;
 
         /// <summary>Gets or sets whether damage uses a projectile.</summary>
         public bool UsesProjectile = false;
@@ -61,11 +63,6 @@ namespace Game.Shared.Data.SpellEffectDefinitions
         /// <summary>Gets the target events raised by this effect.</summary>
         public override List<SpellActorEvent> TargetEvents => _targetEvents;
 
-        private const string StatDodgeChance = "dodge_chance";
-        private const string StatParryChance = "parry_chance";
-        private const string StatBlockChance = "block_chance";
-        private const string StatSpellResistance = "spell_resistance";
-        private const string StatSpellExpertise = "spell_expertise";
         private const string StatHealth = "health";
 
         /// <summary>Creates a copy of this effect.</summary>
@@ -77,6 +74,7 @@ namespace Game.Shared.Data.SpellEffectDefinitions
             clone.HitType = this.HitType;
             clone.DamageType = this.DamageType;
             clone.AlwaysHits = this.AlwaysHits;
+            clone.CanCrit = this.CanCrit;
             clone.UsesProjectile = this.UsesProjectile;
             clone.ProjectileAddressablePath = this.ProjectileAddressablePath;
             clone.ProjectileSpeed = this.ProjectileSpeed;
@@ -161,10 +159,26 @@ namespace Game.Shared.Data.SpellEffectDefinitions
         {
             ActorEndpoint.onServerHostileCombatActivity?.Invoke(ctx.Caster, target);
             var targetStats = target.GetComponent<ActorStatContainer>();
-            int casterLevel = casterStats.GetComponent<Actor>().GetLevel();
-            int targetLevel = target.GetLevel();
+            var (attackID, defenceID) = DamageType switch
+            {
+                SpellDamageType.Melee => ("melee_attack", "bonus_melee_defence"),
+                SpellDamageType.Ranged => ("ranged_attack", "bonus_ranged_defence"),
+                SpellDamageType.Spell => ("spell_attack", "bonus_spell_defence"),
+                _ => throw new System.ArgumentOutOfRangeException(nameof(DamageType), DamageType, "Invalid damage type.")
+            };
+            float attack = GetFamilyAttack(ctx.Caster, casterStats, attackID);
+            string attackBonusID = GetCreatureBonusStatID(target.GetCreatureType(), true);
+            string defenceBonusID = GetCreatureBonusStatID(ctx.Caster.GetCreatureType(), false);
+            if (attackBonusID != null)
+                attack += ReadStat(casterStats, attackBonusID);
+            float defence = ReadStat(targetStats, "defence") + ReadStat(targetStats, defenceID);
+            if (defenceBonusID != null)
+                defence += ReadStat(targetStats, defenceBonusID);
+            attack = Mathf.Max(0f, attack);
+            defence = Mathf.Max(0f, defence);
+            float hitProbability = GetHitProbability(attack, defence);
 
-            if (!IsHit(casterStats, casterLevel, targetLevel))
+            if (!AlwaysHits && hitProbability < 1f && Random.value >= hitProbability)
             {
                 ctx.Caster.PublishCombatLogToObservers(new CombatLogEntry
                 {
@@ -172,34 +186,23 @@ namespace Game.Shared.Data.SpellEffectDefinitions
                     Target = target,
                     Amount = 0,
                     EntryType = CombatHistoryEntryType.Damage,
-                    ResultType = CombatLogResultType.Miss,
+                    ResultType = CombatLogResultType.Defended,
                     HitType = HitType,
                     DamageTypes = DamageSchools
                 });
                 return;
             }
 
-            if (IsResisted(casterStats, targetStats, out var resistResult))
-            {
-                ctx.Caster.PublishCombatLogToObservers(new CombatLogEntry
-                {
-                    Source = ctx.Caster,
-                    Target = target,
-                    Amount = 0,
-                    EntryType = CombatHistoryEntryType.Damage,
-                    ResultType = resistResult,
-                    HitType = HitType,
-                    DamageTypes = DamageSchools
-                });
-                return;
-            }
-
-            damage = Mathf.RoundToInt(damage * CalculateMitigation(targetStats));
-
-            // Check for critical hit
-            bool isCrit = IsCriticalHit(casterStats, targetStats, casterLevel, targetLevel);
+            bool isCrit = CanCrit && Random.value < GetCriticalProbability(attack, defence);
+            float magnitude = damage;
             if (isCrit)
-                damage = Mathf.RoundToInt(damage * GameConfigurationManager.Config.CritDamageMultiplier);
+            {
+                float criticalDamage = casterStats.TryGetStat("critical_damage", out var criticalStat)
+                    ? criticalStat.CurrentValue
+                    : ActorStatDefinitionLibrary.Instance.GetDefinition("critical_damage").BaseValue;
+                magnitude *= Mathf.Max(0f, criticalDamage / 100f);
+            }
+            damage = Mathf.RoundToInt(magnitude * CalculateMitigation(targetStats));
 
             // Subtract absorption.
             // TO DO
@@ -269,28 +272,76 @@ namespace Game.Shared.Data.SpellEffectDefinitions
             }
         }
 
-        private bool IsHit(ActorStatContainer casterStats, int casterLevel, int targetLevel)
+        private static float ReadStat(ActorStatContainer stats, string id) =>
+            stats.TryGetStat(id, out var stat) ? stat.CurrentValue : 0f;
+
+        private float GetFamilyAttack(Actor caster, ActorStatContainer stats, string attackID)
         {
-            if (AlwaysHits) return true;
+            if (caster is not PlayerActor player
+                || DamageType == SpellDamageType.Spell
+                || WeaponDamageMode is not (SpellWeaponDamageMode.MainHand or SpellWeaponDamageMode.OffHand)
+                || !stats.TryGetStat(attackID, out var family))
+                return ReadStat(stats, attackID);
 
-            ActorStatDefinition hitChanceStat = DamageType switch
+            var equipment = player.GetComponent<PlayerEquipment>();
+            var experience = player.GetComponent<PlayerExperience>();
+            var slot = WeaponDamageMode == SpellWeaponDamageMode.MainHand ? ItemSlot.MainHand : ItemSlot.OffHand;
+            int skillLevel = 0;
+            if (equipment.TryGetItem(slot, out var item) && item?.BaseItem != null
+                && item.BaseItem.ItemType == ItemType.Weapon)
             {
-                SpellDamageType.Melee => GameConfigurationManager.Config.MeleeHitChanceStat,
-                SpellDamageType.Ranged => GameConfigurationManager.Config.RangedHitChanceStat,
-                SpellDamageType.Spell => GameConfigurationManager.Config.SpellHitChanceStat,
-                _ => null
-            };
+                var type = item.BaseItem.WeaponType;
+                bool matches = DamageType == SpellDamageType.Ranged
+                    ? type is ItemWeaponType.Bow or ItemWeaponType.Crossbow or ItemWeaponType.Gun
+                    : type is ItemWeaponType.Sword or ItemWeaponType.Axe or ItemWeaponType.Mace
+                        or ItemWeaponType.Dagger or ItemWeaponType.Staff;
+                if (matches)
+                {
+                    skillLevel = 1;
+                    foreach (var skill in experience.WeaponSkills)
+                    {
+                        if (skill.WeaponType != type)
+                            continue;
+                        skillLevel = skill.Level;
+                        break;
+                    }
+                }
+            }
 
-            float hitPercent = hitChanceStat != null
-                ? casterStats.GetStat(hitChanceStat.DefinitionID)?.CurrentValue ?? 0f
-                : 0f;
+            return (2f * skillLevel + family.FlatModifier) * (1f + family.PercentModifier);
+        }
 
-            var config = GameConfigurationManager.Config;
-            int levelDiff = Mathf.Max(0, targetLevel - casterLevel);
-            float missChance = config.BaseMissChance + (levelDiff * config.MissChancePerLevelPenalty) - hitPercent;
-            missChance = Mathf.Clamp(missChance, 0f, config.MaximumMissChance);
+        private static string GetCreatureBonusStatID(CreatureType type, bool attack) => type switch
+        {
+            CreatureType.Aberration => attack ? "attack_vs_aberration" : "defence_vs_aberration",
+            CreatureType.Beast => attack ? "attack_vs_beast" : "defence_vs_beast",
+            CreatureType.Celestial => attack ? "attack_vs_celestial" : "defence_vs_celestial",
+            CreatureType.Construct => attack ? "attack_vs_construct" : "defence_vs_construct",
+            CreatureType.Dragon => attack ? "attack_vs_dragon" : "defence_vs_dragon",
+            CreatureType.Elemental => attack ? "attack_vs_elemental" : "defence_vs_elemental",
+            CreatureType.Fey => attack ? "attack_vs_fey" : "defence_vs_fey",
+            CreatureType.Fiend => attack ? "attack_vs_fiend" : "defence_vs_fiend",
+            CreatureType.Giant => attack ? "attack_vs_giant" : "defence_vs_giant",
+            CreatureType.Humanoid => attack ? "attack_vs_humanoid" : "defence_vs_humanoid",
+            CreatureType.Monstrosity => attack ? "attack_vs_monstrosity" : "defence_vs_monstrosity",
+            CreatureType.Ooze => attack ? "attack_vs_ooze" : "defence_vs_ooze",
+            CreatureType.Plant => attack ? "attack_vs_plant" : "defence_vs_plant",
+            CreatureType.Undead => attack ? "attack_vs_undead" : "defence_vs_undead",
+            _ => null
+        };
 
-            return Random.value * 100f >= missChance;
+        private static float GetHitProbability(float attack, float defence)
+        {
+            if (attack >= defence)
+                return 1f;
+            float ratio = attack / defence;
+            return 0.05f + 0.95f * ratio * ratio;
+        }
+
+        private static float GetCriticalProbability(float attack, float defence)
+        {
+            float surplus = Mathf.Max(0f, attack - defence);
+            return 0.04f + 0.36f * surplus / (100f + surplus);
         }
 
         private float CalculateMitigation(ActorStatContainer targetStats)
@@ -301,106 +352,5 @@ namespace Game.Shared.Data.SpellEffectDefinitions
             return 1f - maxMitigation;
         }
 
-        private bool IsResisted(ActorStatContainer casterStats, ActorStatContainer targetStats, out CombatLogResultType resultType)
-        {
-            resultType = CombatLogResultType.Miss;
-
-            switch (DamageType)
-            {
-                case SpellDamageType.Melee:
-                    {
-                        float dodge = targetStats.TryGetStat(StatDodgeChance, out var dodgeStat) ? dodgeStat.CurrentValue : 5f;
-                        float parry = targetStats.TryGetStat(StatParryChance, out var parryStat) ? parryStat.CurrentValue : 5f;
-                        float block = targetStats.TryGetStat(StatBlockChance, out var blockStat) ? blockStat.CurrentValue : 5f;
-                        float total = dodge + parry + block;
-                        if (total <= 0f) return false;
-
-                        float pick = Random.value * total;
-                        float chance;
-                        if (pick < dodge)
-                        {
-                            resultType = CombatLogResultType.Dodged;
-                            chance = dodge;
-                        }
-                        else if (pick < dodge + parry)
-                        {
-                            resultType = CombatLogResultType.Parried;
-                            chance = parry;
-                        }
-                        else
-                        {
-                            resultType = CombatLogResultType.Blocked;
-                            chance = block;
-                        }
-
-                        return Random.value * 100f < chance;
-                    }
-
-                case SpellDamageType.Ranged:
-                    {
-                        float dodge = targetStats.TryGetStat(StatDodgeChance, out var dodgeStat) ? dodgeStat.CurrentValue : 5f;
-                        float block = targetStats.TryGetStat(StatBlockChance, out var blockStat) ? blockStat.CurrentValue : 5f;
-                        float total = dodge + block;
-                        if (total <= 0f) return false;
-
-                        float pick = Random.value * total;
-                        float chance;
-                        if (pick < dodge)
-                        {
-                            resultType = CombatLogResultType.Dodged;
-                            chance = dodge;
-                        }
-                        else
-                        {
-                            resultType = CombatLogResultType.Blocked;
-                            chance = block;
-                        }
-
-                        return Random.value * 100f < chance;
-                    }
-
-                case SpellDamageType.Spell:
-                    {
-                        float resist = targetStats.TryGetStat(StatSpellResistance, out var resistStat) ? resistStat.CurrentValue : 5f;
-                        float expertise = casterStats.TryGetStat(StatSpellExpertise, out var expertiseStat) ? expertiseStat.CurrentValue : 5f;
-                        float finalResist = Mathf.Clamp(resist - expertise, 0f, 100f);
-                        if (Random.value * 100f < finalResist)
-                        {
-                            resultType = CombatLogResultType.Resisted;
-                            return true;
-                        }
-                        return false;
-                    }
-            }
-
-            return false;
-        }
-
-        private bool IsCriticalHit(ActorStatContainer casterStats, ActorStatContainer targetStats, int casterLevel, int targetLevel)
-        {
-            ActorStatDefinition critChanceStat = DamageType switch
-            {
-                SpellDamageType.Melee => GameConfigurationManager.Config.MeleeCritChanceStat,
-                SpellDamageType.Ranged => GameConfigurationManager.Config.RangedCritChanceStat,
-                SpellDamageType.Spell => GameConfigurationManager.Config.SpellCritChanceStat,
-                _ => null
-            };
-
-            var config = GameConfigurationManager.Config;
-            float critPercent = critChanceStat != null
-                ? casterStats.GetStat(critChanceStat.DefinitionID)?.CurrentValue ?? 0f
-                : 0f;
-
-            float critResistance = config.CritResistanceStat != null
-                ? targetStats.GetStat(config.CritResistanceStat.DefinitionID)?.CurrentValue ?? 0f
-                : 0f;
-            critPercent = Mathf.Max(0f, critPercent - critResistance);
-
-            int levelDiff = Mathf.Max(0, targetLevel - casterLevel);
-            float critChance = config.BaseCritChance + critPercent - (levelDiff * config.CritChancePerLevelPenalty);
-            critChance = Mathf.Clamp(critChance, 0f, 100f);
-
-            return Random.value * 100f < critChance;
-        }
     }
 }

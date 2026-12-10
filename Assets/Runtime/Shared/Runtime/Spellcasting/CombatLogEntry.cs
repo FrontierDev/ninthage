@@ -28,7 +28,8 @@ namespace Game.Shared.Runtime.Spellcasting
         Blocked,
         Resisted,
         Absorbed,
-        Reflected
+        Reflected,
+        Defended = 10
     }
 
     [System.Serializable]
