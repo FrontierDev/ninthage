@@ -27,7 +27,6 @@ MonoBehaviour:
     flatPerLevel: 1
   - stat: {fileID: 11400000, guid: b5494d9af5176d34e85916b29ff7fe8f, type: 2}
     flatPerLevel: 13
-  _resourceBases: []
   _baseStats:
   - definition: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
     baseValue: 3
@@ -128,12 +127,6 @@ MonoBehaviour:
     levelRequirement: 0
   - spell: {fileID: 11400000, guid: d627f7f6bdadf394c995cbd05a7ca084, type: 2}
     levelRequirement: 0
-  _focusStats:
-  - {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
-  - {fileID: 11400000, guid: 52b7c28d0182dc141b9da4fe0624a65c, type: 2}
-  - {fileID: 11400000, guid: 175853e989f895a4a91c548545324ba9, type: 2}
-  - {fileID: 11400000, guid: bf3b98b0d0749db4c9c8026287687381, type: 2}
-  - {fileID: 11400000, guid: b5494d9af5176d34e85916b29ff7fe8f, type: 2}
   _focusDefinitions:
   - {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
   - {fileID: 11400000, guid: 52b7c28d0182dc141b9da4fe0624a65c, type: 2}

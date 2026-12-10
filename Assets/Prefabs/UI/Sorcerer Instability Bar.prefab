@@ -103,4 +103,3 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Client::Game.Client.UI.UI_InstabilityBar
   _canvasGroup: {fileID: 3861723782957822087}
   graphics: {fileID: 3322520808761353160}
-  _playerStatContainer: {fileID: 0}

@@ -21,11 +21,6 @@ MonoBehaviour:
   _replicationMode: 1
   _tags:
   - special
-  _valueMode: 0
-  _baseValue: 0
-  _sourceStat: {fileID: 0}
-  _sourceResource: {fileID: 0}
-  _multiplier: 0
   _startsAtZero: 0
   _regenMode: 0
   _regenPerSecond: 0.125

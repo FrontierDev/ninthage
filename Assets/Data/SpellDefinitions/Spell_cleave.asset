@@ -19,7 +19,6 @@ MonoBehaviour:
   icon: {fileID: 21300000, guid: 4a6ed3ae7a6905443a2bce4aa2358d17, type: 3}
   tags: []
   internalTags:
-  - costs_maneuver
   - physical_damage
   baseCastTime: 0
   baseCooldown: 0
@@ -31,12 +30,7 @@ MonoBehaviour:
   isChanneled: 0
   canMoveWhileCasting: 0
   baseTotalTicks: 0
-  baseResourceCosts:
-  - ResourceType: {fileID: 11400000, guid: 3f85c6802599b37488ad3767db117cc5, type: 2}
-    TypedResource: {fileID: 11400000, guid: 2ac93c7deb22411f8a4019e0ce993825, type: 2}
-    CastPhase: 1
-    RefundOnInterrupt: 0
-    Amount: 1
+  baseResourceCosts: []
   baseComponents:
   - Guid: c3046a6c-289a-4c93-a100-8042e96b8073
     CastPhase: 1

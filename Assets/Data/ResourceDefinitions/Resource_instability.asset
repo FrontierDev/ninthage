@@ -16,16 +16,11 @@ MonoBehaviour:
   _displayName: Instability
   _icon: {fileID: 0}
   _description: Instability
-  _barColor: {r: 1, g: 1, b: 1, a: 1}
+  _barColor: {r: 0.6392157, g: 0.41960785, b: 0.81960785, a: 1}
   _isSpecial: 1
   _replicationMode: 1
   _tags:
   - special
-  _valueMode: 0
-  _baseValue: 0
-  _sourceStat: {fileID: 0}
-  _sourceResource: {fileID: 0}
-  _multiplier: 0
   _startsAtZero: 1
   _regenMode: 0
   _regenPerSecond: 0

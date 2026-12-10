@@ -26301,11 +26301,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Client::Game.Client.UI.UI_CharacterResourceBar
   _canvasGroup: {fileID: 8210540025557036543}
   graphics: {fileID: 5165084674681289033}
-  _playerStatContainer: {fileID: 0}
   _valueText: {fileID: 7493844640953387511}
   _percentageText: {fileID: 0}
-  _trackedResources:
-  - {fileID: 11400000, guid: d56b3b172700e1549ba687e29d38fb8f, type: 2}
   _resourceDefinitions:
   - {fileID: 11400000, guid: 2af2aeea4378419ca53061fdab195fdf, type: 2}
 --- !u!1 &3125932261366620036
@@ -43114,8 +43111,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Client::Game.Client.UI.UI_TargetResourceBar
   _canvasGroup: {fileID: 8792921615117559889}
   graphics: {fileID: 6910811631796898111}
-  _trackedResources:
-  - {fileID: 11400000, guid: d56b3b172700e1549ba687e29d38fb8f, type: 2}
   _resourceDefinitions:
   - {fileID: 11400000, guid: 2af2aeea4378419ca53061fdab195fdf, type: 2}
   _valueText: {fileID: 0}
@@ -48281,11 +48276,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Client::Game.Client.UI.UI_CharacterResourceBar
   _canvasGroup: {fileID: 5261238748554279548}
   graphics: {fileID: 4893342992667151946}
-  _playerStatContainer: {fileID: 0}
   _valueText: {fileID: 2820812303688407931}
   _percentageText: {fileID: 0}
-  _trackedResources:
-  - {fileID: 11400000, guid: b5494d9af5176d34e85916b29ff7fe8f, type: 2}
   _resourceDefinitions:
   - {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
 --- !u!1 &6526034489159905077
@@ -53536,8 +53528,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Client::Game.Client.UI.UI_TargetResourceBar
   _canvasGroup: {fileID: 5498169192082989586}
   graphics: {fileID: 1953431975354192454}
-  _trackedResources:
-  - {fileID: 11400000, guid: b5494d9af5176d34e85916b29ff7fe8f, type: 2}
   _resourceDefinitions:
   - {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
   _valueText: {fileID: 7875774820629366788}

@@ -20,11 +20,6 @@ MonoBehaviour:
   _isSpecial: 1
   _replicationMode: 1
   _tags: []
-  _valueMode: 1
-  _baseValue: 0
-  _sourceStat: {fileID: 0}
-  _sourceResource: {fileID: 11400000, guid: 2af2aeea4378419ca53061fdab195fdf, type: 2}
-  _multiplier: 1
   _startsAtZero: 1
   _regenMode: 0
   _regenPerSecond: 0

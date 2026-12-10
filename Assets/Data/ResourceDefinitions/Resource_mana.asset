@@ -16,16 +16,11 @@ MonoBehaviour:
   _displayName: Mana
   _icon: {fileID: 21300000, guid: 16753469972243a4a9bbb06317c711ad, type: 3}
   _description: 
-  _barColor: {r: 1, g: 1, b: 1, a: 1}
+  _barColor: {r: 0.2784314, g: 0.49803922, b: 0.7921569, a: 1}
   _isSpecial: 0
   _replicationMode: 2
   _tags:
   - resource
-  _valueMode: 1
-  _baseValue: 50
-  _sourceStat: {fileID: 11400000, guid: 07b784ea1318c6e43b7aa4b4e4366ffe, type: 2}
-  _sourceResource: {fileID: 0}
-  _multiplier: 5
   _startsAtZero: 0
   _regenMode: 1
   _regenPerSecond: 0

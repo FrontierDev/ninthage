@@ -27,7 +27,6 @@ MonoBehaviour:
     flatPerLevel: 13
   - stat: {fileID: 11400000, guid: d56b3b172700e1549ba687e29d38fb8f, type: 2}
     flatPerLevel: 4
-  _resourceBases: []
   _baseStats:
   - definition: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
     baseValue: 3
@@ -112,7 +111,6 @@ MonoBehaviour:
     - 2851.54883
     - 2900
   _classSpellList: []
-  _focusStats: []
   _focusDefinitions: []
   _relevantStats: []
   _weaponTypes: 

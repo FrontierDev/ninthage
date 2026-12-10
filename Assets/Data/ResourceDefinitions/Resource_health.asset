@@ -16,17 +16,12 @@ MonoBehaviour:
   _displayName: Health
   _icon: {fileID: 21300000, guid: ab11f6610c2e25b459df6cb62f24c884, type: 3}
   _description: 
-  _barColor: {r: 1, g: 1, b: 1, a: 1}
+  _barColor: {r: 0.27058824, g: 0.60784316, b: 0.3882353, a: 1}
   _isSpecial: 0
   _replicationMode: 2
   _tags:
   - general
   - resource
-  _valueMode: 1
-  _baseValue: 0
-  _sourceStat: {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
-  _sourceResource: {fileID: 0}
-  _multiplier: 5
   _startsAtZero: 0
   _regenMode: 1
   _regenPerSecond: 1
