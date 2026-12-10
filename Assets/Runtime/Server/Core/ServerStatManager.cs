@@ -185,7 +185,6 @@ namespace Game.Server.Core
                 Recalculate(container);
                 FillResourcesToMax(container);
                 FillAttributesToMax(container);
-                RestoreSavedResources(container, data);
             }
             finally
             {
@@ -193,7 +192,7 @@ namespace Game.Server.Core
             }
         }
 
-        /// <summary>Applies explicit offline policies to the restored resources of a player.</summary>
+        /// <summary>Restores current resource values and applies their explicit offline policies.</summary>
         /// <param name="actor">The player actor whose initialized stats are updated.</param>
         /// <param name="resources">The accepted Master resource state for the character.</param>
         /// <param name="observedAtUtc">The single World Server UTC observation time for this resolution.</param>
@@ -207,151 +206,76 @@ namespace Game.Server.Core
         {
             if (actor == null)
                 throw new ArgumentNullException(nameof(actor));
-            if (resources == null)
-                throw new InvalidOperationException("Accepted character persistence state has no resources array.");
-            if (observedAtUtc.Offset != TimeSpan.Zero)
-                throw new InvalidOperationException("Offline resource resolution requires a UTC observation timestamp.");
+            if (resources == null || observedAtUtc.Offset != TimeSpan.Zero)
+                throw new InvalidOperationException("Invalid accepted resource state or observation timestamp.");
 
-            ActorStatContainer container = actor.GetComponent<ActorStatContainer>();
-            if (container == null)
-                throw new InvalidOperationException($"Actor {actor.Name} has no ActorStatContainer.");
+            var container = actor.GetComponent<ActorResourceContainer>();
+            var stats = actor.GetComponent<ActorStatContainer>();
+            var library = ResourceDefinitionLibrary.Instance;
+            if (container == null || stats == null || library == null)
+                throw new InvalidOperationException($"Missing resource restoration dependency for {actor.Name}.");
 
-            ActorStatDefinitionLibrary library = ActorStatDefinitionLibrary.Instance;
-            if (library == null)
-                throw new InvalidOperationException("Actor stat definition library is not available.");
-
-            ActorStatDefinition healthDefinition = library.GetDefinition(STAT_HEALTH);
-            if (healthDefinition == null)
-                throw new InvalidOperationException(
-                    $"Resource definition '{STAT_HEALTH}' is missing while resolving offline resource policies.");
-            if (!Enum.IsDefined(typeof(ActorStatOfflinePolicy), healthDefinition.OfflinePolicy))
-                throw new InvalidOperationException(
-                    $"Resource '{STAT_HEALTH}' has unrecognized offline policy value "
-                    + $"{(int)healthDefinition.OfflinePolicy}.");
-            if (healthDefinition.OfflinePolicy != ActorStatOfflinePolicy.Unchanged)
-                throw new InvalidOperationException(
-                    $"Resource '{STAT_HEALTH}' must use the Unchanged offline policy.");
+            ResourceDefinition health = library.GetDefinition(STAT_HEALTH);
+            if (health == null || health.OfflinePolicy != ResourceOfflinePolicy.Unchanged
+                || !container.TryGetResource(STAT_HEALTH, out _))
+                throw new InvalidOperationException("Health must be initialized and use the Unchanged offline policy.");
 
             HashSet<string> resourceIDs = new(StringComparer.Ordinal);
-            List<(string DefinitionID, StatInstance Stat, float CurrentValue)> pendingChanges = new(resources.Length);
-
-            for (int i = 0; i < resources.Length; i++)
+            Dictionary<string, float> pendingChanges = new(StringComparer.Ordinal);
+            foreach (MasterPersistenceProtocol.CharacterResourceState row in resources)
             {
-                MasterPersistenceProtocol.CharacterResourceState resource = resources[i];
-                if (resource == null
-                    || string.IsNullOrWhiteSpace(resource.ResourceDefinitionID)
-                    || !resourceIDs.Add(resource.ResourceDefinitionID))
+                if (row == null || string.IsNullOrWhiteSpace(row.ResourceDefinitionID)
+                    || !resourceIDs.Add(row.ResourceDefinitionID)
+                    || !IsFinite(row.CurrentValue)
+                    || row.LastAuthoritativeUpdateUtc.Offset != TimeSpan.Zero)
+                    throw new InvalidOperationException("Invalid saved resource row.");
+
+                ResourceDefinition definition = library.GetDefinition(row.ResourceDefinitionID);
+                if (definition == null || !Enum.IsDefined(typeof(ResourceOfflinePolicy), definition.OfflinePolicy))
+                    throw new InvalidOperationException($"Unknown resource or invalid offline policy '{row.ResourceDefinitionID}'.");
+                if (!container.TryGetResource(row.ResourceDefinitionID, out ResourceInstance resource))
                 {
-                    throw new InvalidOperationException(
-                        "Accepted character persistence state contains a null, blank, or duplicate resource ID.");
-                }
-                if (!IsFinite(resource.CurrentValue) || resource.CurrentValue < 0f)
-                {
-                    throw new InvalidOperationException(
-                        $"Resource '{resource.ResourceDefinitionID}' has invalid current value "
-                        + $"{resource.CurrentValue}.");
-                }
-                if (resource.LastAuthoritativeUpdateUtc.Offset != TimeSpan.Zero)
-                {
-                    throw new InvalidOperationException(
-                        $"Resource '{resource.ResourceDefinitionID}' has a non-UTC authoritative update timestamp.");
+                    Debug.Warning($"Saved resource '{row.ResourceDefinitionID}' is not applicable to {actor.Name}; durable value retained.");
+                    continue;
                 }
 
-                ActorStatDefinition definition = library.GetDefinition(resource.ResourceDefinitionID);
-                if (definition == null || definition.Category != ActorStatCategory.Resource)
-                {
-                    throw new InvalidOperationException(
-                        $"Resource '{resource.ResourceDefinitionID}' does not resolve to a resource definition.");
-                }
-                if (!Enum.IsDefined(typeof(ActorStatOfflinePolicy), definition.OfflinePolicy))
-                {
-                    throw new InvalidOperationException(
-                        $"Resource '{resource.ResourceDefinitionID}' has unrecognized offline policy value "
-                        + $"{(int)definition.OfflinePolicy}.");
-                }
-                if (!container.TryGetStat(resource.ResourceDefinitionID, out StatInstance stat))
-                {
-                    throw new InvalidOperationException(
-                        $"Resource stat '{resource.ResourceDefinitionID}' was not initialized.");
-                }
-                if (!IsFinite(stat.EffectiveMaximum) || stat.EffectiveMaximum < 0f)
-                {
-                    throw new InvalidOperationException(
-                        $"Resource '{resource.ResourceDefinitionID}' has invalid effective maximum "
-                        + $"{stat.EffectiveMaximum}.");
-                }
-                if (definition.DefinitionID == STAT_HEALTH
-                    && definition.OfflinePolicy != ActorStatOfflinePolicy.Unchanged)
-                {
-                    throw new InvalidOperationException(
-                        $"Resource '{STAT_HEALTH}' must use the Unchanged offline policy.");
-                }
-
-                double elapsedSeconds = resource.LastAuthoritativeUpdateUtc > observedAtUtc
-                    ? 0d
-                    : (observedAtUtc - resource.LastAuthoritativeUpdateUtc).TotalSeconds;
-                if (!IsFinite(elapsedSeconds) || elapsedSeconds < 0d)
-                {
-                    throw new InvalidOperationException(
-                        $"Resource '{resource.ResourceDefinitionID}' has invalid offline elapsed time.");
-                }
-
-                float resolvedCurrent = resource.CurrentValue;
+                double elapsedSeconds = row.LastAuthoritativeUpdateUtc > observedAtUtc
+                    ? 0d : (observedAtUtc - row.LastAuthoritativeUpdateUtc).TotalSeconds;
+                double resolved = Math.Max(0d, row.CurrentValue);
                 switch (definition.OfflinePolicy)
                 {
-                    case ActorStatOfflinePolicy.Unchanged:
-                        continue;
-                    case ActorStatOfflinePolicy.Regenerate:
-                    case ActorStatOfflinePolicy.Decay:
-                        float rate = ResolveRegenRate(definition, container);
-                        if (!IsFinite(rate))
-                        {
-                            throw new InvalidOperationException(
-                                $"Resource '{resource.ResourceDefinitionID}' has a non-finite normal regeneration rate.");
-                        }
-                        if (definition.OfflinePolicy == ActorStatOfflinePolicy.Regenerate && rate < 0f)
-                        {
-                            throw new InvalidOperationException(
-                                $"Resource '{resource.ResourceDefinitionID}' uses Regenerate with a negative normal rate.");
-                        }
-                        if (definition.OfflinePolicy == ActorStatOfflinePolicy.Decay && rate > 0f)
-                        {
-                            throw new InvalidOperationException(
-                                $"Resource '{resource.ResourceDefinitionID}' uses Decay with a positive normal rate.");
-                        }
-
-                        double resolvedValue = resource.CurrentValue + (double)rate * elapsedSeconds;
-                        if (!IsFinite(resolvedValue))
-                        {
-                            throw new InvalidOperationException(
-                                $"Resource '{resource.ResourceDefinitionID}' produced a non-finite offline value.");
-                        }
-
-                        resolvedValue = Math.Max(0d, Math.Min(stat.EffectiveMaximum, resolvedValue));
-                        resolvedCurrent = (float)resolvedValue;
+                    case ResourceOfflinePolicy.Unchanged:
                         break;
-                    case ActorStatOfflinePolicy.Reset:
-                        resolvedCurrent = definition.StartsAtZero ? 0f : stat.EffectiveMaximum;
+                    case ResourceOfflinePolicy.Regenerate:
+                    case ResourceOfflinePolicy.Decay:
+                        float rate;
+                        if (definition.RegenMode == ResourceRegenMode.Fixed)
+                            rate = definition.RegenPerSecond;
+                        else if (definition.RegenMode == ResourceRegenMode.Derived)
+                            rate = definition.RegenSourceStat != null
+                                && stats.TryGetStat(definition.RegenSourceStat.DefinitionID, out var source)
+                                ? source.EffectiveMaximum * definition.RegenMultiplier : 0f;
+                        else
+                            throw new InvalidOperationException($"Invalid regeneration mode for '{row.ResourceDefinitionID}'.");
+                        if (!IsFinite(rate)
+                            || (definition.OfflinePolicy == ResourceOfflinePolicy.Regenerate && rate < 0f)
+                            || (definition.OfflinePolicy == ResourceOfflinePolicy.Decay && rate > 0f))
+                            throw new InvalidOperationException($"Invalid offline rate for '{row.ResourceDefinitionID}'.");
+                        resolved += (double)rate * elapsedSeconds;
+                        break;
+                    case ResourceOfflinePolicy.Reset:
+                        resolved = definition.StartsAtZero ? 0f : resource.EffectiveMaximum;
                         break;
                     default:
-                        throw new InvalidOperationException(
-                            $"Resource '{resource.ResourceDefinitionID}' has unrecognized offline policy value "
-                            + $"{(int)definition.OfflinePolicy}.");
+                        throw new InvalidOperationException($"Unknown offline policy for '{row.ResourceDefinitionID}'.");
                 }
 
-                pendingChanges.Add((resource.ResourceDefinitionID, stat, resolvedCurrent));
+                if (!IsFinite(resolved))
+                    throw new InvalidOperationException($"Non-finite restored value for '{row.ResourceDefinitionID}'.");
+                pendingChanges.Add(row.ResourceDefinitionID,
+                    (float)Math.Max(0d, Math.Min(resource.EffectiveMaximum, resolved)));
             }
-
-            for (int i = 0; i < pendingChanges.Count; i++)
-            {
-                (string definitionID, StatInstance stat, float currentValue) = pendingChanges[i];
-                container.SetStat(definitionID, new StatInstance(
-                    stat.BaseValue,
-                    stat.FlatModifier,
-                    stat.PercentModifier,
-                    stat.EffectiveMaximum,
-                    currentValue));
-            }
+            container.RestoreCurrentValues(pendingChanges);
         }
 
         #endregion
@@ -728,41 +652,6 @@ namespace Game.Server.Core
                     stat.EffectiveMaximum, stat.EffectiveMaximum));
                 }
 
-            }
-        }
-
-        private void RestoreSavedResources(ActorStatContainer container, CharacterData data)
-        {
-            var library = ActorStatDefinitionLibrary.Instance;
-            HashSet<string> restoredStatIDs = new(StringComparer.Ordinal);
-            for (int i = 0; i < data.SavedResources.Count; i++)
-            {
-                var saved = data.SavedResources[i];
-                if (string.IsNullOrWhiteSpace(saved.StatID)
-                    || !restoredStatIDs.Add(saved.StatID))
-                {
-                    throw new InvalidOperationException(
-                        $"Character data contains a duplicate or blank resource ID '{saved.StatID}'.");
-                }
-                if (float.IsNaN(saved.Current) || float.IsInfinity(saved.Current) || saved.Current < 0f)
-                {
-                    throw new InvalidOperationException(
-                        $"Character data contains invalid current value {saved.Current} for resource '{saved.StatID}'.");
-                }
-
-                var definition = library?.GetDefinition(saved.StatID);
-                if (definition == null || definition.Category != ActorStatCategory.Resource)
-                {
-                    throw new InvalidOperationException(
-                        $"Character data references unknown or non-resource definition '{saved.StatID}'.");
-                }
-                if (!container.TryGetStat(saved.StatID, out var stat))
-                    throw new InvalidOperationException($"Resource stat '{saved.StatID}' was not initialized.");
-
-                container.SetStat(saved.StatID, new StatInstance(
-                    stat.BaseValue, stat.FlatModifier, stat.PercentModifier,
-                    stat.EffectiveMaximum,
-                    Mathf.Clamp(saved.Current, 0f, stat.EffectiveMaximum)));
             }
         }
 

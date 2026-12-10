@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using PurrNet;
 using UnityEngine;
 
 namespace Game.Shared.Runtime.Actors
@@ -56,6 +57,30 @@ namespace Game.Shared.Runtime.Actors
             }
 
             return _resources.TryGetValue(resourceID, out resource);
+        }
+
+        /// <summary>Restores validated current resource values before player admission.</summary>
+        /// <param name="currentValues">Applicable resource IDs and restored current values.</param>
+        public void RestoreCurrentValues(IReadOnlyDictionary<string, float> currentValues)
+        {
+            if (!NetworkManager.isServerStatic)
+                throw new InvalidOperationException("Resource restoration requires server authority.");
+            if (currentValues == null)
+                throw new ArgumentNullException(nameof(currentValues));
+
+            foreach (var entry in currentValues)
+            {
+                if (!TryGetResource(entry.Key, out _)
+                    || float.IsNaN(entry.Value) || float.IsInfinity(entry.Value))
+                    throw new InvalidOperationException($"Invalid restored resource '{entry.Key}'.");
+            }
+
+            foreach (var entry in currentValues)
+            {
+                ResourceInstance previous = _resources[entry.Key];
+                _resources[entry.Key] = new ResourceInstance(
+                    previous.IntrinsicMaximum, previous.EffectiveMaximum, entry.Value);
+            }
         }
     }
 }
