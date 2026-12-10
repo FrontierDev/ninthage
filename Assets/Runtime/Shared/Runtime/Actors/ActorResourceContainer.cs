@@ -145,6 +145,24 @@ namespace Game.Shared.Runtime.Actors
             _initialized = true;
         }
 
+        /// <summary>Applies resolved maxima while preserving current resource amounts.</summary>
+        /// <param name="capacities">The complete resolved set for this initialized actor.</param>
+        public void ApplyCapacities(IReadOnlyDictionary<string, ResourceInstance> capacities)
+        {
+            if (capacities.Count != _resources.Count)
+                throw new InvalidOperationException("Recalculation cannot change resource membership.");
+
+            var replacements = new Dictionary<string, ResourceInstance>(StringComparer.Ordinal);
+            foreach (var entry in capacities)
+            {
+                ResourceInstance previous = _resources[entry.Key];
+                replacements.Add(entry.Key, entry.Value.WithCurrentValue(previous.CurrentValue));
+            }
+
+            foreach (var entry in replacements)
+                _resources[entry.Key] = entry.Value;
+        }
+
         /// <summary>Gets an initialized resource by its identifier.</summary>
         /// <param name="resourceID">The resource definition identifier.</param>
         /// <returns>The current authoritative resource instance.</returns>

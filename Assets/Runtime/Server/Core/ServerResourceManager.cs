@@ -105,6 +105,18 @@ namespace Game.Server.Core
             actor.GetComponent<ActorResourceContainer>().InitializeResources(initialResources);
         }
 
+        /// <summary>Recalculates the capacities of an initialized actor.</summary>
+        /// <param name="actor">The registered actor whose authoritative inputs changed.</param>
+        public void Recalculate(Actor actor)
+        {
+            RegisteredActor registration = _registeredActors[actor];
+            Dictionary<string, ResourceInstance> capacities = actor is PlayerActor player
+                ? ResolvePlayerResources(player)
+                : ResolveNPCResources((NPCActor)actor);
+
+            registration.Resources.ApplyCapacities(capacities);
+        }
+
         private Dictionary<string, ResourceInstance> ResolvePlayerResources(PlayerActor actor)
         {
             var definition = ClassDefinitionLibrary.Instance.GetDefinition(actor.CharacterData.ClassID);
