@@ -48,26 +48,23 @@ namespace Game.Shared.Data.AuraEffectDefinitions
             }
             if (damage <= 0) return;
 
-            ApplyDamage(ctx.Caster, targetStats, target, damage);
+            ApplyDamage(ctx.Caster, target, damage);
             if (ctx.Caster != null)
                 NotifyDamage(ctx.Caster, target, targetStats, damage);
         }
 
-        private void ApplyDamage(Actor source, ActorStatContainer targetStats, Actor target, int damage)
+        private void ApplyDamage(Actor source, Actor target, int damage)
         {
-            if (!targetStats.TryGetStat(STAT_HEALTH, out var health))
+            var targetResources = target.GetComponent<ActorResourceContainer>();
+            if (!targetResources.TryGetResource(STAT_HEALTH, out var health))
                 return;
 
             if (source != null)
                 ActorEndpoint.onServerHostileCombatActivity?.Invoke(source, target);
 
             float previousCurrent = health.CurrentValue;
-            float newCurrent = Mathf.Max(0f, previousCurrent - damage);
-            targetStats.SetStat(STAT_HEALTH, new StatInstance(
-                health.BaseValue, health.FlatModifier, health.PercentModifier,
-                health.EffectiveMaximum, newCurrent));
-
-            float committedDamage = previousCurrent - targetStats.GetStat(STAT_HEALTH).CurrentValue;
+            ResourceInstance committed = targetResources.AddCurrentValue(STAT_HEALTH, -damage);
+            float committedDamage = previousCurrent - committed.CurrentValue;
             if (source != null && committedDamage > 0f)
                 ActorEndpoint.onServerHostileDamageCommitted?.Invoke(source, target);
 
@@ -80,9 +77,6 @@ namespace Game.Shared.Data.AuraEffectDefinitions
             {
                 ActorEndpoint.onServerNPCDamaged?.Invoke(target);
             }
-
-            var snapshot = targetStats.BuildSnapshot(ActorStatReplicationMode.Observers);
-            targetStats.PublishObserverSnapshot(snapshot);
         }
 
         private void NotifyDamage(Actor source, Actor target, ActorStatContainer targetStats, int damage)

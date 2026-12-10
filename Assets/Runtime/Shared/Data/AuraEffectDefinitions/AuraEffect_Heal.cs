@@ -30,9 +30,6 @@ namespace Game.Shared.Data.AuraEffectDefinitions
         {
             if (target == null) return;
 
-            var targetStats = target.GetComponent<ActorStatContainer>();
-            if (targetStats == null) return;
-
             var casterStats = ctx.Caster != null ? ctx.Caster.GetComponent<ActorStatContainer>() : null;
 
             int stackCount = ctx.Definition.StackBehavior == AuraStackBehavior.IndependentDuration
@@ -43,23 +40,18 @@ namespace Game.Shared.Data.AuraEffectDefinitions
                 healing += CalculateHealing(casterStats);
             if (healing <= 0) return;
 
-            ApplyHealing(ctx.Caster, targetStats, target, healing);
+            ApplyHealing(target, healing);
             if (ctx.Caster != null)
                 NotifyHealing(ctx.Caster, target, healing);
         }
 
-        private void ApplyHealing(Actor source, ActorStatContainer targetStats, Actor target, int healing)
+        private void ApplyHealing(Actor target, int healing)
         {
-            if (!targetStats.TryGetStat(STAT_HEALTH, out var health))
+            var resources = target.GetComponent<ActorResourceContainer>();
+            if (!resources.TryGetResource(STAT_HEALTH, out _))
                 return;
 
-            float newCurrent = Mathf.Min(health.EffectiveMaximum, health.CurrentValue + healing);
-            targetStats.SetStat(STAT_HEALTH, new StatInstance(
-                health.BaseValue, health.FlatModifier, health.PercentModifier,
-                health.EffectiveMaximum, newCurrent));
-
-            var snapshot = targetStats.BuildSnapshot(ActorStatReplicationMode.Observers);
-            targetStats.PublishObserverSnapshot(snapshot);
+            resources.AddCurrentValue(STAT_HEALTH, healing);
         }
 
         private void NotifyHealing(Actor source, Actor target, int healing)

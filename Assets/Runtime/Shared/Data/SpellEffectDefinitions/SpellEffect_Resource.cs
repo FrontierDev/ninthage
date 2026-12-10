@@ -15,7 +15,7 @@ namespace Game.Shared.Data.SpellEffectDefinitions
     {
         /// <summary>Gets or sets the resource definition.</summary>
         public ActorStatDefinition Resource;
-        /// <summary>Gets or sets the staged resource definition, serialized as <c>TypedResource</c>.</summary>
+        /// <summary>Gets or sets the resource definition.</summary>
         public ResourceDefinition TypedResource;
         /// <summary>Gets or sets the amount to restore or consume.</summary>
         public float Amount; // Positive to restore, negative to consume
@@ -32,7 +32,7 @@ namespace Game.Shared.Data.SpellEffectDefinitions
         public override SpellEffectDefinition Clone()
         {
             var clone = (SpellEffect_Resource)MemberwiseClone();
-            clone.Resource = this.Resource; // If ActorStatDefinition is mutable, consider cloning it
+            clone.TypedResource = TypedResource;
             clone.Amount = this.Amount;
             clone._casterEvents = new(this._casterEvents);
             clone._targetEvents = new(this._targetEvents);
@@ -42,11 +42,15 @@ namespace Game.Shared.Data.SpellEffectDefinitions
         /// <summary>Executes the resource change.</summary>
         public override void Execute(SpellContext ctx, Actor target)
         {
-            var statContainer = target.GetComponent<ActorStatContainer>();
-            if (statContainer != null)
+            var resources = target.GetComponent<ActorResourceContainer>();
+            string resourceID = TypedResource.DefinitionID;
+            if (!resources.TryGetResource(resourceID, out _))
             {
-                statContainer.AddCurrentValue(Resource.DefinitionID, Amount);
+                Debug.LogError($"Attempted to change non-existent resource '{resourceID}' on '{target.Name}'.");
+                return;
             }
+
+            resources.AddCurrentValue(resourceID, Amount);
         }
     }
 }

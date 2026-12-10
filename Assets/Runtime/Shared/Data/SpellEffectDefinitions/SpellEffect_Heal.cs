@@ -105,20 +105,14 @@ namespace Game.Shared.Data.SpellEffectDefinitions
 
         private void ApplyHealing(SpellContext ctx, Actor target, int healing)
         {
-            var targetStats = target.GetComponent<ActorStatContainer>();
-            if (!targetStats.TryGetStat("health", out var health))
+            var targetResources = target.GetComponent<ActorResourceContainer>();
+            if (!targetResources.TryGetResource("health", out _))
                 return;
 
-            float newCurrent = Mathf.Min(health.EffectiveMaximum, health.CurrentValue + healing);
-            targetStats.SetStat("health", new StatInstance(
-                health.BaseValue, health.FlatModifier, health.PercentModifier,
-                health.EffectiveMaximum, newCurrent));
+            ResourceInstance committed = targetResources.AddCurrentValue("health", healing);
 
             Debug.Log($"{ctx.Caster.name} healed {healing} health for {target.name}. " +
-                      $"Target health: {newCurrent}/{health.EffectiveMaximum}");
-
-            var snapshot = targetStats.BuildSnapshot(ActorStatReplicationMode.Observers);
-            targetStats.PublishObserverSnapshot(snapshot);
+                      $"Target health: {committed.CurrentValue}/{committed.EffectiveMaximum}");
 
             // Receive the combat log on the observers of the caster.
             ctx.Caster.PublishCombatLogToObservers(new CombatLogEntry

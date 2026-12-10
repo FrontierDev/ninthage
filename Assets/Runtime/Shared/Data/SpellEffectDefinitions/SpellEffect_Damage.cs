@@ -204,17 +204,13 @@ namespace Game.Shared.Data.SpellEffectDefinitions
             // Subtract absorption.
             // TO DO
 
-            // Apply damage to target's health
-            if (!targetStats.TryGetStat(StatHealth, out var health))
+            var targetResources = target.GetComponent<ActorResourceContainer>();
+            if (!targetResources.TryGetResource(StatHealth, out var health))
                 return;
 
             float previousCurrent = health.CurrentValue;
-            float newCurrent = Mathf.Max(0f, previousCurrent - damage);
-            targetStats.SetStat(StatHealth, new StatInstance(
-                health.BaseValue, health.FlatModifier, health.PercentModifier,
-                health.EffectiveMaximum, newCurrent));
-
-            float committedDamage = previousCurrent - targetStats.GetStat(StatHealth).CurrentValue;
+            ResourceInstance committed = targetResources.AddCurrentValue(StatHealth, -damage);
+            float committedDamage = previousCurrent - committed.CurrentValue;
             if (committedDamage > 0f)
                 ActorEndpoint.onServerHostileDamageCommitted?.Invoke(ctx.Caster, target);
 
@@ -227,10 +223,6 @@ namespace Game.Shared.Data.SpellEffectDefinitions
             {
                 ActorEndpoint.onServerNPCDamaged?.Invoke(target);
             }
-
-            // Broadcast combat log entry to caster's observers
-            var snapshot = targetStats.BuildSnapshot(ActorStatReplicationMode.Observers);
-            targetStats.PublishObserverSnapshot(snapshot);
 
             // Invoke events on the caster based on the hit result
             InvokeEvents(SpellActorEventTarget.Caster, ctx, target);
