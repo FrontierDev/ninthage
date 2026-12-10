@@ -11,8 +11,12 @@ namespace Game.Server.Core
     /// <summary>Manages server-side actor resource lifecycle and calculations.</summary>
     public sealed class ServerResourceManager : MonoBehaviour
     {
+        private const float REGEN_TICK_INTERVAL = 1f;
+        private const string RESOURCE_HEALTH = "health";
         private static ServerResourceManager _instance;
+        private float _regenTimer;
         private readonly Dictionary<Actor, RegisteredActor> _registeredActors = new();
+        private readonly List<KeyValuePair<Actor, RegisteredActor>> _regenSnapshot = new();
 
         /// <summary>Gets the active resource manager.</summary>
         public static ServerResourceManager Instance => _instance;
@@ -64,7 +68,26 @@ namespace Game.Server.Core
 
             ActorEndpoint.onServerActorDespawned -= UnregisterActor;
             _registeredActors.Clear();
+            _regenSnapshot.Clear();
+            _regenTimer = 0f;
             _instance = null;
+        }
+
+        private void Update()
+        {
+            if (_registeredActors.Count == 0)
+            {
+                _regenTimer = 0f;
+                return;
+            }
+
+            _regenTimer += Time.deltaTime;
+            if (_regenTimer < REGEN_TICK_INTERVAL)
+                return;
+
+            float elapsed = _regenTimer;
+            _regenTimer = 0f;
+            TickRegen(elapsed);
         }
 
         /// <summary>Registers an actor after resource initialization and admission restoration.</summary>
@@ -115,6 +138,86 @@ namespace Game.Server.Core
                 : ResolveNPCResources((NPCActor)actor);
 
             registration.Resources.ApplyCapacities(capacities);
+        }
+
+        /// <summary>Resets a registered actor's resources to their authored starting values.</summary>
+        /// <param name="actor">The actor to reset.</param>
+        /// <returns>Whether a registered actor was reset.</returns>
+        public bool ResetResources(Actor actor)
+        {
+            if (!_registeredActors.TryGetValue(actor, out var registration))
+                return false;
+
+            foreach (ResourceDefinition definition in registration.Definitions)
+            {
+                string resourceID = definition.DefinitionID;
+                ResourceInstance resource = registration.Resources.GetResource(resourceID);
+                float value = definition.StartsAtZero ? 0f : resource.EffectiveMaximum;
+                bool mayInvokeDeath = resourceID == RESOURCE_HEALTH && value <= 0f && !actor.isDead;
+                registration.Resources.SetCurrentValue(resourceID, value);
+                if (mayInvokeDeath
+                    && (!_registeredActors.TryGetValue(actor, out var currentRegistration)
+                        || !ReferenceEquals(currentRegistration, registration)))
+                    return false;
+            }
+
+            return true;
+        }
+
+        private void TickRegen(float elapsed)
+        {
+            _regenSnapshot.Clear();
+            _regenSnapshot.AddRange(_registeredActors);
+
+            try
+            {
+                foreach (var entry in _regenSnapshot)
+                {
+                    Actor actor = entry.Key;
+                    RegisteredActor registration = entry.Value;
+                    if (!_registeredActors.TryGetValue(actor, out var currentRegistration)
+                        || !ReferenceEquals(currentRegistration, registration))
+                        continue;
+
+                    foreach (ResourceDefinition definition in registration.Definitions)
+                    {
+                        float rate = ResolveRegenRate(definition, registration.Stats);
+                        if (rate == 0f)
+                            continue;
+
+                        string resourceID = definition.DefinitionID;
+                        ResourceInstance resource = registration.Resources.GetResource(resourceID);
+                        if ((rate > 0f && resource.CurrentValue >= resource.EffectiveMaximum)
+                            || (rate < 0f && resource.CurrentValue <= 0f))
+                            continue;
+
+                        float next = resource.CurrentValue + rate * elapsed;
+                        bool mayInvokeDeath = resourceID == RESOURCE_HEALTH
+                            && next <= 0f && !actor.isDead;
+                        registration.Resources.SetCurrentValue(resourceID, next);
+
+                        if (mayInvokeDeath
+                            && (!_registeredActors.TryGetValue(actor, out currentRegistration)
+                                || !ReferenceEquals(currentRegistration, registration)))
+                            break;
+                    }
+                }
+            }
+            finally
+            {
+                _regenSnapshot.Clear();
+            }
+        }
+
+        private static float ResolveRegenRate(
+            ResourceDefinition definition, ActorStatContainer stats)
+        {
+            if (definition.RegenMode == ResourceRegenMode.Fixed)
+                return definition.RegenPerSecond;
+
+            return stats.TryGetStat(definition.RegenSourceStat.DefinitionID, out var source)
+                ? source.EffectiveMaximum * definition.RegenMultiplier
+                : 0f;
         }
 
         private Dictionary<string, ResourceInstance> ResolvePlayerResources(PlayerActor actor)
