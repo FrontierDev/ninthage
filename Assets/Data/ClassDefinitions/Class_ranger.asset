@@ -13,11 +13,8 @@ MonoBehaviour:
   m_Name: Class_ranger
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ClassDefinition
   _definitionID: ranger
-  _displayName: Ranger
-  _description: Rangers are hunters of the frontier, masters of tracking, traps,
-    and precise ranged combat. Some fight alongside loyal beasts, others dominate
-    the battlefield with calculated shots. They excel at preparation and battlefield
-    control.
+  _displayName: Wayfarer
+  _description: Hunters and scouts who track their quarry, use terrain and prepare traps to control engagements.
   _icon: {fileID: 21300000, guid: fc42269f9eb8eb2478de176f7a1295fa, type: 3}
   _statGrowthPerLevel:
   - stat: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
@@ -38,14 +35,108 @@ MonoBehaviour:
     baseValue: 1
   - definition: {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
     baseValue: 0
+  _resourceCurves:
+  - _resource: {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
+    _levelOneCapacity: 110
+    _levelSeventyCapacity: 2900
+    _exponent: 2
+    _capacities:
+    - 110
+    - 110.586014
+    - 112.344048
+    - 115.274101
+    - 119.376183
+    - 124.650284
+    - 131.096405
+    - 138.714554
+    - 147.50473
+    - 157.466919
+    - 168.601135
+    - 180.907379
+    - 194.385635
+    - 209.035919
+    - 224.858231
+    - 241.852554
+    - 260.01889
+    - 279.357269
+    - 299.867676
+    - 321.550079
+    - 344.404541
+    - 368.431
+    - 393.629486
+    - 420
+    - 447.542542
+    - 476.25708
+    - 506.143677
+    - 537.202271
+    - 569.432922
+    - 602.83551
+    - 637.410217
+    - 673.156921
+    - 710.075623
+    - 748.166382
+    - 787.429138
+    - 827.863892
+    - 869.470703
+    - 912.249512
+    - 956.200378
+    - 1001.32324
+    - 1047.61816
+    - 1095.08508
+    - 1143.724
+    - 1193.53491
+    - 1244.51794
+    - 1296.67297
+    - 1350
+    - 1404.49902
+    - 1460.17017
+    - 1517.01318
+    - 1575.02832
+    - 1634.21545
+    - 1694.57471
+    - 1756.10583
+    - 1818.80908
+    - 1882.68433
+    - 1947.73157
+    - 2013.95081
+    - 2081.34204
+    - 2149.90552
+    - 2219.64087
+    - 2290.5481
+    - 2362.62769
+    - 2435.87891
+    - 2510.30249
+    - 2585.89795
+    - 2662.66553
+    - 2740.60498
+    - 2819.71655
+    - 2900
   _classSpellList: []
   _focusStats: []
   _focusDefinitions: []
   _relevantStats: []
   _weaponTypes: 
-  _specialisations: []
+  _specialisations:
+  - name: Marksman
+    description: Precise ranged attacks and exploitation of a chosen quarry.
+    icon: {fileID: 21300000, guid: fc42269f9eb8eb2478de176f7a1295fa, type: 3}
+    spells: []
+    talents: []
+    color: {r: 1, g: 1, b: 1, a: 1}
+  - name: Trapper
+    description: Damage and control through preparation, traps and area denial.
+    icon: {fileID: 21300000, guid: fc42269f9eb8eb2478de176f7a1295fa, type: 3}
+    spells: []
+    talents: []
+    color: {r: 1, g: 1, b: 1, a: 1}
+  - name: Stalker
+    description: Mobile damage through pursuit, ambush and skirmishing.
+    icon: {fileID: 21300000, guid: fc42269f9eb8eb2478de176f7a1295fa, type: 3}
+    spells: []
+    talents: []
+    color: {r: 1, g: 1, b: 1, a: 1}
   _classBehaviour: {fileID: 0}
-  _creationRoles: 0200000003000000
+  _creationRoles: 02000000
   _strengths: []
   _primaryArmorWeight: 2
   _mechanicsDescription: 

@@ -13,10 +13,8 @@ MonoBehaviour:
   m_Name: Class_cleric
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ClassDefinition
   _definitionID: cleric
-  _displayName: Cleric
-  _description: Clerics channel divine and spiritual power to mend wounds, safeguard
-    minds, and smite the wicked. Their magic sustains allies and unravels enemies
-    with radiant or psychic force. They are pillars of faith and resilience.
+  _displayName: Votary
+  _description: Devotees whose conviction manifests Light through restoration, sacred warfare and protective sacrifice.
   _icon: {fileID: 21300000, guid: 28a27fdce1eda3843925d7bf87d764e3, type: 3}
   _statGrowthPerLevel:
   - stat: {fileID: 11400000, guid: 07b784ea1318c6e43b7aa4b4e4366ffe, type: 2}
@@ -35,14 +33,108 @@ MonoBehaviour:
     baseValue: 2
   - definition: {fileID: 11400000, guid: 9068c235736417a48a7b16d49d2171c0, type: 2}
     baseValue: 3
+  _resourceCurves:
+  - _resource: {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
+    _levelOneCapacity: 115
+    _levelSeventyCapacity: 3100
+    _exponent: 2
+    _capacities:
+    - 115
+    - 115.626968
+    - 117.507874
+    - 120.642723
+    - 125.031509
+    - 130.674225
+    - 137.570892
+    - 145.721481
+    - 155.126022
+    - 165.7845
+    - 177.696915
+    - 190.863266
+    - 205.283554
+    - 220.957779
+    - 237.885956
+    - 256.068054
+    - 275.504089
+    - 296.194092
+    - 318.138
+    - 341.335846
+    - 365.787659
+    - 391.493378
+    - 418.453064
+    - 446.666656
+    - 476.134216
+    - 506.855713
+    - 538.831116
+    - 572.060486
+    - 606.543823
+    - 642.281006
+    - 679.272217
+    - 717.517334
+    - 757.016357
+    - 797.769348
+    - 839.776306
+    - 883.03717
+    - 927.552002
+    - 973.32074
+    - 1020.34344
+    - 1068.62
+    - 1118.15063
+    - 1168.93506
+    - 1220.97351
+    - 1274.26587
+    - 1328.81226
+    - 1384.61243
+    - 1441.66663
+    - 1499.97485
+    - 1559.53687
+    - 1620.35291
+    - 1682.42285
+    - 1745.7467
+    - 1810.32446
+    - 1876.15625
+    - 1943.24194
+    - 2011.58154
+    - 2081.17529
+    - 2152.02271
+    - 2224.12402
+    - 2297.47949
+    - 2372.08887
+    - 2447.95215
+    - 2525.06934
+    - 2603.44043
+    - 2683.06543
+    - 2763.94458
+    - 2846.07739
+    - 2929.46436
+    - 3014.10522
+    - 3100
   _classSpellList: []
   _focusStats: []
   _focusDefinitions: []
   _relevantStats: []
   _weaponTypes: 
-  _specialisations: []
+  _specialisations:
+  - name: Cleric
+    description: Direct and group Light healing, cleansing and preservation.
+    icon: {fileID: 21300000, guid: 28a27fdce1eda3843925d7bf87d764e3, type: 3}
+    spells: []
+    talents: []
+    color: {r: 1, g: 1, b: 1, a: 1}
+  - name: Templar
+    description: Heavy-armoured melee damage through sacred weapon combat and judgement.
+    icon: {fileID: 21300000, guid: 28a27fdce1eda3843925d7bf87d764e3, type: 3}
+    spells: []
+    talents: []
+    color: {r: 1, g: 1, b: 1, a: 1}
+  - name: Martyr
+    description: Tank through spiritual fortitude, protective sacrifice and damage absorption.
+    icon: {fileID: 21300000, guid: 28a27fdce1eda3843925d7bf87d764e3, type: 3}
+    spells: []
+    talents: []
+    color: {r: 1, g: 1, b: 1, a: 1}
   _classBehaviour: {fileID: 0}
-  _creationRoles: 0100000002000000
+  _creationRoles: 000000000100000003000000
   _strengths: []
   _primaryArmorWeight: 1
   _mechanicsDescription: 

@@ -13,10 +13,8 @@ MonoBehaviour:
   m_Name: Class_fighter
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ClassDefinition
   _definitionID: fighter
-  _displayName: Fighter
-  _description: Fighters are disciplined masters of steel and strategy. Through superior
-    technique and battlefield awareness, they outmatch foes with precision and control.
-    They rely not on magic, but on skill, resolve, and martial mastery.
+  _displayName: Exemplar
+  _description: Masters of martial discipline, weapon combat and battlefield protection. Exemplars build Momentum through skilled combat.
   _icon: {fileID: 21300000, guid: 9440cb805e749b847964d545cb80528d, type: 3}
   _statGrowthPerLevel:
   - stat: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
@@ -31,12 +29,106 @@ MonoBehaviour:
     baseValue: 3
   - definition: {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
     baseValue: 2
+  _resourceCurves:
+  - _resource: {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
+    _levelOneCapacity: 120
+    _levelSeventyCapacity: 3260
+    _exponent: 2
+    _capacities:
+    - 120
+    - 120.659523
+    - 122.6381
+    - 125.93573
+    - 130.552399
+    - 136.488129
+    - 143.742905
+    - 152.316742
+    - 162.209625
+    - 173.421555
+    - 185.95253
+    - 199.802567
+    - 214.971649
+    - 231.459778
+    - 249.266968
+    - 268.393188
+    - 288.83847
+    - 310.602814
+    - 333.686188
+    - 358.088623
+    - 383.81012
+    - 410.850647
+    - 439.210236
+    - 468.888885
+    - 499.886566
+    - 532.203308
+    - 565.839111
+    - 600.793945
+    - 637.067871
+    - 674.660767
+    - 713.572754
+    - 753.803833
+    - 795.353943
+    - 838.223083
+    - 882.411255
+    - 927.918518
+    - 974.744812
+    - 1022.89014
+    - 1072.35449
+    - 1123.13794
+    - 1175.24048
+    - 1228.66199
+    - 1283.40259
+    - 1339.46228
+    - 1396.84094
+    - 1455.5387
+    - 1515.55554
+    - 1576.89136
+    - 1639.54626
+    - 1703.52026
+    - 1768.81323
+    - 1835.42529
+    - 1903.35645
+    - 1972.60657
+    - 2043.17578
+    - 2115.06396
+    - 2188.27148
+    - 2262.79785
+    - 2338.64307
+    - 2415.80762
+    - 2494.29102
+    - 2574.09375
+    - 2655.21533
+    - 2737.65601
+    - 2821.41577
+    - 2906.49438
+    - 2992.89233
+    - 3080.60913
+    - 3169.64502
+    - 3260
   _classSpellList: []
   _focusStats: []
   _focusDefinitions: []
   _relevantStats: []
   _weaponTypes: 
-  _specialisations: []
+  _specialisations:
+  - name: Guardian
+    description: Tank through martial discipline, mitigation and protection of allies.
+    icon: {fileID: 21300000, guid: 9440cb805e749b847964d545cb80528d, type: 3}
+    spells: []
+    talents: []
+    color: {r: 1, g: 1, b: 1, a: 1}
+  - name: Battlemaster
+    description: Melee damage through tactical opportunities, counters and disruption.
+    icon: {fileID: 21300000, guid: 9440cb805e749b847964d545cb80528d, type: 3}
+    spells: []
+    talents: []
+    color: {r: 1, g: 1, b: 1, a: 1}
+  - name: Slayer
+    description: Melee damage through sustained aggression, bleeding and offensive pressure.
+    icon: {fileID: 21300000, guid: 9440cb805e749b847964d545cb80528d, type: 3}
+    spells: []
+    talents: []
+    color: {r: 1, g: 1, b: 1, a: 1}
   _classBehaviour: {fileID: 0}
   _creationRoles: 0000000003000000
   _strengths: []

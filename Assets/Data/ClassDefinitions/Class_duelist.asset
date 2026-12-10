@@ -13,10 +13,8 @@ MonoBehaviour:
   m_Name: Class_duelist
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ClassDefinition
   _definitionID: duelist
-  _displayName: Duelist
-  _description: Swift and precise, Duelists thrive on finesse and calculated strikes.
-    Whether striking from the shadows or outmaneuvering foes in open combat, they
-    excel at exploiting weakness. Agility and timing are their greatest weapons.
+  _displayName: Agent
+  _description: Specialists in precision, deception and exploiting vulnerabilities through ambushes, counters and disruption.
   _icon: {fileID: 21300000, guid: 946bbdddb75b5314094b406ca4de4a43, type: 3}
   _statGrowthPerLevel:
   - stat: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
@@ -37,6 +35,82 @@ MonoBehaviour:
     baseValue: 1
   - definition: {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
     baseValue: 0
+  _resourceCurves:
+  - _resource: {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
+    _levelOneCapacity: 100
+    _levelSeventyCapacity: 2700
+    _exponent: 2
+    _capacities:
+    - 100
+    - 100.546104
+    - 102.184418
+    - 104.914932
+    - 108.737663
+    - 113.652596
+    - 119.659737
+    - 126.759087
+    - 134.950638
+    - 144.234406
+    - 154.610382
+    - 166.078552
+    - 178.638947
+    - 192.291534
+    - 207.036331
+    - 222.873352
+    - 239.802567
+    - 257.823975
+    - 276.937622
+    - 297.143463
+    - 318.441498
+    - 340.831757
+    - 364.314209
+    - 388.888885
+    - 414.555756
+    - 441.31485
+    - 469.166138
+    - 498.10965
+    - 528.145325
+    - 559.273254
+    - 591.493408
+    - 624.805725
+    - 659.210266
+    - 694.70697
+    - 731.295959
+    - 768.977112
+    - 807.750488
+    - 847.616028
+    - 888.573853
+    - 930.62384
+    - 973.765991
+    - 1018.00043
+    - 1063.32703
+    - 1109.74585
+    - 1157.25684
+    - 1205.86011
+    - 1255.55554
+    - 1306.34326
+    - 1358.22302
+    - 1411.19507
+    - 1465.2594
+    - 1520.41589
+    - 1576.66455
+    - 1634.00549
+    - 1692.4386
+    - 1751.96387
+    - 1812.58142
+    - 1874.29114
+    - 1937.09302
+    - 2000.98718
+    - 2065.97363
+    - 2132.052
+    - 2199.2229
+    - 2267.48584
+    - 2336.84106
+    - 2407.28833
+    - 2478.82788
+    - 2551.45972
+    - 2625.18384
+    - 2700
   _classSpellList:
   - spell: {fileID: 11400000, guid: 137ad64b11c470f41bb28ddcf149511e, type: 2}
     levelRequirement: 0
@@ -87,30 +161,30 @@ MonoBehaviour:
   - {fileID: 11400000, guid: b7d584c6d9ecb0444b04a10118e15a2f, type: 2}
   _weaponTypes: 040000000100000007000000
   _specialisations:
-  - name: Assassination
-    description: 
-    icon: {fileID: 0}
+  - name: Assassin
+    description: Melee damage through ambushes, poisons and executions.
+    icon: {fileID: 21300000, guid: 946bbdddb75b5314094b406ca4de4a43, type: 3}
     spells: []
     talents:
     - {fileID: 11400000, guid: 1e404499397cbed4d825707e70f980a5, type: 2}
     - {fileID: 11400000, guid: 07cf1049b1c77d141b9e8263e6c560da, type: 2}
     - {fileID: 11400000, guid: 98e3d9b91b3203f4fac6c1a868e8d7c2, type: 2}
     color: {r: 0.078720205, g: 0.5754717, b: 0.09055586, a: 0}
-  - name: Chivalry
-    description: 
-    icon: {fileID: 0}
+  - name: Fencer
+    description: Precision melee combat through parries, feints and ripostes.
+    icon: {fileID: 21300000, guid: 946bbdddb75b5314094b406ca4de4a43, type: 3}
     spells: []
     talents:
     - {fileID: 11400000, guid: 1e404499397cbed4d825707e70f980a5, type: 2}
     color: {r: 0.9716981, g: 0.49388587, b: 0, a: 0}
-  - name: Deception
-    description: 
-    icon: {fileID: 0}
+  - name: Saboteur
+    description: Damage and disruption through deception and exploitation of vulnerabilities.
+    icon: {fileID: 21300000, guid: 946bbdddb75b5314094b406ca4de4a43, type: 3}
     spells: []
     talents: []
     color: {r: 0.5185554, g: 0, b: 0.8584906, a: 0}
   _classBehaviour: {fileID: 11400000, guid: a75900ed839e8ff4e9bae58e4c430c45, type: 2}
-  _creationRoles: 0000000003000000
+  _creationRoles: 03000000
   _strengths: []
   _primaryArmorWeight: 2
   _mechanicsDescription: 
