@@ -45,13 +45,16 @@ namespace Game.Shared.Runtime.Actors
         /// <summary>Loads talents from persisted character data.</summary>
         public void LoadTalents(CharacterData data)
         {
+            ClearTalentModifiers();
             _talents.Clear();
+            _spentTalentPointsBySpecialisation.Clear();
             foreach (var entry in data.SavedTalents)
             {
                 var def = TalentDefinitionLibrary.Instance.GetDefinition(entry.TalentID);
-                if (def != null)
+                if (def != null && entry.Rank > 0)
                 {
                     _talents.Add(def, entry.Rank);
+                    AddSpentPoints(def, entry.Rank);
 
                     foreach (var mod in def.Modifiers)
                         GetComponent<ActorSpellcaster>().AddModifier($"talent_{def.DefinitionID}", mod, entry.Rank);
@@ -103,13 +106,14 @@ namespace Game.Shared.Runtime.Actors
             var def = TalentDefinitionLibrary.Instance.GetDefinition(talentID);
             if (def == null) return;
 
-            if (_talents.Remove(def))
+            if (_talents.TryGetValue(def, out int oldRank))
             {
+                _talents.Remove(def);
                 if (def.AssociatedSpecialisations.Count > 0)
                 {
                     var spec = def.AssociatedSpecialisations[0];
                     if (_spentTalentPointsBySpecialisation.ContainsKey(spec))
-                        _spentTalentPointsBySpecialisation[spec] -= _talents[def];
+                        _spentTalentPointsBySpecialisation[spec] -= oldRank;
                 }
                 foreach (var mod in def.Modifiers)
                     GetComponent<ActorSpellcaster>().RemoveModifier($"talent_{def.DefinitionID}", mod);
@@ -117,6 +121,28 @@ namespace Game.Shared.Runtime.Actors
                 if (def.TalentBehaviour != null)
                     def.TalentBehaviour.OnDeactivate(GetComponent<PlayerActor>());
             }
+        }
+
+        private void ClearTalentModifiers()
+        {
+            var spellcaster = GetComponent<ActorSpellcaster>();
+            foreach (var talent in _talents)
+            {
+                var def = talent.Key;
+                foreach (var mod in def.Modifiers)
+                    spellcaster.RemoveModifier($"talent_{def.DefinitionID}", mod);
+            }
+        }
+
+        private void AddSpentPoints(TalentDefinition def, int rank)
+        {
+            if (def.AssociatedSpecialisations.Count == 0)
+                return;
+            var spec = def.AssociatedSpecialisations[0];
+            if (_spentTalentPointsBySpecialisation.TryGetValue(spec, out int points))
+                _spentTalentPointsBySpecialisation[spec] = points + rank;
+            else
+                _spentTalentPointsBySpecialisation.Add(spec, rank);
         }
 
         /// <summary>Publishes the complete live talent state to its current owner.</summary>
@@ -151,7 +177,7 @@ namespace Game.Shared.Runtime.Actors
             AddTalent(talentID, rank);
 
             NetworkingPerformanceMetrics.RecordOwnerPrivateTargetPublication();
-            Client_UpdateTalents(rpcInfo.sender, new List<SavedTalentEntry> { new SavedTalentEntry { TalentID = talentID, Rank = rank } });
+            PublishOwnerBootstrap(rpcInfo.sender);
         }
 
         [ServerRpc]
@@ -163,20 +189,29 @@ namespace Game.Shared.Runtime.Actors
             else AddTalent(talentID, rank);
 
             NetworkingPerformanceMetrics.RecordOwnerPrivateTargetPublication();
-            Client_UpdateTalents(rpcInfo.sender, new List<SavedTalentEntry> { new SavedTalentEntry { TalentID = talentID, Rank = rank } });
+            PublishOwnerBootstrap(rpcInfo.sender);
         }
 
         [TargetRpc]
         /// <summary>Applies a talent update on a client.</summary>
         public void Client_UpdateTalents(PlayerID target, List<SavedTalentEntry> updatedTalents, RPCInfo rpcInfo = default)
         {
+            if (Game.Shared.Runtime.Runtime.IsServer())
+            {
+                CharacterEndpoint.onClientTalentsUpdated?.Invoke();
+                return;
+            }
+
+            ClearTalentModifiers();
             _talents.Clear();
+            _spentTalentPointsBySpecialisation.Clear();
             foreach (var entry in updatedTalents)
             {
                 var def = TalentDefinitionLibrary.Instance.GetDefinition(entry.TalentID);
-                if (def != null)
+                if (def != null && entry.Rank > 0)
                 {
                     _talents.Add(def, entry.Rank);
+                    AddSpentPoints(def, entry.Rank);
 
                     foreach (var mod in def.Modifiers)
                         GetComponent<ActorSpellcaster>().AddModifier($"talent_{def.DefinitionID}", mod, entry.Rank);
