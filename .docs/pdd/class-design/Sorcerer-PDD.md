@@ -201,7 +201,7 @@ Sorcerer class-wide access at level 10 includes a ranged damaging spell, melee w
 - **Fluxweaver:** reliable shielding and proportional Locus healing, later supplemented by Dissipate and Rewind. It is intentionally **not modelled on a standard direct-heal spell rotation**.
 - **Voidbrand:** melee spell damage using weapon scaling, with invisibility/quasi-stealth and dimensional movement as recurring rotation components.
 
-**Cross-class balance:** Cleric primarily uses direct healing, Exemplar is a candidate sacrificial healer, Wildspeaker emphasises healing over time, and Fluxweaver uses shielding/Instability conversion. None should become mandatory for an ordinary group encounter because of unique non-substitutable utility.
+**Cross-class balance:** Votary's Cleric specialises in direct healing, Mystic's Spirit is a spiritual restoration healer, Wildspeaker's Totemist is a construct-based healer, and Fluxweaver uses shielding/Instability conversion. Votary's Martyr is a tank, not a healer. None should become mandatory for an ordinary group encounter because of unique non-substitutable utility.
 
 **Capability-matrix changes relative to the earlier Sorcerer proposal:** self-healing (through Fluxweaver if self-targeting is permitted), direct ally healing and group healing become **specialisation/talent possibilities**; stealth/invisibility becomes a **Voidbrand specialisation mechanic**. This does not give direct-heal filler spells to the entire Sorcerer class. The central [matrix](../Class-Design-PDD.md#21-preliminary-cross-class-capability-matrix-2026-10-14) remains provisional and must be revised if later spell authoring changes access.
 

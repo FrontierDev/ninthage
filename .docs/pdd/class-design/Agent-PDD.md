@@ -145,7 +145,7 @@ Design tests must confirm the class can survive and complete reasonable solo con
 ## 11. Criteria before ability-list authoring
 
 - Base Agent makes tactical opportunity decisions without talent investment.
-- All three eventual specialisations reuse opportunities but have distinct routes to exploit them.
+- All three specialisations reuse opportunities but have distinct routes to exploit them.
 - Stealth and control confer tactical advantage without locking parties into Agent-only solutions.
 
 Also confirm there is no essential role gap at each level band, no requirement that a party invite Agent to overcome ordinary boss mechanics, no accidental duplication with adjacent classes, and no school/icon/animation decision driving the original mechanics. Once these are decided, create a full named spell/talent roster and resolve exact levels, cooldowns, costs and numerical balance in a subsequent class-specific design revision.

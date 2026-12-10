@@ -127,7 +127,7 @@ School selection follows the full mechanical toolkit, then names, icons, animati
 
 ## 9. Group play, solo play and capability overlap
 
-Guardian should reliably tank without being the only tank; Exemplar offers interrupts, control and tactical support. Encounters cannot presume a Exemplar-only disarm, rally or threat reset.
+Guardian should reliably tank without being the only tank; Exemplar offers interrupts, control and tactical support. Encounters cannot presume an Exemplar-only disarm, rally or threat reset.
 
 Design tests must confirm the class can survive and complete reasonable solo content, and that group encounters can be addressed by **multiple distinct class compositions**. Its unique strengths should be attractive, not required. Equivalent capabilities may differ in cooldown, range, reliability and cost.
 
@@ -138,7 +138,7 @@ Design tests must confirm the class can survive and complete reasonable solo con
 3. Establish whether strong control is core or exclusive to Battlemaster.
 4. Determine if Slayer is dual-wield-only or more flexible.
 5. Determine exact shield and weapon restrictions for Guardian.
-6. Balance class mobility against Agent and Mystic.
+6. Balance class mobility against Agent and Wayfarer.
 7. Design tactical support without creating mandatory group attack bonuses.
 8. Specify which early attacks should be replaced versus ranked.
 

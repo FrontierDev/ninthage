@@ -23,11 +23,11 @@ This document is subordinate to the [Class Design PDD](../Class-Design-PDD.md) a
 
 A channel for growth, decay, weather and natural balance. Wildspeakers engage with nature as interconnected systems rather than simply casting spells that happen to be green or blue.
 
-**Design boundary:** Wayfarer uses knowledge, skill and traps; Wildspeaker works with primal energies, attunements, restorative cycles and transformations. The Wildspeaker should not be a conventional Shaman or Druid copy.
+**Design boundary:** Wayfarer uses knowledge, skill and traps; Wildspeaker works with primal energies, inscribed constructs, restorative cycles and transformations. The Wildspeaker should not be a conventional Shaman or Druid copy.
 
 ### Cast Pressure and combat proficiency (agreed 2026-12-05)
 
-The provisional Cast Pressure consequence is the same as Votary: reduced healing and damage output on resolution, affecting raw healing before Injury removal. No cast-duration extension. A distinct Wildspeaker consequence remains open.
+The provisional Cast Pressure consequence follows the former Naturalist design: reduced healing and damage output on resolution, affecting raw healing before Injury removal. No cast-duration extension. A distinct Wildspeaker consequence remains open.
 
 Use the shared [Combat System PDD](../Combat-System-PDD.md): eligible incoming attacks add one percentage point per second of their own unmodified base swing/cast duration, not their damage magnitude; add contributions within the active cast and reset on completion, cancellation or interruption. Conversion and caps are tuneable. No equipment Haste or Pressure Resistance rating. Class/talent effects may modify surplus Attack-to-critical conversion and Pressure consequences; player criticals generate Injury subject to target-wide diminishing returns and NPC caps.
 

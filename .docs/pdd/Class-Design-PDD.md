@@ -146,6 +146,18 @@ Define Mystic toolkit, shared mechanic and Manifestation role; formalise Wildspe
 
 Each class requires its own PDD defining resource generation/spending, ability categories, defence, mobility/control, equipment, role, progression, talents, multiplayer interactions, UI, animation and server-authoritative state before detailed implementation. Existing spell/talent definitions, assets and code are not changed by the roster decision. For design provenance see [roster decision record](class-design/Proposed-Class-Roster-Change.md).
 
+# 16. Resource philosophy and shared costs
+
+Use only resources that materially change play. Momentum is the only Exemplar-specific currency. Mana + Instability remains the Sorcerer contract. Focus and Quarry remain Wayfarer directions; Quarry is a target relationship, not necessarily a resource. Agent's resource, Votary's conviction model, Mystic's connections/echoes and Occultist's candidate Essence remain open. Wildspeaker's inscriptions represent construct state rather than a mandatory additional Attunement meter. Conventional Mana, Stamina, Energy and health-sacrifice costs remain class-specific decisions; do not introduce new resources merely for roster symmetry.
+
+# 17. Weapon and armour direction
+
+The [Items, Equipment and Loot PDD](Items-Equipment-and-Loot-PDD.md) and [Character Stats and Progression PDD](Character-Stats-and-Progression-PDD.md) own item budgets, proficiency requirements and weapon skill progression. Review Exemplar weapon flexibility, Agent weapon/stealth requirements, Wayfarer melee/ranged capability, Votary sacred melee versus caster and tank equipment, Mystic implements, Occultist equipment and Wildspeaker transformation. Light/Medium/Heavy armour remains the existing three-weight system. Equipment directions are not fixed class or spec permissions; neither universal access nor new weapon-specific skill trees were adopted. Establish role-appropriate equipment access and stat budgets before full ability authoring.
+
+# 18. Design confidence and provenance
+
+The eight-class roster, three specialisations per class, intended roles (except Mystic Manifestation), Momentum-only Exemplar, Occultist power relationships, no knockback and the Wildspeaker inscription direction are adopted. Most specific abilities, resource rules, weapon and armour permissions, school access and numerical balance remain provisional. Sorcerer's prior agreed toolkit and role specification remain intact. Historical class names, former Cleric spell decisions and previously proposed concepts remain available through the decision record and pinned source references; they do not represent current runtime entitlement. 
+
 # 19. Ability-Toolkit Design Principles (2026-10-14)
 
 The following principles are established design direction for all eight classes; exact ability lists and numerical balance are not yet approved.

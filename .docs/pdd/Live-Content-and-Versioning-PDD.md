@@ -624,7 +624,7 @@ Production gameplay-definition registries should be populated from the active Ad
 The runtime API may remain conceptually similar:
 
 ```text
-ClassDefinitionLibrary.GetDefinition("ranger")
+ClassDefinitionLibrary.GetDefinition("ranger") // illustrative legacy stable ID; not a new class name
 SpellDefinitionLibrary.GetDefinition("fireball")
 ```
 
@@ -1038,7 +1038,7 @@ A content-only hotfix may change content already understood by the deployed exec
 
 Examples:
 
-- Ranger stat growth 1.2 → 1.1;
+- Wayfarer stat growth 1.2 → 1.1 (illustrative; the legacy stable key may still be `ranger` pending an explicit migration);
 - Fireball base value change;
 - cooldown/resource-cost change;
 - item stat adjustment;

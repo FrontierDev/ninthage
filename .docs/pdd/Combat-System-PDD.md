@@ -402,7 +402,7 @@ The **incoming attack** determines its Pressure contribution, not damage magnitu
 | Wildspeaker | Reduced damage/healing magnitude (provisional) |
 | Wayfarer | Additional miss probability, independent of ordinary hit cap |
 | Mystic | Open; no inherited consequence assumed |
-| All other classes | No Cast Pressure penalty |
+| Exemplar, Agent | No Cast Pressure penalty |
 
 Default conversion is 1:1 (e.g. 11.1% accumulated Pressure gives 11.1 percentage points of miscast/miss probability, or 11.1% reduced output/increased cost), subject to class-specific coefficients and caps to be tuned. Accumulate linearly; no diminishing-return curve is required initially. A Sorcerer miscast consumes normal cost but produces no effect; an Occultist must be able to pay the increased final cost or the cast fails. Votary/Wildspeaker pressure reduces raw healing before Injury removal and Health restoration. Instant recipient actions are unaffected; channel handling, exact caps, cost/cooldown details and multi-target/absorption edge cases require explicit design. Talents/auras may modify Pressure; no equipment Pressure Resistance stat.
 
