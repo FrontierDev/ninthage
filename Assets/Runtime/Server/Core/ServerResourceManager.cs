@@ -1,6 +1,7 @@
 using Game.Shared.Data;
 using Game.Shared.Networking;
 using Game.Shared.Runtime.Actors;
+using Game.Shared.Utility;
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -40,6 +41,18 @@ namespace Game.Server.Core
             if (_instance != null)
                 throw new InvalidOperationException("ServerResourceManager is already initialized.");
 
+            foreach (var definition in ClassDefinitionLibrary.Instance.GetAllDefinitions())
+            {
+                if (!definition.IsValid())
+                    throw new InvalidOperationException($"Invalid class definition '{definition.DefinitionID}'.");
+            }
+
+            foreach (var definition in ItemDefinitionLibrary.Instance.GetAllDefinitions())
+            {
+                if (definition.ResourceCapacityBonuses.Count > 0 && !definition.IsValid())
+                    throw new InvalidOperationException($"Invalid resource capacity bonuses on item '{definition.DefinitionID}'.");
+            }
+
             ActorEndpoint.onServerActorDespawned += UnregisterActor;
             _instance = this;
         }
@@ -74,6 +87,88 @@ namespace Game.Server.Core
         public void UnregisterActor(Actor actor)
         {
             _registeredActors.Remove(actor);
+        }
+
+        private Dictionary<string, ResourceInstance> ResolvePlayerResources(PlayerActor actor)
+        {
+            var definition = ClassDefinitionLibrary.Instance.GetDefinition(actor.CharacterData.ClassID);
+            int levelIndex = actor.GetLevel() - ExperienceCalculator.MIN_LEVEL;
+            var modifiers = CollectCapacityModifiers(actor);
+
+            Dictionary<string, ResourceInstance> resources = new(StringComparer.Ordinal);
+            foreach (var curve in definition.ResourceCurves)
+            {
+                ResourceDefinition resource = curve.Resource;
+                modifiers.TryGetValue(resource, out var contribution);
+
+                resources.Add(resource.DefinitionID, ResolveCapacity(
+                    resource, curve.Capacities[levelIndex],
+                    contribution.Flat, contribution.Percent));
+            }
+
+            return resources;
+        }
+
+        private Dictionary<string, ResourceInstance> ResolveNPCResources(NPCActor actor)
+        {
+            var profile = actor.GetComponent<NPCStatProfile>();
+            var modifiers = CollectCapacityModifiers(actor);
+
+            Dictionary<string, ResourceInstance> resources = new(StringComparer.Ordinal);
+            foreach (var entry in profile.ResourceCapacities)
+            {
+                ResourceDefinition resource = entry.Resource;
+                modifiers.TryGetValue(resource, out var contribution);
+
+                resources.Add(resource.DefinitionID, ResolveCapacity(
+                    resource, entry.Value, contribution.Flat, contribution.Percent));
+            }
+
+            return resources;
+        }
+
+        private static Dictionary<ResourceDefinition, (double Flat, double Percent)> CollectCapacityModifiers(
+            Actor actor)
+        {
+            Dictionary<ResourceDefinition, (double Flat, double Percent)> modifiers = new();
+
+            void Add(ResourceDefinition resource, double flat, double percent)
+            {
+                modifiers.TryGetValue(resource, out var previous);
+                modifiers[resource] = (previous.Flat + flat, previous.Percent + percent);
+            }
+
+            if (actor is PlayerActor)
+            {
+                var equipment = actor.GetComponent<PlayerEquipment>();
+                foreach (var slot in equipment.Equipment)
+                {
+                    if (slot.Value == null)
+                        continue;
+
+                    foreach (var entry in slot.Value.BaseItem.ResourceCapacityBonuses)
+                        Add(entry.Resource, entry.Value, 0d);
+                }
+            }
+
+            var resources = actor.GetComponent<ActorResourceContainer>();
+            foreach (var modifier in resources.CapacityModifiers)
+                Add(modifier.Resource, modifier.FlatModifier, modifier.PercentModifier);
+
+            return modifiers;
+        }
+
+        private static ResourceInstance ResolveCapacity(
+            ResourceDefinition definition, float intrinsic, double flat, double percent)
+        {
+            float effective = (float)Math.Max(0d, (intrinsic + flat) * (1d + percent));
+
+            if (definition.DefinitionID == "health"
+                && (intrinsic <= 0f || effective <= 0f))
+                throw new InvalidOperationException("Health capacity must remain positive.");
+
+            return new ResourceInstance(
+                intrinsic, effective, definition.StartsAtZero ? 0f : effective);
         }
     }
 }

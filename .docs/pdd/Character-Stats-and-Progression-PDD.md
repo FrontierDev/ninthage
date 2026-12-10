@@ -359,7 +359,7 @@ Race contributes identity, faction, starting-world context, race/class eligibili
 
 ## 16. Class Progression
 
-`ClassDefinition` owns all authored resource progression curves. Each curve is keyed by `ResourceDefinition` within the selected class. Health and applicable Mana use class-level curves; fixed or event-driven special resources do not automatically require a curve. Other explicitly level-scaled resources may use the same authoring mechanism.
+`ClassDefinition` owns all authored player resource capacity curves. Each curve is keyed by `ResourceDefinition`. Its presence declares that the class possesses the resource and its stored level value is the complete intrinsic maximum. Health is universal; Mana and other pools are present only where authored. Fixed capacities use identical level-one and level-70 endpoints. No race contribution, separate resource base value or derived capacity.
 
 Existing `ClassDefinition.StatGrowthPerLevel` and race/class `BaseStats` contain legacy authored data. Their runtime removal/conversion requires an explicit migration with owner validation; preserve serialized assets until then. Do **not** create new general stat progression tables or reinterpret old coefficients as resource tables.
 
@@ -437,15 +437,7 @@ Coefficients must preserve class/stat trade-offs.
 
 ## 21. Stamina
 
-Stamina represents physical endurance.
-
-Its universal core role is:
-
-**contribution to maximum Health**
-
-Stamina may contribute to other explicitly designed durability statistics, but Health is its primary guaranteed identity.
-
-The exact Health-per-Stamina coefficient remains balance data.
+Stamina represents physical endurance. Its ordinary-stat role remains under legacy architecture review (§18); it may contribute to other explicitly designed durability statistics. Stamina does not contribute to resource capacity under §§28–33.
 
 ---
 
@@ -453,17 +445,7 @@ The exact Health-per-Stamina coefficient remains balance data.
 
 Intelligence represents magical knowledge, control and offensive/technical magical capability.
 
-Its core roles include:
-
-- contribution to maximum Mana;
-- contribution to offensive spell-related power where appropriate.
-
-Potential derived relationships include:
-
-- Spell Power;
-- maximum Mana.
-
-The exact coefficients remain balance data.
+Its potential ordinary-stat role includes offensive spell-related power where appropriate, such as Spell Power. The exact ordinary-stat coefficients remain balance data under the legacy review (§18). Intelligence does not contribute to resource capacity under §§28–33.
 
 ---
 
@@ -584,58 +566,29 @@ The final exact additive/multiplicative grouping for different modifier families
 
 ## 28. Resources
 
-Resources are distinct from ordinary attributes even when they are derived from attributes.
-
-Resource definitions may be:
-
-- manual/fixed;
-- derived;
-- progression-based;
-- combinations of intrinsic progression and derived contribution.
-
-The RPE2 distinction becomes a **separate type/ownership contract**: `ResourceDefinition : DataDefinition`, `ResourceDefinitionLibrary`, a dedicated editor and separate authoritative resource runtime state; **not** `ActorStatDefinition.Category = Resource` long term. RPE2's resource definition owns identity, icon/colour, baseline, derived source, start-at-zero, special status and regeneration; Ninth Age also requires intrinsic versus effective maxima, current values, offline policies and replication (§§32–35). Migrate old resource IDs, references and saved state without loss.
-
-Only **Health and applicable Mana** require general class/level intrinsic resource tables; other resources may opt in explicitly. Health/Mana Recovery are derived from intrinsic capacity, with additional equipment and other modifiers (§35), not extra level tables. Class-specific resources may be fixed, builder/spender or event-driven rather than levelled.
+Resources are separate from ordinary attributes. `ResourceDefinition : DataDefinition`, its `ResourceDefinitionLibrary` and dedicated editor own identity, presentation, start-at-zero, special status, regeneration, offline and replication policy; `ActorResourceContainer` owns resolved intrinsic maximum, effective maximum and current value. Resource capacity is not derived from ordinary statistics or other resources. Every player resource is explicitly authored on `ClassDefinition`, including constant-capacity resources. `NPCStatProfile` explicitly authors NPC resource capacities. Health/Mana Recovery remains derived from intrinsic capacity and modifiers (§35), not a capacity curve. Preserve resource identity and applicable saved state during migration.
 
 ---
 
 ## 29. Resource Progression
 
-Health and Mana progression is authored exclusively on `ClassDefinition` using `ResourceDefinition`-keyed level tables. There is no independent race contribution or race-specific resource table. The precise combination of the authored table, resource definition baseline, source-stat contribution and effective equipment/temporary modifiers is outside this authoring assignment; no new runtime formula is approved here.
+Every applicable player resource has exactly one `ResourceDefinition`-keyed curve on `ClassDefinition`. The presence of the curve declares applicability; its stored value at the actor's current level is the complete intrinsic maximum. Read the stored table; never generate a curve at runtime or add a baseline, ordinary-stat, resource-derived or race contribution. Fixed capacities use identical endpoints. Health is required for every admitted player; Mana and other resources exist only where explicitly authored. Empty or incomplete curves remain authorable during content staging, but missing required Health fails admission. No resource is automatically granted by library membership, spell cost, race or modifier.
+
+`NPCStatProfile` explicitly lists applicable resource definitions and intrinsic capacities, independently of ordinary base stats. NPCs do not use player class progression curves. A noncombat NPC may have an empty resource list; an NPC participating in combat must have authored Health before the gameplay handoff. Any resolved Health pool must have positive intrinsic and effective capacity; other capacities may be zero.
+
+Applicable resource membership is fixed for an admitted actor lifetime. Recalculation changes maxima, not membership; modifiers to absent pools have no effect. Initial current value is zero for `StartsAtZero`, otherwise the effective maximum. No capacity derivation graph or source dependencies.
 
 ---
 
 ## 30. Health
 
-Health is the universal life resource.
-
-Its resource progression is authored on the class. The intrinsic capacity composition remains open as described in §29.
-
-The exact:
-
-- direct Health progression;
-- Health-per-Stamina coefficient;
-- class level-70 Health targets;
-
-remain balance values.
-
-Current Ninth Age's `5 × Stamina` relationship is not automatically authoritative simply because it exists in data.
+Health is the universal life resource and its complete intrinsic maximum is authored on the class; Health targets remain tuneable.
 
 ---
 
 ## 31. Mana
 
-Mana is a common magical resource where used by the class.
-
-Its resource progression is authored on the class where Mana is applicable. The intrinsic capacity composition remains open as described in §29.
-
-The exact:
-
-- direct Mana progression;
-- Mana-per-Intelligence coefficient;
-- class level-70 Mana targets;
-
-remain balance values.
+Mana is a common magical resource where used; its complete intrinsic maximum is authored on the class. Mana targets remain tuneable.
 
 ---
 
@@ -658,15 +611,11 @@ This is required for mechanics such as:
 
 The effective maximum resource is the actual current maximum after applicable modifiers.
 
-Conceptually:
-
 ```text
-Effective Maximum =
-    Intrinsic/Base Maximum
-  + equipment contributions
-  + temporary flat modifiers
-  + applicable percentage modifiers
+Effective maximum = max(0, (intrinsic maximum + sum of flat capacity modifiers) × (1 + sum of fractional percentage capacity modifiers))
 ```
+
+Only finite values are valid. Health must have positive intrinsic and effective capacity. Flat equipment and temporary modifiers and percentage temporary modifiers are typed resource contributions, not ordinary actor stats. A capacity change preserves absolute current value, clamped to the new effective maximum; it does not refill or rescale the pool. Intrinsic maximum is unaffected by equipment and temporary modifiers.
 
 The system should expose both intrinsic/base and effective maximum values where gameplay calculations need them.
 
@@ -686,7 +635,7 @@ Resources such as class-specific builders/spenders may use:
 
 Their progression belongs primarily to the class/ability systems.
 
-A resource should not gain per-level scaling merely because Health and Mana do.
+Fixed or event-driven player resources still declare their intrinsic capacity with a constant class curve (identical endpoints). A resource should not gain per-level scaling merely because Health and Mana do; generation and decay behaviour do not imply capacity growth.
 
 ---
 
@@ -756,11 +705,11 @@ The existing primary attributes and derived-stat engine remain legacy architectu
 
 ### 37.1 Class-level table eligibility
 
-**Only Health and Mana require general class/level intrinsic capacity tables; other resources may opt in explicitly.** Mana applies where used by the class. The current direct-combat model uses these other sources:
+**All applicable player resources use class-owned intrinsic capacity tables; constant curves do not imply growth.** Mana applies where used by the class. Ordinary combat stats use the sources below:
 
 | Value | Source | Level table? |
 |---|---|---|
-| Health, applicable Mana | Class-owned intrinsic resource capacity progression | **Yes, on ClassDefinition, keyed by ResourceDefinition** |
+| All applicable player resources (including Health, Mana where used, and special pools) | Class-owned intrinsic resource capacity progression | **Yes, on ClassDefinition, keyed by ResourceDefinition** |
 | Health/Mana Recovery | Derived from intrinsic capacity plus modifiers | No |
 | Melee/Ranged Attack | Twice relevant weapon skill | No |
 | Spell Attack | Three times character level | No |
@@ -1185,7 +1134,7 @@ Current ClassDefinition already contains:
 
 These are **legacy authored values**. Preserve them during the ResourceDefinition migration, but do not convert them into general stat level tables or continue to author new ordinary combat-stat growth.
 
-New class-specific progression entries are required only for Health/Mana intrinsic resource capacity and other explicitly level-scaled resources, referencing `ResourceDefinition`, not generic `ActorStatDefinition` level curves.
+All applicable player resource capacities are authored on `ClassDefinition` using `ResourceDefinition`-keyed curves, not ordinary stat level tables. ClassStatGrowth and separate class resource base values are obsolete; do not reintroduce them.
 
 ### 57.3 RaceDefinition
 
@@ -1247,11 +1196,11 @@ The proposed `StatLevelTable`, race/class `StatLevelTables`, every-stat `OnDefin
 
 ### 58.2 ResourceDefinition and Health/Mana intrinsic progression
 
-Create `ResourceDefinition`, `ResourceDefinitionLibrary` and a dedicated Resource editor, parallel to the stat definition system and based on RPE2's separate resource concept. It owns identity and resource-specific capacity, regeneration and policy configuration.
+`ResourceDefinition`, `ResourceDefinitionLibrary` and the dedicated Resource editor own identity, presentation, starting-value, regeneration, offline and replication policy, not resource capacity. Capacity derivation from ordinary statistics, other resources or definition baseline values is not supported. `ServerResourceManager` resolves class/NPC authored intrinsic capacities and direct typed flat/percentage modifiers as specified in §§29–33; `ActorResourceContainer` owns the resulting values.
 
-Health and applicable Mana require authored **ResourceDefinition-keyed** class/level tables for intrinsic capacity. Each `ClassDefinition` owns its resource curves; there is no race-owned table. For each explicitly authored resource curve, the Class Definitions editor accepts level-one capacity R1, level-70 capacity R70 and a positive exponent P, then stores all 70 values using `R(L) = R1 + (R70 - R1) * ((L - 1) / 69)^P`. Endpoints must be finite and nonnegative, with R70 at least R1; generated values must be finite, nonnegative and nondecreasing. This workflow may also be used for other resources deliberately configured to scale. Fixed or event-driven special resources retain their existing policy unless explicitly configured otherwise. These are not `ActorStatDefinition` tables, and no CSV input or runtime generation is required.
+All applicable player resources require authored **ResourceDefinition-keyed** class/level tables for intrinsic capacity. Each `ClassDefinition` owns its resource curves; there is no race-owned table. For each explicitly authored resource curve, the Class Definitions editor accepts level-one capacity R1, level-70 capacity R70 and a positive exponent P, then stores all 70 values using `R(L) = R1 + (R70 - R1) * ((L - 1) / 69)^P`. Endpoints must be finite and nonnegative, with R70 at least R1; generated values must be finite, nonnegative and nondecreasing. Constant-capacity resources use identical endpoints. These are not `ActorStatDefinition` tables, and no CSV input or runtime generation is required. Each table value is the complete intrinsic maximum.
 
-Missing curves are permitted at the class-definition authoring boundary. Whether a curve represents complete intrinsic capacity or an additive contribution, its interaction with baseline and source-stat contributions, and the runtime policy for missing curves remain subject to owner confirmation before the runtime cutover. Recovery retains §58.3.
+Missing curves are permitted at the class-definition authoring stage, but a player without an authored Health resource cannot be admitted. Mana and special resources are applicable only if authored. `NPCStatProfile` owns explicitly authored typed NPC capacities, not class level curves. Health intrinsic and effective maximums must be positive; other capacities may be zero. No implicit resource membership, no baseline/source/race contribution. Recovery retains §58.3.
 
 Preserve resource IDs (`health`, `mana` and class-specific IDs), existing asset and prefab references, current-value persistence, offline policies and network visibility through the migration. Do not delete the old ActorStatDefinition assets until all typed references, replication and saved-state read/write paths are converted and verified. Separate definition foundation, runtime migration and intrinsic progression authoring into reviewable tasks.
 
@@ -1291,8 +1240,8 @@ Designers need data-driven control over:
 
 - stat definitions and explicitly derived combat stats;
 - resource definitions and intrinsic/effective capacity;
-- Health/Mana intrinsic resource progression by class and level;
-- resource-derived coefficients and recovery;
+- applicable player resource capacity by class and level and explicitly authored NPC resource capacity;
+- direct resource capacity modifiers and recovery;
 - class-specific fixed/event-driven resource rules;
 - XP thresholds/curve;
 - rating conversion inputs;
@@ -1335,8 +1284,6 @@ The following remain deliberately tuneable:
 - exact class level-1 values;
 - exact class level-70 targets;
 - exact per-level class coefficients;
-- exact Health-per-Stamina coefficient;
-- exact Mana-per-Intelligence coefficient;
 - exact Strength/Dexterity offensive coefficients;
 - exact Willpower-derived formulas;
 - exact class-specific Recovery rates within the established combat/rest architecture;
@@ -1368,18 +1315,18 @@ The following are locked by this PDD:
 9. `initialValue` is the level-1 contribution.
 10. Per-level values may be fractional.
 11. Race and class progression are separate.
-12. Stats and resources are **separate authored definition types and runtime value owners**; Health and applicable Mana use general class/level intrinsic resource tables, and other resources may opt in explicitly.
+12. Stats and resources are **separate authored definition types and runtime value owners**; every applicable player resource uses a class-owned intrinsic capacity table, including constant-capacity resources, and NPC capacities are explicitly authored.
 13. Race primarily establishes starting identity; class is the main long-term authored progression source.
 14. Existing intrinsic primary-stat definitions remain under review; routine equipment uses the direct combat-stat catalogue in the Items PDD.
-15. Stamina's core identity includes maximum Health.
-16. Intelligence's core identity includes maximum Mana and offensive/technical magic.
+15. Stamina's ordinary-stat role remains under legacy review; it does not contribute to resource capacity.
+16. Intelligence's offensive/technical magic ordinary-stat role remains under legacy review; it does not contribute to resource capacity.
 17. Willpower has a distinct support/sustain/healing identity rather than duplicating Intelligence.
 18. Derived stats are data-driven.
 19. Derived stats must support multiple source stats.
 20. Flat contributions normally resolve before percentage modifiers.
-21. Health and applicable Mana resource progression is authored exclusively on the class; intrinsic capacity composition and source-stat contributions remain open (§29).
+21. Every player resource's complete intrinsic maximum is its stored class curve value, with applicability determined by curve membership; no baseline, source-stat, source-resource or race contribution (§29).
 22. Intrinsic/base resource maximum is distinct from effective maximum.
-23. Special class resources do not automatically scale like Health/Mana.
+23. Fixed-capacity special class resources use constant class curves; resource behaviour does not automatically imply level scaling.
 24. Equipment provides most reference level-70 Health; Mana targets 60% intrinsic/40% equipment; standard spells cost 8–10% of intrinsic Mana.
 25. Combat ratings are distinct from final percentage outcomes.
 26. Opposed Attack/Defence uses parity hit cap, 4% baseline crit and diminishing surplus toward 40%; Injury Healing removes Injury. Active defence is guaranteed when eligible; Injury Recovery has no intrinsic source.
@@ -1448,11 +1395,11 @@ The Character Stats and Progression system satisfies this PDD when:
 15. Derived-stat cycles are rejected or surfaced rather than silently producing invalid values.
 16. Equipment flat stats participate in deterministic stat recalculation.
 17. Temporary flat and percentage modifiers resolve in the documented order.
-18. Health progression curves are class-owned; no race curve.
-19. Applicable Mana progression curves are class-owned; no race curve.
-20. The system can expose intrinsic/base maximum Health/Mana separately from effective maximum.
+18. Health uses a required class-owned curve; applicable Mana and other player resources exist only when their class has an authored curve. No race curve or derived capacity.
+19. NPC resource capacities are explicitly authored in the NPC profile, independent of player curves and ordinary base stats.
+20. The system exposes intrinsic/base maximum separately from effective maximum; typed flat and fractional percentage contributions change only effective capacity and current values are preserved subject to clamping.
 21. An effect based on base Mana does not accidentally scale from temporary +Mana where it should not.
-22. Special fixed-cap resources can remain independent of primary-stat level scaling.
+22. Special fixed-capacity player resources use constant class curves independent of primary-stat level scaling.
 23. Only level-dependent conversions change with actual character level; fixed conversion constants remain fixed.
 24. Level 70 uses the permanent rating reference.
 25. The rating curve can be tuned without rewriting combat-resolution code.

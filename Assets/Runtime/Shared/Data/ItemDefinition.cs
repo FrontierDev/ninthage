@@ -168,6 +168,10 @@ namespace Game.Shared.Data
         [SerializeField, FormerlySerializedAs("validSlots")] private List<ItemSlot> _validSlots = new();
         [DefinitionEditorField("Stats & Conditions", 30, 20, Renderer = "ItemStats")]
         [SerializeField, FormerlySerializedAs("stats")] private List<ItemStat> _stats = new();
+
+        [DefinitionEditorField("Stats & Conditions", 30, 25, Label = "Resource Capacity Bonuses")]
+        [SerializeField] private List<ResourceCapacityEntry> _resourceCapacityBonuses = new();
+
         [DefinitionEditorField("Stats & Conditions", 30, 30, Renderer = "ItemConditions")]
         [SerializeReference, FormerlySerializedAs("conditions")] private List<ConditionDefinition> _conditions = new();
 
@@ -220,8 +224,29 @@ namespace Game.Shared.Data
         public IReadOnlyList<ItemSlot> ValidSlots => _validSlots;
         /// <summary>Gets the item's stat entries.</summary>
         public IReadOnlyList<ItemStat> Stats => _stats;
+        /// <summary>Gets the flat resource capacity amounts granted while equipped.</summary>
+        public IReadOnlyList<ResourceCapacityEntry> ResourceCapacityBonuses => _resourceCapacityBonuses;
         /// <summary>Gets the conditions required to use the item.</summary>
         public IReadOnlyList<ConditionDefinition> Conditions => _conditions;
+
+        /// <inheritdoc />
+        public override bool IsValid()
+        {
+            if (!base.IsValid())
+                return false;
+
+            foreach (var entry in _resourceCapacityBonuses)
+            {
+                if (entry == null || entry.Resource == null
+                    || float.IsNaN(entry.Value) || float.IsInfinity(entry.Value))
+                    return false;
+
+                if (_itemType == ItemType.Weapon && entry.Resource.DefinitionID == "health")
+                    return false;
+            }
+
+            return true;
+        }
 
         protected override string AssetPrefix => "Item";
 

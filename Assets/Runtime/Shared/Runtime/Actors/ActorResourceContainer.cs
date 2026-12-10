@@ -50,6 +50,36 @@ namespace Game.Shared.Runtime.Actors
         }
     }
 
+    /// <summary>Represents one immutable, directly applied resource capacity modifier.</summary>
+    public sealed class ResourceCapacityModifier
+    {
+        /// <summary>Gets the affected resource.</summary>
+        public ResourceDefinition Resource { get; }
+        /// <summary>Gets the signed flat capacity contribution.</summary>
+        public float FlatModifier { get; }
+        /// <summary>Gets the signed fractional percentage contribution.</summary>
+        public float PercentModifier { get; }
+
+        /// <summary>Creates a typed capacity modifier for a gameplay source.</summary>
+        /// <param name="resource">The affected resource.</param>
+        /// <param name="flatModifier">The signed flat contribution.</param>
+        /// <param name="percentModifier">The signed fractional percentage contribution.</param>
+        public ResourceCapacityModifier(
+            ResourceDefinition resource, float flatModifier, float percentModifier)
+        {
+            if (resource == null)
+                throw new ArgumentNullException(nameof(resource));
+            if (float.IsNaN(flatModifier) || float.IsInfinity(flatModifier))
+                throw new ArgumentOutOfRangeException(nameof(flatModifier));
+            if (float.IsNaN(percentModifier) || float.IsInfinity(percentModifier))
+                throw new ArgumentOutOfRangeException(nameof(percentModifier));
+
+            Resource = resource;
+            FlatModifier = flatModifier;
+            PercentModifier = percentModifier;
+        }
+    }
+
     /// <summary>Owns the resources of an actor independently of its stats.</summary>
     [DisallowMultipleComponent]
     public sealed class ActorResourceContainer : MonoBehaviour
@@ -58,9 +88,33 @@ namespace Game.Shared.Runtime.Actors
         private Actor _actor;
         private bool _initialized;
         private readonly Dictionary<string, ResourceInstance> _resources = new(StringComparer.Ordinal);
+        private readonly List<ResourceCapacityModifier> _capacityModifiers = new();
 
         /// <summary>Gets the actor's resource entries.</summary>
         public IEnumerable<KeyValuePair<string, ResourceInstance>> All => _resources;
+
+        /// <summary>Gets the active temporary capacity contributions.</summary>
+        public IReadOnlyList<ResourceCapacityModifier> CapacityModifiers => _capacityModifiers;
+
+        /// <summary>Adds one temporary capacity contribution from a gameplay source.</summary>
+        /// <param name="modifier">The unique modifier instance owned by that source.</param>
+        public void AddCapacityModifier(ResourceCapacityModifier modifier)
+        {
+            if (modifier == null)
+                throw new ArgumentNullException(nameof(modifier));
+            if (_capacityModifiers.Contains(modifier))
+                throw new InvalidOperationException("Capacity modifier is already applied.");
+
+            _capacityModifiers.Add(modifier);
+        }
+
+        /// <summary>Removes the contribution owned by a gameplay source.</summary>
+        /// <param name="modifier">The same instance supplied when applying the contribution.</param>
+        /// <returns>Whether the contribution was present.</returns>
+        public bool RemoveCapacityModifier(ResourceCapacityModifier modifier)
+        {
+            return _capacityModifiers.Remove(modifier);
+        }
 
         /// <summary>Initializes the actor's authoritative resource set before admission.</summary>
         /// <param name="initialResources">The resolved resource instances for this actor.</param>
@@ -81,10 +135,8 @@ namespace Game.Shared.Runtime.Actors
                     throw new InvalidOperationException($"Unknown resource '{entry.Key}' for {actor.Name}.");
             }
 
-            if (actor is PlayerActor
-                && (!initialResources.TryGetValue(RESOURCE_HEALTH, out var health)
-                    || health.IntrinsicMaximum <= 0f))
-                throw new InvalidOperationException($"Player '{actor.Name}' requires a positive Health capacity.");
+            if (actor is PlayerActor && !initialResources.ContainsKey(RESOURCE_HEALTH))
+                throw new InvalidOperationException($"Player '{actor.Name}' requires a Health resource.");
 
             foreach (var entry in initialResources)
                 _resources.Add(entry.Key, entry.Value);
