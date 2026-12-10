@@ -16,6 +16,7 @@ namespace Game.Shared.Runtime.Actors
         public override bool IsPlayer => true;
 
         private CharacterData _characterData;
+        private ClassDefinition _serverClassDefinition;
         /// <summary>Gets the loaded character data.</summary>
         public CharacterData CharacterData => _characterData;
 
@@ -28,6 +29,13 @@ namespace Game.Shared.Runtime.Actors
         // This is done on the SERVER.
         public void SetCharacterData(CharacterData data)
         {
+            if (Game.Shared.Runtime.Runtime.IsServer())
+            {
+                var classDefinition = ClassDefinitionLibrary.Instance.GetDefinition(data.ClassID);
+                if (classDefinition == null)
+                    throw new System.InvalidOperationException($"Class definition '{data.ClassID}' not found for actor '{Name}'.");
+                _serverClassDefinition = classDefinition;
+            }
             _characterData = data;
 
             // Push to SyncVars so observers get current values
@@ -47,6 +55,14 @@ namespace Game.Shared.Runtime.Actors
                 GetComponent<PlayerReputation>().LoadReputations(data);
                 GetComponent<PlayerQuests>().LoadQuests(data);
             }
+        }
+
+        /// <summary>Gets critical conversion efficiency for an authoritative admitted player.</summary>
+        public float GetCriticalConversionEfficiency()
+        {
+            if (_serverClassDefinition == null)
+                throw new System.InvalidOperationException($"Actor '{Name}' has no admitted class definition.");
+            return _serverClassDefinition.CriticalConversionEfficiency;
         }
 
         /// <summary>Gets equipped weapon damage for a slot.</summary>

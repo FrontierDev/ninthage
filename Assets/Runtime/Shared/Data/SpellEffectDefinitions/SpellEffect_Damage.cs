@@ -193,7 +193,12 @@ namespace Game.Shared.Data.SpellEffectDefinitions
                 return;
             }
 
-            bool isCrit = CanCrit && Random.value < GetCriticalProbability(attack, defence);
+            bool isCrit = false;
+            if (CanCrit)
+            {
+                float efficiency = ctx.Caster is PlayerActor player ? player.GetCriticalConversionEfficiency() : 1f;
+                isCrit = Random.value < GetCriticalProbability(attack, defence, efficiency);
+            }
             float magnitude = damage;
             if (isCrit)
             {
@@ -338,10 +343,11 @@ namespace Game.Shared.Data.SpellEffectDefinitions
             return 0.05f + 0.95f * ratio * ratio;
         }
 
-        private static float GetCriticalProbability(float attack, float defence)
+        private static float GetCriticalProbability(float attack, float defence, float efficiency)
         {
-            float surplus = Mathf.Max(0f, attack - defence);
-            return 0.04f + 0.36f * surplus / (100f + surplus);
+            double surplus = System.Math.Max(0d, (double)attack - defence);
+            double convertedSurplus = efficiency * surplus;
+            return (float)(0.04d + 0.36d * convertedSurplus / (100d + convertedSurplus));
         }
 
         private float CalculateMitigation(ActorStatContainer targetStats, int attackerLevel)

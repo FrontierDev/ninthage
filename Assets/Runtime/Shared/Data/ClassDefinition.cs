@@ -117,6 +117,9 @@ namespace Game.Shared.Data
         [DefinitionEditorField("Recovery", 26, 50, Label = "Mana: Out of Combat (Fraction/s)")]
         [SerializeField] private float _manaRecoveryOutOfCombatPerSecond;
 
+        [DefinitionEditorField("Combat", 27, 20, Label = "Excess Attack Critical Conversion Efficiency")]
+        [SerializeField] private float _criticalConversionEfficiency = 1f;
+
         [DefinitionEditorField("Spells", 30, 20, Renderer = "ClassSpells")]
         [SerializeField, FormerlySerializedAs("classSpellList")] private List<ClassSpell> _classSpellList = new();
 
@@ -169,6 +172,8 @@ namespace Game.Shared.Data
         public float ManaRecoveryInCombatPerSecond => _manaRecoveryInCombatPerSecond;
         /// <summary>Gets the out-of-combat Mana recovery fraction per second.</summary>
         public float ManaRecoveryOutOfCombatPerSecond => _manaRecoveryOutOfCombatPerSecond;
+        /// <summary>Gets the multiplier applied to surplus Attack for direct-hit critical conversion.</summary>
+        public float CriticalConversionEfficiency => _criticalConversionEfficiency;
 
         /// <summary>Reads the stored capacity for a resource at the specified level.</summary>
         /// <param name="resourceDefinition">The resource definition.</param>
@@ -236,6 +241,12 @@ namespace Game.Shared.Data
         {
             if (!base.IsValid())
                 return false;
+            if (float.IsNaN(_criticalConversionEfficiency) || float.IsInfinity(_criticalConversionEfficiency)
+                || _criticalConversionEfficiency < 0f)
+            {
+                Debug.LogError($"[{GetType().Name}] Class '{DefinitionID}' has invalid {nameof(_criticalConversionEfficiency)}.");
+                return false;
+            }
             if (!ValidRecoveryRate(_healthRecoveryInCombatPerSecond, nameof(_healthRecoveryInCombatPerSecond))
                 || !ValidRecoveryRate(_healthRecoveryOutOfCombatPerSecond, nameof(_healthRecoveryOutOfCombatPerSecond))
                 || !ValidRecoveryRate(_manaRecoveryInCombatPerSecond, nameof(_manaRecoveryInCombatPerSecond))
