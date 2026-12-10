@@ -78,6 +78,14 @@ namespace Game.Server.Core
             _instance = null;
         }
 
+        /// <summary>Gets whether the actor's authoritative combat activity window is active.</summary>
+        internal bool IsInCombat(Guid actorID)
+        {
+            ValidateActorID(actorID);
+            return _states.TryGetValue(actorID, out var state)
+                && state.CombatLockDeadlineTickID > ServerSimulationClock.CurrentTickID;
+        }
+
         /// <summary>Gets whether the actor is currently free of authoritative logout locks.</summary>
         /// <param name="actorID">The live actor identifier.</param>
         /// <returns><see langword="true"/> when all authoritative logout locks have expired.</returns>

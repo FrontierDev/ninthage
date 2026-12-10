@@ -16,6 +16,9 @@ namespace Game.Server.Core
     {
         private const float REGEN_TICK_INTERVAL = 1f;
         private const string RESOURCE_HEALTH = "health";
+        private const string RESOURCE_MANA = "mana";
+        private const string STAT_HEALTH_RECOVERY = "hp_regen";
+        private const string STAT_MANA_RECOVERY = "mana_regen";
         private static ServerResourceManager _instance;
         private float _regenTimer;
         private readonly Dictionary<Actor, RegisteredActor> _registeredActors = new();
@@ -31,13 +34,16 @@ namespace Game.Server.Core
             internal ActorResourceContainer Resources { get; }
             internal ActorStatContainer Stats { get; }
             internal ResourceDefinition[] Definitions { get; }
+            internal ClassDefinition PlayerClass { get; }
 
             internal RegisteredActor(
                 ActorResourceContainer resources,
                 ActorStatContainer stats,
-                ResourceDefinition[] definitions)
+                ResourceDefinition[] definitions,
+                ClassDefinition playerClass)
             {
                 Resources = resources;
+                PlayerClass = playerClass;
                 Stats = stats;
                 Definitions = definitions;
             }
@@ -110,8 +116,16 @@ namespace Game.Server.Core
             foreach (var entry in resources.All)
                 definitions.Add(library.GetDefinition(entry.Key));
 
+            ClassDefinition playerClass = null;
+            if (actor is PlayerActor player)
+            {
+                string classID = player.CharacterData.ClassID;
+                playerClass = ClassDefinitionLibrary.Instance.GetDefinition(classID);
+                if (playerClass == null)
+                    throw new InvalidOperationException($"Class definition '{classID}' not found for resource registration.");
+            }
             _registeredActors.Add(actor,
-                new RegisteredActor(resources, stats, definitions.ToArray()));
+                new RegisteredActor(resources, stats, definitions.ToArray(), playerClass));
             try
             {
                 resources.EnableReplication();
@@ -339,14 +353,28 @@ namespace Game.Server.Core
                         || !ReferenceEquals(currentRegistration, registration))
                         continue;
 
+                    bool inCombat = false;
+                    if (registration.PlayerClass != null)
+                    {
+                        if (actor.isDead)
+                            continue;
+                        var eligibility = ServerLogoutEligibilityManager.Instance;
+                        if (eligibility == null)
+                            throw new InvalidOperationException("ServerLogoutEligibilityManager is required for player recovery.");
+                        inCombat = eligibility.IsInCombat(actor.ID);
+                    }
+
                     foreach (ResourceDefinition definition in registration.Definitions)
                     {
-                        float rate = ResolveRegenRate(definition, registration.Stats);
+                        string resourceID = definition.DefinitionID;
+                        ResourceInstance resource = registration.Resources.GetResource(resourceID);
+                        float rate = registration.PlayerClass != null
+                            && (resourceID == RESOURCE_HEALTH || resourceID == RESOURCE_MANA)
+                            ? ResolvePlayerRecoveryRate(registration, resource, resourceID, inCombat)
+                            : ResolveRegenRate(definition, registration.Stats);
                         if (rate == 0f)
                             continue;
 
-                        string resourceID = definition.DefinitionID;
-                        ResourceInstance resource = registration.Resources.GetResource(resourceID);
                         if ((rate > 0f && resource.CurrentValue >= resource.EffectiveMaximum)
                             || (rate < 0f && resource.CurrentValue <= 0f))
                             continue;
@@ -367,6 +395,19 @@ namespace Game.Server.Core
             {
                 _regenSnapshot.Clear();
             }
+        }
+
+        private static float ResolvePlayerRecoveryRate(
+            RegisteredActor registration, ResourceInstance resource, string resourceID, bool inCombat)
+        {
+            bool health = resourceID == RESOURCE_HEALTH;
+            var definition = registration.PlayerClass;
+            float fraction = health
+                ? (inCombat ? definition.HealthRecoveryInCombatPerSecond : definition.HealthRecoveryOutOfCombatPerSecond)
+                : (inCombat ? definition.ManaRecoveryInCombatPerSecond : definition.ManaRecoveryOutOfCombatPerSecond);
+            string statID = health ? STAT_HEALTH_RECOVERY : STAT_MANA_RECOVERY;
+            float additional = registration.Stats.TryGetStat(statID, out var stat) ? stat.CurrentValue / 5f : 0f;
+            return resource.IntrinsicMaximum * fraction + additional;
         }
 
         private static float ResolveRegenRate(

@@ -108,6 +108,15 @@ namespace Game.Shared.Data
         [DefinitionEditorField("Resource Curves", 25, 20, Renderer = "ClassResourceCurves")]
         [SerializeField] private List<ClassResourceCurve> _resourceCurves = new();
 
+        [DefinitionEditorField("Recovery", 26, 20, Label = "Health: In Combat (Fraction/s)")]
+        [SerializeField] private float _healthRecoveryInCombatPerSecond;
+        [DefinitionEditorField("Recovery", 26, 30, Label = "Health: Out of Combat (Fraction/s)")]
+        [SerializeField] private float _healthRecoveryOutOfCombatPerSecond;
+        [DefinitionEditorField("Recovery", 26, 40, Label = "Mana: In Combat (Fraction/s)")]
+        [SerializeField] private float _manaRecoveryInCombatPerSecond;
+        [DefinitionEditorField("Recovery", 26, 50, Label = "Mana: Out of Combat (Fraction/s)")]
+        [SerializeField] private float _manaRecoveryOutOfCombatPerSecond;
+
         [DefinitionEditorField("Spells", 30, 20, Renderer = "ClassSpells")]
         [SerializeField, FormerlySerializedAs("classSpellList")] private List<ClassSpell> _classSpellList = new();
 
@@ -152,6 +161,14 @@ namespace Game.Shared.Data
         public IReadOnlyList<ActorStatBaseEntry> BaseStats => _baseStats;
         /// <summary>Gets the authored resource capacity curves for this class.</summary>
         public IReadOnlyList<ClassResourceCurve> ResourceCurves => _resourceCurves?.AsReadOnly();
+        /// <summary>Gets the in-combat Health recovery fraction per second.</summary>
+        public float HealthRecoveryInCombatPerSecond => _healthRecoveryInCombatPerSecond;
+        /// <summary>Gets the out-of-combat Health recovery fraction per second.</summary>
+        public float HealthRecoveryOutOfCombatPerSecond => _healthRecoveryOutOfCombatPerSecond;
+        /// <summary>Gets the in-combat Mana recovery fraction per second.</summary>
+        public float ManaRecoveryInCombatPerSecond => _manaRecoveryInCombatPerSecond;
+        /// <summary>Gets the out-of-combat Mana recovery fraction per second.</summary>
+        public float ManaRecoveryOutOfCombatPerSecond => _manaRecoveryOutOfCombatPerSecond;
 
         /// <summary>Reads the stored capacity for a resource at the specified level.</summary>
         /// <param name="resourceDefinition">The resource definition.</param>
@@ -204,12 +221,25 @@ namespace Game.Shared.Data
         /// <summary>Gets the optional creation-presentation illustration.</summary>
         public Sprite CreationIllustration => _creationIllustration;
 
+        private bool ValidRecoveryRate(float value, string field)
+        {
+            if (!float.IsNaN(value) && !float.IsInfinity(value) && value >= 0f)
+                return true;
+            Debug.LogError($"[{GetType().Name}] Class '{DefinitionID}' has invalid {field}; it must be finite and nonnegative.");
+            return false;
+        }
+
         protected override string AssetPrefix => "Class";
 
         /// <inheritdoc />
         public override bool IsValid()
         {
             if (!base.IsValid())
+                return false;
+            if (!ValidRecoveryRate(_healthRecoveryInCombatPerSecond, nameof(_healthRecoveryInCombatPerSecond))
+                || !ValidRecoveryRate(_healthRecoveryOutOfCombatPerSecond, nameof(_healthRecoveryOutOfCombatPerSecond))
+                || !ValidRecoveryRate(_manaRecoveryInCombatPerSecond, nameof(_manaRecoveryInCombatPerSecond))
+                || !ValidRecoveryRate(_manaRecoveryOutOfCombatPerSecond, nameof(_manaRecoveryOutOfCombatPerSecond)))
                 return false;
             if (_resourceCurves == null)
             {
