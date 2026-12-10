@@ -64,8 +64,10 @@ namespace Game.Shared.Data.SpellEffectDefinitions
         /// <summary>Calculates and applies the configured healing.</summary>
         public override void Execute(SpellContext ctx, Actor target)
         {
-            // Calculate the healing now.
-            int healing = CalculateHealing(ctx);
+            var casterStats = ctx.Caster.GetComponent<ActorStatContainer>();
+            int healing = CalculateHealing(casterStats);
+            float injuryHealingRating = casterStats.TryGetStat("injury_healing", out var stat)
+                ? Mathf.Max(0f, stat.CurrentValue) : 0f;
 
             // If this spell effect uses a projectile, we need to delay the healing application
             // until the projectile "hits" the target.
@@ -81,19 +83,18 @@ namespace Game.Shared.Data.SpellEffectDefinitions
                 ActorEndpoint.onServerSpellCastDelayedAction?.Invoke(delay, () =>
                 {
                     if (capturedTarget != null)
-                        ApplyHealing(ctx, capturedTarget, healing);
+                        ApplyHealing(ctx, capturedTarget, healing, injuryHealingRating);
                 });
             }
             else
             {
-                ApplyHealing(ctx, target, healing);
+                ApplyHealing(ctx, target, healing, injuryHealingRating);
             }
         }
 
-        private int CalculateHealing(SpellContext ctx)
+        private int CalculateHealing(ActorStatContainer casterStats)
         {
             float healing = BaseHealing;
-            var casterStats = ctx.Caster.GetComponent<ActorStatContainer>();
             foreach (var scaling in StatScaling)
             {
                 if (casterStats.TryGetStat(scaling.Stat.DefinitionID, out var stat))
@@ -103,31 +104,34 @@ namespace Game.Shared.Data.SpellEffectDefinitions
             return Mathf.RoundToInt(healing);
         }
 
-        private void ApplyHealing(SpellContext ctx, Actor target, int healing)
+        private void ApplyHealing(SpellContext ctx, Actor target, int healing, float injuryHealingRating)
         {
-            var targetResources = target.GetComponent<ActorResourceContainer>();
-            if (!targetResources.TryGetResource("health", out _))
+            Actor source = ctx.Caster;
+            if (source == null || source.IsRetiredFromServer
+                || target == null || target.isDead || target.IsRetiredFromServer)
                 return;
 
-            ResourceInstance committed = targetResources.AddCurrentValue("health", healing);
+            var targetResources = target.GetComponent<ActorResourceContainer>();
+            if (!targetResources.TryApplyHealthHealing(healing, injuryHealingRating, out var resolved))
+                return;
 
-            Debug.Log($"{ctx.Caster.name} healed {healing} health for {target.name}. " +
-                      $"Target health: {committed.CurrentValue}/{committed.EffectiveMaximum}");
-
-            // Receive the combat log on the observers of the caster.
-            ctx.Caster.PublishCombatLogToObservers(new CombatLogEntry
+            if (healing > 0)
             {
-                Source = ctx.Caster,
-                Target = target,
-                Amount = healing,
-                EntryType = CombatHistoryEntryType.Heal,
-                ResultType = CombatLogResultType.Hit,
-            });
+                Debug.Log($"{source.name} healed {resolved.AppliedHealth} health for {target.name}.");
 
-            // Apply aura if applicable
-            if (ApplyAura && Aura != null)
-                ActorEndpoint.onServerApplyAura?.Invoke(Aura, ctx.Caster, target, AuraStacks);
+                source.PublishCombatLogToObservers(new CombatLogEntry
+                {
+                    Source = source,
+                    Target = target,
+                    Amount = Mathf.RoundToInt(resolved.AppliedHealth),
+                    EntryType = CombatHistoryEntryType.Heal,
+                    ResultType = CombatLogResultType.Hit,
+                });
+            }
 
+            if (ApplyAura && Aura != null && source != null && !source.IsRetiredFromServer
+                && target != null && !target.isDead && !target.IsRetiredFromServer)
+                ActorEndpoint.onServerApplyAura?.Invoke(Aura, source, target, AuraStacks);
         }
     }
 }

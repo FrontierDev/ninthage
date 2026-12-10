@@ -23,14 +23,16 @@ namespace Game.Shared.Data.AuraEffectDefinitions
         /// <summary>Gets or sets stat scaling entries.</summary>
         public List<StatScaling> StatScaling = new();
 
-        private const string STAT_HEALTH = "health";
-
         /// <summary>Executes healing for an aura target.</summary>
         public override void Execute(AuraContext ctx, Actor target)
         {
-            if (target == null) return;
+            if (target == null || target.isDead || target.IsRetiredFromServer)
+                return;
 
-            var casterStats = ctx.Caster != null ? ctx.Caster.GetComponent<ActorStatContainer>() : null;
+            Actor source = ctx.Caster;
+            if (source != null && source.IsRetiredFromServer)
+                source = null;
+            var casterStats = source != null ? source.GetComponent<ActorStatContainer>() : null;
 
             int stackCount = ctx.Definition.StackBehavior == AuraStackBehavior.IndependentDuration
                 ? ctx.Stacks
@@ -40,18 +42,13 @@ namespace Game.Shared.Data.AuraEffectDefinitions
                 healing += CalculateHealing(casterStats);
             if (healing <= 0) return;
 
-            ApplyHealing(target, healing);
-            if (ctx.Caster != null)
-                NotifyHealing(ctx.Caster, target, healing);
-        }
-
-        private void ApplyHealing(Actor target, int healing)
-        {
+            float injuryHealingRating = casterStats != null
+                && casterStats.TryGetStat("injury_healing", out var stat)
+                ? Mathf.Max(0f, stat.CurrentValue) : 0f;
             var resources = target.GetComponent<ActorResourceContainer>();
-            if (!resources.TryGetResource(STAT_HEALTH, out _))
-                return;
-
-            resources.AddCurrentValue(STAT_HEALTH, healing);
+            if (resources.TryApplyHealthHealing(healing, injuryHealingRating, out var resolved)
+                && source != null && !source.IsRetiredFromServer)
+                NotifyHealing(source, target, Mathf.RoundToInt(resolved.AppliedHealth));
         }
 
         private void NotifyHealing(Actor source, Actor target, int healing)

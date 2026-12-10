@@ -389,6 +389,59 @@ namespace Game.Shared.Runtime.Actors
             return actualAdded;
         }
 
+        /// <summary>Commits ordinary Health healing and independent Injury removal from one pre-heal snapshot.</summary>
+        internal bool TryApplyHealthHealing(
+            float rawHealing, float injuryHealingRating,
+            out (float RawHealing, float InjurySuppressed, float AppliedHealth,
+                float Overhealing, float InjuryRemoved) resolved)
+        {
+            resolved = default;
+            if (_actor == null || _actor.isDead || _actor.IsRetiredFromServer
+                || !_resources.TryGetValue(RESOURCE_HEALTH, out var health)
+                || health.EffectiveMaximum <= 0f)
+                return false;
+
+            if (!float.IsFinite(rawHealing))
+                throw new ArgumentOutOfRangeException(nameof(rawHealing), "Healing must be finite.");
+
+            if (rawHealing <= 0f)
+                return true;
+
+            var injury = _resources[RESOURCE_INJURY];
+            var config = GameConfigurationManager.Config;
+            float healthHealing = rawHealing
+                * Mathf.Clamp01(1f - injury.CurrentValue / health.EffectiveMaximum);
+            float requestedRemoval = (float)Math.Min(injury.CurrentValue,
+                (double)rawHealing * config.InjuryHealingConversionCeiling
+                * injuryHealingRating / ((double)injuryHealingRating + config.InjuryHealingHalfSaturation));
+
+            var committedHealth = health.WithCurrentValue((float)Math.Min(
+                health.EffectiveMaximum, (double)health.CurrentValue + healthHealing));
+            float appliedHealth = committedHealth.CurrentValue - health.CurrentValue;
+            if (appliedHealth > 0f)
+                _resources[RESOURCE_HEALTH] = committedHealth;
+
+            var committedInjury = injury.WithCurrentValue(injury.CurrentValue - requestedRemoval);
+            float removed = injury.CurrentValue - committedInjury.CurrentValue;
+            if (removed > 0f)
+                _resources[RESOURCE_INJURY] = committedInjury;
+
+            resolved = (rawHealing, rawHealing - healthHealing, appliedHealth,
+                Mathf.Max(0f, healthHealing - appliedHealth), removed);
+
+            if (_replicationEnabled)
+            {
+                if (appliedHealth > 0f)
+                    _actor.PublishResourceEntry(
+                        CreateEntry(RESOURCE_HEALTH, committedHealth), GetReplicationMode(RESOURCE_HEALTH));
+                if (removed > 0f)
+                    _actor.PublishResourceEntry(
+                        CreateEntry(RESOURCE_INJURY, committedInjury), GetReplicationMode(RESOURCE_INJURY));
+            }
+
+            return true;
+        }
+
         /// <summary>Tries to get a resource by its definition identifier.</summary>
         /// <param name="resourceID">The resource definition identifier.</param>
         /// <param name="resource">The resource value, or default if unavailable.</param>

@@ -37,11 +37,25 @@ namespace Game.Shared.Data.SpellEffectDefinitions
             return clone;
         }
 
-        /// <summary>Executes the resource change.</summary>
+        /// <summary>Executes the resource change; positive Health restoration uses ordinary healing.</summary>
         public override void Execute(SpellContext ctx, Actor target)
         {
             var resources = target.GetComponent<ActorResourceContainer>();
             string resourceID = TypedResource.DefinitionID;
+
+            if (resourceID == "health" && Amount > 0f)
+            {
+                Actor source = ctx.Caster;
+                float injuryHealingRating = 0f;
+                if (source != null && !source.IsRetiredFromServer
+                    && source.TryGetComponent<ActorStatContainer>(out var casterStats)
+                    && casterStats.TryGetStat("injury_healing", out var stat))
+                    injuryHealingRating = Mathf.Max(0f, stat.CurrentValue);
+
+                resources.TryApplyHealthHealing(Amount, injuryHealingRating, out _);
+                return;
+            }
+
             if (!resources.TryGetResource(resourceID, out _))
             {
                 Debug.LogError($"Attempted to change non-existent resource '{resourceID}' on '{target.Name}'.");

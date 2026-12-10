@@ -397,14 +397,26 @@ namespace Game.Server.Core
                         inCombat = eligibility.IsInCombat(actor.ID);
                     }
 
+                    bool hasHealth = registration.Resources.TryGetResource(RESOURCE_HEALTH, out var health);
+                    float healthRecoveryMultiplier = hasHealth
+                        ? health.EffectiveMaximum > 0f
+                            ? Mathf.Clamp01(1f - registration.Resources.GetResource(RESOURCE_INJURY).CurrentValue
+                                / health.EffectiveMaximum)
+                            : 0f
+                        : 1f;
+
                     foreach (ResourceDefinition definition in registration.Definitions)
                     {
                         string resourceID = definition.DefinitionID;
+                        if (resourceID == RESOURCE_INJURY || (resourceID == RESOURCE_HEALTH && actor.isDead))
+                            continue;
                         ResourceInstance resource = registration.Resources.GetResource(resourceID);
                         float rate = registration.PlayerClass != null
                             && (resourceID == RESOURCE_HEALTH || resourceID == RESOURCE_MANA)
                             ? ResolvePlayerRecoveryRate(registration, resource, resourceID, inCombat)
                             : ResolveRegenRate(definition, registration.Stats);
+                        if (resourceID == RESOURCE_HEALTH && rate > 0f)
+                            rate *= healthRecoveryMultiplier;
                         if (rate == 0f)
                             continue;
 
@@ -422,6 +434,19 @@ namespace Game.Server.Core
                                 || !ReferenceEquals(currentRegistration, registration)))
                             break;
                     }
+
+                    if (!hasHealth || actor == null || actor.isDead || actor.IsRetiredFromServer
+                        || !registration.Stats.TryGetStat("injury_recovery", out var recovery)
+                        || recovery.CurrentValue <= 0f
+                        || !_registeredActors.TryGetValue(actor, out currentRegistration)
+                        || !ReferenceEquals(currentRegistration, registration))
+                        continue;
+
+                    var injury = registration.Resources.GetResource(RESOURCE_INJURY);
+                    float removed = (float)Math.Min(injury.CurrentValue,
+                        (double)recovery.CurrentValue / 5d * elapsed);
+                    if (removed > 0f)
+                        registration.Resources.AddCurrentValue(RESOURCE_INJURY, -removed);
                 }
             }
             finally
