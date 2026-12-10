@@ -749,6 +749,10 @@ namespace Game.Server.Core
                         $"persistent aura '{savedAura.AuraDefinitionID}' does not resolve to an authored definition",
                         out failureReason);
                 }
+                if (!definition.HasValidPersistentEffects())
+                    return FailPersistentAuraRestore($"persistent aura '{savedAura.AuraDefinitionID}' has invalid persistent effects", out failureReason);
+                if (definition.HasPersistentEffects)
+                    return FailPersistentAuraRestore("persistent runtime effect support not installed", out failureReason);
                 if (!Enum.IsDefined(typeof(AuraPersistencePolicy), definition.PersistencePolicy)
                     || definition.PersistencePolicy != AuraPersistencePolicy.PersistAcrossActorLifetime)
                 {
@@ -1209,6 +1213,16 @@ namespace Game.Server.Core
             if (definition.Components == null)
             {
                 failureReason = $"Aura '{definition.DefinitionID}' has no component list.";
+                return false;
+            }
+            if (!definition.HasValidPersistentEffects())
+            {
+                failureReason = $"Aura '{definition.DefinitionID}' has invalid persistent effects.";
+                return false;
+            }
+            if (definition.HasPersistentEffects)
+            {
+                failureReason = "persistent runtime effect support not installed";
                 return false;
             }
             foreach (AuraComponent component in definition.Components)
@@ -1752,14 +1766,16 @@ namespace Game.Server.Core
 
         private void ExecuteAuraComponent(AuraContext ctx, AuraComponent auraComponent)
         {
+            if (auraComponent.EffectDefinition is not AuraImmediateEffectDefinition effect)
+                return;
             if (auraComponent.TargetDefinition == null)
             {
-                auraComponent.EffectDefinition.Execute(ctx, ctx.Target);
+                effect.Execute(ctx, ctx.Target);
                 return;
             }
 
             foreach (Actor target in auraComponent.TargetDefinition.Evaluate(ctx))
-                auraComponent.EffectDefinition.Execute(ctx, target);
+                effect.Execute(ctx, target);
         }
 
         /// <summary>Dispels one aura instance from a target actor.</summary>

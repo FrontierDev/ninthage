@@ -12,7 +12,7 @@ namespace Game.Shared.Data.AuraEffectDefinitions
     /// <summary>Applies mitigated damage to an aura target.</summary>
     [System.Serializable]
     [MovedFrom(true, "Game.Shared.Data", "Game.Shared")]
-    public class AuraEffect_Damage : AuraEffectDefinition
+    public class AuraEffect_Damage : AuraImmediateEffectDefinition
     {
         /// <summary>Gets the generated effect description.</summary>
         public override string Description => $"Taking {BaseDamage} {string.Join("/", DamageSchools.Select(ds => ds.DisplayName))} damage.";

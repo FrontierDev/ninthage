@@ -4,6 +4,7 @@ using UnityEngine;
 using UnityEngine.Serialization;
 
 using Game.Shared.Runtime.Actors;
+using Game.Shared.Data.AuraTargetDefinitions;
 namespace Game.Shared.Data
 {
     /// <summary>Defines behaviour executed when an aura changes state.</summary>
@@ -122,6 +123,45 @@ namespace Game.Shared.Data
         /// <summary>Gets the aura components.</summary>
         public IReadOnlyList<AuraComponent> Components => _components;
 
+        /// <summary>Gets whether the aura contains a persistent effect.</summary>
+        public bool HasPersistentEffects
+        {
+            get
+            {
+                if (_components == null) return false;
+                foreach (var component in _components)
+                    if (component?.EffectDefinition is AuraPersistentEffectDefinition) return true;
+                return false;
+            }
+        }
+
+        /// <summary>Validates persistent effect identity, target and authoring.</summary>
+        public bool HasValidPersistentEffects()
+        {
+            if (_components == null) return false;
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            var duplicates = new HashSet<string>(StringComparer.Ordinal);
+            var persistent = new List<AuraComponent>();
+            foreach (var component in _components)
+            {
+                if (component == null)
+                    continue;
+                if (!string.IsNullOrEmpty(component.GUID) && !ids.Add(component.GUID))
+                    duplicates.Add(component.GUID);
+                if (component.EffectDefinition is AuraPersistentEffectDefinition)
+                    persistent.Add(component);
+            }
+            foreach (var component in persistent)
+            {
+                var effect = (AuraPersistentEffectDefinition)component.EffectDefinition;
+                if (string.IsNullOrWhiteSpace(component.GUID) || component.CastPhase != AuraPhase.OnApply
+                    || (component.TargetDefinition != null && component.TargetDefinition.GetType() != typeof(AuraTarget_Target))
+                    || duplicates.Contains(component.GUID) || !effect.IsValid(this))
+                    return false;
+            }
+            return true;
+        }
+
         /// <summary>Checks the authored Haste contribution at maximum stacks.</summary>
         public bool HasValidHaste()
         {
@@ -138,9 +178,17 @@ namespace Game.Shared.Data
         public override bool IsValid()
         {
             if (!base.IsValid()) return false;
-            if (HasValidHaste()) return true;
-            Debug.LogError($"[AuraDefinition] Definition '{DefinitionID}' has invalid Haste per stack or maximum stack magnitude.", this);
-            return false;
+            if (!HasValidHaste())
+            {
+                Debug.LogError($"[AuraDefinition] Definition '{DefinitionID}' has invalid Haste per stack or maximum stack magnitude.", this);
+                return false;
+            }
+            if (!HasValidPersistentEffects())
+            {
+                Debug.LogError($"[AuraDefinition] Definition '{DefinitionID}' has invalid persistent effects.", this);
+                return false;
+            }
+            return true;
         }
 
         protected override string AssetPrefix => "Aura";

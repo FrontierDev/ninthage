@@ -20,8 +20,6 @@ namespace Game.Shared.Data
     /// <summary>Defines an effect applied by an aura.</summary>
     public abstract class AuraEffectDefinition : IAutoDescription
     {
-        /// <summary>Executes the effect against a target.</summary>
-        public abstract void Execute(AuraContext ctx, Actor target);
         /// <summary>Gets the effect description.</summary>
         public abstract string Description { get; }
     }

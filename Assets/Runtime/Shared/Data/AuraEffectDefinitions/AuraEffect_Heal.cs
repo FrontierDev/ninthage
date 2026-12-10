@@ -13,7 +13,7 @@ namespace Game.Shared.Data.AuraEffectDefinitions
     /// <summary>Applies healing to an aura target.</summary>
     [System.Serializable]
     [MovedFrom(true, "Game.Shared.Data", "Game.Shared")]
-    public class AuraEffect_Heal : AuraEffectDefinition
+    public class AuraEffect_Heal : AuraImmediateEffectDefinition
     {
         /// <summary>Gets the generated effect description.</summary>
         public override string Description => $"Healing {BaseHealing} health per tick.";
