@@ -382,7 +382,7 @@ The item system should avoid unnecessary stat/slot prohibitions unless a restric
 
 ## 9. Shields and Block
 
-Shields use an appropriate defensive profile, including Physical Resistance, Defence, Block and other eligible stats. Block is a flat prevention magnitude per eligible guaranteed active Block, not a passive chance. No separate Deflection. Shield category may make Block a fundamental authored allocation, with its Uncommon-stat allowance treatment to be calibrated. A shield is off-hand equipment rather than a weapon; whether it grants Health is still to be resolved with the hand-slot allocation rule. See Combat System PDD for order and eligibility.
+Shields use an appropriate defensive profile, including Physical Resistance, Defence, Block and other eligible stats. Block is a flat prevention magnitude per eligible guaranteed active Block, not a passive chance. No separate Deflection. Shield category may make Block a fundamental authored allocation, with its Uncommon-stat allowance treatment to be calibrated. A shield is off-hand equipment rather than a weapon; whether it grants Health is still to be resolved with the hand-slot allocation rule. See Combat System PDD §§13 and 18 for order and eligibility. Block is eligible against melee, ranged and spell attacks in the default frontal arc; a selected Block takes precedence over Dodge and Parry. An ability may explicitly require an equipped shield; the Block stat itself does not grant opportunities or impose a universal shield requirement.
 
 ---
 
