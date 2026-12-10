@@ -173,6 +173,11 @@ namespace Game.Server.Core
                 if (!(profile.InjuryCapFraction >= 0f && profile.InjuryCapFraction <= 1f))
                     throw new InvalidOperationException("Invalid NPC Injury cap fraction.");
 
+                if (!float.IsFinite(profile.InjuryGenerationCoefficient)
+                    || profile.InjuryGenerationCoefficient < 0f
+                    || (profile.InjuryEligibility & ~NPCInjuryEligibility.All) != NPCInjuryEligibility.None)
+                    throw new InvalidOperationException("Invalid NPC Injury generation configuration.");
+
                 foreach (var entry in profile.ResourceCapacities)
                     if (entry.Resource.DefinitionID == RESOURCE_INJURY)
                         throw new InvalidOperationException("NPC Injury capacity is derived from Health.");

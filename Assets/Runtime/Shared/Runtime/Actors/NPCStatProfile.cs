@@ -1,10 +1,22 @@
 using Game.Shared.Data;
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Serialization;
 
 namespace Game.Shared.Runtime.Actors
 {
+    [Flags]
+    /// <summary>Identifies which resolved damage categories an NPC may use to generate Injury.</summary>
+    public enum NPCInjuryEligibility
+    {
+        None = 0,
+        NormalDirect = 1,
+        CriticalDirect = 2,
+        Periodic = 4,
+        All = NormalDirect | CriticalDirect | Periodic
+    }
+
     /// <summary>Defines a base stat value for an NPC.</summary>
     [System.Serializable]
     public class ActorStatBaseEntry
@@ -33,6 +45,14 @@ namespace Game.Shared.Runtime.Actors
         [SerializeField, Range(0f, 1f)] private float _injuryCapFraction;
         /// <summary>Gets the fraction of effective Health used for NPC Injury capacity.</summary>
         public float InjuryCapFraction => _injuryCapFraction;
+
+        [SerializeField, Min(0f)] private float _injuryGenerationCoefficient;
+        [SerializeField] private NPCInjuryEligibility _injuryEligibility;
+
+        /// <summary>Gets the authored coefficient converting eligible Health damage to Injury.</summary>
+        public float InjuryGenerationCoefficient => _injuryGenerationCoefficient;
+        /// <summary>Gets the explicitly eligible resolved damage categories.</summary>
+        public NPCInjuryEligibility InjuryEligibility => _injuryEligibility;
 
         [SerializeField, FormerlySerializedAs("mainHandDPS")] private float _mainHandDPS = 1;
         [SerializeField, FormerlySerializedAs("offHandDPS")] private float _offHandDPS = 0;

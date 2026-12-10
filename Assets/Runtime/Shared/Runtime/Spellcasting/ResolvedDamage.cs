@@ -104,6 +104,8 @@ namespace Game.Shared.Runtime.Spellcasting
         public AbsorptionResolution Absorption { get; }
         /// <summary>Gets the Health amount actually lost in the committed mutation.</summary>
         public float AppliedHealthDamage { get; }
+        /// <summary>Gets the actual committed Injury added by this hit before outward callbacks.</summary>
+        public float InjuryAdded { get; }
         /// <summary>Gets damage beyond the Health available at commitment.</summary>
         public float Overkill { get; }
         /// <summary>Gets whether this mutation caused the alive-to-dead transition.</summary>
@@ -117,7 +119,7 @@ namespace Game.Shared.Runtime.Spellcasting
             IReadOnlyList<DamageSchoolDefinition> damageSchools,
             float rawDamage, float damageAfterResistance, float blockPrevented,
             AbsorptionResolution absorption, float appliedHealthDamage, float overkill,
-            bool isLethal)
+            bool isLethal, float injuryAdded = 0f)
         {
             Source = source;
             SourceID = sourceID;
@@ -136,6 +138,7 @@ namespace Game.Shared.Runtime.Spellcasting
             AppliedHealthDamage = appliedHealthDamage;
             Overkill = overkill;
             IsLethal = isLethal;
+            InjuryAdded = injuryAdded;
         }
     }
 }

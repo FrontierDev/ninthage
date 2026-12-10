@@ -1,4 +1,5 @@
 using Debug = Game.Shared.Utility.FormattedDebug;
+using Game.Shared;
 using Game.Shared.Data;
 using Game.Shared.Data.AuraEffectDefinitions;
 using Game.Shared.Networking;
@@ -90,6 +91,7 @@ namespace Game.Shared.Runtime.Actors
     public sealed class ActorResourceContainer : MonoBehaviour
     {
         private const string RESOURCE_HEALTH = "health";
+        private const string RESOURCE_INJURY = "injury";
         private Actor _actor;
         private bool _initialized;
         private bool _replicationEnabled;
@@ -150,7 +152,7 @@ namespace Game.Shared.Runtime.Actors
             if (actor is PlayerActor && !initialResources.ContainsKey(RESOURCE_HEALTH))
                 throw new InvalidOperationException($"Player '{actor.Name}' requires a Health resource.");
 
-            if (initialResources.ContainsKey(RESOURCE_HEALTH) != initialResources.ContainsKey("injury"))
+            if (initialResources.ContainsKey(RESOURCE_HEALTH) != initialResources.ContainsKey(RESOURCE_INJURY))
                 throw new InvalidOperationException("Health and Injury resource membership must be initialized together.");
 
             foreach (var entry in initialResources)
@@ -243,8 +245,8 @@ namespace Game.Shared.Runtime.Actors
             if (resourceID == RESOURCE_HEALTH && committed.CurrentValue <= 0f && !_actor.isDead)
             {
                 _actor.isDead = true;
-                if (_resources["injury"].CurrentValue > 0f)
-                    SetCurrentValue("injury", 0f);
+                if (_resources[RESOURCE_INJURY].CurrentValue > 0f)
+                    SetCurrentValue(RESOURCE_INJURY, 0f);
 
                 Debug.Log($"{_actor.Name} has died.");
                 ActorEndpoint.onServerStopAutoAttack?.Invoke(_actor);
@@ -280,21 +282,35 @@ namespace Game.Shared.Runtime.Actors
             float overkill = Mathf.Max(0f, requestedDamage - health.CurrentValue);
             bool lethal = requestedDamage > 0f && committed.CurrentValue <= 0f;
 
+            NPCBehavior npcBehavior = null;
+            ResourceInstance committedInjury = default;
+            float injuryAdded = 0f;
+
+            if (requestedDamage > 0f)
+            {
+                _resources[RESOURCE_HEALTH] = committed;
+
+                if (appliedDamage > 0f && _actor.TryGetComponent(out npcBehavior))
+                    npcBehavior.RecordDamageThreat(source, appliedDamage);
+
+                if (!lethal && appliedDamage > 0f)
+                    injuryAdded = CommitGeneratedInjury(
+                        source, delivery, isCritical, appliedDamage, out committedInjury);
+            }
+
             resolved = new ResolvedDamage(
                 source, sourceID, _actor, delivery, isCritical, activeDefence,
                 resultType, hitType, damageSchools, rawDamage, damageAfterResistance,
-                blockPrevented, absorption, appliedDamage, overkill, lethal);
+                blockPrevented, absorption, appliedDamage, overkill, lethal, injuryAdded);
 
             if (requestedDamage == 0f)
                 return true;
 
-            _resources[RESOURCE_HEALTH] = committed;
-
-            NPCBehavior npcBehavior = null;
-            if (appliedDamage > 0f && _actor.TryGetComponent(out npcBehavior))
-                npcBehavior.RecordDamageThreat(source, appliedDamage);
-
             CompleteCurrentValueCommit(RESOURCE_HEALTH, health, committed);
+
+            if (injuryAdded > 0f && _replicationEnabled && _actor != null)
+                _actor.PublishResourceEntry(
+                    CreateEntry(RESOURCE_INJURY, committedInjury), GetReplicationMode(RESOURCE_INJURY));
 
             if (appliedDamage <= 0f || _actor == null || _actor.IsRetiredFromServer)
                 return true;
@@ -314,6 +330,63 @@ namespace Game.Shared.Runtime.Actors
                 ActorEndpoint.onServerNPCDamaged?.Invoke(_actor);
 
             return true;
+        }
+
+        private float CommitGeneratedInjury(
+            Actor source, DamageDelivery delivery, bool isCritical, float appliedDamage,
+            out ResourceInstance committedInjury)
+        {
+            committedInjury = default;
+            if (source == null || source.IsRetiredFromServer)
+                return 0f;
+
+            var injury = _resources[RESOURCE_INJURY];
+            float capacity = injury.EffectiveMaximum;
+            float current = injury.CurrentValue;
+            if (current >= capacity)
+                return 0f;
+
+            var config = GameConfigurationManager.Config;
+            float coefficient;
+            if (source is PlayerActor)
+            {
+                if (delivery != DamageDelivery.Direct || !isCritical)
+                    return 0f;
+
+                coefficient = config.PlayerInjuryGenerationCoefficient;
+            }
+            else if (source is NPCActor && source.TryGetComponent<NPCStatProfile>(out var profile))
+            {
+                var category = delivery switch
+                {
+                    DamageDelivery.Direct => isCritical
+                        ? NPCInjuryEligibility.CriticalDirect
+                        : NPCInjuryEligibility.NormalDirect,
+                    DamageDelivery.Periodic => NPCInjuryEligibility.Periodic,
+                    _ => NPCInjuryEligibility.None
+                };
+                if ((profile.InjuryEligibility & category) == NPCInjuryEligibility.None)
+                    return 0f;
+
+                coefficient = profile.InjuryGenerationCoefficient;
+            }
+            else
+            {
+                return 0f;
+            }
+
+            if (coefficient == 0f)
+                return 0f;
+
+            double added = Math.Min((double)capacity - current,
+                (double)appliedDamage * coefficient
+                * (1d - (double)config.InjuryDiminishingCoefficient * current / capacity));
+            committedInjury = injury.WithCurrentValue((float)(current + added));
+            float actualAdded = committedInjury.CurrentValue - current;
+            if (actualAdded > 0f)
+                _resources[RESOURCE_INJURY] = committedInjury;
+
+            return actualAdded;
         }
 
         /// <summary>Tries to get a resource by its definition identifier.</summary>
