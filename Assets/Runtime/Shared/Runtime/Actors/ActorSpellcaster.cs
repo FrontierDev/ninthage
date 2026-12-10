@@ -126,8 +126,6 @@ namespace Game.Shared.Runtime.Actors
 
             // Load modifiers.
             AddModifier("WeaponSwingTimerCooldown", new WeaponSwingTimerCooldown());
-            AddModifier("CooldownHasteScaling", new CooldownHasteScaling());
-            AddModifier("CastTimeHasteScaling", new CastTimeHasteScaling());
         }
 
         /// <summary>Publishes the live known-spell and base-modifier state to its current owner.</summary>
@@ -159,8 +157,6 @@ namespace Game.Shared.Runtime.Actors
             }
 
             AddModifier("WeaponSwingTimerCooldown", new WeaponSwingTimerCooldown());
-            AddModifier("CooldownHasteScaling", new CooldownHasteScaling());
-            AddModifier("CastTimeHasteScaling", new CastTimeHasteScaling());
         }
 
         private void RegisterSpellOverride(string spellID, SpellDefinition spellDef)
@@ -179,17 +175,13 @@ namespace Game.Shared.Runtime.Actors
             // Clone incoming modifier so we don't mutate shared assets
             var clone = CloneModifier(modifier, source);
 
+            if (clone is IScalableModifier scalable)
+                scalable.Scale(rank);
+
             if (!_modifiersBySource.TryGetValue(source, out var list))
             {
                 list = new();
                 _modifiersBySource[source] = list;
-            }
-
-            // If the modifier has ranks (e.g., for talents), then we should multiply the effects
-            // by rank before adding it.
-            if (clone is IScalableModifier scalable)
-            {
-                (clone as IScalableModifier).Scale(rank);
             }
 
             // If a modifier of the same concrete type already exists for this source, replace it.
@@ -256,7 +248,24 @@ namespace Game.Shared.Runtime.Actors
         public void RecalculateOverrides()
         {
             var actor = GetComponent<Actor>();
-            var sorted = _modifiersBySource.Values.SelectMany(l => l).OrderBy(m => m.Priority);
+            var modifiers = new List<ISpellModifier>();
+            HasteScaling combinedHaste = null;
+            foreach (var sourceModifiers in _modifiersBySource.Values)
+            {
+                foreach (var modifier in sourceModifiers)
+                {
+                    if (modifier is HasteScaling haste)
+                    {
+                        combinedHaste ??= new HasteScaling("CombinedHaste", 0f);
+                        combinedHaste.Combine(haste);
+                    }
+                    else
+                        modifiers.Add(modifier);
+                }
+            }
+            if (combinedHaste != null)
+                modifiers.Add(combinedHaste);
+            var sorted = modifiers.OrderBy(m => m.Priority).ToList();
 
             foreach (var spell in _spells.Values)
             {
