@@ -59,8 +59,7 @@ namespace Game.Editor.Windows
 
         protected override bool MatchesSearchFilter(ActorStatDefinition definition, string lowerFilter)
         {
-            if ((!string.IsNullOrEmpty(definition.Description) && definition.Description.ToLower().Contains(lowerFilter)) ||
-                   definition.Category.ToString().ToLower().Contains(lowerFilter))
+            if (!string.IsNullOrEmpty(definition.Description) && definition.Description.ToLower().Contains(lowerFilter))
                 return true;
 
             if (definition.Tags != null)

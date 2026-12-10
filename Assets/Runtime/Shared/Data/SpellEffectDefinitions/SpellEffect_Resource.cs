@@ -14,8 +14,6 @@ namespace Game.Shared.Data.SpellEffectDefinitions
     public class SpellEffect_Resource : SpellEffectDefinition
     {
         /// <summary>Gets or sets the resource definition.</summary>
-        public ActorStatDefinition Resource;
-        /// <summary>Gets or sets the resource definition.</summary>
         public ResourceDefinition TypedResource;
         /// <summary>Gets or sets the amount to restore or consume.</summary>
         public float Amount; // Positive to restore, negative to consume

@@ -6,7 +6,6 @@ using Game.Shared.Runtime.Actors;
 using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
-using UnityEngine.Serialization;
 
 namespace Game.Client.UI
 {
@@ -15,8 +14,6 @@ namespace Game.Client.UI
     /// </summary>
     public class UI_InstabilityBar : UI_ProgressBar, ISpecialResourceBar
     {
-        [FormerlySerializedAs("playerStatContainer")]
-        [SerializeField] private ActorStatContainer _playerStatContainer;
         private Actor _boundActor;
         private ActorResourceContainer _resources;
 

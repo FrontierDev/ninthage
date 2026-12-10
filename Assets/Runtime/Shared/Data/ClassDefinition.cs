@@ -111,11 +111,9 @@ namespace Game.Shared.Data
         [DefinitionEditorField("Spells", 30, 20, Renderer = "ClassSpells")]
         [SerializeField, FormerlySerializedAs("classSpellList")] private List<ClassSpell> _classSpellList = new();
 
-        [DefinitionEditorField("Focus Stats", 40, 20, Renderer = "ClassFocusStats")]
-        [SerializeField, FormerlySerializedAs("focusStats")] private List<ActorStatDefinition> _focusStats = new();
         [DefinitionEditorField("Focus Stats", 40, 30, Renderer = "ClassRelevantStats")]
         [SerializeField, FormerlySerializedAs("relevantStats")] private List<ActorStatDefinition> _relevantStats = new();
-        [DefinitionEditorField("Focus Stats", 40, 40)]
+        [DefinitionEditorField("Focus Stats", 40, 40, Label = "Focus Definitions")]
         [SerializeField] private List<DataDefinition> _focusDefinitions = new();
         [DefinitionEditorField("Weapon Types", 50, 20, Renderer = "ClassWeaponTypes")]
         [SerializeField, FormerlySerializedAs("weaponTypes")] private List<ItemWeaponType> _weaponTypes = new();
@@ -183,8 +181,6 @@ namespace Game.Shared.Data
             capacity = match.Capacities[level - ExperienceCalculator.MIN_LEVEL];
             return true;
         }
-        /// <summary>Gets the class focus stats.</summary>
-        public IReadOnlyList<ActorStatDefinition> FocusStats => _focusStats;
         /// <summary>Gets the staged mixed focus definitions in presentation order.</summary>
         public IReadOnlyList<DataDefinition> FocusDefinitions => _focusDefinitions;
         /// <summary>Gets the class relevant stats.</summary>

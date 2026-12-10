@@ -63,8 +63,6 @@ namespace Game.Shared.Data
     public sealed class SpellResourceCost
     {
         /// <summary>Gets or sets the resource consumed.</summary>
-        public ActorStatDefinition ResourceType;  // e.g., mana, stamina
-        /// <summary>Gets or sets the resource consumed.</summary>
         public ResourceDefinition TypedResource;
         /// <summary>Gets or sets the cast phase when the cost is applied.</summary>
         public SpellCastPhase CastPhase;  // When the cost is applied

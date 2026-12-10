@@ -46,7 +46,6 @@ namespace Game.Editor.Windows
                 case "ClassResourceCurves": DrawResourceCurves(property); return true;
                 case "ClassBaseStats": DrawBaseStats(property); return true;
                 case "ClassSpells": DrawSpells(property); return true;
-                case "ClassFocusStats": DrawStatsListWithExplorer("Focus Stats", property); return true;
                 case "ClassRelevantStats": DrawStatsListWithExplorer("Relevant Stats", property); return true;
                 case "ClassWeaponTypes": DrawInlineList("Weapon Types", property); return true;
                 case "ClassSpecialisations": DrawSpecialisations(property); return true;

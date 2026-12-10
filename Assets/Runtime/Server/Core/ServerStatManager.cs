@@ -89,8 +89,6 @@ namespace Game.Server.Core
 
             foreach (var entry in npcProfile.BaseStats)
             {
-                if (entry.definition.Category == ActorStatCategory.Resource)
-                    continue;
                 container.SetStat(entry.definition.DefinitionID,
                     new StatInstance(entry.baseValue, 0, 0, entry.baseValue, entry.baseValue));
             }
@@ -134,7 +132,6 @@ namespace Game.Server.Core
             for (int i = 0; i < allDefs.Count; i++)
             {
                 var def = allDefs[i];
-                if (def.Category == ActorStatCategory.Resource) continue;
                 float baseValue = def.BaseValueMode == ActorStatBaseValueMode.Fixed ? def.BaseValue : 0f;
                 container.SetStat(def.DefinitionID,
                     new StatInstance(baseValue, 0, 0, 0, 0));
@@ -143,7 +140,7 @@ namespace Game.Server.Core
             // Apply race base stats.
             foreach (var entry in race.BaseStats)
             {
-                if (entry?.definition == null || entry.definition.Category == ActorStatCategory.Resource) continue;
+                if (entry?.definition == null) continue;
                 if (container.TryGetStat(entry.definition.DefinitionID, out var existing))
                 {
                     container.SetStat(entry.definition.DefinitionID,
@@ -154,7 +151,7 @@ namespace Game.Server.Core
             // Apply class base stats.
             foreach (var entry in playerClass.BaseStats)
             {
-                if (entry?.definition == null || entry.definition.Category == ActorStatCategory.Resource) continue;
+                if (entry?.definition == null) continue;
                 if (container.TryGetStat(entry.definition.DefinitionID, out var existing))
                 {
                     container.SetStat(entry.definition.DefinitionID,
@@ -420,7 +417,6 @@ namespace Game.Server.Core
             for (int i = 0; i < allDefs.Count; i++)
             {
                 var def = allDefs[i];
-                if (def.Category != ActorStatCategory.Attribute) continue;
                 if (!container.TryGetStat(def.DefinitionID, out var stat)) continue;
                 container.SetStat(def.DefinitionID, new StatInstance(
                     stat.BaseValue, stat.FlatModifier, stat.PercentModifier,

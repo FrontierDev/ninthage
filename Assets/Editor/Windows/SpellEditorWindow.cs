@@ -98,7 +98,7 @@ namespace Game.Editor.Windows
                 EditorGUILayout.BeginVertical();
 
                 EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.PropertyField(element.FindPropertyRelative("ResourceType"), GUIContent.none);
+                EditorGUILayout.PropertyField(element.FindPropertyRelative("TypedResource"), GUIContent.none);
                 EditorGUILayout.PropertyField(element.FindPropertyRelative("Amount"), GUIContent.none, GUILayout.Width(60));
                 EditorGUILayout.EndHorizontal();
 

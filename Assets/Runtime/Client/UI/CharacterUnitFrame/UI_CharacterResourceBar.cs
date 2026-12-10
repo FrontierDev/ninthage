@@ -14,14 +14,10 @@ namespace Game.Client.UI
     /// </summary>
     public class UI_CharacterResourceBar : UI_ProgressBar
     {
-        [FormerlySerializedAs("playerStatContainer")]
-        [SerializeField] private ActorStatContainer _playerStatContainer;
         [FormerlySerializedAs("valueText")]
         [SerializeField] private TMP_Text _valueText;
         [FormerlySerializedAs("percentageText")]
         [SerializeField] private TMP_Text _percentageText;
-        [FormerlySerializedAs("trackedResources")]
-        [SerializeField] private List<ActorStatDefinition> _trackedResources = new();
         [SerializeField] private List<ResourceDefinition> _resourceDefinitions = new();
 
         private ActorResourceContainer _resources;

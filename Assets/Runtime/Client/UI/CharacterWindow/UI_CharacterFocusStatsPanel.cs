@@ -136,7 +136,7 @@ namespace Game.Client.UI
             int index = 0;
             foreach (DataDefinition definition in _focusDefinitions)
             {
-                if (definition is ActorStatDefinition stat && stat.Category != ActorStatCategory.Resource)
+                if (definition is ActorStatDefinition stat)
                 {
                     var entry = Instantiate(_statEntryPrefab, _container.transform);
                     entry.Initialize(stat, index++);

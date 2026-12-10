@@ -23,10 +23,6 @@ MonoBehaviour:
     flatPerLevel: 0.5
   - stat: {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
     flatPerLevel: 0.7
-  - stat: {fileID: 11400000, guid: b5494d9af5176d34e85916b29ff7fe8f, type: 2}
-    flatPerLevel: 13
-  - stat: {fileID: 11400000, guid: d56b3b172700e1549ba687e29d38fb8f, type: 2}
-    flatPerLevel: 4
   _baseStats:
   - definition: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
     baseValue: 3

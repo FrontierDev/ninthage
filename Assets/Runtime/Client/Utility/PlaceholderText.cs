@@ -70,9 +70,6 @@ namespace Game.Client.Utility
         {
             var def = ActorStatDefinitionLibrary.Instance.GetDefinition(id);
             if (def == null) return $"$PH ERROR: {id}$";
-            if (def.Category == ActorStatCategory.Resource)
-                return ResolveResource(id);
-
             if (LocalContainer == null)
                 return def.DisplayName;
 

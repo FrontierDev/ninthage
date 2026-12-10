@@ -86,9 +86,6 @@ namespace Game.Client.Utility
 
             foreach (var stat in item.BaseItem.Stats)
             {
-                if (stat.Stat.Category == ActorStatCategory.Resource)
-                    continue;
-
                 var plusString = stat.Value > 0 ? "+" : "";
                 if (stat.Value < 0)
                     plusString = "-"; // Don't show plus for negative stats

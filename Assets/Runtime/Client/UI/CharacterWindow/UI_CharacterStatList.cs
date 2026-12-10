@@ -14,6 +14,7 @@ namespace Game.Client.UI
     /// </summary>
     public sealed class UI_CharacterStatList : UI_Panel, IListPanel
     {
+        private const string UTILITY_PANEL_NAME = "UtilityStatList";
         private static UI_CharacterStatList _instance;
         /// <summary>
         /// Gets the shared client-side instance.
@@ -33,10 +34,7 @@ namespace Game.Client.UI
 
         [FormerlySerializedAs("statDefinitions")]
         [SerializeField] private List<ActorStatDefinition> _statDefinitions = new();
-        [FormerlySerializedAs("focusStatDefinitions")]
-        [SerializeField] private List<ActorStatDefinition> _focusStatDefinitions = new();
-        [FormerlySerializedAs("relevantStatDefinitions")]
-        [SerializeField] private List<ActorStatDefinition> _relevantStatDefinitions = new();
+        private List<ActorStatDefinition> _relevantStatDefinitions = new();
         private IReadOnlyList<DataDefinition> _focusDefinitions = System.Array.Empty<DataDefinition>();
         private IReadOnlyList<ClassResourceCurve> _resourceCurves = System.Array.Empty<ClassResourceCurve>();
         private Actor _boundActor;
@@ -150,21 +148,24 @@ namespace Game.Client.UI
                 return;
 
             int index = 0;
-            foreach (var curve in _resourceCurves)
+            if (PanelName == UTILITY_PANEL_NAME)
             {
-                ResourceDefinition resource = curve.Resource;
-                if (resource.ReplicationMode == ResourceReplicationMode.Server)
-                    continue;
+                foreach (var curve in _resourceCurves)
+                {
+                    ResourceDefinition resource = curve.Resource;
+                    if (resource.ReplicationMode == ResourceReplicationMode.Server)
+                        continue;
 
-                var entry = Instantiate(_statEntryPrefab, _container.transform)
-                    .GetComponent<UI_CharacterStatEntry>();
-                entry.Initialize(resource, index++);
-                entry.Register(this);
+                    var entry = Instantiate(_statEntryPrefab, _container.transform)
+                        .GetComponent<UI_CharacterStatEntry>();
+                    entry.Initialize(resource, index++);
+                    entry.Register(this);
+                }
             }
 
             foreach (var statDef in _statDefinitions)
             {
-                if (statDef == null || statDef.Category == ActorStatCategory.Resource)
+                if (statDef == null)
                     continue;
                 if (!_focusDefinitions.Contains(statDef) && !_relevantStatDefinitions.Contains(statDef))
                     continue;

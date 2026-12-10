@@ -16,8 +16,6 @@ namespace Game.Client.UI
     /// </summary>
     public sealed class UI_TargetResourceBar : UI_ProgressBar
     {
-        [FormerlySerializedAs("trackedResources")]
-        [SerializeField] private List<ActorStatDefinition> _trackedResources = new();
         [SerializeField] private List<ResourceDefinition> _resourceDefinitions = new();
         [FormerlySerializedAs("valueText")]
         [SerializeField] private TMP_Text _valueText;
