@@ -807,9 +807,8 @@ namespace Game.Server.Core
                         $"persistent aura '{savedAura.AuraDefinitionID}' has an invalid stack count",
                         out failureReason);
                 }
-                if (!definition.HasValidHaste())
-                    return FailPersistentAuraRestore($"persistent aura '{savedAura.AuraDefinitionID}' has invalid Haste.", out failureReason);
-                if (definition.HastePercentagePerStack > 0f && !target.TryGetComponent<ActorSpellcaster>(out _))
+                if (AuraEffect_Haste.GetTotalPercentagePerStack(definition) > 0f
+                    && !target.TryGetComponent<ActorSpellcaster>(out _))
                     return FailPersistentAuraRestore($"persistent aura '{savedAura.AuraDefinitionID}' requires an ActorSpellcaster.", out failureReason);
                 if (definition.Components == null)
                 {
@@ -1084,11 +1083,12 @@ namespace Game.Server.Core
                 foreach (var runtimeAura in runtimeAuras)
                 {
                     var context = runtimeAura.Context;
-                    if (context.Definition.HastePercentagePerStack <= 0f)
+                    float hastePercentagePerStack = AuraEffect_Haste.GetTotalPercentagePerStack(context.Definition);
+                    if (hastePercentagePerStack <= 0f)
                         continue;
                     appliedHaste.Add(runtimeAura);
                     target.GetComponent<ActorSpellcaster>().SetAuraHaste(
-                        runtimeAura.InstanceID, context.Definition.HastePercentagePerStack, context.Stacks);
+                        runtimeAura.InstanceID, hastePercentagePerStack, context.Stacks);
                 }
 
                 foreach (var runtimeAura in runtimeAuras)
@@ -1212,11 +1212,6 @@ namespace Game.Server.Core
                 failureReason = $"Aura '{definition.DefinitionID}' must have a positive maximum stack count.";
                 return false;
             }
-            if (!definition.HasValidHaste())
-            {
-                failureReason = $"Aura '{definition.DefinitionID}' has invalid Haste per stack.";
-                return false;
-            }
             if (stacks <= 0)
             {
                 failureReason = $"Aura '{definition.DefinitionID}' requires a positive requested stack count.";
@@ -1277,16 +1272,18 @@ namespace Game.Server.Core
             }
             if (target.isDead && HasConsumableEffects(definition))
                 return false;
-            if (definition.HastePercentagePerStack > 0f && !target.TryGetComponent<ActorSpellcaster>(out _))
-            {
-                Debug.Warning($"Aura '{definition.DefinitionID}' requires an ActorSpellcaster on its target.");
-                return false;
-            }
 
             if (ServerECSManager.IsMutationBoundaryActive)
             {
                 if (!TryGetCurrentActor(target.ID, target, out _))
                     return false;
+
+                if (AuraEffect_Haste.GetTotalPercentagePerStack(definition) > 0f
+                    && !target.TryGetComponent<ActorSpellcaster>(out _))
+                {
+                    Debug.Warning($"Aura '{definition.DefinitionID}' requires an ActorSpellcaster on its target.");
+                    return false;
+                }
 
                 int refreshedInstanceID = TryFindActiveAuraInstance(
                         target.ID,
@@ -1322,7 +1319,9 @@ namespace Game.Server.Core
         {
             if (target.isDead && HasConsumableEffects(definition))
                 return false;
-            if (definition.HastePercentagePerStack > 0f && !target.TryGetComponent<ActorSpellcaster>(out _))
+            float hastePercentagePerStack = AuraEffect_Haste.GetTotalPercentagePerStack(definition);
+            ActorSpellcaster spellcaster = null;
+            if (hastePercentagePerStack > 0f && !target.TryGetComponent(out spellcaster))
             {
                 Debug.Warning($"Aura '{definition.DefinitionID}' requires an ActorSpellcaster on its target.");
                 return false;
@@ -1374,8 +1373,8 @@ namespace Game.Server.Core
                 && (target.isDead || _pendingRemovalInstanceIDs.Contains(instanceID)
                     || !_activeAuras.TryGetValue(instanceID, out var current)
                     || !ReferenceEquals(current, ctx));
-            if (definition.HastePercentagePerStack > 0f)
-                target.GetComponent<ActorSpellcaster>().SetAuraHaste(instanceID, definition.HastePercentagePerStack, ctx.Stacks);
+            if (hastePercentagePerStack > 0f)
+                spellcaster.SetAuraHaste(instanceID, hastePercentagePerStack, ctx.Stacks);
 
             // Execute OnApply phase components.
             ctx.Phase = AuraPhase.OnApply;
@@ -1741,8 +1740,9 @@ namespace Game.Server.Core
             if (!TryGetCurrentActor(targetActorID, null, out var target))
                 return;
 
-            if (ctx.Definition.HastePercentagePerStack > 0f)
-                target.GetComponent<ActorSpellcaster>().SetAuraHaste(instanceID, ctx.Definition.HastePercentagePerStack, ctx.Stacks);
+            float hastePercentagePerStack = AuraEffect_Haste.GetTotalPercentagePerStack(ctx.Definition);
+            if (hastePercentagePerStack > 0f)
+                target.GetComponent<ActorSpellcaster>().SetAuraHaste(instanceID, hastePercentagePerStack, ctx.Stacks);
             NetworkingPerformanceMetrics.RecordCombatCriticalObserverPublication(target.GetComponent<NetworkIdentity>());
             target.Observers_ApplyAura(
                 auraDefID,
@@ -1957,7 +1957,7 @@ namespace Game.Server.Core
 
         private static void RemoveAuraHaste(int instanceID, AuraContext context)
         {
-            if (context.Definition != null && context.Definition.HastePercentagePerStack > 0f
+            if (context.Definition != null && AuraEffect_Haste.GetTotalPercentagePerStack(context.Definition) > 0f
                 && context.Target != null && context.Target.TryGetComponent<ActorSpellcaster>(out var spellcaster))
                 spellcaster.RemoveAuraHaste(instanceID);
         }
@@ -2000,7 +2000,8 @@ namespace Game.Server.Core
             for (int i = 0; i < contexts.Count; i++)
             {
                 AuraContext context = contexts[i];
-                if (hasCurrentActor && (context.Definition.HastePercentagePerStack > 0f || HasConsumableEffects(context.Definition)))
+                if (hasCurrentActor && (AuraEffect_Haste.GetTotalPercentagePerStack(context.Definition) > 0f
+                    || HasConsumableEffects(context.Definition)))
                 {
                     NetworkingPerformanceMetrics.RecordCombatCriticalObserverPublication(currentActor.GetComponent<NetworkIdentity>());
                     currentActor.Observers_ExpireAura(instanceIDs[i]);
@@ -2246,7 +2247,7 @@ namespace Game.Server.Core
 
         private static bool IsConsumableOnlyAura(AuraDefinition definition)
         {
-            if (definition.Components.Count == 0 || definition.AuraBehaviour != null || definition.HastePercentagePerStack != 0f)
+            if (definition.Components.Count == 0 || definition.AuraBehaviour != null)
                 return false;
             foreach (var component in definition.Components)
                 if (component.EffectDefinition is not AuraEffect_ActiveDefence && component.EffectDefinition is not AuraEffect_Absorb)

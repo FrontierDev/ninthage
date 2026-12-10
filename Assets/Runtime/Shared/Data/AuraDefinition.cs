@@ -89,8 +89,6 @@ namespace Game.Shared.Data
         [SerializeField] private AuraPersistencePolicy _persistencePolicy = AuraPersistencePolicy.RuntimeOnly;
         [DefinitionEditorField("General", 0, 30, Section = "Stacking", SectionOrder = 10, Tooltip = "The maximum number of accepted stacks for this aura.")]
         [SerializeField, FormerlySerializedAs("maxStacks")] private int _maxStacks = 1;
-        [DefinitionEditorField("Modifiers", 30, 20, Label = "Haste per Stack (%)")]
-        [SerializeField] private float _hastePercentagePerStack;
         [DefinitionEditorField("General", 0, 40)]
         [SerializeField, FormerlySerializedAs("tags")] private List<string> _tags = new();
         [DefinitionEditorField("Components", 20, 20, Renderer = "AuraComponents")]
@@ -117,8 +115,6 @@ namespace Game.Shared.Data
         public AuraPersistencePolicy PersistencePolicy => _persistencePolicy;
         /// <summary>Gets the maximum number of stacks.</summary>
         public int MaxStacks => _maxStacks;
-        /// <summary>Gets the flat Haste percentage-point contribution of each active stack.</summary>
-        public float HastePercentagePerStack => _hastePercentagePerStack;
         /// <summary>Gets the aura tags.</summary>
         public IReadOnlyList<string> Tags => _tags;
         /// <summary>Gets the aura components.</summary>
@@ -142,6 +138,7 @@ namespace Game.Shared.Data
             if (_components == null) return false;
             bool hasConsumable = false;
             bool hasAbsorption = false;
+            double totalHaste = 0d;
             foreach (var component in _components)
             {
                 if (component?.EffectDefinition is not AuraPersistentEffectDefinition effect)
@@ -155,37 +152,34 @@ namespace Game.Shared.Data
                     if (other != null && string.Equals(other.GUID, component.GUID, StringComparison.Ordinal))
                         matches++;
                 if (matches != 1) return false;
-                if (effect is AuraEffect_Absorb) { hasAbsorption = true; hasConsumable = true; }
-                else if (effect is AuraEffect_ActiveDefence) hasConsumable = true;
+
+                if (effect is AuraEffect_Absorb)
+                {
+                    hasAbsorption = true;
+                    hasConsumable = true;
+                }
+                else if (effect is AuraEffect_ActiveDefence)
+                    hasConsumable = true;
+                else if (effect is AuraEffect_Haste haste)
+                    totalHaste += haste.PercentagePerStack;
             }
+
             if (hasConsumable && (_persistencePolicy != AuraPersistencePolicy.RuntimeOnly
                 || _stackBehavior != AuraStackBehavior.RefreshDuration || !float.IsFinite(_baseDuration)
                 || _baseDuration <= 0f || (hasAbsorption && _maxStacks != 1)))
                 return false;
-            return true;
-        }
 
-        /// <summary>Checks the authored Haste contribution at maximum stacks.</summary>
-        public bool HasValidHaste()
-        {
-            if (float.IsNaN(_hastePercentagePerStack) || float.IsInfinity(_hastePercentagePerStack)
-                || _hastePercentagePerStack < 0f)
+            if (totalHaste > float.MaxValue)
                 return false;
-            if (_hastePercentagePerStack == 0f)
-                return true;
-            float total = _hastePercentagePerStack * _maxStacks;
-            return _maxStacks > 0 && !float.IsNaN(total) && !float.IsInfinity(total) && total >= 0f;
+            float percentagePerStack = (float)totalHaste;
+            return percentagePerStack == 0f
+                || (_maxStacks > 0 && float.IsFinite(percentagePerStack * _maxStacks));
         }
 
         /// <summary>Validates the aura definition.</summary>
         public override bool IsValid()
         {
             if (!base.IsValid()) return false;
-            if (!HasValidHaste())
-            {
-                Debug.LogError($"[AuraDefinition] Definition '{DefinitionID}' has invalid Haste per stack or maximum stack magnitude.", this);
-                return false;
-            }
             if (!HasValidPersistentEffects())
             {
                 Debug.LogError($"[AuraDefinition] Definition '{DefinitionID}' has invalid persistent effects.", this);

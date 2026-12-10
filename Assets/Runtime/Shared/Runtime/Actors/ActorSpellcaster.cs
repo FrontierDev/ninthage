@@ -1,5 +1,6 @@
 using Debug = Game.Shared.Utility.FormattedDebug;
 using Game.Shared.Data;
+using Game.Shared.Data.AuraEffectDefinitions;
 using Game.Shared.Networking;
 using Game.Shared.Runtime.Spellcasting;
 using Game.Shared.Runtime.Spellcasting.SpellModifiers;
@@ -164,8 +165,12 @@ namespace Game.Shared.Runtime.Actors
             AddModifier("WeaponSwingTimerCooldown", new WeaponSwingTimerCooldown());
             foreach (var aura in GetComponent<Actor>().GetActiveAuras())
             {
-                if (aura.Definition != null && aura.Definition.HastePercentagePerStack > 0f && aura.Duration > 0f)
-                    SetAuraHaste(aura.InstancedID, aura.Definition.HastePercentagePerStack, aura.Stacks);
+                if (aura.Definition == null || aura.Duration <= 0f)
+                    continue;
+
+                float hastePercentagePerStack = AuraEffect_Haste.GetTotalPercentagePerStack(aura.Definition);
+                if (hastePercentagePerStack > 0f)
+                    SetAuraHaste(aura.InstancedID, hastePercentagePerStack, aura.Stacks);
             }
         }
 

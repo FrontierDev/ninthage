@@ -1,5 +1,6 @@
 using Debug = Game.Shared.Utility.FormattedDebug;
 using Game.Shared.Data;
+using Game.Shared.Data.AuraEffectDefinitions;
 using Game.Shared.Networking;
 using Game.Shared.Runtime.Spellcasting;
 using Game.Shared.Utility;
@@ -711,10 +712,12 @@ namespace Game.Shared.Runtime.Actors
 
         private void ApplyClientAuraHaste(AuraInstance aura)
         {
-            if (!NetworkManager.isServerStatic && aura.Definition != null
-                && aura.Definition.HastePercentagePerStack > 0f
-                && TryGetComponent<ActorSpellcaster>(out var spellcaster))
-                spellcaster.SetAuraHaste(aura.InstancedID, aura.Definition.HastePercentagePerStack, aura.Stacks);
+            if (NetworkManager.isServerStatic || aura.Definition == null)
+                return;
+
+            float hastePercentagePerStack = AuraEffect_Haste.GetTotalPercentagePerStack(aura.Definition);
+            if (hastePercentagePerStack > 0f && TryGetComponent<ActorSpellcaster>(out var spellcaster))
+                spellcaster.SetAuraHaste(aura.InstancedID, hastePercentagePerStack, aura.Stacks);
         }
 
         private void RemoveClientAuraHaste(int instanceID)
