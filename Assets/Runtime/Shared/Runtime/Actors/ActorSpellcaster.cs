@@ -146,6 +146,8 @@ namespace Game.Shared.Runtime.Actors
             List<string> spellIDs,
             RPCInfo rpcInfo = default)
         {
+            if (Game.Shared.Runtime.Runtime.IsServer())
+                return;
             _knownSpellIDs.Clear();
             _spells.Clear();
             _modifiersBySource.Clear();
@@ -160,6 +162,11 @@ namespace Game.Shared.Runtime.Actors
             }
 
             AddModifier("WeaponSwingTimerCooldown", new WeaponSwingTimerCooldown());
+            foreach (var aura in GetComponent<Actor>().GetActiveAuras())
+            {
+                if (aura.Definition != null && aura.Definition.HastePercentagePerStack > 0f && aura.Duration > 0f)
+                    SetAuraHaste(aura.InstancedID, aura.Definition.HastePercentagePerStack, aura.Stacks);
+            }
         }
 
         private void RegisterSpellOverride(string spellID, SpellDefinition spellDef)
@@ -170,6 +177,43 @@ namespace Game.Shared.Runtime.Actors
         #endregion
 
         #region Spell Modifiers
+        /// <summary>Sets an aura instance's Haste contribution.</summary>
+        public void SetAuraHaste(int instanceID, float percentagePerStack, int stacks)
+        {
+            if (instanceID < 0) throw new System.ArgumentOutOfRangeException(nameof(instanceID));
+            if (stacks <= 0) throw new System.ArgumentOutOfRangeException(nameof(stacks));
+            float total = percentagePerStack * stacks;
+            if (float.IsNaN(percentagePerStack) || float.IsInfinity(percentagePerStack) || percentagePerStack < 0f
+                || float.IsNaN(total) || float.IsInfinity(total) || total < 0f)
+                throw new System.ArgumentOutOfRangeException(nameof(percentagePerStack));
+            string source = $"aura_{instanceID}";
+            if (total == 0f)
+            {
+                RemoveAuraHaste(instanceID);
+                return;
+            }
+            if (_modifiersBySource.TryGetValue(source, out var modifiers))
+            {
+                var existing = modifiers.OfType<HasteScaling>().FirstOrDefault();
+                if (existing != null && existing.HastePercentage == total)
+                    return;
+            }
+            AddModifier(source, new HasteScaling(source, percentagePerStack), stacks);
+        }
+
+        /// <summary>Removes an aura instance's Haste contribution.</summary>
+        public void RemoveAuraHaste(int instanceID)
+        {
+            if (instanceID < 0) throw new System.ArgumentOutOfRangeException(nameof(instanceID));
+            string source = $"aura_{instanceID}";
+            if (_modifiersBySource.TryGetValue(source, out var modifiers))
+            {
+                var existing = modifiers.OfType<HasteScaling>().FirstOrDefault();
+                if (existing != null)
+                    RemoveModifier(source, existing);
+            }
+        }
+
         /// <summary>Adds or replaces a spell modifier from a source.</summary>
         public void AddModifier(string source, ISpellModifier modifier, int rank = 1)
         {

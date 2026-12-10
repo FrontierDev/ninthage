@@ -87,6 +87,8 @@ namespace Game.Shared.Data
         [SerializeField] private AuraPersistencePolicy _persistencePolicy = AuraPersistencePolicy.RuntimeOnly;
         [DefinitionEditorField("General", 0, 30, Section = "Stacking", SectionOrder = 10, Tooltip = "The maximum number of accepted stacks for this aura.")]
         [SerializeField, FormerlySerializedAs("maxStacks")] private int _maxStacks = 1;
+        [DefinitionEditorField("Modifiers", 30, 20, Label = "Haste per Stack (%)")]
+        [SerializeField] private float _hastePercentagePerStack;
         [DefinitionEditorField("General", 0, 40)]
         [SerializeField, FormerlySerializedAs("tags")] private List<string> _tags = new();
         [DefinitionEditorField("Components", 20, 20, Renderer = "AuraComponents")]
@@ -113,10 +115,33 @@ namespace Game.Shared.Data
         public AuraPersistencePolicy PersistencePolicy => _persistencePolicy;
         /// <summary>Gets the maximum number of stacks.</summary>
         public int MaxStacks => _maxStacks;
+        /// <summary>Gets the flat Haste percentage-point contribution of each active stack.</summary>
+        public float HastePercentagePerStack => _hastePercentagePerStack;
         /// <summary>Gets the aura tags.</summary>
         public IReadOnlyList<string> Tags => _tags;
         /// <summary>Gets the aura components.</summary>
         public IReadOnlyList<AuraComponent> Components => _components;
+
+        /// <summary>Checks the authored Haste contribution at maximum stacks.</summary>
+        public bool HasValidHaste()
+        {
+            if (float.IsNaN(_hastePercentagePerStack) || float.IsInfinity(_hastePercentagePerStack)
+                || _hastePercentagePerStack < 0f)
+                return false;
+            if (_hastePercentagePerStack == 0f)
+                return true;
+            float total = _hastePercentagePerStack * _maxStacks;
+            return _maxStacks > 0 && !float.IsNaN(total) && !float.IsInfinity(total) && total >= 0f;
+        }
+
+        /// <summary>Validates the aura definition.</summary>
+        public override bool IsValid()
+        {
+            if (!base.IsValid()) return false;
+            if (HasValidHaste()) return true;
+            Debug.LogError($"[AuraDefinition] Definition '{DefinitionID}' has invalid Haste per stack or maximum stack magnitude.", this);
+            return false;
+        }
 
         protected override string AssetPrefix => "Aura";
     }

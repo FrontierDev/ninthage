@@ -266,6 +266,7 @@ namespace Game.Shared.Runtime.Actors
 
             foreach (var id in _expiredAurasThisFrame)
             {
+                RemoveClientAuraHaste(id);
                 ActorEndpoint.onClientExpireAura?.Invoke(_activeAuras[id], this, id);
                 _activeAuras.Remove(id);
             }
@@ -692,6 +693,7 @@ namespace Game.Shared.Runtime.Actors
 
                 _activeAuras[instanceID] = existingAura; // Update the dictionary entry.
 
+                ApplyClientAuraHaste(existingAura);
                 ActorEndpoint.onClientUpdateAura?.Invoke(existingAura, this, instanceID);
             }
             else
@@ -700,8 +702,23 @@ namespace Game.Shared.Runtime.Actors
                 var newAura = new AuraInstance(instanceID, def, null, this, duration, stacks);
                 _activeAuras.Add(instanceID, newAura);
 
+                ApplyClientAuraHaste(newAura);
                 ActorEndpoint.onClientApplyAura?.Invoke(newAura, this, instanceID);
             }
+        }
+
+        private void ApplyClientAuraHaste(AuraInstance aura)
+        {
+            if (!NetworkManager.isServerStatic && aura.Definition != null
+                && aura.Definition.HastePercentagePerStack > 0f
+                && TryGetComponent<ActorSpellcaster>(out var spellcaster))
+                spellcaster.SetAuraHaste(aura.InstancedID, aura.Definition.HastePercentagePerStack, aura.Stacks);
+        }
+
+        private void RemoveClientAuraHaste(int instanceID)
+        {
+            if (!NetworkManager.isServerStatic && TryGetComponent<ActorSpellcaster>(out var spellcaster))
+                spellcaster.RemoveAuraHaste(instanceID);
         }
 
         #region Aura RPCs
@@ -722,6 +739,7 @@ namespace Game.Shared.Runtime.Actors
             if (_activeAuras.TryGetValue(instancedID, out var existingAura))
             {
                 _activeAuras.Remove(instancedID);
+                RemoveClientAuraHaste(instancedID);
                 ActorEndpoint.onClientExpireAura?.Invoke(existingAura, this, instancedID);
             }
         }
@@ -732,8 +750,11 @@ namespace Game.Shared.Runtime.Actors
             ActorEndpoint.RecordRpcHandlerInvocation(NetworkingPerformanceMetrics.RPC_ACTOR_CLIENT_AURA_HANDLER_INVOCATION_COUNT);
             if (_activeAuras.TryGetValue(instancedID, out var existingAura))
             {
+                bool changed = existingAura.Stacks != stacks;
                 existingAura.SetStacks(stacks);
                 existingAura.SetDuration(duration);
+                if (changed)
+                    ApplyClientAuraHaste(existingAura);
                 ActorEndpoint.onClientTickAura?.Invoke(existingAura, this, instancedID);
             }
         }
@@ -745,6 +766,7 @@ namespace Game.Shared.Runtime.Actors
             if (_activeAuras.TryGetValue(instancedID, out var existingAura))
             {
                 _activeAuras.Remove(instancedID);
+                RemoveClientAuraHaste(instancedID);
                 ActorEndpoint.onClientDispelAura?.Invoke(existingAura, this, instancedID);
             }
         }
