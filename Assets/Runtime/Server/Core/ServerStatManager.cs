@@ -86,10 +86,20 @@ namespace Game.Server.Core
                 return;
             }
 
+            var allDefs = ActorStatDefinitionLibrary.Instance.GetAllDefinitions();
+            float proficiency = 5f * actor.GetLevel();
+            for (int i = 0; i < allDefs.Count; i++)
+            {
+                var def = allDefs[i];
+                float baseValue = def.DefinitionID is "melee_attack" or "ranged_attack" or "spell_attack" or "defence"
+                    ? proficiency : def.BaseValue;
+                container.SetStat(def.DefinitionID, new StatInstance(baseValue, 0, 0, 0, 0));
+            }
+
             foreach (var entry in npcProfile.BaseStats)
             {
-                container.SetStat(entry.definition.DefinitionID,
-                    new StatInstance(entry.baseValue, 0, 0, entry.baseValue, entry.baseValue));
+                if (entry?.definition != null && container.TryGetStat(entry.definition.DefinitionID, out var stat))
+                    stat.SetBaseValue(entry.baseValue);
             }
 
             Recalculate(container);
@@ -143,6 +153,9 @@ namespace Game.Server.Core
         /// <param name="container">The stat container to recalculate.</param>
         public void Recalculate(ActorStatContainer container)
         {
+            if (container.GetComponent<Actor>() is PlayerActor player)
+                UpdatePlayerIntrinsicAttack(player, container);
+
             UpdateEquipmentModifiers(container);
 
             var allDefs = ActorStatDefinitionLibrary.Instance.GetAllDefinitions();
@@ -154,6 +167,47 @@ namespace Game.Server.Core
             }
 
             FillAttributesToMax(container);
+        }
+
+        private void UpdatePlayerIntrinsicAttack(PlayerActor actor, ActorStatContainer container)
+        {
+            var equipment = actor.GetComponent<PlayerEquipment>();
+            var experience = actor.GetComponent<PlayerExperience>();
+            container.GetStat("melee_attack").SetBaseValue(2f * GetEquippedWeaponSkillLevel(equipment, experience, false));
+            container.GetStat("ranged_attack").SetBaseValue(2f * GetEquippedWeaponSkillLevel(equipment, experience, true));
+            container.GetStat("spell_attack").SetBaseValue(3f * actor.GetLevel());
+        }
+
+        private static int GetEquippedWeaponSkillLevel(PlayerEquipment equipment, PlayerExperience experience, bool ranged)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                var slot = i == 0 ? ItemSlot.MainHand : ItemSlot.OffHand;
+                if (!equipment.TryGetItem(slot, out var item) || item?.BaseItem == null)
+                    continue;
+
+                var definition = item.BaseItem;
+                if (definition.ItemType != ItemType.Weapon)
+                    continue;
+
+                var type = definition.WeaponType;
+                bool matches = ranged
+                    ? type is ItemWeaponType.Bow or ItemWeaponType.Crossbow or ItemWeaponType.Gun
+                    : type is ItemWeaponType.Sword or ItemWeaponType.Axe or ItemWeaponType.Mace
+                        or ItemWeaponType.Dagger or ItemWeaponType.Staff;
+                if (!matches)
+                    continue;
+
+                foreach (var skill in experience.WeaponSkills)
+                {
+                    if (skill.WeaponType == type)
+                        return skill.Level;
+                }
+
+                return 1;
+            }
+
+            return 0;
         }
 
         private void UpdateEquipmentModifiers(ActorStatContainer container)

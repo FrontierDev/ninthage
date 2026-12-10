@@ -1,3 +1,4 @@
+using Game.Server.Core;
 using Game.Shared;
 using Game.Shared.Data;
 using Game.Shared.Networking;
@@ -28,11 +29,15 @@ namespace Game.Server.Services
             var existing = _playerExperience.WeaponSkills.FirstOrDefault(ws => ws.WeaponType == weaponType);
             _level = existing?.Level ?? 1;
             _experience = existing?.Experience ?? 0;
+            int previousLevel = _level;
 
             AddWeaponSkillExperience(experienceGained);
 
             // Update the player's experience and level on the PlayerExperience component
             _playerExperience.SetWeaponSkill(weaponType, _level, _experience, experienceGained);
+
+            if (_level != previousLevel)
+                ServerStatManager.Instance.RecalculateActor(playerActor);
 
             // Notify clients about the experience update
             CharacterEndpoint.Client_WeaponSkillUpdated(playerActor.owner.Value, (int)weaponType, _level, _experience, experienceGained);
