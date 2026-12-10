@@ -1140,7 +1140,7 @@ The goal is a strong horizontal information strip rather than an oversized panel
 
 ## 48. Health and Resource Bars
 
-Expose Injury and resulting healing suppression on relevant player, target and group/raid frames so healers can distinguish missing Health from accumulated Injury. Injury is measured in Health units and displayed meaningfully relative to maximum Health/cap; exact visual treatment is open. Do not present it as permanent Health loss.
+Expose Injury and resulting healing suppression on relevant player, target and group/raid frames so healers can distinguish missing Health from accumulated Injury. Injury is measured in absolute Health units and displayed relative to effective maximum Health and Injury cap; show the current healing-suppression percentage (Injury / effective maximum Health). Use the existing typed resource replication visibility conventions for owner and relevant observers. Distinguish Injury from missing Health; death clears Injury and resurrection starts at zero. Exact visual treatment remains open. Do not present it as permanent Health loss.
 
 
 Standard bar heights:
@@ -1371,7 +1371,7 @@ Critical gameplay information must remain available elsewhere when FCT is disabl
 
 ## 59. Combat Log UI
 
-Distinguish Defended (contact without damage), miss, Dodge, Parry, Block, critical and miscast outcomes, Injury generated/removed, Injury-suppressed healing, actual Health restored, and class-specific Pressure penalties where relevant. Preserve source and target provenance; for damage retain Block prevention, pre-absorb damage, absorbed amount, actual Health damage and separate overkill (Combat System PDD §§12.2, 16). A fully absorbed hit is still a landed hit with no Health damage. Show remaining active defence charges and absorption capacity on their associated aura presentation where relevant. Do not present these as passive avoidance percentages or permanent resources. Exact log formatting and replication payload remain implementation design.
+Distinguish Defended (contact without damage), miss, Dodge, Parry, Block, critical and miscast outcomes, Injury generated/removed, raw healing, Injury-suppressed amount, actual Health restored, overhealing, and class-specific Pressure penalties where relevant. Preserve source and target provenance; for damage retain Block prevention, pre-absorb damage, absorbed amount, actual Health damage and separate overkill (Combat System PDD §§12.2, 16). A fully absorbed hit is still a landed hit with no Health damage. Show remaining active defence charges and absorption capacity on their associated aura presentation where relevant. Do not present these as passive avoidance percentages or permanent resources. Exact log formatting and replication payload remain implementation design.
 
 
 CombatLogEntry already exists as a gameplay/event foundation.
