@@ -1,4 +1,5 @@
-using System.Collections.Generic;
+using Game.Shared.Data;
+using Game.Shared.Runtime.Actors;
 using UnityEngine;
 using UnityEngine.Serialization;
 using UnityEngine.UI;
@@ -47,6 +48,28 @@ namespace Game.Client.UI
         public void Hide()
         {
             _canvasGroup.alpha = 0f;
+        }
+
+        /// <summary>Resolves the display fraction for an available resource, hiding zero Injury.</summary>
+        protected static bool TryGetResourceDisplayProgress(
+            ActorResourceContainer resources, ResourceDefinition definition,
+            ResourceInstance resource, out float progress)
+        {
+            if (definition.DefinitionID != "injury")
+            {
+                progress = resource.EffectiveMaximum > 0f
+                    ? resource.CurrentValue / resource.EffectiveMaximum : 0f;
+                return true;
+            }
+
+            progress = 0f;
+            if (resource.CurrentValue <= 0f || resource.EffectiveMaximum <= 0f
+                || !resources.TryGetResource("health", out var health)
+                || health.EffectiveMaximum <= 0f)
+                return false;
+
+            progress = resource.CurrentValue / health.EffectiveMaximum;
+            return true;
         }
 
         /// <summary>

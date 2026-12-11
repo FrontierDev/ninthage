@@ -69,8 +69,8 @@ namespace Game.Client.UI
                         || !_resources.TryGetResource(definition.DefinitionID, out var resource))
                         continue;
 
-                    float progress = resource.EffectiveMaximum > 0f
-                        ? resource.CurrentValue / resource.EffectiveMaximum : 0f;
+                    if (!TryGetResourceDisplayProgress(_resources, definition, resource, out float progress))
+                        continue;
                     SetColor(definition.BarColor);
                     SetProgress(progress);
                     if (_valueText != null)
