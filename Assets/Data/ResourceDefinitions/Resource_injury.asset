@@ -16,7 +16,7 @@ MonoBehaviour:
   _displayName: Injury
   _icon: {fileID: 0}
   _description: Accumulated injury reduces ordinary Health restoration.
-  _barColor: {r: 1, g: 1, b: 1, a: 1}
+  _barColor: {r: 0.90980392, g: 0.54117647, b: 0.32156863, a: 1}
   _isSpecial: 0
   _replicationMode: 2
   _tags:
