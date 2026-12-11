@@ -105,9 +105,11 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Client::Game.Client.UI.UI_CharacterEquipmentEntry
   canvasGroup: {fileID: 5162860012970578435}
   button: {fileID: 888709694052495681}
+  sfxAddress: 
   isFocused: 0
-  slotId: 1
-  graphics: {fileID: 1836785362867185980}
+  slotID: 1
+  _graphics: {fileID: 1836785362867185980}
+  _defaultIcon: {fileID: 21300000, guid: 735bf38841f5fcf4aa9480f3f44d0d6b, type: 3}
 --- !u!114 &888709694052495681
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -162,7 +164,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 4d65d39a6c8d4d10a3e2f78f19cb84e5, type: 3}
-  m_Name:
+  m_Name: 
   m_EditorClassIdentifier: Game.Client::Game.Client.UI.Skin.UI_Skin
   _configuration: {fileID: 11400000, guid: 1027e83ddee4b7a41b0ca0f431f58d50, type: 2}
   _textBindings: []

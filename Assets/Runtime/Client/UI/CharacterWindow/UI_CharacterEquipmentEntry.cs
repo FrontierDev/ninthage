@@ -29,6 +29,8 @@ namespace Game.Client.UI
         [SerializeField] private Image _graphics;
         private Material _materialInstance;
 
+        [SerializeField] private Sprite _defaultIcon;
+
 
         private void Awake()
         {
@@ -37,6 +39,9 @@ namespace Game.Client.UI
             {
                 _materialInstance = new Material(_graphics.material);
                 _graphics.material = _materialInstance;
+                UIShaderProperties.SetIcon(_graphics, _defaultIcon.texture);
+                UIShaderProperties.SetIconVisible(_graphics, true);
+                UIShaderProperties.SetRarityVisible(_graphics, false);
             }
         }
 
@@ -63,8 +68,8 @@ namespace Game.Client.UI
 
             if (item == null)
             {
-                UIShaderProperties.SetIcon(_graphics, null);
-                UIShaderProperties.SetIconVisible(_graphics, false);
+                UIShaderProperties.SetIcon(_graphics, _defaultIcon.texture);
+                UIShaderProperties.SetIconVisible(_graphics, true);
                 UIShaderProperties.SetRarityColor(_graphics, Color.clear);
                 UIShaderProperties.SetRarityVisible(_graphics, false);
 
