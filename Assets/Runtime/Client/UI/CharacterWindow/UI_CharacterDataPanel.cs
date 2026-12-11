@@ -39,8 +39,6 @@ namespace Game.Client.UI
         [SerializeField] private Image _characterClassIcon;
         [FormerlySerializedAs("characterRaceIcon")]
         [SerializeField] private Image _characterRaceIcon;
-        [FormerlySerializedAs("characterClassBackground")]
-        [SerializeField] private Image _characterClassBackground;
 
         protected override void Awake()
         {
@@ -79,7 +77,6 @@ namespace Game.Client.UI
                 {
                     _characterClassIcon.sprite = classDef.Icon;
                     _characterClassIcon.enabled = true;
-                    _characterClassBackground.sprite = classDef.Icon;
                 }
 
                 if (raceDef != null && raceDef.Icon != null)
