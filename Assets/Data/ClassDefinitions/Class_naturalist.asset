@@ -14,26 +14,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ClassDefinition
   _definitionID: naturalist
   _displayName: Wildspeaker
-  _description: Practitioners of growth, decay, weather and transformation who construct and inscribe natural totems.
+  _description: Practitioners of growth, decay, weather and transformation who construct
+    and inscribe natural totems.
   _icon: {fileID: 21300000, guid: 56cde16ca12f96441a5f9026a22776c6, type: 3}
-  _statGrowthPerLevel:
-  - stat: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
-    flatPerLevel: 0.3
-  - stat: {fileID: 11400000, guid: 07b784ea1318c6e43b7aa4b4e4366ffe, type: 2}
-    flatPerLevel: 0.6
-  - stat: {fileID: 11400000, guid: 9068c235736417a48a7b16d49d2171c0, type: 2}
-    flatPerLevel: 1
-  - stat: {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
-    flatPerLevel: 0.5
-  _baseStats:
-  - definition: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
-    baseValue: 1
-  - definition: {fileID: 11400000, guid: 07b784ea1318c6e43b7aa4b4e4366ffe, type: 2}
-    baseValue: 1
-  - definition: {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
-    baseValue: 1
-  - definition: {fileID: 11400000, guid: 9068c235736417a48a7b16d49d2171c0, type: 2}
-    baseValue: 2
+  _baseStats: []
   _resourceCurves:
   - _resource: {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
     _levelOneCapacity: 115
@@ -42,72 +26,72 @@ MonoBehaviour:
     _capacities:
     - 115
     - 133.54921
-    - 157.614883
+    - 157.61488
     - 184.32196
-    - 212.903305
-    - 242.964462
-    - 274.260071
-    - 306.620972
-    - 339.922729
+    - 212.9033
+    - 242.96446
+    - 274.26007
+    - 306.62097
+    - 339.92273
     - 374.06958
-    - 408.985138
-    - 444.607147
-    - 480.883545
-    - 517.770264
-    - 555.22937
-    - 593.227905
-    - 631.736755
-    - 670.730347
-    - 710.185608
-    - 750.081909
-    - 790.400513
-    - 831.124512
-    - 872.238403
-    - 913.727783
-    - 955.579712
-    - 997.781921
-    - 1040.32312
-    - 1083.19299
-    - 1126.38159
-    - 1169.87988
+    - 408.98514
+    - 444.60715
+    - 480.88354
+    - 517.77026
+    - 555.2294
+    - 593.2279
+    - 631.73676
+    - 670.73035
+    - 710.1856
+    - 750.0819
+    - 790.4005
+    - 831.1245
+    - 872.2384
+    - 913.7278
+    - 955.5797
+    - 997.7819
+    - 1040.3231
+    - 1083.193
+    - 1126.3816
+    - 1169.8799
     - 1213.6792
-    - 1257.77161
-    - 1302.14941
-    - 1346.80554
-    - 1391.73303
-    - 1436.92578
-    - 1482.37744
+    - 1257.7716
+    - 1302.1494
+    - 1346.8055
+    - 1391.733
+    - 1436.9258
+    - 1482.3774
     - 1528.0824
-    - 1574.03503
-    - 1620.23022
-    - 1666.66296
-    - 1713.32849
-    - 1760.22217
-    - 1807.33972
+    - 1574.035
+    - 1620.2302
+    - 1666.663
+    - 1713.3285
+    - 1760.2222
+    - 1807.3397
     - 1854.677
-    - 1902.22998
-    - 1949.99475
-    - 1997.96765
-    - 2046.14514
-    - 2094.52368
-    - 2143.10034
-    - 2191.87158
-    - 2240.83447
-    - 2289.98608
-    - 2339.32349
-    - 2388.84399
-    - 2438.54492
-    - 2488.42358
-    - 2538.47754
-    - 2588.70459
-    - 2639.10205
-    - 2689.66797
-    - 2740.3999
-    - 2791.29565
-    - 2842.35327
+    - 1902.23
+    - 1949.9948
+    - 1997.9677
+    - 2046.1451
+    - 2094.5237
+    - 2143.1003
+    - 2191.8716
+    - 2240.8345
+    - 2289.986
+    - 2339.3235
+    - 2388.844
+    - 2438.545
+    - 2488.4236
+    - 2538.4775
+    - 2588.7046
+    - 2639.102
+    - 2689.668
+    - 2740.4
+    - 2791.2957
+    - 2842.3533
     - 2893.5708
-    - 2944.94604
-    - 2996.47729
+    - 2944.946
+    - 2996.4773
     - 3048.1626
     - 3100
   - _resource: {fileID: 11400000, guid: 2af2aeea4378419ca53061fdab195fdf, type: 2}
@@ -185,9 +169,14 @@ MonoBehaviour:
     - 3437.981
     - 3518.6033
     - 3600
+  _healthRecoveryInCombatPerSecond: 0
+  _healthRecoveryOutOfCombatPerSecond: 0
+  _manaRecoveryInCombatPerSecond: 0
+  _manaRecoveryOutOfCombatPerSecond: 0
+  _criticalConversionEfficiency: 1
   _classSpellList: []
-  _focusDefinitions: []
   _relevantStats: []
+  _focusDefinitions: []
   _weaponTypes: 
   _specialisations:
   - name: Warden

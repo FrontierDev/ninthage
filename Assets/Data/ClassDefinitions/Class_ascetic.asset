@@ -14,22 +14,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ClassDefinition
   _definitionID: ascetic
   _displayName: Mystic
-  _description: Practitioners of spiritual restoration, psychic manipulation and the relationship between consciousness and body.
+  _description: Practitioners of spiritual restoration, psychic manipulation and
+    the relationship between consciousness and body.
   _icon: {fileID: 21300000, guid: ef274a96cde71d54ea4df0cb4b71b9ba, type: 3}
-  _statGrowthPerLevel:
-  - stat: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
-    flatPerLevel: 1
-  - stat: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
-    flatPerLevel: 0.4
-  - stat: {fileID: 11400000, guid: 9068c235736417a48a7b16d49d2171c0, type: 2}
-    flatPerLevel: 1
-  _baseStats:
-  - definition: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}
-    baseValue: 2
-  - definition: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
-    baseValue: 1
-  - definition: {fileID: 11400000, guid: 9068c235736417a48a7b16d49d2171c0, type: 2}
-    baseValue: 2
+  _baseStats: []
   _resourceCurves:
   - _resource: {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
     _levelOneCapacity: 100
@@ -37,74 +25,74 @@ MonoBehaviour:
     _exponent: 1.2
     _capacities:
     - 100
-    - 116.156761
+    - 116.15676
     - 137.1185
-    - 160.380936
-    - 185.275909
-    - 211.459839
-    - 238.718979
-    - 266.906036
-    - 295.912598
-    - 325.655243
-    - 356.067474
-    - 387.095001
-    - 418.692535
-    - 450.821686
-    - 483.449402
-    - 516.546936
-    - 550.088989
-    - 584.053223
-    - 618.419617
-    - 653.170166
-    - 688.288574
-    - 723.760071
-    - 759.571106
-    - 795.70929
-    - 832.163208
-    - 868.922241
-    - 905.976624
-    - 943.317139
-    - 980.935364
+    - 160.38094
+    - 185.27591
+    - 211.45984
+    - 238.71898
+    - 266.90604
+    - 295.9126
+    - 325.65524
+    - 356.06747
+    - 387.095
+    - 418.69254
+    - 450.8217
+    - 483.4494
+    - 516.54694
+    - 550.089
+    - 584.0532
+    - 618.4196
+    - 653.17017
+    - 688.2886
+    - 723.7601
+    - 759.5711
+    - 795.7093
+    - 832.1632
+    - 868.92224
+    - 905.9766
+    - 943.31714
+    - 980.93536
     - 1018.82336
-    - 1056.97351
-    - 1095.37891
-    - 1134.03296
-    - 1172.92944
-    - 1212.06238
-    - 1251.42615
+    - 1056.9735
+    - 1095.3789
+    - 1134.033
+    - 1172.9294
+    - 1212.0624
+    - 1251.4261
     - 1291.0155
-    - 1330.82556
-    - 1370.85132
-    - 1411.08838
-    - 1451.53223
-    - 1492.17896
-    - 1533.02441
-    - 1574.06482
-    - 1615.29663
-    - 1656.71619
-    - 1698.32031
-    - 1740.10583
-    - 1782.06946
-    - 1824.20825
-    - 1866.51953
-    - 1909.00037
-    - 1951.64807
-    - 1994.46021
-    - 2037.43408
-    - 2080.56763
-    - 2123.85815
-    - 2167.30371
-    - 2210.90186
-    - 2254.65063
-    - 2298.54785
+    - 1330.8256
+    - 1370.8513
+    - 1411.0884
+    - 1451.5322
+    - 1492.179
+    - 1533.0244
+    - 1574.0648
+    - 1615.2966
+    - 1656.7162
+    - 1698.3203
+    - 1740.1058
+    - 1782.0695
+    - 1824.2083
+    - 1866.5195
+    - 1909.0004
+    - 1951.6481
+    - 1994.4602
+    - 2037.4341
+    - 2080.5676
+    - 2123.8582
+    - 2167.3037
+    - 2210.9019
+    - 2254.6506
+    - 2298.5479
     - 2342.5918
-    - 2386.78052
-    - 2431.11182
-    - 2475.58398
-    - 2520.19556
-    - 2564.94458
-    - 2609.82935
-    - 2654.84839
+    - 2386.7805
+    - 2431.1118
+    - 2475.584
+    - 2520.1956
+    - 2564.9446
+    - 2609.8293
+    - 2654.8484
     - 2700
   - _resource: {fileID: 11400000, guid: 2af2aeea4378419ca53061fdab195fdf, type: 2}
     _levelOneCapacity: 180
@@ -181,9 +169,14 @@ MonoBehaviour:
     - 3437.981
     - 3518.6033
     - 3600
+  _healthRecoveryInCombatPerSecond: 0
+  _healthRecoveryOutOfCombatPerSecond: 0
+  _manaRecoveryInCombatPerSecond: 0
+  _manaRecoveryOutOfCombatPerSecond: 0
+  _criticalConversionEfficiency: 1
   _classSpellList: []
-  _focusDefinitions: []
   _relevantStats: []
+  _focusDefinitions: []
   _weaponTypes: 
   _specialisations:
   - name: Spirit

@@ -9,6 +9,7 @@ namespace Game.Client.UI
     public sealed class UI_TooltipWindow : UI_Window
     {
         private static UI_TooltipWindow _instance;
+        private Component _tooltipOwner;
         /// <summary>
         /// Gets the shared client-side instance.
         /// </summary>
@@ -29,8 +30,46 @@ namespace Game.Client.UI
         /// </summary>
         public void Show(string header, UI_TooltipLine[] body, string footer, Sprite icon)
         {
+            Show(header, body, footer, icon, null);
+        }
+
+        internal void Show(string header, UI_TooltipLine[] body, string footer, Sprite icon, Component owner)
+        {
+            bool refreshOwned = owner != null && _tooltipOwner == owner;
             (panels[0] as UI_TooltipPanel).SetTooltip(header, body, footer, icon);
+            _tooltipOwner = owner;
+            if (!refreshOwned)
+                base.Show();
+        }
+
+        internal bool IsOwnedBy(Component owner) => owner != null && _tooltipOwner == owner;
+
+        /// <inheritdoc/>
+        public override void Show()
+        {
+            _tooltipOwner = null;
             base.Show();
+        }
+
+        /// <inheritdoc/>
+        public override void ShowImmediate()
+        {
+            _tooltipOwner = null;
+            base.ShowImmediate();
+        }
+
+        /// <inheritdoc/>
+        public override void Hide()
+        {
+            _tooltipOwner = null;
+            base.Hide();
+        }
+
+        /// <inheritdoc/>
+        public override void HideImmediate()
+        {
+            _tooltipOwner = null;
+            base.HideImmediate();
         }
 
         /// <summary>

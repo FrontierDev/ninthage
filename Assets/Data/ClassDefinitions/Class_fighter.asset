@@ -14,18 +14,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ClassDefinition
   _definitionID: fighter
   _displayName: Exemplar
-  _description: Masters of martial discipline, weapon combat and battlefield protection. Exemplars build Momentum through skilled combat.
+  _description: Masters of martial discipline, weapon combat and battlefield protection.
+    Exemplars build Momentum through skilled combat.
   _icon: {fileID: 21300000, guid: 9440cb805e749b847964d545cb80528d, type: 3}
-  _statGrowthPerLevel:
-  - stat: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
-    flatPerLevel: 1.2
-  - stat: {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
-    flatPerLevel: 1.2
-  _baseStats:
-  - definition: {fileID: 11400000, guid: 7d902b3e3d20ead44a3dc293d34ee5ea, type: 2}
-    baseValue: 3
-  - definition: {fileID: 11400000, guid: 45ada9de557061b4694ec0c9175c8c6b, type: 2}
-    baseValue: 2
+  _baseStats: []
   _resourceCurves:
   - _resource: {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
     _levelOneCapacity: 120
@@ -33,73 +25,73 @@ MonoBehaviour:
     _exponent: 1.2
     _capacities:
     - 120
-    - 139.512405
-    - 164.827728
+    - 139.5124
+    - 164.82773
     - 192.9216
-    - 222.987061
-    - 254.609177
-    - 287.529846
-    - 321.571136
-    - 356.602142
-    - 392.522095
-    - 429.250702
-    - 466.722412
-    - 504.882538
-    - 543.684631
-    - 583.088867
-    - 623.060486
-    - 663.569031
-    - 704.587341
-    - 746.09137
-    - 788.059326
-    - 830.471558
-    - 873.310242
+    - 222.98706
+    - 254.60918
+    - 287.52985
+    - 321.57114
+    - 356.60214
+    - 392.5221
+    - 429.2507
+    - 466.7224
+    - 504.88254
+    - 543.68463
+    - 583.08887
+    - 623.0605
+    - 663.56903
+    - 704.58734
+    - 746.0914
+    - 788.0593
+    - 830.47156
+    - 873.31024
     - 916.55896
-    - 960.20282
-    - 1004.22791
-    - 1048.62146
+    - 960.2028
+    - 1004.2279
+    - 1048.6215
     - 1093.3717
-    - 1138.46765
-    - 1183.89893
-    - 1229.65588
-    - 1275.72961
-    - 1322.11145
+    - 1138.4677
+    - 1183.8989
+    - 1229.6559
+    - 1275.7296
+    - 1322.1115
     - 1368.7937
-    - 1415.76855
-    - 1463.02905
-    - 1510.56848
-    - 1558.38025
+    - 1415.7686
+    - 1463.029
+    - 1510.5685
+    - 1558.3802
     - 1606.4585
-    - 1654.79736
-    - 1703.39136
-    - 1752.23511
-    - 1801.32373
-    - 1850.65247
-    - 1900.21667
-    - 1950.01196
-    - 2000.03418
+    - 1654.7974
+    - 1703.3914
+    - 1752.2351
+    - 1801.3237
+    - 1850.6525
+    - 1900.2167
+    - 1950.012
+    - 2000.0342
     - 2050.2793
-    - 2100.74316
-    - 2151.42236
-    - 2202.31299
-    - 2253.41211
-    - 2304.71582
-    - 2356.22119
-    - 2407.92505
-    - 2459.82422
-    - 2511.91626
+    - 2100.7432
+    - 2151.4224
+    - 2202.313
+    - 2253.412
+    - 2304.7158
+    - 2356.2212
+    - 2407.925
+    - 2459.8242
+    - 2511.9163
     - 2564.198
-    - 2616.66675
-    - 2669.31982
-    - 2722.15503
-    - 2775.16943
-    - 2828.36084
-    - 2881.72705
-    - 2935.26587
-    - 2988.97461
-    - 3042.85156
-    - 3096.89453
-    - 3151.10156
+    - 2616.6667
+    - 2669.3198
+    - 2722.155
+    - 2775.1694
+    - 2828.3608
+    - 2881.727
+    - 2935.2659
+    - 2988.9746
+    - 3042.8516
+    - 3096.8945
+    - 3151.1016
     - 3205.4707
     - 3260
   - _resource: {fileID: 11400000, guid: 70aec90e3a9a4f5c80ee90ac19f3bc26, type: 2}
@@ -177,9 +169,14 @@ MonoBehaviour:
     - 3
     - 3
     - 3
+  _healthRecoveryInCombatPerSecond: 0
+  _healthRecoveryOutOfCombatPerSecond: 0
+  _manaRecoveryInCombatPerSecond: 0
+  _manaRecoveryOutOfCombatPerSecond: 0
+  _criticalConversionEfficiency: 1
   _classSpellList: []
-  _focusDefinitions: []
   _relevantStats: []
+  _focusDefinitions: []
   _weaponTypes: 
   _specialisations:
   - name: Guardian
@@ -195,7 +192,8 @@ MonoBehaviour:
     talents: []
     color: {r: 1, g: 1, b: 1, a: 1}
   - name: Slayer
-    description: Melee damage through sustained aggression, bleeding and offensive pressure.
+    description: Melee damage through sustained aggression, bleeding and offensive
+      pressure.
     icon: {fileID: 21300000, guid: 9440cb805e749b847964d545cb80528d, type: 3}
     spells: []
     talents: []
