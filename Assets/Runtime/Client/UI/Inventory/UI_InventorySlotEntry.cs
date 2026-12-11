@@ -5,7 +5,6 @@ using Game.Shared.Data;
 using Game.Shared.Runtime.Actors;
 using Game.Shared.Runtime.Items;
 using System.Collections;
-using System.Linq;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -119,8 +118,8 @@ namespace Game.Client.UI
                 if (_itemInstance.BaseItem.ItemType == ItemType.Weapon || _itemInstance.BaseItem.ItemType == ItemType.Armor)
                 {
                     // Attempt to equip the item if it's a weapon or armor.
-                    var itemSlot = _itemInstance.BaseItem.ValidSlots.FirstOrDefault();
-                    ClientAccountManager.PlayerActor.GetComponent<PlayerEquipment>()?.Server_RequestEquipItem((ItemSlot)itemSlot, _index);
+                    ClientAccountManager.PlayerActor.GetComponent<PlayerEquipment>()?
+                        .Server_RequestEquipItemAutomatically(_index);
                 }
                 else
                 {

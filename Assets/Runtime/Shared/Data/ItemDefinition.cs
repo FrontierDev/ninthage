@@ -16,15 +16,19 @@ namespace Game.Shared.Data
         Head = 1,
         Shoulders = 2,
         Chest = 3,
+        // Legacy persisted slot. No new equips; remove after the migration issues.
         Tabard = 4,
         Hands = 5,
         Legs = 6,
         Feet = 7,
-        Finger = 8,
+        Ring1 = 8,
         Trinket = 9,
-        Cloak = 10,
+        Back = 10,
         MainHand = 11,
         OffHand = 12,
+        Waist = 13,
+        Neck = 14,
+        Ring2 = 15,
     }
 
     /// <summary>

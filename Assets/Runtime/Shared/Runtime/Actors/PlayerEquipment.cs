@@ -113,6 +113,7 @@ namespace Game.Shared.Runtime.Actors
                 || !inventorySlot.HasValue
                 || !Enum.IsDefined(typeof(ItemSlot), slot)
                 || slot == ItemSlot.None
+                || slot == ItemSlot.Tabard
                 || !_equipment.TryGetValue(slot, out ItemInstance existingItem))
             {
                 return;
@@ -217,6 +218,50 @@ namespace Game.Shared.Runtime.Actors
             {
                 EquipItem(slot, itemInstance, inventorySlot);
             }
+        }
+
+        /// <summary>Equips an inventory item into its default eligible slot, preferring an empty ring slot.</summary>
+        [ServerRpc]
+        public void Server_RequestEquipItemAutomatically(int inventorySlot, RPCInfo rpcInfo = default)
+        {
+            if (!owner.HasValue || rpcInfo.sender != owner.Value || _playerInventory == null)
+                return;
+
+            ItemInstance item = _playerInventory.GetItemAtSlot(inventorySlot);
+            IReadOnlyList<ItemSlot> validSlots = item?.BaseItem?.ValidSlots;
+            if (validSlots == null)
+                return;
+
+            ItemSlot firstSlot = ItemSlot.None;
+            ItemSlot firstRing = ItemSlot.None;
+            ItemSlot emptyRing = ItemSlot.None;
+            foreach (ItemSlot slot in validSlots)
+            {
+                if (slot == ItemSlot.None || slot == ItemSlot.Tabard || !_equipment.ContainsKey(slot))
+                    continue;
+
+                if (firstSlot == ItemSlot.None)
+                    firstSlot = slot;
+
+                if (slot != ItemSlot.Ring1 && slot != ItemSlot.Ring2)
+                    continue;
+
+                if (firstRing == ItemSlot.None || (int)slot < (int)firstRing)
+                    firstRing = slot;
+
+                if (_equipment[slot] == null
+                    && (emptyRing == ItemSlot.None || (int)slot < (int)emptyRing))
+                {
+                    emptyRing = slot;
+                }
+            }
+
+            ItemSlot target = firstSlot;
+            if (firstSlot == ItemSlot.Ring1 || firstSlot == ItemSlot.Ring2)
+                target = emptyRing != ItemSlot.None ? emptyRing : firstRing;
+
+            if (target != ItemSlot.None)
+                EquipItem(target, item, inventorySlot);
         }
 
         [ServerRpc]

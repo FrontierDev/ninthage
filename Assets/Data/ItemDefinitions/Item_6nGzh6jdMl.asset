@@ -33,7 +33,7 @@ MonoBehaviour:
   damagePerSecond: 0
   swingTimer: 1
   damageSchool: {fileID: 0}
-  validSlots: 04000000
+  validSlots: 03000000
   stats:
   - stat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f00a, type: 2}
     value: 10
