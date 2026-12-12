@@ -16,6 +16,7 @@ namespace Game.Client.UI.Tooltip
         private static UI_TooltipManager _instance;
         [SerializeField] private UI_SimpleTooltip _simpleTooltip;
         [SerializeField] private UI_TargetTooltip _targetTooltip;
+        [SerializeField] private UI_ComplexTooltip _complexTooltip;
 
         private readonly Vector3[] _sourceCorners = new Vector3[4];
         private RectTransform _root;
@@ -58,6 +59,19 @@ namespace Game.Client.UI.Tooltip
                 Debug.Error(
                     $"'{name}' requires the target tooltip to be a direct RectTransform child.");
             }
+
+            if (_complexTooltip == null)
+            {
+                Debug.Error($"'{name}' requires a complex tooltip.");
+                return;
+            }
+
+            if (_complexTooltip.transform is not RectTransform
+                || _complexTooltip.transform.parent != transform)
+            {
+                Debug.Error(
+                    $"'{name}' requires the complex tooltip to be a direct RectTransform child.");
+            }
         }
 #endif
 
@@ -73,6 +87,7 @@ namespace Game.Client.UI.Tooltip
             _root = (RectTransform)transform;
             InitializeSurface(_simpleTooltip.Group);
             InitializeSurface(_targetTooltip.Group);
+            InitializeSurface(_complexTooltip.Group);
 
             ActorEndpoint.onPlayerActorAssigned += OnPlayerActorAssigned;
             ActorEndpoint.onClientHoveredActorChanged += OnHoveredActorChanged;
@@ -129,6 +144,25 @@ namespace Game.Client.UI.Tooltip
             }
             bool dirty = _simpleTooltip.Bind(title, body, usage);
             ShowTooltip(owner, anchor, _simpleTooltip.Group, dirty, false);
+        }
+
+        private void ShowComplex<T>(Component owner, RectTransform anchor, T prefab,
+            Func<T, bool> bind) where T : MonoBehaviour
+        {
+            if (owner == null || anchor == null || !isActiveAndEnabled)
+                return;
+            bool dirty;
+            try
+            {
+                dirty = _complexTooltip.Bind(prefab, bind);
+            }
+            catch
+            {
+                if (_visibleGroup == _complexTooltip.Group)
+                    HideAll();
+                throw;
+            }
+            ShowTooltip(owner, anchor, _complexTooltip.Group, dirty, false);
         }
 
         /// <summary>Returns whether the supplied component currently owns a visible tooltip.</summary>
