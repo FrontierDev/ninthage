@@ -15,13 +15,6 @@ namespace Game.Client.UI.Tooltip
     /// <summary>Displays authored weapon contributions and swing properties.</summary>
     public sealed class UI_WeaponTooltip : UI_ItemTooltipContent
     {
-        private static readonly (string AttackID, string PowerID)[] OFFENCE_FAMILIES =
-        {
-            ("melee_attack", "melee_ap"),
-            ("ranged_attack", "ranged_ap"),
-            ("spell_attack", "spell_ap")
-        };
-
         [SerializeField] private GameObject _offenceGroup;
         [SerializeField] private GameObject _attackGroup;
         [SerializeField] private Image _attackIcon;
@@ -59,35 +52,20 @@ namespace Game.Client.UI.Tooltip
         internal override bool Bind(ItemInstance item, PlayerActor player)
         {
             var definition = item.BaseItem;
-            int familyIndex = -1;
-            float attack = 0f;
-            float power = 0f;
-            for (int i = 0; i < OFFENCE_FAMILIES.Length; i++)
-            {
-                float candidateAttack = GetStatTotal(definition, OFFENCE_FAMILIES[i].AttackID);
-                float candidatePower = GetStatTotal(definition, OFFENCE_FAMILIES[i].PowerID);
-                if (candidateAttack == 0f && candidatePower == 0f)
-                    continue;
-                if (familyIndex != -1)
-                    throw new InvalidOperationException($"Weapon '{definition.DefinitionID}' has multiple offensive families.");
-                familyIndex = i;
-                attack = candidateAttack;
-                power = candidatePower;
-            }
-
+            var (attackID, attack, power) = ItemTooltipPresentation.GetWeaponContribution(definition);
+            bool hasFamily = attackID != null;
             ActorStatDefinition attackDefinition = null;
-            if (familyIndex >= 0)
+            if (hasFamily)
             {
-                attackDefinition = ActorStatDefinitionLibrary.Instance.GetDefinition(OFFENCE_FAMILIES[familyIndex].AttackID);
+                attackDefinition = ActorStatDefinitionLibrary.Instance.GetDefinition(attackID);
                 if (attackDefinition == null)
-                    throw new InvalidOperationException($"Weapon '{definition.DefinitionID}' requires stat '{OFFENCE_FAMILIES[familyIndex].AttackID}'.");
+                    throw new InvalidOperationException($"Weapon '{definition.DefinitionID}' requires stat '{attackID}'.");
             }
 
             bool dirty = base.Bind(item, player);
-            bool hasFamily = familyIndex >= 0;
 
             _attackIcon.sprite = hasFamily ? attackDefinition.Icon : null;
-            _attackValueText.text = hasFamily ? FormatSigned(attack) : string.Empty;
+            _attackValueText.text = hasFamily ? ItemTooltipPresentation.FormatSigned(attack) : string.Empty;
             _attackGroup.SetActive(hasFamily);
 
             float swing = definition.SwingTimer;
@@ -95,7 +73,7 @@ namespace Game.Client.UI.Tooltip
             bool showDamage = hasFamily && validSwing;
 
             TooltipText.Set(_weaponDamageText, showDamage
-                ? (power * swing / 3f).ToString("0.##", CultureInfo.InvariantCulture)
+                ? ItemTooltipPresentation.GetSwingDamage(power, swing).ToString("0.##", CultureInfo.InvariantCulture)
                 : string.Empty);
             _weaponDamageRow.SetActive(showDamage);
 
@@ -106,7 +84,7 @@ namespace Game.Client.UI.Tooltip
 
             _offenceGroup.SetActive(hasFamily || validSwing);
 
-            BindStats(_statsText, definition, hasFamily ? OFFENCE_FAMILIES[familyIndex].AttackID : null);
+            BindStats(_statsText, definition, attackID);
             return dirty;
         }
     }

@@ -1,3 +1,4 @@
+using Game.Shared;
 using Game.Shared.Data.AuraEffectDefinitions;
 using Game.Shared.Networking;
 using Game.Shared.Runtime.Spellcasting;
@@ -105,7 +106,7 @@ namespace Game.Shared.Data.SpellEffectDefinitions
         public override void Execute(SpellContext ctx, Actor target)
         {
             var casterStats = ctx.Caster.GetComponent<ActorStatContainer>();
-            int damage = CalculateDamage(casterStats);
+            int damage = CalculateDamage(ctx, casterStats);
 
             if (UsesProjectile && ProjectileSpeed > 0f)
             {
@@ -128,8 +129,22 @@ namespace Game.Shared.Data.SpellEffectDefinitions
             }
         }
 
-        private int CalculateDamage(ActorStatContainer casterStats)
+        private int CalculateDamage(SpellContext ctx, ActorStatContainer casterStats)
         {
+            if (ctx.Caster is PlayerActor player
+                && ctx.Spell.BaseDefinition == GameConfigurationManager.Config.AutoAttackSpell
+                && WeaponDamageMode == SpellWeaponDamageMode.MainHand
+                && player.GetComponent<PlayerEquipment>().TryGetItem(ItemSlot.MainHand, out var item)
+                && item.BaseItem is ItemDefinition weapon
+                && weapon.ItemType == ItemType.Weapon)
+            {
+                string powerID = weapon.GetWeaponPowerStatID();
+                float power = powerID != null && casterStats.TryGetStat(powerID, out var stat)
+                    ? stat.CurrentValue : 0f;
+                float raw = power * weapon.SwingTimer / 3f;
+                return Mathf.RoundToInt(raw * GaussianTable.Next());
+            }
+
             float damage = BaseDamage;
 
             switch (WeaponDamageMode)

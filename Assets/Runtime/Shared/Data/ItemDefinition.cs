@@ -152,7 +152,7 @@ namespace Game.Shared.Data
         [DefinitionEditorField("Trading", 30, 20, Section = "Modifications", SectionOrder = 20)]
         [SerializeField, FormerlySerializedAs("canDisenchant")] private bool _canDisenchant = true;
 
-        [DefinitionEditorField("General", 0, 15, Label = "Item Type")]
+        [DefinitionEditorField("General", 0, 15, Label = "Item Type", Renderer = "ItemType")]
         [SerializeField, FormerlySerializedAs("itemType")] private ItemType _itemType = ItemType.None;
         [DefinitionEditorField("Equipment", 10, 10, Section = "Equipment Configuration", SectionOrder = 0, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) }, Label = "Weapon Type")]
         [SerializeField, FormerlySerializedAs("weaponType")] private ItemWeaponType _weaponType = ItemWeaponType.None;
@@ -161,8 +161,6 @@ namespace Game.Shared.Data
 
         [DefinitionEditorField("Equipment", 10, 20, Section = "Equipment Configuration", SectionOrder = 0, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) }, Label = "Two-Handed")]
         [SerializeField, FormerlySerializedAs("isTwoHanded")] private bool _isTwoHanded = false; // For weapons, indicates if it requires two hands to equip
-        [DefinitionEditorField("Equipment", 10, 60, Section = "Equipment Configuration", SectionOrder = 0, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) }, Label = "Legacy DPS", Tooltip = "Still used by existing weapon-damage gameplay. Not the derived DPS shown in the tooltip.")]
-        [SerializeField, FormerlySerializedAs("damagePerSecond")] private float _damagePerSecond = 0; // For weapons, the average damage it deals (used for stat calculations)
         [DefinitionEditorField("Equipment", 10, 50, Section = "Equipment Configuration", SectionOrder = 0, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) }, Label = "Swing Interval (s)")]
         [SerializeField, FormerlySerializedAs("swingTimer")] private float _swingTimer = 1.0f; // For weapons, the time in seconds between attacks (used for stat calculations)
         [DefinitionEditorField("Equipment", 10, 40, Section = "Equipment Configuration", SectionOrder = 0, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) }, Label = "Damage School")]
@@ -170,17 +168,15 @@ namespace Game.Shared.Data
 
         [DefinitionEditorField("Equipment", 10, 30, Section = "Equipment Configuration", SectionOrder = 0, Renderer = "ItemSlots")]
         [SerializeField, FormerlySerializedAs("validSlots")] private List<ItemSlot> _validSlots = new();
-        [DefinitionEditorField("Stats & Conditions", 20, 20, Renderer = "ItemStats")]
+        [DefinitionEditorField("Stats", 20, 20, Renderer = "ItemStats")]
         [SerializeField, FormerlySerializedAs("stats")] private List<ItemStat> _stats = new();
 
-        [DefinitionEditorField("Stats & Conditions", 20, 25, Label = "Resource Capacity Bonuses")]
+        [DefinitionEditorField("Stats", 20, 25, Label = "Additional Resource Capacity", Renderer = "ItemResourceCapacity")]
         [SerializeField] private List<ResourceCapacityEntry> _resourceCapacityBonuses = new();
 
-        [DefinitionEditorField("Stats & Conditions", 20, 30, Renderer = "ItemConditions")]
+        [DefinitionEditorField("Conditions", 25, 20, Renderer = "ItemConditions")]
         [SerializeReference, FormerlySerializedAs("conditions")] private List<ConditionDefinition> _conditions = new();
 
-        [SerializeField, FormerlySerializedAs("onEquipAction")] private Action _onEquipAction;
-        [SerializeField, FormerlySerializedAs("onUnequipAction")] private Action _onUnequipAction;
 
         /// <summary>Gets the item's quality.</summary>
         public ItemQuality Quality => _quality;
@@ -202,8 +198,6 @@ namespace Game.Shared.Data
 
         /// <summary>Gets whether the item requires two hands.</summary>
         public bool IsTwoHanded => _isTwoHanded;
-        /// <summary>Gets the weapon's damage per second.</summary>
-        public float DamagePerSecond => _damagePerSecond;
         /// <summary>Gets the weapon's swing timer in seconds.</summary>
         public float SwingTimer => _swingTimer;
         /// <summary>Gets the weapon's damage school.</summary>
@@ -233,14 +227,63 @@ namespace Game.Shared.Data
         /// <summary>Gets the conditions required to use the item.</summary>
         public IReadOnlyList<ConditionDefinition> Conditions => _conditions;
 
+        /// <summary>Gets the Power stat ID for an authored weapon family, or null when no family is authored.</summary>
+        public string GetWeaponPowerStatID()
+        {
+            if (_itemType != ItemType.Weapon)
+                return null;
+
+            foreach (var entry in _stats)
+            {
+                switch (entry.Stat.DefinitionID)
+                {
+                    case "melee_attack":
+                    case "melee_ap":
+                        return "melee_ap";
+                    case "ranged_attack":
+                    case "ranged_ap":
+                        return "ranged_ap";
+                    case "spell_attack":
+                    case "spell_ap":
+                        return "spell_ap";
+                }
+            }
+            return null;
+        }
+
+        /// <summary>Gets this weapon definition's raw swing damage contribution, excluding actor bonuses.</summary>
+        public float GetWeaponDamage()
+        {
+            string powerID = GetWeaponPowerStatID();
+            if (powerID == null)
+                return 0f;
+
+            float power = 0f;
+            foreach (var entry in _stats)
+                if (entry.Stat.DefinitionID == powerID)
+                    power += entry.Value;
+            return power * _swingTimer / 3f;
+        }
+
         /// <inheritdoc />
         public override bool IsValid()
         {
             if (!base.IsValid())
                 return false;
 
+            if (_stats == null)
+                return false;
+
+            foreach (var entry in _stats)
+                if (entry == null || entry.Stat == null
+                    || float.IsNaN(entry.Value) || float.IsInfinity(entry.Value))
+                    return false;
+
             if (_itemType == ItemType.Weapon)
             {
+                if (float.IsNaN(_swingTimer) || float.IsInfinity(_swingTimer) || _swingTimer <= 0f)
+                    return false;
+
                 int family = 0;
                 foreach (var entry in _stats)
                 {
@@ -317,10 +360,7 @@ namespace Game.Shared.Data
                 if (_weaponType == ItemWeaponType.None)
                     return false;
 
-                if (_damagePerSecond <= 0)
-                    return false;
-
-                if (_swingTimer <= 0)
+                if (float.IsNaN(_swingTimer) || float.IsInfinity(_swingTimer) || _swingTimer <= 0f)
                     return false;
 
                 if (_damageSchool == null)
@@ -351,10 +391,6 @@ namespace Game.Shared.Data
             {
                 // These should be stackable
                 if (!_canStack)
-                    return false;
-
-                // Non-weapons shouldn't have damage
-                if (_damagePerSecond > 0)
                     return false;
 
                 // Can't be two-handed

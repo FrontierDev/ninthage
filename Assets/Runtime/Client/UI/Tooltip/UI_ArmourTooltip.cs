@@ -15,16 +15,6 @@ namespace Game.Client.UI.Tooltip
     /// <summary>Displays an armour item's defensive contributions.</summary>
     public sealed class UI_ArmourTooltip : UI_ItemTooltipContent
     {
-        private static readonly string[] RESISTANCE_IDS =
-        {
-            "physical_resistance",
-            "air_resistance",
-            "earth_resistance",
-            "fire_resistance",
-            "water_resistance",
-            "spirit_resistance"
-        };
-
         [SerializeField] private GameObject _defensiveGroup;
         [SerializeField] private GameObject _defenceGroup;
         [SerializeField] private TMP_Text _defenceValueText;
@@ -68,43 +58,13 @@ namespace Game.Client.UI.Tooltip
             bool dirty = base.Bind(item, player);
             var definition = item.BaseItem;
 
-            float defence = GetStatTotal(definition, "defence");
+            float defence = ItemTooltipPresentation.GetStatTotal(definition, "defence");
             _defenceValueText.text = defence != 0f
-                ? FormatSigned(defence) : string.Empty;
+                ? ItemTooltipPresentation.FormatSigned(defence) : string.Empty;
             _defenceGroup.SetActive(defence != 0f);
 
-            string firstID = null;
-            string secondID = null;
-            float firstValue = 0f;
-            float secondValue = 0f;
-
-            foreach (string statID in RESISTANCE_IDS)
-            {
-                float value = GetStatTotal(definition, statID);
-                if (value == 0f)
-                    continue;
-
-                if (firstID == null)
-                {
-                    firstID = statID;
-                    firstValue = value;
-                }
-                else
-                {
-                    secondID = statID;
-                    secondValue = value;
-                }
-            }
-
-            // One non-physical resistance occupies the additional slot.
-            // Two non-physical resistances use both slots, in canonical order.
-            if (firstID != null && firstID != RESISTANCE_IDS[0] && secondID == null)
-            {
-                secondID = firstID;
-                secondValue = firstValue;
-                firstID = null;
-                firstValue = 0f;
-            }
+            var (firstID, firstValue, secondID, secondValue) =
+                ItemTooltipPresentation.GetResistanceContributions(definition);
 
             BindResistance(_physicalResistanceGroup, _physicalResistanceIcon,
                 _physicalResistanceValueText, firstID, firstValue);

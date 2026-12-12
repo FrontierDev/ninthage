@@ -12,32 +12,34 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9334440df8eeda5429fdfdc21f7b395d, type: 3}
   m_Name: Item_IF76hX6mCs
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ItemDefinition
-  definitionId: IF76hX6mCs
-  displayName: Old Bronze Coif
-  quality: 0
-  icon: {fileID: 21300000, guid: 85181428b7971ef4b84af87c82606726, type: 3}
-  description: 
-  itemSetKey: 
-  uniqueFlag: 0
-  bindingFlag: 0
-  canStack: 0
-  maxStackSize: 99
-  canTrade: 1
-  canSell: 1
-  sellPrice: 2
-  canDisenchant: 0
-  itemType: 2
-  weaponType: 0
-  armorWeight: 3
-  isTwoHanded: 0
-  damagePerSecond: 0
-  swingTimer: 1
-  damageSchool: {fileID: 0}
-  validSlots: 01000000
-  stats:
-  - stat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f00a, type: 2}
-    value: 2
-  conditions: []
+  _definitionID: IF76hX6mCs
+  _displayName: Old Bronze Coif
+  _quality: 0
+  _icon: {fileID: 21300000, guid: 85181428b7971ef4b84af87c82606726, type: 3}
+  _description: 
+  _itemSetKey: 
+  _uniqueFlag: 0
+  _bindingFlag: 0
+  _canStack: 0
+  _maxStackSize: 99
+  _canTrade: 1
+  _canSell: 1
+  _sellPrice: 2
+  _canDisenchant: 0
+  _itemType: 2
+  _weaponType: 0
+  _armorWeight: 3
+  _isTwoHanded: 0
+  _swingTimer: 1
+  _damageSchool: {fileID: 0}
+  _validSlots: 01000000
+  _stats:
+  - _stat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f00a, type: 2}
+    _value: 2
+  - _stat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f004, type: 2}
+    _value: 15
+  _resourceCapacityBonuses: []
+  _conditions: []
   references:
     version: 2
     RefIds: []

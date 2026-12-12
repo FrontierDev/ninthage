@@ -1,3 +1,4 @@
+using Game.Client.UI.Tooltip;
 using Game.Editor.Data;
 using Game.Shared;
 using Game.Shared.Data;
@@ -35,9 +36,6 @@ namespace Game.Editor.Windows
         private int selectedTemplateIndex;
 
         private GameConfiguration cachedGameConfig;
-        private bool pendingTooltip;
-        private string pendingTooltipText;
-        private Color pendingTooltipAccentColor;
 
         private GameConfiguration GetGameConfig()
         {
@@ -96,6 +94,18 @@ namespace Game.Editor.Windows
                         GenerateItemId(property.serializedObject);
                     EditorGUILayout.EndHorizontal();
                     return true;
+                case "ItemType":
+                    int previousType = property.intValue;
+                    EditorGUI.BeginChangeCheck();
+                    EditorGUILayout.PropertyField(property, label);
+                    if (EditorGUI.EndChangeCheck() && previousType != property.intValue
+                        && (ItemType)property.intValue == ItemType.Armor)
+                        InitialiseArmourStats(property.serializedObject);
+                    return true;
+                case "ItemResourceCapacity":
+                    DrawAdditionalResourceCapacity(property,
+                        (ItemType)property.serializedObject.FindProperty("_itemType").intValue);
+                    return true;
                 case "ItemSlots":
                     DrawInlineList("Valid Equipment Slots", property);
                     return true;
@@ -115,7 +125,7 @@ namespace Game.Editor.Windows
 
         protected override void DrawBeforeDefinitionTab(string tab, SerializedObject serializedObject)
         {
-            if (tab != "Stats & Conditions")
+            if (tab != "Stats")
                 return;
 
             DrawStatTemplatePanel(serializedObject);
@@ -127,7 +137,7 @@ namespace Game.Editor.Windows
             if (tab == "Equipment")
             {
                 var itemType = (ItemType)serializedObject.FindProperty("_itemType").intValue;
-                if (itemType == ItemType.Weapon || itemType == ItemType.Armor)
+                if (itemType is ItemType.Weapon or ItemType.Armor)
                 {
                     var library = GetAuthoringLibraryAsset<ActorStatDefinitionLibrary>();
                     if (library == null)
@@ -138,222 +148,419 @@ namespace Game.Editor.Windows
                         DrawArmourStats(serializedObject, library);
                 }
             }
-            else if (tab == "General")
-            {
-                EditorGUILayout.Space();
-                DrawItemPreview();
-                EditorGUILayout.Space();
-            }
-            else if (tab == "Stats & Conditions")
-            {
-                EditorGUILayout.Space(10);
-                DrawStatPreview(serializedObject);
-            }
+            EditorGUILayout.Space(10);
+            DrawItemPreview(serializedObject);
         }
 
-        protected override void DrawAfterDefinitionPanel()
+        private static void DrawPreviewIcon(Sprite sprite, float size)
         {
-            if (!pendingTooltip || Event.current.type != EventType.Repaint)
-                return;
-
-            DrawDeferredTooltip();
-            pendingTooltip = false;
+            var rect = GUILayoutUtility.GetRect(size, size, GUILayout.Width(size), GUILayout.Height(size));
+            if (sprite == null) return;
+            var texture = AssetPreview.GetAssetPreview(sprite);
+            GUI.DrawTexture(rect, texture != null ? texture : sprite.texture, ScaleMode.ScaleToFit);
         }
 
-        protected override void OnDefinitionDetailSelectionChanged()
+        private static void DrawPreviewStat(ActorStatDefinition stat, string value)
         {
-            pendingTooltip = false;
-            pendingTooltipText = null;
-            pendingTooltipAccentColor = default;
+            EditorGUILayout.BeginVertical();
+            DrawPreviewIcon(stat.Icon, 32);
+            EditorGUILayout.LabelField(value, EditorStyles.centeredGreyMiniLabel);
+            EditorGUILayout.EndVertical();
         }
 
-        private void DrawItemPreview()
+        private static bool CanPreviewStats(ItemDefinition definition)
+        {
+            if (definition.Stats == null) return false;
+            var resistances = new HashSet<string>(StringComparer.Ordinal);
+            var families = new HashSet<int>();
+            foreach (var entry in definition.Stats)
+            {
+                if (entry == null || entry.Stat == null || float.IsNaN(entry.Value) || float.IsInfinity(entry.Value))
+                    return false;
+                string id = entry.Stat.DefinitionID;
+                if (IsResistance(id)) resistances.Add(id);
+                int family = GetOffenceFamily(id);
+                if (family >= 0) families.Add(family);
+            }
+            return resistances.Count <= 2 && (definition.ItemType != ItemType.Weapon || families.Count <= 1);
+        }
+
+        private void DrawItemPreview(SerializedObject serializedObject)
         {
             if (Selected == null) return;
-
-            Color qualityColor = GetQualityColor(Selected.Quality);
-            float iconSize = 64;
-
+            if (serializedObject.hasModifiedProperties) Repaint();
+            var definition = Selected;
             EditorGUILayout.LabelField("Item Preview", EditorStyles.boldLabel);
-
-            // Outer container with dark background
-            var outerRect = EditorGUILayout.BeginVertical();
-            EditorGUI.DrawRect(outerRect, new Color(0.15f, 0.15f, 0.15f, 1f));
-            EditorGUILayout.Space(6);
-
+            var background = EditorGUILayout.BeginVertical();
+            EditorGUI.DrawRect(background, new Color(0.15f, 0.15f, 0.15f, 1f));
             EditorGUILayout.BeginHorizontal();
-            GUILayout.Space(8);
-
-            // Icon with colored border
-            var iconRect = GUILayoutUtility.GetRect(iconSize + 4, iconSize + 4, GUILayout.Width(iconSize + 4));
-            EditorGUI.DrawRect(iconRect, qualityColor);
-            var innerIconRect = new Rect(iconRect.x + 2, iconRect.y + 2, iconSize, iconSize);
-            EditorGUI.DrawRect(innerIconRect, new Color(0.1f, 0.1f, 0.1f, 1f));
-
-            if (Selected.Icon != null)
+            var border = GUILayoutUtility.GetRect(68, 68, GUILayout.Width(68), GUILayout.Height(68));
+            EditorGUI.DrawRect(border, GetQualityColor(definition.Quality));
+            var icon = new Rect(border.x + 2, border.y + 2, 64, 64);
+            EditorGUI.DrawRect(icon, new Color(0.1f, 0.1f, 0.1f, 1f));
+            if (definition.Icon != null)
             {
-                Texture2D iconTex = AssetPreview.GetAssetPreview(Selected.Icon);
-                if (iconTex != null)
-                    GUI.DrawTexture(innerIconRect, iconTex, ScaleMode.ScaleToFit);
-                else
-                    GUI.DrawTexture(innerIconRect, Selected.Icon.texture, ScaleMode.ScaleToFit);
+                var texture = AssetPreview.GetAssetPreview(definition.Icon);
+                GUI.DrawTexture(icon, texture != null ? texture : definition.Icon.texture, ScaleMode.ScaleToFit);
             }
-
-            GUILayout.Space(10);
-
-            // Name and quality text
             EditorGUILayout.BeginVertical();
-            GUILayout.Space(8);
-
-            var nameStyle = new GUIStyle(EditorStyles.boldLabel)
-            {
-                fontSize = 16,
-                normal = { textColor = qualityColor },
-                wordWrap = false
-            };
-            EditorGUILayout.LabelField(Selected.DisplayName ?? "(No Name)", nameStyle);
-
-            var qualityStyle = new GUIStyle(EditorStyles.miniLabel)
-            {
-                normal = { textColor = qualityColor }
-            };
-            EditorGUILayout.LabelField(Selected.Quality.ToString(), qualityStyle);
-
-            if (Selected.ValidSlots != null && Selected.ValidSlots.Count > 0)
-            {
-                var slotNames = new List<string>();
-                foreach (var slot in Selected.ValidSlots)
-                    slotNames.Add(slot.ToString());
-                EditorGUILayout.LabelField(string.Join(", ", slotNames), EditorStyles.miniLabel);
-            }
-
+            var nameStyle = new GUIStyle(EditorStyles.boldLabel) { fontSize = 16 };
+            nameStyle.normal.textColor = GetQualityColor(definition.Quality);
+            EditorGUILayout.LabelField(string.IsNullOrWhiteSpace(definition.DisplayName) ? "(No Name)" : definition.DisplayName, nameStyle);
+            EditorGUILayout.LabelField(ItemTooltipPresentation.GetCategory(definition));
             EditorGUILayout.EndVertical();
-            GUILayout.FlexibleSpace();
             EditorGUILayout.EndHorizontal();
 
-            EditorGUILayout.Space(6);
-            EditorGUILayout.EndVertical();
-
-            // Schedule tooltip for deferred drawing (on top of everything)
-            if (outerRect.width > 1 && outerRect.Contains(Event.current.mousePosition))
+            string statsText = string.Empty;
+            if (!CanPreviewStats(definition))
+                EditorGUILayout.HelpBox("Complete or correct the stat entries to preview the item.", MessageType.Error);
+            else if (definition.ItemType is ItemType.Weapon or ItemType.Armor)
             {
-                pendingTooltip = true;
-                pendingTooltipText = BuildItemTooltip();
-                pendingTooltipAccentColor = qualityColor;
-                Repaint();
-            }
-        }
-
-        private void DrawDeferredTooltip()
-        {
-            var tooltipStyle = new GUIStyle(GUI.skin.box)
-            {
-                fontSize = 11,
-                alignment = TextAnchor.UpperLeft,
-                wordWrap = true,
-                richText = true,
-                padding = new RectOffset(8, 8, 6, 6),
-                normal = { textColor = new Color(0.85f, 0.85f, 0.85f) }
-            };
-
-            Vector2 tooltipSize = tooltipStyle.CalcSize(new GUIContent(pendingTooltipText));
-            tooltipSize.x = Mathf.Min(tooltipSize.x, 280);
-            tooltipSize.y = tooltipStyle.CalcHeight(new GUIContent(pendingTooltipText), tooltipSize.x);
-
-            Vector2 mousePos = Event.current.mousePosition;
-            Rect tooltipRect = new Rect(mousePos.x + 16, mousePos.y + 16, tooltipSize.x, tooltipSize.y);
-
-            if (tooltipRect.xMax > position.width)
-                tooltipRect.x = mousePos.x - tooltipSize.x - 8;
-            if (tooltipRect.yMax > position.height)
-                tooltipRect.y = mousePos.y - tooltipSize.y - 8;
-
-            EditorGUI.DrawRect(tooltipRect, new Color(0.12f, 0.12f, 0.12f, 0.95f));
-            EditorGUI.DrawRect(new Rect(tooltipRect.x, tooltipRect.y, tooltipRect.width, 2), pendingTooltipAccentColor);
-            GUI.Label(tooltipRect, pendingTooltipText, tooltipStyle);
-        }
-
-        private string BuildItemTooltip()
-        {
-            if (Selected == null) return string.Empty;
-
-            var sb = new StringBuilder();
-            Color qualityColor = GetQualityColor(Selected.Quality);
-            string hexColor = ColorUtility.ToHtmlStringRGB(qualityColor);
-
-            // Simulate ItemInstance access pattern
-            // var instance = new ItemInstance(guid, itemId, modifications);
-            // var baseItem = instance.BaseItem;
-
-            sb.AppendLine($"<color=#{hexColor}><b>{Selected.DisplayName ?? "(No Name)"}</b></color>");
-            sb.AppendLine($"<color=#{hexColor}>{Selected.Quality}</color>");
-            sb.AppendLine();
-
-            // Slot info
-            if (Selected.ValidSlots != null && Selected.ValidSlots.Count > 0)
-            {
-                var slotNames = new List<string>();
-                foreach (var slot in Selected.ValidSlots)
-                    slotNames.Add(slot.ToString());
-                sb.AppendLine(string.Join(", ", slotNames));
-            }
-
-            // Item type info
-            if (Selected.ItemType != ItemType.None)
-            {
-                sb.AppendLine();
-                if (Selected.ItemType == ItemType.Weapon && Selected.WeaponType != ItemWeaponType.None)
+                var library = GetAuthoringLibraryAsset<ActorStatDefinitionLibrary>();
+                if (library == null)
                 {
-                    sb.AppendLine($"<color=#FF8800>{Selected.WeaponType} Weapon</color>");
-                    if (Selected.DamagePerSecond > 0 && Selected.SwingTimer > 0)
+                    EditorGUILayout.HelpBox("Actor stat definition library is missing.", MessageType.Error);
+                    if (definition.ItemType == ItemType.Weapon)
                     {
-                        float minDamage = Selected.DamagePerSecond * 0.9f * Selected.SwingTimer;
-                        float maxDamage = Selected.DamagePerSecond * 1.1f * Selected.SwingTimer;
-                        sb.AppendLine($"Damage: {minDamage:F0} - {maxDamage:F0}");
+                        var (attackID, _, _) = ItemTooltipPresentation.GetWeaponContribution(definition);
+                        statsText = ItemTooltipPresentation.GetStatsText(definition, attackID);
                     }
-                    if (Selected.SwingTimer > 0)
-                        sb.AppendLine($"Speed (s): {Selected.SwingTimer:F2}");
-                    if (Selected.IsTwoHanded)
-                        sb.AppendLine("<color=#FF4444>Two-Handed</color>");
+                    else
+                    {
+                        var (firstID, _, secondID, _) = ItemTooltipPresentation.GetResistanceContributions(definition);
+                        statsText = ItemTooltipPresentation.GetStatsText(definition, "defence", firstID, secondID);
+                    }
                 }
-                else if (Selected.ItemType == ItemType.Armor && Selected.ArmorWeight != ItemArmorWeightClass.Cosmetic)
+                else if (definition.ItemType == ItemType.Weapon)
                 {
-                    sb.AppendLine($"<color=#0099FF>{Selected.ArmorWeight} Armor</color>");
+                    var (attackID, attack, power) = ItemTooltipPresentation.GetWeaponContribution(definition);
+                    float swing = definition.SwingTimer;
+                    bool validSwing = swing > 0f && !float.IsNaN(swing) && !float.IsInfinity(swing);
+                    EditorGUILayout.BeginHorizontal();
+                    if (attackID != null) DrawPreviewStatByID(library, attackID, ItemTooltipPresentation.FormatSigned(attack));
+                    EditorGUILayout.BeginVertical();
+                    if (attackID != null && validSwing)
+                        EditorGUILayout.LabelField("Damage", ItemTooltipPresentation.GetSwingDamage(power, swing).ToString("0.##", CultureInfo.InvariantCulture));
+                    if (validSwing)
+                        EditorGUILayout.LabelField("Speed", swing.ToString("0.0#", CultureInfo.InvariantCulture));
+                    EditorGUILayout.EndVertical();
+                    EditorGUILayout.EndHorizontal();
+                    statsText = ItemTooltipPresentation.GetStatsText(definition, attackID);
                 }
-            }
-
-            // Stats
-            if (Selected.Stats != null && Selected.Stats.Count > 0)
-            {
-                sb.AppendLine();
-                foreach (var stat in Selected.Stats)
+                else
                 {
-                    if (stat.Stat != null)
-                        sb.AppendLine($"<color=#00FF00>+{stat.Value:F0} {stat.Stat.DisplayName}</color>");
+                    float defence = ItemTooltipPresentation.GetStatTotal(definition, "defence");
+                    var (firstID, firstValue, secondID, secondValue) = ItemTooltipPresentation.GetResistanceContributions(definition);
+                    EditorGUILayout.BeginHorizontal();
+                    if (defence != 0f) DrawPreviewStatByID(library, "defence", ItemTooltipPresentation.FormatSigned(defence));
+                    if (firstID != null) DrawPreviewStatByID(library, firstID, firstValue.ToString("0.##", CultureInfo.InvariantCulture));
+                    if (secondID != null) DrawPreviewStatByID(library, secondID, secondValue.ToString("0.##", CultureInfo.InvariantCulture));
+                    EditorGUILayout.EndHorizontal();
+                    statsText = ItemTooltipPresentation.GetStatsText(definition, "defence", firstID, secondID);
+                }
+            }
+            DrawPreviewText(statsText);
+            DrawPreviewResources(definition);
+            var requirements = new StringBuilder();
+            if (definition.Conditions != null)
+                foreach (var condition in definition.Conditions)
+                {
+                    if (condition == null)
+                    {
+                        EditorGUILayout.HelpBox("Incomplete condition cannot be previewed.", MessageType.Error);
+                        continue;
+                    }
+                    try
+                    {
+                        string line = condition.GetTooltipLine();
+                        if (string.IsNullOrWhiteSpace(line)) continue;
+                        if (requirements.Length > 0) requirements.AppendLine();
+                        requirements.Append(line);
+                    }
+                    catch (NullReferenceException) { EditorGUILayout.HelpBox("Incomplete condition cannot be previewed.", MessageType.Error); }
+                    catch (InvalidOperationException) { EditorGUILayout.HelpBox("Incomplete condition cannot be previewed.", MessageType.Error); }
+                }
+            DrawPreviewText(requirements.ToString());
+            DrawPreviewText(definition.Description);
+            EditorGUILayout.EndVertical();
+        }
+
+        private static void DrawPreviewText(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            var separator = EditorGUILayout.GetControlRect(false, 1);
+            EditorGUI.DrawRect(separator, new Color(0.5f, 0.5f, 0.5f, 0.4f));
+            EditorGUILayout.LabelField(text, EditorStyles.wordWrappedLabel);
+        }
+
+        private static void DrawPreviewStatByID(ActorStatDefinitionLibrary library, string id, string value)
+        {
+            var stat = library.GetDefinition(id);
+            if (stat == null)
+                EditorGUILayout.HelpBox($"Stat definition '{id}' is missing.", MessageType.Error);
+            else
+                DrawPreviewStat(stat, value);
+        }
+
+        private void DrawPreviewResources(ItemDefinition definition)
+        {
+            if (definition.ResourceCapacityBonuses == null) return;
+            var library = GetAuthoringLibraryAsset<ResourceDefinitionLibrary>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var rows = new StringBuilder();
+            foreach (var entry in definition.ResourceCapacityBonuses)
+            {
+                if (entry == null || entry.Resource == null || float.IsNaN(entry.Value) || float.IsInfinity(entry.Value)
+                    || library == null || !IsResourceCapacityAllowed(definition.ItemType, entry.Resource.DefinitionID)
+                    || GetUniqueResourceDefinition(library, entry.Resource.DefinitionID) != entry.Resource)
+                {
+                    EditorGUILayout.HelpBox("Resource capacity entry is missing, invalid or unavailable.", MessageType.Error);
+                    continue;
+                }
+                string id = entry.Resource.DefinitionID;
+                if (!seen.Add(id)) continue;
+                float total = 0f;
+                bool valid = true;
+                foreach (var other in definition.ResourceCapacityBonuses)
+                    if (other != null && other.Resource != null && other.Resource.DefinitionID == id)
+                    {
+                        if (float.IsNaN(other.Value) || float.IsInfinity(other.Value)
+                            || other.Resource != entry.Resource) valid = false;
+                        else total += other.Value;
+                    }
+                if (!valid || float.IsNaN(total) || float.IsInfinity(total))
+                {
+                    EditorGUILayout.HelpBox($"Resource capacity '{id}' has invalid entries.", MessageType.Error);
+                    continue;
+                }
+                if (total == 0f) continue;
+                if (rows.Length > 0) rows.AppendLine();
+                rows.Append(ItemTooltipPresentation.FormatSigned(total)).Append(' ').Append(entry.Resource.DisplayName);
+            }
+            if (rows.Length == 0) return;
+            EditorGUILayout.LabelField("Resource Capacity", EditorStyles.boldLabel);
+            DrawPreviewText(rows.ToString());
+        }
+
+        private static ResourceDefinition GetResourceDefinition(SerializedProperty entry)
+            => entry.FindPropertyRelative("_resource").objectReferenceValue as ResourceDefinition;
+
+        private static string GetResourceID(SerializedProperty entry)
+            => GetResourceDefinition(entry)?.DefinitionID;
+
+        private static bool IsResourceCapacityAllowed(ItemType itemType, string id)
+            => id != "injury" && (itemType != ItemType.Weapon || id != "health");
+
+        private static bool IsEquipmentResource(ItemType itemType, string id)
+            => itemType == ItemType.Armor && id == "health";
+
+        private static ResourceDefinition GetUniqueResourceDefinition(
+            ResourceDefinitionLibrary library, string id)
+        {
+            if (library == null)
+                return null;
+            int count = library.GetAllDefinitions().Count(resource =>
+                resource != null && resource.DefinitionID == id);
+            return count == 1 ? library.GetDefinition(id) : null;
+        }
+
+        private static bool HasResource(SerializedProperty resources, string id)
+        {
+            for (int i = 0; i < resources.arraySize; i++)
+                if (GetResourceID(resources.GetArrayElementAtIndex(i)) == id)
+                    return true;
+            return false;
+        }
+
+        private static float GetResourceTotal(SerializedProperty resources, string id)
+        {
+            float total = 0f;
+            for (int i = 0; i < resources.arraySize; i++)
+            {
+                var entry = resources.GetArrayElementAtIndex(i);
+                if (GetResourceID(entry) == id)
+                    total += entry.FindPropertyRelative("_value").floatValue;
+            }
+            return total;
+        }
+
+        private static void AddResource(SerializedProperty resources,
+            ResourceDefinition definition, float value)
+        {
+            int index = resources.arraySize;
+            resources.arraySize++;
+            var entry = resources.GetArrayElementAtIndex(index);
+            entry.FindPropertyRelative("_resource").objectReferenceValue = definition;
+            entry.FindPropertyRelative("_value").floatValue = value;
+        }
+
+        private static void RemoveResource(SerializedProperty resources, string id)
+        {
+            for (int i = resources.arraySize - 1; i >= 0; i--)
+                if (GetResourceID(resources.GetArrayElementAtIndex(i)) == id)
+                    resources.DeleteArrayElementAtIndex(i);
+        }
+
+        private static void SetResourceTotal(SerializedProperty resources,
+            ResourceDefinition definition, float value)
+        {
+            int first = -1;
+            for (int i = 0; i < resources.arraySize; i++)
+                if (GetResourceID(resources.GetArrayElementAtIndex(i)) == definition.DefinitionID
+                    && first < 0)
+                    first = i;
+
+            if (first < 0)
+            {
+                AddResource(resources, definition, value);
+                return;
+            }
+
+            var entry = resources.GetArrayElementAtIndex(first);
+            entry.FindPropertyRelative("_resource").objectReferenceValue = definition;
+            entry.FindPropertyRelative("_value").floatValue = value;
+            for (int i = resources.arraySize - 1; i > first; i--)
+                if (GetResourceID(resources.GetArrayElementAtIndex(i)) == definition.DefinitionID)
+                    resources.DeleteArrayElementAtIndex(i);
+        }
+
+        private void DrawAdditionalResourceCapacity(SerializedProperty resources, ItemType itemType)
+        {
+            EditorGUILayout.LabelField("Additional Resource Capacity", EditorStyles.boldLabel);
+            var library = GetAuthoringLibraryAsset<ResourceDefinitionLibrary>();
+            if (library == null)
+                EditorGUILayout.HelpBox("Resource definition library is missing; new selections are unavailable.", MessageType.Error);
+            else
+            {
+                var candidates = library.GetAllDefinitions()
+                    .Where(resource => resource != null
+                        && GetUniqueResourceDefinition(library, resource.DefinitionID) == resource
+                        && IsResourceCapacityAllowed(itemType, resource.DefinitionID)
+                        && !IsEquipmentResource(itemType, resource.DefinitionID)
+                        && !HasResource(resources, resource.DefinitionID))
+                    .OrderBy(resource => resource.DisplayName, StringComparer.Ordinal)
+                    .ThenBy(resource => resource.DefinitionID, StringComparer.Ordinal)
+                    .ToList();
+
+                var options = new List<string> { "Add resource…" };
+                options.AddRange(candidates.Select(resource => resource.DisplayName));
+                int choice = EditorGUILayout.Popup(0, options.ToArray());
+                if (choice > 0)
+                {
+                    AddResource(resources, candidates[choice - 1], 0f);
+                    return;
                 }
             }
 
-            // Description
-            if (!string.IsNullOrEmpty(Selected.Description))
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < resources.arraySize; i++)
             {
-                sb.AppendLine();
-                sb.AppendLine($"<color=#FFD100>\"{Selected.Description}\"</color>");
+                var entry = resources.GetArrayElementAtIndex(i);
+                var resource = GetResourceDefinition(entry);
+                string id = resource?.DefinitionID;
+                if (resource != null && IsEquipmentResource(itemType, id))
+                    continue;
+                if (resource != null && !seen.Add(id))
+                    continue;
+
+                bool unavailable = resource == null
+                    || !IsResourceCapacityAllowed(itemType, id)
+                    || (library != null && GetUniqueResourceDefinition(library, id) != resource);
+                float previous = resource == null
+                    ? entry.FindPropertyRelative("_value").floatValue
+                    : GetResourceTotal(resources, id);
+
+                EditorGUILayout.BeginHorizontal();
+                if (resource != null && resource.Icon != null)
+                {
+                    var preview = AssetPreview.GetAssetPreview(resource.Icon);
+                    GUILayout.Label(preview != null ? preview : resource.Icon.texture,
+                        GUILayout.Width(24), GUILayout.Height(24));
+                }
+                EditorGUILayout.LabelField(resource == null ? "Missing resource definition"
+                    : resource.DisplayName + (unavailable ? " (unavailable)" : ""), GUILayout.MinWidth(150));
+
+                EditorGUI.BeginDisabledGroup(unavailable || library == null);
+                EditorGUI.BeginChangeCheck();
+                float value = EditorGUILayout.FloatField(previous, GUILayout.Width(80));
+                bool changed = EditorGUI.EndChangeCheck();
+                EditorGUI.EndDisabledGroup();
+                bool remove = DrawInlineRemoveButton();
+                EditorGUILayout.EndHorizontal();
+
+                if (unavailable)
+                    EditorGUILayout.HelpBox("Resolve or explicitly remove this unavailable resource.", MessageType.Error);
+
+                if (remove)
+                {
+                    if (resource == null)
+                        resources.DeleteArrayElementAtIndex(i);
+                    else
+                        RemoveResource(resources, id);
+                    return;
+                }
+                if (changed)
+                {
+                    if (float.IsNaN(value) || float.IsInfinity(value))
+                        EditorUtility.DisplayDialog("Invalid Resource Value",
+                            "Capacity must be finite; the previous value was retained.", "OK");
+                    else
+                        SetResourceTotal(resources, resource, value);
+                    return;
+                }
+            }
+        }
+
+        private static void DrawArmourHealth(SerializedProperty resources,
+            ResourceDefinitionLibrary library)
+        {
+            var health = GetUniqueResourceDefinition(library, "health");
+            if (health == null)
+            {
+                EditorGUILayout.HelpBox("Health resource definition is missing or ambiguous.", MessageType.Error);
+                return;
             }
 
-            // Binding info
-            var def = Selected;
-            if (def.UniqueFlag != ItemUniqueFlag.None)
-                sb.AppendLine($"\n<color=#FF4444>{def.UniqueFlag}</color>");
+            float previous = GetResourceTotal(resources, "health");
+            EditorGUI.BeginChangeCheck();
+            float value = EditorGUILayout.FloatField("Health", previous);
+            if (!EditorGUI.EndChangeCheck())
+                return;
 
-            // Sell price
-            if (def.CanSell)
-                sb.AppendLine($"\nSell Price: {def.SellPrice}");
+            if (float.IsNaN(value) || float.IsInfinity(value))
+                EditorUtility.DisplayDialog("Invalid Resource Value",
+                    "Capacity must be finite; the previous value was retained.", "OK");
+            else
+                SetResourceTotal(resources, health, value);
+        }
 
-            // Item set
-            if (!string.IsNullOrEmpty(def.ItemSetKey))
-                sb.AppendLine($"\n<color=#00FFAA>Set: {def.ItemSetKey}</color>");
+        private void InitialiseArmourStats(SerializedObject serializedObject)
+        {
+            var stats = serializedObject.FindProperty("_stats");
+            var resources = serializedObject.FindProperty("_resourceCapacityBonuses");
+            var statLibrary = GetAuthoringLibraryAsset<ActorStatDefinitionLibrary>();
+            var resourceLibrary = GetAuthoringLibraryAsset<ResourceDefinitionLibrary>();
+            bool addDefence = !HasStat(stats, "defence");
+            bool addPhysical = !RESISTANCE_IDS.Any(id => HasStat(stats, id));
+            bool addHealth = !HasResource(resources, "health");
 
-            return sb.ToString().TrimEnd();
+            var defence = addDefence && statLibrary != null
+                ? GetUniqueStatDefinition(statLibrary, "defence") : null;
+            var physical = addPhysical && statLibrary != null
+                ? GetUniqueStatDefinition(statLibrary, "physical_resistance") : null;
+            var health = addHealth ? GetUniqueResourceDefinition(resourceLibrary, "health") : null;
+
+            if ((addDefence && defence == null) || (addPhysical && physical == null)
+                || (addHealth && health == null))
+            {
+                EditorUtility.DisplayDialog("Initialise Armour Stats",
+                    "Required Defence, Physical Resistance or Health definition is missing or ambiguous. No defaults were added.", "OK");
+                return;
+            }
+
+            if (addDefence) AddStat(stats, defence, 0f);
+            if (addPhysical) AddStat(stats, physical, 0f);
+            if (addHealth) AddResource(resources, health, 0f);
         }
 
         private static ActorStatDefinition GetStatDefinition(SerializedProperty entry)
@@ -528,15 +735,27 @@ namespace Game.Editor.Windows
             int family = GetAuthoredFamily(stats);
             if (family == -2)
                 EditorGUILayout.HelpBox("Multiple attack families are present; select one to resolve them.", MessageType.Error);
-            string[] options = family == -2 ? new[] { "None", "Melee", "Ranged", "Spell", "Mixed — select a family" }
-                : new[] { "None", "Melee", "Ranged", "Spell" };
-            int selected = family == -2 ? 4 : family + 1;
+            string[] options = family == -1 ? new[] { "Select Attack Family", "Melee", "Ranged", "Spell" }
+                : family == -2 ? new[] { "Mixed \u2014 select a family", "Melee", "Ranged", "Spell" }
+                : new[] { "Melee", "Ranged", "Spell" };
+            int[] familyIndices = family < 0 ? new[] { -1, 0, 1, 2 } : new[] { 0, 1, 2 };
+            int selected = family < 0 ? 0 : family;
             EditorGUI.BeginChangeCheck();
             int next = EditorGUILayout.Popup("Attack Family", selected, options);
-            if (EditorGUI.EndChangeCheck() && next != 4 && TrySetOffenceFamily(stats, library, family, next - 1))
-                family = GetAuthoredFamily(stats);
-            if (family < 0) return;
-
+            if (EditorGUI.EndChangeCheck())
+            {
+                int nextFamily = familyIndices[next];
+                if (nextFamily >= 0 && TrySetOffenceFamily(stats, library, family, nextFamily))
+                    family = GetAuthoredFamily(stats);
+            }
+            if (family < 0)
+            {
+                EditorGUI.BeginDisabledGroup(true);
+                EditorGUILayout.FloatField("Attack", 0f);
+                EditorGUILayout.FloatField("Power", 0f);
+                EditorGUI.EndDisabledGroup();
+                return;
+            }
             var attack = GetUniqueStatDefinition(library, OFFENCE_FAMILIES[family].AttackID);
             var power = GetUniqueStatDefinition(library, OFFENCE_FAMILIES[family].PowerID);
             if (attack == null || power == null)
@@ -544,17 +763,32 @@ namespace Game.Editor.Windows
                 EditorGUILayout.HelpBox("Attack family definitions are missing or ambiguous.", MessageType.Error);
                 return;
             }
-            DrawStatValue(stats, attack, true);
-            DrawStatValue(stats, power, true);
+            DrawWeaponStatValue(stats, attack, power);
+            DrawWeaponStatValue(stats, power, attack);
             float swing = serializedObject.FindProperty("_swingTimer").floatValue;
-            float powerValue = GetStatTotal(stats, OFFENCE_FAMILIES[family].PowerID);
+            float powerValue = GetStatTotal(stats, power.DefinitionID);
             if (swing > 0f && !float.IsNaN(swing) && !float.IsInfinity(swing))
             {
-                EditorGUILayout.LabelField("Raw Swing Damage", (powerValue * swing / 3f).ToString("0.##", CultureInfo.InvariantCulture));
-                EditorGUILayout.LabelField("Derived DPS", (powerValue / 3f).ToString("0.##", CultureInfo.InvariantCulture));
+                EditorGUILayout.LabelField("Raw Swing Damage", ItemTooltipPresentation.GetSwingDamage(powerValue, swing).ToString("0.##", CultureInfo.InvariantCulture));
+                EditorGUILayout.LabelField("Derived DPS", ItemTooltipPresentation.GetDerivedDPS(powerValue).ToString("0.##", CultureInfo.InvariantCulture));
             }
             else
                 EditorGUILayout.HelpBox("Swing interval must be positive and finite.", MessageType.Error);
+        }
+
+        private static void DrawWeaponStatValue(SerializedProperty stats, ActorStatDefinition definition, ActorStatDefinition other)
+        {
+            float previous = GetStatTotal(stats, definition.DefinitionID);
+            EditorGUI.BeginChangeCheck();
+            float value = EditorGUILayout.FloatField(definition.DisplayName, previous);
+            if (!EditorGUI.EndChangeCheck()) return;
+            if (float.IsNaN(value) || float.IsInfinity(value))
+            {
+                EditorUtility.DisplayDialog("Invalid Stat Value", "Stat value must be finite; the previous value was retained.", "OK");
+                return;
+            }
+            if (!HasStat(stats, other.DefinitionID)) AddStat(stats, other, 0f);
+            SetStatTotal(stats, definition, value, true);
         }
 
         private void DrawArmourStats(SerializedObject serializedObject, ActorStatDefinitionLibrary library)
@@ -564,7 +798,10 @@ namespace Game.Editor.Windows
             if (defence == null)
                 EditorGUILayout.HelpBox("Defence stat definition is missing or ambiguous.", MessageType.Error);
             else
-                DrawStatValue(stats, defence, false);
+                DrawStatValue(stats, defence, true);
+
+            DrawArmourHealth(serializedObject.FindProperty("_resourceCapacityBonuses"),
+                GetAuthoringLibraryAsset<ResourceDefinitionLibrary>());
 
             var selected = RESISTANCE_IDS.Where(id => HasStat(stats, id)).ToList();
             EditorGUILayout.LabelField($"Resistances: {selected.Count}/2", EditorStyles.boldLabel);
@@ -582,12 +819,13 @@ namespace Game.Editor.Windows
                 }
                 return;
             }
-            DrawResistance(stats, library, selected.Count > 0 ? selected[0] : null, selected.Count > 1 ? selected[1] : null, "Resistance 1");
+            DrawResistance(stats, library, selected.Count > 0 ? selected[0] : null, selected.Count > 1 ? selected[1] : null, "Resistance 1",
+                selected.Count == 0 ? "physical_resistance" : null);
             selected = RESISTANCE_IDS.Where(id => HasStat(stats, id)).ToList();
             DrawResistance(stats, library, selected.Count > 1 ? selected[1] : null, selected.Count > 0 ? selected[0] : null, "Resistance 2");
         }
 
-        private static void DrawResistance(SerializedProperty stats, ActorStatDefinitionLibrary library, string currentID, string otherID, string label)
+        private static void DrawResistance(SerializedProperty stats, ActorStatDefinitionLibrary library, string currentID, string otherID, string label, string defaultID = null)
         {
             var ids = new List<string> { null };
             var labels = new List<string> { "None" };
@@ -595,7 +833,7 @@ namespace Game.Editor.Windows
             {
                 if (id == otherID) continue;
                 var definition = GetUniqueStatDefinition(library, id);
-                if (definition == null && id != currentID)
+                if (definition == null && id != currentID && id != defaultID)
                 {
                     EditorGUILayout.HelpBox($"Resistance definition '{id}' is missing or ambiguous and cannot be selected.", MessageType.Error);
                     continue;
@@ -603,7 +841,8 @@ namespace Game.Editor.Windows
                 ids.Add(id);
                 labels.Add(definition != null ? definition.DisplayName : $"{id} (unavailable)");
             }
-            int selected = ids.IndexOf(currentID);
+            string displayID = currentID ?? defaultID;
+            int selected = ids.IndexOf(displayID);
             EditorGUI.BeginChangeCheck();
             int next = EditorGUILayout.Popup(label, selected, labels.ToArray());
             if (EditorGUI.EndChangeCheck())
@@ -616,12 +855,13 @@ namespace Game.Editor.Windows
                     if (currentID != null) RemoveStat(stats, currentID);
                     if (nextDefinition != null) AddStat(stats, nextDefinition, previous);
                     currentID = nextID;
+                    displayID = nextID;
                 }
             }
-            if (currentID == null) return;
-            var current = GetUniqueStatDefinition(library, currentID);
+            if (displayID == null) return;
+            var current = GetUniqueStatDefinition(library, displayID);
             if (current == null)
-                EditorGUILayout.HelpBox($"Resistance definition '{currentID}' is missing or ambiguous; select None to remove it.", MessageType.Error);
+                EditorGUILayout.HelpBox($"Resistance definition '{displayID}' is missing or ambiguous; select None to remove it.", MessageType.Error);
             else
                 DrawStatValue(stats, current, true);
         }
@@ -630,17 +870,11 @@ namespace Game.Editor.Windows
         {
             var library = ItemStatTemplateLibrary.Instance;
             if (library == null)
-            {
-                EditorGUILayout.HelpBox("No ItemStatTemplateLibrary found. Create one via NinthAge/Editor/Item Stat Template Library.", MessageType.Info);
                 return;
-            }
 
             var templates = library.Templates;
-            if (templates.Count == 0)
-            {
-                EditorGUILayout.HelpBox("No stat templates in the library. Add templates to the ItemStatTemplateLibrary asset.", MessageType.Info);
+            if (!templates.Any(template => template != null))
                 return;
-            }
 
             string[] templateNames = new string[templates.Count];
             for (int i = 0; i < templates.Count; i++)
@@ -715,52 +949,6 @@ namespace Game.Editor.Windows
                 return;
             foreach (var entry in missing)
                 AddStat(statsProp, entry.stat, entry.value);
-        }
-
-        private void DrawStatPreview(SerializedObject serializedObject)
-        {
-            var statsProp = serializedObject.FindProperty("_stats");
-            if (statsProp == null || statsProp.arraySize == 0)
-                return;
-
-            EditorGUILayout.LabelField("Stat Preview", EditorStyles.boldLabel);
-
-            var bgRect = EditorGUILayout.BeginVertical();
-            EditorGUI.DrawRect(bgRect, new Color(0f, 0f, 0f, 0.08f));
-
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            for (int i = 0; i < statsProp.arraySize; i++)
-            {
-                var element = statsProp.GetArrayElementAtIndex(i);
-                var statDef = GetStatDefinition(element);
-                if (statDef == null)
-                {
-                    EditorGUILayout.HelpBox($"Stat entry {i + 1} has a missing definition.", MessageType.Error);
-                    continue;
-                }
-                if (!seen.Add(statDef.DefinitionID)) continue;
-                float rawValue = GetStatTotal(statsProp, statDef.DefinitionID);
-
-                EditorGUILayout.BeginHorizontal();
-
-                // Column 1: Stat name
-                EditorGUILayout.LabelField(statDef.DisplayName, GUILayout.Width(150));
-
-                // Column 2: Raw value
-                string value = rawValue.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture);
-                if (statDef.DefinitionID == "critical_damage") value += "%";
-                EditorGUILayout.LabelField(value, GUILayout.Width(60));
-
-                EditorGUILayout.EndHorizontal();
-
-                if (i < statsProp.arraySize - 1)
-                {
-                    var sepRect = EditorGUILayout.GetControlRect(false, 1);
-                    EditorGUI.DrawRect(sepRect, new Color(0.5f, 0.5f, 0.5f, 0.2f));
-                }
-            }
-
-            EditorGUILayout.EndVertical();
         }
 
         private void DrawConditionsList(SerializedProperty arrayProp)

@@ -75,14 +75,12 @@ namespace Game.Shared.Runtime.Actors
         {
             if (GetComponent<PlayerEquipment>().TryGetItem(slot, out var item))
             {
-                var itemDef = item.BaseItem;
-                if (itemDef != null)
-                {
-                    return (itemDef.DamagePerSecond * itemDef.SwingTimer);
-                }
+                var definition = item.BaseItem;
+                if (definition != null && definition.ItemType == ItemType.Weapon)
+                    return definition.GetWeaponDamage();
             }
 
-            return 0;
+            return 0f;
         }
 
         /// <summary>Gets the equipped weapon swing timer for a slot.</summary>

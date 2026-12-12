@@ -12,9 +12,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c27f991445260f8459d6fec575bc18da, type: 3}
   m_Name: ItemDefinitionLibrary
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ItemDefinitionLibrary
-  definitions:
+  _definitions:
   - {fileID: 11400000, guid: 35a148d3af37b1e428d9e52f99e9c10e, type: 2}
   - {fileID: 11400000, guid: 8844f68769da00841a4ed6131c61af35, type: 2}
   - {fileID: 11400000, guid: d6982cd23b1fd0949ba8145991a98ea7, type: 2}
   - {fileID: 11400000, guid: d942dee6b9444984080d32249c5bbe0f, type: 2}
   - {fileID: 11400000, guid: 410cf0b3dd7163448a8a191be7bfaec7, type: 2}
+  - {fileID: 11400000, guid: 2afe15a617bd16e4fb94cb5c67413220, type: 2}

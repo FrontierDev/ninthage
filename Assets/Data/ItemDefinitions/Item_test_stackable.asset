@@ -12,30 +12,30 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9334440df8eeda5429fdfdc21f7b395d, type: 3}
   m_Name: Item_test_stackable
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ItemDefinition
-  definitionId: test_stackable
-  displayName: Stackable Item
-  quality: 2
-  icon: {fileID: 21300000, guid: d66589eb6acf1554c88de06ba762c76e, type: 3}
-  description: 
-  itemSetKey: 
-  uniqueFlag: 0
-  bindingFlag: 0
-  canStack: 1
-  maxStackSize: 99
-  canTrade: 1
-  canSell: 1
-  sellPrice: 0
-  canDisenchant: 1
-  itemType: 4
-  weaponType: 0
-  armorWeight: 0
-  isTwoHanded: 0
-  damagePerSecond: 0
-  swingTimer: 1
-  damageSchool: {fileID: 0}
-  validSlots: 00000000
-  stats: []
-  conditions: []
+  _definitionID: test_stackable
+  _displayName: Stackable Item
+  _quality: 2
+  _icon: {fileID: 21300000, guid: 75d9a359e29667642bfd0e41768ae979, type: 3}
+  _description: 
+  _itemSetKey: 
+  _uniqueFlag: 0
+  _bindingFlag: 0
+  _canStack: 1
+  _maxStackSize: 99
+  _canTrade: 1
+  _canSell: 1
+  _sellPrice: 0
+  _canDisenchant: 1
+  _itemType: 4
+  _weaponType: 0
+  _armorWeight: 0
+  _isTwoHanded: 0
+  _swingTimer: 1
+  _damageSchool: {fileID: 0}
+  _validSlots: 00000000
+  _stats: []
+  _resourceCapacityBonuses: []
+  _conditions: []
   references:
     version: 2
     RefIds: []
