@@ -71,7 +71,7 @@ namespace Game.Client.UI.Tooltip
             bool dirty = TooltipText.Set(_nameText, actor.GetName());
             dirty |= TooltipText.Set(_titleText, title);
             int level = actor.GetLevel();
-            dirty |= TooltipText.Set(_levelText, level > 0 ? $"Level {level}" : string.Empty);
+            dirty |= TooltipText.Set(_levelText, level > 0 ? level.ToString() : string.Empty);
             dirty |= TooltipText.Set(_guildText, guild);
             dirty |= TooltipText.Set(_classificationText, classification);
             return dirty;
