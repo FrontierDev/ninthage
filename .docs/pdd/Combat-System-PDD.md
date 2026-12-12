@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Core real-time combat, targeting, spatial execution, casting, auto-attacks, hit/avoidance/mitigation, healing, auras, buffs/debuffs, crowd control, threat, death and combat feedback  
-**Last updated:** 2026-12-06
+**Last updated:** 2026-12-12
 
 ---
 
@@ -536,7 +536,7 @@ Standard contemporary endgame target ~10% (S=20,m=1); critical specialists ~20�
 
 ## 15. Damage Schools and Mitigation
 
-Seven authored damage schools: Physical, Air, Earth, Fire, Water, Light, Shadow. Each uses its identically named Resistance. Armour is an equipment category, not a stat. No generic Spell Resistance or full-resist expertise roll. A melee attack can deal Fire damage and uses Melee Attack/Defence with Fire Resistance.
+Seven authored damage schools: Physical, Air, Earth, Fire, Water, Light, Shadow. There are six Resistance stats: Physical, Air, Earth, Fire, Water and Spirit. Physical, Air, Earth, Fire and Water damage use their identically named Resistance; Light and Shadow damage both use Spirit Resistance. Damage-school identity remains distinct; do not introduce separate Light or Shadow Resistance stats. Armour is an equipment category, not a stat. No generic Spell Resistance or full-resist expertise roll. A melee attack can deal Fire damage and uses Melee Attack/Defence with Fire Resistance.
 
 Provisional shared conversion M=R/(R+K); damage after mitigation = raw damage*(1-M). At level 70 K=1500 for every school; 250/500/1000 Resistance yields 14.29%/25%/40% mitigation. During levelling use actual attacker level K(L)=1500*max(0.015,g(L)), with magnitude curve in Character Stats PDD; never increase K with raid tier. Multi-school combination remains open; do not assume highest mitigation is authoritative.
 
@@ -1856,7 +1856,7 @@ The Combat system can be considered correctly implemented when the following are
 - Ranged and Spell support Dodge/Block, not Parry; attack-family eligibility is independent of school mitigation.
 - Select at most one eligible active opportunity per landed direct attack (Block → Dodge → Parry); zero-damage hits consume charges subject to Dodge preservation, periodic and Defended attacks do not.
 - Active Block prevents flat damage; no separate Deflection or passive Block chance.
-- All seven Resistances share the same numerical scale and school mitigation.
+- All six Resistances share the same numerical scale and mitigation formula; Light and Shadow use the same Spirit Resistance.
 - Absorption consumes school-restricted before universal pools, earliest expiry first; reports pre-absorb, absorbed, actual Health damage and separate overkill. Fully absorbed direct or periodic damage does not change Health.
 
 ### 50.6 Healing

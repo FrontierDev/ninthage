@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Item identity, item power, equipment, weapons, armour, item requirements, special effects, sets, sockets, gems, enchanting, consumables, durability, loot generation and distribution, binding, storage, transfer, vendors and item presentation  
-**Last updated:** 2026-12-06
+**Last updated:** 2026-12-12
 
 ---
 
@@ -399,17 +399,16 @@ The canonical routine equipment stat catalogue is direct combat statistics:
 | Spell Attack | Earth Resistance | |
 | Defence | Fire Resistance | |
 | Melee Power | Water Resistance | |
-| Ranged Power | Light Resistance | |
-| Spell Power | Shadow Resistance | |
-| Healing Power | Health Recovery | |
-| Injury Healing | Mana Recovery | |
-| Physical Resistance | Dodge | |
-| | Parry | |
+| Ranged Power | Spirit Resistance | |
+| Spell Power | Health Recovery | |
+| Healing Power | Mana Recovery | |
+| Injury Healing | Dodge | |
+| Physical Resistance | Parry | |
 | | Block | |
 
 Stat rarity is availability/allocation, not item rarity or a mandatory tooltip colour. Common stats are fundamental for appropriate roles. Injury Healing is Common on healer profiles. No generic adaptive main stat; previous primary-attribute itemisation is superseded by direct ordinary equipment stats; removal of intrinsic legacy primary attributes remains separately open. Creature-specific stat definitions must carry an authored creature type; bonus Attack applies to all attack categories against that type and participates in surplus crit conversion, bonus Defence adds to universal and applicable attack-family Defence against that attacker. Do not automatically scale each subtype per tier.
 
-All seven Resistances share the same numerical scale (reference 250–1000 specialised values at 70) and formula. Ordinary non-physical resistances typically 0–100 per school. Physical Resistance commonly appears on armour; Light/Medium/Heavy full sets target 250/500/1000. Non-physical Resistance on armour normally trades some Physical Resistance, not an unbudgeted extra. Bonus attack-family Defence generally trades general Defence. Dodge/Parry/Block modify active opportunities; no passive avoidance ratings or Deflection.
+All six Resistances (Physical, Air, Earth, Fire, Water and Spirit) share the same numerical scale (reference 250–1000 specialised values at 70) and formula. Ordinary non-physical resistances typically 0–100 per resistance type. Spirit Resistance mitigates both Light and Shadow damage; there are no separate Light or Shadow Resistance item stats. Physical Resistance commonly appears on armour; Light/Medium/Heavy full sets target 250/500/1000. Non-physical Resistance on armour normally trades some Physical Resistance, not an unbudgeted extra. Bonus attack-family Defence generally trades general Defence. Dodge/Parry/Block modify active opportunities; no passive avoidance ratings or Deflection.
 
 Healing Power increases raw healing, Injury Healing removes Injury from raw positive healing independently of effective Health restored, and Injury Recovery removes absolute Injury per five seconds while online and alive; no intrinsic or offline Injury Recovery. Injury suppresses both intrinsic and explicit Health Recovery. Death clears Injury. See Combat System PDD §17. Health and Mana Recovery are Uncommon, measured per five seconds; Injury Recovery is Rare. No independent Hit/Critical/Healing Critical/Critical Resistance/Haste item stats. Haste only from abilities, auras, talents; no general item cooldown reduction. Movement Speed, Threat Generation/Reduction, Leech, Healing Received, Control Resistance, Resource Cost Reduction and class-specific utility may be explicit special effects rather than routine stat allocations. Preserve slot restrictions, weapon Health prohibition and authored class/resource applicability.
 
@@ -1422,7 +1421,7 @@ The comparison UI should present net changes rather than simply duplicating the 
 Where meaningful, show net differences for values such as:
 
 - direct combat statistics;
-- all seven resistances;
+- all six resistances;
 - Block;
 - weapon damage;
 - other numeric intrinsic properties.

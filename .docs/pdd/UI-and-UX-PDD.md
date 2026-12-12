@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Radiant Slate visual system, UI design tokens, shader-driven components, HUD, action bars, unit frames, nameplates, inventory, character sheet, talents, quest/reputation presentation, maps, tooltips, combat feedback, contextual tips, window behaviour, interaction conventions, scaling and UI-state persistence  
-**Last updated:** 2026-12-06
+**Last updated:** 2026-12-12
 
 ---
 
@@ -1532,7 +1532,7 @@ Equipment comparison follows the Items PDD.
 
 ## 66. Character Window
 
-Present Melee/Ranged/Spell Attack and Power, universal and bonus family Defence, creature-specific Attack/Defence, Healing Power and Injury Healing, seven same-scale Resistances, active Dodge preservation/Parry remaining-swing reduction/flat Block, Critical Damage and Health/Mana/Injury Recovery. Show Recovery per five seconds, with intrinsic and equipment contributions and state-dependent rates where appropriate; no intrinsic Injury Recovery. Stat rarity is authoring metadata, not a mandatory item-tooltip colour. No legacy Armour stat or shield Deflection. Show weapon damage/speed derived without double-counting Power. Hit and critical probabilities depend on the target rather than being universal static character percentages; target-relative combat estimates are a possible presentation, not a committed layout. Haste is displayed as a percentage modifier when active, not as an item rating. Item comparisons must not show obsolete independent Hit, Critical or Haste Ratings as item stats.
+Present Melee/Ranged/Spell Attack and Power, universal and bonus family Defence, creature-specific Attack/Defence, Healing Power and Injury Healing, six same-scale Resistances (Physical, Air, Earth, Fire, Water and Spirit; no separate Light or Shadow Resistance rows), active Dodge preservation/Parry remaining-swing reduction/flat Block, Critical Damage and Health/Mana/Injury Recovery. Show Recovery per five seconds, with intrinsic and equipment contributions and state-dependent rates where appropriate; no intrinsic Injury Recovery. Stat rarity is authoring metadata, not a mandatory item-tooltip colour. No legacy Armour stat or shield Deflection. Show weapon damage/speed derived without double-counting Power. Hit and critical probabilities depend on the target rather than being universal static character percentages; target-relative combat estimates are a possible presentation, not a committed layout. Haste is displayed as a percentage modifier when active, not as an item rating. Item comparisons must not show obsolete independent Hit, Critical or Haste Ratings as item stats.
 
 
 The existing Character window/tab concept is retained.

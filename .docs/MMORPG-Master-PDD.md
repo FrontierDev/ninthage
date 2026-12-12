@@ -3,7 +3,7 @@
 **Status:** Authoritative design index and project-level design baseline  
 **Project:** Ninth Age  
 **Scope:** Product-wide MMORPG design, subsystem ownership, PDD hierarchy, cross-system principles and unresolved product decisions  
-**Last updated:** 2026-12-06
+**Last updated:** 2026-12-12
 
 ---
 
@@ -349,7 +349,7 @@ This document defines:
 - multi-source derived statistics;
 - intrinsic versus effective resource maxima;
 - Health/Mana hybrid progression;
-- opposed Melee/Ranged/Spell Attack versus Defence (including attack-family and creature-type bonuses); 100% parity hit, 4% base crit and diminishing surplus towards 40%, with class-specific conversion efficiency; Injury Healing removes Injury; seven equal-scale Resistances; guaranteed active Dodge/Parry/Block;
+- opposed Melee/Ranged/Spell Attack versus Defence (including attack-family and creature-type bonuses); 100% parity hit, 4% base crit and diminishing surplus towards 40%, with class-specific conversion efficiency; Injury Healing removes Injury; six equal-scale Resistances (Physical, Air, Earth, Fire, Water and Spirit; Light and Shadow share Spirit Resistance); guaranteed active Dodge/Parry/Block;
 - weapon-skill progression;
 - talent-point entitlement from level 10 through 70;
 - maximum-level progression without further character levels;

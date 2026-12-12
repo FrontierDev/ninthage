@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Ambient shared-world activity, local event state, profession-linked permit activities, world bosses, encounter chains, server-wide boss availability and crisis events  
-**Last updated:** 2026-12-06
+**Last updated:** 2026-12-12
 
 ---
 
@@ -461,7 +461,7 @@ The exact scaling model, if any, remains deferred.
 
 World bosses should not become trivial merely because only a small number of players are present.
 
-Open-world elites and world bosses use the shared Attack/Defence, critical conversion, seven Resistance, active defence and Injury contracts in the Combat System PDD. Their proficiency, creature type, outgoing damage, Injury eligibility/coefficient and NPC Injury cap are authored; do not assume all ordinary enemies or events inflict Injury. Validate difficulty against contemporary and undergeared players, focused large-group critical attacks, sustainable recovery and healing, and relevant creature-specific equipment. Preserve healing-dependent encounter mechanics through authored Injury caps. Do not automatically assign a raid tier to a world boss or imply natural Injury decay between encounters.
+Open-world elites and world bosses use the shared Attack/Defence, critical conversion, six-resistance, active defence and Injury contracts in the Combat System PDD. Their proficiency, creature type, outgoing damage, Injury eligibility/coefficient and NPC Injury cap are authored; do not assume all ordinary enemies or events inflict Injury. Validate difficulty against contemporary and undergeared players, focused large-group critical attacks, sustainable recovery and healing, and relevant creature-specific equipment. Preserve healing-dependent encounter mechanics through authored Injury caps. Do not automatically assign a raid tier to a world boss or imply natural Injury decay between encounters.
 
 ---
 

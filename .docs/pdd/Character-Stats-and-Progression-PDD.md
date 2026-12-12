@@ -3,7 +3,7 @@
 **Status:** Authoritative design reference  
 **Project:** Ninth Age  
 **Scope:** Character levels, experience, stat progression, primary and derived statistics, resources, ratings, weapon skills, talent-point cadence, maximum-level progression, Legacy progression and long-term character power structure  
-**Last updated:** 2026-12-06
+**Last updated:** 2026-12-12
 
 ---
 
@@ -666,7 +666,7 @@ Use linear proficiency and accelerating magnitude during levelling. The followin
 | 60 | 6800 | 20 |
 | 70 | 9000 | 20 |
 
-Magnitude equipment reference at level L = level-70 reference times g(L). At 70: 600 relevant Power; 2400 Mana; 250/500/1000 Physical Resistance for Light/Medium/Heavy Armour; 250/500/750/1000 for moderate/focused/dedicated/extreme individual resistance specialisation; 250 Block on a reference shield tank. Ordinary non-physical Resistance is typically 0–100 per school. Baseline Injury Healing 800, provisionally scaled by g(L). Recovery values in §35 use g(L). Starter items need authored minimum values despite zero magnitude reference at level 1.
+Magnitude equipment reference at level L = level-70 reference times g(L). At 70: 600 relevant Power; 2400 Mana; 250/500/1000 Physical Resistance for Light/Medium/Heavy Armour; 250/500/750/1000 for moderate/focused/dedicated/extreme individual resistance specialisation; 250 Block on a reference shield tank. Ordinary non-physical Resistance is typically 0–100 per resistance type. Baseline Injury Healing 800, provisionally scaled by g(L). Recovery values in §35 use g(L). Starter items need authored minimum values despite zero magnitude reference at level 1.
 
 Provisional reference raw throughput Q=8+352*x^1.65+240*g(L), reaching 600 at 70 (360 authored ability throughput plus 240 equipment contribution). This is a normalised throughput benchmark, not a sustainable rotation guarantee. Calibrate actual rotations, weapon/ability coefficients, resource expenditure and downtime independently.
 
@@ -693,11 +693,11 @@ At level 70, 9% intrinsic Mana costs 324 per cast. Continuous 2.5-second casting
 
 ## 37. Canonical Combat Statistics
 
-The ordinary equipment catalogue is defined in the Items PDD: Melee/Ranged/Spell Attack; Melee/Ranged/Spell Power; Healing Power; Injury Healing; Defence and Bonus Melee/Ranged/Spell Defence; Health, Mana; Physical/Air/Earth/Fire/Water/Light/Shadow Resistance; Dodge, Parry, Block; Critical Damage; Health/Mana/Injury Recovery; Attack and Defence bonuses against authored creature types.
+The ordinary equipment catalogue is defined in the Items PDD: Melee/Ranged/Spell Attack; Melee/Ranged/Spell Power; Healing Power; Injury Healing; Defence and Bonus Melee/Ranged/Spell Defence; Health, Mana; Physical/Air/Earth/Fire/Water/Spirit Resistance; Dodge, Parry, Block; Critical Damage; Health/Mana/Injury Recovery; Attack and Defence bonuses against authored creature types.
 
 Attack is offensive proficiency; Power is equipment magnitude. Abilities retain authored base damage/healing. Defence is universal plus attack-family and creature-type bonuses. Attack-family and damage-school identity are independent. No standalone Hit, Critical Strike, Healing Critical, Critical Resistance or Haste item rating. Haste is a flat authored ability/aura/talent percentage only.
 
-Intrinsic Martial Attack = 2 times relevant weapon skill for Melee or Ranged; intrinsic Spell Attack = 3 times character level for all classes. No intrinsic Defence or Injury Healing. Power comes from equipment and explicit modifiers, not a mandatory intrinsic stat; ability base magnitude is separate. Dodge/Parry/Block modify guaranteed active opportunities, never passive avoidance probabilities. Block replaces Deflection. Authored aura charges and lifetime, attack-family/facing eligibility, Block → Dodge → Parry priority and consumption follow the Combat System PDD §§13 and 18; the stats themselves do not create or replenish charges. All seven Resistances share the same scale and conversion.
+Intrinsic Martial Attack = 2 times relevant weapon skill for Melee or Ranged; intrinsic Spell Attack = 3 times character level for all classes. No intrinsic Defence or Injury Healing. Power comes from equipment and explicit modifiers, not a mandatory intrinsic stat; ability base magnitude is separate. Dodge/Parry/Block modify guaranteed active opportunities, never passive avoidance probabilities. Block replaces Deflection. Authored aura charges and lifetime, attack-family/facing eligibility, Block → Dodge → Parry priority and consumption follow the Combat System PDD §§13 and 18; the stats themselves do not create or replenish charges. All six Resistances share the same scale and conversion. Light and Shadow damage both use Spirit Resistance.
 
 The existing primary attributes and derived-stat engine remain legacy architecture under review; the new routine equipment catalogue uses direct combat statistics, not primary-attribute proxies. Removal of primary attributes from all intrinsic character data has not been approved; do not let legacy derived relationships double-count or contradict the explicit intrinsic values and equipment reference targets above.
 
@@ -714,7 +714,7 @@ The existing primary attributes and derived-stat engine remain legacy architectu
 | Melee/Ranged Attack | Twice relevant weapon skill | No |
 | Spell Attack | Three times character level | No |
 | Defence; Melee/Ranged/Spell Power; Healing Power; Injury Healing | Equipment and modifiers | No |
-| Seven Resistances; three Bonus Defence families | Equipment and modifiers | No |
+| Six Resistances; three Bonus Defence families | Equipment and modifiers | No |
 | Dodge, Parry, Block | Active-defence modifiers | No |
 | Critical Damage | Baseline and modifiers | No |
 | Injury Recovery | No intrinsic component | No |
