@@ -211,14 +211,19 @@ namespace Game.Client
 
             onMovementInput?.Invoke(_moveAction.ReadValue<Vector2>());
 
-            bool pointerOverUI = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
-            if (pointerOverUI || Camera.main == null || Mouse.current == null)
+            bool pointerOverUI = EventSystem.current != null
+                && EventSystem.current.IsPointerOverGameObject();
+
+            var camera = Camera.main;
+            var mouse = Mouse.current;
+
+            if (pointerOverUI || camera == null || mouse == null)
             {
                 ActorEndpoint.onClientHoveredActorChanged?.Invoke(null);
                 return;
             }
 
-            var ray = Camera.main.ScreenPointToRay(Mouse.current.position.ReadValue());
+            var ray = camera.ScreenPointToRay(mouse.position.ReadValue());
 
             IInteractable interactable = null;
             if (Physics.Raycast(ray, out RaycastHit hit))
@@ -229,7 +234,7 @@ namespace Game.Client
             if (!(interactable is Actor))
                 ActorEndpoint.onClientHoveredActorChanged?.Invoke(null);
 
-            if (Mouse.current.leftButton.wasPressedThisFrame)
+            if (mouse.leftButton.wasPressedThisFrame)
             {
                 if (interactable != null)
                     interactable.OnPointerClick(ClientAccountManager.PlayerActor);
@@ -237,7 +242,7 @@ namespace Game.Client
                     ActorEndpoint.onClientTargetedActorChanged?.Invoke(null);
             }
 
-            if (Mouse.current.rightButton.wasPressedThisFrame)
+            if (mouse.rightButton.wasPressedThisFrame)
             {
                 var playerActor = ClientAccountManager.PlayerActor;
                 if (interactable != null)

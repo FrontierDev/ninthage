@@ -15,7 +15,6 @@ namespace Game.Client.UI.Tooltip
         [SerializeField] private TMP_Text _nameText;
         [SerializeField] private TMP_Text _titleText;
         [SerializeField] private TMP_Text _levelText;
-        [SerializeField] private TMP_Text _raceClassText;
         [SerializeField] private TMP_Text _guildText;
         [SerializeField] private TMP_Text _classificationText;
 
@@ -26,22 +25,20 @@ namespace Game.Client.UI.Tooltip
         {
             if (_canvasGroup == null || _canvasGroup.gameObject != gameObject
                 || _nameText == null || _titleText == null || _levelText == null
-                || _raceClassText == null || _guildText == null || _classificationText == null
-                || _nameText == _titleText || _nameText == _levelText || _nameText == _raceClassText
+                || _guildText == null || _classificationText == null
+                || _nameText == _titleText || _nameText == _levelText
                 || _nameText == _guildText || _nameText == _classificationText
-                || _titleText == _levelText || _titleText == _raceClassText
+                || _titleText == _levelText
                 || _titleText == _guildText || _titleText == _classificationText
-                || _levelText == _raceClassText || _levelText == _guildText || _levelText == _classificationText
-                || _raceClassText == _guildText || _raceClassText == _classificationText
+                || _levelText == _guildText || _levelText == _classificationText
                 || _guildText == _classificationText
                 || !_nameText.transform.IsChildOf(transform) || _nameText.transform == transform
                 || !_titleText.transform.IsChildOf(transform) || _titleText.transform == transform
                 || !_levelText.transform.IsChildOf(transform) || _levelText.transform == transform
-                || !_raceClassText.transform.IsChildOf(transform) || _raceClassText.transform == transform
                 || !_guildText.transform.IsChildOf(transform) || _guildText.transform == transform
                 || !_classificationText.transform.IsChildOf(transform) || _classificationText.transform == transform)
             {
-                Debug.Error($"'{name}' requires its canvas group and six distinct descendant text fields.");
+                Debug.Error($"'{name}' requires its canvas group and five distinct descendant text fields.");
             }
         }
 #endif
@@ -49,7 +46,6 @@ namespace Game.Client.UI.Tooltip
         internal bool Bind(Actor actor)
         {
             string title = string.Empty;
-            string raceClass = string.Empty;
             string guild = string.Empty;
             string classification = string.Empty;
             if (actor is PlayerActor player)
@@ -61,7 +57,7 @@ namespace Game.Client.UI.Tooltip
                     : ClassDefinitionLibrary.Instance.GetDefinition(player.classID.value);
                 string raceName = race != null ? race.DisplayName : string.Empty;
                 string className = characterClass != null ? characterClass.DisplayName : string.Empty;
-                raceClass = string.IsNullOrEmpty(raceName) ? className
+                classification = string.IsNullOrEmpty(raceName) ? className
                     : string.IsNullOrEmpty(className) ? raceName : $"{raceName} {className}";
                 // No authoritative guild display-name contract exists yet.
             }
@@ -76,7 +72,6 @@ namespace Game.Client.UI.Tooltip
             dirty |= TooltipText.Set(_titleText, title);
             int level = actor.GetLevel();
             dirty |= TooltipText.Set(_levelText, level > 0 ? $"Level {level}" : string.Empty);
-            dirty |= TooltipText.Set(_raceClassText, raceClass);
             dirty |= TooltipText.Set(_guildText, guild);
             dirty |= TooltipText.Set(_classificationText, classification);
             return dirty;

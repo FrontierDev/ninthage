@@ -73,10 +73,12 @@ namespace Game.Client.UI.Tooltip
             _root = (RectTransform)transform;
             InitializeSurface(_simpleTooltip.Group);
             InitializeSurface(_targetTooltip.Group);
-            _instance = this;
+
             ActorEndpoint.onPlayerActorAssigned += OnPlayerActorAssigned;
             ActorEndpoint.onClientHoveredActorChanged += OnHoveredActorChanged;
             ActorEndpoint.onActorDespawned += OnActorDespawned;
+
+            _instance = this;
         }
 
         private void InitializeSurface(CanvasGroup group)
