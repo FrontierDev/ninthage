@@ -169,7 +169,8 @@ namespace Game.Client.UI
             if (actor != null && actor.TryGetComponent<ActorSpellcaster>(out var caster))
                 caster.Spells.TryGetValue(_spellID, out effective);
 
-            manager.ShowSpell(this, (RectTransform)transform, definition, effective, _spellRank);
+            manager.ShowSpell(this, (RectTransform)transform, definition, effective, _spellRank,
+                fixedPosition: true);
         }
 
         /// <summary>

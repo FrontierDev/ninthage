@@ -196,9 +196,10 @@ namespace Game.Client.UI.Tooltip
             }
         }
 
-        /// <summary>Shows the spell layout with optional existing runtime spell overrides.</summary>
+        /// <summary>Shows the spell layout with optional runtime overrides and fixed-corner placement.</summary>
         public void ShowSpell(Component owner, RectTransform anchor, SpellDefinition definition,
-            SpellOverride effective = null, int rank = 0, bool resolveDescription = true)
+            SpellOverride effective = null, int rank = 0, bool resolveDescription = true,
+            bool fixedPosition = false)
         {
             if (owner == null || anchor == null || !isActiveAndEnabled)
                 return;
@@ -213,11 +214,11 @@ namespace Game.Client.UI.Tooltip
                 throw new ArgumentException("Spell override does not match the requested spell.", nameof(effective));
 
             ShowComplex(owner, anchor, _spellPrefab,
-                view => view.Bind(definition, effective, rank, resolveDescription));
+                view => view.Bind(definition, effective, rank, resolveDescription), fixedPosition);
         }
 
         private void ShowComplex<T>(Component owner, RectTransform anchor, T prefab,
-            Func<T, bool> bind) where T : MonoBehaviour
+            Func<T, bool> bind, bool fixedPosition = false) where T : MonoBehaviour
         {
             if (owner == null || anchor == null || !isActiveAndEnabled)
                 return;
@@ -232,7 +233,7 @@ namespace Game.Client.UI.Tooltip
                     HideAll();
                 throw;
             }
-            ShowTooltip(owner, anchor, _complexTooltip.Group, dirty, false);
+            ShowTooltip(owner, anchor, _complexTooltip.Group, dirty, fixedPosition);
         }
 
         /// <summary>Returns whether the supplied component currently owns a visible tooltip.</summary>
@@ -267,6 +268,7 @@ namespace Game.Client.UI.Tooltip
         {
             bool surfaceChanged = _visibleGroup != group;
             bool sourceChanged = _owner != owner || _anchor != anchor;
+            bool placementChanged = _fixedPosition != fixedPosition;
             if (surfaceChanged)
                 HideAll();
             _owner = owner;
@@ -276,10 +278,16 @@ namespace Game.Client.UI.Tooltip
             var rect = (RectTransform)group.transform;
             if (surfaceChanged || dirty)
                 LayoutRebuilder.ForceRebuildLayoutImmediate(rect);
-            if (!fixedPosition && (surfaceChanged || sourceChanged || dirty) && !TryUpdatePosition(rect))
+            if (surfaceChanged || sourceChanged || dirty || placementChanged)
             {
-                HideAll();
-                return;
+                bool positioned = fixedPosition
+                    ? group != _complexTooltip.Group || TryUpdateFixedComplexPosition(rect)
+                    : TryUpdatePosition(rect);
+                if (!positioned)
+                {
+                    HideAll();
+                    return;
+                }
             }
             group.alpha = 1f;
         }
@@ -294,9 +302,35 @@ namespace Game.Client.UI.Tooltip
                 HideAll();
                 return;
             }
-            if (!_fixedPosition && (_anchor == null || !_anchor.gameObject.activeInHierarchy
-                || !TryUpdatePosition((RectTransform)_visibleGroup.transform)))
+            if (_fixedPosition)
+            {
+                if (_visibleGroup == _complexTooltip.Group
+                    && !TryUpdateFixedComplexPosition((RectTransform)_visibleGroup.transform))
+                    HideAll();
+            }
+            else if (_anchor == null || !_anchor.gameObject.activeInHierarchy
+                || !TryUpdatePosition((RectTransform)_visibleGroup.transform))
+            {
                 HideAll();
+            }
+        }
+
+        private bool TryUpdateFixedComplexPosition(RectTransform tooltip)
+        {
+            Rect bounds = _root.rect;
+            float width = tooltip.rect.width;
+            float height = tooltip.rect.height;
+            if (width > bounds.width || height > bounds.height)
+                return false;
+
+            var target = (RectTransform)_targetTooltip.Group.transform;
+            Vector3 corner = _root.InverseTransformPoint(
+                target.TransformPoint(target.rect.xMax, target.rect.yMin, 0f));
+
+            float x = Mathf.Clamp(corner.x - width, bounds.xMin, bounds.xMax - width);
+            float y = Mathf.Clamp(corner.y + height, bounds.yMin + height, bounds.yMax);
+            tooltip.position = _root.TransformPoint(new Vector3(x, y, 0f));
+            return true;
         }
 
         private bool TryUpdatePosition(RectTransform tooltip)
