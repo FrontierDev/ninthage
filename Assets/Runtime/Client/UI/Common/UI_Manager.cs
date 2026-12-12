@@ -1,4 +1,5 @@
 using Debug = Game.Shared.Utility.FormattedDebug;
+using Game.Client.UI.Tooltip;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -121,7 +122,11 @@ namespace Game.Client.UI
         /// <summary>
         /// Handles the <c>OnHideWindow</c> callback.
         /// </summary>
-        public virtual void OnHideWindow(UI_Window window) => openedWindows = new(openedWindows.Where(w => w != window));
+        public virtual void OnHideWindow(UI_Window window)
+        {
+            openedWindows = new(openedWindows.Where(w => w != window));
+            UI_TooltipManager.Instance?.HideUnder(window.transform);
+        }
         /// <summary>
         /// Executes the client-side <c>CloseLastWindow</c> operation.
         /// </summary>

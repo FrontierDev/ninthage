@@ -1,0 +1,159 @@
+using Game.Shared.Networking;
+using Game.Shared.Runtime.Actors;
+using System;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace Game.Client.UI.Tooltip
+{
+    /// <summary>Owns the client tooltip surface, its source and its placement.</summary>
+    public sealed class UI_TooltipManager : MonoBehaviour
+    {
+        private const float SOURCE_GAP = 4f;
+        private static UI_TooltipManager _instance;
+        [SerializeField] private UI_SimpleTooltip _simpleTooltip;
+
+        private readonly Vector3[] _sourceCorners = new Vector3[4];
+        private RectTransform _root;
+        private Component _owner;
+        private RectTransform _anchor;
+        private CanvasGroup _visibleGroup;
+        private bool _fixedPosition;
+
+        /// <summary>Gets the tooltip manager belonging to the client UI root.</summary>
+        public static UI_TooltipManager Instance => _instance;
+
+        private void Awake()
+        {
+            if (Game.Shared.Runtime.Runtime.IsServer())
+                return;
+            if (_instance != null && _instance != this)
+                throw new InvalidOperationException("Only one UI_TooltipManager is permitted.");
+            _root = transform as RectTransform;
+            if (_root == null || _simpleTooltip == null)
+                throw new InvalidOperationException($"'{name}' requires a UI root and simple tooltip.");
+            _simpleTooltip.ValidateConfiguration();
+            InitializeSurface(_simpleTooltip.Group);
+            _instance = this;
+            ActorEndpoint.onPlayerActorAssigned += OnPlayerActorAssigned;
+        }
+
+        private void InitializeSurface(CanvasGroup group)
+        {
+            if (!(group.transform is RectTransform) || group.transform.parent != _root)
+                throw new InvalidOperationException("Tooltip surfaces must be direct RectTransform children of the UI root.");
+            group.alpha = 0f;
+            group.interactable = false;
+            group.blocksRaycasts = false;
+        }
+
+        private void OnPlayerActorAssigned(Actor actor) => HideAll();
+        private void OnDisable() => HideAll();
+
+        private void OnDestroy()
+        {
+            if (_instance != this)
+                return;
+            ActorEndpoint.onPlayerActorAssigned -= OnPlayerActorAssigned;
+            _instance = null;
+        }
+
+        /// <summary>Shows the three optional simple-tooltip text fields for a UI source.</summary>
+        public void ShowSimple(Component owner, RectTransform anchor, string title, string body, string usage = null)
+        {
+            if (owner == null || anchor == null || !isActiveAndEnabled)
+                return;
+            if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(body)
+                && string.IsNullOrWhiteSpace(usage))
+            {
+                Hide(owner);
+                return;
+            }
+            bool dirty = _simpleTooltip.Bind(title, body, usage);
+            Present(owner, anchor, _simpleTooltip.Group, dirty, false);
+        }
+
+        /// <summary>Returns whether the supplied component currently owns a visible tooltip.</summary>
+        public bool IsOwnedBy(Component owner) => owner != null && _owner == owner && _visibleGroup != null;
+
+        /// <summary>Dismisses the tooltip only when the supplied owner still owns it.</summary>
+        public void Hide(Component owner)
+        {
+            if (IsOwnedBy(owner))
+                HideAll();
+        }
+
+        /// <summary>Dismisses a tooltip sourced by the specified UI subtree.</summary>
+        public void HideUnder(Transform ancestor)
+        {
+            if (_owner != null && ancestor != null && _owner.transform.IsChildOf(ancestor))
+                HideAll();
+        }
+
+        /// <summary>Dismisses the visible tooltip without deleting its content.</summary>
+        public void HideAll()
+        {
+            if (_visibleGroup != null)
+                _visibleGroup.alpha = 0f;
+            _visibleGroup = null;
+            _owner = null;
+            _anchor = null;
+            _fixedPosition = false;
+        }
+
+        private void Present(Component owner, RectTransform anchor, CanvasGroup group, bool dirty, bool fixedPosition)
+        {
+            bool surfaceChanged = _visibleGroup != group;
+            bool sourceChanged = _owner != owner || _anchor != anchor;
+            if (surfaceChanged)
+                HideAll();
+            _owner = owner;
+            _anchor = anchor;
+            _visibleGroup = group;
+            _fixedPosition = fixedPosition;
+            var rect = (RectTransform)group.transform;
+            if (surfaceChanged || dirty)
+                LayoutRebuilder.ForceRebuildLayoutImmediate(rect);
+            if (!fixedPosition && (surfaceChanged || sourceChanged || dirty) && !PlaceAdjacent(rect))
+            {
+                HideAll();
+                return;
+            }
+            group.alpha = 1f;
+        }
+
+        private void LateUpdate()
+        {
+            if (_visibleGroup == null)
+                return;
+            if (_owner == null || !_owner.gameObject.activeInHierarchy
+                || (_owner is Behaviour behaviour && !behaviour.isActiveAndEnabled))
+            {
+                HideAll();
+                return;
+            }
+            if (!_fixedPosition && (_anchor == null || !_anchor.gameObject.activeInHierarchy
+                || !PlaceAdjacent((RectTransform)_visibleGroup.transform)))
+                HideAll();
+        }
+
+        private bool PlaceAdjacent(RectTransform tooltip)
+        {
+            Rect bounds = _root.rect;
+            float width = tooltip.rect.width;
+            float height = tooltip.rect.height;
+            if (width > bounds.width || height > bounds.height)
+                return false;
+            _anchor.GetWorldCorners(_sourceCorners);
+            Vector3 bottomLeft = _root.InverseTransformPoint(_sourceCorners[0]);
+            Vector3 topRight = _root.InverseTransformPoint(_sourceCorners[2]);
+            float x = topRight.x + SOURCE_GAP;
+            if (x + width > bounds.xMax)
+                x = bottomLeft.x - width - SOURCE_GAP;
+            x = Mathf.Clamp(x, bounds.xMin, bounds.xMax - width);
+            float y = Mathf.Clamp(topRight.y, bounds.yMin + height, bounds.yMax);
+            tooltip.position = _root.TransformPoint(new Vector3(x, y, 0f));
+            return true;
+        }
+    }
+}

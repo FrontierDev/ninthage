@@ -1,3 +1,4 @@
+using Game.Client.UI.Tooltip;
 using System;
 using System.Collections;
 using UnityEngine;
@@ -119,6 +120,7 @@ namespace Game.Client.UI
         {
             canvasGroup.interactable = false;
             canvasGroup.blocksRaycasts = false;
+            UI_TooltipManager.Instance?.HideUnder(transform);
         }
 
         /// <summary>
