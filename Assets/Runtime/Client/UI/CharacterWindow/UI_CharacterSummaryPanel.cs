@@ -55,10 +55,12 @@ namespace Game.Client.UI.CharacterWindow
             ActorEndpoint.onActorOwnerChanged -= OnActorOwnerChanged;
             StatEndpoint.onStatsUpdated -= OnStatsUpdated;
             ResourceEndpoint.onResourcesUpdated -= OnResourcesUpdated;
+            DismissTooltips();
         }
 
         private void OnPlayerActorAssigned(Actor actor)
         {
+            DismissTooltips();
             var character = ClientAccountManager.ActiveCharacter;
             _boundActor = actor != null && character != null ? actor : null;
             _currentStats = _boundActor != null ? _boundActor.GetComponent<ActorStatContainer>() : null;
@@ -107,6 +109,13 @@ namespace Game.Client.UI.CharacterWindow
             if (actor != null && actor == _boundActor
                 && (NetworkManager.main == null || !actor.Owner.HasValue || actor.Owner.Value != NetworkManager.main.localPlayer))
                 OnPlayerActorAssigned(null);
+        }
+
+        private void DismissTooltips()
+        {
+            foreach (var entry in _entries)
+                if (entry != null)
+                    entry.DismissTooltip();
         }
 
         /// <inheritdoc/>

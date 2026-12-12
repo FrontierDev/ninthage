@@ -5002,7 +5002,7 @@ CanvasGroup:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 623356638381079951}
   m_Enabled: 1
-  m_Alpha: 1
+  m_Alpha: 0
   m_Interactable: 0
   m_BlocksRaycasts: 0
   m_IgnoreParentGroups: 0
@@ -5125,6 +5125,7 @@ MonoBehaviour:
   _titleText: {fileID: 5111291381467842813}
   _bodyText: {fileID: 1505988703443174297}
   _usageText: {fileID: 4056066484495067794}
+  _maxWidth: 400
 --- !u!1 &653464000363070383
 GameObject:
   m_ObjectHideFlags: 0
