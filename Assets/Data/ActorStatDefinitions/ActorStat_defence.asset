@@ -15,11 +15,8 @@ MonoBehaviour:
   _definitionID: defence
   _displayName: Defence
   _description: Universal defensive proficiency against melee, ranged and spell attacks.
-  _icon: {fileID: 21300000, guid: 41a819f7b433a7d43883ddb885ded493, type: 3}
-  _baseValueMode: 0
+  _icon: {fileID: 21300000, guid: 7f88ad52ccca24f4faa77fc5d8702d9f, type: 3}
   _baseValue: 0
-  _sourceStat: {fileID: 0}
-  _multiplier: 0
   _replicationMode: 1
   _tags: []
   _creatureBonusKind: 0

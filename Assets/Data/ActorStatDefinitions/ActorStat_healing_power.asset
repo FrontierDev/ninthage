@@ -14,12 +14,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ActorStatDefinition
   _definitionID: healing_power
   _displayName: Healing Power
-  _description: Increases raw healing magnitude according to the ability's authored coefficient.
-  _icon: {fileID: 0}
-  _baseValueMode: 0
+  _description: Increases raw healing magnitude according to the ability's authored
+    coefficient.
+  _icon: {fileID: 21300000, guid: 8d779a009854dae41adf866d398c9942, type: 3}
   _baseValue: 0
-  _sourceStat: {fileID: 0}
-  _multiplier: 0
   _replicationMode: 1
   _tags: []
   _creatureBonusKind: 0

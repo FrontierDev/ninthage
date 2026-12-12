@@ -22,6 +22,7 @@ namespace Game.Client.UI.Tooltip
         [SerializeField] private UI_WeaponTooltip _weaponPrefab;
         [SerializeField] private UI_ArmourTooltip _armourPrefab;
         [SerializeField] private UI_ItemTooltipContent _otherItemPrefab;
+        [SerializeField] private UI_SpellTooltip _spellPrefab;
 
         private readonly Vector3[] _sourceCorners = new Vector3[4];
         private RectTransform _root;
@@ -88,6 +89,13 @@ namespace Game.Client.UI.Tooltip
                 || _weaponPrefab.gameObject == _otherItemPrefab.gameObject
                 || _armourPrefab.gameObject == _otherItemPrefab.gameObject)
                 Debug.Error($"'{name}' requires three distinct active item layout prefabs.");
+
+            if (_spellPrefab == null || !_spellPrefab.gameObject.activeSelf
+                || _spellPrefab.transform is not RectTransform || _spellPrefab.transform.parent != null
+                || (_weaponPrefab != null && _spellPrefab.gameObject == _weaponPrefab.gameObject)
+                || (_armourPrefab != null && _spellPrefab.gameObject == _armourPrefab.gameObject)
+                || (_otherItemPrefab != null && _spellPrefab.gameObject == _otherItemPrefab.gameObject))
+                Debug.Error($"'{name}' requires a distinct active spell layout prefab with a root RectTransform.");
         }
 #endif
 
@@ -186,6 +194,26 @@ namespace Game.Client.UI.Tooltip
                     ShowComplex(owner, anchor, _otherItemPrefab, view => view.Bind(item, player));
                     break;
             }
+        }
+
+        /// <summary>Shows the spell layout with optional existing runtime spell overrides.</summary>
+        public void ShowSpell(Component owner, RectTransform anchor, SpellDefinition definition,
+            SpellOverride effective = null, int rank = 0, bool resolveDescription = true)
+        {
+            if (owner == null || anchor == null || !isActiveAndEnabled)
+                return;
+
+            if (definition == null)
+            {
+                Hide(owner);
+                return;
+            }
+
+            if (effective != null && effective.BaseDefinition != definition)
+                throw new ArgumentException("Spell override does not match the requested spell.", nameof(effective));
+
+            ShowComplex(owner, anchor, _spellPrefab,
+                view => view.Bind(definition, effective, rank, resolveDescription));
         }
 
         private void ShowComplex<T>(Component owner, RectTransform anchor, T prefab,

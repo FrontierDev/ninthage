@@ -37,10 +37,12 @@ MonoBehaviour:
   - _stat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f00a, type: 2}
     _value: 10
   - _stat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f006, type: 2}
-    _value: 14
+    _value: 4
   - _stat: {fileID: 11400000, guid: 6cdeedc0c47c372409520b4d3481d3bf, type: 2}
     _value: 2
-  _resourceCapacityBonuses: []
+  _resourceCapacityBonuses:
+  - _resource: {fileID: 11400000, guid: 9e0863aab155418e9860f3166c83bb72, type: 2}
+    _value: 5
   _conditions: []
   references:
     version: 2

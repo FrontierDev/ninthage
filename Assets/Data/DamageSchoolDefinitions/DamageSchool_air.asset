@@ -12,8 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6056096f64a804c4cb6b2892e5b4e250, type: 3}
   m_Name: DamageSchool_air
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.DamageSchoolDefinition
-  definitionId: air
-  displayName: Air
-  icon: {fileID: 0}
-  mitigationRatingStat: {fileID: 11400000, guid: 932e7f4b2b8c4094eb11fdb6f3c058af, type: 2}
-  ratingPerPercent: 2.3
+  _definitionID: air
+  _displayName: Air
+  _icon: {fileID: 21300000, guid: 698fcc1507cd7bb439f7af068d2fc844, type: 3}
+  _resistanceStat: {fileID: 11400000, guid: 932e7f4b2b8c4094eb11fdb6f3c058af, type: 2}

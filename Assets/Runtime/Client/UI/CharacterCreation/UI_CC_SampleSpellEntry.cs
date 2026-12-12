@@ -1,17 +1,20 @@
 using System;
+using Game.Client.UI.Tooltip;
 using Game.Shared.Data;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace Game.Client.UI.CharacterCreation
 {
     /// <summary>Displays one authored sample spell in character creation.</summary>
-    public sealed class UI_CC_SampleSpellEntry : MonoBehaviour
+    public sealed class UI_CC_SampleSpellEntry : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
     {
         [SerializeField] private Image _iconImage;
         [SerializeField] private TextMeshProUGUI _spellNameText;
         [SerializeField] private TextMeshProUGUI _descriptionText;
+        private SpellDefinition _spell;
 
         /// <summary>Binds the display name, icon and description of a sample spell.</summary>
         /// <param name="spell">The class spell to display.</param>
@@ -34,6 +37,29 @@ namespace Game.Client.UI.CharacterCreation
             _iconImage.enabled = spell.Icon != null;
             if (spell.Icon != null)
                 _iconImage.color = Color.white;
+
+            _spell = spell;
+            var manager = UI_TooltipManager.Instance;
+            if (manager != null && manager.IsOwnedBy(this))
+                ShowSampleTooltip();
         }
+
+        private void ShowSampleTooltip()
+            => UI_TooltipManager.Instance?.ShowSpell(this, (RectTransform)transform,
+                _spell, null, 0, false);
+
+        /// <summary>Shows the authored sample spell tooltip on hover.</summary>
+        public void OnPointerEnter(PointerEventData eventData)
+        {
+            if (_spell != null)
+                ShowSampleTooltip();
+        }
+
+        /// <summary>Dismisses this entry's tooltip when the pointer leaves.</summary>
+        public void OnPointerExit(PointerEventData eventData)
+            => UI_TooltipManager.Instance?.Hide(this);
+
+        private void OnDisable()
+            => UI_TooltipManager.Instance?.Hide(this);
     }
 }

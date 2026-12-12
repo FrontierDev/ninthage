@@ -14,12 +14,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ActorStatDefinition
   _definitionID: spell_attack
   _displayName: Spell Attack
-  _description: Offensive proficiency for damaging spells, compared with applicable enemy Defence.
-  _icon: {fileID: 21300000, guid: e448796518f5cf943882ee7bb58668c2, type: 3}
-  _baseValueMode: 0
+  _description: Offensive proficiency for damaging spells, compared with applicable
+    enemy Defence.
+  _icon: {fileID: 21300000, guid: 3c3e14c5c841f4345b097a5bf34cc7d7, type: 3}
   _baseValue: 0
-  _sourceStat: {fileID: 0}
-  _multiplier: 0
   _replicationMode: 1
   _tags: []
   _creatureBonusKind: 0

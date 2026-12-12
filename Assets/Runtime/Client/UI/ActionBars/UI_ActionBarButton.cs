@@ -1,4 +1,5 @@
 using Debug = Game.Shared.Utility.FormattedDebug;
+using Game.Client.UI.Tooltip;
 using Game.Shared;
 using Game.Shared.Data;
 using Game.Shared.Networking;
@@ -133,6 +134,44 @@ namespace Game.Client.UI
             OnClick(eventData);
         }
 
+        /// <inheritdoc/>
+        public override void OnPointerEnter(PointerEventData eventData)
+        {
+            base.OnPointerEnter(eventData);
+            ShowTooltip();
+        }
+
+        /// <inheritdoc/>
+        public override void OnPointerExit(PointerEventData eventData)
+        {
+            base.OnPointerExit(eventData);
+            UI_TooltipManager.Instance?.Hide(this);
+        }
+
+        private void OnDisable()
+            => UI_TooltipManager.Instance?.Hide(this);
+
+        private void ShowTooltip()
+        {
+            var manager = UI_TooltipManager.Instance;
+            if (manager == null)
+                return;
+
+            if (string.IsNullOrEmpty(_spellID))
+            {
+                manager.Hide(this);
+                return;
+            }
+
+            var definition = SpellDefinitionLibrary.Instance.GetDefinition(_spellID);
+            SpellOverride effective = null;
+            var actor = ClientAccountManager.PlayerActor;
+            if (actor != null && actor.TryGetComponent<ActorSpellcaster>(out var caster))
+                caster.Spells.TryGetValue(_spellID, out effective);
+
+            manager.ShowSpell(this, (RectTransform)transform, definition, effective, _spellRank);
+        }
+
         /// <summary>
         /// Sets the value managed by <c>SetSpell</c>.
         /// </summary>
@@ -144,6 +183,9 @@ namespace Game.Client.UI
             UIShaderProperties.SetIcon(_spellIconImage, newSpellIcon != null ? newSpellIcon.texture : null);
             UIShaderProperties.SetIconVisible(_spellIconImage, newSpellIcon != null);
             RefreshAssignmentPresentation();
+            var manager = UI_TooltipManager.Instance;
+            if (manager != null && manager.IsOwnedBy(this))
+                ShowTooltip();
         }
 
         private void RefreshAssignmentPresentation()

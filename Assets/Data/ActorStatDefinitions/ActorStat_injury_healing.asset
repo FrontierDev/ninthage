@@ -15,11 +15,8 @@ MonoBehaviour:
   _definitionID: injury_healing
   _displayName: Injury Healing
   _description: Increases the portion of raw healing used to remove Injury.
-  _icon: {fileID: 0}
-  _baseValueMode: 0
+  _icon: {fileID: 21300000, guid: 8d779a009854dae41adf866d398c9942, type: 3}
   _baseValue: 0
-  _sourceStat: {fileID: 0}
-  _multiplier: 0
   _replicationMode: 1
   _tags: []
   _creatureBonusKind: 0

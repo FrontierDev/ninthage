@@ -12,8 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6056096f64a804c4cb6b2892e5b4e250, type: 3}
   m_Name: DamageSchool_water
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.DamageSchoolDefinition
-  definitionId: water
-  displayName: Water
-  icon: {fileID: 0}
-  mitigationRatingStat: {fileID: 11400000, guid: 1c0a26541c11bff42bdae31763ee737f, type: 2}
-  ratingPerPercent: 2.3
+  _definitionID: water
+  _displayName: Water
+  _icon: {fileID: 21300000, guid: 004801c02e7480b46adf14be53e604ff, type: 3}
+  _resistanceStat: {fileID: 11400000, guid: 1c0a26541c11bff42bdae31763ee737f, type: 2}

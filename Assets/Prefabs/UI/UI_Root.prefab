@@ -44086,6 +44086,7 @@ MonoBehaviour:
   _weaponPrefab: {fileID: 5936851732590302970, guid: 4adca36f2aa9bf54d91dc7c64ac26bf3, type: 3}
   _armourPrefab: {fileID: 7032726306641396733, guid: a1d4cf916b975a64cbcd16019cb064ce, type: 3}
   _otherItemPrefab: {fileID: 5394694470155228235, guid: 01afd2670b1ee374c8b52f1ee7be985d, type: 3}
+  _spellPrefab: {fileID: 1643165780495720110, guid: 6ed2a3be7730b954eb858b26a979d902, type: 3}
 --- !u!1 &5842198558677342490
 GameObject:
   m_ObjectHideFlags: 0

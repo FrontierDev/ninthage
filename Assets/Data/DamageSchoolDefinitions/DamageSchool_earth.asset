@@ -12,8 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6056096f64a804c4cb6b2892e5b4e250, type: 3}
   m_Name: DamageSchool_earth
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.DamageSchoolDefinition
-  definitionId: earth
-  displayName: Earth
-  icon: {fileID: 0}
-  mitigationRatingStat: {fileID: 11400000, guid: 7ff664c019fca674eb1cff975ad43692, type: 2}
-  ratingPerPercent: 2.3
+  _definitionID: earth
+  _displayName: Earth
+  _icon: {fileID: 21300000, guid: 6c31137d8ece2014d89c8874b65ab01f, type: 3}
+  _resistanceStat: {fileID: 11400000, guid: 7ff664c019fca674eb1cff975ad43692, type: 2}

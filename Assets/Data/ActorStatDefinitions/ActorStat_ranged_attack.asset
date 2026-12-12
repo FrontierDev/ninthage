@@ -14,12 +14,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ActorStatDefinition
   _definitionID: ranged_attack
   _displayName: Ranged Attack
-  _description: Offensive proficiency for ranged attacks, compared with applicable enemy Defence.
-  _icon: {fileID: 21300000, guid: f23137aa68908554badc6ec8bd9f381f, type: 3}
-  _baseValueMode: 0
+  _description: Offensive proficiency for ranged attacks, compared with applicable
+    enemy Defence.
+  _icon: {fileID: 21300000, guid: 4b7db25e4d8fd1c4b8edbd12aeb8536b, type: 3}
   _baseValue: 0
-  _sourceStat: {fileID: 0}
-  _multiplier: 0
   _replicationMode: 1
   _tags: []
   _creatureBonusKind: 0

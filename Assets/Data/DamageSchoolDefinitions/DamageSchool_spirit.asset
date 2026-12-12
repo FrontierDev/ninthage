@@ -12,8 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6056096f64a804c4cb6b2892e5b4e250, type: 3}
   m_Name: DamageSchool_spirit
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.DamageSchoolDefinition
-  definitionId: spirit
-  displayName: Spirit
-  icon: {fileID: 0}
-  mitigationRatingStat: {fileID: 11400000, guid: a6a9a066726b6844ca3ca6693862c64a, type: 2}
-  ratingPerPercent: 2.3
+  _definitionID: spirit
+  _displayName: Spirit
+  _icon: {fileID: 21300000, guid: ed75d14683e10b441b276947072afa59, type: 3}
+  _resistanceStat: {fileID: 11400000, guid: a6a9a066726b6844ca3ca6693862c64a, type: 2}

@@ -38,6 +38,8 @@ MonoBehaviour:
     _value: 2
   - _stat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f004, type: 2}
     _value: 15
+  - _stat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f006, type: 2}
+    _value: 1
   _resourceCapacityBonuses: []
   _conditions: []
   references:

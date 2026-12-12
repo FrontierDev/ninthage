@@ -12,21 +12,14 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 7804a3300e5791949896cb39d2f5182d, type: 3}
   m_Name: ActorStat_ranged_ap
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ActorStatDefinition
-  definitionId: ranged_ap
-  displayName: Ranged Power
-  description: Increases raw ranged damage according to the ability's authored coefficient.
-  icon: {fileID: 21300000, guid: f23137aa68908554badc6ec8bd9f381f, type: 3}
-  category: 0
-  baseValueMode: 0
-  baseValue: 0
-  sourceStat: {fileID: 0}
-  multiplier: 0
-  startsAtZero: 0
-  regenMode: 0
-  regenPerSecond: 0
-  regenSourceStat: {fileID: 0}
-  regenMultiplier: 0
-  replicationMode: 1
-  tags:
+  _definitionID: ranged_ap
+  _displayName: Ranged Power
+  _description: Increases raw ranged damage according to the ability's authored coefficient.
+  _icon: {fileID: 21300000, guid: 4b7db25e4d8fd1c4b8edbd12aeb8536b, type: 3}
+  _baseValue: 0
+  _replicationMode: 1
+  _tags:
   - ranged
   - secondary
+  _creatureBonusKind: 0
+  _creatureType: 0

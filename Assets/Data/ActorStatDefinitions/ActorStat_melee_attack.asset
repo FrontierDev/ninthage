@@ -14,12 +14,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ActorStatDefinition
   _definitionID: melee_attack
   _displayName: Melee Attack
-  _description: Offensive proficiency for melee attacks, compared with applicable enemy Defence.
-  _icon: {fileID: 21300000, guid: d195af55017410b4a8e443c475b2c998, type: 3}
-  _baseValueMode: 0
+  _description: Offensive proficiency for melee attacks, compared with applicable
+    enemy Defence.
+  _icon: {fileID: 21300000, guid: e5173c10d6a3234498917af3e21ed974, type: 3}
   _baseValue: 0
-  _sourceStat: {fileID: 0}
-  _multiplier: 0
   _replicationMode: 1
   _tags: []
   _creatureBonusKind: 0

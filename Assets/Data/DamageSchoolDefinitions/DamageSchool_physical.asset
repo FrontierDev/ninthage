@@ -12,8 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6056096f64a804c4cb6b2892e5b4e250, type: 3}
   m_Name: DamageSchool_physical
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.DamageSchoolDefinition
-  definitionId: physical
-  displayName: Physical
-  icon: {fileID: 21300000, guid: 9ef64118b67b30c4abc9431a6079d484, type: 3}
-  mitigationRatingStat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f00a, type: 2}
-  ratingPerPercent: 100
+  _definitionID: physical
+  _displayName: Physical
+  _icon: {fileID: 21300000, guid: bcfa9b194b97eb943b5953691f313e82, type: 3}
+  _resistanceStat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f00a, type: 2}

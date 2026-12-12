@@ -903,6 +903,7 @@ GameObject:
   - component: {fileID: 6589064258974725500}
   - component: {fileID: 4987516614834227961}
   - component: {fileID: 8779725622560870780}
+  - component: {fileID: 1643165780495720110}
   m_Layer: 5
   m_Name: Spell Tooltip
   m_TagString: Untagged
@@ -1020,6 +1021,34 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 4613552829946436051}
   m_CullTransparentMesh: 1
+--- !u!114 &1643165780495720110
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4613552829946436051}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a53059dc8d02609df5fff3b13dc79e4d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Game.Client::Game.Client.UI.Tooltip.UI_SpellTooltip
+  _nameText: {fileID: 6361619793232541785}
+  _rankText: {fileID: 6381353614660695417}
+  _attributesGroup: {fileID: 6591592173908040224}
+  _row1: {fileID: 6549054044611090263}
+  _costGroup: {fileID: 36915120304495268}
+  _costIcon: {fileID: 6061468336930582233}
+  _costText: {fileID: 5245104280721296438}
+  _cooldownGroup: {fileID: 8129324593946812233}
+  _cooldownText: {fileID: 2262302974280596455}
+  _row2: {fileID: 556732516749145728}
+  _castGroup: {fileID: 5519541848480147881}
+  _castText: {fileID: 5743572323437826147}
+  _rangeGroup: {fileID: 6589499253013122296}
+  _rangeText: {fileID: 5784420725893453732}
+  _descriptionDivider: {fileID: 5150110004735697138}
+  _descriptionText: {fileID: 659912459015475803}
 --- !u!1 &5072670481875278528
 GameObject:
   m_ObjectHideFlags: 0

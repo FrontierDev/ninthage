@@ -15,11 +15,8 @@ MonoBehaviour:
   _definitionID: spirit_resistance
   _displayName: Spirit Resistance
   _description: 
-  _icon: {fileID: 21300000, guid: 34a545e2e068b54488f2d6ff2e95707e, type: 3}
-  _baseValueMode: 0
+  _icon: {fileID: 21300000, guid: ed75d14683e10b441b276947072afa59, type: 3}
   _baseValue: 0
-  _sourceStat: {fileID: 0}
-  _multiplier: 0
   _replicationMode: 1
   _tags:
   - rating

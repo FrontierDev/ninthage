@@ -16,7 +16,7 @@ MonoBehaviour:
   _displayName: Iron Greatsword
   _quality: 2
   _icon: {fileID: 21300000, guid: 1a6384f6b94d5c94993e366e3c4f9f5d, type: 3}
-  _description: 
+  _description: A forged iron greatsword.
   _itemSetKey: 
   _uniqueFlag: 0
   _bindingFlag: 2

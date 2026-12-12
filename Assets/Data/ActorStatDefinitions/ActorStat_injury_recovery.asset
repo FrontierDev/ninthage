@@ -15,11 +15,8 @@ MonoBehaviour:
   _definitionID: injury_recovery
   _displayName: Injury Recovery
   _description: Injury removed per five seconds from explicit recovery contributions.
-  _icon: {fileID: 0}
-  _baseValueMode: 0
+  _icon: {fileID: 21300000, guid: 0021d370276edb04aab31ea95f6eaf0e, type: 3}
   _baseValue: 0
-  _sourceStat: {fileID: 0}
-  _multiplier: 0
   _replicationMode: 1
   _tags: []
   _creatureBonusKind: 0
