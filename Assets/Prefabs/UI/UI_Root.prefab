@@ -44083,8 +44083,8 @@ MonoBehaviour:
   _simpleTooltip: {fileID: 4285241881687520428}
   _targetTooltip: {fileID: 215474319794545788}
   _complexTooltip: {fileID: 3558421659196910921}
-  _weaponPrefab: {fileID: 0}
-  _armourPrefab: {fileID: 0}
+  _weaponPrefab: {fileID: 5936851732590302970, guid: 4adca36f2aa9bf54d91dc7c64ac26bf3, type: 3}
+  _armourPrefab: {fileID: 7032726306641396733, guid: a1d4cf916b975a64cbcd16019cb064ce, type: 3}
   _otherItemPrefab: {fileID: 5394694470155228235, guid: 01afd2670b1ee374c8b52f1ee7be985d, type: 3}
 --- !u!1 &5842198558677342490
 GameObject:
