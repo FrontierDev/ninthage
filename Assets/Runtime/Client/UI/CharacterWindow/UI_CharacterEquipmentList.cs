@@ -1,5 +1,6 @@
 using Game.Client.UI.Configuration;
 using Game.Client.UI.Skin;
+using Game.Client.UI.Tooltip;
 using Game.Shared;
 using Game.Shared.Data;
 using Game.Shared.Networking;
@@ -79,6 +80,7 @@ namespace Game.Client.UI.CharacterWindow
 
         private void OnPlayerActorAssigned(Actor actor)
         {
+            UI_TooltipManager.Instance?.HideUnder(transform);
             _boundActor = actor != null && ClientAccountManager.ActiveCharacter != null ? actor : null;
             _equipment = _boundActor != null ? _boundActor.GetComponent<PlayerEquipment>() : null;
 

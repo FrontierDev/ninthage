@@ -1,8 +1,10 @@
 #if UNITY_EDITOR
 using Debug = Game.Shared.Utility.FormattedDebug;
 #endif
+using Game.Shared.Data;
 using Game.Shared.Networking;
 using Game.Shared.Runtime.Actors;
+using Game.Shared.Runtime.Items;
 using System;
 using UnityEngine;
 using UnityEngine.UI;
@@ -17,6 +19,9 @@ namespace Game.Client.UI.Tooltip
         [SerializeField] private UI_SimpleTooltip _simpleTooltip;
         [SerializeField] private UI_TargetTooltip _targetTooltip;
         [SerializeField] private UI_ComplexTooltip _complexTooltip;
+        [SerializeField] private UI_WeaponTooltip _weaponPrefab;
+        [SerializeField] private UI_ArmourTooltip _armourPrefab;
+        [SerializeField] private UI_ItemTooltipContent _otherItemPrefab;
 
         private readonly Vector3[] _sourceCorners = new Vector3[4];
         private RectTransform _root;
@@ -72,6 +77,17 @@ namespace Game.Client.UI.Tooltip
                 Debug.Error(
                     $"'{name}' requires the complex tooltip to be a direct RectTransform child.");
             }
+
+            if (_weaponPrefab == null || _armourPrefab == null || _otherItemPrefab == null
+                || !_weaponPrefab.gameObject.activeSelf || !_armourPrefab.gameObject.activeSelf
+                || !_otherItemPrefab.gameObject.activeSelf || _otherItemPrefab is UI_WeaponTooltip
+                || _otherItemPrefab is UI_ArmourTooltip
+                || _weaponPrefab.transform.parent != null || _armourPrefab.transform.parent != null
+                || _otherItemPrefab.transform.parent != null
+                || _weaponPrefab.gameObject == _armourPrefab.gameObject
+                || _weaponPrefab.gameObject == _otherItemPrefab.gameObject
+                || _armourPrefab.gameObject == _otherItemPrefab.gameObject)
+                Debug.Error($"'{name}' requires three distinct active item layout prefabs.");
         }
 #endif
 
@@ -144,6 +160,32 @@ namespace Game.Client.UI.Tooltip
             }
             bool dirty = _simpleTooltip.Bind(title, body, usage);
             ShowTooltip(owner, anchor, _simpleTooltip.Group, dirty, false);
+        }
+
+        /// <summary>Shows the typed layout for the supplied current item instance.</summary>
+        public void ShowItem(Component owner, RectTransform anchor, ItemInstance item)
+        {
+            if (owner == null || anchor == null || !isActiveAndEnabled)
+                return;
+            var definition = item?.BaseItem;
+            if (definition == null)
+            {
+                Hide(owner);
+                return;
+            }
+            var player = ClientAccountManager.PlayerActor as PlayerActor;
+            switch (definition.ItemType)
+            {
+                case ItemType.Weapon:
+                    ShowComplex(owner, anchor, _weaponPrefab, view => view.Bind(item, player));
+                    break;
+                case ItemType.Armor:
+                    ShowComplex(owner, anchor, _armourPrefab, view => view.Bind(item, player));
+                    break;
+                default:
+                    ShowComplex(owner, anchor, _otherItemPrefab, view => view.Bind(item, player));
+                    break;
+            }
         }
 
         private void ShowComplex<T>(Component owner, RectTransform anchor, T prefab,

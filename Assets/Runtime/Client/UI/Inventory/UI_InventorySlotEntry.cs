@@ -1,4 +1,5 @@
 using Debug = Game.Shared.Utility.FormattedDebug;
+using Game.Client.UI.Tooltip;
 using Game.Client.Utility;
 using Game.Shared;
 using Game.Shared.Data;
@@ -102,6 +103,8 @@ namespace Game.Client.UI
                 UIShaderProperties.SetRarityVisible(_graphics, false);
 
             }
+            if (UI_TooltipManager.Instance?.IsOwnedBy(this) == true)
+                UI_TooltipManager.Instance.ShowItem(this, _graphics != null ? _graphics.rectTransform : (RectTransform)transform, _itemInstance);
         }
 
         /// <inheritdoc/>
@@ -139,14 +142,18 @@ namespace Game.Client.UI
             base.OnPointerEnter(eventData);
 
             UIShaderProperties.SetHover(_graphics, true);
+            UI_TooltipManager.Instance?.ShowItem(this, _graphics != null ? _graphics.rectTransform : (RectTransform)transform, _itemInstance);
         }
 
         /// <inheritdoc/>
         public override void OnPointerExit(UnityEngine.EventSystems.PointerEventData eventData)
         {
             base.OnPointerExit(eventData);
+            UI_TooltipManager.Instance?.Hide(this);
             UIShaderProperties.SetHover(_graphics, false);
         }
+
+        private void OnDisable() => UI_TooltipManager.Instance?.Hide(this);
 
         /// <summary>
         /// Handles the <c>OnPointerClick</c> callback.
@@ -205,6 +212,7 @@ namespace Game.Client.UI
         /// </summary>
         public void OnSlotBeginDrag(Vector2 position)
         {
+            UI_TooltipManager.Instance?.Hide(this);
             var definition = ItemDefinitionLibrary.Instance.GetDefinition(_itemInstance.BaseItem.DefinitionID);
             UI_DragGhost.Instance.Show(definition.Icon);
             UI_DragGhost.Instance.UpdatePosition(position);
