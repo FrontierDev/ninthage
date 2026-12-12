@@ -1,3 +1,6 @@
+#if UNITY_EDITOR
+using Debug = Game.Shared.Utility.FormattedDebug;
+#endif
 using Game.Shared.Networking;
 using Game.Shared.Runtime.Actors;
 using System;
@@ -23,16 +26,37 @@ namespace Game.Client.UI.Tooltip
         /// <summary>Gets the tooltip manager belonging to the client UI root.</summary>
         public static UI_TooltipManager Instance => _instance;
 
+#if UNITY_EDITOR
+        private void OnValidate()
+        {
+            if (transform is not RectTransform)
+                Debug.Error($"'{name}' requires a RectTransform.");
+
+            if (_simpleTooltip == null)
+            {
+                Debug.Error($"'{name}' requires a simple tooltip.");
+                return;
+            }
+
+            if (_simpleTooltip.transform is not RectTransform
+                || _simpleTooltip.transform.parent != transform)
+            {
+                Debug.Error(
+                    $"'{name}' requires the simple tooltip to be a direct RectTransform child.");
+            }
+        }
+#endif
+
         private void Awake()
         {
             if (Game.Shared.Runtime.Runtime.IsServer())
                 return;
+
             if (_instance != null && _instance != this)
-                throw new InvalidOperationException("Only one UI_TooltipManager is permitted.");
-            _root = transform as RectTransform;
-            if (_root == null || _simpleTooltip == null)
-                throw new InvalidOperationException($"'{name}' requires a UI root and simple tooltip.");
-            _simpleTooltip.ValidateConfiguration();
+                throw new InvalidOperationException(
+                    "Only one UI_TooltipManager is permitted.");
+
+            _root = (RectTransform)transform;
             InitializeSurface(_simpleTooltip.Group);
             _instance = this;
             ActorEndpoint.onPlayerActorAssigned += OnPlayerActorAssigned;
@@ -40,8 +64,6 @@ namespace Game.Client.UI.Tooltip
 
         private void InitializeSurface(CanvasGroup group)
         {
-            if (!(group.transform is RectTransform) || group.transform.parent != _root)
-                throw new InvalidOperationException("Tooltip surfaces must be direct RectTransform children of the UI root.");
             group.alpha = 0f;
             group.interactable = false;
             group.blocksRaycasts = false;
@@ -70,7 +92,7 @@ namespace Game.Client.UI.Tooltip
                 return;
             }
             bool dirty = _simpleTooltip.Bind(title, body, usage);
-            Present(owner, anchor, _simpleTooltip.Group, dirty, false);
+            ShowTooltip(owner, anchor, _simpleTooltip.Group, dirty, false);
         }
 
         /// <summary>Returns whether the supplied component currently owns a visible tooltip.</summary>
@@ -101,7 +123,7 @@ namespace Game.Client.UI.Tooltip
             _fixedPosition = false;
         }
 
-        private void Present(Component owner, RectTransform anchor, CanvasGroup group, bool dirty, bool fixedPosition)
+        private void ShowTooltip(Component owner, RectTransform anchor, CanvasGroup group, bool dirty, bool fixedPosition)
         {
             bool surfaceChanged = _visibleGroup != group;
             bool sourceChanged = _owner != owner || _anchor != anchor;
@@ -114,7 +136,7 @@ namespace Game.Client.UI.Tooltip
             var rect = (RectTransform)group.transform;
             if (surfaceChanged || dirty)
                 LayoutRebuilder.ForceRebuildLayoutImmediate(rect);
-            if (!fixedPosition && (surfaceChanged || sourceChanged || dirty) && !PlaceAdjacent(rect))
+            if (!fixedPosition && (surfaceChanged || sourceChanged || dirty) && !TryUpdatePosition(rect))
             {
                 HideAll();
                 return;
@@ -133,11 +155,11 @@ namespace Game.Client.UI.Tooltip
                 return;
             }
             if (!_fixedPosition && (_anchor == null || !_anchor.gameObject.activeInHierarchy
-                || !PlaceAdjacent((RectTransform)_visibleGroup.transform)))
+                || !TryUpdatePosition((RectTransform)_visibleGroup.transform)))
                 HideAll();
         }
 
-        private bool PlaceAdjacent(RectTransform tooltip)
+        private bool TryUpdatePosition(RectTransform tooltip)
         {
             Rect bounds = _root.rect;
             float width = tooltip.rect.width;
