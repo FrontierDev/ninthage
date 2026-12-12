@@ -62,49 +62,12 @@ namespace Game.Client.UI.CharacterWindow
             {
                 _itemNameText.text = hasEquipment ? "Empty" : "—";
                 _itemNameText.color = emptyColor;
-                DismissTooltip();
                 return;
             }
 
             var definition = _item.BaseItem;
             _itemNameText.text = definition.DisplayName;
             _itemNameText.color = RarityColor.GetColor(definition.Quality);
-
-            if (UI_TooltipWindow.Instance != null && UI_TooltipWindow.Instance.IsOwnedBy(this))
-                ShowTooltip();
-        }
-
-        internal void DismissTooltip()
-        {
-            var tooltip = UI_TooltipWindow.Instance;
-            if (tooltip != null && tooltip.IsOwnedBy(this))
-                tooltip.HideImmediate();
-        }
-
-        private void ShowTooltip()
-        {
-            var tooltip = UI_TooltipWindow.Instance;
-            if (_item == null || tooltip == null)
-                return;
-
-            var definition = _item.BaseItem;
-            tooltip.Show(definition.DisplayName, ItemTooltipFactory.GetOrCreateTooltip(_item),
-                definition.Description, definition.Icon, this);
-            tooltip.SetPosition(transform, 4f);
-        }
-
-        /// <inheritdoc/>
-        public override void OnPointerEnter(PointerEventData eventData)
-        {
-            base.OnPointerEnter(eventData);
-            ShowTooltip();
-        }
-
-        /// <inheritdoc/>
-        public override void OnPointerExit(PointerEventData eventData)
-        {
-            base.OnPointerExit(eventData);
-            DismissTooltip();
         }
 
         /// <inheritdoc/>
@@ -126,11 +89,6 @@ namespace Game.Client.UI.CharacterWindow
         {
             if (eventData.button == PointerEventData.InputButton.Right)
                 OnClick(eventData);
-        }
-
-        private void OnDisable()
-        {
-            DismissTooltip();
         }
     }
 }

@@ -46,7 +46,6 @@ namespace Game.Client.UI.CharacterWindow
             ActorEndpoint.onActorOwnerChanged += OnActorOwnerChanged;
             StatEndpoint.onStatsUpdated += OnStatsUpdated;
             ResourceEndpoint.onResourcesUpdated += OnResourcesUpdated;
-            _window.onHideWindow += DismissTooltips;
             OnPlayerActorAssigned(ClientAccountManager.PlayerActor);
         }
 
@@ -56,14 +55,10 @@ namespace Game.Client.UI.CharacterWindow
             ActorEndpoint.onActorOwnerChanged -= OnActorOwnerChanged;
             StatEndpoint.onStatsUpdated -= OnStatsUpdated;
             ResourceEndpoint.onResourcesUpdated -= OnResourcesUpdated;
-            if (_window != null)
-                _window.onHideWindow -= DismissTooltips;
-            DismissTooltips();
         }
 
         private void OnPlayerActorAssigned(Actor actor)
         {
-            DismissTooltips();
             var character = ClientAccountManager.ActiveCharacter;
             _boundActor = actor != null && character != null ? actor : null;
             _currentStats = _boundActor != null ? _boundActor.GetComponent<ActorStatContainer>() : null;
@@ -114,25 +109,11 @@ namespace Game.Client.UI.CharacterWindow
                 OnPlayerActorAssigned(null);
         }
 
-        private void DismissTooltips()
-        {
-            foreach (var entry in _entries)
-                if (entry != null)
-                    entry.DismissTooltip();
-        }
-
         /// <inheritdoc/>
         public override void OnShow()
         {
             base.OnShow();
             Refresh();
-        }
-
-        /// <inheritdoc/>
-        public override void OnHide()
-        {
-            DismissTooltips();
-            base.OnHide();
         }
 
         /// <inheritdoc/>

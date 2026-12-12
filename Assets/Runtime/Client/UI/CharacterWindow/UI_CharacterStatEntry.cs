@@ -1,4 +1,3 @@
-using Game.Client.Utility;
 using Game.Shared;
 using Game.Shared.Data;
 using Game.Shared.Networking;
@@ -95,30 +94,6 @@ namespace Game.Client.UI
         public override void OnClick(UnityEngine.EventSystems.PointerEventData eventData)
         {
             // No click behavior for stat entries in this implementation.
-        }
-
-        /// <inheritdoc/>
-        public override void OnPointerEnter(UnityEngine.EventSystems.PointerEventData eventData)
-        {
-            base.OnPointerEnter(eventData);
-
-            UI_TooltipWindow.Instance.Show(
-                string.Empty,
-                new UI_TooltipLine[]
-                {
-                    new UI_TooltipLine { text = new string[] { PlaceholderText.ResolveAll(_resourceDefinition != null ? _resourceDefinition.Description : statDefinition.Description) } },
-                },
-                string.Empty,
-                null
-            );
-            UI_TooltipWindow.Instance.transform.position = eventData.position;
-        }
-
-        /// <inheritdoc/>
-        public override void OnPointerExit(UnityEngine.EventSystems.PointerEventData eventData)
-        {
-            base.OnPointerExit(eventData);
-            UI_TooltipWindow.Instance.HideImmediate();
         }
 
         /// <summary>

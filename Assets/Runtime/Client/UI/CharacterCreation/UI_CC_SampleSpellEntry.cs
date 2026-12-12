@@ -2,20 +2,16 @@ using System;
 using Game.Shared.Data;
 using TMPro;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace Game.Client.UI.CharacterCreation
 {
     /// <summary>Displays one authored sample spell in character creation.</summary>
-    public sealed class UI_CC_SampleSpellEntry : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
+    public sealed class UI_CC_SampleSpellEntry : MonoBehaviour
     {
         [SerializeField] private Image _iconImage;
         [SerializeField] private TextMeshProUGUI _spellNameText;
         [SerializeField] private TextMeshProUGUI _descriptionText;
-
-        private SpellDefinition _spell;
-        private bool _ownsTooltip;
 
         /// <summary>Binds the display name, icon and description of a sample spell.</summary>
         /// <param name="spell">The class spell to display.</param>
@@ -32,50 +28,12 @@ namespace Game.Client.UI.CharacterCreation
             if (_descriptionText == null)
                 throw new InvalidOperationException("Sample spell entry is missing its description text reference.");
 
-            _spell = spell;
             _spellNameText.text = spell.DisplayName ?? string.Empty;
             _descriptionText.text = spell.Description ?? string.Empty;
             _iconImage.sprite = spell.Icon;
             _iconImage.enabled = spell.Icon != null;
             if (spell.Icon != null)
                 _iconImage.color = Color.white;
-        }
-
-        /// <inheritdoc/>
-        public void OnPointerEnter(PointerEventData eventData)
-        {
-            if (_spell == null)
-                throw new InvalidOperationException("Sample spell entry must be bound before showing its tooltip.");
-
-            UI_TooltipWindow tooltip = UI_TooltipWindow.Instance;
-            if (tooltip == null)
-                throw new InvalidOperationException("Sample spell entry cannot show its tooltip because UI_TooltipWindow.Instance is unavailable.");
-
-            tooltip.Show(
-                _spell.DisplayName,
-                new UI_TooltipLine[]
-                {
-                    new UI_TooltipLine { text = new[] { _spell.Description } }
-                },
-                string.Empty,
-                _spell.Icon);
-            tooltip.SetPosition(transform);
-            _ownsTooltip = true;
-        }
-
-        /// <inheritdoc/>
-        public void OnPointerExit(PointerEventData eventData) => HideOwnedTooltip();
-
-        private void OnDisable() => HideOwnedTooltip();
-
-        private void HideOwnedTooltip()
-        {
-            if (!_ownsTooltip)
-                return;
-
-            _ownsTooltip = false;
-            if (UI_TooltipWindow.Instance != null)
-                UI_TooltipWindow.Instance.Hide();
         }
     }
 }

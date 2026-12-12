@@ -139,22 +139,12 @@ namespace Game.Client.UI
             base.OnPointerEnter(eventData);
 
             UIShaderProperties.SetHover(_graphics, true);
-
-            UI_TooltipWindow.Instance.Show(
-                _itemInstance != null ? ItemDefinitionLibrary.Instance.GetDefinition(_itemInstance.BaseItem.DefinitionID).DisplayName : "",
-                ItemTooltipFactory.GetOrCreateTooltip(_itemInstance),
-                _itemInstance != null ? ItemDefinitionLibrary.Instance.GetDefinition(_itemInstance.BaseItem.DefinitionID).Description : "",
-                _itemInstance != null ? ItemDefinitionLibrary.Instance.GetDefinition(_itemInstance.BaseItem.DefinitionID).Icon : null
-            );
-
-            UI_TooltipWindow.Instance.SetPosition(_graphics != null ? _graphics.rectTransform : transform, 0f);
         }
 
         /// <inheritdoc/>
         public override void OnPointerExit(UnityEngine.EventSystems.PointerEventData eventData)
         {
             base.OnPointerExit(eventData);
-            UI_TooltipWindow.Instance.HideImmediate();
             UIShaderProperties.SetHover(_graphics, false);
         }
 
@@ -215,8 +205,6 @@ namespace Game.Client.UI
         /// </summary>
         public void OnSlotBeginDrag(Vector2 position)
         {
-            UI_TooltipWindow.Instance.HideImmediate();
-
             var definition = ItemDefinitionLibrary.Instance.GetDefinition(_itemInstance.BaseItem.DefinitionID);
             UI_DragGhost.Instance.Show(definition.Icon);
             UI_DragGhost.Instance.UpdatePosition(position);

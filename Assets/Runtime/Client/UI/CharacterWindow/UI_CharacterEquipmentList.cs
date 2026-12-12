@@ -66,7 +66,6 @@ namespace Game.Client.UI.CharacterWindow
             ActorEndpoint.onPlayerActorAssigned += OnPlayerActorAssigned;
             ActorEndpoint.onActorOwnerChanged += OnActorOwnerChanged;
             CharacterEndpoint.onClientEquipmentUpdated += OnEquipmentUpdated;
-            _window.onHideWindow += DismissTooltips;
 
             OnPlayerActorAssigned(ClientAccountManager.PlayerActor);
         }
@@ -76,15 +75,10 @@ namespace Game.Client.UI.CharacterWindow
             ActorEndpoint.onPlayerActorAssigned -= OnPlayerActorAssigned;
             ActorEndpoint.onActorOwnerChanged -= OnActorOwnerChanged;
             CharacterEndpoint.onClientEquipmentUpdated -= OnEquipmentUpdated;
-            if (_window != null)
-                _window.onHideWindow -= DismissTooltips;
-
-            DismissTooltips();
         }
 
         private void OnPlayerActorAssigned(Actor actor)
         {
-            DismissTooltips();
             _boundActor = actor != null && ClientAccountManager.ActiveCharacter != null ? actor : null;
             _equipment = _boundActor != null ? _boundActor.GetComponent<PlayerEquipment>() : null;
 
@@ -110,15 +104,6 @@ namespace Game.Client.UI.CharacterWindow
                 Refresh();
         }
 
-        private void DismissTooltips()
-        {
-            foreach (var entry in currentEntries)
-            {
-                if (entry != null)
-                    ((UI_CharacterEquipmentEntry)entry).DismissTooltip();
-            }
-        }
-
         internal void RequestUnequip(ItemSlot slot, ItemInstance displayedItem)
         {
             if (_boundActor == null || _boundActor != ClientAccountManager.PlayerActor
@@ -140,18 +125,10 @@ namespace Game.Client.UI.CharacterWindow
         }
 
         /// <inheritdoc/>
-        public override void OnHide()
-        {
-            DismissTooltips();
-            base.OnHide();
-        }
-
-        /// <inheritdoc/>
         public void PopulateList(bool forceClear = false)
         {
             if (forceClear)
             {
-                DismissTooltips();
                 foreach (var entry in currentEntries)
                 {
                     entry.gameObject.SetActive(false);
