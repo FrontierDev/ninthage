@@ -45,9 +45,13 @@ namespace Game.Client.UI
         /// </summary>
         public void Refresh(ActorStatContainer statContainer)
         {
-            if (statDefinition != null && statContainer != null
+            if (statDefinition == null)
+                return;
+
+            if (statContainer != null
                 && statContainer.TryGetStat(statDefinition.DefinitionID, out var stat))
                 _currentValueText.text = stat.CurrentValue.ToString("0");
+
             if (UI_TooltipManager.Instance?.IsOwnedBy(this) == true)
                 ShowTooltip();
         }

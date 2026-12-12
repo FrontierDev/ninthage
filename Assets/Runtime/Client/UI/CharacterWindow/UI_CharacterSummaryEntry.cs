@@ -1,11 +1,11 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Globalization;
-using System.Text;
-using Game.Client.UI.Tooltip;
+﻿using Game.Client.UI.Tooltip;
 using Game.Client.Utility;
 using Game.Shared.Data;
 using Game.Shared.Runtime.Actors;
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;

@@ -1,11 +1,12 @@
-﻿using System;
-using System.Collections.Generic;
-using Game.Client.UI;
+﻿using Game.Client.UI;
+using Game.Client.UI.Tooltip;
 using Game.Shared;
 using Game.Shared.Data;
 using Game.Shared.Networking;
 using Game.Shared.Runtime.Actors;
 using PurrNet;
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Game.Client.UI.CharacterWindow
@@ -111,12 +112,8 @@ namespace Game.Client.UI.CharacterWindow
                 OnPlayerActorAssigned(null);
         }
 
-        private void DismissTooltips()
-        {
-            foreach (var entry in _entries)
-                if (entry != null)
-                    entry.DismissTooltip();
-        }
+        private void DismissTooltips() =>
+            UI_TooltipManager.Instance?.HideUnder(transform);
 
         /// <inheritdoc/>
         public override void OnShow()
