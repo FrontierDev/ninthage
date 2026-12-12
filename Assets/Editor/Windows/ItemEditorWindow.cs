@@ -3,7 +3,10 @@ using Game.Shared;
 using Game.Shared.Data;
 using Game.Shared.Runtime.Items;
 using Game.Shared.Utility;
+using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Text;
 using UnityEditor;
 using UnityEditorInternal;
@@ -16,6 +19,19 @@ namespace Game.Editor.Windows
     /// </summary>
     public class ItemEditorWindow : DataDefinitionEditorWindow<ItemDefinition, ItemDefinitionLibrary>
     {
+        private static readonly (string Label, string AttackID, string PowerID)[] OFFENCE_FAMILIES =
+        {
+            ("Melee", "melee_attack", "melee_ap"),
+            ("Ranged", "ranged_attack", "ranged_ap"),
+            ("Spell", "spell_attack", "spell_ap")
+        };
+
+        private static readonly string[] RESISTANCE_IDS =
+        {
+            "physical_resistance", "air_resistance", "earth_resistance",
+            "fire_resistance", "water_resistance", "spirit_resistance"
+        };
+
         private int selectedTemplateIndex;
 
         private GameConfiguration cachedGameConfig;
@@ -84,7 +100,8 @@ namespace Game.Editor.Windows
                     DrawInlineList("Valid Equipment Slots", property);
                     return true;
                 case "ItemStats":
-                    DrawStatsList("Stats", property);
+                    var itemType = (ItemType)property.serializedObject.FindProperty("_itemType").intValue;
+                    DrawStatsList(itemType == ItemType.Weapon || itemType == ItemType.Armor ? "Additional Stats" : "Stats", property);
                     return true;
                 case "ItemConditions":
                     EditorGUILayout.Space();
@@ -107,7 +124,21 @@ namespace Game.Editor.Windows
 
         protected override void DrawAfterDefinitionTab(string tab, SerializedObject serializedObject)
         {
-            if (tab == "General")
+            if (tab == "Equipment")
+            {
+                var itemType = (ItemType)serializedObject.FindProperty("_itemType").intValue;
+                if (itemType == ItemType.Weapon || itemType == ItemType.Armor)
+                {
+                    var library = GetAuthoringLibraryAsset<ActorStatDefinitionLibrary>();
+                    if (library == null)
+                        EditorGUILayout.HelpBox("Actor stat definition library is missing.", MessageType.Error);
+                    else if (itemType == ItemType.Weapon)
+                        DrawWeaponStats(serializedObject, library);
+                    else
+                        DrawArmourStats(serializedObject, library);
+                }
+            }
+            else if (tab == "General")
             {
                 EditorGUILayout.Space();
                 DrawItemPreview();
@@ -325,6 +356,276 @@ namespace Game.Editor.Windows
             return sb.ToString().TrimEnd();
         }
 
+        private static ActorStatDefinition GetStatDefinition(SerializedProperty entry)
+            => entry.FindPropertyRelative("_stat").objectReferenceValue as ActorStatDefinition;
+
+        private static string GetStatID(SerializedProperty entry) => GetStatDefinition(entry)?.DefinitionID;
+
+        private static float GetStatTotal(SerializedProperty stats, string statID)
+        {
+            float total = 0f;
+            for (int i = 0; i < stats.arraySize; i++)
+            {
+                var entry = stats.GetArrayElementAtIndex(i);
+                if (GetStatID(entry) == statID)
+                    total += entry.FindPropertyRelative("_value").floatValue;
+            }
+            return total;
+        }
+
+        private static int GetOffenceFamily(string statID)
+        {
+            for (int i = 0; i < OFFENCE_FAMILIES.Length; i++)
+                if (statID == OFFENCE_FAMILIES[i].AttackID || statID == OFFENCE_FAMILIES[i].PowerID)
+                    return i;
+            return -1;
+        }
+
+        private static bool IsResistance(string statID) => Array.IndexOf(RESISTANCE_IDS, statID) >= 0;
+
+        private static bool IsEquipmentStat(ItemType itemType, string statID) =>
+            itemType == ItemType.Weapon && GetOffenceFamily(statID) >= 0
+            || itemType == ItemType.Armor && (statID == "defence" || IsResistance(statID));
+
+        private static bool HasStat(SerializedProperty stats, string statID)
+        {
+            for (int i = 0; i < stats.arraySize; i++)
+                if (GetStatID(stats.GetArrayElementAtIndex(i)) == statID)
+                    return true;
+            return false;
+        }
+
+        private static void AddStat(SerializedProperty stats, ActorStatDefinition definition, float value)
+        {
+            int index = stats.arraySize;
+            stats.arraySize++;
+            var entry = stats.GetArrayElementAtIndex(index);
+            entry.FindPropertyRelative("_stat").objectReferenceValue = definition;
+            entry.FindPropertyRelative("_value").floatValue = value;
+        }
+
+        private static void RemoveStat(SerializedProperty stats, string statID)
+        {
+            for (int i = stats.arraySize - 1; i >= 0; i--)
+                if (GetStatID(stats.GetArrayElementAtIndex(i)) == statID)
+                    stats.DeleteArrayElementAtIndex(i);
+        }
+
+        private static void SetStatTotal(SerializedProperty stats, ActorStatDefinition definition, float value, bool keepZero)
+        {
+            int first = -1;
+            for (int i = 0; i < stats.arraySize; i++)
+                if (GetStatID(stats.GetArrayElementAtIndex(i)) == definition.DefinitionID && first < 0)
+                    first = i;
+
+            if (value == 0f && !keepZero)
+            {
+                RemoveStat(stats, definition.DefinitionID);
+                return;
+            }
+            if (first < 0)
+            {
+                AddStat(stats, definition, value);
+                return;
+            }
+            var entry = stats.GetArrayElementAtIndex(first);
+            entry.FindPropertyRelative("_stat").objectReferenceValue = definition;
+            entry.FindPropertyRelative("_value").floatValue = value;
+            for (int i = stats.arraySize - 1; i > first; i--)
+                if (GetStatID(stats.GetArrayElementAtIndex(i)) == definition.DefinitionID)
+                    stats.DeleteArrayElementAtIndex(i);
+        }
+
+        private static string GetStatClassification(ActorStatDefinition stat)
+        {
+            if (stat.CreatureBonusKind != ActorStatCreatureBonusKind.None)
+                return "Rare";
+            return stat.DefinitionID switch
+            {
+                "melee_attack" or "ranged_attack" or "spell_attack" or "defence"
+                    or "melee_ap" or "ranged_ap" or "spell_ap" or "healing_power"
+                    or "injury_healing" or "physical_resistance" => "Common",
+                "bonus_melee_defence" or "bonus_ranged_defence" or "bonus_spell_defence"
+                    or "air_resistance" or "earth_resistance" or "fire_resistance"
+                    or "water_resistance" or "spirit_resistance" or "hp_regen"
+                    or "mana_regen" or "dodge" or "parry" or "block" => "Uncommon",
+                "critical_damage" or "injury_recovery" => "Rare",
+                _ => null
+            };
+        }
+
+        private static void DrawStatValue(SerializedProperty stats, ActorStatDefinition definition, bool keepZero)
+        {
+            float previous = GetStatTotal(stats, definition.DefinitionID);
+            EditorGUI.BeginChangeCheck();
+            float value = EditorGUILayout.FloatField(definition.DisplayName, previous);
+            if (EditorGUI.EndChangeCheck())
+            {
+                if (float.IsNaN(value) || float.IsInfinity(value))
+                    EditorUtility.DisplayDialog("Invalid Stat Value", "Stat value must be finite; the previous value was retained.", "OK");
+                else
+                    SetStatTotal(stats, definition, value, keepZero);
+            }
+        }
+
+        private static ActorStatDefinition GetUniqueStatDefinition(ActorStatDefinitionLibrary library, string id)
+        {
+            int count = library.GetAllDefinitions().Count(stat => stat != null && stat.DefinitionID == id);
+            return count == 1 ? library.GetDefinition(id) : null;
+        }
+
+        private static int GetAuthoredFamily(SerializedProperty stats)
+        {
+            int family = -1;
+            for (int i = 0; i < OFFENCE_FAMILIES.Length; i++)
+            {
+                if (!HasStat(stats, OFFENCE_FAMILIES[i].AttackID) && !HasStat(stats, OFFENCE_FAMILIES[i].PowerID))
+                    continue;
+                if (family != -1) return -2;
+                family = i;
+            }
+            return family;
+        }
+
+        private static bool TrySetOffenceFamily(SerializedProperty stats, ActorStatDefinitionLibrary library, int currentFamily, int nextFamily)
+        {
+            if (currentFamily == nextFamily) return true;
+            ActorStatDefinition attack = null;
+            ActorStatDefinition power = null;
+            if (nextFamily >= 0)
+            {
+                attack = GetUniqueStatDefinition(library, OFFENCE_FAMILIES[nextFamily].AttackID);
+                power = GetUniqueStatDefinition(library, OFFENCE_FAMILIES[nextFamily].PowerID);
+                if (attack == null || power == null)
+                {
+                    EditorUtility.DisplayDialog("Change Attack Family", "The selected family requires unique Attack and Power definitions.", "OK");
+                    return false;
+                }
+            }
+            if (currentFamily != -1 && !EditorUtility.DisplayDialog("Change Attack Family",
+                "All previous Attack and Power entries will be replaced. Unrelated stats are preserved.", "Change", "Cancel"))
+                return false;
+
+            int sourceFamily = currentFamily == -2 ? nextFamily : currentFamily;
+            float attackValue = sourceFamily >= 0 ? GetStatTotal(stats, OFFENCE_FAMILIES[sourceFamily].AttackID) : 0f;
+            float powerValue = sourceFamily >= 0 ? GetStatTotal(stats, OFFENCE_FAMILIES[sourceFamily].PowerID) : 0f;
+            foreach (var family in OFFENCE_FAMILIES)
+            {
+                RemoveStat(stats, family.AttackID);
+                RemoveStat(stats, family.PowerID);
+            }
+            if (nextFamily >= 0)
+            {
+                AddStat(stats, attack, attackValue);
+                AddStat(stats, power, powerValue);
+            }
+            return true;
+        }
+
+        private void DrawWeaponStats(SerializedObject serializedObject, ActorStatDefinitionLibrary library)
+        {
+            var stats = serializedObject.FindProperty("_stats");
+            int family = GetAuthoredFamily(stats);
+            if (family == -2)
+                EditorGUILayout.HelpBox("Multiple attack families are present; select one to resolve them.", MessageType.Error);
+            string[] options = family == -2 ? new[] { "None", "Melee", "Ranged", "Spell", "Mixed — select a family" }
+                : new[] { "None", "Melee", "Ranged", "Spell" };
+            int selected = family == -2 ? 4 : family + 1;
+            EditorGUI.BeginChangeCheck();
+            int next = EditorGUILayout.Popup("Attack Family", selected, options);
+            if (EditorGUI.EndChangeCheck() && next != 4 && TrySetOffenceFamily(stats, library, family, next - 1))
+                family = GetAuthoredFamily(stats);
+            if (family < 0) return;
+
+            var attack = GetUniqueStatDefinition(library, OFFENCE_FAMILIES[family].AttackID);
+            var power = GetUniqueStatDefinition(library, OFFENCE_FAMILIES[family].PowerID);
+            if (attack == null || power == null)
+            {
+                EditorGUILayout.HelpBox("Attack family definitions are missing or ambiguous.", MessageType.Error);
+                return;
+            }
+            DrawStatValue(stats, attack, true);
+            DrawStatValue(stats, power, true);
+            float swing = serializedObject.FindProperty("_swingTimer").floatValue;
+            float powerValue = GetStatTotal(stats, OFFENCE_FAMILIES[family].PowerID);
+            if (swing > 0f && !float.IsNaN(swing) && !float.IsInfinity(swing))
+            {
+                EditorGUILayout.LabelField("Raw Swing Damage", (powerValue * swing / 3f).ToString("0.##", CultureInfo.InvariantCulture));
+                EditorGUILayout.LabelField("Derived DPS", (powerValue / 3f).ToString("0.##", CultureInfo.InvariantCulture));
+            }
+            else
+                EditorGUILayout.HelpBox("Swing interval must be positive and finite.", MessageType.Error);
+        }
+
+        private void DrawArmourStats(SerializedObject serializedObject, ActorStatDefinitionLibrary library)
+        {
+            var stats = serializedObject.FindProperty("_stats");
+            var defence = GetUniqueStatDefinition(library, "defence");
+            if (defence == null)
+                EditorGUILayout.HelpBox("Defence stat definition is missing or ambiguous.", MessageType.Error);
+            else
+                DrawStatValue(stats, defence, false);
+
+            var selected = RESISTANCE_IDS.Where(id => HasStat(stats, id)).ToList();
+            EditorGUILayout.LabelField($"Resistances: {selected.Count}/2", EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("Choose up to two distinct damage resistances.", MessageType.Info);
+            if (selected.Count > 2)
+            {
+                EditorGUILayout.HelpBox("More than two resistance types are authored; remove excess entries.", MessageType.Error);
+                foreach (string id in selected)
+                {
+                    EditorGUILayout.BeginHorizontal();
+                    EditorGUILayout.LabelField($"{id}: {GetStatTotal(stats, id).ToString("0.##", CultureInfo.InvariantCulture)}");
+                    bool remove = GUILayout.Button("Remove", GUILayout.Width(70));
+                    EditorGUILayout.EndHorizontal();
+                    if (remove) { RemoveStat(stats, id); return; }
+                }
+                return;
+            }
+            DrawResistance(stats, library, selected.Count > 0 ? selected[0] : null, selected.Count > 1 ? selected[1] : null, "Resistance 1");
+            selected = RESISTANCE_IDS.Where(id => HasStat(stats, id)).ToList();
+            DrawResistance(stats, library, selected.Count > 1 ? selected[1] : null, selected.Count > 0 ? selected[0] : null, "Resistance 2");
+        }
+
+        private static void DrawResistance(SerializedProperty stats, ActorStatDefinitionLibrary library, string currentID, string otherID, string label)
+        {
+            var ids = new List<string> { null };
+            var labels = new List<string> { "None" };
+            foreach (string id in RESISTANCE_IDS)
+            {
+                if (id == otherID) continue;
+                var definition = GetUniqueStatDefinition(library, id);
+                if (definition == null && id != currentID)
+                {
+                    EditorGUILayout.HelpBox($"Resistance definition '{id}' is missing or ambiguous and cannot be selected.", MessageType.Error);
+                    continue;
+                }
+                ids.Add(id);
+                labels.Add(definition != null ? definition.DisplayName : $"{id} (unavailable)");
+            }
+            int selected = ids.IndexOf(currentID);
+            EditorGUI.BeginChangeCheck();
+            int next = EditorGUILayout.Popup(label, selected, labels.ToArray());
+            if (EditorGUI.EndChangeCheck())
+            {
+                string nextID = ids[next];
+                var nextDefinition = nextID == null ? null : GetUniqueStatDefinition(library, nextID);
+                if (nextID == null || nextDefinition != null)
+                {
+                    float previous = currentID != null ? GetStatTotal(stats, currentID) : 0f;
+                    if (currentID != null) RemoveStat(stats, currentID);
+                    if (nextDefinition != null) AddStat(stats, nextDefinition, previous);
+                    currentID = nextID;
+                }
+            }
+            if (currentID == null) return;
+            var current = GetUniqueStatDefinition(library, currentID);
+            if (current == null)
+                EditorGUILayout.HelpBox($"Resistance definition '{currentID}' is missing or ambiguous; select None to remove it.", MessageType.Error);
+            else
+                DrawStatValue(stats, current, true);
+        }
+
         private void DrawStatTemplatePanel(SerializedObject serializedObject)
         {
             var library = ItemStatTemplateLibrary.Instance;
@@ -353,7 +654,7 @@ namespace Game.Editor.Windows
             EditorGUILayout.BeginHorizontal();
             selectedTemplateIndex = EditorGUILayout.Popup(selectedTemplateIndex, templateNames);
 
-            if (GUILayout.Button("Apply", GUILayout.Width(60)))
+            if (GUILayout.Button("Add Missing Stats", GUILayout.Width(130)))
             {
                 if (selectedTemplateIndex >= 0 && selectedTemplateIndex < templates.Count && templates[selectedTemplateIndex] != null)
                 {
@@ -366,27 +667,54 @@ namespace Game.Editor.Windows
         private void ApplyStatTemplate(SerializedObject serializedObject, ItemStatTemplate template)
         {
             var statsProp = serializedObject.FindProperty("_stats");
-            if (statsProp == null)
-                return;
-
-            statsProp.arraySize = template.Stats.Count;
-
-            for (int i = 0; i < template.Stats.Count; i++)
+            var itemType = (ItemType)serializedObject.FindProperty("_itemType").intValue;
+            var existing = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < statsProp.arraySize; i++)
             {
-                var entry = template.Stats[i];
-                var elementProp = statsProp.GetArrayElementAtIndex(i);
-
-                var statFieldProp = elementProp.FindPropertyRelative("_stat");
-                var valueFieldProp = elementProp.FindPropertyRelative("_value");
-
-                if (statFieldProp != null && valueFieldProp != null)
+                var definition = GetStatDefinition(statsProp.GetArrayElementAtIndex(i));
+                if (definition == null)
                 {
-                    statFieldProp.objectReferenceValue = entry.stat;
-                    valueFieldProp.floatValue = entry.value;
+                    EditorUtility.DisplayDialog("Add Missing Stats", "An existing stat reference is missing; resolve it first.", "OK");
+                    return;
                 }
+                existing.Add(definition.DefinitionID);
             }
-
-            serializedObject.ApplyModifiedProperties();
+            var combined = new HashSet<string>(existing, StringComparer.Ordinal);
+            var templateIDs = new HashSet<string>(StringComparer.Ordinal);
+            var missing = new List<ItemStatTemplate.StatEntry>();
+            int skipped = 0;
+            foreach (var entry in template.Stats)
+            {
+                if (entry == null || entry.stat == null || float.IsNaN(entry.value) || float.IsInfinity(entry.value)
+                    || !templateIDs.Add(entry.stat.DefinitionID))
+                {
+                    EditorUtility.DisplayDialog("Add Missing Stats", "The template has a missing, duplicate or nonfinite stat entry.", "OK");
+                    return;
+                }
+                if (existing.Contains(entry.stat.DefinitionID)) { skipped++; continue; }
+                if ((itemType == ItemType.Weapon || itemType == ItemType.Armor) && GetStatClassification(entry.stat) == null)
+                {
+                    EditorUtility.DisplayDialog("Add Missing Stats", $"Stat '{entry.stat.DefinitionID}' is not classified for equipment.", "OK");
+                    return;
+                }
+                combined.Add(entry.stat.DefinitionID);
+                missing.Add(entry);
+            }
+            if (combined.Count(IsResistance) > 2
+                || (itemType == ItemType.Weapon && combined.Select(GetOffenceFamily).Where(i => i >= 0).Distinct().Count() > 1))
+            {
+                EditorUtility.DisplayDialog("Add Missing Stats", "The combined stats exceed the resistance or weapon-family limit.", "OK");
+                return;
+            }
+            if (missing.Count == 0)
+            {
+                EditorUtility.DisplayDialog("Add Missing Stats", "No missing stats to add.", "OK");
+                return;
+            }
+            if (!EditorUtility.DisplayDialog("Add Missing Stats", $"Add {missing.Count} stat(s); skip {skipped} existing stat(s)?", "Add", "Cancel"))
+                return;
+            foreach (var entry in missing)
+                AddStat(statsProp, entry.stat, entry.value);
         }
 
         private void DrawStatPreview(SerializedObject serializedObject)
@@ -400,17 +728,18 @@ namespace Game.Editor.Windows
             var bgRect = EditorGUILayout.BeginVertical();
             EditorGUI.DrawRect(bgRect, new Color(0f, 0f, 0f, 0.08f));
 
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < statsProp.arraySize; i++)
             {
                 var element = statsProp.GetArrayElementAtIndex(i);
-                var statRef = element.FindPropertyRelative("_stat");
-                var valueProp = element.FindPropertyRelative("_value");
-
-                if (statRef == null || statRef.objectReferenceValue == null || valueProp == null)
+                var statDef = GetStatDefinition(element);
+                if (statDef == null)
+                {
+                    EditorGUILayout.HelpBox($"Stat entry {i + 1} has a missing definition.", MessageType.Error);
                     continue;
-
-                var statDef = (ActorStatDefinition)statRef.objectReferenceValue;
-                float rawValue = valueProp.floatValue;
+                }
+                if (!seen.Add(statDef.DefinitionID)) continue;
+                float rawValue = GetStatTotal(statsProp, statDef.DefinitionID);
 
                 EditorGUILayout.BeginHorizontal();
 
@@ -418,7 +747,9 @@ namespace Game.Editor.Windows
                 EditorGUILayout.LabelField(statDef.DisplayName, GUILayout.Width(150));
 
                 // Column 2: Raw value
-                EditorGUILayout.LabelField(rawValue.ToString("+#,0.##;-#,0.##;0"), GUILayout.Width(60));
+                string value = rawValue.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture);
+                if (statDef.DefinitionID == "critical_damage") value += "%";
+                EditorGUILayout.LabelField(value, GUILayout.Width(60));
 
                 EditorGUILayout.EndHorizontal();
 
@@ -483,6 +814,13 @@ namespace Game.Editor.Windows
                 return;
             }
 
+            var itemType = (ItemType)arrayProp.serializedObject.FindProperty("_itemType").intValue;
+            if (itemType == ItemType.Weapon || itemType == ItemType.Armor)
+            {
+                DrawAdditionalStats(arrayProp, itemType);
+                return;
+            }
+
             DrawInlineArrayHeader(label, arrayProp);
 
             if (arrayProp.arraySize == 0)
@@ -519,6 +857,90 @@ namespace Game.Editor.Windows
 
             EditorGUILayout.EndVertical();
             EditorGUI.indentLevel--;
+        }
+
+        private void DrawAdditionalStats(SerializedProperty stats, ItemType itemType)
+        {
+            EditorGUILayout.LabelField("Additional Stats", EditorStyles.boldLabel);
+            var library = GetAuthoringLibraryAsset<ActorStatDefinitionLibrary>();
+            var definitions = library != null ? library.GetAllDefinitions() : null;
+            if (library == null)
+                EditorGUILayout.HelpBox("Actor stat definition library is missing; new selections are unavailable.", MessageType.Error);
+            else
+            {
+                int resistanceCount = RESISTANCE_IDS.Count(id => HasStat(stats, id));
+                var candidates = definitions.Where(stat => stat != null
+                        && !IsEquipmentStat(itemType, stat.DefinitionID)
+                        && GetUniqueStatDefinition(library, stat.DefinitionID) == stat
+                        && GetStatClassification(stat) != null && !HasStat(stats, stat.DefinitionID)
+                        && (!IsResistance(stat.DefinitionID) || resistanceCount < 2))
+                    .OrderBy(stat => GetStatClassification(stat) == "Common" ? 0 : GetStatClassification(stat) == "Uncommon" ? 1 : 2)
+                    .ThenBy(stat => stat.DisplayName, StringComparer.Ordinal)
+                    .ThenBy(stat => stat.DefinitionID, StringComparer.Ordinal).ToList();
+                var options = new List<string> { "Add stat…" };
+                options.AddRange(candidates.Select(stat => $"{GetStatClassification(stat)} / {stat.DisplayName}"));
+                int choice = EditorGUILayout.Popup(0, options.ToArray());
+                if (choice > 0)
+                {
+                    AddStat(stats, candidates[choice - 1], 0f);
+                    return;
+                }
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < stats.arraySize; i++)
+            {
+                var entry = stats.GetArrayElementAtIndex(i);
+                var stat = GetStatDefinition(entry);
+                string id = stat != null ? stat.DefinitionID : null;
+                if (stat != null && IsEquipmentStat(itemType, id)) continue;
+                if (stat != null && !seen.Add(id)) continue;
+                if (stat == null || (library != null && GetUniqueStatDefinition(library, id) == null)
+                    || (stat != null && GetStatClassification(stat) == null))
+                {
+                    EditorGUILayout.BeginHorizontal();
+                    EditorGUILayout.LabelField(stat == null ? "Missing stat definition" : $"{stat.DisplayName} (unavailable)");
+                    float unavailableValue = stat == null ? entry.FindPropertyRelative("_value").floatValue : GetStatTotal(stats, id);
+                    EditorGUILayout.LabelField(unavailableValue.ToString("0.##", CultureInfo.InvariantCulture), GUILayout.Width(70));
+                    bool removeInvalid = DrawInlineRemoveButton();
+                    EditorGUILayout.EndHorizontal();
+                    EditorGUILayout.HelpBox("Resolve or explicitly remove this unavailable stat.", MessageType.Error);
+                    if (removeInvalid)
+                    {
+                        if (stat == null) stats.DeleteArrayElementAtIndex(i);
+                        else RemoveStat(stats, id);
+                        return;
+                    }
+                    continue;
+                }
+                EditorGUILayout.BeginHorizontal();
+                if (stat.Icon != null)
+                {
+                    var preview = AssetPreview.GetAssetPreview(stat.Icon);
+                    GUILayout.Label(preview != null ? preview : stat.Icon.texture, GUILayout.Width(24), GUILayout.Height(24));
+                }
+                string suffix = id == "critical_damage" ? " %" : id == "hp_regen" || id == "mana_regen" || id == "injury_recovery" ? " /5s" : "";
+                EditorGUILayout.LabelField($"{stat.DisplayName}{suffix} ({GetStatClassification(stat)})", GUILayout.MinWidth(150));
+                float previous = GetStatTotal(stats, id);
+                EditorGUI.BeginDisabledGroup(library == null);
+                EditorGUI.BeginChangeCheck();
+                float value = EditorGUILayout.FloatField(previous, GUILayout.Width(80));
+                bool changed = EditorGUI.EndChangeCheck();
+                EditorGUI.EndDisabledGroup();
+                bool remove = DrawInlineRemoveButton();
+                EditorGUILayout.EndHorizontal();
+                if (remove) { RemoveStat(stats, id); return; }
+                if (changed)
+                {
+                    if (float.IsNaN(value) || float.IsInfinity(value))
+                        EditorUtility.DisplayDialog("Invalid Stat Value", "Stat value must be finite; the previous value was retained.", "OK");
+                    else
+                    {
+                        SetStatTotal(stats, stat, value, true);
+                        return;
+                    }
+                }
+            }
         }
 
         private void DrawInlineList(string label, SerializedProperty arrayProp)
@@ -648,7 +1070,8 @@ namespace Game.Editor.Windows
 
         protected override void DrawListItem(ItemDefinition def, bool isSelected)
         {
-            bool isValid = def.Validate();
+            bool isValid = !string.IsNullOrEmpty(def.DefinitionID)
+                && def.Validate() && def.IsValid();
 
             var buttonStyle = new GUIStyle(GUI.skin.button);
             if (isSelected)

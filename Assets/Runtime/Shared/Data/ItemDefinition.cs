@@ -137,46 +137,46 @@ namespace Game.Shared.Data
 
         [DefinitionEditorField("Equipment", 10, 20, Section = "Unique Restrictions", SectionOrder = 20)]
         [SerializeField, FormerlySerializedAs("uniqueFlag")] private ItemUniqueFlag _uniqueFlag = ItemUniqueFlag.None;
-        [DefinitionEditorField("Equipment", 10, 20, Section = "Item Binding", SectionOrder = 30)]
+        [DefinitionEditorField("Trading", 30, 20, Section = "Item Binding", SectionOrder = 30)]
         [SerializeField, FormerlySerializedAs("bindingFlag")] private ItemBindingFlag _bindingFlag = ItemBindingFlag.None;
-        [DefinitionEditorField("Trading", 20, 20, Section = "Stacking", SectionOrder = 0)]
+        [DefinitionEditorField("Trading", 30, 20, Section = "Stacking", SectionOrder = 0)]
         [SerializeField, FormerlySerializedAs("canStack")] private bool _canStack = true;
-        [DefinitionEditorField("Trading", 20, 30, Section = "Stacking", SectionOrder = 0, ShowWhenField = nameof(_canStack), ShowWhenValues = new string[] { "true" })]
+        [DefinitionEditorField("Trading", 30, 30, Section = "Stacking", SectionOrder = 0, ShowWhenField = nameof(_canStack), ShowWhenValues = new string[] { "true" })]
         [SerializeField, FormerlySerializedAs("maxStackSize")] private int _maxStackSize = 99;
-        [DefinitionEditorField("Trading", 20, 20, Section = "Trading Rules", SectionOrder = 10)]
+        [DefinitionEditorField("Trading", 30, 20, Section = "Trading Rules", SectionOrder = 10)]
         [SerializeField, FormerlySerializedAs("canTrade")] private bool _canTrade = true;
-        [DefinitionEditorField("Trading", 20, 30, Section = "Trading Rules", SectionOrder = 10)]
+        [DefinitionEditorField("Trading", 30, 30, Section = "Trading Rules", SectionOrder = 10)]
         [SerializeField, FormerlySerializedAs("canSell")] private bool _canSell = true;
-        [DefinitionEditorField("Trading", 20, 40, Section = "Trading Rules", SectionOrder = 10, ShowWhenField = nameof(_canSell), ShowWhenValues = new string[] { "true" })]
+        [DefinitionEditorField("Trading", 30, 40, Section = "Trading Rules", SectionOrder = 10, ShowWhenField = nameof(_canSell), ShowWhenValues = new string[] { "true" })]
         [SerializeField, FormerlySerializedAs("sellPrice")] private int _sellPrice = 0;
-        [DefinitionEditorField("Trading", 20, 20, Section = "Modifications", SectionOrder = 20)]
+        [DefinitionEditorField("Trading", 30, 20, Section = "Modifications", SectionOrder = 20)]
         [SerializeField, FormerlySerializedAs("canDisenchant")] private bool _canDisenchant = true;
 
-        [DefinitionEditorField("Equipment", 10, 20, Section = "Item Type", SectionOrder = 10, Label = "Type")]
+        [DefinitionEditorField("General", 0, 15, Label = "Item Type")]
         [SerializeField, FormerlySerializedAs("itemType")] private ItemType _itemType = ItemType.None;
-        [DefinitionEditorField("Equipment", 10, 30, Section = "Item Type", SectionOrder = 10, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) })]
+        [DefinitionEditorField("Equipment", 10, 10, Section = "Equipment Configuration", SectionOrder = 0, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) }, Label = "Weapon Type")]
         [SerializeField, FormerlySerializedAs("weaponType")] private ItemWeaponType _weaponType = ItemWeaponType.None;
-        [DefinitionEditorField("Equipment", 10, 80, Section = "Item Type", SectionOrder = 10, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Armor) }, Label = "Armor Weight")]
+        [DefinitionEditorField("Equipment", 10, 15, Section = "Equipment Configuration", SectionOrder = 0, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Armor) }, Label = "Armour Weight")]
         [SerializeField, FormerlySerializedAs("armorWeight")] private ItemArmorWeightClass _armorWeight = ItemArmorWeightClass.Cosmetic;
 
-        [DefinitionEditorField("Equipment", 10, 40, Section = "Item Type", SectionOrder = 10, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) }, Label = "Two-Handed")]
+        [DefinitionEditorField("Equipment", 10, 20, Section = "Equipment Configuration", SectionOrder = 0, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) }, Label = "Two-Handed")]
         [SerializeField, FormerlySerializedAs("isTwoHanded")] private bool _isTwoHanded = false; // For weapons, indicates if it requires two hands to equip
-        [DefinitionEditorField("Equipment", 10, 50, Section = "Item Type", SectionOrder = 10, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) }, Label = "Damage Per Second")]
+        [DefinitionEditorField("Equipment", 10, 60, Section = "Equipment Configuration", SectionOrder = 0, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) }, Label = "Legacy DPS", Tooltip = "Still used by existing weapon-damage gameplay. Not the derived DPS shown in the tooltip.")]
         [SerializeField, FormerlySerializedAs("damagePerSecond")] private float _damagePerSecond = 0; // For weapons, the average damage it deals (used for stat calculations)
-        [DefinitionEditorField("Equipment", 10, 60, Section = "Item Type", SectionOrder = 10, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) }, Label = "Swing Timer (s)")]
+        [DefinitionEditorField("Equipment", 10, 50, Section = "Equipment Configuration", SectionOrder = 0, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) }, Label = "Swing Interval (s)")]
         [SerializeField, FormerlySerializedAs("swingTimer")] private float _swingTimer = 1.0f; // For weapons, the time in seconds between attacks (used for stat calculations)
-        [DefinitionEditorField("Equipment", 10, 70, Section = "Item Type", SectionOrder = 10, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) }, Label = "Damage School")]
+        [DefinitionEditorField("Equipment", 10, 40, Section = "Equipment Configuration", SectionOrder = 0, ShowWhenField = nameof(_itemType), ShowWhenValues = new string[] { nameof(ItemType.Weapon) }, Label = "Damage School")]
         [SerializeField, FormerlySerializedAs("damageSchool")] private DamageSchoolDefinition _damageSchool; // For weapons, the damage school it belongs to (used for stat calculations)
 
-        [DefinitionEditorField("Equipment", 10, 20, Section = "Equipment Configuration", SectionOrder = 0, Renderer = "ItemSlots")]
+        [DefinitionEditorField("Equipment", 10, 30, Section = "Equipment Configuration", SectionOrder = 0, Renderer = "ItemSlots")]
         [SerializeField, FormerlySerializedAs("validSlots")] private List<ItemSlot> _validSlots = new();
-        [DefinitionEditorField("Stats & Conditions", 30, 20, Renderer = "ItemStats")]
+        [DefinitionEditorField("Stats & Conditions", 20, 20, Renderer = "ItemStats")]
         [SerializeField, FormerlySerializedAs("stats")] private List<ItemStat> _stats = new();
 
-        [DefinitionEditorField("Stats & Conditions", 30, 25, Label = "Resource Capacity Bonuses")]
+        [DefinitionEditorField("Stats & Conditions", 20, 25, Label = "Resource Capacity Bonuses")]
         [SerializeField] private List<ResourceCapacityEntry> _resourceCapacityBonuses = new();
 
-        [DefinitionEditorField("Stats & Conditions", 30, 30, Renderer = "ItemConditions")]
+        [DefinitionEditorField("Stats & Conditions", 20, 30, Renderer = "ItemConditions")]
         [SerializeReference, FormerlySerializedAs("conditions")] private List<ConditionDefinition> _conditions = new();
 
         [SerializeField, FormerlySerializedAs("onEquipAction")] private Action _onEquipAction;
@@ -238,6 +238,27 @@ namespace Game.Shared.Data
         {
             if (!base.IsValid())
                 return false;
+
+            if (_itemType == ItemType.Weapon)
+            {
+                int family = 0;
+                foreach (var entry in _stats)
+                {
+                    int candidate = entry?.Stat?.DefinitionID switch
+                    {
+                        "melee_attack" or "melee_ap" => 1,
+                        "ranged_attack" or "ranged_ap" => 2,
+                        "spell_attack" or "spell_ap" => 3,
+                        _ => 0
+                    };
+
+                    if (candidate == 0)
+                        continue;
+                    if (family != 0 && family != candidate)
+                        return false;
+                    family = candidate;
+                }
+            }
 
             var resistances = new HashSet<string>(StringComparer.Ordinal);
             foreach (var entry in _stats)
