@@ -10,7 +10,6 @@ GameObject:
   m_Component:
   - component: {fileID: 8299045527364563788}
   - component: {fileID: 2005160073639797518}
-  - component: {fileID: 83822211821898017}
   - component: {fileID: 192295617232238672}
   - component: {fileID: 7964789792082863096}
   - component: {fileID: 4448491329702906398}
@@ -48,19 +47,6 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 939537572962122019}
   m_CullTransparentMesh: 1
---- !u!114 &83822211821898017
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 939537572962122019}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 1c73ac332ee70d449bb7c5cca14fb3ed, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Game.Client::Game.Client.UI.UI_TooltipSingleLine
-  lineText: {fileID: 192295617232238672}
 --- !u!114 &192295617232238672
 MonoBehaviour:
   m_ObjectHideFlags: 0
