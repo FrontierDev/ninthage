@@ -239,6 +239,25 @@ namespace Game.Shared.Data
             if (!base.IsValid())
                 return false;
 
+            var resistances = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entry in _stats)
+            {
+                string statID = entry?.Stat?.DefinitionID;
+                switch (statID)
+                {
+                    case "physical_resistance":
+                    case "air_resistance":
+                    case "earth_resistance":
+                    case "fire_resistance":
+                    case "water_resistance":
+                    case "spirit_resistance":
+                        resistances.Add(statID);
+                        if (resistances.Count > 2)
+                            return false;
+                        break;
+                }
+            }
+
             foreach (var entry in _resourceCapacityBonuses)
             {
                 if (entry == null || entry.Resource == null

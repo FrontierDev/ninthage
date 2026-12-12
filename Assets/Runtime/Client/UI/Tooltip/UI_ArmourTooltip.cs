@@ -5,134 +5,135 @@ using Game.Shared.Data;
 using Game.Shared.Runtime.Actors;
 using Game.Shared.Runtime.Items;
 using System;
-using System.Collections.Generic;
-using System.Text;
+using System.Globalization;
 using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace Game.Client.UI.Tooltip
 {
     /// <summary>Displays an armour item's defensive contributions.</summary>
     public sealed class UI_ArmourTooltip : UI_ItemTooltipContent
     {
-        [SerializeField] private UI_TooltipStatRow _defence;
-        [SerializeField] private UI_TooltipStatRow _parry;
-        [SerializeField] private UI_TooltipStatRow _block;
-        [SerializeField] private UI_TooltipStatRow _dodge;
-        [SerializeField] private UI_TooltipStatRow _physical;
-        [SerializeField] private UI_TooltipStatRow _air;
-        [SerializeField] private UI_TooltipStatRow _earth;
-        [SerializeField] private UI_TooltipStatRow _fire;
-        [SerializeField] private UI_TooltipStatRow _water;
-        [SerializeField] private UI_TooltipStatRow _spirit;
-        [SerializeField] private GameObject _activeDefenceGroup;
-        [SerializeField] private GameObject _resistanceGroup;
-        [SerializeField] private TMP_Text _additionalDefenceText;
+        private static readonly string[] RESISTANCE_IDS =
+        {
+            "physical_resistance",
+            "air_resistance",
+            "earth_resistance",
+            "fire_resistance",
+            "water_resistance",
+            "spirit_resistance"
+        };
+
+        [SerializeField] private GameObject _defensiveGroup;
+        [SerializeField] private GameObject _defenceGroup;
+        [SerializeField] private TMP_Text _defenceValueText;
+        [SerializeField] private GameObject _physicalResistanceGroup;
+        [SerializeField] private Image _physicalResistanceIcon;
+        [SerializeField] private TMP_Text _physicalResistanceValueText;
+        [SerializeField] private GameObject _additionalResistanceGroup;
+        [SerializeField] private Image _additionalResistanceIcon;
+        [SerializeField] private TMP_Text _additionalResistanceValueText;
+        [SerializeField] private TMP_Text _statsText;
 
 #if UNITY_EDITOR
         protected override void OnValidate()
         {
             base.OnValidate();
-            if (_activeDefenceGroup == null || _resistanceGroup == null || _additionalDefenceText == null
-                || _activeDefenceGroup == _resistanceGroup
-                || !_activeDefenceGroup.transform.IsChildOf(transform) || !_resistanceGroup.transform.IsChildOf(transform)
-                || _activeDefenceGroup.transform == transform || _resistanceGroup.transform == transform
-                || !_additionalDefenceText.transform.IsChildOf(transform) || _additionalDefenceText.transform == transform)
-            {
-                Debug.Error($"'{name}' requires owned defence groups and additional text.");
-                return;
-            }
-
-            var rows = new[] { _defence, _parry, _block, _dodge, _physical, _air, _earth, _fire, _water, _spirit };
-            var seen = new HashSet<UI_TooltipStatRow>();
-            foreach (var row in rows)
-            {
-                if (row == null || row.transform == transform || !row.transform.IsChildOf(transform) || !seen.Add(row))
-                {
-                    Debug.Error($"'{name}' requires ten distinct owned stat rows.");
-                    return;
-                }
-            }
-            if (!_parry.transform.IsChildOf(_activeDefenceGroup.transform)
-                || _parry.gameObject == _activeDefenceGroup || _block.gameObject == _activeDefenceGroup
-                || _dodge.gameObject == _activeDefenceGroup
-                || !_block.transform.IsChildOf(_activeDefenceGroup.transform)
-                || !_dodge.transform.IsChildOf(_activeDefenceGroup.transform)
-                || !_physical.transform.IsChildOf(_resistanceGroup.transform)
-                || _physical.gameObject == _resistanceGroup || _air.gameObject == _resistanceGroup
-                || _earth.gameObject == _resistanceGroup || _fire.gameObject == _resistanceGroup
-                || _water.gameObject == _resistanceGroup || _spirit.gameObject == _resistanceGroup
-                || !_air.transform.IsChildOf(_resistanceGroup.transform)
-                || !_earth.transform.IsChildOf(_resistanceGroup.transform)
-                || !_fire.transform.IsChildOf(_resistanceGroup.transform)
-                || !_water.transform.IsChildOf(_resistanceGroup.transform)
-                || !_spirit.transform.IsChildOf(_resistanceGroup.transform))
-                Debug.Error($"'{name}' requires active-defence and resistance rows in their groups.");
+            if (_defensiveGroup == null || _defenceGroup == null || _defenceValueText == null
+                || _physicalResistanceGroup == null || _physicalResistanceIcon == null || _physicalResistanceValueText == null
+                || _additionalResistanceGroup == null || _additionalResistanceIcon == null || _additionalResistanceValueText == null
+                || _statsText == null
+                || !_defensiveGroup.transform.IsChildOf(transform) || _defensiveGroup.transform == transform
+                || _defenceGroup.transform.parent != _defensiveGroup.transform
+                || _physicalResistanceGroup.transform.parent != _defensiveGroup.transform
+                || _additionalResistanceGroup.transform.parent != _defensiveGroup.transform
+                || _defenceGroup == _physicalResistanceGroup || _defenceGroup == _additionalResistanceGroup
+                || _physicalResistanceGroup == _additionalResistanceGroup
+                || !_defenceValueText.transform.IsChildOf(_defenceGroup.transform) || _defenceValueText.transform == _defenceGroup.transform
+                || !_physicalResistanceIcon.transform.IsChildOf(_physicalResistanceGroup.transform) || _physicalResistanceIcon.transform == _physicalResistanceGroup.transform
+                || !_physicalResistanceValueText.transform.IsChildOf(_physicalResistanceGroup.transform) || _physicalResistanceValueText.transform == _physicalResistanceGroup.transform
+                || !_additionalResistanceIcon.transform.IsChildOf(_additionalResistanceGroup.transform) || _additionalResistanceIcon.transform == _additionalResistanceGroup.transform
+                || !_additionalResistanceValueText.transform.IsChildOf(_additionalResistanceGroup.transform) || _additionalResistanceValueText.transform == _additionalResistanceGroup.transform
+                || !_statsText.transform.IsChildOf(transform) || _statsText.transform == transform
+                || _statsText.transform.IsChildOf(_defensiveGroup.transform)
+                || _defenceValueText == _physicalResistanceValueText || _defenceValueText == _additionalResistanceValueText || _defenceValueText == _statsText
+                || _physicalResistanceValueText == _additionalResistanceValueText || _physicalResistanceValueText == _statsText || _additionalResistanceValueText == _statsText)
+                Debug.Error($"'{name}' requires distinct owned armour fields.");
         }
 #endif
 
         internal override bool Bind(ItemInstance item, PlayerActor player)
         {
-            base.Bind(item, player);
+            bool dirty = base.Bind(item, player);
             var definition = item.BaseItem;
-            _defence.Bind(GetStatTotal(definition, "defence"));
-            float parry = GetStatTotal(definition, "parry");
-            float block = GetStatTotal(definition, "block");
-            float dodge = GetStatTotal(definition, "dodge");
-            _parry.Bind(parry);
-            _block.Bind(block);
-            _dodge.Bind(dodge);
-            _activeDefenceGroup.SetActive(parry != 0f || block != 0f || dodge != 0f);
-            float physical = GetStatTotal(definition, "physical_resistance");
-            float air = GetStatTotal(definition, "air_resistance");
-            float earth = GetStatTotal(definition, "earth_resistance");
-            float fire = GetStatTotal(definition, "fire_resistance");
-            float water = GetStatTotal(definition, "water_resistance");
-            float spirit = GetStatTotal(definition, "spirit_resistance");
-            _physical.Bind(physical);
-            _air.Bind(air);
-            _earth.Bind(earth);
-            _fire.Bind(fire);
-            _water.Bind(water);
-            _spirit.Bind(spirit);
-            _resistanceGroup.SetActive(physical != 0f || air != 0f || earth != 0f || fire != 0f || water != 0f || spirit != 0f);
-            BindAdditionalDefence(definition);
-            return true;
-        }
 
-        private void BindAdditionalDefence(ItemDefinition definition)
-        {
-            var body = new StringBuilder();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            string[] families = { "bonus_melee_defence", "bonus_ranged_defence", "bonus_spell_defence" };
-            foreach (string id in families)
+            float defence = GetStatTotal(definition, "defence");
+            _defenceValueText.text = defence != 0f
+                ? FormatSigned(defence) : string.Empty;
+            _defenceGroup.SetActive(defence != 0f);
+
+            string firstID = null;
+            string secondID = null;
+            float firstValue = 0f;
+            float secondValue = 0f;
+
+            foreach (string statID in RESISTANCE_IDS)
             {
-                foreach (var entry in definition.Stats)
+                float value = GetStatTotal(definition, statID);
+                if (value == 0f)
+                    continue;
+
+                if (firstID == null)
                 {
-                    if (entry.Stat.DefinitionID != id || !seen.Add(id))
-                        continue;
-                    float value = GetStatTotal(definition, id);
-                    if (value != 0f)
-                    {
-                        if (body.Length != 0) body.AppendLine();
-                        body.Append(entry.Stat.DisplayName).Append(": ").Append(FormatSigned(value));
-                    }
+                    firstID = statID;
+                    firstValue = value;
+                }
+                else
+                {
+                    secondID = statID;
+                    secondValue = value;
                 }
             }
 
-            var creatureStats = new List<ActorStatDefinition>();
-            foreach (var entry in definition.Stats)
-                if (entry.Stat.CreatureBonusKind == ActorStatCreatureBonusKind.Defence && seen.Add(entry.Stat.DefinitionID))
-                    creatureStats.Add(entry.Stat);
-            creatureStats.Sort((left, right) => string.CompareOrdinal(left.DefinitionID, right.DefinitionID));
-            foreach (var stat in creatureStats)
+            // One non-physical resistance occupies the additional slot.
+            // Two non-physical resistances use both slots, in canonical order.
+            if (firstID != null && firstID != RESISTANCE_IDS[0] && secondID == null)
             {
-                float value = GetStatTotal(definition, stat.DefinitionID);
-                if (value == 0f) continue;
-                if (body.Length != 0) body.AppendLine();
-                body.Append(stat.DisplayName).Append(": ").Append(FormatSigned(value));
+                secondID = firstID;
+                secondValue = firstValue;
+                firstID = null;
+                firstValue = 0f;
             }
-            TooltipText.Set(_additionalDefenceText, body.ToString());
+
+            BindResistance(_physicalResistanceGroup, _physicalResistanceIcon,
+                _physicalResistanceValueText, firstID, firstValue);
+            BindResistance(_additionalResistanceGroup, _additionalResistanceIcon,
+                _additionalResistanceValueText, secondID, secondValue);
+
+            _defensiveGroup.SetActive(defence != 0f || firstID != null || secondID != null);
+            BindStats(_statsText, definition, "defence", firstID, secondID);
+            return dirty;
+        }
+
+        private static void BindResistance(GameObject group, Image icon,
+            TMP_Text valueText, string statID, float value)
+        {
+            if (statID == null)
+            {
+                icon.sprite = null;
+                valueText.text = string.Empty;
+                group.SetActive(false);
+                return;
+            }
+
+            var stat = ActorStatDefinitionLibrary.Instance.GetDefinition(statID);
+            if (stat == null)
+                throw new InvalidOperationException($"Missing resistance stat definition '{statID}'.");
+
+            icon.sprite = stat.Icon;
+            valueText.text = value.ToString("0.##", CultureInfo.InvariantCulture);
+            group.SetActive(true);
         }
     }
 }

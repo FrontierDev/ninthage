@@ -5,9 +5,7 @@ using Game.Shared.Data;
 using Game.Shared.Runtime.Actors;
 using Game.Shared.Runtime.Items;
 using System;
-using System.Collections.Generic;
 using System.Globalization;
-using System.Text;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -108,35 +106,8 @@ namespace Game.Client.UI.Tooltip
 
             _offenceGroup.SetActive(hasFamily || validSwing);
 
-            BindStats(definition, hasFamily ? OFFENCE_FAMILIES[familyIndex].AttackID : null);
+            BindStats(_statsText, definition, hasFamily ? OFFENCE_FAMILIES[familyIndex].AttackID : null);
             return dirty;
-        }
-
-        private void BindStats(ItemDefinition definition, string attackID)
-        {
-            var body = new StringBuilder();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var entry in definition.Stats)
-            {
-                string statID = entry.Stat.DefinitionID;
-                if (statID == attackID || !seen.Add(statID))
-                    continue;
-
-                float value = GetStatTotal(definition, statID);
-                if (value == 0f)
-                    continue;
-
-                if (body.Length != 0)
-                    body.AppendLine();
-
-                body.Append(FormatSigned(value));
-                if (statID == "critical_damage")
-                    body.Append('%');
-
-                body.Append(' ').Append(entry.Stat.DisplayName);
-            }
-
-            TooltipText.Set(_statsText, body.ToString());
         }
     }
 }

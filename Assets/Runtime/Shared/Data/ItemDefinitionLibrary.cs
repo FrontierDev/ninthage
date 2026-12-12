@@ -31,6 +31,13 @@ namespace Game.Shared.Data
                 throw new ArgumentNullException(nameof(library));
             if (_instance != null)
                 throw new InvalidOperationException("ItemDefinitionLibrary is already initialized.");
+            if (!library.ValidateLibrary())
+            {
+                foreach (var definition in library.GetAllDefinitions())
+                    if (!definition.IsValid())
+                        throw new InvalidOperationException($"Invalid item definition '{definition.DefinitionID}'.");
+                throw new InvalidOperationException("ItemDefinitionLibrary contains duplicate definitions.");
+            }
 
             _instance = library;
         }

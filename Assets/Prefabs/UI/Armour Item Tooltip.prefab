@@ -1424,12 +1424,12 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 00badc329d5d4ecd8c2fb7df0282cb40, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Game.Client::Game.Client.UI.Tooltip.UI_ArmourTooltip
-  _nameText: {fileID: 0}
-  _categoryText: {fileID: 0}
-  _descriptionText: {fileID: 0}
-  _requirementsText: {fileID: 0}
-  _icon: {fileID: 0}
-  _skin: {fileID: 0}
+  _nameText: {fileID: 618867496175844521}
+  _categoryText: {fileID: 5498875589003950737}
+  _descriptionText: {fileID: 7833942956713027775}
+  _requirementsText: {fileID: 7258790445826103788}
+  _icon: {fileID: 1010600234951120634}
+  _skin: {fileID: 1351398671446070674}
   _defence: {fileID: 0}
   _parry: {fileID: 0}
   _block: {fileID: 0}
