@@ -385,7 +385,7 @@ Class-specific talent trees and ability lists may receive subordinate content do
 
 ## 6.5 Items, Equipment and Loot PDD — Existing
 
-Equipment progression uses direct Attack, Power, Defence, Injury Healing and other canonical stats; Common/Uncommon/Rare stat allowances constrain authoring independently of item rarity. Equipment supplies most Health; Mana targets 60% intrinsic/40% gear. Standard spells cost 8–10% of intrinsic Mana. Weapons cannot grant Health. Critical Damage is itemisable; independent Hit/Critical/Haste Ratings are not. Haste exists only as a flat percentage ability/aura/talent modifier independent of level, never an item stat.
+Equipment progression uses direct Attack, Power, Defence, Injury Healing and other canonical stats; weapons author base swing speed rather than independent damage or DPS, and weapon auto-attack damage follows the three-second Power reference (applicable Power * base swing interval / 3); Common/Uncommon/Rare stat allowances constrain authoring independently of item rarity. Equipment supplies most Health; Mana targets 60% intrinsic/40% gear. Standard spells cost 8–10% of intrinsic Mana. Weapons cannot grant Health. Critical Damage is itemisable; independent Hit/Critical/Haste Ratings are not. Haste exists only as a flat percentage ability/aura/talent modifier independent of level, never an item stat.
 
 **Document:**
 

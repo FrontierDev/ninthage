@@ -378,6 +378,10 @@ Weapons may carry Parry; weapons cannot grant Health but may grant Mana.
 
 The item system should avoid unnecessary stat/slot prohibitions unless a restriction exists for a clear mechanical reason.
 
+### 8.6 Weapon swing interval and derived damage
+
+A weapon authors a positive base swing interval in seconds (swing speed) and its applicable Attack and Power stats. Do not author an independent weapon damage or DPS value. For a weapon with applicable authored Power P and base swing interval S seconds, its derived raw swing damage contribution is P * S / 3; its unmodified derived DPS contribution is P / 3. At a three-second swing interval, swing damage equals Power. The Combat System PDD owns the actual auto-attack resolution and applicable Power selection. Item tooltips derive weapon-only magnitude from the item's own Power and base swing interval, never from the inspecting character's total Power. Do not budget the derived damage or DPS separately from Power.
+
 ---
 
 ## 9. Shields and Block
@@ -1331,7 +1335,7 @@ An item tooltip should present, as applicable:
 4. binding state;
 5. quest/unique-equipment state where applicable;
 6. equipment slot and type;
-7. intrinsic weapon/armour/shield properties;
+7. intrinsic weapon/armour/shield properties (weapon base swing speed and derived swing damage, not authored DPS);
 8. base statistics;
 9. requirements and proficiency conditions;
 10. passive/proc/active effects;
@@ -1423,7 +1427,7 @@ Where meaningful, show net differences for values such as:
 - direct combat statistics;
 - all six resistances;
 - Block;
-- weapon damage;
+- derived weapon swing damage and base swing speed, clearly distinguished from direct Power deltas;
 - other numeric intrinsic properties.
 
 Positive and negative changes should be visually distinguishable.
@@ -1634,7 +1638,7 @@ The remaining open work is primarily numerical balance or detailed UX/implementa
 - stat-budget curve;
 - slot weights;
 - armour scaling;
-- weapon damage/DPS/speed relationships;
+- weapon swing-speed distributions and rotation balance under the fixed three-second Power reference;
 - effect-budget costing.
 
 ### 35.2 Shields

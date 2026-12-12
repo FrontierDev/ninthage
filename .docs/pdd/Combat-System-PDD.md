@@ -453,6 +453,8 @@ The current implementation provides the correct baseline direction:
 
 Normal melee auto-attacks use the standard melee range rather than weapon-category-specific reach.
 
+For weapon auto-attacks, let P be the applicable Melee, Ranged or Spell Power for the swing and S be the weapon's unmodified authored swing interval in seconds. Raw swing damage before authored modifiers and combat resolution is P * S / 3. Thus a three-second swing deals raw damage equal to Power, and the corresponding uninterrupted unmodified DPS is P / 3. There is no separate authored weapon DPS or base weapon damage term. Use Power once; do not add a derived weapon damage term and then add the same Power again. Haste and other timer changes affect when swings execute, not the base swing interval used for this magnitude calculation. NPC-specific and unarmed attack authoring are not redefined by this weapon rule.
+
 The current implementation pauses auto-attacks while the actor is performing a non-instant cast/channel. This remains the baseline unless the Abilities/Class design later establishes a clear reason for a specific exception.
 
 The basic attack system should be extensible enough to support ranged weapon basic attacks where required by the final class/weapon design.
@@ -542,7 +544,7 @@ Provisional shared conversion M=R/(R+K); damage after mitigation = raw damage*(1
 
 ### 15.1 Ability magnitude
 
-Raw damage/healing = authored base magnitude + applicable Melee/Ranged/Spell/Healing Power * coefficient, then authored modifiers. Reference coefficient = unmodified authored duration / 2.5 seconds (2.5s = 1:1). Instant abilities, channels, periodic, AoE and hybrid effects need explicit coefficient budgets; prototype instant uses base GCD, channels distribute total duration coefficient. Auto-attacks use base weapon interval; swing replacement must not double-count the replaced auto-attack. Balance full rotations, including simultaneous autos and abilities, rather than assuming equal coefficients ensure equal throughput. Weapon tooltip magnitude must not double-count equipment Power. Haste does not increase base coefficients.
+For ordinary abilities, raw damage/healing = authored base magnitude + applicable Melee/Ranged/Spell/Healing Power * coefficient, then authored modifiers. Reference ability coefficient = unmodified authored duration / 2.5 seconds (2.5s = 1:1). Instant abilities, channels, periodic, AoE and hybrid effects need explicit coefficient budgets; prototype instant uses base GCD, channels distribute total duration coefficient. Weapon auto-attacks instead use the separate three-second Power reference in §10, with no independent base weapon damage term. Swing replacement must not double-count the replaced auto-attack. Balance full rotations, including simultaneous autos and abilities, rather than assuming equal coefficients ensure equal throughput. Weapon tooltip magnitude must not double-count equipment Power. Haste does not increase base coefficients.
 
 ---
 
@@ -1847,7 +1849,7 @@ The Combat system can be considered correctly implemented when the following are
 - Charges work where authored.
 - Auto-attacks do not trigger the GCD.
 - Auto-attacks wait rather than cancel when temporarily out of range.
-- Auto-attacks resolve through the ordinary combat-effect pipeline.
+- Auto-attacks resolve through the ordinary combat-effect pipeline. Weapon auto-attacks derive raw swing damage from applicable Power * base swing interval / 3, without an independent authored damage or DPS term.
 
 ### 50.5 Hit and damage
 
