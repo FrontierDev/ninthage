@@ -24,6 +24,21 @@ namespace Game.Client.UI.Tooltip
         [SerializeField] private TMP_Text _requirementsText;
         [SerializeField] private Image _icon;
         [SerializeField] private UI_Skin _skin;
+        private Material _iconMaterialInstance;
+
+        private void Awake()
+        {
+            _iconMaterialInstance = new Material(_icon.material);
+            _icon.material = _iconMaterialInstance;
+            UIShaderProperties.SetHover(_icon, false);
+            UIShaderProperties.SetPressed(_icon, false);
+        }
+
+        private void OnDestroy()
+        {
+            if (_iconMaterialInstance != null)
+                Destroy(_iconMaterialInstance);
+        }
 
 #if UNITY_EDITOR
         protected virtual void OnValidate()
@@ -40,6 +55,12 @@ namespace Game.Client.UI.Tooltip
                 || _categoryText == _descriptionText || _categoryText == _requirementsText
                 || _descriptionText == _requirementsText || _skin.Configuration == null)
                 Debug.Error($"'{name}' requires owned item fields and a configured skin.");
+
+            if (_icon != null && (_icon.material == null
+                || !_icon.material.HasProperty("_IconTex") || !_icon.material.HasProperty("_IconAmount")
+                || !_icon.material.HasProperty("_RarityColor") || !_icon.material.HasProperty("_RarityAmount")
+                || !_icon.material.HasProperty("_HoverAmount") || !_icon.material.HasProperty("_PressedAmount")))
+                Debug.Error($"'{name}' requires an icon material with slot shader properties.");
         }
 #endif
 
@@ -60,11 +81,15 @@ namespace Game.Client.UI.Tooltip
             var definition = item.BaseItem;
             TooltipText.Set(_nameText, definition.DisplayName);
             _nameText.color = RarityColor.GetColor(definition.Quality);
-            _icon.sprite = definition.Icon;
-            _icon.gameObject.SetActive(definition.Icon != null);
+            var texture = definition.Icon != null ? definition.Icon.texture : null;
+            UIShaderProperties.SetIcon(_icon, texture);
+            UIShaderProperties.SetIconVisible(_icon, texture != null);
+            UIShaderProperties.SetRarityColor(_icon, RarityColor.GetColor(definition.Quality));
+            UIShaderProperties.SetRarityVisible(_icon, texture != null);
+            _icon.gameObject.SetActive(texture != null);
             string category = definition.ItemType switch
             {
-                ItemType.Weapon => definition.WeaponType.ToString(),
+                ItemType.Weapon => GetWeaponCategory(definition),
                 ItemType.Armor => $"{definition.ArmorWeight} Armour",
                 ItemType.Consumable => "Consumable",
                 ItemType.Material => "Material",
@@ -88,6 +113,30 @@ namespace Game.Client.UI.Tooltip
             }
             TooltipText.Set(_requirementsText, requirements.ToString());
             return true;
+        }
+
+        private static string GetWeaponCategory(ItemDefinition definition)
+        {
+            string weaponType = definition.WeaponType.ToString();
+            if (definition.IsTwoHanded)
+                return $"Two-handed {weaponType.ToLowerInvariant()}";
+
+            bool mainHand = false;
+            bool offHand = false;
+            foreach (var slot in definition.ValidSlots)
+            {
+                if (slot == ItemSlot.MainHand)
+                    mainHand = true;
+                else if (slot == ItemSlot.OffHand)
+                    offHand = true;
+            }
+
+            if (mainHand && !offHand)
+                return $"One-handed {weaponType.ToLowerInvariant()}";
+            if (offHand && !mainHand)
+                return $"Off-hand {weaponType.ToLowerInvariant()}";
+
+            return weaponType;
         }
     }
 }

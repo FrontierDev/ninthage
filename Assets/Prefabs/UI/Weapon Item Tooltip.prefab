@@ -706,16 +706,18 @@ MonoBehaviour:
   _nameText: {fileID: 7176663317844922332}
   _categoryText: {fileID: 3351932279447176777}
   _descriptionText: {fileID: 8642383074186687216}
-  _requirementsText: {fileID: 0}
+  _requirementsText: {fileID: 467991862247140896}
   _icon: {fileID: 7986907538599925142}
   _skin: {fileID: 5899151900438141206}
   _offenceGroup: {fileID: 954802287545380448}
+  _attackGroup: {fileID: 7443081850256684265}
   _attackIcon: {fileID: 1037207179382399981}
   _attackValueText: {fileID: 4603880078553921582}
-  _powerValueText: {fileID: 3220854291438878432}
-  _familyLabelText: {fileID: 0}
-  _weaponDamageText: {fileID: 0}
-  _swingTimeText: {fileID: 0}
+  _weaponDamageRow: {fileID: 9023466370735089177}
+  _weaponDamageText: {fileID: 3220854291438878432}
+  _swingTimeRow: {fileID: 1634403342486194032}
+  _swingTimeText: {fileID: 9098804448477464766}
+  _statsText: {fileID: 1881657398387108604}
 --- !u!1 &2421838370182789091
 GameObject:
   m_ObjectHideFlags: 0
