@@ -10,7 +10,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 9334440df8eeda5429fdfdc21f7b395d, type: 3}
-  m_Name: Item_NewItem
+  m_Name: Item_test_2h
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ItemDefinition
   _definitionID: test_2h
   _displayName: Iron Greatsword
@@ -19,7 +19,7 @@ MonoBehaviour:
   _description: 
   _itemSetKey: 
   _uniqueFlag: 0
-  _bindingFlag: 0
+  _bindingFlag: 2
   _canStack: 0
   _maxStackSize: 99
   _canTrade: 1
@@ -30,13 +30,20 @@ MonoBehaviour:
   _weaponType: 1
   _armorWeight: 0
   _isTwoHanded: 1
-  _damagePerSecond: 4
   _swingTimer: 3.4
   _damageSchool: {fileID: 11400000, guid: ddb6f7b526f51d040a75c74efba6fa4a, type: 2}
   _validSlots: 0b000000
-  _stats: []
+  _stats:
+  - _stat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f001, type: 2}
+    _value: 2
+  - _stat: {fileID: 11400000, guid: 52b7c28d0182dc141b9da4fe0624a65c, type: 2}
+    _value: 8
+  - _stat: {fileID: 11400000, guid: 63c84aefdb7a4a12a147e51d3e71f025, type: 2}
+    _value: 2
+  _resourceCapacityBonuses: []
   _conditions:
   - rid: 8657688841039904849
+  - rid: 8657688981828534353
   references:
     version: 2
     RefIds:
@@ -44,3 +51,7 @@ MonoBehaviour:
       type: {class: Condition_ActorLevel, ns: Game.Shared.Data.Conditions, asm: Game.Shared}
       data:
         _requiredLevel: 13
+    - rid: 8657688981828534353
+      type: {class: Condition_PlayerClass, ns: Game.Shared.Data.Conditions, asm: Game.Shared}
+      data:
+        _requiredClass: {fileID: 11400000, guid: e778c78263f82994096e8236f8a7293d, type: 2}

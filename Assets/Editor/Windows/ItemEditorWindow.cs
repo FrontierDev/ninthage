@@ -148,24 +148,61 @@ namespace Game.Editor.Windows
                         DrawArmourStats(serializedObject, library);
                 }
             }
-            EditorGUILayout.Space(10);
-            DrawItemPreview(serializedObject);
+            if (tab == "General")
+            {
+                EditorGUILayout.Space(10);
+                DrawItemPreview(serializedObject);
+            }
         }
 
         private static void DrawPreviewIcon(Sprite sprite, float size)
         {
-            var rect = GUILayoutUtility.GetRect(size, size, GUILayout.Width(size), GUILayout.Height(size));
-            if (sprite == null) return;
+            var rect = GUILayoutUtility.GetRect(size, size,
+                GUILayout.Width(size), GUILayout.Height(size));
+            if (sprite == null || Event.current.type != EventType.Repaint)
+                return;
+
             var texture = AssetPreview.GetAssetPreview(sprite);
             GUI.DrawTexture(rect, texture != null ? texture : sprite.texture, ScaleMode.ScaleToFit);
         }
 
         private static void DrawPreviewStat(ActorStatDefinition stat, string value)
         {
-            EditorGUILayout.BeginVertical();
-            DrawPreviewIcon(stat.Icon, 32);
-            EditorGUILayout.LabelField(value, EditorStyles.centeredGreyMiniLabel);
+            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true));
+            EditorGUILayout.BeginHorizontal();
+            GUILayout.FlexibleSpace();
+            DrawPreviewIcon(stat.Icon, 36f);
+            GUILayout.FlexibleSpace();
+            EditorGUILayout.EndHorizontal();
+
+            GUILayout.Space(4f);
+            var valueStyle = GetPreviewTextStyle(14);
+            valueStyle.alignment = TextAnchor.MiddleCenter;
+            valueStyle.normal.textColor = Color.white;
+            EditorGUILayout.LabelField(value, valueStyle, GUILayout.ExpandWidth(true));
             EditorGUILayout.EndVertical();
+        }
+
+        private static GUIStyle GetPreviewTextStyle(int fontSize)
+        {
+            var style = new GUIStyle(EditorStyles.label)
+            {
+                fontSize = fontSize,
+                wordWrap = true,
+                richText = false
+            };
+            style.normal.textColor = new Color32(238, 238, 238, 255);
+            return style;
+        }
+
+        private static void DrawPreviewValue(string label, string value)
+        {
+            EditorGUILayout.BeginHorizontal();
+            EditorGUILayout.LabelField(label, GetPreviewTextStyle(12), GUILayout.ExpandWidth(true));
+            var valueStyle = GetPreviewTextStyle(14);
+            valueStyle.alignment = TextAnchor.MiddleRight;
+            EditorGUILayout.LabelField(value, valueStyle, GUILayout.Width(64f));
+            EditorGUILayout.EndHorizontal();
         }
 
         private static bool CanPreviewStats(ItemDefinition definition)
@@ -191,23 +228,56 @@ namespace Game.Editor.Windows
             if (serializedObject.hasModifiedProperties) Repaint();
             var definition = Selected;
             EditorGUILayout.LabelField("Item Preview", EditorStyles.boldLabel);
-            var background = EditorGUILayout.BeginVertical();
-            EditorGUI.DrawRect(background, new Color(0.15f, 0.15f, 0.15f, 1f));
+
             EditorGUILayout.BeginHorizontal();
-            var border = GUILayoutUtility.GetRect(68, 68, GUILayout.Width(68), GUILayout.Height(68));
-            EditorGUI.DrawRect(border, GetQualityColor(definition.Quality));
-            var icon = new Rect(border.x + 2, border.y + 2, 64, 64);
-            EditorGUI.DrawRect(icon, new Color(0.1f, 0.1f, 0.1f, 1f));
+            GUILayout.FlexibleSpace();
+
+            var panelStyle = new GUIStyle
+            {
+                padding = new RectOffset(12, 12, 12, 12)
+            };
+            var panel = EditorGUILayout.BeginVertical(panelStyle,
+                GUILayout.MaxWidth(340f), GUILayout.ExpandWidth(true));
+
+            if (Event.current.type == EventType.Repaint)
+            {
+                EditorGUI.DrawRect(panel, new Color32(69, 69, 69, 255));
+                EditorGUI.DrawRect(new Rect(panel.x + 1f, panel.y + 1f,
+                    panel.width - 2f, panel.height - 2f),
+                    new Color32(39, 39, 39, 255));
+            }
+
+            EditorGUILayout.BeginHorizontal();
             if (definition.Icon != null)
             {
-                var texture = AssetPreview.GetAssetPreview(definition.Icon);
-                GUI.DrawTexture(icon, texture != null ? texture : definition.Icon.texture, ScaleMode.ScaleToFit);
+                var border = GUILayoutUtility.GetRect(54f, 54f,
+                    GUILayout.Width(54f), GUILayout.Height(54f));
+                if (Event.current.type == EventType.Repaint)
+                {
+                    EditorGUI.DrawRect(border, GetQualityColor(definition.Quality));
+                    var icon = new Rect(border.x + 1f, border.y + 1f, 52f, 52f);
+                    EditorGUI.DrawRect(icon, new Color32(26, 26, 26, 255));
+                    var texture = AssetPreview.GetAssetPreview(definition.Icon);
+                    GUI.DrawTexture(icon, texture != null ? texture : definition.Icon.texture,
+                        ScaleMode.ScaleToFit);
+                }
+                GUILayout.Space(8f);
             }
-            EditorGUILayout.BeginVertical();
-            var nameStyle = new GUIStyle(EditorStyles.boldLabel) { fontSize = 16 };
+
+            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true));
+            var nameStyle = new GUIStyle(EditorStyles.boldLabel)
+            {
+                fontSize = 16,
+                wordWrap = true,
+                richText = false
+            };
             nameStyle.normal.textColor = GetQualityColor(definition.Quality);
-            EditorGUILayout.LabelField(string.IsNullOrWhiteSpace(definition.DisplayName) ? "(No Name)" : definition.DisplayName, nameStyle);
-            EditorGUILayout.LabelField(ItemTooltipPresentation.GetCategory(definition));
+            EditorGUILayout.LabelField(string.IsNullOrWhiteSpace(definition.DisplayName)
+                ? "(No Name)" : definition.DisplayName, nameStyle, GUILayout.ExpandWidth(true));
+
+            string category = ItemTooltipPresentation.GetCategory(definition);
+            if (!string.IsNullOrWhiteSpace(category))
+                EditorGUILayout.LabelField(category, GetPreviewTextStyle(11), GUILayout.ExpandWidth(true));
             EditorGUILayout.EndVertical();
             EditorGUILayout.EndHorizontal();
 
@@ -236,31 +306,48 @@ namespace Game.Editor.Windows
                     var (attackID, attack, power) = ItemTooltipPresentation.GetWeaponContribution(definition);
                     float swing = definition.SwingTimer;
                     bool validSwing = swing > 0f && !float.IsNaN(swing) && !float.IsInfinity(swing);
-                    EditorGUILayout.BeginHorizontal();
-                    if (attackID != null) DrawPreviewStatByID(library, attackID, ItemTooltipPresentation.FormatSigned(attack));
-                    EditorGUILayout.BeginVertical();
-                    if (attackID != null && validSwing)
-                        EditorGUILayout.LabelField("Damage", ItemTooltipPresentation.GetSwingDamage(power, swing).ToString("0.##", CultureInfo.InvariantCulture));
-                    if (validSwing)
-                        EditorGUILayout.LabelField("Speed", swing.ToString("0.0#", CultureInfo.InvariantCulture));
-                    EditorGUILayout.EndVertical();
-                    EditorGUILayout.EndHorizontal();
+                    if (attackID != null || validSwing)
+                    {
+                        GUILayout.Space(8f);
+                        EditorGUILayout.BeginHorizontal();
+                        if (attackID != null)
+                        {
+                            EditorGUILayout.BeginVertical(GUILayout.Width(64f));
+                            DrawPreviewStatByID(library, attackID, ItemTooltipPresentation.FormatSigned(attack));
+                            EditorGUILayout.EndVertical();
+                        }
+                        if (validSwing)
+                        {
+                            EditorGUILayout.BeginVertical(GUILayout.ExpandWidth(true));
+                            if (attackID != null)
+                                DrawPreviewValue("Attack damage", ItemTooltipPresentation.GetSwingDamage(power, swing).ToString("0.##", CultureInfo.InvariantCulture));
+                            DrawPreviewValue("Attack speed", swing.ToString("0.0#", CultureInfo.InvariantCulture));
+                            EditorGUILayout.EndVertical();
+                        }
+                        EditorGUILayout.EndHorizontal();
+                    }
                     statsText = ItemTooltipPresentation.GetStatsText(definition, attackID);
                 }
                 else
                 {
                     float defence = ItemTooltipPresentation.GetStatTotal(definition, "defence");
                     var (firstID, firstValue, secondID, secondValue) = ItemTooltipPresentation.GetResistanceContributions(definition);
-                    EditorGUILayout.BeginHorizontal();
-                    if (defence != 0f) DrawPreviewStatByID(library, "defence", ItemTooltipPresentation.FormatSigned(defence));
-                    if (firstID != null) DrawPreviewStatByID(library, firstID, firstValue.ToString("0.##", CultureInfo.InvariantCulture));
-                    if (secondID != null) DrawPreviewStatByID(library, secondID, secondValue.ToString("0.##", CultureInfo.InvariantCulture));
-                    EditorGUILayout.EndHorizontal();
+                    if (defence != 0f || firstID != null || secondID != null)
+                    {
+                        GUILayout.Space(8f);
+                        EditorGUILayout.BeginHorizontal();
+                        if (defence != 0f) DrawPreviewStatByID(library, "defence", ItemTooltipPresentation.FormatSigned(defence));
+                        if (firstID != null) DrawPreviewStatByID(library, firstID, firstValue.ToString("0.##", CultureInfo.InvariantCulture));
+                        if (secondID != null) DrawPreviewStatByID(library, secondID, secondValue.ToString("0.##", CultureInfo.InvariantCulture));
+                        EditorGUILayout.EndHorizontal();
+                    }
                     statsText = ItemTooltipPresentation.GetStatsText(definition, "defence", firstID, secondID);
                 }
             }
-            DrawPreviewText(statsText);
-            DrawPreviewResources(definition);
+            string resourceText = GetPreviewResourcesText(definition);
+            string body = string.IsNullOrWhiteSpace(resourceText) ? statsText
+                : string.IsNullOrWhiteSpace(statsText) ? resourceText
+                : resourceText + "\n" + statsText;
             var requirements = new StringBuilder();
             if (definition.Conditions != null)
                 foreach (var condition in definition.Conditions)
@@ -280,31 +367,57 @@ namespace Game.Editor.Windows
                     catch (NullReferenceException) { EditorGUILayout.HelpBox("Incomplete condition cannot be previewed.", MessageType.Error); }
                     catch (InvalidOperationException) { EditorGUILayout.HelpBox("Incomplete condition cannot be previewed.", MessageType.Error); }
                 }
-            DrawPreviewText(requirements.ToString());
-            DrawPreviewText(definition.Description);
+            bool hasBody = !string.IsNullOrWhiteSpace(body);
+            bool hasRequirements = requirements.Length > 0;
+            bool hasDescription = !string.IsNullOrWhiteSpace(definition.Description);
+            if (hasBody || hasRequirements)
+            {
+                DrawPreviewDivider();
+                DrawPreviewText(body, 14);
+                if (hasBody && hasRequirements)
+                    GUILayout.Space(8f);
+                DrawPreviewText(requirements.ToString(), 12);
+            }
+            if (hasDescription)
+            {
+                DrawPreviewDivider();
+                DrawPreviewText(definition.Description, 11);
+            }
             EditorGUILayout.EndVertical();
+            GUILayout.FlexibleSpace();
+            EditorGUILayout.EndHorizontal();
         }
 
-        private static void DrawPreviewText(string text)
+        private static void DrawPreviewDivider()
         {
-            if (string.IsNullOrWhiteSpace(text)) return;
-            var separator = EditorGUILayout.GetControlRect(false, 1);
-            EditorGUI.DrawRect(separator, new Color(0.5f, 0.5f, 0.5f, 0.4f));
-            EditorGUILayout.LabelField(text, EditorStyles.wordWrappedLabel);
+            GUILayout.Space(8f);
+            var rect = EditorGUILayout.GetControlRect(false, 1f);
+            if (Event.current.type == EventType.Repaint)
+                EditorGUI.DrawRect(rect, new Color32(113, 99, 68, 255));
+            GUILayout.Space(8f);
+        }
+
+        private static void DrawPreviewText(string text, int fontSize)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return;
+
+            EditorGUILayout.LabelField(text, GetPreviewTextStyle(fontSize),
+                GUILayout.ExpandWidth(true));
         }
 
         private static void DrawPreviewStatByID(ActorStatDefinitionLibrary library, string id, string value)
         {
-            var stat = library.GetDefinition(id);
+            var stat = GetUniqueStatDefinition(library, id);
             if (stat == null)
-                EditorGUILayout.HelpBox($"Stat definition '{id}' is missing.", MessageType.Error);
+                EditorGUILayout.HelpBox($"Stat definition '{id}' is missing or ambiguous.", MessageType.Error);
             else
                 DrawPreviewStat(stat, value);
         }
 
-        private void DrawPreviewResources(ItemDefinition definition)
+        private string GetPreviewResourcesText(ItemDefinition definition)
         {
-            if (definition.ResourceCapacityBonuses == null) return;
+            if (definition.ResourceCapacityBonuses == null) return string.Empty;
             var library = GetAuthoringLibraryAsset<ResourceDefinitionLibrary>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var rows = new StringBuilder();
@@ -337,9 +450,7 @@ namespace Game.Editor.Windows
                 if (rows.Length > 0) rows.AppendLine();
                 rows.Append(ItemTooltipPresentation.FormatSigned(total)).Append(' ').Append(entry.Resource.DisplayName);
             }
-            if (rows.Length == 0) return;
-            EditorGUILayout.LabelField("Resource Capacity", EditorStyles.boldLabel);
-            DrawPreviewText(rows.ToString());
+            return rows.ToString();
         }
 
         private static ResourceDefinition GetResourceDefinition(SerializedProperty entry)
