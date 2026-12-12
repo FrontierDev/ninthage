@@ -15,6 +15,7 @@ namespace Game.Client.UI.Tooltip
         private const float SOURCE_GAP = 4f;
         private static UI_TooltipManager _instance;
         [SerializeField] private UI_SimpleTooltip _simpleTooltip;
+        [SerializeField] private UI_TargetTooltip _targetTooltip;
 
         private readonly Vector3[] _sourceCorners = new Vector3[4];
         private RectTransform _root;
@@ -44,6 +45,19 @@ namespace Game.Client.UI.Tooltip
                 Debug.Error(
                     $"'{name}' requires the simple tooltip to be a direct RectTransform child.");
             }
+
+            if (_targetTooltip == null)
+            {
+                Debug.Error($"'{name}' requires a target tooltip.");
+                return;
+            }
+
+            if (_targetTooltip.transform is not RectTransform
+                || _targetTooltip.transform.parent != transform)
+            {
+                Debug.Error(
+                    $"'{name}' requires the target tooltip to be a direct RectTransform child.");
+            }
         }
 #endif
 
@@ -58,8 +72,11 @@ namespace Game.Client.UI.Tooltip
 
             _root = (RectTransform)transform;
             InitializeSurface(_simpleTooltip.Group);
+            InitializeSurface(_targetTooltip.Group);
             _instance = this;
             ActorEndpoint.onPlayerActorAssigned += OnPlayerActorAssigned;
+            ActorEndpoint.onClientHoveredActorChanged += OnHoveredActorChanged;
+            ActorEndpoint.onActorDespawned += OnActorDespawned;
         }
 
         private void InitializeSurface(CanvasGroup group)
@@ -70,6 +87,21 @@ namespace Game.Client.UI.Tooltip
         }
 
         private void OnPlayerActorAssigned(Actor actor) => HideAll();
+        private void OnHoveredActorChanged(Actor actor)
+        {
+            if (!isActiveAndEnabled)
+                return;
+            if (actor == null)
+            {
+                if (_visibleGroup == _targetTooltip.Group)
+                    HideAll();
+                return;
+            }
+            bool dirty = _targetTooltip.Bind(actor);
+            ShowTooltip(actor, null, _targetTooltip.Group, dirty, true);
+        }
+
+        private void OnActorDespawned(Actor actor) => Hide(actor);
         private void OnDisable() => HideAll();
 
         private void OnDestroy()
@@ -77,6 +109,8 @@ namespace Game.Client.UI.Tooltip
             if (_instance != this)
                 return;
             ActorEndpoint.onPlayerActorAssigned -= OnPlayerActorAssigned;
+            ActorEndpoint.onClientHoveredActorChanged -= OnHoveredActorChanged;
+            ActorEndpoint.onActorDespawned -= OnActorDespawned;
             _instance = null;
         }
 

@@ -178,6 +178,8 @@ namespace Game.Client
         {
             if (_currentMode == mode) return;
             _currentMode = mode;
+            if (mode != InputMode.GameplayMovement)
+                ActorEndpoint.onClientHoveredActorChanged?.Invoke(null);
 
             _gameplayMap.Disable();
             _uiNavMap.Disable();
@@ -210,19 +212,22 @@ namespace Game.Client
             onMovementInput?.Invoke(_moveAction.ReadValue<Vector2>());
 
             bool pointerOverUI = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
-            if (pointerOverUI) return;
+            if (pointerOverUI || Camera.main == null || Mouse.current == null)
+            {
+                ActorEndpoint.onClientHoveredActorChanged?.Invoke(null);
+                return;
+            }
 
             var ray = Camera.main.ScreenPointToRay(Mouse.current.position.ReadValue());
 
-            Game.Shared.Runtime.IInteractable interactable = null;
+            IInteractable interactable = null;
             if (Physics.Raycast(ray, out RaycastHit hit))
-            {
-                interactable = hit.collider.GetComponent<Game.Shared.Runtime.IInteractable>();
-                if (interactable != null)
-                    interactable.OnPointerEnter(ClientAccountManager.PlayerActor);
-                else
-                    ActorEndpoint.onClientHoveredActorChanged?.Invoke(null);
-            }
+                interactable = hit.collider.GetComponent<IInteractable>();
+
+            if (interactable != null)
+                interactable.OnPointerEnter(ClientAccountManager.PlayerActor);
+            if (!(interactable is Actor))
+                ActorEndpoint.onClientHoveredActorChanged?.Invoke(null);
 
             if (Mouse.current.leftButton.wasPressedThisFrame)
             {
