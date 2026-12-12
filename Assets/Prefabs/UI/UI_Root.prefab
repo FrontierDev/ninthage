@@ -20951,7 +20951,6 @@ GameObject:
   - component: {fileID: 2182843717987738245}
   - component: {fileID: 5441192740081177893}
   - component: {fileID: 3229707575651461368}
-  - component: {fileID: 8878502152499410132}
   - component: {fileID: 7234156769712047900}
   - component: {fileID: 3558421659196910921}
   m_Layer: 5
@@ -20976,11 +20975,11 @@ RectTransform:
   - {fileID: 4027119319004452543}
   m_Father: {fileID: 70521124339902696}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
-  m_AnchorMin: {x: 1, y: 0}
-  m_AnchorMax: {x: 1, y: 0}
-  m_AnchoredPosition: {x: -32, y: 80}
-  m_SizeDelta: {x: 0, y: 0}
-  m_Pivot: {x: 1, y: 0}
+  m_AnchorMin: {x: 0.5, y: 0.5}
+  m_AnchorMax: {x: 0.5, y: 0.5}
+  m_AnchoredPosition: {x: 0, y: 0}
+  m_SizeDelta: {x: 320, y: 0}
+  m_Pivot: {x: 0, y: 1}
 --- !u!225 &2182843717987738245
 CanvasGroup:
   m_ObjectHideFlags: 0
@@ -21031,20 +21030,6 @@ MonoBehaviour:
   m_FillOrigin: 0
   m_UseSpriteMesh: 0
   m_PixelsPerUnitMultiplier: 1
---- !u!114 &8878502152499410132
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 2090429956651927799}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 3245ec927659c4140ac4f8d17403cc18, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.ContentSizeFitter
-  m_HorizontalFit: 2
-  m_VerticalFit: 2
 --- !u!114 &7234156769712047900
 MonoBehaviour:
   m_ObjectHideFlags: 0
