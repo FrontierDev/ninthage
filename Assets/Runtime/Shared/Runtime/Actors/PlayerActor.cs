@@ -25,6 +25,10 @@ namespace Game.Shared.Runtime.Actors
         [SerializeField] public readonly SyncVar<string> raceID = new();
         [SerializeField] public readonly SyncVar<string> characterName = new();
         [SerializeField] public readonly SyncVar<string> PVPFactionID = new();
+        [SerializeField] private readonly SyncVar<string> _title = new();
+
+        /// <summary>Gets the character title replicated to this actor's observers.</summary>
+        public string Title => _title.value ?? string.Empty;
 
         // This is done on the SERVER.
         public void SetCharacterData(CharacterData data)
@@ -45,6 +49,7 @@ namespace Game.Shared.Runtime.Actors
                 classID.value = data.ClassID;
                 raceID.value = data.RaceID;
                 characterName.value = data.Name;
+                _title.value = data.Title ?? string.Empty;
             PVPFactionID.value = data.PVPFactionID;
 
                 GetComponent<ActorSpellcaster>().LoadKnownSpells(data.KnownSpellIDs);
