@@ -9,6 +9,8 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>Stores spatially variable coastal conditioning parameters, excluding global sea level.</summary>
     public readonly struct CoastalProfile
     {
+        /// <summary>Maximum local shelf width in metres at the current world scale.</summary>
+        public const float MAX_SHELF_WIDTH = 256f;
         internal readonly Vector4 Values;
 
         /// <summary>Creates a coastal profile.</summary>
@@ -16,15 +18,15 @@ namespace Game.Editor.WorldEditorV2.Data
             => Values = new Vector4(freeboard, landWidth, depth, shelfWidth);
 
         /// <summary>Gets a sandy-coast starting profile.</summary>
-        public static CoastalProfile Sandy => new(0.5f, 250f, 30f, 1500f);
+        public static CoastalProfile Sandy => new(0.5f, 250f, 30f, MAX_SHELF_WIDTH);
         /// <summary>Gets a rocky-coast starting profile.</summary>
-        public static CoastalProfile Rocky => new(2f, 100f, 80f, 400f);
+        public static CoastalProfile Rocky => new(2f, 100f, 80f, 128f);
         /// <summary>Gets a high-coast starting profile (does not generate cliffs).</summary>
-        public static CoastalProfile Cliff => new(5f, 64f, 100f, 200f);
+        public static CoastalProfile Cliff => new(5f, 64f, 100f, 64f);
         /// <summary>Gets a low-relief wetland starting profile.</summary>
-        public static CoastalProfile Wetland => new(0.25f, 500f, 5f, 2000f);
+        public static CoastalProfile Wetland => new(0.25f, 500f, 5f, MAX_SHELF_WIDTH);
         /// <summary>Gets a mountainous-inlet starting profile.</summary>
-        public static CoastalProfile Inlet => new(1f, 64f, 150f, 300f);
+        public static CoastalProfile Inlet => new(1f, 64f, 150f, 96f);
         /// <summary>Gets the freeboard in metres.</summary>
         public float Freeboard => Values.x;
         /// <summary>Gets the inland blend width in metres.</summary>
@@ -247,17 +249,131 @@ namespace Game.Editor.WorldEditorV2.Data
             return t * t * (3f - 2f * t);
         }
 
+        private sealed class ConnectedTerrainSearch
+        {
+            private const double CONTEXT_RADIUS = 2000d;
+            private const double NEAR_RADIUS = 600d;
+            private const int MAX_WINDOW_SAMPLES = 262144;
+
+            private readonly AlignedHeightfields _source;
+            private readonly byte[] _classes;
+            private readonly int _rx, _rz, _width, _depth;
+            private readonly double[] _distance, _weight;
+            private readonly int[] _visited, _queue;
+            private readonly Dictionary<int, Vector2> _cache = new();
+            private int _stamp;
+
+            public ConnectedTerrainSearch(AlignedHeightfields source, byte[] classes)
+            {
+                _source = source;
+                _classes = classes;
+                _rx = (int)Math.Min(source.Width - 1d,
+                    Math.Ceiling(CONTEXT_RADIUS / source.SpacingX));
+                _rz = (int)Math.Min(source.Depth - 1d,
+                    Math.Ceiling(CONTEXT_RADIUS / source.SpacingZ));
+                _width = checked(2 * _rx + 1);
+                _depth = checked(2 * _rz + 1);
+                var count = (long)_width * _depth;
+                if (count > MAX_WINDOW_SAMPLES)
+                    throw new InvalidDataException(
+                        "Coastal context search exceeds the supported native-grid window size.");
+                var size = (int)count;
+                _distance = new double[size];
+                _weight = new double[size];
+                _visited = new int[size];
+                _queue = new int[size];
+
+                for (var i = 0; i < size; i++)
+                {
+                    var dx = (i % _width - _rx) * source.SpacingX;
+                    var dz = (i / _width - _rz) * source.SpacingZ;
+                    var d = Math.Sqrt(dx * dx + dz * dz);
+                    _distance[i] = d;
+                    var taper = Math.Max(0d, 1d - d / CONTEXT_RADIUS);
+                    _weight[i] = taper * taper;
+                }
+            }
+
+            // X: distance-weighted broad flatness; Y: nearshore flatness.
+            public Vector2 Measure(int land)
+            {
+                if (_cache.TryGetValue(land, out var cached)) return cached;
+                if (_classes[land] != CoastlineConditionedFields.LAND)
+                    throw new InvalidDataException("Coastal context must start on land.");
+
+                var w = _source.Width;
+                var h = _source.Depth;
+                var originX = land % w;
+                var originZ = land / w;
+                var initial = _source.GetElevation(originX, originZ);
+                var centre = _rz * _width + _rx;
+                var stamp = ++_stamp;
+                var head = 0;
+                var tail = 1;
+                _visited[centre] = stamp;
+                _queue[0] = centre;
+
+                double flat = 0d, total = 0d, nearFlat = 0d;
+                var nearCount = 0;
+
+                void Visit(int index)
+                {
+                    if (_visited[index] == stamp) return;
+                    _visited[index] = stamp;
+                    if (_distance[index] > CONTEXT_RADIUS) return;
+                    var x = originX + index % _width - _rx;
+                    var z = originZ + index / _width - _rz;
+                    if ((uint)x >= (uint)w || (uint)z >= (uint)h
+                        || _classes[z * w + x] != CoastlineConditionedFields.LAND)
+                        return;
+                    _queue[tail++] = index;
+                }
+
+                while (head < tail)
+                {
+                    var index = _queue[head++];
+                    var localX = index % _width;
+                    var localZ = index / _width;
+                    var x = originX + localX - _rx;
+                    var z = originZ + localZ - _rz;
+                    var rise = Mathf.Max(0f, _source.GetElevation(x, z) - initial);
+                    var weight = _weight[index];
+
+                    // Approximate 8 m source quantisation: one increment is
+                    // tolerated; several increments of rise are contrary evidence.
+                    flat += weight * (1f - Smooth(rise, 8f, 30f));
+                    total += weight;
+                    if (_distance[index] <= NEAR_RADIUS)
+                    {
+                        nearFlat += 1f - Smooth(rise, 8f, 25f);
+                        nearCount++;
+                    }
+
+                    if (localX > 0) Visit(index - 1);
+                    if (localX + 1 < _width) Visit(index + 1);
+                    if (localZ > 0) Visit(index - _width);
+                    if (localZ + 1 < _depth) Visit(index + _width);
+                }
+
+                // The centre contributes positive weight and belongs to both
+                // domains. Denominators cannot be zero for a valid land start.
+                var result = new Vector2((float)(flat / total),
+                    (float)(nearFlat / nearCount));
+                _cache.Add(land, result);
+                return result;
+            }
+        }
+
         private readonly struct Ray
         {
             public readonly double Length;
-            public readonly float Relief, Gradient, Hinterland;
+            public readonly float Relief, Gradient;
 
-            public Ray(double length, float relief, float gradient, float hinterland)
+            public Ray(double length, float relief, float gradient)
             {
                 Length = length;
                 Relief = relief;
                 Gradient = gradient;
-                Hinterland = hinterland;
             }
         }
 
@@ -280,7 +396,6 @@ namespace Game.Editor.WorldEditorV2.Data
             var initial = type == CoastlineConditionedFields.LAND ? Source.GetElevation(x, z) : 0f;
             var min = initial;
             var max = initial;
-            var hinterland = 0f;
             while (travelled < limit)
             {
                 if ((uint)x >= (uint)w || (uint)z >= (uint)h)
@@ -294,10 +409,6 @@ namespace Game.Editor.WorldEditorV2.Data
                     var height = Source.GetElevation(x, z);
                     min = Mathf.Min(min, height);
                     max = Mathf.Max(max, height);
-                    var rise = Mathf.Max(0f, height - initial);
-                    var proximity = 1f - 0.5f * Smooth((float)travelled, 500f, 2000f);
-                    var evidence = Smooth(rise, 50f, 200f) * proximity;
-                    hinterland = Mathf.Max(hinterland, evidence);
                 }
                 var next = Math.Min(nextX, nextZ);
                 if (next >= limit) { travelled = limit; break; }
@@ -320,8 +431,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 else { z += stepZ; nextZ += tz; }
             }
             return new Ray(travelled, max - min,
-                (float)(Math.Max(0f, max - initial) / Math.Max(100d, travelled)),
-                hinterland);
+                (float)(Math.Max(0f, max - initial) / Math.Max(100d, travelled)));
         }
 
         private struct Signals
@@ -329,10 +439,11 @@ namespace Game.Editor.WorldEditorV2.Data
             // Height above sea, uphill gradient, relief, open-water fetch.
             public Vector4 Metrics;
             public float LandReach;
-            public float Hinterland;
+            // Distance-weighted broad and nearshore flatness.
+            public Vector2 Flatness;
         }
 
-        private Signals Measure(int id, float sea)
+        private Signals Measure(int id, float sea, ConnectedTerrainSearch terrain)
         {
             var n = _nodes[id];
             var ocean = IsOcean(_classes, n.A) ? n.A : n.B;
@@ -364,43 +475,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 reach += (float)inland.Length;
                 fetch += (float)seaward.Length;
             }
-            const int contextRays = 9;
-            const double contextReach = 2000d;
-            var contextSum = 0f;
-            var strongest = 0f;
-            var secondStrongest = 0f;
-
-            for (var k = 0; k < contextRays; k++)
-            {
-                var angle = (-70d + 140d * k / (contextRays - 1)) * Math.PI / 180d;
-                var c = Math.Cos(angle);
-                var s = Math.Sin(angle);
-                var rx = dx * c - dz * s;
-                var rz = dz * c + dx * s;
-                var ray = TraceRay(land, rx, rz, contextReach,
-                    CoastlineConditionedFields.LAND);
-                var evidence = ray.Hinterland;
-                contextSum += evidence;
-
-                if (evidence > strongest)
-                {
-                    secondStrongest = strongest;
-                    strongest = evidence;
-                }
-                else if (evidence > secondStrongest)
-                {
-                    secondStrongest = evidence;
-                }
-            }
-
-            var hinterland = Mathf.Max(contextSum / contextRays,
-                0.9f * secondStrongest);
             return new Signals
             {
                 Metrics = new Vector4(Mathf.Max(0f, Source.GetElevation(lx, lz) - sea),
                     gradient / 5f, relief / 5f, fetch / 5f),
                 LandReach = reach / 5f,
-                Hinterland = hinterland
+                Flatness = terrain.Measure(land)
             };
         }
 
@@ -411,7 +491,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var radius = chain.Closed ? Math.Min(400d, chain.Length * 0.5d) : 400d;
             var sum = raw[id].Metrics;
             var reach = raw[id].LandReach;
-            var hinterland = raw[id].Hinterland;
+            var flatness = raw[id].Flatness;
             var weight = 1f;
             if (radius <= 0d) return raw[id];
 
@@ -427,7 +507,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var a = 1f - Smooth((float)distance, 0f, (float)radius);
                     sum += raw[current].Metrics * a;
                     reach += raw[current].LandReach * a;
-                    hinterland += raw[current].Hinterland * a;
+                    flatness += raw[current].Flatness * a;
                     weight += a;
                     var node = _nodes[current];
                     var next = node.N0 != previous ? node.N0 : node.N1;
@@ -438,7 +518,7 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 Metrics = sum / weight,
                 LandReach = reach / weight,
-                Hinterland = hinterland / weight
+                Flatness = flatness / weight
             };
         }
 
@@ -449,9 +529,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 Mathf.Max(Smooth(v.y, 0.18f, 0.5f), Smooth(v.z, 80f, 240f)));
             var low = (1f - steep) * (1f - Smooth(v.x, 8f, 40f))
                 * (1f - Smooth(v.y, 0.03f, 0.12f)) * (1f - Smooth(v.z, 20f, 80f));
-            // A low immediate shoreline is not sufficient evidence for a broad
-            // low-relief coast if the same land rises substantially behind it.
-            low *= 1f - Smooth(s.Hinterland, 0.2f, 0.75f);
+            // Low-relief character requires broad AND nearshore flatness.
+            // A narrow flat strip beside hills is not sufficient evidence.
+            low *= Smooth(s.Flatness.x, 0.65f, 0.9f)
+                * Smooth(s.Flatness.y, 0.7f, 0.95f);
             var shelter = 1f - Smooth(v.w, 300f, 1200f);
             var confidence = Mathf.Max(Smooth(s.LandReach, 100f, 300f), Smooth(v.x, 20f, 80f));
             var fallback = 1f - confidence;
@@ -507,11 +588,12 @@ namespace Game.Editor.WorldEditorV2.Data
             var raw = new Signals[_nodes.Length];
             var values = new Vector4[_nodes.Length];
             var kinds = new byte[_nodes.Length];
+            var terrain = new ConnectedTerrainSearch(Source, _classes);
             for (var i = 0; i < _nodes.Length; i++)
             {
                 if ((i & 255) == 0)
                     CoastlineConditionedFields.Progress("Measuring coastal relief and shelter", 0.3f * i / _nodes.Length);
-                raw[i] = Measure(i, sea);
+                raw[i] = Measure(i, sea, terrain);
             }
             for (var i = 0; i < _nodes.Length; i++)
             {

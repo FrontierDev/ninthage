@@ -44,7 +44,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     || !float.IsFinite(Freeboard) || Freeboard < 0f || Freeboard > 20f
                     || !float.IsFinite(LandWidth) || LandWidth < 64f || LandWidth > 2048f
                     || !float.IsFinite(OffshoreDepth) || OffshoreDepth < 0.5f || OffshoreDepth > 500f
-                    || !float.IsFinite(ShelfWidth) || ShelfWidth < 64f || ShelfWidth > 8192f
+                    || !float.IsFinite(ShelfWidth) || ShelfWidth < 64f
+                    || ShelfWidth > CoastalProfile.MAX_SHELF_WIDTH
                     || !float.IsFinite(DeepOceanDepth) || DeepOceanDepth < 150f || DeepOceanDepth > 500f
                     || OffshoreDepth > DeepOceanDepth)
                     throw new ArgumentException("Invalid coastline parameters.");

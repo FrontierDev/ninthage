@@ -34,7 +34,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Texture2D _coastPreview;
         private bool _coastPending, _showCoastPreview = true;
         private float _coastSea, _coastFreeboard = 1f, _coastLandWidth = 256f,
-            _coastOffshoreDepth = 50f, _coastShelfWidth = 1024f;
+            _coastOffshoreDepth = 50f, _coastShelfWidth = CoastalProfile.MAX_SHELF_WIDTH;
         private string _coastError;
         private CoastlineConditionedFields.Settings CoastDraft => new(_coastSea, _coastFreeboard,
             _coastLandWidth, _coastOffshoreDepth, _coastShelfWidth, _coastDeepOceanDepth);
