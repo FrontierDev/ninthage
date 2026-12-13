@@ -69,14 +69,20 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>Gets the maximum conditioned bed elevation.</summary>
         public float MaxElevation { get; }
 
+        /// <summary>Gets the number of applied local coastal stretches.</summary>
+        public int AppliedStretchCount { get; }
+        /// <summary>Gets the upper offshore depth used to scale the preview colour.</summary>
+        public float PreviewDepth { get; }
+
         private CoastlineConditionedFields(AlignedHeightfields source, Settings settings,
             float[] elevation, float[] distance, byte[] waterClass, int ocean, int inland,
-            int raised, int low, float uplift, float min, float max)
+            int raised, int low, float uplift, float min, float max, int appliedStretchCount, float previewDepth)
         {
             Source = source; Applied = settings;
             _elevation = elevation; _distance = distance; _waterClass = waterClass;
             OceanSamples = ocean; InlandWaterSamples = inland; RaisedLandSamples = raised;
             LowLandSamples = low; MaxLandUplift = uplift; MinElevation = min; MaxElevation = max;
+            AppliedStretchCount = appliedStretchCount; PreviewDepth = previewDepth;
         }
 
         private int Index(int x, int z)
@@ -107,7 +113,7 @@ namespace Game.Editor.WorldEditorV2.Data
             Array.Copy(_waterClass, waterClass, _waterClass.Length);
         }
 
-        private static void Progress(string message, float fraction)
+        internal static void Progress(string message, float fraction)
         {
             if (EditorUtility.DisplayCancelableProgressBar("Coastline conditioning", message, fraction))
                 throw new OperationCanceledException("Coastline conditioning canceled.");
@@ -120,7 +126,7 @@ namespace Game.Editor.WorldEditorV2.Data
             queue[tail++] = i;
         }
 
-        private static int ClassifyOcean(AlignedHeightfields source, byte[] types)
+        internal static int ClassifyOcean(AlignedHeightfields source, byte[] types)
         {
             var w = source.Width;
             var h = source.Depth;
@@ -161,8 +167,8 @@ namespace Game.Editor.WorldEditorV2.Data
         // Lower envelope of parabolas: min_j(input[j] + spacing^2 * (i-j)^2).
         // Skip infinite sites, including entirely seedless lines. Intersections use
         // physical squared distances and double precision. No per-sample site search.
-        private static void TransformLine(double[] input, double[] output, int length, double spacing,
-            int[] sites, double[] cuts)
+        internal static void TransformLine(double[] input, double[] output, int length, double spacing,
+            int[] sites, double[] cuts, int[] nearest = null)
         {
             var a = spacing * spacing;
             var k = -1;
@@ -185,7 +191,11 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             if (k < 0)
             {
-                for (var q = 0; q < length; q++) output[q] = double.PositiveInfinity;
+                for (var q = 0; q < length; q++)
+                {
+                    output[q] = double.PositiveInfinity;
+                    if (nearest != null) nearest[q] = -1;
+                }
                 return;
             }
             var envelope = 0;
@@ -195,6 +205,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var v = sites[envelope];
                 var d = (double)q - v;
                 output[q] = input[v] + a * d * d;
+                if (nearest != null) nearest[q] = v;
             }
         }
 
@@ -238,10 +249,17 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         /// <summary>Builds a coastline-conditioned physical heightfield without modifying either source.</summary>
-        public static CoastlineConditionedFields Build(AlignedHeightfields source, Settings settings)
+        public static CoastlineConditionedFields Build(AlignedHeightfields source, Settings settings,
+            CoastlineProfiles profiles, CoastalStretch[] stretches)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
             settings.Validate();
+            if (profiles == null || profiles.Source != source)
+                throw new ArgumentException("Identify coastlines for the current aligned source first.");
+            profiles.Validate(stretches, settings.Sea);
+            var baseline = new CoastalProfile(settings.Freeboard, settings.LandWidth, settings.OffshoreDepth, settings.ShelfWidth);
+            var previewDepth = settings.OffshoreDepth;
+            foreach (var stretch in stretches) previewDepth = Mathf.Max(previewDepth, stretch.Profile.Depth);
             var w = source.Width;
             var h = source.Depth;
             var count = checked(w * h);
@@ -253,8 +271,9 @@ namespace Game.Editor.WorldEditorV2.Data
 
             try
             {
-                var types = new byte[count];
-                var ocean = ClassifyOcean(source, types);
+                var types = profiles.CopyClasses();
+                var ocean = profiles.OceanSamples;
+                var local = profiles.Extend(baseline, stretches);
                 if (ocean == 0 || source.LandSamples == 0)
                     throw new InvalidDataException("An ocean-connected water body and land are required for coastline conditioning.");
                 var inland = count - source.LandSamples - ocean;
@@ -285,16 +304,17 @@ namespace Game.Editor.WorldEditorV2.Data
                         var original = source.GetElevation(x, z);
                         var value = original;
                         var d = Mathf.Max(0f, Mathf.Abs(distance[i]) - halfCell);
+                        var parameters = local == null ? baseline.Values : local[i];
                         if (types[i] == OCEAN)
                         {
-                            var near = Mathf.Min(1f, settings.OffshoreDepth);
-                            var depth = Mathf.Lerp(near, settings.OffshoreDepth, Smooth01(d / settings.ShelfWidth));
+                            var near = Mathf.Min(1f, parameters.z);
+                            var depth = Mathf.Lerp(near, parameters.z, Smooth01(d / parameters.w));
                             value = settings.Sea - depth;
                         }
                         else if (types[i] == LAND)
                         {
-                            var correction = Mathf.Max(0f, settings.Sea + settings.Freeboard - original);
-                            value = original + correction * (1f - Smooth01(d / settings.LandWidth));
+                            var correction = Mathf.Max(0f, settings.Sea + parameters.x - original);
+                            value = original + correction * (1f - Smooth01(d / parameters.y));
                             if (value > original)
                             {
                                 raised++;
@@ -310,7 +330,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
 
                 return new CoastlineConditionedFields(source, settings, elevation, distance, types,
-                    ocean, inland, raised, low, maxUplift, min, max);
+                    ocean, inland, raised, low, maxUplift, min, max, stretches.Length, previewDepth);
             }
             finally { EditorUtility.ClearProgressBar(); }
         }

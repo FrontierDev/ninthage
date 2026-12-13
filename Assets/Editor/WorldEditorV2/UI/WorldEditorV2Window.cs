@@ -10,7 +10,7 @@ using UnityEngine;
 namespace Game.Editor.WorldEditorV2.UI
 {
     /// <summary>Provides the editor-only world source and map viewport.</summary>
-    public sealed class WorldEditorV2Window : EditorWindow
+    public sealed partial class WorldEditorV2Window : EditorWindow
     {
         private const string CONFIG_PATH = "Assets/Data/GameConfiguration.asset";
         private const string REDUCTION_PATH = "Assets/Shaders/WorldEditorV2HeightmapReduce.compute";
@@ -27,7 +27,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool _raw, _flipZ, _showHeightmap = true, _hillshade = true, _needsFrame = true;
         private bool _importPending, _previewBuildPending, _showReplacement, _sourceExists, _showCompactMapControls;
         private int _actionToken, _previewBuildToken;
-        private Vector2 _leftScroll, _setupScroll;
+        private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending || _alignmentPending || _coastPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
@@ -38,7 +38,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private string _coastError;
         private CoastlineConditionedFields.Settings CoastDraft => new(_coastSea, _coastFreeboard,
             _coastLandWidth, _coastOffshoreDepth, _coastShelfWidth);
-        private bool CoastCurrent => _coastFields != null && _coastFields.Applied.Equals(CoastDraft);
+        private bool CoastCurrent => _coastFields != null && _coastFields.Applied.Equals(CoastDraft)
+            && _coastAppliedVersion == _coastDraftVersion;
         private bool ViewingCoast => _selectedStage == PipelineStage.Reconstruct && _showCoastPreview && _coastPreview != null;
         private Texture2D _alignedMaskOverlay;
         private bool _alignmentPending, _showAlignedMask = true;
@@ -99,8 +100,10 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (IsBusy || _selectedStage == stage) return;
             _viewport?.CancelInteraction();
+            _placingCoastStretch = false;
             _selectedStage = stage;
-            _setupScroll = Vector2.zero;
+            _inspectorTab = 0;
+            ResetInspectorScroll();
             Repaint();
         }
 
@@ -135,53 +138,6 @@ namespace Game.Editor.WorldEditorV2.UI
                     finally { EditorGUILayout.EndHorizontal(); }
                 }
             }
-        }
-
-        private void DrawSourceDiagnostics()
-        {
-            EditorGUILayout.Space(12f);
-            EditorGUILayout.LabelField("Source diagnostics", EditorStyles.boldLabel);
-            if (_provider == null)
-            {
-                EditorGUILayout.LabelField("No imported heightmap.", EditorStyles.wordWrappedLabel);
-                return;
-            }
-            var d = _provider.Definition;
-            EditorGUILayout.LabelField("Height samples", $"{d.SourceWidth:N0} × {d.SourceHeight:N0}");
-            EditorGUILayout.LabelField("World X × Z", $"{d.Width:N0} × {d.Depth:N0} m");
-            EditorGUILayout.LabelField("X spacing", $"{d.Width / (d.SourceWidth - 1):F2} m");
-            EditorGUILayout.LabelField("Z spacing", $"{d.Depth / (d.SourceHeight - 1):F2} m");
-            EditorGUILayout.LabelField("Elevation range", $"{d.MinHeight:G} to {d.MaxHeight:G} m");
-            if (_mask == null)
-                EditorGUILayout.LabelField("Continent mask", _maskError != null ? "Invalid" : "Not imported");
-            else
-            {
-                EditorGUILayout.LabelField("Mask samples", $"{_mask.Width:N0} × {_mask.Height:N0}");
-                EditorGUILayout.LabelField("Mask land samples", $"{_mask.LandFraction:P1}");
-                var same = _mask.Width == d.SourceWidth && _mask.Height == d.SourceHeight;
-                EditorGUILayout.LabelField("Source grids", same ? "Same dimensions" : "Different dimensions");
-                EditorGUILayout.LabelField("Alignment", AlignmentComplete ? "Aligned" : "Not built");
-            }
-        }
-
-        private void DrawSelectedStage()
-        {
-            var index = (int)_selectedStage;
-            EditorGUILayout.LabelField($"{index + 1}. {STAGE_NAMES[index]}", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField(STAGE_DESCRIPTIONS[index], EditorStyles.wordWrappedLabel);
-            EditorGUILayout.LabelField(StageStateText(GetStageState(_selectedStage)), EditorStyles.miniLabel);
-            EditorGUILayout.Space(6f);
-            if (_selectedStage == PipelineStage.Import)
-                DrawSetupWorkspace();
-            else if (_selectedStage == PipelineStage.Align)
-                DrawAlignmentStage();
-            else if (_selectedStage == PipelineStage.Reconstruct)
-                DrawReconstructionStage();
-            else
-                EditorGUILayout.HelpBox(GetStageState(_selectedStage) == StageState.Locked
-                    ? "Complete the preceding stages first."
-                    : "This stage has not been implemented.", MessageType.Info);
-            DrawSourceDiagnostics();
         }
 
         [MenuItem("Tools/World Editor V2")]
@@ -285,7 +241,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     var y = result.GetElevation(sx, sz);
                     Color color;
                     if (type == CoastlineConditionedFields.OCEAN)
-                        color = Color.Lerp(oceanNear, oceanDeep, Mathf.Clamp01((result.Applied.Sea - y) / result.Applied.OffshoreDepth));
+                        color = Color.Lerp(oceanNear, oceanDeep, Mathf.Clamp01((result.Applied.Sea - y) / result.PreviewDepth));
                     else if (type == CoastlineConditionedFields.INLAND_WATER)
                         color = lake;
                     else
@@ -331,9 +287,14 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void QueueCoastline()
         {
-            if (IsBusy || !AlignmentComplete || CoastCurrent || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (IsBusy || !AlignmentComplete || _coastProfiles == null || CoastCurrent
+                || EditorApplication.isPlayingOrWillChangePlaymode) return;
             var source = _alignedFields;
             var draft = CoastDraft;
+            var profiles = _coastProfiles;
+            var stretches = _coastStretches.ToArray();
+            var draftVersion = _coastDraftVersion;
+            _placingCoastStretch = false;
             var token = ++_actionToken;
             _coastPending = true;
             EditorApplication.delayCall += () =>
@@ -341,11 +302,12 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (this == null || token != _actionToken) return;
                 try
                 {
-                    if (!_coastPending || _alignedFields != source || EditorApplication.isPlayingOrWillChangePlaymode) return;
-                    var result = CoastlineConditionedFields.Build(source, draft);
+                    if (!_coastPending || _alignedFields != source || _coastProfiles != profiles || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    var result = CoastlineConditionedFields.Build(source, draft, profiles, stretches);
                     var preview = CreateCoastPreview(result);
                     ReleaseCoastline();
                     _coastFields = result;
+                    _coastAppliedVersion = draftVersion;
                     _coastPreview = preview;
                     _showCoastPreview = true;
                 }
@@ -358,57 +320,9 @@ namespace Game.Editor.WorldEditorV2.UI
             };
         }
 
-        private void DrawReconstructionStage()
-        {
-            if (!AlignmentComplete)
-            {
-                EditorGUILayout.HelpBox("Build aligned fields first.", MessageType.Info);
-                return;
-            }
-            EditorGUILayout.LabelField("1. Coastline conditioning", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("Preserve the land mask and high coastal relief; prepare ocean bed and coastal distances.", EditorStyles.wordWrappedLabel);
-            using (new EditorGUI.DisabledScope(IsBusy || EditorApplication.isPlayingOrWillChangePlaymode))
-            {
-                EditorGUILayout.LabelField("Ocean surface elevation (m)");
-                _coastSea = EditorGUILayout.FloatField(_coastSea);
-                EditorGUILayout.LabelField("Nearshore land freeboard (m)");
-                _coastFreeboard = EditorGUILayout.Slider(_coastFreeboard, 0f, 20f);
-                EditorGUILayout.LabelField("Land blend width (m)");
-                _coastLandWidth = EditorGUILayout.Slider(_coastLandWidth, 64f, 2048f);
-                EditorGUILayout.LabelField("Provisional offshore depth (m)");
-                _coastOffshoreDepth = EditorGUILayout.Slider(_coastOffshoreDepth, 0.5f, 500f);
-                EditorGUILayout.LabelField("Offshore transition width (m)");
-                _coastShelfWidth = EditorGUILayout.Slider(_coastShelfWidth, 64f, 8192f);
-                using (new EditorGUI.DisabledScope(CoastCurrent))
-                    if (GUILayout.Button("Apply coastline conditioning")) QueueCoastline();
-            }
-
-            if (_coastError != null) EditorGUILayout.HelpBox(_coastError, MessageType.Error);
-            if (_coastFields != null)
-            {
-                EditorGUILayout.Space(8f);
-                EditorGUILayout.LabelField("Coastline diagnostics", EditorStyles.boldLabel);
-                if (!CoastCurrent)
-                    EditorGUILayout.HelpBox("Parameters changed. Showing previous applied result until Apply.", MessageType.Warning);
-                var r = _coastFields;
-                EditorGUILayout.LabelField("Applied sea level", $"{r.Applied.Sea:F1} m");
-                EditorGUILayout.LabelField("Ocean samples", $"{r.OceanSamples:N0}");
-                EditorGUILayout.LabelField("Enclosed water samples", $"{r.InlandWaterSamples:N0}");
-                EditorGUILayout.LabelField("Land samples (unchanged)", $"{r.Source.LandSamples:N0}");
-                EditorGUILayout.LabelField("Land samples raised", $"{r.RaisedLandSamples:N0}");
-                EditorGUILayout.LabelField("Maximum land uplift", $"{r.MaxLandUplift:F2} m");
-                EditorGUILayout.LabelField("Land at/below sea", $"{r.LowLandSamples:N0}");
-                EditorGUILayout.LabelField("Conditioned bed range", $"{r.MinElevation:F1}–{r.MaxElevation:F1} m");
-                _showCoastPreview = EditorGUILayout.ToggleLeft("Show conditioned preview", _showCoastPreview);
-                EditorGUILayout.LabelField("Dark/light teal: ocean depth. Blue: enclosed water (unresolved). Land colour and shading use conditioned elevations.", EditorStyles.wordWrappedLabel);
-                EditorGUILayout.LabelField("Coastal distance is approximate at native sample spacing. Ocean depth is synthetic; enclosed water elevations are untouched.", EditorStyles.wordWrappedLabel);
-            }
-            EditorGUILayout.Space(12f);
-            EditorGUILayout.HelpBox("Reconstruction is not complete. Dequantisation and elevation reconstruction are later operations.", MessageType.Info);
-        }
-
         private void ReleaseAlignedFields()
         {
+            ReleaseCoastProfiles();
             ReleaseCoastline();
             _alignedFields = null;
             _alignmentError = null;
@@ -481,38 +395,6 @@ namespace Game.Editor.WorldEditorV2.UI
             };
         }
 
-        private void DrawAlignmentStage()
-        {
-            if (!ImportComplete)
-            {
-                EditorGUILayout.HelpBox("Import both original sources first.", MessageType.Info);
-                return;
-            }
-            var d = _provider.Definition;
-            EditorGUILayout.LabelField("Target grid", $"{d.SourceWidth:N0} × {d.SourceHeight:N0}");
-            EditorGUILayout.LabelField("Elevation", "Metres");
-            EditorGUILayout.LabelField("Land mask", "0 = water, 1 = land");
-            EditorGUILayout.LabelField("Native elevation grid. No elevation resampling or coastline conditioning.", EditorStyles.wordWrappedLabel);
-            if (_mask.Width != d.SourceWidth || _mask.Height != d.SourceHeight)
-                EditorGUILayout.HelpBox("Mask dimensions differ. Nearest-neighbour alignment assumes the same physical extent and orientation.", MessageType.Warning);
-            if (_alignmentError != null) EditorGUILayout.HelpBox(_alignmentError, MessageType.Error);
-            using (new EditorGUI.DisabledScope(IsBusy || AlignmentComplete || EditorApplication.isPlayingOrWillChangePlaymode))
-                if (GUILayout.Button("Build aligned fields")) QueueAlignment();
-            if (!AlignmentComplete) return;
-            EditorGUILayout.Space(8f);
-            EditorGUILayout.LabelField("Aligned field diagnostics", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("Samples per field", $"{(long)_alignedFields.Width * _alignedFields.Depth:N0}");
-            EditorGUILayout.LabelField("X spacing", $"{_alignedFields.SpacingX:F2} m");
-            EditorGUILayout.LabelField("Z spacing", $"{_alignedFields.SpacingZ:F2} m");
-            EditorGUILayout.LabelField("Observed elevation", $"{_alignedFields.MinElevation:F1}–{_alignedFields.MaxElevation:F1} m");
-            EditorGUILayout.LabelField("Aligned land samples", $"{_alignedFields.LandFraction:P1}");
-            EditorGUILayout.LabelField("Mask mapping", _alignedFields.MaskResampled ? "Nearest neighbour" : "Exact native grid");
-            _showAlignedMask = EditorGUILayout.ToggleLeft("Show water mask overlay", _showAlignedMask);
-            if (_alignedMaskOverlay.width != _alignedFields.Width || _alignedMaskOverlay.height != _alignedFields.Depth)
-                EditorGUILayout.LabelField($"Display only: {_alignedMaskOverlay.width} × {_alignedMaskOverlay.height} preview", EditorStyles.wordWrappedLabel);
-            EditorGUILayout.LabelField("Blue overlay = mask water; transparent = mask land. Original elevations are unchanged.", EditorStyles.wordWrappedLabel);
-        }
-
         private void ReleaseMask()
         {
             ReleaseAlignedFields();
@@ -573,36 +455,6 @@ namespace Game.Editor.WorldEditorV2.UI
             }
         }
 
-        private void DrawMaskImport()
-        {
-            EditorGUILayout.Space(12f);
-            EditorGUILayout.LabelField("Continent mask", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("White = land. Black = water. Use the same geographic extent as the heightmap.", EditorStyles.wordWrappedLabel);
-            if (_maskError != null) EditorGUILayout.HelpBox(_maskError, MessageType.Error);
-            if (_maskThumbnail != null)
-            {
-                var rect = GUILayoutUtility.GetRect(1f, 100000f, 120f, 120f, GUILayout.ExpandWidth(true));
-                if (Event.current.type == EventType.Repaint)
-                    GUI.DrawTexture(rect, _maskThumbnail, ScaleMode.ScaleToFit);
-                EditorGUILayout.LabelField("Imported mask (native orientation)", EditorStyles.miniLabel);
-            }
-            using (new EditorGUI.DisabledScope(IsBusy || EditorApplication.isPlayingOrWillChangePlaymode))
-            {
-                _maskTexture = (Texture2D)EditorGUILayout.ObjectField("Mask texture", _maskTexture, typeof(Texture2D), false);
-                _maskFlipZ = EditorGUILayout.Toggle("Flip mask Z", _maskFlipZ);
-                EditorGUILayout.LabelField("Flip Z independently if needed to match the imported heightmap.", EditorStyles.wordWrappedLabel);
-                if (_maskTexture != null)
-                {
-                    EditorGUILayout.LabelField("Draft samples", $"{_maskTexture.width} × {_maskTexture.height}");
-                    if (_maskTexture.width != _provider.Definition.SourceWidth || _maskTexture.height != _provider.Definition.SourceHeight)
-                        EditorGUILayout.HelpBox("Different sample dimensions. Both sources will share the same world extent; alignment is a separate stage.", MessageType.Info);
-                }
-                using (new EditorGUI.DisabledScope(_maskTexture == null))
-                    if (GUILayout.Button(_maskExists ? "Replace continent mask…" : "Import continent mask"))
-                        QueueMaskImport();
-            }
-        }
-
         private void QueueMaskImport()
         {
             if (IsBusy || _provider == null || _maskTexture == null || EditorApplication.isPlayingOrWillChangePlaymode) return;
@@ -651,6 +503,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OnGUI()
         {
             DrawShellHeader();
+            if (!CoastProfileStage) _placingCoastStretch = false;
             var width = position.width;
             var compact = width < 900f;
             var collapsed = width < 760f;
@@ -702,29 +555,12 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
                 try { if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade,
                     _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
-                    ViewingCoast ? _coastPreview : null)) Repaint(); }
+                    ViewingCoast ? _coastPreview : null,
+                    ShowingCoastProfiles ? _coastProfileOverlay : null,
+                    CoastProfileStage && _placingCoastStretch && CanEditCoastProfiles
+                        ? (Action<double, double, double>)OnCoastMapClick : null)) Repaint(); }
                 catch (Exception exception) { _error = exception.Message; }
             }
-        }
-
-        private void DrawStageInspector(float width)
-        {
-            EditorGUILayout.BeginVertical(GUILayout.Width(width), GUILayout.ExpandWidth(false));
-            var previous = EditorGUIUtility.labelWidth;
-            try
-            {
-                EditorGUIUtility.labelWidth = Mathf.Min(145f, width * 0.45f);
-                EditorGUILayout.BeginHorizontal();
-                GUILayout.Space(8f);
-                _setupScroll = EditorGUILayout.BeginScrollView(_setupScroll, false, false);
-                try
-                {
-                    if (!string.IsNullOrEmpty(_error)) EditorGUILayout.HelpBox(_error, MessageType.Error);
-                    DrawSelectedStage();
-                }
-                finally { EditorGUILayout.EndScrollView(); GUILayout.Space(8f); EditorGUILayout.EndHorizontal(); }
-            }
-            finally { EditorGUIUtility.labelWidth = previous; EditorGUILayout.EndVertical(); }
         }
 
         private void DrawShellHeader()
@@ -735,7 +571,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (GUILayout.Button("World Management", EditorStyles.toolbarDropDown)) ShowWorldManagement();
             EditorGUILayout.EndHorizontal();
             if (_alignmentPending) EditorGUILayout.LabelField("Alignment in progress.", EditorStyles.miniLabel);
-            else if (_coastPending) EditorGUILayout.LabelField("Coastline conditioning in progress.", EditorStyles.miniLabel);
+            else if (_coastPending) EditorGUILayout.LabelField("Coastline preparation in progress.", EditorStyles.miniLabel);
             DrawPipelineProgress();
         }
 
@@ -743,7 +579,7 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             var menu = new GenericMenu();
             if (_provider == null && !_sourceExists) menu.AddDisabledItem(new GUIContent("Replace world source..."));
-            else menu.AddItem(new GUIContent("Replace world source..."), false, () => { if (IsBusy) return; SelectStage(PipelineStage.Import); _showReplacement = true; Repaint(); });
+            else menu.AddItem(new GUIContent("Replace world source..."), false, () => { if (IsBusy) return; SelectStage(PipelineStage.Import); _importOperation = 0; _inspectorTab = 0; ResetInspectorScroll(); _showReplacement = true; Repaint(); });
             menu.ShowAsContext();
         }
 
@@ -890,104 +726,6 @@ namespace Game.Editor.WorldEditorV2.UI
                     Repaint();
                 }
             };
-        }
-
-        private void DrawSetupWorkspace()
-        {
-            EditorGUILayout.LabelField("World source", EditorStyles.boldLabel);
-            if (_provider == null || _showReplacement)
-            {
-                var replace = _showReplacement || _sourceExists;
-                DrawImport(replace);
-                if (_provider != null && GUILayout.Button("Cancel replacement")) _showReplacement = false;
-                return;
-            }
-            EditorGUILayout.LabelField("Heightmap imported", EditorStyles.wordWrappedLabel);
-            DrawMaskImport();
-        }
-
-        private void DrawImport(bool replaceExisting)
-        {
-            EditorGUILayout.LabelField("Import world source", EditorStyles.boldLabel);
-            _raw = EditorGUILayout.Toggle("16-bit RAW", _raw);
-            if (_raw)
-            {
-                EditorGUILayout.LabelField("RAW file", EditorStyles.boldLabel);
-                EditorGUILayout.LabelField(_rawPath, EditorStyles.wordWrappedLabel);
-                if (GUILayout.Button("Browse"))
-                    _rawPath = EditorUtility.OpenFilePanel("Select 16-bit RAW heightmap", "", "raw");
-                _sourceSize = EditorGUILayout.Vector2IntField("Source samples", _sourceSize);
-            }
-            else
-            {
-                EditorGUILayout.HelpBox("Texture must be readable, linear and uncompressed.", MessageType.Info);
-                _texture = (Texture2D)EditorGUILayout.ObjectField("Heightmap", _texture, typeof(Texture2D), false);
-                if (_texture != null) _sourceSize = new Vector2Int(_texture.width, _texture.height);
-                EditorGUILayout.LabelField("Source samples", $"{_sourceSize.x} × {_sourceSize.y}");
-            }
-            _minChunk = EditorGUILayout.Vector2IntField("Minimum chunk", _minChunk);
-            _chunks = EditorGUILayout.Vector2IntField("Chunk count", _chunks);
-            _minHeight = EditorGUILayout.FloatField("Minimum elevation", _minHeight);
-            _maxHeight = EditorGUILayout.FloatField("Maximum elevation", _maxHeight);
-            _flipZ = EditorGUILayout.Toggle("Flip Z", _flipZ);
-            EditorGUILayout.LabelField("Flip Z reverses the source's north/south direction.", EditorStyles.wordWrappedLabel);
-            if (_configuration != null) EditorGUILayout.LabelField("Draft extent", $"{(long)_chunks.x * _configuration.ChunkSize:N0} x {(long)_chunks.y * _configuration.ChunkSize:N0} m");
-            using (new EditorGUI.DisabledScope(IsBusy || EditorApplication.isPlayingOrWillChangePlaymode))
-            {
-                if (GUILayout.Button(replaceExisting ? "Replace world source" : "Import heightmap"))
-                {
-                    if (replaceExisting && !EditorUtility.DisplayDialog("Replace world source",
-                        "Replace the imported heightmap and its coordinate mapping? This also removes the imported continent mask. The existing sources are retained if import fails.",
-                        "Confirm", "Cancel")) return;
-                    try
-                    {
-                        if (_configuration == null) throw new InvalidOperationException("GameConfiguration asset is missing.");
-                        var raw = _raw;
-                        var rawPath = _rawPath;
-                        var texture = _texture;
-                        var flipZ = _flipZ;
-                        if (raw && string.IsNullOrWhiteSpace(rawPath)) throw new InvalidOperationException("Choose a RAW heightmap file before importing.");
-                        if (!raw && texture == null) throw new InvalidOperationException("Select a heightmap texture before importing.");
-                        var definition = new WorldAuthoringDefinition(_sourceSize.x, _sourceSize.y, _minChunk, _chunks,
-                            _configuration.ChunkSize, _minHeight, _maxHeight);
-                        definition.Validate(_configuration);
-                        var token = ++_actionToken;
-                        _importPending = true;
-                        EditorApplication.delayCall += () =>
-                        {
-                            if (this == null || token != _actionToken || !_importPending) return;
-                            var buildPreview = false;
-                            try
-                            {
-                                if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Heightmap import is unavailable in Play Mode.");
-                                if (replaceExisting) ReleaseWorld();
-                                if (raw) HeightmapImporter.ImportRaw16(rawPath, definition, _configuration, flipZ, replaceExisting);
-                                else HeightmapImporter.ImportTexture(texture, definition, _configuration, flipZ, replaceExisting);
-                                OpenWorld();
-                                _showReplacement = false;
-                                buildPreview = _preview != null && !_preview.IsBuilt;
-                            }
-                            catch (Exception exception)
-                            {
-                                if (Directory.Exists(WorldAuthoringDefinition.DATA_PATH)) OpenWorld();
-                                _error = exception.Message;
-                                EditorUtility.DisplayDialog("Heightmap import", exception.Message, "OK");
-                            }
-                            finally
-                            {
-                                _importPending = false;
-                                if (buildPreview) QueueBuild();
-                                Repaint();
-                            }
-                        };
-                    }
-                    catch (Exception exception)
-                    {
-                        _error = exception.Message;
-                        EditorUtility.DisplayDialog("Heightmap import", exception.Message, "OK");
-                    }
-                }
-            }
         }
 
     }

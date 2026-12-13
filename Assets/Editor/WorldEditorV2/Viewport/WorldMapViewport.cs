@@ -61,13 +61,14 @@ namespace Game.Editor.WorldEditorV2.Viewport
 
         /// <summary>Draws the original heightmap and handles map navigation.</summary>
         public bool Draw(Rect rect, bool showHeightmap, float seaLevel, float contourInterval, bool hillshade,
-            Texture2D maskOverlay = null, Texture2D conditionedPreview = null)
+            Texture2D maskOverlay = null, Texture2D conditionedPreview = null,
+            Texture2D coastProfileOverlay = null, Action<double, double, double> coastClick = null)
         {
             GUI.BeginGroup(rect);
             try
             {
                 var local = new Rect(0, 0, rect.width, rect.height);
-                var changed = HandleInput(local);
+                var changed = TryCoastClick(local, coastClick) || HandleInput(local);
                 if (Event.current.type == EventType.Repaint && rect.width > 1f && rect.height > 1f)
                 {
                     EditorGUI.DrawRect(local, new Color(0.14f, 0.14f, 0.14f));
@@ -77,6 +78,7 @@ namespace Game.Editor.WorldEditorV2.Viewport
                         else if (_preview != null && _preview.IsBuilt) DrawHeightmap(local, seaLevel, contourInterval, hillshade);
                     }
                     if (maskOverlay != null) DrawMaskOverlay(local, maskOverlay);
+                    if (coastProfileOverlay != null) DrawMaskOverlay(local, coastProfileOverlay);
                 }
                 return changed;
             }
@@ -95,6 +97,17 @@ namespace Game.Editor.WorldEditorV2.Viewport
             var v0 = (0.5d + Math.Clamp((lower.z - _definition.MinZ) / _definition.Depth, 0d, 1d) * (texture.height - 1)) / texture.height;
             var v1 = (0.5d + Math.Clamp((upper.z - _definition.MinZ) / _definition.Depth, 0d, 1d) * (texture.height - 1)) / texture.height;
             GUI.DrawTextureWithTexCoords(clipped, texture, new Rect((float)u0, (float)v0, (float)(u1 - u0), (float)(v1 - v0)), true);
+        }
+
+        private bool TryCoastClick(Rect rect, Action<double, double, double> click)
+        {
+            var e = Event.current;
+            if (click == null || e.type != EventType.MouseDown || e.button != 0
+                || GUIUtility.hotControl != 0 || !rect.Contains(e.mousePosition)) return false;
+            var world = GUIToWorld(rect, e.mousePosition);
+            e.Use();
+            click(world.x, world.z, _metresPerPixel);
+            return true;
         }
 
         private bool HandleInput(Rect rect)
