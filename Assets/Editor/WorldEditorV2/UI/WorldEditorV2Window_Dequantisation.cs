@@ -31,11 +31,12 @@ namespace Game.Editor.WorldEditorV2.UI
                 3 => _dequantisedTerraces,
                 _ => _dequantisedPreview
             };
-        private bool ViewingDerivedMap => DequantisationStage
-            ? DequantisationMapPreview != null : ViewingCoast;
+        private bool ViewingDerivedMap => ElevationStage ? ElevationMapPreview != null
+            : DequantisationStage ? DequantisationMapPreview != null : ViewingCoast;
 
         private void ReleaseDequantisation()
         {
+            ReleaseElevationReconstruction();
             _dequantisedFields = null;
             _dequantisationError = null;
             if (_dequantisedPreview != null) DestroyImmediate(_dequantisedPreview);

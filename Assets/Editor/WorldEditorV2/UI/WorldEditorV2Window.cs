@@ -29,7 +29,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private int _actionToken, _previewBuildToken;
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
-            || _alignmentPending || _coastPending || _dequantisationPending;
+            || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -168,6 +168,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _alignmentPending = false;
             _coastPending = false;
             _dequantisationPending = false;
+            _reconstructionPending = false;
             _previewBuildPending = false;
             _previewBuildToken++;
             _actionToken++;
@@ -218,11 +219,11 @@ namespace Game.Editor.WorldEditorV2.UI
         // Bounded, display-only shaded relief. Unlike the original heightmap shader,
         // water colour comes solely from the classified mask, not a height threshold.
         private static Texture2D CreateCoastPreview(CoastlineConditionedFields result,
-            DequantisedHeightfields reconstructed = null)
+            DequantisedHeightfields reconstructed = null, ReconstructedHeightfields smoothBase = null)
         {
             var source = result.Source;
-            float Elevation(int x, int z) => reconstructed == null
-                ? result.GetElevation(x, z) : reconstructed.GetElevation(x, z);
+            float Elevation(int x, int z) => smoothBase != null ? smoothBase.GetElevation(x, z)
+                : reconstructed != null ? reconstructed.GetElevation(x, z) : result.GetElevation(x, z);
             var limit = Math.Min(2048, SystemInfo.maxTextureSize);
             if (limit < 2) throw new NotSupportedException("Coastline preview texture unavailable.");
             var scale = Math.Min(1d, (double)limit / Math.Max(source.Width, source.Depth));
@@ -570,7 +571,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade,
                         _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
-                        DequantisationStage ? DequantisationMapPreview : ViewingCoast ? _coastPreview : null,
+                        ElevationStage ? ElevationMapPreview
+                            : DequantisationStage ? DequantisationMapPreview : ViewingCoast ? _coastPreview : null,
                         ShowingCoastProfiles && !_paintPreferences ? _coastProfileOverlay : null,
                         CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay : null,
                         CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
@@ -646,6 +648,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawSidebarMarker(DequantisationCurrent ? complete : needed,
                     DequantisationCurrent ? "Dequantisation: Applied" : _dequantisedFields != null
                         ? "Dequantisation: Draft changed" : "Dequantisation: Required", width);
+                DrawSidebarMarker(ElevationCurrent ? complete : needed,
+                    ElevationCurrent ? "Elevation reconstruction: Applied" : _reconstructedFields != null
+                        ? "Elevation reconstruction: Draft changed" : "Elevation reconstruction: Required", width);
             }
             GUILayout.Space(12f);
             DrawSidebarHeading("Map navigation", width);
@@ -718,7 +723,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (_preview != null && !_preview.IsBuilt && GUILayout.Button("Build / Retry preview", GUILayout.Width(width))) QueueBuild();
                 }
                 if (ViewingDerivedMap)
-                    DrawSidebarText(DequantisationStage
+                    DrawSidebarText(DequantisationStage || ElevationStage
                         ? "Derived view uses fixed shading or diagnostic colours."
                         : "Conditioned view uses fixed shaded relief. Switch to original for original-map controls.", width);
             }
