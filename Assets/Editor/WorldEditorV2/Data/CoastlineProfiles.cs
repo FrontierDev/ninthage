@@ -34,34 +34,11 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>Gets the offshore transition width in metres.</summary>
         public float ShelfWidth => Values.w;
 
-        internal void Validate(float sea)
-            => new CoastlineConditionedFields.Settings(sea, Freeboard, LandWidth, Depth, ShelfWidth).Validate();
-    }
-
-    /// <summary>Describes one profile assignment along a connected coastline.</summary>
-    public readonly struct CoastalStretch
-    {
-        /// <summary>Gets the crossing index at the centre of the stretch.</summary>
-        public int Anchor { get; }
-        /// <summary>Gets the full-strength arclength in metres.</summary>
-        public float Length { get; }
-        /// <summary>Gets the feather length beyond each end in metres.</summary>
-        public float Feather { get; }
-        /// <summary>Gets the assigned profile.</summary>
-        public CoastalProfile Profile { get; }
-
-        /// <summary>Creates a stretch descriptor.</summary>
-        public CoastalStretch(int anchor, float length, float feather, CoastalProfile profile)
-        {
-            Anchor = anchor; Length = length; Feather = feather; Profile = profile;
-        }
     }
 
     /// <summary>Identifies connected ocean shorelines on one immutable aligned sample grid.</summary>
     public sealed class CoastlineProfiles
     {
-        /// <summary>Maximum authored stretch count.</summary>
-        public const int MAX_STRETCHES = 64;
         private const int MAX_CROSSINGS = 262144;
 
         private struct Crossing
@@ -240,171 +217,366 @@ namespace Game.Editor.WorldEditorV2.Data
             finally { EditorUtility.ClearProgressBar(); }
         }
 
-        /// <summary>Gets the nearest crossing to an absolute world position within the supplied radius.</summary>
-        public int Pick(double x, double z, double radius)
+        /// <summary>Number of automatic coastal character categories, including fallback.</summary>
+        public const int KIND_COUNT = 6;
+
+        /// <summary>Immutable automatic classification and continuous profile values.</summary>
+        public sealed class AutomaticPlan
         {
-            x -= Source.MinX; z -= Source.MinZ;
-            var best = radius * radius;
-            var selected = -1;
+            internal readonly Vector4[] Values;
+            internal readonly byte[] Kinds;
+            private readonly int[] _runs;
+            internal AutomaticPlan(Vector4[] values, byte[] kinds, int[] runs)
+            {
+                Values = values; Kinds = kinds; _runs = runs;
+                var total = 0;
+                foreach (var n in runs) total += n;
+                TotalStretches = total;
+            }
+
+            /// <summary>Gets the number of connected dominant-character stretches.</summary>
+            public int TotalStretches { get; }
+
+            /// <summary>Gets the number of connected stretches of a particular character.</summary>
+            public int GetStretchCount(int kind) => _runs[kind];
+        }
+
+        private static float Smooth(float value, float low, float high)
+        {
+            var t = Mathf.Clamp01((value - low) / (high - low));
+            return t * t * (3f - 2f * t);
+        }
+
+        private readonly struct Ray
+        {
+            public readonly double Length;
+            public readonly float Relief, Gradient;
+            public Ray(double length, float relief, float gradient)
+            { Length = length; Relief = relief; Gradient = gradient; }
+        }
+
+        // Traverse actual grid cells in physical coordinates. Stop at the first
+        // opposite-class cell rather than sampling terrain across a channel.
+        // A ray leaving the map through ocean is considered open to its limit.
+        private Ray TraceRay(int start, double dx, double dz, double limit, byte type)
+        {
+            var w = Source.Width;
+            var h = Source.Depth;
+            var x = start % w;
+            var z = start / w;
+            var stepX = Math.Sign(dx);
+            var stepZ = Math.Sign(dz);
+            var tx = stepX == 0 ? double.PositiveInfinity : Source.SpacingX / Math.Abs(dx);
+            var tz = stepZ == 0 ? double.PositiveInfinity : Source.SpacingZ / Math.Abs(dz);
+            var nextX = tx * 0.5d;
+            var nextZ = tz * 0.5d;
+            var travelled = 0d;
+            var initial = type == CoastlineConditionedFields.LAND ? Source.GetElevation(x, z) : 0f;
+            var min = initial;
+            var max = initial;
+            while (travelled < limit)
+            {
+                if ((uint)x >= (uint)w || (uint)z >= (uint)h)
+                {
+                    if (type == CoastlineConditionedFields.OCEAN) travelled = limit;
+                    break;
+                }
+                if (_classes[z * w + x] != type) break;
+                if (type == CoastlineConditionedFields.LAND)
+                {
+                    var height = Source.GetElevation(x, z);
+                    min = Mathf.Min(min, height);
+                    max = Mathf.Max(max, height);
+                }
+                var next = Math.Min(nextX, nextZ);
+                if (next >= limit) { travelled = limit; break; }
+                travelled = next;
+                // Exact corner: require both orthogonal intermediate cells to
+                // match before entering the diagonal cell.
+                if (Math.Abs(nextX - nextZ) <= 1e-8)
+                {
+                    var nx = x + stepX;
+                    var nz = z + stepZ;
+                    if ((uint)nx >= (uint)w || (uint)nz >= (uint)h)
+                    {
+                        if (type == CoastlineConditionedFields.OCEAN) travelled = limit;
+                        break;
+                    }
+                    if (_classes[z * w + nx] != type || _classes[nz * w + x] != type) break;
+                    x = nx; z = nz; nextX += tx; nextZ += tz;
+                }
+                else if (nextX < nextZ) { x += stepX; nextX += tx; }
+                else { z += stepZ; nextZ += tz; }
+            }
+            return new Ray(travelled, max - min,
+                (float)(Math.Max(0f, max - initial) / Math.Max(100d, travelled)));
+        }
+
+        private struct Signals
+        {
+            // Height above sea, uphill gradient, relief, open-water fetch.
+            public Vector4 Metrics;
+            public float LandReach;
+        }
+
+        private Signals Measure(int id, float sea)
+        {
+            var n = _nodes[id];
+            var ocean = IsOcean(_classes, n.A) ? n.A : n.B;
+            var land = ocean == n.A ? n.B : n.A;
+            var w = Source.Width;
+            var lx = land % w;
+            var lz = land / w;
+            var dx = (lx - ocean % w) * Source.SpacingX;
+            var dz = (lz - ocean / w) * Source.SpacingZ;
+            var length = Math.Sqrt(dx * dx + dz * dz);
+            dx /= length; dz /= length;
+
+            var gradient = 0f;
+            var relief = 0f;
+            var fetch = 0f;
+            var reach = 0f;
+            // Five deterministic fan directions, +/-45 degrees around each
+            // side of the crossing normal. Land rays stop at water.
+            for (var k = -2; k <= 2; k++)
+            {
+                var t = k * 0.5d;
+                var norm = Math.Sqrt(1d + t * t);
+                var rx = (dx - t * dz) / norm;
+                var rz = (dz + t * dx) / norm;
+                var inland = TraceRay(land, rx, rz, 600d, CoastlineConditionedFields.LAND);
+                var seaward = TraceRay(ocean, -rx, -rz, 1500d, CoastlineConditionedFields.OCEAN);
+                gradient += inland.Gradient;
+                relief += inland.Relief;
+                reach += (float)inland.Length;
+                fetch += (float)seaward.Length;
+            }
+            return new Signals
+            {
+                Metrics = new Vector4(Mathf.Max(0f, Source.GetElevation(lx, lz) - sea),
+                    gradient / 5f, relief / 5f, fetch / 5f),
+                LandReach = reach / 5f
+            };
+        }
+
+        private Signals SmoothAlongPath(int id, Signals[] raw)
+        {
+            var n = _nodes[id];
+            var chain = _chains[n.Chain];
+            var radius = chain.Closed ? Math.Min(400d, chain.Length * 0.5d) : 400d;
+            var sum = raw[id].Metrics;
+            var reach = raw[id].LandReach;
+            var weight = 1f;
+            if (radius <= 0d) return raw[id];
+
+            for (var side = 0; side < 2; side++)
+            {
+                var previous = id;
+                var current = side == 0 ? n.N0 : n.N1;
+                var distance = 0d;
+                while (current >= 0 && current != id)
+                {
+                    distance += Length(Source, _nodes[previous], _nodes[current]);
+                    if (distance >= radius) break;
+                    var a = 1f - Smooth((float)distance, 0f, (float)radius);
+                    sum += raw[current].Metrics * a;
+                    reach += raw[current].LandReach * a;
+                    weight += a;
+                    var node = _nodes[current];
+                    var next = node.N0 != previous ? node.N0 : node.N1;
+                    previous = current; current = next;
+                }
+            }
+            return new Signals { Metrics = sum / weight, LandReach = reach / weight };
+        }
+
+        private static Vector4 Classify(Signals s, CoastalProfile baseline, out byte kind)
+        {
+            var v = s.Metrics;
+            var steep = Mathf.Max(Smooth(v.x, 30f, 120f),
+                Mathf.Max(Smooth(v.y, 0.18f, 0.5f), Smooth(v.z, 80f, 240f)));
+            var low = (1f - steep) * (1f - Smooth(v.x, 8f, 40f))
+                * (1f - Smooth(v.y, 0.03f, 0.12f)) * (1f - Smooth(v.z, 20f, 80f));
+            var shelter = 1f - Smooth(v.w, 300f, 1200f);
+            var confidence = Mathf.Max(Smooth(s.LandReach, 100f, 300f), Smooth(v.x, 20f, 80f));
+            var fallback = 1f - confidence;
+            var sandy = confidence * low * (1f - shelter);
+            var rocky = confidence * Mathf.Max(0f, 1f - steep - low);
+            var cliff = confidence * steep * (1f - shelter);
+            var wetland = confidence * low * shelter;
+            var inlet = confidence * steep * shelter;
+
+            kind = 0;
+            var best = fallback;
+            if (sandy > best) { kind = 1; best = sandy; }
+            if (rocky > best) { kind = 2; best = rocky; }
+            if (cliff > best) { kind = 3; best = cliff; }
+            if (wetland > best) { kind = 4; best = wetland; }
+            if (inlet > best) kind = 5;
+
+            return baseline.Values * fallback + CoastalProfile.Sandy.Values * sandy
+                + CoastalProfile.Rocky.Values * rocky + CoastalProfile.Cliff.Values * cliff
+                + CoastalProfile.Wetland.Values * wetland + CoastalProfile.Inlet.Values * inlet;
+        }
+
+        private int[] CountStretches(byte[] kinds)
+        {
+            var counts = new int[KIND_COUNT];
+            var visited = new bool[_nodes.Length];
+            var stack = new int[_nodes.Length];
+            for (var start = 0; start < _nodes.Length; start++)
+            {
+                if (visited[start]) continue;
+                var kind = kinds[start];
+                counts[kind]++;
+                var count = 0;
+                visited[start] = true;
+                stack[count++] = start;
+                while (count > 0)
+                {
+                    var node = _nodes[stack[--count]];
+                    for (var side = 0; side < 2; side++)
+                    {
+                        var j = side == 0 ? node.N0 : node.N1;
+                        if (j < 0 || visited[j] || kinds[j] != kind) continue;
+                        visited[j] = true;
+                        stack[count++] = j;
+                    }
+                }
+            }
+            return counts;
+        }
+
+        internal AutomaticPlan Analyse(float sea, CoastalProfile baseline)
+        {
+            var raw = new Signals[_nodes.Length];
+            var values = new Vector4[_nodes.Length];
+            var kinds = new byte[_nodes.Length];
             for (var i = 0; i < _nodes.Length; i++)
             {
-                var dx = x - X(Source, _nodes[i]);
-                var dz = z - Z(Source, _nodes[i]);
-                var d = dx * dx + dz * dz;
-                if (d < best) { best = d; selected = i; }
+                if ((i & 255) == 0)
+                    CoastlineConditionedFields.Progress("Measuring coastal relief and shelter", 0.3f * i / _nodes.Length);
+                raw[i] = Measure(i, sea);
             }
-            return selected;
-        }
-
-        /// <summary>Gets the length of the path containing an anchor.</summary>
-        public double PathLength(int anchor) => _chains[_nodes[anchor].Chain].Length;
-
-        /// <summary>Gets the absolute world coordinate of a crossing.</summary>
-        public (double x, double z) Position(int anchor)
-            => (Source.MinX + X(Source, _nodes[anchor]), Source.MinZ + Z(Source, _nodes[anchor]));
-
-        internal void Validate(CoastalStretch[] stretches, float sea)
-        {
-            if (stretches == null || stretches.Length > MAX_STRETCHES)
-                throw new ArgumentException("Invalid coastal stretch collection.");
-            foreach (var s in stretches)
+            for (var i = 0; i < _nodes.Length; i++)
             {
-                if ((uint)s.Anchor >= (uint)_nodes.Length || !float.IsFinite(s.Length)
-                    || s.Length <= 0f || s.Length > 2000000f
-                    || !float.IsFinite(s.Feather) || s.Feather < 64f || s.Feather > 8192f)
-                    throw new ArgumentException("Invalid coastal stretch geometry.");
-                s.Profile.Validate(sea);
+                if ((i & 255) == 0)
+                    CoastlineConditionedFields.Progress("Classifying connected coastal stretches", 0.3f + 0.1f * i / _nodes.Length);
+                values[i] = Classify(SmoothAlongPath(i, raw), baseline, out kinds[i]);
             }
+            return new AutomaticPlan(values, kinds, CountStretches(kinds));
         }
 
-        private float Weight(int id, CoastalStretch stretch)
+        /// <summary>Gets the display colour for a dominant coastal character.</summary>
+        public static Color32 KindColour(int kind) => kind switch
         {
-            var a = _nodes[stretch.Anchor];
-            var n = _nodes[id];
-            if (a.Chain != n.Chain) return 0f;
-            var chain = _chains[a.Chain];
-            var d = Math.Abs(a.Arc - n.Arc);
-            if (chain.Closed) d = Math.Min(d, chain.Length - d);
-            var t = Mathf.Clamp01((float)((d - stretch.Length * 0.5d) / stretch.Feather));
-            return 1f - t * t * (3f - 2f * t);
-        }
+            1 => new Color32(238, 210, 146, 255), // Sandy-like
+            2 => new Color32(166, 166, 172, 255), // Rocky
+            3 => new Color32(210, 123, 80, 255),  // Steep
+            4 => new Color32(97, 190, 128, 255),  // Sheltered lowland
+            5 => new Color32(97, 157, 224, 255),  // Steep inlet
+            _ => new Color32(230, 230, 230, 255)  // Fallback
+        };
 
-        private Vector4 Resolve(int id, CoastalProfile baseline, CoastalStretch[] stretches)
-        {
-            var value = baseline.Values;
-            foreach (var stretch in stretches)
-                value = Vector4.Lerp(value, stretch.Profile.Values, Weight(id, stretch));
-            return value;
-        }
-
-        /// <summary>Creates an authoring overlay on the native sample grid (display only).</summary>
-        public Color32[] CreateOverlay(CoastalStretch[] stretches, int selected)
+        /// <summary>Creates a native-grid overlay of the applied dominant classifications.</summary>
+        public Color32[] CreateOverlay(AutomaticPlan plan)
         {
             var pixels = new Color32[_classes.Length];
-            var normal = new Color32(215, 225, 225, 220);
-            var authored = new Color32(50, 210, 230, 255);
-            var active = new Color32(255, 202, 65, 255);
             for (var i = 0; i < _nodes.Length; i++)
             {
-                var color = normal;
-                for (var j = 0; j < stretches.Length; j++)
-                    if (Weight(i, stretches[j]) > 0f) color = authored;
-                if ((uint)selected < (uint)stretches.Length && Weight(i, stretches[selected]) > 0f)
-                    color = active;
-                // Selected coverage wins when several crossings share a sample.
+                var color = KindColour(plan.Kinds[i]);
                 var n = _nodes[i];
-                WriteOverlay(pixels, n.A, color, active, authored);
-                WriteOverlay(pixels, n.B, color, active, authored);
+                pixels[n.A] = color; pixels[n.B] = color;
             }
             return pixels;
         }
 
-        private static void WriteOverlay(Color32[] pixels, int i, Color32 color, Color32 active, Color32 authored)
+        private struct WeightedProfile
         {
-            var old = pixels[i];
-            if (old.r == active.r && old.g == active.g && old.a == active.a) return;
-            if (old.r == authored.r && old.g == authored.g && old.a == authored.a && color.a < 255) return;
-            pixels[i] = color;
+            public Vector4 Sum;
+            public float Weight;
         }
 
-        internal Vector4[] Extend(CoastalProfile baseline, CoastalStretch[] stretches)
+        // Zero-padded sliding box, normalized by full kernel width. Use double
+        // running sums to avoid accumulated subtraction drift. Two box passes per
+        // axis produce a tent-like continuous weighting, not a nearest-seed label.
+        private static void BoxAxis(WeightedProfile[] source, WeightedProfile[] destination,
+            int w, int h, int radius, bool alongX)
         {
-            if (stretches.Length == 0) return null;
+            var n = alongX ? w : h;
+            var lines = alongX ? h : w;
+            var stride = alongX ? 1 : w;
+            radius = Math.Min(radius, n - 1);
+            var scale = 1d / (2d * radius + 1d);
+            for (var line = 0; line < lines; line++)
+            {
+                var start = alongX ? line * w : line;
+                double a = 0, b = 0, c = 0, d = 0, weight = 0;
+                void Add(int j, double sign)
+                {
+                    var p = source[start + j * stride];
+                    a += sign * p.Sum.x; b += sign * p.Sum.y;
+                    c += sign * p.Sum.z; d += sign * p.Sum.w;
+                    weight += sign * p.Weight;
+                }
+                for (var j = 0; j <= radius; j++) Add(j, 1d);
+                for (var j = 0; j < n; j++)
+                {
+                    destination[start + j * stride] = weight <= 1e-12d ? default : new WeightedProfile
+                    {
+                        Sum = new Vector4((float)(a * scale), (float)(b * scale),
+                            (float)(c * scale), (float)(d * scale)),
+                        Weight = (float)(weight * scale)
+                    };
+                    var remove = j - radius;
+                    var add = j + radius + 1;
+                    if (remove >= 0) Add(remove, -1d);
+                    if (add < n) Add(add, 1d);
+                }
+            }
+        }
+
+        internal Vector4[] Extend(CoastalProfile baseline, AutomaticPlan plan, float[] distance)
+        {
             var w = Source.Width;
             var h = Source.Depth;
             var count = _classes.Length;
-            var seeds = new byte[count];
-            var first = new Vector4[count];
-            var second = new Vector4[count];
-            for (var i = 0; i < _nodes.Length; i++)
+            var first = new WeightedProfile[count];
+            var second = new WeightedProfile[count];
+            var result = new Vector4[count];
+            var radii = new[] { 192d, 768d, 3072d };
+            var halfCell = (float)(0.5d * Math.Max(Source.SpacingX, Source.SpacingZ));
+            for (var scale = 0; scale < radii.Length; scale++)
             {
-                var n = _nodes[i];
-                var v = Resolve(i, baseline, stretches);
-                first[n.A] += v; seeds[n.A]++;
-                first[n.B] += v; seeds[n.B]++;
-            }
-            for (var i = 0; i < count; i++)
-                if (seeds[i] > 0) first[i] /= seeds[i];
-
-            // Exact nearest seeded sample with physical-axis squared distances.
-            var work = new double[count];
-            var horizontal = new int[count];
-            var length = Math.Max(w, h);
-            var input = new double[length];
-            var output = new double[length];
-            var sites = new int[length];
-            var nearest = new int[length];
-            var cuts = new double[length + 1];
-            for (var z = 0; z < h; z++)
-            {
-                if ((z & 31) == 0) CoastlineConditionedFields.Progress("Extending coastal profiles: X pass", 0.2f * z / h);
-                var row = z * w;
-                for (var x = 0; x < w; x++) input[x] = seeds[row + x] > 0 ? 0d : double.PositiveInfinity;
-                CoastlineConditionedFields.TransformLine(input, output, w, Source.SpacingX, sites, cuts, nearest);
-                for (var x = 0; x < w; x++)
+                CoastlineConditionedFields.Progress("Blending coastal profiles at scale " + (scale + 1), 0.4f + 0.4f * scale / 3f);
+                Array.Clear(first, 0, count);
+                for (var i = 0; i < _nodes.Length; i++)
                 {
-                    work[row + x] = output[x];
-                    horizontal[row + x] = nearest[x] < 0 ? -1 : row + nearest[x];
+                    var n = _nodes[i];
+                    first[n.A].Sum += plan.Values[i]; first[n.A].Weight += 1f;
+                    first[n.B].Sum += plan.Values[i]; first[n.B].Weight += 1f;
+                }
+                var rx = (int)Math.Min(w - 1d, Math.Ceiling(radii[scale] / Source.SpacingX));
+                var rz = (int)Math.Min(h - 1d, Math.Ceiling(radii[scale] / Source.SpacingZ));
+                BoxAxis(first, second, w, h, rx, true);
+                BoxAxis(second, first, w, h, rx, true);
+                BoxAxis(first, second, w, h, rz, false);
+                BoxAxis(second, first, w, h, rz, false);
+
+                const float prior = 1e-6f;
+                for (var i = 0; i < count; i++)
+                {
+                    var d = Mathf.Max(0f, Mathf.Abs(distance[i]) - halfCell);
+                    var mid = Smooth(d, 96f, 288f);
+                    var far = Smooth(d, 512f, 1024f);
+                    var mix = scale == 0 ? 1f - mid : scale == 1 ? mid * (1f - far) : mid * far;
+                    if (mix <= 0f) continue;
+                    var sample = first[i];
+                    var v = (sample.Sum + baseline.Values * prior) / (sample.Weight + prior);
+                    result[i] += v * mix;
                 }
             }
-            for (var x = 0; x < w; x++)
-            {
-                if ((x & 31) == 0) CoastlineConditionedFields.Progress("Extending coastal profiles: Z pass", 0.2f + 0.2f * x / w);
-                for (var z = 0; z < h; z++) input[z] = work[z * w + x];
-                CoastlineConditionedFields.TransformLine(input, output, h, Source.SpacingZ, sites, cuts, nearest);
-                for (var z = 0; z < h; z++)
-                {
-                    var i = z * w + x;
-                    second[i] = first[horizontal[nearest[z] * w + x]];
-                }
-            }
-
-            // Preserve all actual shoreline seed vectors. Smooth only the extension,
-            // using previous-pass values and neighbours of the same water class.
-            for (var pass = 0; pass < 8; pass++)
-            {
-                CoastlineConditionedFields.Progress("Blending competing shoreline influences", 0.4f + 0.6f * pass / 8f);
-                for (var z = 0; z < h; z++)
-                    for (var x = 0; x < w; x++)
-                    {
-                        var i = z * w + x;
-                        var value = second[i];
-                        if (seeds[i] > 0 || _classes[i] == CoastlineConditionedFields.INLAND_WATER)
-                        {
-                            first[i] = value;
-                            continue;
-                        }
-                        var sum = value;
-                        var n = 1;
-                        if (x > 0 && _classes[i - 1] == _classes[i]) { sum += second[i - 1]; n++; }
-                        if (x + 1 < w && _classes[i + 1] == _classes[i]) { sum += second[i + 1]; n++; }
-                        if (z > 0 && _classes[i - w] == _classes[i]) { sum += second[i - w]; n++; }
-                        if (z + 1 < h && _classes[i + w] == _classes[i]) { sum += second[i + w]; n++; }
-                        first[i] = sum / n;
-                    }
-                (first, second) = (second, first);
-            }
-            return second;
+            return result;
         }
     }
 }

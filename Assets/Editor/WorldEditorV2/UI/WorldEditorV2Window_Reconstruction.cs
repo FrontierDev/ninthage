@@ -18,9 +18,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 return;
             }
             DrawCoastProfileControls();
-            using (new EditorGUI.DisabledScope(IsBusy || _coastProfiles == null || CoastCurrent
+            using (new EditorGUI.DisabledScope(IsBusy || CoastCurrent
                 || EditorApplication.isPlayingOrWillChangePlaymode))
-                if (GUILayout.Button(CoastCurrent ? "Coastline applied" : "Apply coastline conditioning"))
+                if (GUILayout.Button(CoastCurrent ? "Coastline applied" : "Analyse & apply coastline conditioning"))
                     QueueCoastline();
             if (_coastFields == null) return;
             DrawInspectorHeading("Map preview");
@@ -39,8 +39,8 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             var r = _coastFields;
             DrawInspectorMetric("Applied sea level", $"{r.Applied.Sea:F1} m");
-            DrawInspectorMetric("Applied local profiles", $"{r.AppliedStretchCount:N0}");
-            DrawInspectorMetric("Offshore preview depth scale", $"{r.PreviewDepth:F1} m");
+            DrawInspectorMetric("Automatic stretches", $"{r.AppliedStretchCount:N0}");
+            DrawInspectorMetric("Open-ocean depth", $"{r.PreviewDepth:F1} m");
             DrawInspectorMetric("Ocean samples", $"{r.OceanSamples:N0}");
             DrawInspectorMetric("Enclosed water samples", $"{r.InlandWaterSamples:N0}");
             DrawInspectorMetric("Land samples (unchanged)", $"{r.Source.LandSamples:N0}");
@@ -48,6 +48,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Maximum land uplift", $"{r.MaxLandUplift:F2} m");
             DrawInspectorMetric("Land at/below sea", $"{r.LowLandSamples:N0}");
             DrawInspectorMetric("Conditioned bed range", $"{r.MinElevation:F1}–{r.MaxElevation:F1} m");
+            DrawCoastCharacterDiagnostics();
             DrawInspectorHeading("Interpretation");
             EditorGUILayout.LabelField("Coastal distance is approximate at native sample spacing. Ocean depth is synthetic; enclosed water elevations are untouched.", EditorStyles.wordWrappedLabel);
         }

@@ -37,9 +37,8 @@ namespace Game.Editor.WorldEditorV2.UI
             _coastOffshoreDepth = 50f, _coastShelfWidth = 1024f;
         private string _coastError;
         private CoastlineConditionedFields.Settings CoastDraft => new(_coastSea, _coastFreeboard,
-            _coastLandWidth, _coastOffshoreDepth, _coastShelfWidth);
-        private bool CoastCurrent => _coastFields != null && _coastFields.Applied.Equals(CoastDraft)
-            && _coastAppliedVersion == _coastDraftVersion;
+            _coastLandWidth, _coastOffshoreDepth, _coastShelfWidth, _coastDeepOceanDepth);
+        private bool CoastCurrent => _coastFields != null && _coastFields.Applied.Equals(CoastDraft);
         private bool ViewingCoast => _selectedStage == PipelineStage.Reconstruct && _showCoastPreview && _coastPreview != null;
         private Texture2D _alignedMaskOverlay;
         private bool _alignmentPending, _showAlignedMask = true;
@@ -100,7 +99,6 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (IsBusy || _selectedStage == stage) return;
             _viewport?.CancelInteraction();
-            _placingCoastStretch = false;
             _selectedStage = stage;
             _inspectorTab = 0;
             ResetInspectorScroll();
@@ -287,33 +285,37 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void QueueCoastline()
         {
-            if (IsBusy || !AlignmentComplete || _coastProfiles == null || CoastCurrent
-                || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (IsBusy || !AlignmentComplete || CoastCurrent || EditorApplication.isPlayingOrWillChangePlaymode) return;
             var source = _alignedFields;
             var draft = CoastDraft;
-            var profiles = _coastProfiles;
-            var stretches = _coastStretches.ToArray();
-            var draftVersion = _coastDraftVersion;
-            _placingCoastStretch = false;
             var token = ++_actionToken;
             _coastPending = true;
             EditorApplication.delayCall += () =>
             {
                 if (this == null || token != _actionToken) return;
+                Texture2D preview = null, overlay = null;
                 try
                 {
-                    if (!_coastPending || _alignedFields != source || _coastProfiles != profiles || EditorApplication.isPlayingOrWillChangePlaymode) return;
-                    var result = CoastlineConditionedFields.Build(source, draft, profiles, stretches);
-                    var preview = CreateCoastPreview(result);
+                    if (!_coastPending || _alignedFields != source || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    var profiles = _coastProfiles ?? CoastlineProfiles.Build(source);
+                    var result = CoastlineConditionedFields.Build(source, draft, profiles);
+                    preview = CreateCoastPreview(result);
+                    overlay = CreateCoastProfileOverlay(profiles, result.Plan);
                     ReleaseCoastline();
+                    if (_coastProfileOverlay != null) DestroyImmediate(_coastProfileOverlay);
+                    _coastProfiles = profiles;
                     _coastFields = result;
-                    _coastAppliedVersion = draftVersion;
                     _coastPreview = preview;
+                    _coastProfileOverlay = overlay;
+                    preview = overlay = null;
                     _showCoastPreview = true;
+                    _showCoastProfiles = false;
                 }
                 catch (Exception exception) { _coastError = exception.Message; }
                 finally
                 {
+                    if (preview != null) DestroyImmediate(preview);
+                    if (overlay != null) DestroyImmediate(overlay);
                     _coastPending = false;
                     Repaint();
                 }
@@ -503,7 +505,6 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OnGUI()
         {
             DrawShellHeader();
-            if (!CoastProfileStage) _placingCoastStretch = false;
             var width = position.width;
             var compact = width < 900f;
             var collapsed = width < 760f;
@@ -556,9 +557,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 try { if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade,
                     _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
                     ViewingCoast ? _coastPreview : null,
-                    ShowingCoastProfiles ? _coastProfileOverlay : null,
-                    CoastProfileStage && _placingCoastStretch && CanEditCoastProfiles
-                        ? (Action<double, double, double>)OnCoastMapClick : null)) Repaint(); }
+                    ShowingCoastProfiles ? _coastProfileOverlay : null)) Repaint(); }
                 catch (Exception exception) { _error = exception.Message; }
             }
         }
