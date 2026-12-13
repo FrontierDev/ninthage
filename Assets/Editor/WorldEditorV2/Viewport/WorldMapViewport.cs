@@ -13,6 +13,8 @@ namespace Game.Editor.WorldEditorV2.Viewport
         private readonly HeightmapPreview _preview;
         private double _centerX, _centerZ, _metresPerPixel = 0.125d;
         private int _control, _dragButton = -1;
+        private (double x, double z) _brushLast;
+        private bool _brushing;
         /// <summary>Gets the pointer and scale status for the viewport.</summary>
         public string Status { get; private set; } = "";
 
@@ -62,13 +64,15 @@ namespace Game.Editor.WorldEditorV2.Viewport
         /// <summary>Draws the original heightmap and handles map navigation.</summary>
         public bool Draw(Rect rect, bool showHeightmap, float seaLevel, float contourInterval, bool hillshade,
             Texture2D maskOverlay = null, Texture2D conditionedPreview = null,
-            Texture2D coastProfileOverlay = null)
+            Texture2D coastProfileOverlay = null, Texture2D preferenceOverlay = null,
+            Action<double, double> brush = null, float brushRadius = 0f)
         {
             GUI.BeginGroup(rect);
             try
             {
                 var local = new Rect(0, 0, rect.width, rect.height);
-                var changed = HandleInput(local);
+                _control = GUIUtility.GetControlID(FocusType.Passive);
+                var changed = HandleBrush(local, brush, brushRadius) || HandleInput(local);
                 if (Event.current.type == EventType.Repaint && rect.width > 1f && rect.height > 1f)
                 {
                     EditorGUI.DrawRect(local, new Color(0.14f, 0.14f, 0.14f));
@@ -79,6 +83,14 @@ namespace Game.Editor.WorldEditorV2.Viewport
                     }
                     if (maskOverlay != null) DrawMaskOverlay(local, maskOverlay);
                     if (coastProfileOverlay != null) DrawMaskOverlay(local, coastProfileOverlay);
+                    if (preferenceOverlay != null) DrawMaskOverlay(local, preferenceOverlay);
+                    if (brush != null && local.Contains(Event.current.mousePosition))
+                    {
+                        var p = Event.current.mousePosition;
+                        Handles.BeginGUI();
+                        try { using (new Handles.DrawingScope(Color.white)) Handles.DrawWireDisc(p, Vector3.forward, (float)(brushRadius / _metresPerPixel)); }
+                        finally { Handles.EndGUI(); }
+                    }
                 }
                 return changed;
             }
@@ -99,12 +111,47 @@ namespace Game.Editor.WorldEditorV2.Viewport
             GUI.DrawTextureWithTexCoords(clipped, texture, new Rect((float)u0, (float)v0, (float)(u1 - u0), (float)(v1 - v0)), true);
         }
 
+        private bool HandleBrush(Rect rect, Action<double, double> brush, float radius)
+        {
+            var e = Event.current;
+            if (brush == null) { CancelBrush(); return false; }
+            if (e.type == EventType.MouseDown && e.button == 0 && GUIUtility.hotControl == 0 && rect.Contains(e.mousePosition))
+            {
+                _brushing = true; GUIUtility.hotControl = _control;
+                _brushLast = GUIToWorld(rect, e.mousePosition);
+                brush(_brushLast.x, _brushLast.z); e.Use(); return true;
+            }
+            if (_brushing && GUIUtility.hotControl == _control)
+            {
+                if ((e.type == EventType.MouseDrag || e.type == EventType.MouseUp) && rect.Contains(e.mousePosition))
+                {
+                    var current = GUIToWorld(rect, e.mousePosition);
+                    var dx = current.x - _brushLast.x; var dz = current.z - _brushLast.z;
+                    var steps = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(dx * dx + dz * dz) / (radius * 0.25d)));
+                    for (var i = 1; i <= steps; i++) brush(_brushLast.x + dx * i / steps, _brushLast.z + dz * i / steps);
+                    _brushLast = current;
+                    if (e.type == EventType.MouseUp) CancelBrush();
+                    e.Use(); return true;
+                }
+                if (e.type == EventType.MouseUp || e.type == EventType.Ignore)
+                {
+                    CancelBrush(); if (e.type != EventType.Ignore) e.Use(); return true;
+                }
+            }
+            return false;
+        }
+
+        public void CancelBrush()
+        {
+            if (_brushing && GUIUtility.hotControl == _control) GUIUtility.hotControl = 0;
+            _brushing = false;
+        }
+
         private bool HandleInput(Rect rect)
         {
             var e = Event.current;
             var point = e.mousePosition;
             var inside = rect.Contains(point);
-            _control = GUIUtility.GetControlID(FocusType.Passive);
             if (inside)
             {
                 var world = GUIToWorld(rect, point);
@@ -148,6 +195,7 @@ namespace Game.Editor.WorldEditorV2.Viewport
         /// <summary>Releases the viewport's navigation capture.</summary>
         public void CancelInteraction()
         {
+            CancelBrush();
             if (_control != 0 && GUIUtility.hotControl == _control) GUIUtility.hotControl = 0;
             _dragButton = -1;
         }

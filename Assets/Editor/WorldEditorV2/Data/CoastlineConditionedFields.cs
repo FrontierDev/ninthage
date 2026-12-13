@@ -255,12 +255,14 @@ namespace Game.Editor.WorldEditorV2.Data
 
         /// <summary>Builds a coastline-conditioned physical heightfield without modifying either source.</summary>
         public static CoastlineConditionedFields Build(AlignedHeightfields source, Settings settings,
-            CoastlineProfiles profiles)
+            CoastlineProfiles profiles, CoastalPreferenceField preferences = null)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
             settings.Validate();
             if (profiles == null || profiles.Source != source)
                 throw new ArgumentException("Identify coastlines for the current aligned source first.");
+            if (preferences != null && preferences.Source != source)
+                throw new ArgumentException("Coastal preferences belong to a different aligned source.");
             var baseline = new CoastalProfile(settings.Freeboard, settings.LandWidth, settings.OffshoreDepth, settings.ShelfWidth);
             var w = source.Width;
             var h = source.Depth;
@@ -287,7 +289,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var cuts = new double[length + 1];
                 WriteDistances(source, types, distance, true, work, input, output, sites, cuts);
                 WriteDistances(source, types, distance, false, work, input, output, sites, cuts);
-                var plan = profiles.Analyse(settings.Sea, baseline);
+                var plan = profiles.Analyse(settings.Sea, baseline, preferences);
                 var local = profiles.Extend(baseline, plan, distance);
 
                 var elevation = new float[count];

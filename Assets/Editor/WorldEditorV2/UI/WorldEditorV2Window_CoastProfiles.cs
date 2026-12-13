@@ -11,6 +11,12 @@ namespace Game.Editor.WorldEditorV2.UI
         private Texture2D _coastProfileOverlay;
         private bool _showCoastProfiles;
         private float _coastDeepOceanDepth = 200f;
+        private CoastalPreferenceField _coastPreferences;
+        private Texture2D _preferenceOverlay;
+        private Color32[] _preferencePixels;
+        private bool _paintPreferences, _erasePreferences, _showPreferences = true;
+        private int _preferenceKind = 1, _appliedPreferenceVersion;
+        private float _preferenceRadius = 2000f, _preferenceStrength = 0.5f;
 
         private static readonly string[] COAST_KIND_NAMES =
         {
@@ -22,9 +28,67 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseCoastProfiles()
         {
+            _coastPreferences = null;
+            _appliedPreferenceVersion = 0;
+            _paintPreferences = false;
+            _preferencePixels = null;
+            if (_preferenceOverlay != null) DestroyImmediate(_preferenceOverlay);
+            _preferenceOverlay = null;
             _coastProfiles = null;
             if (_coastProfileOverlay != null) DestroyImmediate(_coastProfileOverlay);
             _coastProfileOverlay = null;
+        }
+
+        private void PaintCoastalPreference(double x, double z)
+        {
+            if (!CoastProfileStage || !_paintPreferences || IsBusy || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            try
+            {
+                if (_alignedFields.Width > SystemInfo.maxTextureSize || _alignedFields.Depth > SystemInfo.maxTextureSize)
+                    throw new NotSupportedException("Native preference overlay exceeds graphics device texture limit.");
+                var field = _coastPreferences ?? new CoastalPreferenceField(_alignedFields);
+                if (!field.Paint(x, z, _preferenceRadius, _preferenceStrength, _preferenceKind, _erasePreferences)) return;
+                _coastPreferences = field;
+                UpdatePreferenceOverlay(x, z, _preferenceRadius);
+                Repaint();
+            }
+            catch (Exception exception) { _coastError = exception.Message; }
+        }
+
+        private void UpdatePreferenceOverlay(double x = double.NaN, double z = double.NaN, float radius = 0f)
+        {
+            var source = _alignedFields;
+            if (_preferenceOverlay == null)
+            {
+                _preferencePixels = new Color32[checked(source.Width * source.Depth)];
+                _preferenceOverlay = new Texture2D(source.Width, source.Depth, TextureFormat.RGBA32, false, true)
+                { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+                _preferenceOverlay.SetPixels32(_preferencePixels);
+            }
+            var x0 = double.IsNaN(x) ? 0 : (int)Math.Clamp(Math.Floor((x - source.MinX - radius) / source.SpacingX), 0d, source.Width - 1d);
+            var x1 = double.IsNaN(x) ? source.Width - 1 : (int)Math.Clamp(Math.Ceiling((x - source.MinX + radius) / source.SpacingX), 0d, source.Width - 1d);
+            var z0 = double.IsNaN(z) ? 0 : (int)Math.Clamp(Math.Floor((z - source.MinZ - radius) / source.SpacingZ), 0d, source.Depth - 1d);
+            var z1 = double.IsNaN(z) ? source.Depth - 1 : (int)Math.Clamp(Math.Ceiling((z - source.MinZ + radius) / source.SpacingZ), 0d, source.Depth - 1d);
+            var width = x1 - x0 + 1; var depth = z1 - z0 + 1;
+            if (_preferencePixels.Length != width * depth) _preferencePixels = new Color32[width * depth];
+            for (var iz = z0; iz <= z1; iz++)
+                for (var ix = x0; ix <= x1; ix++)
+                {
+                    var wx = source.MinX + ix * source.SpacingX; var wz = source.MinZ + iz * source.SpacingZ;
+                    var total = 0f; var red = 0f; var green = 0f; var blue = 0f; var opacity = 0f;
+                    for (var k = 1; k <= 5; k++)
+                    {
+                        var weight = _coastPreferences.Sample(wx, wz, k);
+                        var color = CoastlineProfiles.KindColour(k);
+                        total += weight; opacity = Mathf.Max(opacity, weight);
+                        red += color.r * weight; green += color.g * weight; blue += color.b * weight;
+                    }
+                    _preferencePixels[(iz - z0) * width + ix - x0] = total > 0f
+                        ? new Color32((byte)(red / total), (byte)(green / total), (byte)(blue / total), (byte)(opacity * 200f))
+                        : new Color32(0, 0, 0, 0);
+                }
+            _preferenceOverlay.SetPixels32(x0, z0, width, depth, _preferencePixels);
+            _preferenceOverlay.Apply(false, false);
         }
 
         private static Texture2D CreateCoastProfileOverlay(CoastlineProfiles profiles, CoastlineProfiles.AutomaticPlan plan)
@@ -75,8 +139,23 @@ namespace Game.Editor.WorldEditorV2.UI
                     EditorStyles.wordWrappedMiniLabel);
             }
             DrawInspectorHeading("Automatic coastal character");
-            EditorGUILayout.LabelField("Analyses elevation, relief, uphill gradient and shelter. Connected stretches are blended; no manual placement.", EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField("Analyses elevation, relief, uphill gradient and shelter. Painted preferences softly bias eligible coastal characters.", EditorStyles.wordWrappedLabel);
             EditorGUILayout.LabelField("Morphology estimates, not actual geology or measured bathymetry.", EditorStyles.wordWrappedMiniLabel);
+            DrawInspectorHeading("Coastal character preferences");
+            using (new EditorGUI.DisabledScope(IsBusy || EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                var paint = EditorGUILayout.ToggleLeft("Paint preferences", _paintPreferences);
+                if (paint != _paintPreferences) { _paintPreferences = paint; _viewport?.CancelInteraction(); }
+                _preferenceKind = EditorGUILayout.Popup("Character", _preferenceKind - 1, new[] { "Sandy-like", "Rocky", "Steep coast", "Sheltered lowland", "Steep inlet" }) + 1;
+                _preferenceRadius = EditorGUILayout.Slider("Radius (m)", _preferenceRadius, 64f, 16384f);
+                _preferenceStrength = EditorGUILayout.Slider("Strength", _preferenceStrength, 0f, 1f);
+                _erasePreferences = EditorGUILayout.ToggleLeft("Erase all characters", _erasePreferences);
+                _showPreferences = EditorGUILayout.ToggleLeft("Show painted preferences", _showPreferences);
+                if (GUILayout.Button("Clear preferences") && _coastPreferences != null && _coastPreferences.Clear()) UpdatePreferenceOverlay();
+            }
+            EditorGUILayout.LabelField("Preferences remain only while this aligned source is open. Colours blend where preferences overlap.", EditorStyles.wordWrappedLabel);
+            for (var kind = 1; kind <= 5; kind++)
+                DrawSidebarMarker(CoastlineProfiles.KindColour(kind), COAST_KIND_NAMES[kind], _inspectorContentWidth);
             if (_coastFields == null) return;
             _showCoastProfiles = EditorGUILayout.ToggleLeft("Show applied character overlay", _showCoastProfiles);
         }

@@ -522,7 +522,7 @@ namespace Game.Editor.WorldEditorV2.Data
             };
         }
 
-        private static Vector4 Classify(Signals s, CoastalProfile baseline, out byte kind)
+        private static Vector4 Classify(Signals s, CoastalProfile baseline, CoastalPreferenceField preferences, double x, double z, out byte kind)
         {
             var v = s.Metrics;
             var steep = Mathf.Max(Smooth(v.x, 30f, 120f),
@@ -541,6 +541,33 @@ namespace Game.Editor.WorldEditorV2.Data
             var cliff = confidence * steep * (1f - shelter);
             var wetland = confidence * low * shelter;
             var inlet = confidence * steep * shelter;
+
+            if (preferences != null)
+            {
+                var a = preferences.Sample(x, z, 1);
+                var b = preferences.Sample(x, z, 2);
+                var c = preferences.Sample(x, z, 3);
+                var d = preferences.Sample(x, z, 4);
+                var e = preferences.Sample(x, z, 5);
+                if (a > 0f || b > 0f || c > 0f || d > 0f || e > 0f)
+                {
+                    sandy *= 1f + 4f * a;
+                    rocky *= 1f + 4f * b;
+                    cliff *= 1f + 4f * c;
+                    wetland *= 1f + 4f * d;
+                    inlet *= 1f + 4f * e;
+                    var total = sandy + rocky + cliff + wetland + inlet;
+                    if (total > 0f)
+                    {
+                        var scale = confidence / total;
+                        sandy *= scale;
+                        rocky *= scale;
+                        cliff *= scale;
+                        wetland *= scale;
+                        inlet *= scale;
+                    }
+                }
+            }
 
             kind = 0;
             var best = fallback;
@@ -583,7 +610,7 @@ namespace Game.Editor.WorldEditorV2.Data
             return counts;
         }
 
-        internal AutomaticPlan Analyse(float sea, CoastalProfile baseline)
+        internal AutomaticPlan Analyse(float sea, CoastalProfile baseline, CoastalPreferenceField preferences = null)
         {
             var raw = new Signals[_nodes.Length];
             var values = new Vector4[_nodes.Length];
@@ -599,7 +626,8 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 if ((i & 255) == 0)
                     CoastlineConditionedFields.Progress("Classifying connected coastal stretches", 0.3f + 0.1f * i / _nodes.Length);
-                values[i] = Classify(SmoothAlongPath(i, raw), baseline, out kinds[i]);
+                values[i] = Classify(SmoothAlongPath(i, raw), baseline, preferences,
+                    Source.MinX + X(Source, _nodes[i]), Source.MinZ + Z(Source, _nodes[i]), out kinds[i]);
             }
             return new AutomaticPlan(values, kinds, CountStretches(kinds));
         }
