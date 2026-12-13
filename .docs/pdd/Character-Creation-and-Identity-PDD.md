@@ -312,7 +312,7 @@ Creation does not provide a disposable starting wallet that bypasses early econo
 
 Every race/class combination receives a small authored Level-1 starter kit. The selected RaceDefinition owns the class-specific starting-item configuration; heritage does not change the kit.
 
-A proposed content-authoring approach is to map each class to an item tag on the race definition, for example `starter_arhin_sorcerer`, and resolve matching item definitions from the authoritative item library. Confirm or introduce item-tag support as part of implementation; the ownership and behaviour requirements do not depend on this particular mechanism.
+Map each class to an item tag on the race definition, for example `starter_arhin_sorcerer`, and resolve matching item definitions from the authoritative item library. Extend the existing spell/aura authored tag pattern to items, including item-editor authoring/filtering and exact library lookup. This is a required implementation dependency, not a new independent tagging framework.
 
 All equippable starter items are placed in valid equipment slots, not merely granted to the bag. Author compatible kits without unresolved slot conflicts. Non-equippable starter items are placed in inventory. Spell grants and item instances with their equipment/inventory locations are committed in the existing authoritative Master-backed character-creation transaction. World entry restores that state; it does not grant or equip the kit again. Existing characters are not regranted starting items or spells when definitions change.
 
