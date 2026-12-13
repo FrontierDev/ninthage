@@ -16,13 +16,19 @@ namespace Game.Editor.WorldEditorV2.UI
         private const string CONFIG_PATH = "Assets/Data/GameConfiguration.asset";
         private const string REDUCTION_PATH = "Assets/Shaders/WorldEditorV2HeightmapReduce.compute";
         private const string DISPLAY_PATH = "Assets/Shaders/WorldEditorV2HeightmapPreview.shader";
+        private const string PROCESS_PATH = "Assets/Shaders/WorldEditorV2HeightmapProcess.compute";
         private GameConfiguration _configuration;
         private HeightmapTileProvider _provider;
+        private HeightmapTileProvider _processedProvider;
         private HeightmapPreview _preview;
         private WorldMapViewport _viewport;
         private string _error;
         private bool _raw, _flipZ, _showHeightmap = true, _showGrid = true, _hillshade = true, _needsFrame = true;
         private bool _showWorldSource, _importPending;
+        private bool _showProcessed, _processingPending, _showProcessing, _flipMaskZ, _plateaus;
+        private Texture2D _continentMask;
+        private float _processSea, _freeboard = 1f, _plateauTop = 0.4f, _plateauSharpness = 3f, _smoothingStrength = 0.15f;
+        private int _plateauCount = 5, _smoothingPasses;
         private Vector2 _inspectorScroll;
         private Texture2D _texture;
         private string _rawPath = "";
@@ -50,6 +56,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OnDisable()
         {
             _importPending = false;
+            _processingPending = false;
             ReleaseWorld();
         }
 
@@ -57,6 +64,8 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             _preview?.Dispose();
             _preview = null;
+            _processedProvider?.Dispose();
+            _processedProvider = null;
             _provider?.Dispose();
             _provider = null;
             _viewport = null;
@@ -73,24 +82,56 @@ namespace Game.Editor.WorldEditorV2.UI
                 _chunks = definition.MaxChunkExclusive - definition.MinChunk;
                 _minHeight = definition.MinHeight;
                 _maxHeight = definition.MaxHeight;
+                var range = (double)definition.MaxHeight - definition.MinHeight;
+                _processSea = definition.MinHeight < 10f && definition.MaxHeight > 10f
+                    ? 10f : (float)(definition.MinHeight + 0.005d * range);
+                _freeboard = _processSea + 1d < definition.MaxHeight ? 1f : (float)(0.001d * range);
+                _showProcessed = false;
+                _error = null;
                 try
                 {
-                    var reduction = AssetDatabase.LoadAssetAtPath<ComputeShader>(REDUCTION_PATH);
-                    var display = AssetDatabase.LoadAssetAtPath<Shader>(DISPLAY_PATH);
-                    _preview = new HeightmapPreview(_provider, reduction, display);
-                    _error = null;
+                    if (Directory.Exists(Path.Combine(WorldAuthoringDefinition.DATA_PATH, "Processed"))
+                        || File.Exists(Path.Combine(WorldAuthoringDefinition.DATA_PATH, "Processed")))
+                    {
+                        _processedProvider = HeightmapTileProvider.Open(_configuration, true);
+                        _showProcessed = true;
+                        _seaLevel = _processedProvider.Processing.SeaLevel;
+                        _processSea = _seaLevel;
+                        _freeboard = _processedProvider.Processing.LandFreeboard;
+                        _plateauCount = _processedProvider.Processing.PlateauCount == 0 ? 5 : _processedProvider.Processing.PlateauCount;
+                        _plateaus = _processedProvider.Processing.PlateauCount != 0;
+                        _plateauTop = _processedProvider.Processing.PlateauTop;
+                        _plateauSharpness = _processedProvider.Processing.PlateauSharpness;
+                        _smoothingPasses = _processedProvider.Processing.SmoothingPasses;
+                        _smoothingStrength = _processedProvider.Processing.SmoothingStrength;
+                    }
                 }
                 catch (Exception exception)
                 {
                     _error = exception.Message;
                 }
-                _viewport = new WorldMapViewport(_provider.Definition, _preview);
+                CreatePreview();
                 _needsFrame = true;
             }
             catch (Exception exception)
             {
                 _error = exception.Message;
             }
+        }
+
+        private void CreatePreview()
+        {
+            _preview?.Dispose();
+            _preview = null;
+            var selected = _showProcessed ? _processedProvider : _provider;
+            try
+            {
+                _preview = new HeightmapPreview(selected, AssetDatabase.LoadAssetAtPath<ComputeShader>(REDUCTION_PATH),
+                    AssetDatabase.LoadAssetAtPath<Shader>(DISPLAY_PATH));
+            }
+            catch (Exception exception) { _error = exception.Message; }
+            if (_viewport == null) _viewport = new WorldMapViewport(_provider.Definition, _preview);
+            else _viewport.SetPreview(_preview);
         }
 
         private void OnGUI()
@@ -116,7 +157,8 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             try
             {
-                if (_viewport.Draw(rect, _showHeightmap, _showGrid, _seaLevel, _contourInterval, _hillshade)) Repaint();
+                if (_viewport.Draw(rect, _showHeightmap, _showGrid,
+                    _showProcessed ? _processedProvider.Processing.SeaLevel : _seaLevel, _contourInterval, _hillshade)) Repaint();
             }
             catch (Exception exception)
             {
@@ -135,7 +177,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (GUILayout.Button("Frame World", EditorStyles.toolbarButton)) { _viewport.FrameWorld(_viewportRect); Repaint(); }
                 if (GUILayout.Button("Clear Selection", EditorStyles.toolbarButton)) { _viewport.ClearSelection(); Repaint(); }
             }
-            using (new EditorGUI.DisabledScope(_preview == null || _preview.IsBuilt || _importPending))
+            using (new EditorGUI.DisabledScope(_preview == null || _preview.IsBuilt || _importPending || _processingPending))
             {
                 if (GUILayout.Button("Build Preview", EditorStyles.toolbarButton)) QueueBuild();
             }
@@ -145,11 +187,12 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void QueueBuild()
         {
-            var provider = _provider;
+            var provider = _showProcessed ? _processedProvider : _provider;
             var preview = _preview;
             EditorApplication.delayCall += () =>
             {
-                if (this == null || _importPending || _provider != provider || _preview != preview) return;
+                if (this == null || _importPending || _processingPending
+                    || (_showProcessed ? _processedProvider : _provider) != provider || _preview != preview) return;
                 try
                 {
                     preview.Build();
@@ -186,7 +229,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _minHeight = EditorGUILayout.FloatField("Minimum elevation", _minHeight);
             _maxHeight = EditorGUILayout.FloatField("Maximum elevation", _maxHeight);
             _flipZ = EditorGUILayout.Toggle("Flip Z", _flipZ);
-            using (new EditorGUI.DisabledScope(_importPending))
+            using (new EditorGUI.DisabledScope(_importPending || _processingPending))
             {
                 if (GUILayout.Button(replaceExisting ? "Replace world source" : "Import"))
                 {
@@ -240,6 +283,24 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.BeginVertical(GUILayout.Width(180));
             EditorGUILayout.LabelField("Reference Layers", EditorStyles.boldLabel);
             _showHeightmap = EditorGUILayout.ToggleLeft("Heightmap", _showHeightmap);
+            using (new EditorGUI.DisabledScope(_processingPending || _importPending))
+            {
+                if (GUILayout.Toggle(!_showProcessed, "Original", EditorStyles.radioButton) && _showProcessed)
+                {
+                    _showProcessed = false;
+                    CreatePreview();
+                    if (_preview != null && !_preview.IsBuilt) QueueBuild();
+                }
+                using (new EditorGUI.DisabledScope(_processedProvider == null))
+                {
+                    if (GUILayout.Toggle(_showProcessed, "Processed", EditorStyles.radioButton) && !_showProcessed)
+                    {
+                        _showProcessed = true;
+                        CreatePreview();
+                        if (_preview != null && !_preview.IsBuilt) QueueBuild();
+                    }
+                }
+            }
             using (new EditorGUI.DisabledScope(true)) EditorGUILayout.ToggleLeft("Azgaar", false);
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Authoring Layers", EditorStyles.boldLabel);
@@ -272,16 +333,21 @@ namespace Game.Editor.WorldEditorV2.UI
                     var chunk = _viewport.Selection.First();
                     EditorGUILayout.LabelField("Chunk", $"{chunk.x}, {chunk.y}");
                 }
-                var seaLevel = EditorGUILayout.FloatField("Sea level (m)", _seaLevel);
+                var seaLevel = _seaLevel;
+                using (new EditorGUI.DisabledScope(_showProcessed))
+                    seaLevel = EditorGUILayout.FloatField(_showProcessed ? "Committed sea (m)" : "Preview sea (m)",
+                        _showProcessed ? _processedProvider.Processing.SeaLevel : _seaLevel);
                 var contour = EditorGUILayout.FloatField("Contours (m)", _contourInterval);
                 if (float.IsFinite(seaLevel) && float.IsFinite(contour))
                 {
-                    _seaLevel = seaLevel;
+                    if (!_showProcessed) _seaLevel = seaLevel;
                     _contourInterval = Math.Max(0f, contour);
                     if (_error == "Sea level and contour interval must be finite.") _error = null;
                 }
                 else _error = "Sea level and contour interval must be finite.";
                 _hillshade = EditorGUILayout.Toggle("Hillshade", _hillshade);
+                _showProcessing = EditorGUILayout.Foldout(_showProcessing, "Heightmap Processing", true);
+                if (_showProcessing) DrawProcessing();
                 _showWorldSource = EditorGUILayout.Foldout(_showWorldSource, "World Source", true);
                 if (_showWorldSource) DrawImport(true);
             }
@@ -291,6 +357,86 @@ namespace Game.Editor.WorldEditorV2.UI
                 EditorGUILayout.EndScrollView();
                 EditorGUILayout.EndVertical();
             }
+        }
+
+        private void DrawProcessing()
+        {
+            var tiles = Path.Combine(WorldAuthoringDefinition.DATA_PATH, "Tiles");
+            const string SCENES = "Assets/Scenes/WorldEditorV2";
+            var authored = Directory.Exists(tiles) || File.Exists(tiles) || Directory.Exists(SCENES) || File.Exists(SCENES);
+            using (new EditorGUI.DisabledScope(authored || _importPending || _processingPending))
+            {
+                EditorGUILayout.LabelField("Align the mask to the original raster; white is land.", EditorStyles.wordWrappedLabel);
+                _continentMask = (Texture2D)EditorGUILayout.ObjectField("Continent mask", _continentMask, typeof(Texture2D), false);
+                _flipMaskZ = EditorGUILayout.Toggle("Flip mask Z", _flipMaskZ);
+                EditorGUILayout.LabelField(_processedProvider != null ? "Stored mask available" : "Select a mask", EditorStyles.wordWrappedLabel);
+                _processSea = EditorGUILayout.FloatField("Sea level (m)", _processSea);
+                _freeboard = EditorGUILayout.FloatField("Freeboard (m)", _freeboard);
+                _plateaus = EditorGUILayout.Toggle("Plateaus", _plateaus);
+                if (_plateaus)
+                {
+                    _plateauCount = EditorGUILayout.IntField("Bands", _plateauCount);
+                    _plateauTop = EditorGUILayout.FloatField("Plateau top", _plateauTop);
+                    _plateauSharpness = EditorGUILayout.FloatField("Sharpness", _plateauSharpness);
+                }
+                _smoothingPasses = EditorGUILayout.IntField("Smooth passes", _smoothingPasses);
+                _smoothingStrength = EditorGUILayout.FloatField("Smooth strength", _smoothingStrength);
+                if (GUILayout.Button("Process Heightmap"))
+                {
+                    if (_processedProvider != null && !EditorUtility.DisplayDialog("Reprocess heightmap",
+                        "Replace the existing processed result? The original source remains unchanged.", "Process", "Cancel")) return;
+                    try
+                    {
+                        var settings = new HeightmapProcessingDefinition(_processSea, _freeboard, _plateaus ? _plateauCount : 0,
+                            _plateauTop, _plateauSharpness, _smoothingPasses, _smoothingStrength, "", "");
+                        settings.Validate(_provider.Definition, false);
+                        var original = _provider;
+                        var mask = _continentMask;
+                        var flip = _flipMaskZ;
+                        var oldView = _showProcessed;
+                        _processingPending = true;
+                        EditorApplication.delayCall += () =>
+                        {
+                            if (this == null || !_processingPending || _provider != original) return;
+                            try
+                            {
+                                if (_showProcessed) { _preview?.Dispose(); _preview = null; _viewport.SetPreview(null); }
+                                _processedProvider?.Dispose();
+                                _processedProvider = null;
+                                HeightmapProcessor.Process(original, mask, flip, settings, AssetDatabase.LoadAssetAtPath<ComputeShader>(PROCESS_PATH));
+                                _processedProvider = HeightmapTileProvider.Open(_configuration, true);
+                                _showProcessed = true;
+                                _seaLevel = _processedProvider.Processing.SeaLevel;
+                                _error = null;
+                                CreatePreview();
+                            }
+                            catch (Exception exception)
+                            {
+                                _showProcessed = false;
+                                try
+                                {
+                                    if (Directory.Exists(Path.Combine(WorldAuthoringDefinition.DATA_PATH, "Processed")))
+                                    {
+                                        _processedProvider = HeightmapTileProvider.Open(_configuration, true);
+                                        _showProcessed = oldView;
+                                    }
+                                }
+                                catch (Exception reopenException) { Debug.LogException(reopenException); }
+                                CreatePreview();
+                                _error = exception.Message;
+                            }
+                            finally
+                            {
+                                _processingPending = false;
+                                if (_preview != null && !_preview.IsBuilt) QueueBuild();
+                                Repaint();
+                            }
+                        };
+                    }
+                    catch (Exception exception) { _error = exception.Message; }
+                }
+            }
+            if (authored) EditorGUILayout.HelpBox("Processing is unavailable after detailed terrain authoring begins.", MessageType.Info);
         }
     }
 }

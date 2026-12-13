@@ -93,8 +93,13 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
                 foreach (var path in Directory.EnumerateFileSystemEntries(destination))
                 {
                     var name = Path.GetFileName(path);
+                    if (name == "Processed" && Directory.Exists(path))
+                    {
+                        HeightmapProcessor.ValidateResultContents(path);
+                        continue;
+                    }
                     if (Directory.Exists(path) || (name != "world.json" && name != "heightmap.f32"
-                        && name != "world.json.meta" && name != "heightmap.f32.meta"))
+                        && name != "world.json.meta" && name != "heightmap.f32.meta" && name != "Processed.meta"))
                         throw new IOException($"Unexpected world source content prevents replacement: {path}");
                 }
             }

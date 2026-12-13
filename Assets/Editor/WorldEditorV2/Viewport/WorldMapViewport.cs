@@ -11,7 +11,7 @@ namespace Game.Editor.WorldEditorV2.Viewport
     public sealed class WorldMapViewport
     {
         private readonly WorldAuthoringDefinition _definition;
-        private readonly HeightmapPreview _preview;
+        private HeightmapPreview _preview;
         private readonly HashSet<Vector2Int> _selection = new();
         private double _centerX, _centerZ, _metresPerPixel = 0.125d;
         private int _control, _dragButton = -1;
@@ -29,6 +29,9 @@ namespace Game.Editor.WorldEditorV2.Viewport
             _definition = definition;
             _preview = preview;
         }
+
+        /// <summary>Changes the displayed raster without changing navigation or selection.</summary>
+        public void SetPreview(HeightmapPreview preview) => _preview = preview;
 
         private Vector2 WorldToGUI(Rect rect, double x, double z) => new(
             rect.center.x + (float)((x - _centerX) / _metresPerPixel),
