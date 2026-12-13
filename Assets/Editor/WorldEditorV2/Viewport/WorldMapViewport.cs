@@ -107,7 +107,8 @@ namespace Game.Editor.WorldEditorV2.Viewport
         public void ClearSelection() => _selection.Clear();
 
         /// <summary>Draws the clipped map and handles navigation and selection input.</summary>
-        public bool Draw(Rect rect, bool showHeightmap, bool showGrid, float seaLevel, float contourInterval, bool hillshade)
+        public bool Draw(Rect rect, bool showHeightmap, bool showGrid, float seaLevel, float contourInterval, bool hillshade,
+            Func<Vector2Int, (bool generated, bool loaded, bool modified)> getState = null)
         {
             GUI.BeginGroup(rect);
             try
@@ -120,9 +121,13 @@ namespace Game.Editor.WorldEditorV2.Viewport
                     if (showHeightmap && _preview != null && _preview.IsBuilt)
                         DrawHeightmap(local, seaLevel, contourInterval, hillshade);
                     if (showGrid && _definition.ChunkSize / _metresPerPixel >= 12d)
-                        DrawGrid(local);
+                        DrawGrid(local, getState);
                     foreach (var chunk in _selection)
+                    {
+                        if (getState != null && (!showGrid || _definition.ChunkSize / _metresPerPixel < 12d))
+                            DrawState(local, chunk, getState);
                         DrawOutline(ChunkRect(local, chunk), local, Color.yellow);
+                    }
                 }
                 return changed;
             }
@@ -292,7 +297,7 @@ namespace Game.Editor.WorldEditorV2.Viewport
             return Rect.MinMaxRect(a.x, a.y, b.x, b.y);
         }
 
-        private void DrawGrid(Rect rect)
+        private void DrawGrid(Rect rect, Func<Vector2Int, (bool generated, bool loaded, bool modified)> getState)
         {
             var a = GUIToWorld(rect, new Vector2(0, rect.height));
             var b = GUIToWorld(rect, new Vector2(rect.width, 0));
@@ -305,7 +310,28 @@ namespace Game.Editor.WorldEditorV2.Viewport
             var maxZ = (int)Math.Max(_definition.MinChunk.y, Math.Min(_definition.MaxChunkExclusive.y - 1d, Math.Floor((b.z + size * 0.5d) / size)));
             for (var z = minZ; z <= maxZ; z++)
                 for (var x = minX; x <= maxX; x++)
-                    DrawOutline(ChunkRect(rect, new Vector2Int(x, z)), rect, new Color(1, 1, 1, 0.25f));
+                {
+                    var chunk = new Vector2Int(x, z);
+                    if (getState != null) DrawState(rect, chunk, getState);
+                    DrawOutline(ChunkRect(rect, chunk), rect, new Color(1, 1, 1, 0.25f));
+                }
+        }
+
+        private void DrawState(Rect rect, Vector2Int chunk, Func<Vector2Int, (bool generated, bool loaded, bool modified)> getState)
+        {
+            if (!TryIntersect(ChunkRect(rect, chunk), rect, out var clipped)) return;
+            try
+            {
+                var state = getState(chunk);
+                if (state.generated) EditorGUI.DrawRect(clipped, new Color(0f, 0.7f, 0.15f, 0.28f));
+                if (state.loaded) EditorGUI.DrawRect(clipped, new Color(0f, 0.35f, 1f, 0.35f));
+                if (state.modified) EditorGUI.DrawRect(clipped, new Color(1f, 0.45f, 0f, 0.45f));
+            }
+            catch (Exception exception)
+            {
+                EditorGUI.DrawRect(clipped, new Color(1f, 0f, 0.7f, 0.5f));
+                Status = exception.Message;
+            }
         }
 
         private static void DrawOutline(Rect rect, Rect clip, Color color)

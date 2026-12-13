@@ -1,12 +1,15 @@
 using Game.Editor.WorldEditorV2.Data;
 using Game.Editor.WorldEditorV2.Heightmaps;
+using Game.Editor.WorldEditorV2.Scenes;
 using Game.Editor.WorldEditorV2.Viewport;
 using Game.Shared;
 using System;
 using System.IO;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Game.Editor.WorldEditorV2.UI
 {
@@ -22,6 +25,9 @@ namespace Game.Editor.WorldEditorV2.UI
         private HeightmapTileProvider _processedProvider;
         private HeightmapPreview _preview;
         private WorldMapViewport _viewport;
+        private TerrainHeightmapResampler _resampler;
+        private TerrainTileSceneService _sceneService;
+        private bool _sceneActionPending;
         private string _error;
         private bool _raw, _flipZ, _showHeightmap = true, _showGrid = true, _hillshade = true, _needsFrame = true;
         private bool _showWorldSource, _importPending;
@@ -48,6 +54,12 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OnEnable()
         {
             wantsMouseMove = true;
+            EditorSceneManager.sceneOpened += OnSceneOpened;
+            EditorSceneManager.sceneClosed += OnSceneClosed;
+            EditorSceneManager.sceneSaved += OnSceneSaved;
+            EditorApplication.hierarchyChanged += Repaint;
+            Undo.undoRedoPerformed += Repaint;
+            TerrainCallbacks.heightmapChanged += OnTerrainHeightChanged;
             _configuration = AssetDatabase.LoadAssetAtPath<GameConfiguration>(CONFIG_PATH);
             if (Directory.Exists(WorldAuthoringDefinition.DATA_PATH)) OpenWorld();
             else if (_configuration == null) _error = "GameConfiguration asset is missing.";
@@ -57,11 +69,64 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             _importPending = false;
             _processingPending = false;
+            _sceneActionPending = false;
+            EditorSceneManager.sceneOpened -= OnSceneOpened;
+            EditorSceneManager.sceneClosed -= OnSceneClosed;
+            EditorSceneManager.sceneSaved -= OnSceneSaved;
+            EditorApplication.hierarchyChanged -= Repaint;
+            Undo.undoRedoPerformed -= Repaint;
+            TerrainCallbacks.heightmapChanged -= OnTerrainHeightChanged;
             ReleaseWorld();
+        }
+
+        private void OnSceneOpened(Scene scene, OpenSceneMode mode) => Repaint();
+        private void OnSceneClosed(Scene scene) => Repaint();
+        private void OnSceneSaved(Scene scene) => Repaint();
+
+        private void OnTerrainHeightChanged(Terrain terrain, RectInt region, bool synched)
+        {
+            if (_sceneService == null || _sceneActionPending || terrain == null || terrain.transform.parent == null) return;
+            var tile = terrain.transform.parent.GetComponent<Game.Shared.Components.TerrainTileComponent>();
+            if (tile == null) return;
+            var chunk = new Vector2Int(tile.TileX, tile.TileZ);
+            if (terrain.gameObject.scene.path != TerrainTileSceneService.GetScenePath(chunk)) return;
+            var end = WorldAuthoringDefinition.HEIGHTMAP_RESOLUTION;
+            if (region.xMin <= 0) WarnMissingNeighbour(chunk, Vector2Int.left);
+            if (region.xMax >= end) WarnMissingNeighbour(chunk, Vector2Int.right);
+            if (region.yMin <= 0) WarnMissingNeighbour(chunk, Vector2Int.down);
+            if (region.yMax >= end) WarnMissingNeighbour(chunk, Vector2Int.up);
+        }
+
+        private void WarnMissingNeighbour(Vector2Int chunk, Vector2Int direction)
+        {
+            var neighbour = chunk + direction;
+            if (_processedProvider.Definition.ContainsChunk(neighbour) && !_sceneService.IsLoaded(neighbour))
+                Debug.LogWarning($"Tile {chunk} edge was edited with neighbour {neighbour} unloaded; load both tiles for edge editing.");
+        }
+
+        private void ReleaseTerrainService()
+        {
+            _sceneService = null;
+            _resampler?.Dispose();
+            _resampler = null;
+        }
+
+        private void OpenTerrainService()
+        {
+            ReleaseTerrainService();
+            if (_processedProvider == null) return;
+            var compute = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/Shaders/WorldEditorV2TerrainResample.compute");
+            var pack = AssetDatabase.LoadAssetAtPath<Shader>("Assets/Shaders/WorldEditorV2TerrainPack.shader");
+            if (compute != null && pack != null) _resampler = new TerrainHeightmapResampler(_processedProvider, compute, pack);
+            _sceneService = new TerrainTileSceneService(_processedProvider, _resampler,
+                AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/EditorWaterMaterial.mat"));
+            try { _sceneService.RefreshNeighbors(); }
+            catch (Exception exception) { _error = exception.Message; }
         }
 
         private void ReleaseWorld()
         {
+            ReleaseTerrainService();
             _preview?.Dispose();
             _preview = null;
             _processedProvider?.Dispose();
@@ -111,6 +176,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     _error = exception.Message;
                 }
                 CreatePreview();
+                OpenTerrainService();
+                if (_sceneService == null && string.IsNullOrEmpty(_error)) _error = "Process Heightmap before loading terrain.";
                 _needsFrame = true;
             }
             catch (Exception exception)
@@ -138,6 +205,8 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             DrawToolbar();
             if (!string.IsNullOrEmpty(_error)) EditorGUILayout.HelpBox(_error, MessageType.Error);
+            else if (_provider != null && _sceneService == null)
+                EditorGUILayout.HelpBox("Process Heightmap before loading terrain.", MessageType.Info);
             if (_provider == null)
             {
                 DrawImport(Directory.Exists(WorldAuthoringDefinition.DATA_PATH));
@@ -158,7 +227,8 @@ namespace Game.Editor.WorldEditorV2.UI
             try
             {
                 if (_viewport.Draw(rect, _showHeightmap, _showGrid,
-                    _showProcessed ? _processedProvider.Processing.SeaLevel : _seaLevel, _contourInterval, _hillshade)) Repaint();
+                    _showProcessed ? _processedProvider.Processing.SeaLevel : _seaLevel, _contourInterval, _hillshade,
+                    _sceneService == null ? null : GetTileState)) Repaint();
             }
             catch (Exception exception)
             {
@@ -181,6 +251,13 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 if (GUILayout.Button("Build Preview", EditorStyles.toolbarButton)) QueueBuild();
             }
+            using (new EditorGUI.DisabledScope(_sceneService == null || _viewport == null || _viewport.Selection.Count == 0
+                || _importPending || _processingPending || _sceneActionPending || EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                if (GUILayout.Button("Load Selection", EditorStyles.toolbarButton)) QueueSceneAction(LoadSelection);
+                if (GUILayout.Button("Save & Unload", EditorStyles.toolbarButton)) QueueSceneAction(SaveAndUnloadSelection);
+                if (GUILayout.Button("Focus Selection", EditorStyles.toolbarButton)) QueueSceneAction(FocusSelection);
+            }
             GUILayout.FlexibleSpace();
             EditorGUILayout.EndHorizontal();
         }
@@ -191,7 +268,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var preview = _preview;
             EditorApplication.delayCall += () =>
             {
-                if (this == null || _importPending || _processingPending
+                if (this == null || _importPending || _processingPending || _sceneActionPending
                     || (_showProcessed ? _processedProvider : _provider) != provider || _preview != preview) return;
                 try
                 {
@@ -229,7 +306,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _minHeight = EditorGUILayout.FloatField("Minimum elevation", _minHeight);
             _maxHeight = EditorGUILayout.FloatField("Maximum elevation", _maxHeight);
             _flipZ = EditorGUILayout.Toggle("Flip Z", _flipZ);
-            using (new EditorGUI.DisabledScope(_importPending || _processingPending))
+            using (new EditorGUI.DisabledScope(_importPending || _processingPending || _sceneActionPending))
             {
                 if (GUILayout.Button(replaceExisting ? "Replace world source" : "Import"))
                 {
@@ -364,7 +441,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var tiles = Path.Combine(WorldAuthoringDefinition.DATA_PATH, "Tiles");
             const string SCENES = "Assets/Scenes/WorldEditorV2";
             var authored = Directory.Exists(tiles) || File.Exists(tiles) || Directory.Exists(SCENES) || File.Exists(SCENES);
-            using (new EditorGUI.DisabledScope(authored || _importPending || _processingPending))
+            using (new EditorGUI.DisabledScope(authored || _importPending || _processingPending || _sceneActionPending))
             {
                 EditorGUILayout.LabelField("Align the mask to the original raster; white is land.", EditorStyles.wordWrappedLabel);
                 _continentMask = (Texture2D)EditorGUILayout.ObjectField("Continent mask", _continentMask, typeof(Texture2D), false);
@@ -400,6 +477,7 @@ namespace Game.Editor.WorldEditorV2.UI
                             if (this == null || !_processingPending || _provider != original) return;
                             try
                             {
+                                ReleaseTerrainService();
                                 if (_showProcessed) { _preview?.Dispose(); _preview = null; _viewport.SetPreview(null); }
                                 _processedProvider?.Dispose();
                                 _processedProvider = null;
@@ -409,6 +487,7 @@ namespace Game.Editor.WorldEditorV2.UI
                                 _seaLevel = _processedProvider.Processing.SeaLevel;
                                 _error = null;
                                 CreatePreview();
+                                OpenTerrainService();
                             }
                             catch (Exception exception)
                             {
@@ -423,6 +502,7 @@ namespace Game.Editor.WorldEditorV2.UI
                                 }
                                 catch (Exception reopenException) { Debug.LogException(reopenException); }
                                 CreatePreview();
+                                OpenTerrainService();
                                 _error = exception.Message;
                             }
                             finally
@@ -437,6 +517,65 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
             }
             if (authored) EditorGUILayout.HelpBox("Processing is unavailable after detailed terrain authoring begins.", MessageType.Info);
+        }
+
+        private (bool generated, bool loaded, bool modified) GetTileState(Vector2Int chunk)
+            => (_sceneService.IsGenerated(chunk), _sceneService.IsLoaded(chunk), _sceneService.IsModified(chunk));
+
+        private void QueueSceneAction(Action<TerrainTileSceneService, Vector2Int[]> action)
+        {
+            var service = _sceneService;
+            var selection = _viewport.Selection.OrderBy(c => c.y).ThenBy(c => c.x).ToArray();
+            _sceneActionPending = true;
+            EditorApplication.delayCall += () =>
+            {
+                if (this == null || !_sceneActionPending) return;
+                try
+                {
+                    if (_sceneService != service || _importPending || _processingPending || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    action(service, selection);
+                }
+                catch (Exception exception) { EditorUtility.DisplayDialog("Terrain authoring", exception.Message, "OK"); }
+                finally { _sceneActionPending = false; Repaint(); }
+            };
+        }
+
+        private void LoadSelection(TerrainTileSceneService service, Vector2Int[] selection)
+        {
+            if (service.CountLoaded() + selection.Count(chunk => !service.IsLoaded(chunk)) > 9)
+                throw new InvalidOperationException("Selection would exceed the nine-scene limit; nothing was loaded.");
+            var completed = 0;
+            try
+            {
+                foreach (var chunk in selection)
+                {
+                    if (EditorUtility.DisplayCancelableProgressBar("Loading terrain", $"Loaded {completed} of {selection.Length}", (float)completed / selection.Length))
+                        throw new OperationCanceledException($"Canceled after loading {completed} tiles; completed tiles remain loaded.");
+                    try { service.Load(chunk); }
+                    catch (Exception exception) { throw new InvalidOperationException($"Loaded {completed} tiles before failure at {chunk}: {exception.Message}", exception); }
+                    completed++;
+                }
+            }
+            finally { EditorUtility.ClearProgressBar(); }
+        }
+
+        private void SaveAndUnloadSelection(TerrainTileSceneService service, Vector2Int[] selection)
+        {
+            foreach (var chunk in selection)
+                if (!service.SaveAndUnload(chunk))
+                    throw new IOException($"Could not save or unload {chunk}. The terrain data may already have been saved; the scene remains loaded if closing failed.");
+        }
+
+        private void FocusSelection(TerrainTileSceneService service, Vector2Int[] selection)
+        {
+            foreach (var chunk in selection)
+            {
+                var terrain = service.GetLoadedTerrain(chunk);
+                if (terrain == null) continue;
+                Selection.activeGameObject = terrain.gameObject;
+                SceneView.lastActiveSceneView?.FrameSelected();
+                return;
+            }
         }
     }
 }
