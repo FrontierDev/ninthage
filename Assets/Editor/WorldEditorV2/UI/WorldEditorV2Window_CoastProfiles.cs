@@ -68,8 +68,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 _coastLandWidth = EditorGUILayout.Slider(_coastLandWidth, 64f, 2048f);
                 EditorGUILayout.LabelField("Local shelf depth (m)");
                 _coastOffshoreDepth = EditorGUILayout.Slider(_coastOffshoreDepth, 0.5f, _coastDeepOceanDepth);
-                EditorGUILayout.LabelField("Local shelf transition (m)");
+                EditorGUILayout.LabelField("Local shelf width (m)");
                 _coastShelfWidth = EditorGUILayout.Slider(_coastShelfWidth, 64f, 8192f);
+                EditorGUILayout.LabelField(
+                    "Shelf depth at one local width; open-ocean depth at two local widths. Automatic coastal profiles use their own blended widths.",
+                    EditorStyles.wordWrappedMiniLabel);
             }
             DrawInspectorHeading("Automatic coastal character");
             EditorGUILayout.LabelField("Analyses elevation, relief, uphill gradient and shelter. Connected stretches are blended; no manual placement.", EditorStyles.wordWrappedLabel);

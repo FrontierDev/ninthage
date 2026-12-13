@@ -250,9 +250,15 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly struct Ray
         {
             public readonly double Length;
-            public readonly float Relief, Gradient;
-            public Ray(double length, float relief, float gradient)
-            { Length = length; Relief = relief; Gradient = gradient; }
+            public readonly float Relief, Gradient, Hinterland;
+
+            public Ray(double length, float relief, float gradient, float hinterland)
+            {
+                Length = length;
+                Relief = relief;
+                Gradient = gradient;
+                Hinterland = hinterland;
+            }
         }
 
         // Traverse actual grid cells in physical coordinates. Stop at the first
@@ -274,6 +280,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var initial = type == CoastlineConditionedFields.LAND ? Source.GetElevation(x, z) : 0f;
             var min = initial;
             var max = initial;
+            var hinterland = 0f;
             while (travelled < limit)
             {
                 if ((uint)x >= (uint)w || (uint)z >= (uint)h)
@@ -287,6 +294,10 @@ namespace Game.Editor.WorldEditorV2.Data
                     var height = Source.GetElevation(x, z);
                     min = Mathf.Min(min, height);
                     max = Mathf.Max(max, height);
+                    var rise = Mathf.Max(0f, height - initial);
+                    var proximity = 1f - 0.5f * Smooth((float)travelled, 500f, 2000f);
+                    var evidence = Smooth(rise, 50f, 200f) * proximity;
+                    hinterland = Mathf.Max(hinterland, evidence);
                 }
                 var next = Math.Min(nextX, nextZ);
                 if (next >= limit) { travelled = limit; break; }
@@ -309,7 +320,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 else { z += stepZ; nextZ += tz; }
             }
             return new Ray(travelled, max - min,
-                (float)(Math.Max(0f, max - initial) / Math.Max(100d, travelled)));
+                (float)(Math.Max(0f, max - initial) / Math.Max(100d, travelled)),
+                hinterland);
         }
 
         private struct Signals
@@ -317,6 +329,7 @@ namespace Game.Editor.WorldEditorV2.Data
             // Height above sea, uphill gradient, relief, open-water fetch.
             public Vector4 Metrics;
             public float LandReach;
+            public float Hinterland;
         }
 
         private Signals Measure(int id, float sea)
@@ -351,11 +364,43 @@ namespace Game.Editor.WorldEditorV2.Data
                 reach += (float)inland.Length;
                 fetch += (float)seaward.Length;
             }
+            const int contextRays = 9;
+            const double contextReach = 2000d;
+            var contextSum = 0f;
+            var strongest = 0f;
+            var secondStrongest = 0f;
+
+            for (var k = 0; k < contextRays; k++)
+            {
+                var angle = (-70d + 140d * k / (contextRays - 1)) * Math.PI / 180d;
+                var c = Math.Cos(angle);
+                var s = Math.Sin(angle);
+                var rx = dx * c - dz * s;
+                var rz = dz * c + dx * s;
+                var ray = TraceRay(land, rx, rz, contextReach,
+                    CoastlineConditionedFields.LAND);
+                var evidence = ray.Hinterland;
+                contextSum += evidence;
+
+                if (evidence > strongest)
+                {
+                    secondStrongest = strongest;
+                    strongest = evidence;
+                }
+                else if (evidence > secondStrongest)
+                {
+                    secondStrongest = evidence;
+                }
+            }
+
+            var hinterland = Mathf.Max(contextSum / contextRays,
+                0.9f * secondStrongest);
             return new Signals
             {
                 Metrics = new Vector4(Mathf.Max(0f, Source.GetElevation(lx, lz) - sea),
                     gradient / 5f, relief / 5f, fetch / 5f),
-                LandReach = reach / 5f
+                LandReach = reach / 5f,
+                Hinterland = hinterland
             };
         }
 
@@ -366,6 +411,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var radius = chain.Closed ? Math.Min(400d, chain.Length * 0.5d) : 400d;
             var sum = raw[id].Metrics;
             var reach = raw[id].LandReach;
+            var hinterland = raw[id].Hinterland;
             var weight = 1f;
             if (radius <= 0d) return raw[id];
 
@@ -381,13 +427,19 @@ namespace Game.Editor.WorldEditorV2.Data
                     var a = 1f - Smooth((float)distance, 0f, (float)radius);
                     sum += raw[current].Metrics * a;
                     reach += raw[current].LandReach * a;
+                    hinterland += raw[current].Hinterland * a;
                     weight += a;
                     var node = _nodes[current];
                     var next = node.N0 != previous ? node.N0 : node.N1;
                     previous = current; current = next;
                 }
             }
-            return new Signals { Metrics = sum / weight, LandReach = reach / weight };
+            return new Signals
+            {
+                Metrics = sum / weight,
+                LandReach = reach / weight,
+                Hinterland = hinterland / weight
+            };
         }
 
         private static Vector4 Classify(Signals s, CoastalProfile baseline, out byte kind)
@@ -397,6 +449,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 Mathf.Max(Smooth(v.y, 0.18f, 0.5f), Smooth(v.z, 80f, 240f)));
             var low = (1f - steep) * (1f - Smooth(v.x, 8f, 40f))
                 * (1f - Smooth(v.y, 0.03f, 0.12f)) * (1f - Smooth(v.z, 20f, 80f));
+            // A low immediate shoreline is not sufficient evidence for a broad
+            // low-relief coast if the same land rises substantially behind it.
+            low *= 1f - Smooth(s.Hinterland, 0.2f, 0.75f);
             var shelter = 1f - Smooth(v.w, 300f, 1200f);
             var confidence = Mathf.Max(Smooth(s.LandReach, 100f, 300f), Smooth(v.x, 20f, 80f));
             var fallback = 1f - confidence;

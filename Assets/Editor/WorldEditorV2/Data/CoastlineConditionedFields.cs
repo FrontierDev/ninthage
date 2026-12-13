@@ -310,9 +310,10 @@ namespace Game.Editor.WorldEditorV2.Data
                         if (types[i] == OCEAN)
                         {
                             var near = Mathf.Min(1f, parameters.z);
-                            var shelf = Mathf.Lerp(near, parameters.z, Smooth01(d / parameters.w));
-                            var depth = d >= 4096f ? settings.DeepOceanDepth
-                                : Mathf.Lerp(shelf, settings.DeepOceanDepth, Smooth01((d - 2048f) / 2048f));
+                            var shelfWidth = parameters.w;
+                            var shelf = Mathf.Lerp(near, parameters.z, Smooth01(d / shelfWidth));
+                            var depth = Mathf.Lerp(shelf, settings.DeepOceanDepth,
+                                Smooth01((d - shelfWidth) / shelfWidth));
                             value = settings.Sea - depth;
                         }
                         else if (types[i] == LAND)
