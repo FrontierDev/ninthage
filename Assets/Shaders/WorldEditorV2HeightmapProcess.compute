@@ -1,0 +1,64 @@
+#pragma kernel RemapHeightmap
+#pragma kernel SmoothHeightmap
+
+StructuredBuffer<float> _Input;
+StructuredBuffer<uint> _Land;
+RWStructuredBuffer<float> _Output;
+int2 _InputSize, _OutputSize;
+float _LandFloor, _PlateauTop, _PlateauSharpness, _SmoothStrength;
+int _PlateauCount;
+
+[numthreads(8,8,1)]
+void RemapHeightmap(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_OutputSize)) return;
+    uint i = id.y * _OutputSize.x + id.x;
+    if (_Land[i] == 0)
+    {
+        _Output[i] = 0.0;
+        return;
+    }
+
+    float h = lerp(_LandFloor, 1.0, saturate(_Input[i]));
+    if (_PlateauCount > 0 && h < _PlateauTop)
+    {
+        float range = _PlateauTop - _LandFloor;
+        float t = saturate((h - _LandFloor) / range);
+        float band = min(floor(t * _PlateauCount), _PlateauCount - 1);
+        float target = _LandFloor + (band + 0.5) * range / _PlateauCount;
+        float sharpness = lerp(0.3, _PlateauSharpness,
+            band / max(1.0, _PlateauCount - 1.0));
+        h = lerp(h, target, saturate(sharpness * 0.1));
+    }
+    _Output[i] = clamp(h, _LandFloor, 1.0);
+}
+
+[numthreads(8,8,1)]
+void SmoothHeightmap(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_OutputSize)) return;
+    uint2 p = id.xy + 1;
+    uint i = p.y * _InputSize.x + p.x;
+    uint o = id.y * _OutputSize.x + id.x;
+    if (_Land[i] == 0)
+    {
+        _Output[o] = 0.0;
+        return;
+    }
+
+    float sum = 0.0;
+    uint count = 0;
+    for (int z = -1; z <= 1; z++)
+        for (int x = -1; x <= 1; x++)
+        {
+            int2 q = int2(p) + int2(x,z);
+            uint n = q.y * _InputSize.x + q.x;
+            if (_Land[n] != 0)
+            {
+                sum += _Input[n];
+                count++;
+            }
+        }
+    _Output[o] = clamp(lerp(_Input[i], sum / count, _SmoothStrength),
+        _LandFloor, 1.0);
+}
