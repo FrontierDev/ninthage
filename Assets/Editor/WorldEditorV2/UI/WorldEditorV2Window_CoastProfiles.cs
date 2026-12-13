@@ -16,7 +16,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Color32[] _preferencePixels;
         private bool _paintPreferences, _erasePreferences, _showPreferences = true;
         private int _preferenceKind = 1, _appliedPreferenceVersion;
-        private float _preferenceRadius = 2000f, _preferenceStrength = 0.5f;
+        private float _preferenceRadius = 2000f, _preferenceStrength = 0.75f;
 
         private static readonly string[] COAST_KIND_NAMES =
         {
@@ -139,7 +139,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     EditorStyles.wordWrappedMiniLabel);
             }
             DrawInspectorHeading("Automatic coastal character");
-            EditorGUILayout.LabelField("Analyses elevation, relief, uphill gradient and shelter. Painted preferences softly bias eligible coastal characters.", EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField("Analyses elevation, relief, uphill gradient and shelter. Painted preferences blend with automatic coastal character, even where terrain analysis favours a different profile.", EditorStyles.wordWrappedLabel);
             EditorGUILayout.LabelField("Morphology estimates, not actual geology or measured bathymetry.", EditorStyles.wordWrappedMiniLabel);
             DrawInspectorHeading("Coastal character preferences");
             using (new EditorGUI.DisabledScope(IsBusy || EditorApplication.isPlayingOrWillChangePlaymode))
@@ -149,6 +149,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 _preferenceKind = EditorGUILayout.Popup("Character", _preferenceKind - 1, new[] { "Sandy-like", "Rocky", "Steep coast", "Sheltered lowland", "Steep inlet" }) + 1;
                 _preferenceRadius = EditorGUILayout.Slider("Radius (m)", _preferenceRadius, 64f, 16384f);
                 _preferenceStrength = EditorGUILayout.Slider("Strength", _preferenceStrength, 0f, 1f);
+                EditorGUILayout.LabelField("At full strength, 85% authored influence; at least 15% automatic. Overlapping preferences share the authored contribution.", EditorStyles.wordWrappedMiniLabel);
                 _erasePreferences = EditorGUILayout.ToggleLeft("Erase all characters", _erasePreferences);
                 _showPreferences = EditorGUILayout.ToggleLeft("Show painted preferences", _showPreferences);
                 if (GUILayout.Button("Clear preferences") && _coastPreferences != null && _coastPreferences.Clear()) UpdatePreferenceOverlay();
@@ -177,7 +178,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
                 finally { EditorGUILayout.EndHorizontal(); }
             }
-            EditorGUILayout.LabelField("Counts are contiguous runs of the dominant label; actual parameters are continuous mixtures.", EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField("Counts are contiguous runs of the dominant label; actual parameters are continuous mixtures. At weak strength, the dominant colour may remain unchanged even when parameters change.", EditorStyles.wordWrappedLabel);
         }
     }
 }

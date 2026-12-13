@@ -549,23 +549,21 @@ namespace Game.Editor.WorldEditorV2.Data
                 var c = preferences.Sample(x, z, 3);
                 var d = preferences.Sample(x, z, 4);
                 var e = preferences.Sample(x, z, 5);
-                if (a > 0f || b > 0f || c > 0f || d > 0f || e > 0f)
+                var total = a + b + c + d + e;
+                if (total > 0f)
                 {
-                    sandy *= 1f + 4f * a;
-                    rocky *= 1f + 4f * b;
-                    cliff *= 1f + 4f * c;
-                    wetland *= 1f + 4f * d;
-                    inlet *= 1f + 4f * e;
-                    var total = sandy + rocky + cliff + wetland + inlet;
-                    if (total > 0f)
-                    {
-                        var scale = confidence / total;
-                        sandy *= scale;
-                        rocky *= scale;
-                        cliff *= scale;
-                        wetland *= scale;
-                        inlet *= scale;
-                    }
+                    const float MAX_AUTHORED_INFLUENCE = 0.85f;
+                    var strength = Mathf.Max(Mathf.Max(a, b), Mathf.Max(c, Mathf.Max(d, e)));
+                    var authored = MAX_AUTHORED_INFLUENCE * strength;
+                    var automatic = 1f - authored;
+                    var scale = authored / total;
+
+                    fallback *= automatic;
+                    sandy = sandy * automatic + a * scale;
+                    rocky = rocky * automatic + b * scale;
+                    cliff = cliff * automatic + c * scale;
+                    wetland = wetland * automatic + d * scale;
+                    inlet = inlet * automatic + e * scale;
                 }
             }
 
