@@ -21,8 +21,6 @@ namespace Game.Editor.WorldEditorV2.Data
 
         /// <summary>Gets the persistent source folder.</summary>
         public const string DATA_PATH = "Assets/Data/Terrain/WorldEditorV2";
-        /// <summary>Gets the detailed Unity Terrain vertex resolution.</summary>
-        public const int HEIGHTMAP_RESOLUTION = 2049;
         /// <summary>Gets the source width in samples.</summary>
         public int SourceWidth => _sourceWidth;
         /// <summary>Gets the source depth in samples.</summary>
@@ -80,13 +78,5 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        /// <summary>Returns whether a chunk lies in the configured footprint.</summary>
-        public bool ContainsChunk(Vector2Int chunk) => chunk.x >= _minChunkX
-            && chunk.y >= _minChunkZ && chunk.x < MaxChunkExclusive.x && chunk.y < MaxChunkExclusive.y;
-
-        /// <summary>Converts a position to its centre-anchored chunk coordinate.</summary>
-        public Vector2Int GetChunk(double x, double z) => new(
-            checked((int)Math.Floor((x + _chunkSize * 0.5d) / _chunkSize)),
-            checked((int)Math.Floor((z + _chunkSize * 0.5d) / _chunkSize)));
     }
 }

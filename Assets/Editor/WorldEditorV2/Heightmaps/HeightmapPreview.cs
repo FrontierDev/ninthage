@@ -48,7 +48,7 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
             var info = new FileInfo(provider.SourcePath);
             using var hash = SHA256.Create();
             var json = File.ReadAllBytes(Path.Combine(WorldAuthoringDefinition.DATA_PATH, "world.json"));
-            var suffix = Encoding.UTF8.GetBytes($"|{info.Length}|{info.LastWriteTimeUtc.Ticks}|{provider.IsProcessed}|{provider.Processing?.Revision ?? "original"}|gpu-average-v1");
+            var suffix = Encoding.UTF8.GetBytes($"|{info.Length}|{info.LastWriteTimeUtc.Ticks}|False|original|gpu-average-v1");
             hash.TransformBlock(json, 0, json.Length, json, 0);
             hash.TransformFinalBlock(suffix, 0, suffix.Length);
             _cachePath = Path.Combine(CACHE_ROOT, BitConverter.ToString(hash.Hash).Replace("-", "").ToLowerInvariant());

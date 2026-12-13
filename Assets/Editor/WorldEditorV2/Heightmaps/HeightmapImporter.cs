@@ -84,22 +84,11 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
                 throw new IOException($"World source does not exist for replacement: {destination}");
             if (replaceExisting)
             {
-                var tilesPath = Path.Combine(destination, "Tiles");
-                const string SCENES_PATH = "Assets/Scenes/WorldEditorV2";
-                if (Directory.Exists(tilesPath) || File.Exists(tilesPath))
-                    throw new IOException($"Cannot replace the world source while authored output exists: {tilesPath}");
-                if (Directory.Exists(SCENES_PATH) || File.Exists(SCENES_PATH))
-                    throw new IOException($"Cannot replace the world source while authored output exists: {SCENES_PATH}");
                 foreach (var path in Directory.EnumerateFileSystemEntries(destination))
                 {
                     var name = Path.GetFileName(path);
-                    if (name == "Processed" && Directory.Exists(path))
-                    {
-                        HeightmapProcessor.ValidateResultContents(path);
-                        continue;
-                    }
                     if (Directory.Exists(path) || (name != "world.json" && name != "heightmap.f32"
-                        && name != "world.json.meta" && name != "heightmap.f32.meta" && name != "Processed.meta"))
+                        && name != "world.json.meta" && name != "heightmap.f32.meta"))
                         throw new IOException($"Unexpected world source content prevents replacement: {path}");
                 }
             }

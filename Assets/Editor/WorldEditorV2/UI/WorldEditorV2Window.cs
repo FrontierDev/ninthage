@@ -1,64 +1,157 @@
 using Game.Editor.WorldEditorV2.Data;
 using Game.Editor.WorldEditorV2.Heightmaps;
-using Game.Editor.WorldEditorV2.Scenes;
 using Game.Editor.WorldEditorV2.Viewport;
 using Game.Shared;
 using System;
 using System.IO;
-using System.Linq;
 using UnityEditor;
-using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace Game.Editor.WorldEditorV2.UI
 {
     /// <summary>Provides the editor-only world source and map viewport.</summary>
-    public sealed partial class WorldEditorV2Window : EditorWindow
+    public sealed class WorldEditorV2Window : EditorWindow
     {
         private const string CONFIG_PATH = "Assets/Data/GameConfiguration.asset";
         private const string REDUCTION_PATH = "Assets/Shaders/WorldEditorV2HeightmapReduce.compute";
         private const string DISPLAY_PATH = "Assets/Shaders/WorldEditorV2HeightmapPreview.shader";
-        private const string PROCESS_PATH = "Assets/Shaders/WorldEditorV2HeightmapProcess.compute";
         private const float SIDEBAR_WIDTH = 232f;
         private const float COMPACT_SIDEBAR_WIDTH = 200f;
         private const float SIDEBAR_PADDING = 8f;
         private const float SIDEBAR_SCROLL_GUTTER = 18f;
         private GameConfiguration _configuration;
         private HeightmapTileProvider _provider;
-        private HeightmapTileProvider _processedProvider;
-        private RegionalHeightmapProvider _regionalProvider;
-        private RegionalSynthesisDefinition _regionalSettings;
-        private bool _regionalActionPending, _regionalPreviewActive;
-        private Texture2D _regionalTexture;
-        private Material _regionalMaterial;
-        private Vector2Int _regionalPreviewRegion;
         private HeightmapPreview _preview;
         private WorldMapViewport _viewport;
-        private TerrainHeightmapResampler _resampler;
-        private TerrainTileSceneService _sceneService;
-        private bool _sceneActionPending;
-        private bool _displayAssetsPending, _displayScenesPending, _displayCallbackPending;
-        private bool _displayDirtyPollFailed;
-        private double _nextDisplayDirtyPoll;
         private string _error;
-        private bool _raw, _flipZ, _showHeightmap = true, _showGrid = true, _hillshade = true, _needsFrame = true;
-        private bool _importPending;
-        private bool _showProcessed, _processingPending, _flipMaskZ, _plateaus;
-        private Texture2D _continentMask;
-        private float _processSea, _freeboard = 1f, _plateauTop = 0.4f, _plateauSharpness = 3f, _smoothingStrength = 0.15f;
-        private int _plateauCount = 5, _smoothingPasses;
-        private enum Workspace { Setup, Generation, Authoring }
-        private Workspace _workspace;
-        private Vector2 _leftScroll, _setupScroll, _generationScroll, _authoringScroll;
-        private bool _previewBuildPending, _showReplacement, _showSetupAdvanced, _sourceExists, _showCompactMapControls;
-        private int _previewBuildToken, _actionToken, _cachedLoadedCount;
-        private bool IsBusy => _importPending || _processingPending || _regionalActionPending || _sceneActionPending || _previewBuildPending;
+        private bool _raw, _flipZ, _showHeightmap = true, _hillshade = true, _needsFrame = true;
+        private bool _importPending, _previewBuildPending, _showReplacement, _sourceExists, _showCompactMapControls;
+        private int _actionToken, _previewBuildToken;
+        private Vector2 _leftScroll, _setupScroll;
+        private bool IsBusy => _importPending || _previewBuildPending;
         private Texture2D _texture;
         private string _rawPath = "";
         private Vector2Int _sourceSize = new(2, 2), _minChunk = Vector2Int.zero, _chunks = Vector2Int.one;
         private float _minHeight, _maxHeight = 100f, _seaLevel, _contourInterval;
-        private Rect _viewportRect, _stageToolbarRect;
+        private Rect _viewportRect;
+
+        private enum PipelineStage { Import, Align, Reconstruct, Hydrology, Erosion, Refinement, Final }
+        private enum StageState { Required, Ready, Complete, Locked, NotImplemented }
+
+        private static readonly string[] STAGE_NAMES =
+        {
+            "Import", "Align fields", "Reconstruct", "Hydrology", "Multiscale erosion", "Refinement", "Final heightfield"
+        };
+        private static readonly string[] STAGE_DESCRIPTIONS =
+        {
+            "Import the elevation raster and binary continent mask.",
+            "Represent both sources on a common physical sample grid.",
+            "Condition coastlines, remove source artefacts and reconstruct elevation at appropriate scales.",
+            "Establish drainage directions, accumulated flow and major valleys.",
+            "Develop landforms through successive hydraulic erosion, thermal weathering and deposition.",
+            "Introduce finer-scale terrain morphology without losing the underlying geography.",
+            "Inspect and approve the resulting heightfield, including eventual player-scale 3D preview."
+        };
+        [SerializeField] private PipelineStage _selectedStage;
+        private bool ImportComplete => false;
+        private bool AlignmentComplete => false;
+
+        private StageState GetStageState(PipelineStage stage)
+        {
+            switch (stage)
+            {
+                case PipelineStage.Import: return ImportComplete ? StageState.Complete : StageState.Required;
+                case PipelineStage.Align: return AlignmentComplete ? StageState.Complete
+                    : ImportComplete ? StageState.NotImplemented : StageState.Locked;
+                case PipelineStage.Reconstruct: return AlignmentComplete ? StageState.NotImplemented : StageState.Locked;
+                default: return StageState.Locked;
+            }
+        }
+
+        private static string StageStateText(StageState state) => state switch
+        {
+            StageState.Required => "Required",
+            StageState.Ready => "Ready",
+            StageState.Complete => "Complete",
+            StageState.Locked => "Locked",
+            _ => "Not implemented"
+        };
+
+        private void SelectStage(PipelineStage stage)
+        {
+            if (IsBusy || _selectedStage == stage) return;
+            _viewport?.CancelInteraction();
+            _selectedStage = stage;
+            _setupScroll = Vector2.zero;
+            Repaint();
+        }
+
+        private void DrawPipelineProgress()
+        {
+            var columns = position.width >= 1050f ? 7 : position.width >= 720f ? 4 : position.width >= 450f ? 3 : 2;
+            var width = Mathf.Max(1f, (position.width - 16f - (columns - 1) * 4f) / columns);
+            using (new EditorGUI.DisabledScope(IsBusy))
+            {
+                for (var start = 0; start < STAGE_NAMES.Length; start += columns)
+                {
+                    EditorGUILayout.BeginHorizontal();
+                    try
+                    {
+                        GUILayout.Space(8f);
+                        for (var i = start; i < Mathf.Min(start + columns, STAGE_NAMES.Length); i++)
+                        {
+                            var stage = (PipelineStage)i;
+                            var state = GetStageState(stage);
+                            var style = new GUIStyle(GUI.skin.button)
+                            {
+                                wordWrap = true, alignment = TextAnchor.MiddleCenter, fontSize = 11
+                            };
+                            var selected = _selectedStage == stage;
+                            var label = new GUIContent($"{i + 1}. {STAGE_NAMES[i]}\n{StageStateText(state)}", STAGE_DESCRIPTIONS[i]);
+                            if (GUILayout.Toggle(selected, label, style, GUILayout.Width(width), GUILayout.Height(44f)) && !selected)
+                                SelectStage(stage);
+                            if (i + 1 < Mathf.Min(start + columns, STAGE_NAMES.Length)) GUILayout.Space(4f);
+                        }
+                        GUILayout.FlexibleSpace();
+                    }
+                    finally { EditorGUILayout.EndHorizontal(); }
+                }
+            }
+        }
+
+        private void DrawSourceDiagnostics()
+        {
+            EditorGUILayout.Space(12f);
+            EditorGUILayout.LabelField("Source diagnostics", EditorStyles.boldLabel);
+            if (_provider == null)
+            {
+                EditorGUILayout.LabelField("No imported heightmap.", EditorStyles.wordWrappedLabel);
+                return;
+            }
+            var d = _provider.Definition;
+            EditorGUILayout.LabelField("Height samples", $"{d.SourceWidth:N0} × {d.SourceHeight:N0}");
+            EditorGUILayout.LabelField("World X × Z", $"{d.Width:N0} × {d.Depth:N0} m");
+            EditorGUILayout.LabelField("X spacing", $"{d.Width / (d.SourceWidth - 1):F2} m");
+            EditorGUILayout.LabelField("Z spacing", $"{d.Depth / (d.SourceHeight - 1):F2} m");
+            EditorGUILayout.LabelField("Elevation range", $"{d.MinHeight:G} to {d.MaxHeight:G} m");
+            EditorGUILayout.LabelField("Continent mask", "Not imported");
+        }
+
+        private void DrawSelectedStage()
+        {
+            var index = (int)_selectedStage;
+            EditorGUILayout.LabelField($"{index + 1}. {STAGE_NAMES[index]}", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField(STAGE_DESCRIPTIONS[index], EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField(StageStateText(GetStageState(_selectedStage)), EditorStyles.miniLabel);
+            EditorGUILayout.Space(6f);
+            if (_selectedStage == PipelineStage.Import)
+                DrawSetupWorkspace();
+            else
+                EditorGUILayout.HelpBox(GetStageState(_selectedStage) == StageState.Locked
+                    ? "Complete the preceding stages first."
+                    : "This stage has not been implemented.", MessageType.Info);
+            DrawSourceDiagnostics();
+        }
 
         [MenuItem("Tools/World Editor V2")]
         private static void ShowWindow()
@@ -71,189 +164,30 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void OnEnable()
         {
+            if ((int)_selectedStage < 0 || (int)_selectedStage >= STAGE_NAMES.Length) _selectedStage = PipelineStage.Import;
             wantsMouseMove = true;
             minSize = new Vector2(1000f, 540f);
-            EditorSceneManager.sceneOpened += OnSceneOpened;
-            EditorSceneManager.sceneClosed += OnSceneClosed;
-            EditorSceneManager.sceneSaved += OnSceneSaved;
-            EditorApplication.hierarchyChanged += OnHierarchyChanged;
-            EditorApplication.projectChanged += OnProjectChanged;
-            EditorApplication.update += OnEditorUpdate;
-            Undo.undoRedoPerformed += OnUndoRedo;
-            TerrainCallbacks.heightmapChanged += OnTerrainHeightChanged;
             _configuration = AssetDatabase.LoadAssetAtPath<GameConfiguration>(CONFIG_PATH);
             _sourceExists = Directory.Exists(WorldAuthoringDefinition.DATA_PATH);
             if (_sourceExists) OpenWorld();
             else if (_configuration == null) _error = "GameConfiguration asset is missing.";
-            _workspace = _regionalSettings != null || (_sceneService != null && _sceneService.HasAuthoredOutput) ? Workspace.Authoring
-                : _processedProvider != null ? Workspace.Generation : Workspace.Setup;
             if (_preview != null && !_preview.IsBuilt) QueueBuild();
         }
 
         private void OnDisable()
         {
             _importPending = false;
-            _processingPending = false;
-            _sceneActionPending = false;
-            _regionalActionPending = false;
-            _previewBuildPending = false; _previewBuildToken++; _actionToken++;
-            _viewport?.CancelInteraction();
-            EditorSceneManager.sceneOpened -= OnSceneOpened;
-            EditorSceneManager.sceneClosed -= OnSceneClosed;
-            EditorSceneManager.sceneSaved -= OnSceneSaved;
-            EditorApplication.hierarchyChanged -= OnHierarchyChanged;
-            EditorApplication.projectChanged -= OnProjectChanged;
-            EditorApplication.update -= OnEditorUpdate;
-            Undo.undoRedoPerformed -= OnUndoRedo;
-            TerrainCallbacks.heightmapChanged -= OnTerrainHeightChanged;
+            _previewBuildPending = false;
+            _previewBuildToken++;
+            _actionToken++;
             ReleaseWorld();
-        }
-
-        private static bool IsV2Scene(Scene scene)
-            => string.Equals(Path.GetDirectoryName(scene.path)?.Replace('\\', '/'), TerrainTileSceneService.SCENE_PATH, StringComparison.Ordinal);
-
-        private void OnSceneOpened(Scene scene, OpenSceneMode mode) { if (IsV2Scene(scene)) RequestDisplayRefresh(false, true); Repaint(); }
-        private void OnSceneClosed(Scene scene) { if (IsV2Scene(scene)) RequestDisplayRefresh(false, true); Repaint(); }
-        private void OnSceneSaved(Scene scene) { if (IsV2Scene(scene)) RequestDisplayRefresh(true, true); Repaint(); }
-        private void OnHierarchyChanged() { RequestDisplayRefresh(false, true); Repaint(); }
-        private void OnProjectChanged() => RequestDisplayRefresh(true, true);
-        private void OnUndoRedo() { RequestDisplayRefresh(false, true); Repaint(); }
-
-        private void RequestDisplayRefresh(bool assets, bool scenes)
-        {
-            var service = _sceneService;
-            if (service == null) return;
-            _displayAssetsPending |= assets;
-            _displayScenesPending |= scenes;
-            if (_displayCallbackPending || _sceneActionPending || _importPending || _processingPending || _regionalActionPending) return;
-            _displayCallbackPending = true;
-            EditorApplication.delayCall += () =>
-            {
-                if (this == null || _sceneService != service) return;
-                _displayCallbackPending = false;
-                if (_sceneActionPending || _importPending || _processingPending || _regionalActionPending) return;
-                var refreshAssets = _displayAssetsPending;
-                var refreshScenes = _displayScenesPending;
-                _displayAssetsPending = false;
-                _displayScenesPending = false;
-                try
-                {
-                    if (refreshAssets) service.RefreshDisplayAssets();
-                    if (refreshScenes) { service.RefreshDisplayScenes(); _cachedLoadedCount = service.CountLoaded(); _displayDirtyPollFailed = false; }
-                }
-                catch (Exception exception) { _error = exception.Message; }
-                Repaint();
-            };
-        }
-
-        private void OnEditorUpdate()
-        {
-            if (_sceneService == null || _sceneActionPending || _importPending || _processingPending || _regionalActionPending) return;
-            if (_displayAssetsPending || _displayScenesPending) RequestDisplayRefresh(false, false);
-            if (_displayDirtyPollFailed) return;
-            if (EditorApplication.timeSinceStartup < _nextDisplayDirtyPoll) return;
-            _nextDisplayDirtyPoll = EditorApplication.timeSinceStartup + 0.25d;
-            try { if (_sceneService.RefreshDisplayDirtyStates()) Repaint(); }
-            catch (Exception exception) { _displayDirtyPollFailed = true; _error = exception.Message; Repaint(); }
-        }
-
-        private void OnTerrainHeightChanged(Terrain terrain, RectInt region, bool synched)
-        {
-            if (_sceneService == null || _sceneActionPending || terrain == null || terrain.transform.parent == null) return;
-            var tile = terrain.transform.parent.GetComponent<Game.Shared.Components.TerrainTileComponent>();
-            if (tile == null) return;
-            var chunk = new Vector2Int(tile.TileX, tile.TileZ);
-            if (terrain.gameObject.scene.path != TerrainTileSceneService.GetScenePath(chunk)) return;
-            var end = WorldAuthoringDefinition.HEIGHTMAP_RESOLUTION;
-            if (region.xMin <= 0) WarnMissingNeighbour(chunk, Vector2Int.left);
-            if (region.xMax >= end) WarnMissingNeighbour(chunk, Vector2Int.right);
-            if (region.yMin <= 0) WarnMissingNeighbour(chunk, Vector2Int.down);
-            if (region.yMax >= end) WarnMissingNeighbour(chunk, Vector2Int.up);
-        }
-
-        private void WarnMissingNeighbour(Vector2Int chunk, Vector2Int direction)
-        {
-            var neighbour = chunk + direction;
-            if (_processedProvider.Definition.ContainsChunk(neighbour) && !_sceneService.IsLoaded(neighbour))
-                Debug.LogWarning($"Tile {chunk} edge was edited with neighbour {neighbour} unloaded; load both tiles for edge editing.");
-        }
-
-        private void ReleaseTerrainService()
-        {
-            _sceneService = null;
-            _cachedLoadedCount = 0;
-            _displayAssetsPending = false;
-            _displayScenesPending = false;
-            _displayCallbackPending = false;
-            _displayDirtyPollFailed = false;
-            _nextDisplayDirtyPoll = 0d;
-            _resampler?.Dispose();
-            _resampler = null;
-        }
-
-        private void OpenTerrainService()
-        {
-            ReleaseTerrainService();
-            if (_processedProvider == null) return;
-            var compute = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/Shaders/WorldEditorV2TerrainResample.compute");
-            var pack = AssetDatabase.LoadAssetAtPath<Shader>("Assets/Shaders/WorldEditorV2TerrainPack.shader");
-            if (_regionalProvider != null && compute != null && pack != null) _resampler = new TerrainHeightmapResampler(_regionalProvider, compute, pack);
-            _sceneService = new TerrainTileSceneService(_processedProvider, _regionalProvider, _regionalSettings, _resampler,
-                AssetDatabase.LoadAssetAtPath<Material>("Assets/Materials/EditorWaterMaterial.mat"));
-            try { _sceneService.RefreshNeighbors(); }
-            catch (Exception exception) { _error = exception.Message; }
-            try { _sceneService.RefreshDisplayAssets(); }
-            catch (Exception exception) { _error = exception.Message; }
-            try { _sceneService.RefreshDisplayScenes(); _cachedLoadedCount = _sceneService.CountLoaded(); }
-            catch (Exception exception) { _error = exception.Message; }
-        }
-
-        private void ClearRegionalPreview()
-        {
-            _viewport?.CancelInteraction();
-            _regionalPreviewActive = false;
-            if (_regionalTexture != null) DestroyImmediate(_regionalTexture);
-            if (_regionalMaterial != null) DestroyImmediate(_regionalMaterial);
-            _regionalTexture = null; _regionalMaterial = null;
-        }
-
-        private void ReleaseRegional()
-        {
-            ClearRegionalPreview();
-            _regionalProvider?.Dispose();
-            _regionalProvider = null; _regionalSettings = null;
-            _mountainOpenError = null;
-            ResetMountainDraft(null);
-        }
-
-        private void OpenRegional()
-        {
-            ReleaseRegional();
-            if (_processedProvider == null) return;
-            try
-            {
-                var settings = RegionalSynthesisDefinition.Read(_processedProvider);
-                if (settings == null) return;
-                var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>(settings.ComputeShaderPath);
-                _regionalProvider = new RegionalHeightmapProvider(_processedProvider, settings, shader);
-                _regionalSettings = settings;
-                ResetMountainDraft(settings);
-            }
-            catch (Exception exception)
-            {
-                _mountainOpenError = exception.Message;
-                _error = $"Regional profile: {exception.Message}";
-            }
         }
 
         private void ReleaseWorld()
         {
-            ReleaseTerrainService();
-            ReleaseRegional();
+            _viewport?.CancelInteraction();
             _preview?.Dispose();
             _preview = null;
-            _processedProvider?.Dispose();
-            _processedProvider = null;
             _provider?.Dispose();
             _provider = null;
             _viewport = null;
@@ -267,88 +201,33 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 _provider = HeightmapTileProvider.Open(_configuration);
                 var definition = _provider.Definition;
+                _sourceSize = new Vector2Int(definition.SourceWidth, definition.SourceHeight);
                 _minChunk = definition.MinChunk;
                 _chunks = definition.MaxChunkExclusive - definition.MinChunk;
                 _minHeight = definition.MinHeight;
                 _maxHeight = definition.MaxHeight;
-                var range = (double)definition.MaxHeight - definition.MinHeight;
-                _processSea = definition.MinHeight < 10f && definition.MaxHeight > 10f
-                    ? 10f : (float)(definition.MinHeight + 0.005d * range);
-                _freeboard = _processSea + 1d < definition.MaxHeight ? 1f : (float)(0.001d * range);
-                _showProcessed = false;
                 _error = null;
-                try
-                {
-                    if (Directory.Exists(Path.Combine(WorldAuthoringDefinition.DATA_PATH, "Processed"))
-                        || File.Exists(Path.Combine(WorldAuthoringDefinition.DATA_PATH, "Processed")))
-                    {
-                        _processedProvider = HeightmapTileProvider.Open(_configuration, true);
-                        _showProcessed = true;
-                        _seaLevel = _processedProvider.Processing.SeaLevel;
-                        _processSea = _seaLevel;
-                        _freeboard = _processedProvider.Processing.LandFreeboard;
-                        _plateauCount = _processedProvider.Processing.PlateauCount == 0 ? 5 : _processedProvider.Processing.PlateauCount;
-                        _plateaus = _processedProvider.Processing.PlateauCount != 0;
-                        _plateauTop = _processedProvider.Processing.PlateauTop;
-                        _plateauSharpness = _processedProvider.Processing.PlateauSharpness;
-                        _smoothingPasses = _processedProvider.Processing.SmoothingPasses;
-                        _smoothingStrength = _processedProvider.Processing.SmoothingStrength;
-                    }
-                }
-                catch (Exception exception)
-                {
-                    _error = exception.Message;
-                }
                 CreatePreview();
-                OpenRegional();
-                OpenTerrainService();
                 _needsFrame = true;
             }
-            catch (Exception exception)
-            {
-                _error = exception.Message;
-            }
+            catch (Exception exception) { _error = exception.Message; }
         }
 
         private void CreatePreview()
         {
             _preview?.Dispose();
             _preview = null;
-            var selected = _showProcessed ? _processedProvider : _provider;
             try
             {
-                _preview = new HeightmapPreview(selected, AssetDatabase.LoadAssetAtPath<ComputeShader>(REDUCTION_PATH),
+                _preview = new HeightmapPreview(_provider, AssetDatabase.LoadAssetAtPath<ComputeShader>(REDUCTION_PATH),
                     AssetDatabase.LoadAssetAtPath<Shader>(DISPLAY_PATH));
             }
             catch (Exception exception) { _error = exception.Message; }
-            if (_viewport == null) _viewport = new WorldMapViewport(_provider.Definition, _preview);
-            else _viewport.SetPreview(_preview);
-        }
-
-        private void SetWorkspace(Workspace next)
-        {
-            if (IsBusy || (next == Workspace.Generation && _processedProvider == null)
-                || (next == Workspace.Authoring && _sceneService == null)) return;
-            _viewport?.CancelInteraction();
-            if (_workspace == Workspace.Generation && next != Workspace.Generation)
-            {
-                ClearRegionalPreview();
-                _mountainTool = MountainTool.Regions;
-            }
-            _workspace = next;
-            Repaint();
+            _viewport = new WorldMapViewport(_provider.Definition, _preview);
         }
 
         private void OnGUI()
         {
-            if ((_workspace == Workspace.Authoring && _sceneService == null)
-                || (_workspace == Workspace.Generation && _processedProvider == null))
-            {
-                _viewport?.CancelInteraction();
-                if (_workspace == Workspace.Generation) ClearRegionalPreview();
-                _workspace = _processedProvider != null ? Workspace.Generation : Workspace.Setup;
-                _error = "Required world data is unavailable; returned to an available workspace.";
-            }
             DrawShellHeader();
             var width = position.width;
             var compact = width < 900f;
@@ -362,7 +241,8 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             if (stacked)
             {
-                var available = Mathf.Max(2f, position.height - 95f
+                var columns = position.width >= 1050f ? 7 : position.width >= 720f ? 4 : position.width >= 450f ? 3 : 2;
+                var available = Mathf.Max(2f, position.height - 95f - Mathf.CeilToInt(7f / columns) * 48f
                     - (collapsed && _showCompactMapControls ? Mathf.Min(180f, position.height * 0.35f) : 0f));
                 EditorGUILayout.BeginVertical();
                 try { DrawMap(available * 0.45f); DrawStageInspector(inspectorWidth); }
@@ -379,14 +259,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
                 finally { EditorGUILayout.EndHorizontal(); }
             }
-            var count = _viewport == null || _workspace == Workspace.Setup ? 0 : _workspace == Workspace.Generation ? _viewport.RegionSelection.Count : _viewport.Selection.Count;
-            var status = _regionalPreviewActive
-                ? $"Region {_regionalPreviewRegion} | 2 m spacing | {(_regionalTexture.width - 1) * 2} x {(_regionalTexture.height - 1) * 2} m"
-                : _viewport?.Status ?? "No world loaded";
-            var unit = _workspace == Workspace.Setup ? "Selection disabled" : $"{(_workspace == Workspace.Generation ? "Regions" : "Chunks")} {count}";
-            var text = $"{_workspace} | {unit} | Loaded {_cachedLoadedCount}/9 | {status}";
-            if (_workspace != Workspace.Setup && !string.IsNullOrEmpty(_error)) text += " | " + _error;
-            GUILayout.Label(new GUIContent(text, _error ?? status), EditorStyles.toolbar, GUILayout.Height(22));
+            var status = _viewport?.Status ?? "No world loaded";
+            GUILayout.Label(new GUIContent(status, _error ?? status), EditorStyles.toolbar, GUILayout.Height(22));
         }
 
         private void DrawMap(float height)
@@ -404,22 +278,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     _viewportRect = new Rect(0, 0, rect.width, rect.height);
                     if (_needsFrame) { _viewport.FrameWorld(_viewportRect); _needsFrame = false; }
                 }
-                try
-                {
-                    if (_regionalPreviewActive) _viewport.DrawRegionalPreview(rect, _regionalTexture, _regionalMaterial);
-                    else
-                    {
-                        var mode = _workspace == Workspace.Setup ? MapSelectionMode.None
-                            : _workspace == Workspace.Generation ? MapSelectionMode.Regions : MapSelectionMode.Chunks;
-                        if (_viewport.Draw(rect, _showHeightmap, _showGrid,
-                            _showProcessed ? _processedProvider.Processing.SeaLevel : _seaLevel, _contourInterval, _hillshade,
-                            mode, _sceneService,
-                            mountains: _workspace == Workspace.Generation ? _mountainDraft : null,
-                            selectedMountainId: _selectedMountainId,
-                            mountainClick: _workspace == Workspace.Generation && _mountainTool != MountainTool.Regions
-                                ? OnMountainMapClick : (Action<int, double, double>)null)) Repaint();
-                    }
-                }
+                try { if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade)) Repaint(); }
                 catch (Exception exception) { _error = exception.Message; }
             }
         }
@@ -431,26 +290,15 @@ namespace Game.Editor.WorldEditorV2.UI
             try
             {
                 EditorGUIUtility.labelWidth = Mathf.Min(145f, width * 0.45f);
-                if (_workspace == Workspace.Setup)
+                EditorGUILayout.BeginHorizontal();
+                GUILayout.Space(8f);
+                _setupScroll = EditorGUILayout.BeginScrollView(_setupScroll, false, false);
+                try
                 {
-                    _setupScroll = EditorGUILayout.BeginScrollView(_setupScroll, false, false);
-                    try
-                    {
-                        if (!string.IsNullOrEmpty(_error)) EditorGUILayout.HelpBox(_error, MessageType.Error);
-                        DrawSetupWorkspace();
-                    }
-                    finally { EditorGUILayout.EndScrollView(); }
+                    if (!string.IsNullOrEmpty(_error)) EditorGUILayout.HelpBox(_error, MessageType.Error);
+                    DrawSelectedStage();
                 }
-                else if (_workspace == Workspace.Generation)
-                {
-                    _generationScroll = EditorGUILayout.BeginScrollView(_generationScroll, false, false);
-                    try { DrawGenerationWorkspace(); } finally { EditorGUILayout.EndScrollView(); }
-                }
-                else
-                {
-                    _authoringScroll = EditorGUILayout.BeginScrollView(_authoringScroll, false, false);
-                    try { DrawAuthoringWorkspace(); } finally { EditorGUILayout.EndScrollView(); }
-                }
+                finally { EditorGUILayout.EndScrollView(); GUILayout.Space(8f); EditorGUILayout.EndHorizontal(); }
             }
             finally { EditorGUIUtility.labelWidth = previous; EditorGUILayout.EndVertical(); }
         }
@@ -458,54 +306,18 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawShellHeader()
         {
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            GUILayout.Label("World Editor V2", EditorStyles.boldLabel);
-            if (_provider != null) GUILayout.Label($"{_provider.Definition.Width:N0} x {_provider.Definition.Depth:N0} m", EditorStyles.miniLabel);
             GUILayout.FlexibleSpace();
             using (new EditorGUI.DisabledScope(IsBusy))
                 if (GUILayout.Button("World Management", EditorStyles.toolbarDropDown)) ShowWorldManagement();
             EditorGUILayout.EndHorizontal();
-            using (new EditorGUI.DisabledScope(IsBusy))
-            {
-                var stages = new[] { new GUIContent("1. World Setup"),
-                    new GUIContent("2. Terrain Generation", _processedProvider == null ? "Process the world first." : "Select regional terrain."),
-                    new GUIContent("3. World Authoring", _sceneService == null ? "A processed world is required." : "Author terrain chunks.") };
-                var current = Event.current;
-                if (_stageToolbarRect.width > 0 && _stageToolbarRect.Contains(current.mousePosition)
-                    && (current.type == EventType.MouseDown || current.type == EventType.MouseUp))
-                {
-                    var index = (int)((current.mousePosition.x - _stageToolbarRect.x) * 3f / _stageToolbarRect.width);
-                    if ((index == 1 && _processedProvider == null) || (index == 2 && _sceneService == null)) current.Use();
-                }
-                var chosen = GUILayout.Toolbar((int)_workspace, stages);
-                if (Event.current.type == EventType.Repaint)
-                {
-                    _stageToolbarRect = GUILayoutUtility.GetLastRect();
-                    var width = _stageToolbarRect.width / 3f;
-                    for (var i = 1; i < stages.Length; i++)
-                    {
-                        if ((i == 1 && _processedProvider != null) || (i == 2 && _sceneService != null)) continue;
-                        using (new EditorGUI.DisabledScope(true))
-                            GUI.skin.button.Draw(new Rect(_stageToolbarRect.x + width * i, _stageToolbarRect.y, width, _stageToolbarRect.height), stages[i], false, false, false, false);
-                    }
-                }
-                if (chosen != (int)_workspace) SetWorkspace((Workspace)chosen);
-            }
-            var hint = _workspace == Workspace.Setup ? "Import and process the global heightmap."
-                : _workspace == Workspace.Generation ? "Apply a profile and select regions to generate or inspect."
-                : "Select chunks to load and edit in Scene View.";
-            EditorGUILayout.LabelField(IsBusy ? "An action is pending or running; wait for it to finish." : hint, EditorStyles.miniLabel);
+            DrawPipelineProgress();
         }
 
         private void ShowWorldManagement()
         {
             var menu = new GenericMenu();
             if (_provider == null && !_sourceExists) menu.AddDisabledItem(new GUIContent("Replace world source..."));
-            else menu.AddItem(new GUIContent("Replace world source..."), false, () => { if (IsBusy) return; SetWorkspace(Workspace.Setup); _showReplacement = true; });
-            if (_sceneService == null || IsBusy || EditorApplication.isPlayingOrWillChangePlaymode || _regionalPreviewActive)
-                menu.AddDisabledItem(new GUIContent("Archive all generated chunks..."));
-            else menu.AddItem(new GUIContent("Archive all generated chunks..."), false, () => ConfirmArchive(true));
-            if (_sceneService == null || IsBusy) menu.AddDisabledItem(new GUIContent("Refresh terrain states"));
-            else menu.AddItem(new GUIContent("Refresh terrain states"), false, () => RequestDisplayRefresh(true, true));
+            else menu.AddItem(new GUIContent("Replace world source..."), false, () => { if (IsBusy) return; SelectStage(PipelineStage.Import); _showReplacement = true; Repaint(); });
             menu.ShowAsContext();
         }
 
@@ -542,50 +354,17 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawLeftSidebarContent(float width)
         {
-            if (_workspace == Workspace.Setup)
-            {
-                DrawSidebarHeading("World status", width);
-                var complete = EditorGUIUtility.isProSkin ? new Color(0.37f, 0.75f, 0.45f) : new Color(0.18f, 0.55f, 0.25f);
-                var needed = EditorGUIUtility.isProSkin ? new Color(0.85f, 0.70f, 0.38f) : new Color(0.65f, 0.43f, 0.12f);
-                var neutral = EditorGUIUtility.isProSkin ? Color.gray : new Color(0.4f, 0.4f, 0.4f);
-                DrawSidebarMarker(_provider != null ? complete : needed, _provider != null ? "Source: Imported" : "Source: Needed", width);
-                DrawSidebarMarker(_processedProvider != null ? complete : needed, _processedProvider != null ? "Base processing: Complete" : "Base processing: Needed", width);
-                DrawSidebarMarker(_regionalSettings != null ? complete : neutral, _regionalSettings != null ? "Terrain generation: Initialized" : "Terrain generation: Not initialized", width);
-                var next = _provider == null ? "Next: Import a heightmap in the right panel."
-                    : _processedProvider == null ? "Next: Process world in the right panel."
-                    : _regionalSettings == null ? "Next: Select regions in Terrain Generation." : "Next: Continue with terrain authoring.";
-                DrawSidebarText(next, width);
-                GUILayout.Space(12f);
-            }
-            else
-            {
-                DrawSidebarHeading(_workspace == Workspace.Generation ? "Region selection" : "Terrain selection", width);
-                using (new EditorGUI.DisabledScope(IsBusy || _regionalPreviewActive))
-                    _showGrid = EditorGUILayout.ToggleLeft(_workspace == Workspace.Generation ? "Region grid" : "Chunk grid", _showGrid, GUILayout.Width(width));
-                if (_workspace == Workspace.Generation)
-                    DrawSidebarText($"Selected: {_viewport.RegionSelection.Count}/4", width);
-                else
-                {
-                    DrawSidebarMarker(new Color(0f, 0.7f, 0.15f), "Generated", width);
-                    DrawSidebarMarker(new Color(0f, 0.35f, 1f), "Loaded", width);
-                    DrawSidebarMarker(new Color(1f, 0.45f, 0f), "Modified", width);
-                    DrawSidebarMarker(new Color(1f, 0f, 0.7f), "Inconsistent", width);
-                    DrawSidebarMarker(Color.yellow, "Selected outline", width);
-                }
-                if (_workspace == Workspace.Generation) DrawMountainTools();
-                else DrawSidebarText("Click: select. Ctrl/Cmd: toggle. Shift-drag: add.", width);
-                GUILayout.Space(12f);
-            }
+            DrawSidebarHeading("World status", width);
+            var complete = EditorGUIUtility.isProSkin ? new Color(0.37f, 0.75f, 0.45f) : new Color(0.18f, 0.55f, 0.25f);
+            var needed = EditorGUIUtility.isProSkin ? new Color(0.85f, 0.70f, 0.38f) : new Color(0.65f, 0.43f, 0.12f);
+            DrawSidebarMarker(_provider != null ? complete : needed, _provider != null ? "Heightmap: Imported" : "Heightmap: Needed", width);
+            DrawSidebarMarker(needed, "Continent mask: Required", width);
+            GUILayout.Space(12f);
             DrawSidebarHeading("Map navigation", width);
-            using (new EditorGUI.DisabledScope(_viewport == null || IsBusy || _regionalPreviewActive))
-            {
+            using (new EditorGUI.DisabledScope(_viewport == null || IsBusy))
                 if (GUILayout.Button("Frame World", GUILayout.Width(width))) { _viewport.FrameWorld(_viewportRect); Repaint(); }
-                if (_workspace == Workspace.Generation && GUILayout.Button("Clear Regions", GUILayout.Width(width))) _viewport.ClearRegionSelection();
-                if (_workspace == Workspace.Authoring && GUILayout.Button("Clear Chunks", GUILayout.Width(width))) _viewport.ClearSelection();
-            }
             GUILayout.Space(6f);
             DrawSidebarText("Scroll: zoom\nMiddle/right drag: pan", width);
-            if (_regionalPreviewActive && GUILayout.Button("Back to World Map", GUILayout.Width(width))) ClearRegionalPreview();
             GUILayout.Space(12f);
             DrawMapDisplayControls(width);
         }
@@ -607,7 +386,9 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.BeginHorizontal(GUILayout.Width(width));
             try
             {
-                var marker = GUILayoutUtility.GetRect(10f, 10f, GUILayout.Width(10f), GUILayout.Height(10f));
+                var marker = GUILayoutUtility.GetRect(10f, EditorGUIUtility.singleLineHeight, GUILayout.Width(10f), GUILayout.Height(EditorGUIUtility.singleLineHeight));
+                marker.y += (EditorGUIUtility.singleLineHeight - 10f) * 0.5f;
+                marker.height = 10f;
                 if (Event.current.type == EventType.Repaint) EditorGUI.DrawRect(marker, color);
                 GUILayout.Space(6f);
                 EditorGUILayout.LabelField(value, EditorStyles.wordWrappedLabel, GUILayout.Width(Mathf.Max(1f, width - 16f)));
@@ -633,29 +414,17 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawMapDisplayControls(float width)
         {
             DrawSidebarHeading("Map display", width);
-            using (new EditorGUI.DisabledScope(_provider == null || IsBusy || _regionalPreviewActive))
+            using (new EditorGUI.DisabledScope(_provider == null || IsBusy))
             {
                 _showHeightmap = EditorGUILayout.ToggleLeft("Heightmap", _showHeightmap, GUILayout.Width(width));
                 _hillshade = EditorGUILayout.ToggleLeft("Hillshade", _hillshade, GUILayout.Width(width));
                 GUILayout.Space(6f);
-                DrawSidebarText("Heightmap source", width);
-                if (GUILayout.Toggle(!_showProcessed, "Original", EditorStyles.radioButton, GUILayout.Width(width)) && _showProcessed)
-                { _showProcessed = false; CreatePreview(); if (_preview != null && !_preview.IsBuilt) QueueBuild(); }
-                using (new EditorGUI.DisabledScope(_processedProvider == null))
-                    if (GUILayout.Toggle(_showProcessed, "Processed", EditorStyles.radioButton, GUILayout.Width(width)) && !_showProcessed)
-                    { _showProcessed = true; CreatePreview(); if (_preview != null && !_preview.IsBuilt) QueueBuild(); }
-                if (_processedProvider == null) DrawSidebarText("Process world to unlock.", width);
-                GUILayout.Space(6f);
                 EditorGUI.BeginChangeCheck();
                 var contour = DrawSidebarFloat(new GUIContent("Contours (m)", "Contour spacing for the map view."), _contourInterval, width);
                 if (EditorGUI.EndChangeCheck() && float.IsFinite(contour)) _contourInterval = Math.Max(0f, contour);
-                if (!_showProcessed)
-                {
-                    EditorGUI.BeginChangeCheck();
-                    var sea = DrawSidebarFloat(new GUIContent("Preview sea (m)", "Sea level for the original map view only."), _seaLevel, width);
-                    if (EditorGUI.EndChangeCheck() && float.IsFinite(sea)) _seaLevel = sea;
-                }
-                else DrawSidebarText($"Committed sea: {_processedProvider.Processing.SeaLevel} m", width);
+                EditorGUI.BeginChangeCheck();
+                var sea = DrawSidebarFloat(new GUIContent("Preview sea (m)", "Sea level for the original map view only."), _seaLevel, width);
+                if (EditorGUI.EndChangeCheck() && float.IsFinite(sea)) _seaLevel = sea;
                 if (_preview != null && !_preview.IsBuilt && GUILayout.Button("Build / Retry preview", GUILayout.Width(width))) QueueBuild();
             }
             GUILayout.Space(6f);
@@ -664,8 +433,8 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void QueueBuild()
         {
-            if (IsBusy || _preview == null || _preview.IsBuilt || _regionalPreviewActive) return;
-            var provider = _showProcessed ? _processedProvider : _provider;
+            if (IsBusy || _preview == null || _preview.IsBuilt) return;
+            var provider = _provider;
             var preview = _preview;
             var token = ++_previewBuildToken;
             _previewBuildPending = true;
@@ -674,8 +443,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (this == null || token != _previewBuildToken) return;
                 try
                 {
-                    if (!_previewBuildPending || _importPending || _processingPending || _sceneActionPending || _regionalActionPending
-                        || _regionalPreviewActive || (_showProcessed ? _processedProvider : _provider) != provider || _preview != preview) return;
+                    if (!_previewBuildPending || _importPending || _provider != provider || _preview != preview
+                        || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     preview.Build();
                     _error = null;
                 }
@@ -688,5 +457,103 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
             };
         }
+
+        private void DrawSetupWorkspace()
+        {
+            EditorGUILayout.LabelField("World source", EditorStyles.boldLabel);
+            if (_provider == null || _showReplacement)
+            {
+                var replace = _showReplacement || _sourceExists;
+                DrawImport(replace);
+                if (_provider != null && GUILayout.Button("Cancel replacement")) _showReplacement = false;
+                return;
+            }
+            EditorGUILayout.LabelField("Heightmap imported. Continent mask import is the next implementation.", EditorStyles.wordWrappedLabel);
+        }
+
+        private void DrawImport(bool replaceExisting)
+        {
+            EditorGUILayout.LabelField("Import world source", EditorStyles.boldLabel);
+            _raw = EditorGUILayout.Toggle("16-bit RAW", _raw);
+            if (_raw)
+            {
+                EditorGUILayout.LabelField("RAW file", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField(_rawPath, EditorStyles.wordWrappedLabel);
+                if (GUILayout.Button("Browse"))
+                    _rawPath = EditorUtility.OpenFilePanel("Select 16-bit RAW heightmap", "", "raw");
+                _sourceSize = EditorGUILayout.Vector2IntField("Source samples", _sourceSize);
+            }
+            else
+            {
+                EditorGUILayout.HelpBox("Texture must be readable, linear and uncompressed.", MessageType.Info);
+                _texture = (Texture2D)EditorGUILayout.ObjectField("Heightmap", _texture, typeof(Texture2D), false);
+                if (_texture != null) _sourceSize = new Vector2Int(_texture.width, _texture.height);
+                EditorGUILayout.LabelField("Source samples", $"{_sourceSize.x} × {_sourceSize.y}");
+            }
+            _minChunk = EditorGUILayout.Vector2IntField("Minimum chunk", _minChunk);
+            _chunks = EditorGUILayout.Vector2IntField("Chunk count", _chunks);
+            _minHeight = EditorGUILayout.FloatField("Minimum elevation", _minHeight);
+            _maxHeight = EditorGUILayout.FloatField("Maximum elevation", _maxHeight);
+            _flipZ = EditorGUILayout.Toggle("Flip Z", _flipZ);
+            EditorGUILayout.LabelField("Flip Z reverses the source's north/south direction.", EditorStyles.wordWrappedLabel);
+            if (_configuration != null) EditorGUILayout.LabelField("Draft extent", $"{(long)_chunks.x * _configuration.ChunkSize:N0} x {(long)_chunks.y * _configuration.ChunkSize:N0} m");
+            using (new EditorGUI.DisabledScope(IsBusy || EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                if (GUILayout.Button(replaceExisting ? "Replace world source" : "Import heightmap"))
+                {
+                    if (replaceExisting && !EditorUtility.DisplayDialog("Replace world source",
+                        "Replace the imported heightmap and its coordinate mapping? The existing source is retained if import fails.",
+                        "Confirm", "Cancel")) return;
+                    try
+                    {
+                        if (_configuration == null) throw new InvalidOperationException("GameConfiguration asset is missing.");
+                        var raw = _raw;
+                        var rawPath = _rawPath;
+                        var texture = _texture;
+                        var flipZ = _flipZ;
+                        if (raw && string.IsNullOrWhiteSpace(rawPath)) throw new InvalidOperationException("Choose a RAW heightmap file before importing.");
+                        if (!raw && texture == null) throw new InvalidOperationException("Select a heightmap texture before importing.");
+                        var definition = new WorldAuthoringDefinition(_sourceSize.x, _sourceSize.y, _minChunk, _chunks,
+                            _configuration.ChunkSize, _minHeight, _maxHeight);
+                        definition.Validate(_configuration);
+                        var token = ++_actionToken;
+                        _importPending = true;
+                        EditorApplication.delayCall += () =>
+                        {
+                            if (this == null || token != _actionToken || !_importPending) return;
+                            var buildPreview = false;
+                            try
+                            {
+                                if (EditorApplication.isPlayingOrWillChangePlaymode) throw new InvalidOperationException("Heightmap import is unavailable in Play Mode.");
+                                if (replaceExisting) ReleaseWorld();
+                                if (raw) HeightmapImporter.ImportRaw16(rawPath, definition, _configuration, flipZ, replaceExisting);
+                                else HeightmapImporter.ImportTexture(texture, definition, _configuration, flipZ, replaceExisting);
+                                OpenWorld();
+                                _showReplacement = false;
+                                buildPreview = _preview != null && !_preview.IsBuilt;
+                            }
+                            catch (Exception exception)
+                            {
+                                if (Directory.Exists(WorldAuthoringDefinition.DATA_PATH)) OpenWorld();
+                                _error = exception.Message;
+                                EditorUtility.DisplayDialog("Heightmap import", exception.Message, "OK");
+                            }
+                            finally
+                            {
+                                _importPending = false;
+                                if (buildPreview) QueueBuild();
+                                Repaint();
+                            }
+                        };
+                    }
+                    catch (Exception exception)
+                    {
+                        _error = exception.Message;
+                        EditorUtility.DisplayDialog("Heightmap import", exception.Message, "OK");
+                    }
+                }
+            }
+        }
+
     }
 }

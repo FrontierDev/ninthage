@@ -20,23 +20,15 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
         public WorldAuthoringDefinition Definition { get; }
         /// <summary>Gets the selected raster file path.</summary>
         public string SourcePath { get; }
-        /// <summary>Gets whether this provider reads the processed result.</summary>
-        public bool IsProcessed { get; }
-        /// <summary>Gets committed processing settings, or null for the original.</summary>
-        public HeightmapProcessingDefinition Processing { get; }
-
-        private HeightmapTileProvider(WorldAuthoringDefinition definition, BinaryReader reader, string sourcePath,
-            HeightmapProcessingDefinition processing)
+        private HeightmapTileProvider(WorldAuthoringDefinition definition, BinaryReader reader, string sourcePath)
         {
             Definition = definition;
             _reader = reader;
             SourcePath = sourcePath;
-            Processing = processing;
-            IsProcessed = processing != null;
         }
 
         /// <summary>Opens and validates the persistent source using the supplied game configuration.</summary>
-        public static HeightmapTileProvider Open(GameConfiguration configuration, bool processed = false)
+        public static HeightmapTileProvider Open(GameConfiguration configuration)
         {
             var path = WorldAuthoringDefinition.DATA_PATH;
             var definition = JsonUtility.FromJson<WorldAuthoringDefinition>(File.ReadAllText(Path.Combine(path, "world.json")));
@@ -44,15 +36,13 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
                 throw new InvalidDataException("World authoring definition is missing or invalid.");
             definition.Validate(configuration);
 
-            var processing = processed ? HeightmapProcessor.ReadDefinition(definition) : null;
-            if (processed && processing == null) throw new InvalidDataException("Processed heightmap is missing.");
-            var sourcePath = Path.Combine(path, processed ? "Processed/heightmap.f32" : "heightmap.f32");
+            var sourcePath = Path.Combine(path, "heightmap.f32");
             var stream = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             try
             {
                 if (stream.Length != checked((long)definition.SourceWidth * definition.SourceHeight * sizeof(float)))
                     throw new InvalidDataException("Heightmap length does not match the source dimensions.");
-                return new HeightmapTileProvider(definition, new BinaryReader(stream), sourcePath, processing);
+                return new HeightmapTileProvider(definition, new BinaryReader(stream), sourcePath);
             }
             catch
             {
@@ -81,21 +71,6 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
             var lower = a + (b - (double)a) * tx;
             var upper = c + (d - (double)c) * tx;
             return (float)(lower + (upper - lower) * tz);
-        }
-
-        /// <summary>Maps a detailed tile vertex to a source sample index and fraction.</summary>
-        public (int index, float fraction) GetSourceAxisSample(int chunk, int vertex, bool xAxis)
-        {
-            const int INTERVALS = WorldAuthoringDefinition.HEIGHTMAP_RESOLUTION - 1;
-            var size = Definition.ChunkSize;
-            var world = ((long)chunk * INTERVALS + vertex - INTERVALS / 2L)
-                * (size / (double)INTERVALS);
-            var min = xAxis ? Definition.MinX : Definition.MinZ;
-            var extent = xAxis ? Definition.Width : Definition.Depth;
-            var count = xAxis ? Definition.SourceWidth : Definition.SourceHeight;
-            var source = Math.Clamp((world - min) / extent, 0d, 1d) * (count - 1);
-            var index = (int)Math.Floor(source);
-            return (index, (float)(source - index));
         }
 
         /// <summary>Reads a contiguous segment of one source row into the destination array.</summary>
