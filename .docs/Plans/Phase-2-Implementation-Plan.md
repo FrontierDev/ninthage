@@ -26,7 +26,7 @@ This is the current gameplay implementation sequence within Phase 2, not a repla
 
 | # | Objective | Audit status | Existing implementation / remaining work |
 |---|---|---|---|
-| 1 | Starting spells and items | Partial | CharacterCreationService grants all ClassSpellList entries at rank 1; initial items are empty despite persistence command support. Separate starting and trainable abilities; author starting loadouts and heritage abilities where applicable. |
+| 1 | Starting spells and items | Partial | CharacterCreationService grants all ClassSpellList entries at rank 1; initial items are empty despite persistence command support. Replace the all-class-spell grant with one universal starting spell set shared across every class, race and heritage. Resolve race/class starter items from RaceDefinition, equip equippable items, place other items in inventory, and persist at character creation. |
 | 2 | Initial player spawning | Implemented | Race starting locations, authoritative world admission and saved-position restoration exist. Validate authored locations for all playable races. |
 | 3 | Spellbook and action bar | Partial | Known spells, context-menu assignment, casting hotkeys and cooldown presentation exist. Add spellbook, initial assignments, drag/drop, persistence and consumable support. |
 | 4 | Tooltips | Implemented | Central manager, simple/complex, weapon, armour, spell and target tooltips exist, including attack/power/resistances. Validate visual consistency, integrations and comparison needs. |
@@ -58,7 +58,14 @@ The following 18 work packages consolidate the audited objectives. They are orde
 
 ### Stage A — Entering the world
 
-- [ ] **2.1 Starting spells and items.** Author and grant the correct starting abilities, equipment and inventory once at character creation; persist the result. Distinguish trainable abilities.
+- [ ] **2.1 Starting spells and items.** Grant the same universal starting spell set to every new character, independently of class, race or heritage. Resolve starting items from the selected race definition's class-specific loadout; equip all equippable starter items and place non-equippable starter items in inventory. Resolve and commit spells and item instances, including their equipment/inventory locations, in the existing authoritative character-creation transaction, never on first world entry.
+
+  **Design decision (13 December 2026):**
+  - Starting spells are universal, not derived from ClassSpellList or race/heritage. Ordinary class abilities remain trainer-learned.
+  - RaceDefinition owns the per-class starter-item configuration. A proposed authoring mechanism is a class-to-item-tag mapping (e.g. `starter_arhin_sorcerer`); resolve matching item definitions from the authoritative item library. Confirm or introduce the required tag support before implementation; no tag API is assumed to exist.
+  - Validate that each authored race/class kit has compatible equipment slots and no unresolved conflicts. Do not silently leave equippable starter items in the bag.
+  - Create and persist starter items and spells exactly once when creating the character; world entry only restores the committed state. Relogging or changing authored loadouts must not regrant items or spells.
+  - Preserve the existing starter-quality, economic-value and starting-money rules in the Character Creation and Identity PDD.
 - [ ] **2.2 Spellbook and action bar revisions.** Expose learned spells, initialise starting assignments, support assignment and persistence, and extend to consumables in 2.8.
 
 ### Stage B — Receiving the first quest
