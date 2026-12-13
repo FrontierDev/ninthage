@@ -9,7 +9,7 @@
 **Project:** Ninth Age  
 **Branch:** `dev`  
 **Scope:** Dependency-ordered delivery plan from the current working prototype through production readiness  
-**Last updated:** 2026-11-01
+**Last updated:** 2026-12-13
 
 ---
 
@@ -205,6 +205,8 @@ Independent persistence schema, client fixtures and operational scaffolding may 
 ## Goal
 
 Prove the complete fundamental MMORPG gameplay loop in one deliberately small content slice before broad content production.
+
+**Current implementation sequence:** [Phase 2 Implementation Plan](Phase-2-Implementation-Plan.md) (13 December 2026). The plan records the dev codebase audit and the 18 dependency-ordered gameplay work packages, arranged by first player encounter. It guides current implementation without replacing the broader Phase 2 scope and exit milestone below.
 
 ## Work
 
