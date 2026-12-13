@@ -22,18 +22,23 @@ When finished, provide a concise summary of:
 - Validation performed and results.
 - Any unresolved issues or limitations.
 
-## Mandatory separation: C# code and Unity assets
+## Mandatory separation: C# source, shader source and Unity assets
 
 Each implementation assignment must modify **only one** of these categories, even when both use **VS Code** as the execution environment:
 
 - **C# implementation issue:** `**Execution environment:** VS Code`; modify only approved `.cs` files and the necessary companion `.cs.meta` of new/moved/renamed scripts. **Do not modify Unity content assets.**
-- **Unity-asset authoring issue:** `**Execution environment:** VS Code`; **directly edit project-owned serialized Unity YAML text** (`.prefab`, `.unity`, `.asset`, `.mat`, serialized shader/material assets and necessary asset `.meta`) using the VS Code text-editing workflow. **Do not add/edit/remove C# source or `.cs.meta`** in this assignment. Binary/non-YAML content may only be imported or referenced where independently approved; do not pretend binary files can be safely authored as YAML.
+- **Shader-source issue:** `**Execution environment:** VS Code`; directly create or edit explicitly approved project-owned `.shader` (ShaderLab), `.compute`, `.hlsl` and `.cginc` textual source files and their necessary importer `.meta` files. Shader source is not serialized Unity YAML. **Do not modify C# source, `.cs.meta`, or unrelated serialized Unity content assets.**
+- **Unity-asset authoring issue:** `**Execution environment:** VS Code`; **directly edit project-owned serialized Unity YAML text** (`.prefab`, `.unity`, `.asset`, `.mat`, serialized material and other YAML assets and necessary asset `.meta`) using the VS Code text-editing workflow. **Do not add/edit/remove C# source or `.cs.meta`** in this assignment. Binary and other non-YAML content, excluding the explicitly permitted shader-source category above, may only be imported or referenced where independently approved; do not pretend binary files can be safely authored as YAML.
 
-Features requiring both categories must have **two separate, dependent GitHub issues with separate owner validation**, normally the C# contract first and the asset YAML second. Sharing an editor does not permit combining the changes.
+Features requiring multiple categories must have **separate, dependent GitHub issues with separate owner validation**, ordered by their actual contracts. Normally validate the C# contract before dependent asset YAML; a self-contained shader source contract may precede its C# consumer. Sharing an editor does not permit combining the changes.
 
-## Unity asset authoring — VS Code direct YAML only
+## Shader source authoring — VS Code direct text only
 
-**Author Unity content assets by editing their serialized YAML directly in VS Code, as used for World Selection issues #500 and #506.** This is the required approach for small property changes **and** substantial prefab/scene hierarchy construction, when the serialized structure can be changed safely. Do not write/compile/execute a C# program, Unity Editor script, dynamic snippet, temporary/off-repository `.cs` file, or other script to create or validate Unity assets. In particular, **NEVER call** `unity command script eval_file`, `unity command script eval`, or equivalent dynamic Editor-code evaluation. This ban applies even if the script produces no tracked files and is intended to be deleted immediately.
+Edit only the project-owned shader source paths explicitly approved in the issue, using normal VS Code text editing; preserve existing importer GUIDs and author necessary new importer `.meta` files directly as YAML. Inspect the working-tree diff and relevant existing shader/include/importer contracts first. Do not mix shader source with C# or serialized content changes. The owner performs Unity import, shader compilation, GPU/visual validation and final acceptance. The prohibitions on Unity CLI/Editor API asset writes, dynamic C# and other script-based asset authoring or validation, GUI automation, unapproved binary assets and third-party changes remain in force.
+
+## Serialized Unity asset authoring — VS Code direct YAML only
+
+**Author serialized Unity content assets by editing their YAML directly in VS Code, as used for World Selection issues #500 and #506.** This is the required approach for small property changes **and** substantial prefab/scene hierarchy construction, when the serialized structure can be changed safely. This YAML rule does not apply to the separately scoped shader-source category above. Do not write/compile/execute a C# program, Unity Editor script, dynamic snippet, temporary/off-repository `.cs` file, or other script to create or validate Unity assets. In particular, **NEVER call** `unity command script eval_file`, `unity command script eval`, or equivalent dynamic Editor-code evaluation. This ban applies even if the script produces no tracked files and is intended to be deleted immediately.
 
 **Do not use Unity CLI commands or Unity Editor APIs to write, build, regenerate, import, or modify Unity assets** as a substitute for direct YAML editing. No GUI/desktop/mouse/keyboard automation. Do not start a second Editor, install/upgrade Unity or Pipeline, change third-party packages, or generate fallback Editor tooling.
 
