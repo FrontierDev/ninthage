@@ -88,7 +88,8 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
                 {
                     var name = Path.GetFileName(path);
                     if (Directory.Exists(path) || (name != "world.json" && name != "heightmap.f32"
-                        && name != "world.json.meta" && name != "heightmap.f32.meta"))
+                        && name != "world.json.meta" && name != "heightmap.f32.meta"
+                        && name != ContinentMaskSource.FILE_NAME && name != ContinentMaskSource.FILE_NAME + ".meta"))
                         throw new IOException($"Unexpected world source content prevents replacement: {path}");
                 }
             }

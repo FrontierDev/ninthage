@@ -28,7 +28,15 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool _importPending, _previewBuildPending, _showReplacement, _sourceExists, _showCompactMapControls;
         private int _actionToken, _previewBuildToken;
         private Vector2 _leftScroll, _setupScroll;
-        private bool IsBusy => _importPending || _previewBuildPending;
+        private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending || _alignmentPending;
+        private AlignedHeightfields _alignedFields;
+        private Texture2D _alignedMaskOverlay;
+        private bool _alignmentPending, _showAlignedMask = true;
+        private string _alignmentError;
+        private ContinentMaskSource _mask;
+        private Texture2D _maskTexture, _maskThumbnail;
+        private bool _maskFlipZ, _maskImportPending, _maskExists;
+        private string _maskError;
         private Texture2D _texture;
         private string _rawPath = "";
         private Vector2Int _sourceSize = new(2, 2), _minChunk = Vector2Int.zero, _chunks = Vector2Int.one;
@@ -53,8 +61,8 @@ namespace Game.Editor.WorldEditorV2.UI
             "Inspect and approve the resulting heightfield, including eventual player-scale 3D preview."
         };
         [SerializeField] private PipelineStage _selectedStage;
-        private bool ImportComplete => false;
-        private bool AlignmentComplete => false;
+        private bool ImportComplete => _provider != null && _mask != null;
+        private bool AlignmentComplete => _alignedFields != null;
 
         private StageState GetStageState(PipelineStage stage)
         {
@@ -62,7 +70,7 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 case PipelineStage.Import: return ImportComplete ? StageState.Complete : StageState.Required;
                 case PipelineStage.Align: return AlignmentComplete ? StageState.Complete
-                    : ImportComplete ? StageState.NotImplemented : StageState.Locked;
+                    : ImportComplete ? StageState.Ready : StageState.Locked;
                 case PipelineStage.Reconstruct: return AlignmentComplete ? StageState.NotImplemented : StageState.Locked;
                 default: return StageState.Locked;
             }
@@ -134,7 +142,16 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.LabelField("X spacing", $"{d.Width / (d.SourceWidth - 1):F2} m");
             EditorGUILayout.LabelField("Z spacing", $"{d.Depth / (d.SourceHeight - 1):F2} m");
             EditorGUILayout.LabelField("Elevation range", $"{d.MinHeight:G} to {d.MaxHeight:G} m");
-            EditorGUILayout.LabelField("Continent mask", "Not imported");
+            if (_mask == null)
+                EditorGUILayout.LabelField("Continent mask", _maskError != null ? "Invalid" : "Not imported");
+            else
+            {
+                EditorGUILayout.LabelField("Mask samples", $"{_mask.Width:N0} × {_mask.Height:N0}");
+                EditorGUILayout.LabelField("Mask land samples", $"{_mask.LandFraction:P1}");
+                var same = _mask.Width == d.SourceWidth && _mask.Height == d.SourceHeight;
+                EditorGUILayout.LabelField("Source grids", same ? "Same dimensions" : "Different dimensions");
+                EditorGUILayout.LabelField("Alignment", AlignmentComplete ? "Aligned" : "Not built");
+            }
         }
 
         private void DrawSelectedStage()
@@ -146,6 +163,8 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.Space(6f);
             if (_selectedStage == PipelineStage.Import)
                 DrawSetupWorkspace();
+            else if (_selectedStage == PipelineStage.Align)
+                DrawAlignmentStage();
             else
                 EditorGUILayout.HelpBox(GetStageState(_selectedStage) == StageState.Locked
                     ? "Complete the preceding stages first."
@@ -177,6 +196,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OnDisable()
         {
             _importPending = false;
+            _maskImportPending = false;
+            _alignmentPending = false;
             _previewBuildPending = false;
             _previewBuildToken++;
             _actionToken++;
@@ -185,6 +206,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseWorld()
         {
+            ReleaseMask();
             _viewport?.CancelInteraction();
             _preview?.Dispose();
             _preview = null;
@@ -208,9 +230,237 @@ namespace Game.Editor.WorldEditorV2.UI
                 _maxHeight = definition.MaxHeight;
                 _error = null;
                 CreatePreview();
+                OpenMask();
                 _needsFrame = true;
             }
             catch (Exception exception) { _error = exception.Message; }
+        }
+
+        private void ReleaseAlignedFields()
+        {
+            _alignedFields = null;
+            _alignmentError = null;
+            if (_alignedMaskOverlay != null) DestroyImmediate(_alignedMaskOverlay);
+            _alignedMaskOverlay = null;
+        }
+
+        private static Texture2D CreateAlignedMaskOverlay(AlignedHeightfields fields)
+        {
+            // Bounded display-only representation, never used for field computation.
+            var limit = Math.Min(2048, SystemInfo.maxTextureSize);
+            if (limit < 2) throw new NotSupportedException("Mask preview texture size is unavailable.");
+            var scale = Math.Min(1d, (double)limit / Math.Max(fields.Width, fields.Depth));
+            var width = Math.Max(2, (int)Math.Round(fields.Width * scale));
+            var depth = Math.Max(2, (int)Math.Round(fields.Depth * scale));
+            var pixels = new Color32[width * depth];
+            var water = new Color32(40, 125, 185, 175);
+            var land = new Color32(0, 0, 0, 0);
+            for (var z = 0; z < depth; z++)
+                for (var x = 0; x < width; x++)
+                {
+                    var sx = (int)Math.Floor((double)x * (fields.Width - 1) / (width - 1) + 0.5d);
+                    var sz = (int)Math.Floor((double)z * (fields.Depth - 1) / (depth - 1) + 0.5d);
+                    pixels[z * width + x] = fields.GetLand(sx, sz) > 0.5f ? land : water;
+                }
+            var texture = new Texture2D(width, depth, TextureFormat.RGBA32, false, true)
+            {
+                hideFlags = HideFlags.HideAndDontSave,
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp
+            };
+            try
+            {
+                texture.SetPixels32(pixels);
+                texture.Apply(false, true);
+                return texture;
+            }
+            catch
+            {
+                DestroyImmediate(texture);
+                throw;
+            }
+        }
+
+        private void QueueAlignment()
+        {
+            if (IsBusy || !ImportComplete || AlignmentComplete || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            var source = _provider;
+            var mask = _mask;
+            var token = ++_actionToken;
+            _alignmentPending = true;
+            EditorApplication.delayCall += () =>
+            {
+                if (this == null || token != _actionToken) return;
+                try
+                {
+                    if (!_alignmentPending || _provider != source || _mask != mask || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    var fields = AlignedHeightfields.Build(source, mask);
+                    var overlay = CreateAlignedMaskOverlay(fields);
+                    ReleaseAlignedFields();
+                    _alignedFields = fields;
+                    _alignedMaskOverlay = overlay;
+                }
+                catch (Exception exception) { _alignmentError = exception.Message; }
+                finally
+                {
+                    _alignmentPending = false;
+                    Repaint();
+                }
+            };
+        }
+
+        private void DrawAlignmentStage()
+        {
+            if (!ImportComplete)
+            {
+                EditorGUILayout.HelpBox("Import both original sources first.", MessageType.Info);
+                return;
+            }
+            var d = _provider.Definition;
+            EditorGUILayout.LabelField("Target grid", $"{d.SourceWidth:N0} × {d.SourceHeight:N0}");
+            EditorGUILayout.LabelField("Elevation", "Metres");
+            EditorGUILayout.LabelField("Land mask", "0 = water, 1 = land");
+            EditorGUILayout.LabelField("Native elevation grid. No elevation resampling or coastline conditioning.", EditorStyles.wordWrappedLabel);
+            if (_mask.Width != d.SourceWidth || _mask.Height != d.SourceHeight)
+                EditorGUILayout.HelpBox("Mask dimensions differ. Nearest-neighbour alignment assumes the same physical extent and orientation.", MessageType.Warning);
+            if (_alignmentError != null) EditorGUILayout.HelpBox(_alignmentError, MessageType.Error);
+            using (new EditorGUI.DisabledScope(IsBusy || AlignmentComplete || EditorApplication.isPlayingOrWillChangePlaymode))
+                if (GUILayout.Button("Build aligned fields")) QueueAlignment();
+            if (!AlignmentComplete) return;
+            EditorGUILayout.Space(8f);
+            EditorGUILayout.LabelField("Aligned field diagnostics", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Samples per field", $"{(long)_alignedFields.Width * _alignedFields.Depth:N0}");
+            EditorGUILayout.LabelField("X spacing", $"{_alignedFields.SpacingX:F2} m");
+            EditorGUILayout.LabelField("Z spacing", $"{_alignedFields.SpacingZ:F2} m");
+            EditorGUILayout.LabelField("Observed elevation", $"{_alignedFields.MinElevation:F1}–{_alignedFields.MaxElevation:F1} m");
+            EditorGUILayout.LabelField("Aligned land samples", $"{_alignedFields.LandFraction:P1}");
+            EditorGUILayout.LabelField("Mask mapping", _alignedFields.MaskResampled ? "Nearest neighbour" : "Exact native grid");
+            _showAlignedMask = EditorGUILayout.ToggleLeft("Show water mask overlay", _showAlignedMask);
+            if (_alignedMaskOverlay.width != _alignedFields.Width || _alignedMaskOverlay.height != _alignedFields.Depth)
+                EditorGUILayout.LabelField($"Display only: {_alignedMaskOverlay.width} × {_alignedMaskOverlay.height} preview", EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField("Blue overlay = mask water; transparent = mask land. Original elevations are unchanged.", EditorStyles.wordWrappedLabel);
+        }
+
+        private void ReleaseMask()
+        {
+            ReleaseAlignedFields();
+            _mask = null;
+            _maskExists = false;
+            _maskError = null;
+            if (_maskThumbnail != null) DestroyImmediate(_maskThumbnail);
+            _maskThumbnail = null;
+        }
+
+        private void OpenMask()
+        {
+            ReleaseMask();
+            var path = Path.Combine(WorldAuthoringDefinition.DATA_PATH, ContinentMaskSource.FILE_NAME);
+            _maskExists = File.Exists(path) || Directory.Exists(path);
+            try
+            {
+                _mask = ContinentMaskSource.Open();
+                if (_mask != null) _maskThumbnail = CreateMaskThumbnail(_mask);
+            }
+            catch (Exception exception)
+            {
+                _mask = null;
+                _maskError = exception.Message;
+            }
+        }
+
+        private static Texture2D CreateMaskThumbnail(ContinentMaskSource mask)
+        {
+            var scale = Math.Min(1d, 256d / Math.Max(mask.Width, mask.Height));
+            var width = Math.Max(2, (int)Math.Round(mask.Width * scale));
+            var height = Math.Max(2, (int)Math.Round(mask.Height * scale));
+            var pixels = new Color32[width * height];
+            for (var z = 0; z < height; z++)
+                for (var x = 0; x < width; x++)
+                {
+                    var sx = (int)Math.Round((double)x * (mask.Width - 1) / (width - 1));
+                    var sz = (int)Math.Round((double)z * (mask.Height - 1) / (height - 1));
+                    var value = (byte)(mask.GetSample(sx, sz) * 255);
+                    pixels[z * width + x] = new Color32(value, value, value, 255);
+                }
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false, true)
+            {
+                hideFlags = HideFlags.HideAndDontSave,
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp
+            };
+            try
+            {
+                texture.SetPixels32(pixels);
+                texture.Apply(false, true);
+                return texture;
+            }
+            catch
+            {
+                DestroyImmediate(texture);
+                throw;
+            }
+        }
+
+        private void DrawMaskImport()
+        {
+            EditorGUILayout.Space(12f);
+            EditorGUILayout.LabelField("Continent mask", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("White = land. Black = water. Use the same geographic extent as the heightmap.", EditorStyles.wordWrappedLabel);
+            if (_maskError != null) EditorGUILayout.HelpBox(_maskError, MessageType.Error);
+            if (_maskThumbnail != null)
+            {
+                var rect = GUILayoutUtility.GetRect(1f, 100000f, 120f, 120f, GUILayout.ExpandWidth(true));
+                if (Event.current.type == EventType.Repaint)
+                    GUI.DrawTexture(rect, _maskThumbnail, ScaleMode.ScaleToFit);
+                EditorGUILayout.LabelField("Imported mask (native orientation)", EditorStyles.miniLabel);
+            }
+            using (new EditorGUI.DisabledScope(IsBusy || EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                _maskTexture = (Texture2D)EditorGUILayout.ObjectField("Mask texture", _maskTexture, typeof(Texture2D), false);
+                _maskFlipZ = EditorGUILayout.Toggle("Flip mask Z", _maskFlipZ);
+                EditorGUILayout.LabelField("Flip Z independently if needed to match the imported heightmap.", EditorStyles.wordWrappedLabel);
+                if (_maskTexture != null)
+                {
+                    EditorGUILayout.LabelField("Draft samples", $"{_maskTexture.width} × {_maskTexture.height}");
+                    if (_maskTexture.width != _provider.Definition.SourceWidth || _maskTexture.height != _provider.Definition.SourceHeight)
+                        EditorGUILayout.HelpBox("Different sample dimensions. Both sources will share the same world extent; alignment is a separate stage.", MessageType.Info);
+                }
+                using (new EditorGUI.DisabledScope(_maskTexture == null))
+                    if (GUILayout.Button(_maskExists ? "Replace continent mask…" : "Import continent mask"))
+                        QueueMaskImport();
+            }
+        }
+
+        private void QueueMaskImport()
+        {
+            if (IsBusy || _provider == null || _maskTexture == null || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (_maskExists && !EditorUtility.DisplayDialog("Replace mask",
+                "Replace the imported continent mask? The elevation raster is unchanged.", "Replace", "Cancel")) return;
+            var provider = _provider;
+            var texture = _maskTexture;
+            var flip = _maskFlipZ;
+            var replace = _maskExists;
+            var token = ++_actionToken;
+            _maskImportPending = true;
+            EditorApplication.delayCall += () =>
+            {
+                if (this == null || token != _actionToken) return;
+                try
+                {
+                    if (!_maskImportPending || _provider != provider || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    ContinentMaskSource.Import(texture, flip, replace);
+                    OpenMask();
+                }
+                catch (Exception exception)
+                {
+                    _maskError = exception.Message;
+                }
+                finally
+                {
+                    _maskImportPending = false;
+                    Repaint();
+                }
+            };
         }
 
         private void CreatePreview()
@@ -278,7 +528,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     _viewportRect = new Rect(0, 0, rect.width, rect.height);
                     if (_needsFrame) { _viewport.FrameWorld(_viewportRect); _needsFrame = false; }
                 }
-                try { if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade)) Repaint(); }
+                try { if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade,
+                    _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null)) Repaint(); }
                 catch (Exception exception) { _error = exception.Message; }
             }
         }
@@ -310,6 +561,7 @@ namespace Game.Editor.WorldEditorV2.UI
             using (new EditorGUI.DisabledScope(IsBusy))
                 if (GUILayout.Button("World Management", EditorStyles.toolbarDropDown)) ShowWorldManagement();
             EditorGUILayout.EndHorizontal();
+            if (_alignmentPending) EditorGUILayout.LabelField("Alignment in progress.", EditorStyles.miniLabel);
             DrawPipelineProgress();
         }
 
@@ -358,7 +610,8 @@ namespace Game.Editor.WorldEditorV2.UI
             var complete = EditorGUIUtility.isProSkin ? new Color(0.37f, 0.75f, 0.45f) : new Color(0.18f, 0.55f, 0.25f);
             var needed = EditorGUIUtility.isProSkin ? new Color(0.85f, 0.70f, 0.38f) : new Color(0.65f, 0.43f, 0.12f);
             DrawSidebarMarker(_provider != null ? complete : needed, _provider != null ? "Heightmap: Imported" : "Heightmap: Needed", width);
-            DrawSidebarMarker(needed, "Continent mask: Required", width);
+            DrawSidebarMarker(_mask != null ? complete : needed, _mask != null ? "Mask: Imported" : _maskError != null ? "Mask: Error" : "Mask: Required", width);
+            if (ImportComplete) DrawSidebarMarker(AlignmentComplete ? complete : needed, AlignmentComplete ? "Aligned fields: Ready" : "Aligned fields: Required", width);
             GUILayout.Space(12f);
             DrawSidebarHeading("Map navigation", width);
             using (new EditorGUI.DisabledScope(_viewport == null || IsBusy))
@@ -468,7 +721,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (_provider != null && GUILayout.Button("Cancel replacement")) _showReplacement = false;
                 return;
             }
-            EditorGUILayout.LabelField("Heightmap imported. Continent mask import is the next implementation.", EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField("Heightmap imported", EditorStyles.wordWrappedLabel);
+            DrawMaskImport();
         }
 
         private void DrawImport(bool replaceExisting)
@@ -502,7 +756,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (GUILayout.Button(replaceExisting ? "Replace world source" : "Import heightmap"))
                 {
                     if (replaceExisting && !EditorUtility.DisplayDialog("Replace world source",
-                        "Replace the imported heightmap and its coordinate mapping? The existing source is retained if import fails.",
+                        "Replace the imported heightmap and its coordinate mapping? This also removes the imported continent mask. The existing sources are retained if import fails.",
                         "Confirm", "Cancel")) return;
                     try
                     {

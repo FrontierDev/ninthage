@@ -60,7 +60,7 @@ namespace Game.Editor.WorldEditorV2.Viewport
         }
 
         /// <summary>Draws the original heightmap and handles map navigation.</summary>
-        public bool Draw(Rect rect, bool showHeightmap, float seaLevel, float contourInterval, bool hillshade)
+        public bool Draw(Rect rect, bool showHeightmap, float seaLevel, float contourInterval, bool hillshade, Texture2D maskOverlay = null)
         {
             GUI.BeginGroup(rect);
             try
@@ -72,10 +72,25 @@ namespace Game.Editor.WorldEditorV2.Viewport
                     EditorGUI.DrawRect(local, new Color(0.14f, 0.14f, 0.14f));
                     if (showHeightmap && _preview != null && _preview.IsBuilt)
                         DrawHeightmap(local, seaLevel, contourInterval, hillshade);
+                    if (maskOverlay != null) DrawMaskOverlay(local, maskOverlay);
                 }
                 return changed;
             }
             finally { GUI.EndGroup(); }
+        }
+
+        private void DrawMaskOverlay(Rect rect, Texture2D texture)
+        {
+            var a = WorldToGUI(rect, _definition.MinX, _definition.MinZ + _definition.Depth);
+            var b = WorldToGUI(rect, _definition.MinX + _definition.Width, _definition.MinZ);
+            if (!TryIntersect(Rect.MinMaxRect(a.x, a.y, b.x, b.y), rect, out var clipped)) return;
+            var lower = GUIToWorld(rect, new Vector2(clipped.xMin, clipped.yMax));
+            var upper = GUIToWorld(rect, new Vector2(clipped.xMax, clipped.yMin));
+            var u0 = (0.5d + Math.Clamp((lower.x - _definition.MinX) / _definition.Width, 0d, 1d) * (texture.width - 1)) / texture.width;
+            var u1 = (0.5d + Math.Clamp((upper.x - _definition.MinX) / _definition.Width, 0d, 1d) * (texture.width - 1)) / texture.width;
+            var v0 = (0.5d + Math.Clamp((lower.z - _definition.MinZ) / _definition.Depth, 0d, 1d) * (texture.height - 1)) / texture.height;
+            var v1 = (0.5d + Math.Clamp((upper.z - _definition.MinZ) / _definition.Depth, 0d, 1d) * (texture.height - 1)) / texture.height;
+            GUI.DrawTextureWithTexCoords(clipped, texture, new Rect((float)u0, (float)v0, (float)(u1 - u0), (float)(v1 - v0)), true);
         }
 
         private bool HandleInput(Rect rect)
