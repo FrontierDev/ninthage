@@ -23,7 +23,8 @@ Shader "Hidden/NinthAge/WorldEditorV2/HeightmapPreview"
                 float3 low = float3(0.24, 0.40, 0.23);
                 float3 high = float3(0.84, 0.82, 0.72);
                 float3 col = lerp(low, high, saturate(h));
-                if (y < _SeaLevel) col = float3(0.13, 0.29, 0.40);
+                bool isWater = y <= _SeaLevel;
+                if (isWater) col = float3(0.13, 0.29, 0.40);
                 float dx = (tex2D(_MainTex, uv + float2(_SampleStep.x,0)).r
                     - tex2D(_MainTex, uv - float2(_SampleStep.x,0)).r)
                     * _HeightRange / max(0.001, 2 * _SampleStep.z);
@@ -33,7 +34,7 @@ Shader "Hidden/NinthAge/WorldEditorV2/HeightmapPreview"
                 float3 n = normalize(float3(-dx, 1, -dz));
                 float shade = 0.55 + 0.45 * saturate(dot(n, normalize(float3(-0.5,1,0.5))));
                 col *= lerp(1.0, shade, _Hillshade);
-                if (_ContourInterval > 0 && y >= _SeaLevel)
+                if (_ContourInterval > 0 && !isWater)
                 {
                     float q = y / _ContourInterval;
                     float dist = abs(frac(q + 0.5) - 0.5);

@@ -10,9 +10,10 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
     /// <summary>Imports an immutable base height raster into the world source directory.</summary>
     public static class HeightmapImporter
     {
-        /// <summary>Imports a little-endian unsigned 16-bit raster, optionally reversing its row order.</summary>
+        /// <summary>Imports a little-endian unsigned 16-bit raster, optionally reversing its row order or replacing an existing source.</summary>
+        /// <remarks>Close the open source provider and preview before replacing an existing source.</remarks>
         public static void ImportRaw16(string sourcePath, WorldAuthoringDefinition definition,
-            GameConfiguration configuration, bool flipZ)
+            GameConfiguration configuration, bool flipZ, bool replaceExisting = false)
         {
             if (definition == null)
                 throw new ArgumentNullException(nameof(definition));
@@ -22,7 +23,7 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
             if (stream.Length != checked((long)definition.SourceWidth * definition.SourceHeight * sizeof(ushort)))
                 throw new InvalidDataException("RAW heightmap length does not match the source dimensions.");
 
-            Import(definition, configuration, flipZ, (row, writer) =>
+            Import(definition, configuration, flipZ, replaceExisting, (row, writer) =>
             {
                 stream.Seek(checked((long)row * definition.SourceWidth * sizeof(ushort)), SeekOrigin.Begin);
                 for (var x = 0; x < definition.SourceWidth; x++)
@@ -30,9 +31,10 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
             });
         }
 
-        /// <summary>Imports a readable linear, uncompressed texture, optionally reversing its row order.</summary>
+        /// <summary>Imports a readable linear, uncompressed texture, optionally reversing its row order or replacing an existing source.</summary>
+        /// <remarks>Close the open source provider and preview before replacing an existing source.</remarks>
         public static void ImportTexture(Texture2D source, WorldAuthoringDefinition definition,
-            GameConfiguration configuration, bool flipZ)
+            GameConfiguration configuration, bool flipZ, bool replaceExisting = false)
         {
             if (source == null)
                 throw new ArgumentNullException(nameof(source));
@@ -50,7 +52,7 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
 
             var singleChannel = source.format == TextureFormat.R8 || source.format == TextureFormat.R16
                 || source.format == TextureFormat.RFloat;
-            Import(definition, configuration, flipZ, (row, writer) =>
+            Import(definition, configuration, flipZ, replaceExisting, (row, writer) =>
             {
                 var pixels = source.GetPixels(0, row, width, 1, 0);
                 foreach (var pixel in pixels)
@@ -66,12 +68,36 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
         }
 
         private static void Import(WorldAuthoringDefinition definition, GameConfiguration configuration,
-            bool flipZ, Action<int, BinaryWriter> writeRow)
+            bool flipZ, bool replaceExisting, Action<int, BinaryWriter> writeRow)
         {
             definition.Validate(configuration);
             var destination = WorldAuthoringDefinition.DATA_PATH;
-            if (Directory.Exists(destination) || File.Exists(destination))
+            var backupPath = destination + ".backup";
+            if (Directory.Exists(backupPath) || File.Exists(backupPath))
+                throw new IOException($"World source backup exists at '{backupPath}'. Recover it before importing.");
+            if (File.Exists(destination))
+                throw new IOException($"World source path is a file: {destination}");
+            var destinationExists = Directory.Exists(destination);
+            if (destinationExists && !replaceExisting)
                 throw new IOException($"World source already exists: {destination}");
+            if (replaceExisting && !destinationExists)
+                throw new IOException($"World source does not exist for replacement: {destination}");
+            if (replaceExisting)
+            {
+                var tilesPath = Path.Combine(destination, "Tiles");
+                const string SCENES_PATH = "Assets/Scenes/WorldEditorV2";
+                if (Directory.Exists(tilesPath) || File.Exists(tilesPath))
+                    throw new IOException($"Cannot replace the world source while authored output exists: {tilesPath}");
+                if (Directory.Exists(SCENES_PATH) || File.Exists(SCENES_PATH))
+                    throw new IOException($"Cannot replace the world source while authored output exists: {SCENES_PATH}");
+                foreach (var path in Directory.EnumerateFileSystemEntries(destination))
+                {
+                    var name = Path.GetFileName(path);
+                    if (Directory.Exists(path) || (name != "world.json" && name != "heightmap.f32"
+                        && name != "world.json.meta" && name != "heightmap.f32.meta"))
+                        throw new IOException($"Unexpected world source content prevents replacement: {path}");
+                }
+            }
 
             var parent = Path.GetDirectoryName(destination);
             Directory.CreateDirectory(parent);
@@ -92,7 +118,41 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
                 }
 
                 File.WriteAllText(Path.Combine(staging, "world.json"), JsonUtility.ToJson(definition, true));
-                Directory.Move(staging, destination);
+                if (!replaceExisting)
+                {
+                    Directory.Move(staging, destination);
+                }
+                else
+                {
+                    Directory.Move(destination, backupPath);
+                    try
+                    {
+                        Directory.Move(staging, destination);
+                    }
+                    catch (Exception exception)
+                    {
+                        try
+                        {
+                            Directory.Move(backupPath, destination);
+                        }
+                        catch (Exception rollbackException)
+                        {
+                            throw new IOException(
+                                $"World replacement failed and the original source remains at '{backupPath}'. Restore it before retrying.",
+                                new AggregateException(exception, rollbackException));
+                        }
+                        throw;
+                    }
+
+                    try
+                    {
+                        Directory.Delete(backupPath, true);
+                    }
+                    catch (Exception exception)
+                    {
+                        Debug.LogWarning($"New world source imported, but old backup remains at '{backupPath}': {exception.Message}");
+                    }
+                }
             }
             catch (Exception exception)
             {

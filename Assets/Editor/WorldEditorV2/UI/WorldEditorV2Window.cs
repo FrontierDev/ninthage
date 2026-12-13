@@ -22,6 +22,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private WorldMapViewport _viewport;
         private string _error;
         private bool _raw, _flipZ, _showHeightmap = true, _showGrid = true, _hillshade = true, _needsFrame = true;
+        private bool _showWorldSource, _importPending;
+        private Vector2 _inspectorScroll;
         private Texture2D _texture;
         private string _rawPath = "";
         private Vector2Int _sourceSize = new(2, 2), _minChunk = Vector2Int.zero, _chunks = Vector2Int.one;
@@ -47,6 +49,12 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void OnDisable()
         {
+            _importPending = false;
+            ReleaseWorld();
+        }
+
+        private void ReleaseWorld()
+        {
             _preview?.Dispose();
             _preview = null;
             _provider?.Dispose();
@@ -56,14 +64,15 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void OpenWorld()
         {
-            _preview?.Dispose();
-            _preview = null;
-            _provider?.Dispose();
-            _provider = null;
-            _viewport = null;
+            ReleaseWorld();
             try
             {
                 _provider = HeightmapTileProvider.Open(_configuration);
+                var definition = _provider.Definition;
+                _minChunk = definition.MinChunk;
+                _chunks = definition.MaxChunkExclusive - definition.MinChunk;
+                _minHeight = definition.MinHeight;
+                _maxHeight = definition.MaxHeight;
                 try
                 {
                     var reduction = AssetDatabase.LoadAssetAtPath<ComputeShader>(REDUCTION_PATH);
@@ -90,13 +99,13 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!string.IsNullOrEmpty(_error)) EditorGUILayout.HelpBox(_error, MessageType.Error);
             if (_provider == null)
             {
-                if (!Directory.Exists(WorldAuthoringDefinition.DATA_PATH)) DrawImport();
+                DrawImport(Directory.Exists(WorldAuthoringDefinition.DATA_PATH));
                 return;
             }
             EditorGUILayout.BeginHorizontal();
             DrawLayers();
-            var rect = GUILayoutUtility.GetRect(300, 100000, 100, 100000, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            if (rect.width > 1 && rect.height > 1)
+            var rect = GUILayoutUtility.GetRect(1f, 100000f, 1f, 100000f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            if (Event.current.type != EventType.Layout && rect.width > 1 && rect.height > 1)
             {
                 _viewportRect = new Rect(0, 0, rect.width, rect.height);
                 if (_needsFrame)
@@ -105,16 +114,13 @@ namespace Game.Editor.WorldEditorV2.UI
                     _needsFrame = false;
                 }
             }
-            if (!_needsFrame || Event.current.type == EventType.Layout)
+            try
             {
-                try
-                {
-                    if (_viewport.Draw(rect, _showHeightmap, _showGrid, _seaLevel, _contourInterval, _hillshade)) Repaint();
-                }
-                catch (Exception exception)
-                {
-                    _error = exception.Message;
-                }
+                if (_viewport.Draw(rect, _showHeightmap, _showGrid, _seaLevel, _contourInterval, _hillshade)) Repaint();
+            }
+            catch (Exception exception)
+            {
+                _error = exception.Message;
             }
             DrawInspector();
             EditorGUILayout.EndHorizontal();
@@ -129,7 +135,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (GUILayout.Button("Frame World", EditorStyles.toolbarButton)) { _viewport.FrameWorld(_viewportRect); Repaint(); }
                 if (GUILayout.Button("Clear Selection", EditorStyles.toolbarButton)) { _viewport.ClearSelection(); Repaint(); }
             }
-            using (new EditorGUI.DisabledScope(_preview == null || _preview.IsBuilt))
+            using (new EditorGUI.DisabledScope(_preview == null || _preview.IsBuilt || _importPending))
             {
                 if (GUILayout.Button("Build Preview", EditorStyles.toolbarButton)) QueueBuild();
             }
@@ -143,7 +149,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var preview = _preview;
             EditorApplication.delayCall += () =>
             {
-                if (this == null || _provider != provider || _preview != preview) return;
+                if (this == null || _importPending || _provider != provider || _preview != preview) return;
                 try
                 {
                     preview.Build();
@@ -157,18 +163,16 @@ namespace Game.Editor.WorldEditorV2.UI
             };
         }
 
-        private void DrawImport()
+        private void DrawImport(bool replaceExisting)
         {
             EditorGUILayout.LabelField("Import world source", EditorStyles.boldLabel);
             _raw = EditorGUILayout.Toggle("16-bit RAW", _raw);
             if (_raw)
             {
-                EditorGUILayout.BeginHorizontal();
-                EditorGUILayout.PrefixLabel("RAW file");
-                EditorGUILayout.SelectableLabel(_rawPath, EditorStyles.textField, GUILayout.Height(EditorGUIUtility.singleLineHeight));
-                if (GUILayout.Button("Browse", GUILayout.Width(70)))
+                EditorGUILayout.LabelField("RAW file", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField(_rawPath, EditorStyles.wordWrappedLabel);
+                if (GUILayout.Button("Browse"))
                     _rawPath = EditorUtility.OpenFilePanel("Select 16-bit RAW heightmap", "", "raw");
-                EditorGUILayout.EndHorizontal();
                 _sourceSize = EditorGUILayout.Vector2IntField("Source samples", _sourceSize);
             }
             else
@@ -182,18 +186,52 @@ namespace Game.Editor.WorldEditorV2.UI
             _minHeight = EditorGUILayout.FloatField("Minimum elevation", _minHeight);
             _maxHeight = EditorGUILayout.FloatField("Maximum elevation", _maxHeight);
             _flipZ = EditorGUILayout.Toggle("Flip Z", _flipZ);
-            if (GUILayout.Button("Import"))
+            using (new EditorGUI.DisabledScope(_importPending))
             {
-                try
+                if (GUILayout.Button(replaceExisting ? "Replace world source" : "Import"))
                 {
-                    if (_configuration == null) throw new InvalidOperationException("GameConfiguration asset is missing.");
-                    var definition = new WorldAuthoringDefinition(_sourceSize.x, _sourceSize.y, _minChunk, _chunks,
-                        _configuration.ChunkSize, _minHeight, _maxHeight);
-                    if (_raw) HeightmapImporter.ImportRaw16(_rawPath, definition, _configuration, _flipZ);
-                    else HeightmapImporter.ImportTexture(_texture, definition, _configuration, _flipZ);
-                    OpenWorld();
+                    if (replaceExisting && !EditorUtility.DisplayDialog("Replace world source",
+                        "Replace the base heightmap and its coordinate mapping? This is only allowed before detailed terrain authoring. The existing source is retained if import fails.",
+                        "Confirm", "Cancel")) return;
+                    try
+                    {
+                        if (_configuration == null) throw new InvalidOperationException("GameConfiguration asset is missing.");
+                        var raw = _raw;
+                        var rawPath = _rawPath;
+                        var texture = _texture;
+                        var flipZ = _flipZ;
+                        var definition = new WorldAuthoringDefinition(_sourceSize.x, _sourceSize.y, _minChunk, _chunks,
+                            _configuration.ChunkSize, _minHeight, _maxHeight);
+                        definition.Validate(_configuration);
+                        _importPending = true;
+                        EditorApplication.delayCall += () =>
+                        {
+                            if (this == null || !_importPending) return;
+                            var buildPreview = false;
+                            try
+                            {
+                                if (replaceExisting) ReleaseWorld();
+                                if (raw) HeightmapImporter.ImportRaw16(rawPath, definition, _configuration, flipZ, replaceExisting);
+                                else HeightmapImporter.ImportTexture(texture, definition, _configuration, flipZ, replaceExisting);
+                                OpenWorld();
+                                _showWorldSource = false;
+                                buildPreview = _preview != null && !_preview.IsBuilt;
+                            }
+                            catch (Exception exception)
+                            {
+                                if (Directory.Exists(WorldAuthoringDefinition.DATA_PATH)) OpenWorld();
+                                _error = exception.Message;
+                            }
+                            finally
+                            {
+                                _importPending = false;
+                                if (buildPreview) QueueBuild();
+                                Repaint();
+                            }
+                        };
+                    }
+                    catch (Exception exception) { _error = exception.Message; }
                 }
-                catch (Exception exception) { _error = exception.Message; }
             }
         }
 
@@ -218,28 +256,41 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawInspector()
         {
-            EditorGUILayout.BeginVertical(GUILayout.Width(220));
-            var definition = _provider.Definition;
-            EditorGUILayout.LabelField("World", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("Dimensions", $"{definition.Width:N0} × {definition.Depth:N0} m");
-            EditorGUILayout.LabelField("Elevation", $"{definition.MinHeight} to {definition.MaxHeight} m");
-            EditorGUILayout.LabelField("Selected", _viewport.Selection.Count.ToString());
-            if (_viewport.Selection.Count == 1)
+            EditorGUILayout.BeginVertical(GUILayout.Width(260));
+            _inspectorScroll = EditorGUILayout.BeginScrollView(_inspectorScroll);
+            var previousLabelWidth = EditorGUIUtility.labelWidth;
+            try
             {
-                var chunk = _viewport.Selection.First();
-                EditorGUILayout.LabelField("Chunk", $"{chunk.x}, {chunk.y}");
+                EditorGUIUtility.labelWidth = 105f;
+                var definition = _provider.Definition;
+                EditorGUILayout.LabelField("World", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField($"Dimensions: {definition.Width:N0} × {definition.Depth:N0} m", EditorStyles.wordWrappedLabel);
+                EditorGUILayout.LabelField($"Elevation: {definition.MinHeight} to {definition.MaxHeight} m", EditorStyles.wordWrappedLabel);
+                EditorGUILayout.LabelField("Selected", _viewport.Selection.Count.ToString());
+                if (_viewport.Selection.Count == 1)
+                {
+                    var chunk = _viewport.Selection.First();
+                    EditorGUILayout.LabelField("Chunk", $"{chunk.x}, {chunk.y}");
+                }
+                var seaLevel = EditorGUILayout.FloatField("Sea level (m)", _seaLevel);
+                var contour = EditorGUILayout.FloatField("Contours (m)", _contourInterval);
+                if (float.IsFinite(seaLevel) && float.IsFinite(contour))
+                {
+                    _seaLevel = seaLevel;
+                    _contourInterval = Math.Max(0f, contour);
+                    if (_error == "Sea level and contour interval must be finite.") _error = null;
+                }
+                else _error = "Sea level and contour interval must be finite.";
+                _hillshade = EditorGUILayout.Toggle("Hillshade", _hillshade);
+                _showWorldSource = EditorGUILayout.Foldout(_showWorldSource, "World Source", true);
+                if (_showWorldSource) DrawImport(true);
             }
-            var seaLevel = EditorGUILayout.FloatField("Sea level (m)", _seaLevel);
-            var contour = EditorGUILayout.FloatField("Contours (m)", _contourInterval);
-            if (float.IsFinite(seaLevel) && float.IsFinite(contour))
+            finally
             {
-                _seaLevel = seaLevel;
-                _contourInterval = Math.Max(0f, contour);
-                if (_error == "Sea level and contour interval must be finite.") _error = null;
+                EditorGUIUtility.labelWidth = previousLabelWidth;
+                EditorGUILayout.EndScrollView();
+                EditorGUILayout.EndVertical();
             }
-            else _error = "Sea level and contour interval must be finite.";
-            _hillshade = EditorGUILayout.Toggle("Hillshade", _hillshade);
-            EditorGUILayout.EndVertical();
         }
     }
 }

@@ -13,7 +13,7 @@ namespace Game.Editor.WorldEditorV2.Viewport
         private readonly WorldAuthoringDefinition _definition;
         private readonly HeightmapPreview _preview;
         private readonly HashSet<Vector2Int> _selection = new();
-        private double _centerX, _centerZ, _metresPerPixel;
+        private double _centerX, _centerZ, _metresPerPixel = 0.125d;
         private int _control, _dragButton = -1;
         private Vector2Int _dragStart;
         private bool _rectangleDrag;
@@ -111,7 +111,7 @@ namespace Game.Editor.WorldEditorV2.Viewport
             {
                 var local = new Rect(0, 0, rect.width, rect.height);
                 var changed = HandleInput(local);
-                if (Event.current.type == EventType.Repaint)
+                if (Event.current.type == EventType.Repaint && rect.width > 1 && rect.height > 1)
                 {
                     EditorGUI.DrawRect(local, new Color(0.14f, 0.14f, 0.14f));
                     if (showHeightmap && _preview != null && _preview.IsBuilt)
@@ -119,7 +119,7 @@ namespace Game.Editor.WorldEditorV2.Viewport
                     if (showGrid && _definition.ChunkSize / _metresPerPixel >= 12d)
                         DrawGrid(local);
                     foreach (var chunk in _selection)
-                        DrawOutline(ChunkRect(local, chunk), Color.yellow);
+                        DrawOutline(ChunkRect(local, chunk), local, Color.yellow);
                 }
                 return changed;
             }
@@ -205,49 +205,79 @@ namespace Game.Editor.WorldEditorV2.Viewport
             return false;
         }
 
+        private static bool TryIntersect(Rect a, Rect b, out Rect intersection)
+        {
+            var left = Mathf.Max(a.xMin, b.xMin);
+            var top = Mathf.Max(a.yMin, b.yMin);
+            var right = Mathf.Min(a.xMax, b.xMax);
+            var bottom = Mathf.Min(a.yMax, b.yMax);
+            intersection = Rect.MinMaxRect(left, top, right, bottom);
+            return right > left && bottom > top;
+        }
+
+        private static double SourceIndex(double world, double min, double extent, int count)
+            => Math.Clamp((world - min) / extent, 0d, 1d) * (count - 1d);
+
+        private static double TileBoundary(int tile, double stride, int sourceCount)
+            => Math.Clamp(tile * 256d * stride - 0.5d, 0d, sourceCount - 1d);
+
+        private static int FirstTile(double sourceIndex, double stride, int levelCount)
+            => Math.Clamp((int)Math.Floor((sourceIndex + 0.5d) / (stride * 256d)), 0, (levelCount - 1) / 256);
+
+        private static int LastTile(double sourceIndex, double stride, int levelCount)
+            => Math.Clamp((int)Math.Ceiling((sourceIndex + 0.5d) / (stride * 256d)) - 1, 0, (levelCount - 1) / 256);
+
+        private static double TileUV(double sourceIndex, double stride, int tile)
+            => ((sourceIndex - (stride - 1d) * 0.5d) / stride - tile * 256d + 1.5d) / 258d;
+
         private void DrawHeightmap(Rect rect, float seaLevel, float contourInterval, bool hillshade)
         {
             var a = GUIToWorld(rect, new Vector2(0, rect.height));
             var b = GUIToWorld(rect, new Vector2(rect.width, 0));
-            var minX = Math.Clamp((a.x - _definition.MinX) / _definition.Width, 0d, 1d);
-            var minZ = Math.Clamp((a.z - _definition.MinZ) / _definition.Depth, 0d, 1d);
-            var maxX = Math.Clamp((b.x - _definition.MinX) / _definition.Width, 0d, 1d);
-            var maxZ = Math.Clamp((b.z - _definition.MinZ) / _definition.Depth, 0d, 1d);
+            var minX = SourceIndex(a.x, _definition.MinX, _definition.Width, _definition.SourceWidth);
+            var minZ = SourceIndex(a.z, _definition.MinZ, _definition.Depth, _definition.SourceHeight);
+            var maxX = SourceIndex(b.x, _definition.MinX, _definition.Width, _definition.SourceWidth);
+            var maxZ = SourceIndex(b.z, _definition.MinZ, _definition.Depth, _definition.SourceHeight);
             if (minX >= maxX || minZ >= maxZ) return;
             var level = 0;
             while (level + 1 < _preview.LevelCount)
             {
                 var size = _preview.GetLevelSize(level);
-                var firstX = (long)Math.Floor(minX * size.x) / 256;
-                var lastX = ((long)Math.Ceiling(maxX * size.x) - 1) / 256;
-                var firstZ = (long)Math.Floor(minZ * size.y) / 256;
-                var lastZ = ((long)Math.Ceiling(maxZ * size.y) - 1) / 256;
-                var texel = Math.Min(_definition.Width / size.x, _definition.Depth / size.y) / _metresPerPixel;
-                if (texel >= 0.5d && (lastX - firstX + 1) * (lastZ - firstZ + 1) <= 64) break;
+                var step = Math.Pow(2d, level);
+                var firstX = FirstTile(minX, step, size.x);
+                var lastX = LastTile(maxX, step, size.x);
+                var firstZ = FirstTile(minZ, step, size.y);
+                var lastZ = LastTile(maxZ, step, size.y);
+                var texel = Math.Min(_definition.Width / (_definition.SourceWidth - 1d),
+                    _definition.Depth / (_definition.SourceHeight - 1d)) * step / _metresPerPixel;
+                if (texel >= 0.5d && (long)(lastX - firstX + 1) * (lastZ - firstZ + 1) <= 64) break;
                 level++;
             }
             var dimensions = _preview.GetLevelSize(level);
-            var x0 = (int)((long)Math.Floor(minX * dimensions.x) / 256);
-            var x1 = (int)(((long)Math.Ceiling(maxX * dimensions.x) - 1) / 256);
-            var z0 = (int)((long)Math.Floor(minZ * dimensions.y) / 256);
-            var z1 = (int)(((long)Math.Ceiling(maxZ * dimensions.y) - 1) / 256);
+            var stride = Math.Pow(2d, level);
+            var x0 = FirstTile(minX, stride, dimensions.x);
+            var x1 = LastTile(maxX, stride, dimensions.x);
+            var z0 = FirstTile(minZ, stride, dimensions.y);
+            var z1 = LastTile(maxZ, stride, dimensions.y);
             for (var z = z0; z <= z1; z++)
                 for (var x = x0; x <= x1; x++)
                 {
-                    var left = _definition.MinX + (long)x * 256d / dimensions.x * _definition.Width;
-                    var right = _definition.MinX + Math.Min((long)(x + 1) * 256, dimensions.x) / (double)dimensions.x * _definition.Width;
-                    var bottom = _definition.MinZ + (long)z * 256d / dimensions.y * _definition.Depth;
-                    var top = _definition.MinZ + Math.Min((long)(z + 1) * 256, dimensions.y) / (double)dimensions.y * _definition.Depth;
+                    var left = _definition.MinX + TileBoundary(x, stride, _definition.SourceWidth) / (_definition.SourceWidth - 1d) * _definition.Width;
+                    var right = _definition.MinX + TileBoundary(x + 1, stride, _definition.SourceWidth) / (_definition.SourceWidth - 1d) * _definition.Width;
+                    var bottom = _definition.MinZ + TileBoundary(z, stride, _definition.SourceHeight) / (_definition.SourceHeight - 1d) * _definition.Depth;
+                    var top = _definition.MinZ + TileBoundary(z + 1, stride, _definition.SourceHeight) / (_definition.SourceHeight - 1d) * _definition.Depth;
                     var p0 = WorldToGUI(rect, left, top);
                     var p1 = WorldToGUI(rect, right, bottom);
                     var tileRect = Rect.MinMaxRect(p0.x, p0.y, p1.x, p1.y);
-                    var matrix = GUI.matrix;
-                    try
-                    {
-                        GUIUtility.ScaleAroundPivot(new Vector2(1, -1), tileRect.center);
-                        _preview.DrawTile(tileRect, level, new Vector2Int(x, z), seaLevel, contourInterval, hillshade);
-                    }
-                    finally { GUI.matrix = matrix; }
+                    if (!TryIntersect(tileRect, rect, out var clipped)) continue;
+                    var lower = GUIToWorld(rect, new Vector2(clipped.xMin, clipped.yMax));
+                    var upper = GUIToWorld(rect, new Vector2(clipped.xMax, clipped.yMin));
+                    var u0 = TileUV(SourceIndex(lower.x, _definition.MinX, _definition.Width, _definition.SourceWidth), stride, x);
+                    var u1 = TileUV(SourceIndex(upper.x, _definition.MinX, _definition.Width, _definition.SourceWidth), stride, x);
+                    var v0 = TileUV(SourceIndex(lower.z, _definition.MinZ, _definition.Depth, _definition.SourceHeight), stride, z);
+                    var v1 = TileUV(SourceIndex(upper.z, _definition.MinZ, _definition.Depth, _definition.SourceHeight), stride, z);
+                    var uvScaleOffset = new Vector4((float)(u1 - u0), (float)(v1 - v0), (float)u0, (float)v0);
+                    _preview.DrawTile(clipped, level, new Vector2Int(x, z), uvScaleOffset, seaLevel, contourInterval, hillshade);
                 }
         }
 
@@ -263,6 +293,8 @@ namespace Game.Editor.WorldEditorV2.Viewport
         {
             var a = GUIToWorld(rect, new Vector2(0, rect.height));
             var b = GUIToWorld(rect, new Vector2(rect.width, 0));
+            if (b.x <= _definition.MinX || a.x >= _definition.MinX + _definition.Width
+                || b.z <= _definition.MinZ || a.z >= _definition.MinZ + _definition.Depth) return;
             var size = _definition.ChunkSize;
             var minX = (int)Math.Max(_definition.MinChunk.x, Math.Min(_definition.MaxChunkExclusive.x - 1d, Math.Floor((a.x + size * 0.5d) / size)));
             var minZ = (int)Math.Max(_definition.MinChunk.y, Math.Min(_definition.MaxChunkExclusive.y - 1d, Math.Floor((a.z + size * 0.5d) / size)));
@@ -270,15 +302,15 @@ namespace Game.Editor.WorldEditorV2.Viewport
             var maxZ = (int)Math.Max(_definition.MinChunk.y, Math.Min(_definition.MaxChunkExclusive.y - 1d, Math.Floor((b.z + size * 0.5d) / size)));
             for (var z = minZ; z <= maxZ; z++)
                 for (var x = minX; x <= maxX; x++)
-                    DrawOutline(ChunkRect(rect, new Vector2Int(x, z)), new Color(1, 1, 1, 0.25f));
+                    DrawOutline(ChunkRect(rect, new Vector2Int(x, z)), rect, new Color(1, 1, 1, 0.25f));
         }
 
-        private static void DrawOutline(Rect rect, Color color)
+        private static void DrawOutline(Rect rect, Rect clip, Color color)
         {
-            EditorGUI.DrawRect(new Rect(rect.xMin, rect.yMin, rect.width, 1), color);
-            EditorGUI.DrawRect(new Rect(rect.xMin, rect.yMax - 1, rect.width, 1), color);
-            EditorGUI.DrawRect(new Rect(rect.xMin, rect.yMin, 1, rect.height), color);
-            EditorGUI.DrawRect(new Rect(rect.xMax - 1, rect.yMin, 1, rect.height), color);
+            if (TryIntersect(new Rect(rect.xMin, rect.yMin, rect.width, 1), clip, out var top)) EditorGUI.DrawRect(top, color);
+            if (TryIntersect(new Rect(rect.xMin, rect.yMax - 1, rect.width, 1), clip, out var bottom)) EditorGUI.DrawRect(bottom, color);
+            if (TryIntersect(new Rect(rect.xMin, rect.yMin, 1, rect.height), clip, out var left)) EditorGUI.DrawRect(left, color);
+            if (TryIntersect(new Rect(rect.xMax - 1, rect.yMin, 1, rect.height), clip, out var right)) EditorGUI.DrawRect(right, color);
         }
     }
 }

@@ -216,16 +216,17 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
         }
 
         /// <summary>Draws a tile using the current display settings.</summary>
-        public void DrawTile(Rect rect, int level, Vector2Int tile, float seaLevel, float contourInterval, bool hillshade)
+        public void DrawTile(Rect rect, int level, Vector2Int tile, Vector4 uvScaleOffset,
+            float seaLevel, float contourInterval, bool hillshade)
         {
             var texture = GetTile(level, tile);
-            var size = GetLevelSize(level);
-            var width = Math.Min(256, size.x - tile.x * 256);
-            var height = Math.Min(256, size.y - tile.y * 256);
             const float TEXTURE_SIZE = 258f;
             var definition = _provider.Definition;
-            _material.SetVector("_UVScaleOffset", new Vector4(width / TEXTURE_SIZE, height / TEXTURE_SIZE, 1f / TEXTURE_SIZE, 1f / TEXTURE_SIZE));
-            _material.SetVector("_SampleStep", new Vector4(1f / TEXTURE_SIZE, 1f / TEXTURE_SIZE, (float)(definition.Width / size.x), (float)(definition.Depth / size.y)));
+            var stride = Math.Pow(2d, level);
+            _material.SetVector("_UVScaleOffset", uvScaleOffset);
+            _material.SetVector("_SampleStep", new Vector4(1f / TEXTURE_SIZE, 1f / TEXTURE_SIZE,
+                (float)(definition.Width / (definition.SourceWidth - 1d) * stride),
+                (float)(definition.Depth / (definition.SourceHeight - 1d) * stride)));
             _material.SetFloat("_MinHeight", definition.MinHeight);
             _material.SetFloat("_HeightRange", definition.MaxHeight - definition.MinHeight);
             _material.SetFloat("_SeaLevel", seaLevel);
