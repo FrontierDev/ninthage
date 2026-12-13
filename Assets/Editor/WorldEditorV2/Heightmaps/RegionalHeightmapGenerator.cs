@@ -1,5 +1,6 @@
 using Game.Editor.WorldEditorV2.Data;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
@@ -9,6 +10,27 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
     /// <summary>Runs one bounded regional synthesis operation on the GPU.</summary>
     public static class RegionalHeightmapGenerator
     {
+        private static Vector4[] PackAuthoredMountains(RegionalSynthesisDefinition settings, Vector2Int workMin,
+            Vector2Int workMax, out int count)
+        {
+            var packed = new List<Vector4>();
+            for (var i = 0; i < settings.AuthoredMountainCount; i++)
+            {
+                var m = settings.GetAuthoredMountain(i);
+                var r = (double)m.SupportRadius + 2d;
+                if (m.X + r < 2d * workMin.x || m.X - r > 2d * workMax.x
+                    || m.Z + r < 2d * workMin.y || m.Z - r > 2d * workMax.y) continue;
+                var a = m.Rotation * Mathf.Deg2Rad;
+                packed.Add(new Vector4(m.X, m.Z, m.MajorRadius, m.MinorRadius));
+                packed.Add(new Vector4(Mathf.Cos(a), Mathf.Sin(a), m.Uplift, m.BaseHeight));
+                packed.Add(new Vector4(m.Profile, m.Irregularity, m.AlongBias, m.CrossBias));
+                packed.Add(new Vector4(m.MaskDepth, m.Incision, 0f, 0f));
+            }
+            count = packed.Count / 4;
+            if (count == 0) packed.Add(Vector4.zero);
+            return packed.ToArray();
+        }
+
         /// <summary>Generates a regional core from the committed processed source.</summary>
         public static float[] Generate(HeightmapTileProvider source, RegionalSynthesisDefinition settings,
             Vector2Int region, ComputeShader shader, out Vector2Int coreSize)
@@ -17,6 +39,8 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
             settings.ValidateCurrent(source);
             if (!settings.DeviceMatches) throw new InvalidOperationException("Graphics device differs from the committed regional profile; new generation is disabled.");
             if (!SystemInfo.supportsComputeShaders || shader == null) throw new NotSupportedException("Regional synthesis requires the compute shader and compute support.");
+            if (!string.Equals(AssetDatabase.GetAssetPath(shader), settings.ComputeShaderPath, StringComparison.Ordinal))
+                throw new InvalidOperationException($"Algorithm {settings.Algorithm} requires '{settings.ComputeShaderPath}'.");
             var initialize = shader.FindKernel("Initialize"); var waterFlux = shader.FindKernel("WaterFlux");
             var waterGather = shader.FindKernel("WaterGather"); var talusFlux = shader.FindKernel("TalusFlux");
             var talusGather = shader.FindKernel("TalusGather"); var extract = shader.FindKernel("ExtractCore");
@@ -59,6 +83,8 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
             for (var i = 0; i < xAxis.Length; i++) xAxis[i] = new Vector2(xIndices[i] - x0, xFractions[i]);
             for (var i = 0; i < zAxis.Length; i++) zAxis[i] = new Vector2(zIndices[i] - z0, zFractions[i]);
             ComputeBuffer sourceBuffer = null, xBuffer = null, zBuffer = null, a = null, b = null, limits = null, flux = null, core = null;
+            ComputeBuffer authoredMountainBuffer = null;
+            var authoredMountainCount = 0;
             try
             {
                 if (EditorUtility.DisplayCancelableProgressBar("Regional synthesis", "Initializing", 0f)) throw new OperationCanceledException("Regional generation canceled.");
@@ -73,12 +99,26 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
                 shader.SetInts("_Size", workSize.x, workSize.y); shader.SetInts("_Origin", workMin.x, workMin.y);
                 shader.SetInts("_SourceSize", sw, sh); shader.SetInts("_CoreOffset", coreMin.x - workMin.x, coreMin.y - workMin.y);
                 shader.SetInts("_CoreSize", coreSize.x, coreSize.y);
-                shader.SetInt("_Seed", settings.Seed);
-                var angle = settings.DirectionDegrees * Math.PI / 180d;
-                shader.SetVector("_Direction", new Vector4((float)Math.Cos(angle), (float)Math.Sin(angle), 0, 0));
-                shader.SetFloat("_MinHeight", definition.MinHeight); shader.SetFloat("_HeightRange", definition.MaxHeight - definition.MinHeight);
-                shader.SetFloat("_Sea", source.Processing.SeaLevel); shader.SetFloat("_RidgeAmplitude", settings.RidgeAmplitude);
-                shader.SetFloat("_ValleyAmplitude", settings.ValleyAmplitude); shader.SetFloat("_ReliefLimit", settings.ReliefLimit);
+                shader.SetFloat("_MinHeight", definition.MinHeight);
+                shader.SetFloat("_HeightRange", definition.MaxHeight - definition.MinHeight);
+                shader.SetFloat("_Sea", source.Processing.SeaLevel);
+                if (settings.IsAuthoredMountainPlan)
+                {
+                    var packed = PackAuthoredMountains(settings, workMin, workMax, out authoredMountainCount);
+                    authoredMountainBuffer = new ComputeBuffer(packed.Length, sizeof(float) * 4);
+                    authoredMountainBuffer.SetData(packed);
+                    shader.SetBuffer(initialize, "_AuthoredMountains", authoredMountainBuffer);
+                    shader.SetInt("_AuthoredMountainCount", authoredMountainCount);
+                }
+                else
+                {
+                    shader.SetInt("_Seed", settings.Seed);
+                    var angle = settings.DirectionDegrees * Math.PI / 180d;
+                    shader.SetVector("_Direction", new Vector4((float)Math.Cos(angle), (float)Math.Sin(angle), 0, 0));
+                    shader.SetFloat("_RidgeAmplitude", settings.RidgeAmplitude);
+                    shader.SetFloat("_ValleyAmplitude", settings.ValleyAmplitude);
+                    shader.SetFloat("_ReliefLimit", settings.ReliefLimit);
+                }
                 shader.SetFloat("_Rain", settings.Rain); shader.SetFloat("_Evaporation", settings.Evaporation);
                 shader.SetFloat("_Capacity", settings.Capacity); shader.SetFloat("_ErosionRate", settings.ErosionRate);
                 shader.SetFloat("_DepositionRate", settings.DepositionRate); shader.SetFloat("_Talus", settings.Talus);
@@ -88,13 +128,15 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
                 shader.SetBuffer(initialize, "_LimitsOut", limits);
                 var gx = (workSize.x + 7) / 8; var gz = (workSize.y + 7) / 8;
                 shader.Dispatch(initialize, gx, gz, 1);
-                var total = settings.WaterIterations + settings.ThermalIterations;
+                var emptyPlan = settings.IsAuthoredMountainPlan && authoredMountainCount == 0;
+                var waterIterations = emptyPlan ? 0 : settings.WaterIterations;
+                var total = waterIterations + (emptyPlan ? 0 : settings.ThermalIterations);
                 for (var i = 0; i < total; i++)
                 {
                     if (EditorUtility.DisplayCancelableProgressBar("Regional synthesis", $"Iteration {i + 1} of {total}", (float)i / Math.Max(1, total)))
                         throw new OperationCanceledException("Regional generation canceled.");
-                    var f = i < settings.WaterIterations ? waterFlux : talusFlux;
-                    var g = i < settings.WaterIterations ? waterGather : talusGather;
+                    var f = i < waterIterations ? waterFlux : talusFlux;
+                    var g = i < waterIterations ? waterGather : talusGather;
                     shader.SetBuffer(f, "_State", a); shader.SetBuffer(f, "_Limits", limits); shader.SetBuffer(f, "_FluxOut", flux);
                     shader.Dispatch(f, gx, gz, 1);
                     shader.SetBuffer(g, "_State", a); shader.SetBuffer(g, "_Limits", limits); shader.SetBuffer(g, "_Flux", flux);
@@ -116,7 +158,9 @@ namespace Game.Editor.WorldEditorV2.Heightmaps
             finally
             {
                 sourceBuffer?.Dispose(); xBuffer?.Dispose(); zBuffer?.Dispose(); a?.Dispose(); b?.Dispose();
-                limits?.Dispose(); flux?.Dispose(); core?.Dispose(); EditorUtility.ClearProgressBar();
+                limits?.Dispose(); flux?.Dispose(); core?.Dispose();
+                authoredMountainBuffer?.Dispose();
+                EditorUtility.ClearProgressBar();
             }
         }
     }

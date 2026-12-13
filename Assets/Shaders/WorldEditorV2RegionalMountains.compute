@@ -1,0 +1,211 @@
+#pragma kernel Initialize
+#pragma kernel WaterFlux
+#pragma kernel WaterGather
+#pragma kernel TalusFlux
+#pragma kernel TalusGather
+#pragma kernel ExtractCore
+
+StructuredBuffer<float> _Source;
+StructuredBuffer<float2> _XAxis, _ZAxis;
+StructuredBuffer<float4> _State;
+StructuredBuffer<float4> _Limits;
+StructuredBuffer<float4> _Flux;
+StructuredBuffer<float4> _Mountains;
+RWStructuredBuffer<float4> _StateOut;
+RWStructuredBuffer<float4> _LimitsOut;
+RWStructuredBuffer<float4> _FluxOut;
+RWStructuredBuffer<float> _Core;
+int2 _Size, _Origin, _SourceSize, _CoreOffset, _CoreSize;
+int _MountainCount;
+float _MountainMinimumElevation;
+float _MinHeight, _HeightRange, _Sea;
+float _Rain, _Evaporation, _Capacity, _ErosionRate, _DepositionRate;
+float _Talus, _ThermalRate;
+static const int2 DIR[4] = {int2(-1,0),int2(1,0),int2(0,-1),int2(0,1)};
+uint Index(int2 p) { return p.y * _Size.x + p.x; }
+bool Inside(int2 p) { return all(p >= 0) && all(p < _Size); }
+bool Active(int2 p) { if (!Inside(p)) return false; return _Limits[Index(p)].z > 0.5; }
+float Src(int2 p)
+{
+    p = clamp(p, int2(0,0), _SourceSize-1);
+    return _Source[p.y*_SourceSize.x+p.x];
+}
+float Tangent(float a,float b)
+{
+    if (a*b <= 0.0) return 0.0;
+    return 2.0*a*b/(a+b);
+}
+float Mono(float a,float b,float c,float d,float t)
+{
+    float m0=Tangent(b-a,c-b), m1=Tangent(c-b,d-c);
+    float t2=t*t,t3=t2*t;
+    return clamp((2*t3-3*t2+1)*b+(t3-2*t2+t)*m0+
+        (-2*t3+3*t2)*c+(t3-t2)*m1,min(b,c),max(b,c));
+}
+void MountainShape(float2 world, float baseH, float bilinearH,
+    out float height, out float activity, out float weatherBudget)
+{
+    height = baseH;
+    activity = 0;
+    weatherBudget = 0;
+    float coast = smoothstep(15.0,80.0,bilinearH-_Sea);
+    float low = max(_Sea+80.0,_MountainMinimumElevation-250.0);
+    float high = max(low+1.0,_MountainMinimumElevation);
+    float highland = smoothstep(low,high,bilinearH);
+    float gate = coast*highland;
+    if(gate<=0.0) return;
+    for(int k=0;k<_MountainCount;k++)
+    {
+        float4 m0=_Mountains[k*3];
+        float2 delta=world-m0.xy;
+        if(dot(delta,delta)>=m0.z*m0.z) continue;
+        float4 m1=_Mountains[k*3+1];
+        float2 uv=float2(dot(delta,m1.xy)/m0.z,
+            dot(delta,float2(-m1.y,m1.x))/m0.w);
+        float radius=length(uv);
+        if(radius>=1.0) continue;
+        float phase=_Mountains[k*3+2].x;
+        float theta=radius>1e-6?atan2(uv.y,uv.x):0.0;
+        float ridge=0.5+0.5*cos(5.0*theta+phase+
+            0.8*sin(2.0*theta+phase));
+        float taper=pow(saturate(1.0-radius),1.35);
+        float shoulder=sin(3.14159265359*radius);
+        float profile=saturate(taper*(1.0+
+            0.22*shoulder*(2.0*ridge-1.0)));
+        float channel=shoulder*shoulder*smoothstep(0.35,0.85,1.0-ridge);
+        float cut=min(120.0,m1.w+0.12*m1.z);
+        height=clamp(baseH+gate*(m1.z*profile-cut*channel),
+            _Sea+0.01,_MinHeight+_HeightRange);
+        activity=gate*(1.0-smoothstep(0.72,1.0,radius));
+        weatherBudget=min(8.0,0.04*(m1.z+m1.w))*activity;
+        return;
+    }
+}
+float RainAt(uint i) { return _Rain*_Limits[i].w; }
+[numthreads(8,8,1)]
+void Initialize(uint3 id:SV_DispatchThreadID)
+{
+    int2 p=int2(id.xy); if (!Inside(p)) return;
+    float2 ax=_XAxis[p.x], az=_ZAxis[p.y];
+    int2 q=int2((int)ax.x,(int)az.x);
+    float4 row;
+    for(int j=-1;j<=2;j++)
+    {
+        float4 v=float4(Src(q+int2(-1,j)),Src(q+int2(0,j)),
+            Src(q+int2(1,j)),Src(q+int2(2,j)));
+        row[j+1]=Mono(v.x,v.y,v.z,v.w,ax.y);
+    }
+    float bilinear=lerp(lerp(Src(q),Src(q+int2(1,0)),ax.y),
+        lerp(Src(q+int2(0,1)),Src(q+1),ax.y),az.y);
+    float bilinearH=_MinHeight+bilinear*_HeightRange;
+    float monoH=_MinHeight+_HeightRange*Mono(row.x,row.y,row.z,row.w,az.y);
+    float coast=smoothstep(15.0,80.0,bilinearH-_Sea);
+    float baseH=lerp(bilinearH,monoH,coast);
+    if(bilinearH>_Sea) baseH=max(baseH,_Sea+min(0.01,bilinearH-_Sea));
+    float h, activity, weatherBudget;
+    MountainShape(float2(_Origin+p)*2.0,baseH,bilinearH,
+        h,activity,weatherBudget);
+    float lo=baseH, hi=baseH;
+    if(activity>0.0)
+    {
+        lo=max(_Sea+0.01,h-weatherBudget);
+        hi=min(_MinHeight+_HeightRange,h+weatherBudget);
+    }
+    uint i=Index(p);
+    _StateOut[i]=float4(h,0,0,0);
+    _LimitsOut[i]=float4(lo,hi,activity>0.0?1:0,activity);
+}
+[numthreads(8,8,1)]
+void WaterFlux(uint3 id:SV_DispatchThreadID)
+{
+    int2 p=int2(id.xy); if(!Inside(p))return;
+    uint i=Index(p); float4 f=0;
+    if(Active(p))
+    {
+        float4 s=_State[i]; float water=s.y+RainAt(i);
+        for(int k=0;k<4;k++)
+        {
+            int2 q=p+DIR[k];
+            if(Active(q))
+            {
+                uint j=Index(q); float4 t=_State[j];
+                f[k]=max(0,s.x+water-t.x-t.y-RainAt(j))*0.25;
+            }
+        }
+        float total=dot(f,float4(1,1,1,1));
+        if(total>water) f*=water/total;
+    }
+    _FluxOut[i]=f;
+}
+[numthreads(8,8,1)]
+void WaterGather(uint3 id:SV_DispatchThreadID)
+{
+    int2 p=int2(id.xy); if(!Inside(p))return;
+    uint i=Index(p); float4 s=_State[i]; float4 lim=_Limits[i];
+    if(lim.z<0.5){_StateOut[i]=s;return;}
+    float available=s.y+RainAt(i); float outflow=dot(_Flux[i],float4(1,1,1,1));
+    float sediment=s.z*(1-saturate(outflow/max(available,1e-8)));
+    float water=available-outflow;
+    float slope=0;
+    for(int k=0;k<4;k++)
+    {
+        int2 q=p+DIR[k]; if(!Active(q))continue;
+        uint j=Index(q); float4 t=_State[j]; float incoming=_Flux[j][k^1];
+        water+=incoming; sediment+=t.z*saturate(incoming/max(t.y+RainAt(j),1e-8));
+        slope=max(slope,max(0,s.x-t.x)/2.0);
+    }
+    water=max(0,water); sediment=max(0,sediment);
+    float capacity=_Capacity*outflow*slope;
+    float h=s.x;
+    if(sediment<capacity)
+    {
+        float e=min((capacity-sediment)*_ErosionRate*lim.w,max(0,h-lim.x));
+        h-=e;sediment+=e;
+    }
+    else
+    {
+        float d=min((sediment-capacity)*_DepositionRate*lim.w,max(0,lim.y-h));
+        h+=d;sediment-=d;
+    }
+    _StateOut[i]=float4(h,water*(1-_Evaporation),sediment,0);
+}
+[numthreads(8,8,1)]
+void TalusFlux(uint3 id:SV_DispatchThreadID)
+{
+    int2 p=int2(id.xy); if(!Inside(p))return;
+    uint i=Index(p); float4 f=0;
+    if(Active(p))
+    {
+        float h=_State[i].x; float available=max(0,h-_Limits[i].x);
+        for(int k=0;k<4;k++)
+        {
+            int2 q=p+DIR[k]; if(!Active(q))continue;
+            uint j=Index(q); float target=_State[j].x;
+            f[k]=min(max(0,h-target-2*_Talus)*_ThermalRate*_Limits[i].w,
+                max(0,_Limits[j].y-target)*0.25);
+        }
+        float total=dot(f,float4(1,1,1,1));
+        if(total>available)f*=available/total;
+    }
+    _FluxOut[i]=f;
+}
+[numthreads(8,8,1)]
+void TalusGather(uint3 id:SV_DispatchThreadID)
+{
+    int2 p=int2(id.xy); if(!Inside(p))return;
+    uint i=Index(p); float4 s=_State[i];
+    if(!Active(p)){_StateOut[i]=s;return;}
+    float h=s.x-dot(_Flux[i],float4(1,1,1,1));
+    for(int k=0;k<4;k++)
+    {
+        int2 q=p+DIR[k]; if(Active(q)) h+=_Flux[Index(q)][k^1];
+    }
+    _StateOut[i]=float4(h,s.y,s.z,0);
+}
+[numthreads(8,8,1)]
+void ExtractCore(uint3 id:SV_DispatchThreadID)
+{
+    if(any(id.xy>=(uint2)_CoreSize))return;
+    float h=_State[Index(_CoreOffset+int2(id.xy))].x;
+    _Core[id.y*_CoreSize.x+id.x]=(h-_MinHeight)/_HeightRange;
+}
