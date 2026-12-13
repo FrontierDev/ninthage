@@ -1,0 +1,19 @@
+#pragma kernel ReduceHeightmap
+StructuredBuffer<float> _Input;
+RWStructuredBuffer<float> _Output;
+int2 _InputSize, _OutputSize;
+[numthreads(8,8,1)]
+void ReduceHeightmap(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_OutputSize)) return;
+    uint2 p = id.xy * 2;
+    float sum = 0; uint count = 0;
+    for (uint z=0; z<2; z++)
+        for (uint x=0; x<2; x++)
+        {
+            uint2 q = p + uint2(x,z);
+            if (all(q < (uint2)_InputSize))
+            { sum += _Input[q.y * _InputSize.x + q.x]; count++; }
+        }
+    _Output[id.y * _OutputSize.x + id.x] = sum / count;
+}

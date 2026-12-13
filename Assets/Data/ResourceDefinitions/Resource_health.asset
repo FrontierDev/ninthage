@@ -14,9 +14,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ResourceDefinition
   _definitionID: health
   _displayName: Health
-  _icon: {fileID: 21300000, guid: ab11f6610c2e25b459df6cb62f24c884, type: 3}
+  _icon: {fileID: 21300000, guid: 0021d370276edb04aab31ea95f6eaf0e, type: 3}
   _description: 
-  _barColor: {r: 0.27058824, g: 0.60784316, b: 0.3882353, a: 1}
+  _barColor: {r: 0.27058825, g: 0.60784316, b: 0.3882353, a: 1}
   _isSpecial: 0
   _replicationMode: 2
   _tags:

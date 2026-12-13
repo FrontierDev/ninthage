@@ -1,0 +1,18 @@
+#pragma kernel ResampleHeightmap
+StructuredBuffer<float> _Source;
+StructuredBuffer<int> _XIndices, _ZIndices;
+StructuredBuffer<float> _XFractions, _ZFractions;
+RWTexture2D<float> _Result;
+int2 _SourceSize, _BlockSize, _Destination;
+[numthreads(8,8,1)]
+void ResampleHeightmap(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_BlockSize)) return;
+    int x = _XIndices[id.x], z = _ZIndices[id.y];
+    int x1 = min(x+1, _SourceSize.x-1), z1 = min(z+1, _SourceSize.y-1);
+    float tx = _XFractions[id.x], tz = _ZFractions[id.y];
+    precise float a = lerp(_Source[z*_SourceSize.x+x], _Source[z*_SourceSize.x+x1], tx);
+    precise float b = lerp(_Source[z1*_SourceSize.x+x], _Source[z1*_SourceSize.x+x1], tx);
+    precise float height = lerp(a,b,tz);
+    _Result[(int2)id.xy + _Destination] = saturate(height);
+}

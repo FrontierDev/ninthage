@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Shared::Game.Shared.Data.ResourceDefinition
   _definitionID: mana
   _displayName: Mana
-  _icon: {fileID: 21300000, guid: 16753469972243a4a9bbb06317c711ad, type: 3}
+  _icon: {fileID: 21300000, guid: 1750f265b53721d4cac95bd6ec72087b, type: 3}
   _description: 
   _barColor: {r: 0.2784314, g: 0.49803922, b: 0.7921569, a: 1}
   _isSpecial: 0

@@ -67,8 +67,8 @@ MonoBehaviour:
       m_Calls: []
   m_text: New Text
   m_isRightToLeft: 0
-  m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
-  m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  m_fontAsset: {fileID: 11400000, guid: a5d834e83f40d044f91ac984cde30610, type: 2}
+  m_sharedMaterial: {fileID: -6176075382431582912, guid: a5d834e83f40d044f91ac984cde30610, type: 2}
   m_fontSharedMaterials: []
   m_fontMaterial: {fileID: 0}
   m_fontMaterials: []
@@ -153,6 +153,7 @@ GameObject:
   - component: {fileID: 6697786603973721528}
   - component: {fileID: 8852134841046339609}
   - component: {fileID: 455797439656454356}
+  - component: {fileID: 8435358932754145769}
   m_Layer: 5
   m_Name: Dialogue Option Prefab
   m_TagString: Untagged
@@ -178,7 +179,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 1}
   m_AnchorMax: {x: 0, y: 1}
-  m_AnchoredPosition: {x: 198, y: 0}
+  m_AnchoredPosition: {x: 198, y: -0}
   m_SizeDelta: {x: 384, y: 0}
   m_Pivot: {x: 0.5, y: 1}
 --- !u!222 &3999670718099221533
@@ -317,17 +318,18 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Client::Game.Client.UI.UI_DialogueOptionEntry
   canvasGroup: {fileID: 455797439656454356}
   button: {fileID: 8642924928741487635}
+  sfxAddress: 
   isFocused: 0
   data:
-    id: 
-    choiceText: 
-    icon: {fileID: 0}
-    conditions: []
-    showAlways: 0
-    nextNodeId: -1
+    _id: 
+    _choiceText: 
+    _icon: {fileID: 0}
+    _conditions: []
+    _showAlways: 0
+    _nextNodeID: -1
   index: 0
-  choiceText: {fileID: 4854672838639603680}
-  choiceIcon: {fileID: 8449050512676672381}
+  _choiceText: {fileID: 4854672838639603680}
+  _choiceIcon: {fileID: 8449050512676672381}
   references:
     version: 2
     RefIds: []
@@ -343,6 +345,27 @@ CanvasGroup:
   m_Interactable: 1
   m_BlocksRaycasts: 1
   m_IgnoreParentGroups: 0
+--- !u!114 &8435358932754145769
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3807776264873628858}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4d65d39a6c8d4d10a3e2f78f19cb84e5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Game.Client::Game.Client.UI.Skin.UI_Skin
+  _configuration: {fileID: 11400000, guid: 1027e83ddee4b7a41b0ca0f431f58d50, type: 2}
+  _textBindings:
+  - _text: {fileID: 4854672838639603680}
+    _textStyle: 3
+  _rectTransformBindings: []
+  _graphicColorBindings: []
+  _linearLayoutBindings: []
+  _gridLayoutBindings: []
+  _layoutElementBindings: []
 --- !u!1 &8243713334854202900
 GameObject:
   m_ObjectHideFlags: 0
@@ -408,7 +431,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_Sprite: {fileID: 21300000, guid: cf8d0b7d7efaf32418089c0d54bcb846, type: 3}
+  m_Sprite: {fileID: 21300000, guid: 548a45b3b94370d4c932b1072ba467d0, type: 3}
   m_Type: 0
   m_PreserveAspect: 0
   m_FillCenter: 1
