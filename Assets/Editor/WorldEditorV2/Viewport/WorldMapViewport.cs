@@ -60,7 +60,8 @@ namespace Game.Editor.WorldEditorV2.Viewport
         }
 
         /// <summary>Draws the original heightmap and handles map navigation.</summary>
-        public bool Draw(Rect rect, bool showHeightmap, float seaLevel, float contourInterval, bool hillshade, Texture2D maskOverlay = null)
+        public bool Draw(Rect rect, bool showHeightmap, float seaLevel, float contourInterval, bool hillshade,
+            Texture2D maskOverlay = null, Texture2D conditionedPreview = null)
         {
             GUI.BeginGroup(rect);
             try
@@ -70,8 +71,11 @@ namespace Game.Editor.WorldEditorV2.Viewport
                 if (Event.current.type == EventType.Repaint && rect.width > 1f && rect.height > 1f)
                 {
                     EditorGUI.DrawRect(local, new Color(0.14f, 0.14f, 0.14f));
-                    if (showHeightmap && _preview != null && _preview.IsBuilt)
-                        DrawHeightmap(local, seaLevel, contourInterval, hillshade);
+                    if (showHeightmap)
+                    {
+                        if (conditionedPreview != null) DrawMaskOverlay(local, conditionedPreview);
+                        else if (_preview != null && _preview.IsBuilt) DrawHeightmap(local, seaLevel, contourInterval, hillshade);
+                    }
                     if (maskOverlay != null) DrawMaskOverlay(local, maskOverlay);
                 }
                 return changed;

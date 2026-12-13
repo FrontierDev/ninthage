@@ -1,0 +1,318 @@
+using System;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+
+namespace Game.Editor.WorldEditorV2.Data
+{
+    /// <summary>Stores an immutable native-grid coastline conditioning result.</summary>
+    public sealed class CoastlineConditionedFields
+    {
+        /// <summary>Ocean-connected water.</summary>
+        public const byte OCEAN = 0;
+        /// <summary>Land, exactly as imported.</summary>
+        public const byte LAND = 1;
+        /// <summary>Enclosed water whose surface elevation and outlet are unresolved.</summary>
+        public const byte INLAND_WATER = 2;
+
+        /// <summary>Defines the physical coastline conditioning parameters.</summary>
+        public readonly struct Settings
+        {
+            /// <summary>Gets ocean surface elevation in metres.</summary>
+            public float Sea { get; }
+            /// <summary>Gets nearshore land freeboard in metres.</summary>
+            public float Freeboard { get; }
+            /// <summary>Gets inland blending width in metres.</summary>
+            public float LandWidth { get; }
+            /// <summary>Gets provisional maximum offshore depth in metres.</summary>
+            public float OffshoreDepth { get; }
+            /// <summary>Gets offshore transition width in metres.</summary>
+            public float ShelfWidth { get; }
+
+            /// <summary>Creates a coastline parameter snapshot.</summary>
+            public Settings(float sea, float freeboard, float landWidth, float offshoreDepth, float shelfWidth)
+            {
+                Sea = sea; Freeboard = freeboard; LandWidth = landWidth;
+                OffshoreDepth = offshoreDepth; ShelfWidth = shelfWidth;
+            }
+
+            internal void Validate()
+            {
+                if (!float.IsFinite(Sea) || Mathf.Abs(Sea) > 100000f
+                    || !float.IsFinite(Freeboard) || Freeboard < 0f || Freeboard > 20f
+                    || !float.IsFinite(LandWidth) || LandWidth < 64f || LandWidth > 2048f
+                    || !float.IsFinite(OffshoreDepth) || OffshoreDepth < 0.5f || OffshoreDepth > 500f
+                    || !float.IsFinite(ShelfWidth) || ShelfWidth < 64f || ShelfWidth > 8192f)
+                    throw new ArgumentException("Invalid coastline parameters.");
+            }
+        }
+
+        private readonly float[] _elevation, _distance;
+        private readonly byte[] _waterClass;
+
+        /// <summary>Gets the exact aligned source of this result.</summary>
+        public AlignedHeightfields Source { get; }
+        /// <summary>Gets the applied parameters, not the current UI draft.</summary>
+        public Settings Applied { get; }
+        /// <summary>Gets the number of ocean-connected samples.</summary>
+        public int OceanSamples { get; }
+        /// <summary>Gets the number of enclosed-water samples.</summary>
+        public int InlandWaterSamples { get; }
+        /// <summary>Gets the number of raised land samples.</summary>
+        public int RaisedLandSamples { get; }
+        /// <summary>Gets the number of land samples still at or below sea.</summary>
+        public int LowLandSamples { get; }
+        /// <summary>Gets the maximum applied land uplift in metres.</summary>
+        public float MaxLandUplift { get; }
+        /// <summary>Gets the minimum conditioned bed elevation.</summary>
+        public float MinElevation { get; }
+        /// <summary>Gets the maximum conditioned bed elevation.</summary>
+        public float MaxElevation { get; }
+
+        private CoastlineConditionedFields(AlignedHeightfields source, Settings settings,
+            float[] elevation, float[] distance, byte[] waterClass, int ocean, int inland,
+            int raised, int low, float uplift, float min, float max)
+        {
+            Source = source; Applied = settings;
+            _elevation = elevation; _distance = distance; _waterClass = waterClass;
+            OceanSamples = ocean; InlandWaterSamples = inland; RaisedLandSamples = raised;
+            LowLandSamples = low; MaxLandUplift = uplift; MinElevation = min; MaxElevation = max;
+        }
+
+        private int Index(int x, int z)
+        {
+            if ((uint)x >= (uint)Source.Width || (uint)z >= (uint)Source.Depth)
+                throw new ArgumentOutOfRangeException(nameof(x));
+            return z * Source.Width + x;
+        }
+
+        /// <summary>Gets conditioned bed elevation in physical metres.</summary>
+        public float GetElevation(int x, int z) => _elevation[Index(x, z)];
+
+        /// <summary>Gets signed approximate distance to the ocean interface in metres.</summary>
+        public float GetCoastalDistance(int x, int z) => _distance[Index(x, z)];
+
+        /// <summary>Gets the preserved land or classified water type.</summary>
+        public byte GetWaterClass(int x, int z) => _waterClass[Index(x, z)];
+
+        /// <summary>Copies the three fields into distinct caller-owned buffers.</summary>
+        public void CopyTo(float[] elevation, float[] distance, byte[] waterClass)
+        {
+            if (elevation == null || distance == null || waterClass == null
+                || elevation.Length != _elevation.Length || distance.Length != _distance.Length
+                || waterClass.Length != _waterClass.Length || ReferenceEquals(elevation, distance))
+                throw new ArgumentException("Supply separate buffers matching the complete fields.");
+            Array.Copy(_elevation, elevation, _elevation.Length);
+            Array.Copy(_distance, distance, _distance.Length);
+            Array.Copy(_waterClass, waterClass, _waterClass.Length);
+        }
+
+        private static void Progress(string message, float fraction)
+        {
+            if (EditorUtility.DisplayCancelableProgressBar("Coastline conditioning", message, fraction))
+                throw new OperationCanceledException("Coastline conditioning canceled.");
+        }
+
+        private static void EnqueueOcean(byte[] types, int[] queue, ref int tail, int i)
+        {
+            if (types[i] != INLAND_WATER) return;
+            types[i] = OCEAN;
+            queue[tail++] = i;
+        }
+
+        private static int ClassifyOcean(AlignedHeightfields source, byte[] types)
+        {
+            var w = source.Width;
+            var h = source.Depth;
+            for (var z = 0; z < h; z++)
+            {
+                if ((z & 31) == 0) Progress("Classifying land and water", 0.1f * z / h);
+                for (var x = 0; x < w; x++)
+                    types[z * w + x] = source.GetLand(x, z) > 0.5f ? LAND : INLAND_WATER;
+            }
+
+            var queue = new int[types.Length];
+            var head = 0;
+            var tail = 0;
+            for (var x = 0; x < w; x++)
+            {
+                EnqueueOcean(types, queue, ref tail, x);
+                EnqueueOcean(types, queue, ref tail, (h - 1) * w + x);
+            }
+            for (var z = 1; z < h - 1; z++)
+            {
+                EnqueueOcean(types, queue, ref tail, z * w);
+                EnqueueOcean(types, queue, ref tail, z * w + w - 1);
+            }
+            while (head < tail)
+            {
+                if ((head & 16383) == 0) Progress("Tracing ocean-connected water", 0.1f + 0.1f * head / types.Length);
+                var i = queue[head++];
+                var x = i % w;
+                var z = i / w;
+                if (x > 0) EnqueueOcean(types, queue, ref tail, i - 1);
+                if (x + 1 < w) EnqueueOcean(types, queue, ref tail, i + 1);
+                if (z > 0) EnqueueOcean(types, queue, ref tail, i - w);
+                if (z + 1 < h) EnqueueOcean(types, queue, ref tail, i + w);
+            }
+            return tail;
+        }
+
+        // Lower envelope of parabolas: min_j(input[j] + spacing^2 * (i-j)^2).
+        // Skip infinite sites, including entirely seedless lines. Intersections use
+        // physical squared distances and double precision. No per-sample site search.
+        private static void TransformLine(double[] input, double[] output, int length, double spacing,
+            int[] sites, double[] cuts)
+        {
+            var a = spacing * spacing;
+            var k = -1;
+            for (var q = 0; q < length; q++)
+            {
+                if (double.IsPositiveInfinity(input[q])) continue;
+                var cut = double.NegativeInfinity;
+                while (k >= 0)
+                {
+                    var v = sites[k];
+                    cut = ((input[q] - input[v]) / a + (double)q * q - (double)v * v)
+                        / (2d * (q - v));
+                    if (cut > cuts[k]) break;
+                    k--;
+                }
+                k++;
+                sites[k] = q;
+                cuts[k] = k == 0 ? double.NegativeInfinity : cut;
+                cuts[k + 1] = double.PositiveInfinity;
+            }
+            if (k < 0)
+            {
+                for (var q = 0; q < length; q++) output[q] = double.PositiveInfinity;
+                return;
+            }
+            var envelope = 0;
+            for (var q = 0; q < length; q++)
+            {
+                while (envelope < k && cuts[envelope + 1] < q) envelope++;
+                var v = sites[envelope];
+                var d = (double)q - v;
+                output[q] = input[v] + a * d * d;
+            }
+        }
+
+        private static void WriteDistances(AlignedHeightfields source, byte[] types, float[] distance,
+            bool oceanSeeds, double[] work, double[] input, double[] output, int[] sites, double[] cuts)
+        {
+            var w = source.Width;
+            var h = source.Depth;
+            var start = oceanSeeds ? 0.2f : 0.5f;
+            for (var z = 0; z < h; z++)
+            {
+                if ((z & 31) == 0) Progress("Coastal distance: X pass", start + 0.15f * z / h);
+                var row = z * w;
+                for (var x = 0; x < w; x++)
+                    input[x] = ((types[row + x] == OCEAN) == oceanSeeds) ? 0d : double.PositiveInfinity;
+                TransformLine(input, output, w, source.SpacingX, sites, cuts);
+                Array.Copy(output, 0, work, row, w);
+            }
+
+            var half = 0.5d * Math.Min(source.SpacingX, source.SpacingZ);
+            for (var x = 0; x < w; x++)
+            {
+                if ((x & 31) == 0) Progress("Coastal distance: Z pass", start + 0.15f + 0.15f * x / w);
+                for (var z = 0; z < h; z++) input[z] = work[z * w + x];
+                TransformLine(input, output, h, source.SpacingZ, sites, cuts);
+                for (var z = 0; z < h; z++)
+                {
+                    var i = z * w + x;
+                    if ((types[i] == OCEAN) == oceanSeeds) continue;
+                    var value = (float)Math.Max(0d, Math.Sqrt(output[z]) - half);
+                    if (!float.IsFinite(value)) throw new InvalidDataException("Invalid coastal distance.");
+                    distance[i] = oceanSeeds ? value : -value;
+                }
+            }
+        }
+
+        private static float Smooth01(float t)
+        {
+            t = Mathf.Clamp01(t);
+            return t * t * (3f - 2f * t);
+        }
+
+        /// <summary>Builds a coastline-conditioned physical heightfield without modifying either source.</summary>
+        public static CoastlineConditionedFields Build(AlignedHeightfields source, Settings settings)
+        {
+            if (source == null) throw new ArgumentNullException(nameof(source));
+            settings.Validate();
+            var w = source.Width;
+            var h = source.Depth;
+            var count = checked(w * h);
+            if (w > 16384 || h > 16384 || count > 16777216)
+                throw new InvalidDataException("Coastline conditioning supports at most 16384 samples per axis and 16,777,216 total.");
+            if (!double.IsFinite(source.SpacingX) || !double.IsFinite(source.SpacingZ)
+                || source.SpacingX <= 0d || source.SpacingZ <= 0d)
+                throw new InvalidDataException("Invalid aligned sample spacing.");
+
+            try
+            {
+                var types = new byte[count];
+                var ocean = ClassifyOcean(source, types);
+                if (ocean == 0 || source.LandSamples == 0)
+                    throw new InvalidDataException("An ocean-connected water body and land are required for coastline conditioning.");
+                var inland = count - source.LandSamples - ocean;
+                var distance = new float[count];
+                var work = new double[count];
+                var length = Math.Max(w, h);
+                var input = new double[length];
+                var output = new double[length];
+                var sites = new int[length];
+                var cuts = new double[length + 1];
+                WriteDistances(source, types, distance, true, work, input, output, sites, cuts);
+                WriteDistances(source, types, distance, false, work, input, output, sites, cuts);
+
+                var elevation = new float[count];
+                var min = float.PositiveInfinity;
+                var max = float.NegativeInfinity;
+                var maxUplift = 0f;
+                var raised = 0;
+                var low = 0;
+                // The first adjacent land/ocean sample is fully within the nearshore band.
+                var halfCell = (float)(0.5d * Math.Max(source.SpacingX, source.SpacingZ));
+                for (var z = 0; z < h; z++)
+                {
+                    if ((z & 31) == 0) Progress("Conditioning coastal elevations", 0.8f + 0.2f * z / h);
+                    for (var x = 0; x < w; x++)
+                    {
+                        var i = z * w + x;
+                        var original = source.GetElevation(x, z);
+                        var value = original;
+                        var d = Mathf.Max(0f, Mathf.Abs(distance[i]) - halfCell);
+                        if (types[i] == OCEAN)
+                        {
+                            var near = Mathf.Min(1f, settings.OffshoreDepth);
+                            var depth = Mathf.Lerp(near, settings.OffshoreDepth, Smooth01(d / settings.ShelfWidth));
+                            value = settings.Sea - depth;
+                        }
+                        else if (types[i] == LAND)
+                        {
+                            var correction = Mathf.Max(0f, settings.Sea + settings.Freeboard - original);
+                            value = original + correction * (1f - Smooth01(d / settings.LandWidth));
+                            if (value > original)
+                            {
+                                raised++;
+                                maxUplift = Mathf.Max(maxUplift, value - original);
+                            }
+                            if (value <= settings.Sea) low++;
+                        }
+                        if (!float.IsFinite(value)) throw new InvalidDataException("Non-finite conditioned elevation.");
+                        elevation[i] = value;
+                        min = Mathf.Min(min, value);
+                        max = Mathf.Max(max, value);
+                    }
+                }
+
+                return new CoastlineConditionedFields(source, settings, elevation, distance, types,
+                    ocean, inland, raised, low, maxUplift, min, max);
+            }
+            finally { EditorUtility.ClearProgressBar(); }
+        }
+    }
+}
