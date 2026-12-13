@@ -12,6 +12,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 EditorGUILayout.HelpBox("Build aligned fields first.", MessageType.Info);
                 return;
             }
+            if (_reconstructionOperation == 1)
+            {
+                DrawDequantisationControls();
+                return;
+            }
             if (_reconstructionOperation != 0)
             {
                 EditorGUILayout.HelpBox("This reconstruction operation has not been implemented.", MessageType.Info);
@@ -31,6 +36,16 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawReconstructionDiagnostics()
         {
+            if (_reconstructionOperation == 1)
+            {
+                DrawDequantisationDiagnostics();
+                return;
+            }
+            if (_reconstructionOperation != 0)
+            {
+                EditorGUILayout.HelpBox("This reconstruction operation has not been implemented.", MessageType.Info);
+                return;
+            }
             DrawInspectorHeading("Applied coastline result");
             if (_coastFields == null)
             {
@@ -54,3 +69,4 @@ namespace Game.Editor.WorldEditorV2.UI
         }
     }
 }
+

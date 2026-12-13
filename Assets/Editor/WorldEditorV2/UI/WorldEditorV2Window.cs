@@ -28,7 +28,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool _importPending, _previewBuildPending, _showReplacement, _sourceExists, _showCompactMapControls;
         private int _actionToken, _previewBuildToken;
         private Vector2 _leftScroll;
-        private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending || _alignmentPending || _coastPending;
+        private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
+            || _alignmentPending || _coastPending || _dequantisationPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -166,6 +167,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _maskImportPending = false;
             _alignmentPending = false;
             _coastPending = false;
+            _dequantisationPending = false;
             _previewBuildPending = false;
             _previewBuildToken++;
             _actionToken++;
@@ -206,6 +208,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseCoastline()
         {
+            ReleaseDequantisation();
             _coastFields = null;
             _coastError = null;
             if (_coastPreview != null) DestroyImmediate(_coastPreview);
@@ -214,9 +217,12 @@ namespace Game.Editor.WorldEditorV2.UI
 
         // Bounded, display-only shaded relief. Unlike the original heightmap shader,
         // water colour comes solely from the classified mask, not a height threshold.
-        private static Texture2D CreateCoastPreview(CoastlineConditionedFields result)
+        private static Texture2D CreateCoastPreview(CoastlineConditionedFields result,
+            DequantisedHeightfields reconstructed = null)
         {
             var source = result.Source;
+            float Elevation(int x, int z) => reconstructed == null
+                ? result.GetElevation(x, z) : reconstructed.GetElevation(x, z);
             var limit = Math.Min(2048, SystemInfo.maxTextureSize);
             if (limit < 2) throw new NotSupportedException("Coastline preview texture unavailable.");
             var scale = Math.Min(1d, (double)limit / Math.Max(source.Width, source.Depth));
@@ -237,7 +243,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     var sx = (int)Math.Floor((double)x * (source.Width - 1) / (width - 1) + 0.5d);
                     var sz = (int)Math.Floor((double)z * (source.Depth - 1) / (depth - 1) + 0.5d);
                     var type = result.GetWaterClass(sx, sz);
-                    var y = result.GetElevation(sx, sz);
+                    var y = Elevation(sx, sz);
                     Color color;
                     if (type == CoastlineConditionedFields.OCEAN)
                         color = Color.Lerp(oceanNear, oceanDeep, Mathf.Clamp01((result.Applied.Sea - y) / result.PreviewDepth));
@@ -251,10 +257,10 @@ namespace Game.Editor.WorldEditorV2.UI
                         var t = Math.Min(source.Depth - 1, sz + 1);
                         // Do not introduce a false dark fringe by shading land against the
                         // invented ocean bed or unresolved inland-water elevations.
-                        var hl = result.GetWaterClass(l, sz) == CoastlineConditionedFields.LAND ? result.GetElevation(l, sz) : y;
-                        var hr = result.GetWaterClass(r, sz) == CoastlineConditionedFields.LAND ? result.GetElevation(r, sz) : y;
-                        var hb = result.GetWaterClass(sx, b) == CoastlineConditionedFields.LAND ? result.GetElevation(sx, b) : y;
-                        var ht = result.GetWaterClass(sx, t) == CoastlineConditionedFields.LAND ? result.GetElevation(sx, t) : y;
+                        var hl = result.GetWaterClass(l, sz) == CoastlineConditionedFields.LAND ? Elevation(l, sz) : y;
+                        var hr = result.GetWaterClass(r, sz) == CoastlineConditionedFields.LAND ? Elevation(r, sz) : y;
+                        var hb = result.GetWaterClass(sx, b) == CoastlineConditionedFields.LAND ? Elevation(sx, b) : y;
+                        var ht = result.GetWaterClass(sx, t) == CoastlineConditionedFields.LAND ? Elevation(sx, t) : y;
                         var dx = (float)((hr - hl) / ((r - l) * source.SpacingX));
                         var dz = (float)((ht - hb) / ((t - b) * source.SpacingZ));
                         var normal = new Vector3(-dx, 1f, -dz).normalized;
@@ -560,13 +566,16 @@ namespace Game.Editor.WorldEditorV2.UI
                     _viewportRect = new Rect(0, 0, rect.width, rect.height);
                     if (_needsFrame) { _viewport.FrameWorld(_viewportRect); _needsFrame = false; }
                 }
-                try { if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade,
-                    _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
-                    ViewingCoast ? _coastPreview : null,
-                    ShowingCoastProfiles && !_paintPreferences ? _coastProfileOverlay : null,
-                    CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay : null,
-                    CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
-                        ? (Action<double, double>)PaintCoastalPreference : null, _preferenceRadius)) Repaint(); }
+                try
+                {
+                    if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade,
+                        _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
+                        DequantisationStage ? DequantisationMapPreview : ViewingCoast ? _coastPreview : null,
+                        ShowingCoastProfiles && !_paintPreferences ? _coastProfileOverlay : null,
+                        CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay : null,
+                        CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
+                            ? (Action<double, double>)PaintCoastalPreference : null, _preferenceRadius)) Repaint();
+                }
                 catch (Exception exception) { _error = exception.Message; }
             }
         }
@@ -631,8 +640,13 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawSidebarMarker(_mask != null ? complete : needed, _mask != null ? "Mask: Imported" : _maskError != null ? "Mask: Error" : "Mask: Required", width);
             if (ImportComplete) DrawSidebarMarker(AlignmentComplete ? complete : needed, AlignmentComplete ? "Aligned fields: Ready" : "Aligned fields: Required", width);
             if (AlignmentComplete)
+            {
                 DrawSidebarMarker(CoastCurrent ? complete : needed,
                     CoastCurrent ? "Coastline: Applied" : _coastFields != null ? "Coastline: Draft changed" : "Coastline: Required", width);
+                DrawSidebarMarker(DequantisationCurrent ? complete : needed,
+                    DequantisationCurrent ? "Dequantisation: Applied" : _dequantisedFields != null
+                        ? "Dequantisation: Draft changed" : "Dequantisation: Required", width);
+            }
             GUILayout.Space(12f);
             DrawSidebarHeading("Map navigation", width);
             using (new EditorGUI.DisabledScope(_viewport == null || IsBusy))
@@ -691,7 +705,7 @@ namespace Game.Editor.WorldEditorV2.UI
             using (new EditorGUI.DisabledScope(_provider == null || IsBusy))
             {
                 _showHeightmap = EditorGUILayout.ToggleLeft("Heightmap", _showHeightmap, GUILayout.Width(width));
-                using (new EditorGUI.DisabledScope(ViewingCoast))
+                using (new EditorGUI.DisabledScope(ViewingDerivedMap))
                 {
                     _hillshade = EditorGUILayout.ToggleLeft("Hillshade", _hillshade, GUILayout.Width(width));
                     GUILayout.Space(6f);
@@ -703,7 +717,10 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (EditorGUI.EndChangeCheck() && float.IsFinite(sea)) _seaLevel = sea;
                     if (_preview != null && !_preview.IsBuilt && GUILayout.Button("Build / Retry preview", GUILayout.Width(width))) QueueBuild();
                 }
-                if (ViewingCoast) DrawSidebarText("Conditioned view uses fixed shaded relief. Switch to original for original-map controls.", width);
+                if (ViewingDerivedMap)
+                    DrawSidebarText(DequantisationStage
+                        ? "Derived view uses fixed shading or diagnostic colours."
+                        : "Conditioned view uses fixed shaded relief. Switch to original for original-map controls.", width);
             }
             GUILayout.Space(6f);
             DrawSidebarText("View only", width);

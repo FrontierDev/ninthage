@@ -82,6 +82,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     var next = EditorGUILayout.Popup(_reconstructionOperation, RECONSTRUCTION_OPERATIONS, GUILayout.Width(width));
                     if (next != _reconstructionOperation)
                     {
+                        _viewport?.CancelInteraction();
                         _reconstructionOperation = next;
                         ResetInspectorScroll();
                     }
@@ -157,13 +158,15 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 PipelineStage.Import => _maskError,
                 PipelineStage.Align => _alignmentError,
-                PipelineStage.Reconstruct => _coastError,
+                PipelineStage.Reconstruct => DequantisationStage ? _dequantisationError : _coastError,
                 _ => null
             };
             if (!string.IsNullOrEmpty(stageError)) EditorGUILayout.HelpBox(stageError, MessageType.Error);
             if (_selectedStage == PipelineStage.Reconstruct && _coastFields != null && !CoastCurrent)
                 EditorGUILayout.HelpBox("Parameters changed. The previous applied coastline result is retained until Apply.", MessageType.Warning);
-            if (_selectedStage == PipelineStage.Reconstruct && _reconstructionOperation != 0 && ViewingCoast)
+            if (DequantisationStage && _dequantisedFields != null && !DequantisationCurrent)
+                EditorGUILayout.HelpBox("Dequantisation draft changed. Previous applied result retained until Apply.", MessageType.Warning);
+            if (_selectedStage == PipelineStage.Reconstruct && _reconstructionOperation > 1 && ViewingCoast)
                 EditorGUILayout.LabelField("Map shows the previously applied coastline result.", EditorStyles.wordWrappedMiniLabel);
 
             if (_inspectorTab == 0)
