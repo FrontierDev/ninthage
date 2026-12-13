@@ -62,7 +62,7 @@ The following 18 work packages consolidate the audited objectives. They are orde
 
   **Design decision (13 December 2026):**
   - Starting spells are universal, not derived from ClassSpellList or race/heritage. Ordinary class abilities remain trainer-learned.
-  - RaceDefinition owns the per-class starter-item configuration. A proposed authoring mechanism is a class-to-item-tag mapping (e.g. `starter_arhin_sorcerer`); resolve matching item definitions from the authoritative item library. Confirm or introduce the required tag support before implementation; no tag API is assumed to exist.
+  - RaceDefinition owns the per-class starter-item configuration using an authored class-to-item-tag mapping (e.g. `starter_arhin_sorcerer`). Extend the existing SpellDefinition/AuraDefinition authored string-tag pattern to ItemDefinition; enable ItemEditorWindow's existing generic editor tag filtering and sorting hooks (SupportsTags/GetTags); provide exact tag matching through ItemDefinitionLibrary. Resolve the matching definitions on the authoritative server. Item tags and their editor integration are required deliverables of 2.1; reuse existing conventions rather than building a separate tagging architecture.
   - Validate that each authored race/class kit has compatible equipment slots and no unresolved conflicts. Do not silently leave equippable starter items in the bag.
   - Create and persist starter items and spells exactly once when creating the character; world entry only restores the committed state. Relogging or changing authored loadouts must not regrant items or spells.
   - Preserve the existing starter-quality, economic-value and starting-money rules in the Character Creation and Identity PDD.
