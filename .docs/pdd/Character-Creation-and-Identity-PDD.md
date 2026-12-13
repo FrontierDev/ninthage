@@ -272,7 +272,7 @@ Talent-point entitlement begins at Level 10 as defined by Character Stats and Pr
 
 Normal class abilities are not automatically dumped into the character's known-ability list at creation.
 
-The starting character receives only whatever universal/basic actions are necessary for the game to function, such as:
+Every newly created character receives the **same universal starting spell set**, regardless of class, race or heritage. The authoritative character-creation transaction grants that set exactly once, independently of the selected class spell list. The starting character receives only whatever universal/basic actions are necessary for the game to function, such as:
 
 - interaction;
 - movement/traversal basics;
@@ -310,7 +310,11 @@ Creation does not provide a disposable starting wallet that bypasses early econo
 
 ## 16. Starting Equipment
 
-Every class receives a small authored Level-1 starter kit.
+Every race/class combination receives a small authored Level-1 starter kit. The selected RaceDefinition owns the class-specific starting-item configuration; heritage does not change the kit.
+
+A proposed content-authoring approach is to map each class to an item tag on the race definition, for example `starter_arhin_sorcerer`, and resolve matching item definitions from the authoritative item library. Confirm or introduce item-tag support as part of implementation; the ownership and behaviour requirements do not depend on this particular mechanism.
+
+All equippable starter items are placed in valid equipment slots, not merely granted to the bag. Author compatible kits without unresolved slot conflicts. Non-equippable starter items are placed in inventory. Spell grants and item instances with their equipment/inventory locations are committed in the existing authoritative Master-backed character-creation transaction. World entry restores that state; it does not grant or equip the kit again. Existing characters are not regranted starting items or spells when definitions change.
 
 The kit should include:
 
@@ -337,7 +341,7 @@ Starter equipment should be equivalent to ordinary:
 
 It should establish class silhouette/fantasy without making early equipment rewards irrelevant.
 
-Exact item definitions are class/content data.
+Exact item definitions are race/class content data, with starter-kit selection owned by RaceDefinition.
 
 Starter equipment uses the direct statistic catalogue and Common stat budget in the [Items, Equipment and Loot PDD](Items-Equipment-and-Loot-PDD.md). Starter weapons must supply appropriate authored minimum Attack and functional weapon/ability magnitude despite the provisional magnitude growth curve starting at zero; weapons do not grant Health. Validate a new character against ordinary level-1 enemies (reference TTK ~10 seconds), with relevant starting weapon skill and base abilities, without assuming jewellery, rare stats or exceptional consumables. A level-1 kit need not match the complete-set reference Health distribution used at higher levels.
 
@@ -359,7 +363,7 @@ Exact binding/vendor-value implementation belongs to the Items/Economy systems.
 
 ## 19. Starting Inventory
 
-Characters begin with the ordinary base inventory capacity defined by the Items PDD.
+Characters begin with the ordinary base inventory capacity defined by the Items PDD. Non-equippable items from the resolved race/class starter kit are placed in inventory during character creation.
 
 Creation should not fill the inventory with tutorial clutter.
 
