@@ -54,18 +54,26 @@ Audit totals: 6 implemented, 13 partial, 4 missing. These are not estimates of d
 
 ## 4. Current implementation sequence
 
-The following 18 work packages consolidate the audited objectives. They are ordered by first player encounter, subject to the stated dependencies. They are not individual GitHub issues; each package may require multiple focused C# and asset issues.
+The following 18 numbered implementation packages consolidate the audited objectives. Package 2.1 is divided into three sequential subpackages. They are ordered by first player encounter, subject to the stated dependencies. They are not individual GitHub issues; each package may require multiple focused C# and asset issues.
 
 ### Stage A — Entering the world
 
-- [ ] **2.1 Starting spells and items.** Grant the same universal starting spell set to every new character, independently of class, race or heritage. Resolve starting items from the selected race definition's class-specific loadout; equip all equippable starter items and place non-equippable starter items in inventory. Resolve and commit spells and item instances, including their equipment/inventory locations, in the existing authoritative character-creation transaction, never on first world entry.
+#### 2.1 — Initial character state and world-location authoring
+
+Complete 2.1a, then 2.1b, then 2.1c before proceeding to 2.2. The existing test starting location remains usable during 2.1a.
+
+- [ ] **2.1a Starting spells and items.** Grant the same universal starting spell set to every new character, independently of class, race or heritage. Resolve starting items from the selected race definition's class-specific loadout; equip all equippable starter items and place non-equippable starter items in inventory. Resolve and commit spells and item instances, including their equipment/inventory locations, in the existing authoritative character-creation transaction, never on first world entry.
 
   **Design decision (13 December 2026):**
   - Starting spells are universal, not derived from ClassSpellList or race/heritage. Ordinary class abilities remain trainer-learned.
-  - RaceDefinition owns the per-class starter-item configuration using an authored class-to-item-tag mapping (e.g. `starter_arhin_sorcerer`). Extend the existing SpellDefinition/AuraDefinition authored string-tag pattern to ItemDefinition; enable ItemEditorWindow's existing generic editor tag filtering and sorting hooks (SupportsTags/GetTags); provide exact tag matching through ItemDefinitionLibrary. Resolve the matching definitions on the authoritative server. Item tags and their editor integration are required deliverables of 2.1; reuse existing conventions rather than building a separate tagging architecture.
+  - RaceDefinition owns the per-class starter-item configuration using an authored class-to-item-tag mapping (e.g. `starter_arhin_sorcerer`). Extend the existing SpellDefinition/AuraDefinition authored string-tag pattern to ItemDefinition; enable ItemEditorWindow's existing generic editor tag filtering and sorting hooks (SupportsTags/GetTags); provide exact tag matching through ItemDefinitionLibrary. Resolve the matching definitions on the authoritative server. Item tags and their editor integration are required deliverables of 2.1a; reuse existing conventions rather than building a separate tagging architecture.
   - Validate that each authored race/class kit has compatible equipment slots and no unresolved conflicts. Do not silently leave equippable starter items in the bag.
   - Create and persist starter items and spells exactly once when creating the character; world entry only restores the committed state. Relogging or changing authored loadouts must not regrant items or spells.
   - Preserve the existing starter-quality, economic-value and starting-money rules in the Character Creation and Identity PDD.
+- [ ] **2.1b World location authoring system.** Retain WorldLocationDefinition and WorldLocationDefinitionLibrary as the canonical, globally resolvable named-location data source. Implement a dedicated World Location Editor and scene-based WorldLocationMarker authoring workflow with explicit marker-to-definition synchronisation, consistency validation and a Race Editor selector restricted to locations with the Starting purpose. Resolve scene/tile-local position and facing into absolute double-precision WorldPosition using the existing centre-anchored grid and coordinate conventions; derive tile coordinates from absolute position using GameConfiguration.ChunkSize. Do not depend on a loaded scene or a floating-origin-adjusted Transform for runtime location resolution. Preserve map identity, existing purpose flags and the current public-map resolver/persistence contracts. Keep ordinary NPC spawn points separate. Generalised cross-map travel and new gameplay-specific destination purposes are outside this subpackage.
+
+- [ ] **2.1c Racial starting location authoring and validation.** After 2.1b is implemented and owner-validated, use the authoring workflow to define the actual starting locations for the playable races and assign their RaceDefinition.StartingLocationID references. Both Arhin and Eldani currently reference wloc_test; retain that test configuration until approved replacement locations are authored. Validate scene/map identity, tile conversion, facing, destination terrain readiness and correct spawning in the streamed world. Resolve and persist initial position at character creation through the existing Master-backed transaction; first world entry restores it and must not overwrite existing character positions. No replacement starting-location runtime or persistence schema is required. Exact destination coordinates and content are owner-authored/approved, not invented by this plan.
+
 - [ ] **2.2 Spellbook and action bar revisions.** Expose learned spells, initialise starting assignments, support assignment and persistence, and extend to consumables in 2.8.
 
 ### Stage B — Receiving the first quest
@@ -96,7 +104,7 @@ The following 18 work packages consolidate the audited objectives. They are orde
 - [ ] **2.17 NPC vendors and currency transactions.** Implement stock, prices, purchases, sales, buyback and repair where required; validate funds and inventory atomically.
 - [ ] **2.18 Spell training system.** Build trainer services and UI with approved eligibility, costs, rank/prerequisite rules and durable spell learning.
 
-Initial player spawning, tooltips and NPC combat behaviour are existing-system validation targets rather than standalone redevelopment packages. Progression persistence is a requirement within the relevant packages, not a nineteenth package.
+Initial player spawning, tooltips and NPC combat behaviour are existing-system validation targets rather than standalone redevelopment packages. Initial spawn validation is included in 2.1c. Progression persistence is a requirement within the relevant packages, not a nineteenth package.
 
 ## 5. Cross-cutting acceptance requirements
 
@@ -139,4 +147,4 @@ Key source evidence (relative to repository root):
 - [CharacterExperienceService](../../Assets/Runtime/Server/Services/CharacterExperienceService.cs), [PartyLootService](../../Assets/Runtime/Server/Services/PartyLootService.cs), [PlayerInventory](../../Assets/Runtime/Shared/Runtime/Actors/PlayerInventory.cs), [PlayerEquipment](../../Assets/Runtime/Shared/Runtime/Actors/PlayerEquipment.cs), [ActorSpellcaster](../../Assets/Runtime/Shared/Runtime/Actors/ActorSpellcaster.cs).
 - [CharacterLiveCheckpointCapture](../../Assets/Runtime/Server/Persistence/CharacterLiveCheckpointCapture.cs), [WorldPersistenceCheckpoint](../../Assets/Runtime/Server/Persistence/WorldPersistenceCheckpoint.cs), [CharacterPersistenceProjection](../../Assets/Runtime/Server/Persistence/CharacterPersistenceProjection.cs), [PlayerReconnectStatePublisher](../../Assets/Runtime/Server/Networking/PlayerReconnectStatePublisher.cs).
 
-The immediate implementation priority is 2.1, followed by the spellbook/action bar and authoritative NPC interaction work.
+The immediate implementation priority is 2.1a (starting spells and items), then 2.1b (world location authoring system), then 2.1c (racial starting location authoring and validation), followed by 2.2 and 2.3.
