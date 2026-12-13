@@ -158,7 +158,8 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 PipelineStage.Import => _maskError,
                 PipelineStage.Align => _alignmentError,
-                PipelineStage.Reconstruct => ElevationStage ? _reconstructionError
+                PipelineStage.Reconstruct => ResamplingStage ? _resamplingError
+                    : ElevationStage ? _reconstructionError
                     : DequantisationStage ? _dequantisationError : _coastError,
                 _ => null
             };
@@ -171,8 +172,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 EditorGUILayout.HelpBox("Dequantisation draft changed. Reapply operation 2 before reconstructing elevation.", MessageType.Warning);
             if (ElevationStage && _reconstructedFields != null && !ElevationCurrent)
                 EditorGUILayout.HelpBox("Elevation reconstruction draft changed. Previous applied result retained until Apply.", MessageType.Warning);
-            if (_selectedStage == PipelineStage.Reconstruct && _reconstructionOperation > 2 && ViewingCoast)
-                EditorGUILayout.LabelField("Map shows the previously applied coastline result.", EditorStyles.wordWrappedMiniLabel);
+            if (ResamplingStage && _reconstructedFields != null && !ElevationCurrent)
+                EditorGUILayout.HelpBox("Elevation reconstruction draft changed. Reapply operation 3 before resampling.", MessageType.Warning);
+            if (ResamplingStage && _resampledFields != null && !ResamplingCurrent)
+                EditorGUILayout.HelpBox("Resampling draft changed. Previous applied result retained until Apply.", MessageType.Warning);
 
             if (_inspectorTab == 0)
             {

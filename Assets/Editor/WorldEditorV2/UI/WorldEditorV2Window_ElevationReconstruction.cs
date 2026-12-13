@@ -31,6 +31,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseElevationReconstruction()
         {
+            ReleaseResampling();
             _reconstructedFields = null;
             _reconstructionError = null;
             if (_reconstructedPreview != null) DestroyImmediate(_reconstructedPreview);

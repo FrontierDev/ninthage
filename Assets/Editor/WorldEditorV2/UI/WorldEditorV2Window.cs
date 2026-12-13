@@ -29,7 +29,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private int _actionToken, _previewBuildToken;
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
-            || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending;
+            || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
+            || _resamplingPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -83,7 +84,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Import: return ImportComplete ? StageState.Complete : StageState.Required;
                 case PipelineStage.Align: return AlignmentComplete ? StageState.Complete
                     : ImportComplete ? StageState.Ready : StageState.Locked;
-                case PipelineStage.Reconstruct: return AlignmentComplete ? StageState.Ready : StageState.Locked;
+                case PipelineStage.Reconstruct: return !AlignmentComplete ? StageState.Locked
+                    : ResamplingCurrent ? StageState.Complete : StageState.Ready;
                 default: return StageState.Locked;
             }
         }
@@ -169,6 +171,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _coastPending = false;
             _dequantisationPending = false;
             _reconstructionPending = false;
+            _resamplingPending = false;
             _previewBuildPending = false;
             _previewBuildToken++;
             _actionToken++;
@@ -571,7 +574,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade,
                         _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
-                        ElevationStage ? ElevationMapPreview
+                        ResamplingStage ? ResamplingMapPreview
+                            : ElevationStage ? ElevationMapPreview
                             : DequantisationStage ? DequantisationMapPreview : ViewingCoast ? _coastPreview : null,
                         ShowingCoastProfiles && !_paintPreferences ? _coastProfileOverlay : null,
                         CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay : null,
@@ -651,6 +655,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawSidebarMarker(ElevationCurrent ? complete : needed,
                     ElevationCurrent ? "Elevation reconstruction: Applied" : _reconstructedFields != null
                         ? "Elevation reconstruction: Draft changed" : "Elevation reconstruction: Required", width);
+                DrawSidebarMarker(ResamplingCurrent ? complete : needed,
+                    ResamplingCurrent ? "Resampling: Applied" : _resampledFields != null
+                        ? "Resampling: Draft changed" : "Resampling: Required", width);
             }
             GUILayout.Space(12f);
             DrawSidebarHeading("Map navigation", width);
@@ -723,7 +730,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (_preview != null && !_preview.IsBuilt && GUILayout.Button("Build / Retry preview", GUILayout.Width(width))) QueueBuild();
                 }
                 if (ViewingDerivedMap)
-                    DrawSidebarText(DequantisationStage || ElevationStage
+                    DrawSidebarText(DequantisationStage || ElevationStage || ResamplingStage
                         ? "Derived view uses fixed shading or diagnostic colours."
                         : "Conditioned view uses fixed shaded relief. Switch to original for original-map controls.", width);
             }

@@ -31,7 +31,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 3 => _dequantisedTerraces,
                 _ => _dequantisedPreview
             };
-        private bool ViewingDerivedMap => ElevationStage ? ElevationMapPreview != null
+        private bool ViewingDerivedMap => ResamplingStage ? ResamplingMapPreview != null
+            : ElevationStage ? ElevationMapPreview != null
             : DequantisationStage ? DequantisationMapPreview != null : ViewingCoast;
 
         private void ReleaseDequantisation()
