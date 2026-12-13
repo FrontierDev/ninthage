@@ -1,5 +1,6 @@
 using Game.Editor.WorldEditorV2.Data;
 using Game.Editor.WorldEditorV2.Heightmaps;
+using Game.Editor.WorldEditorV2.Scenes;
 using System;
 using System.Collections.Generic;
 using UnityEditor;
@@ -106,26 +107,64 @@ namespace Game.Editor.WorldEditorV2.Viewport
         /// <summary>Clears the current selection.</summary>
         public void ClearSelection() => _selection.Clear();
 
+        /// <summary>Draws a fitted regional preview without changing map navigation or selection.</summary>
+        public void DrawRegionalPreview(Rect rect, Texture2D texture, Material material)
+        {
+            GUI.BeginGroup(rect);
+            try
+            {
+                if (Event.current.type != EventType.Repaint || rect.width <= 1f || rect.height <= 1f) return;
+                var local = new Rect(0, 0, rect.width, rect.height);
+                EditorGUI.DrawRect(local, new Color(0.14f, 0.14f, 0.14f));
+                var aspect = (texture.width - 1f) / (texture.height - 1f);
+                var width = Mathf.Min(local.width, local.height * aspect);
+                var height = width / aspect;
+                var fitted = new Rect((local.width - width) * 0.5f, (local.height - height) * 0.5f, width, height);
+                EditorGUI.DrawPreviewTexture(fitted, texture, material, ScaleMode.StretchToFill);
+            }
+            finally { GUI.EndGroup(); }
+        }
+
         /// <summary>Draws the clipped map and handles navigation and selection input.</summary>
         public bool Draw(Rect rect, bool showHeightmap, bool showGrid, float seaLevel, float contourInterval, bool hillshade,
-            Func<Vector2Int, (bool generated, bool loaded, bool modified)> getState = null)
+            TerrainTileSceneService sceneService = null)
         {
             GUI.BeginGroup(rect);
             try
             {
                 var local = new Rect(0, 0, rect.width, rect.height);
                 var changed = HandleInput(local);
+                if (sceneService != null)
+                {
+                    if (local.Contains(Event.current.mousePosition) && TryGetChunk(local, Event.current.mousePosition, out var pointer))
+                    {
+                        var state = sceneService.GetDisplayState(pointer);
+                        if (state.Inconsistent) Status = state.Error;
+                    }
+                    else
+                        foreach (var selected in _selection)
+                        {
+                            var state = sceneService.GetDisplayState(selected);
+                            if (state.Inconsistent) { Status = state.Error; break; }
+                        }
+                }
                 if (Event.current.type == EventType.Repaint && rect.width > 1 && rect.height > 1)
                 {
                     EditorGUI.DrawRect(local, new Color(0.14f, 0.14f, 0.14f));
                     if (showHeightmap && _preview != null && _preview.IsBuilt)
                         DrawHeightmap(local, seaLevel, contourInterval, hillshade);
-                    if (showGrid && _definition.ChunkSize / _metresPerPixel >= 12d)
-                        DrawGrid(local, getState);
+                    var grid = showGrid && _definition.ChunkSize / _metresPerPixel >= 12d;
+                    if (grid && TryGetVisibleChunks(local, out var minX, out var maxX, out var minZ, out var maxZ))
+                    {
+                        if (sceneService != null)
+                            foreach (var chunk in sceneService.EnumerateDisplayChunks(minX, maxX, minZ, maxZ))
+                                DrawState(local, chunk, sceneService.GetDisplayState(chunk));
+                        DrawGrid(local, minX, maxX, minZ, maxZ);
+                    }
                     foreach (var chunk in _selection)
                     {
-                        if (getState != null && (!showGrid || _definition.ChunkSize / _metresPerPixel < 12d))
-                            DrawState(local, chunk, getState);
+                        if (sceneService != null && !grid)
+                            DrawState(local, chunk, sceneService.GetDisplayState(chunk));
                         DrawOutline(ChunkRect(local, chunk), local, Color.yellow);
                     }
                 }
@@ -297,41 +336,50 @@ namespace Game.Editor.WorldEditorV2.Viewport
             return Rect.MinMaxRect(a.x, a.y, b.x, b.y);
         }
 
-        private void DrawGrid(Rect rect, Func<Vector2Int, (bool generated, bool loaded, bool modified)> getState)
+        private bool TryGetVisibleChunks(Rect rect, out int minX, out int maxX, out int minZ, out int maxZ)
         {
+            minX = maxX = minZ = maxZ = 0;
             var a = GUIToWorld(rect, new Vector2(0, rect.height));
             var b = GUIToWorld(rect, new Vector2(rect.width, 0));
             if (b.x <= _definition.MinX || a.x >= _definition.MinX + _definition.Width
-                || b.z <= _definition.MinZ || a.z >= _definition.MinZ + _definition.Depth) return;
+                || b.z <= _definition.MinZ || a.z >= _definition.MinZ + _definition.Depth) return false;
             var size = _definition.ChunkSize;
-            var minX = (int)Math.Max(_definition.MinChunk.x, Math.Min(_definition.MaxChunkExclusive.x - 1d, Math.Floor((a.x + size * 0.5d) / size)));
-            var minZ = (int)Math.Max(_definition.MinChunk.y, Math.Min(_definition.MaxChunkExclusive.y - 1d, Math.Floor((a.z + size * 0.5d) / size)));
-            var maxX = (int)Math.Max(_definition.MinChunk.x, Math.Min(_definition.MaxChunkExclusive.x - 1d, Math.Floor((b.x + size * 0.5d) / size)));
-            var maxZ = (int)Math.Max(_definition.MinChunk.y, Math.Min(_definition.MaxChunkExclusive.y - 1d, Math.Floor((b.z + size * 0.5d) / size)));
-            for (var z = minZ; z <= maxZ; z++)
-                for (var x = minX; x <= maxX; x++)
-                {
-                    var chunk = new Vector2Int(x, z);
-                    if (getState != null) DrawState(rect, chunk, getState);
-                    DrawOutline(ChunkRect(rect, chunk), rect, new Color(1, 1, 1, 0.25f));
-                }
+            minX = (int)Math.Max(_definition.MinChunk.x, Math.Min(_definition.MaxChunkExclusive.x - 1d, Math.Floor((a.x + size * 0.5d) / size)));
+            minZ = (int)Math.Max(_definition.MinChunk.y, Math.Min(_definition.MaxChunkExclusive.y - 1d, Math.Floor((a.z + size * 0.5d) / size)));
+            maxX = (int)Math.Max(_definition.MinChunk.x, Math.Min(_definition.MaxChunkExclusive.x - 1d, Math.Ceiling((b.x + size * 0.5d) / size) - 1d));
+            maxZ = (int)Math.Max(_definition.MinChunk.y, Math.Min(_definition.MaxChunkExclusive.y - 1d, Math.Ceiling((b.z + size * 0.5d) / size) - 1d));
+            return minX <= maxX && minZ <= maxZ;
         }
 
-        private void DrawState(Rect rect, Vector2Int chunk, Func<Vector2Int, (bool generated, bool loaded, bool modified)> getState)
+        private void DrawGrid(Rect rect, int minX, int maxX, int minZ, int maxZ)
+        {
+            var size = _definition.ChunkSize;
+            var a = WorldToGUI(rect, (minX - 0.5d) * size, (maxZ + 0.5d) * size);
+            var b = WorldToGUI(rect, (maxX + 0.5d) * size, (minZ - 0.5d) * size);
+            var color = new Color(1f, 1f, 1f, 0.25f);
+            for (long x = minX; x <= (long)maxX + 1; x++)
+            {
+                var p = WorldToGUI(rect, (x - 0.5d) * size, 0d);
+                if (TryIntersect(new Rect(p.x - 0.5f, a.y, 1f, b.y - a.y), rect, out var line)) EditorGUI.DrawRect(line, color);
+            }
+            for (long z = minZ; z <= (long)maxZ + 1; z++)
+            {
+                var p = WorldToGUI(rect, 0d, (z - 0.5d) * size);
+                if (TryIntersect(new Rect(a.x, p.y - 0.5f, b.x - a.x, 1f), rect, out var line)) EditorGUI.DrawRect(line, color);
+            }
+        }
+
+        private void DrawState(Rect rect, Vector2Int chunk, TerrainTileSceneService.TileDisplayState state)
         {
             if (!TryIntersect(ChunkRect(rect, chunk), rect, out var clipped)) return;
-            try
-            {
-                var state = getState(chunk);
-                if (state.generated) EditorGUI.DrawRect(clipped, new Color(0f, 0.7f, 0.15f, 0.28f));
-                if (state.loaded) EditorGUI.DrawRect(clipped, new Color(0f, 0.35f, 1f, 0.35f));
-                if (state.modified) EditorGUI.DrawRect(clipped, new Color(1f, 0.45f, 0f, 0.45f));
-            }
-            catch (Exception exception)
+            if (state.Inconsistent)
             {
                 EditorGUI.DrawRect(clipped, new Color(1f, 0f, 0.7f, 0.5f));
-                Status = exception.Message;
+                return;
             }
+            if (state.Generated) EditorGUI.DrawRect(clipped, new Color(0f, 0.7f, 0.15f, 0.28f));
+            if (state.Loaded) EditorGUI.DrawRect(clipped, new Color(0f, 0.35f, 1f, 0.35f));
+            if (state.Modified) EditorGUI.DrawRect(clipped, new Color(1f, 0.45f, 0f, 0.45f));
         }
 
         private static void DrawOutline(Rect rect, Rect clip, Color color)

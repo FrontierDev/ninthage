@@ -29,6 +29,11 @@ namespace Game.Shared.Components
         [FormerlySerializedAs("lastErosionProfileUsed")]
         private string _lastErosionProfileUsed = "";
 
+        [SerializeField] private string _generationRevision = "";
+
+        /// <summary>Gets or sets the committed regional generation revision; empty denotes legacy terrain.</summary>
+        public string GenerationRevision { get => _generationRevision; set => _generationRevision = value; }
+
         [Header("Zone & Texturing")]
         [SerializeField]
         [FormerlySerializedAs("zoneID")]
