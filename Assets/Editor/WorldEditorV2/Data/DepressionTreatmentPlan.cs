@@ -11,35 +11,62 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class DepressionTreatmentPlan
     {
         internal enum Decision { Unresolved, Correct, Breach, Combined, LakeCandidate, PreserveLake, PreserveDryBasin }
-        internal enum Reason { None, Minor, Economical, Requested, LakeHeuristic, ProtectedOrCap, Conflict, SearchLimit, NoCandidate }
+        internal enum Reason
+        {
+            None, Minor, Economical, Requested, LakeHeuristic, ProtectedOrCap, Conflict, SearchLimit, NoCandidate,
+            LocalFill, LocalNotch, MicroNeedsReview
+        }
         internal enum SearchState { NotRun, Local, Evaluated, Limited }
         private const int MAX_AXIS = 512, MAX_CELLS = 262144, BUFFER = 16, WAYPOINT_RADIUS = 256;
-        private const long SEARCH_BUDGET = 64000000L, POLYGON_BUDGET = 250000000L;
+        private const long POLYGON_BUDGET = 250000000L;
+        private const double MICRO_AREA = 1024d;
+        private const double MAX_SMALL_AREA = 10000d;
+        private const double NOTCH_DEPTH = 1d;
+        private const int NOTCH_STEPS = 3;
+
+        [Flags]
+        internal enum LimitKind : byte
+        {
+            None = 0, Budget = 1, Region = 2, Path = 4, Waypoint = 8
+        }
         private const byte LAKE = 1, CLOSED = 2;
         private static readonly int[] DX = { 1, 0, -1, 0 };
         private static readonly int[] DZ = { 0, 1, 0, -1 };
 
         internal readonly struct Settings : IEquatable<Settings>
         {
-            internal readonly float FillDepth, CutDepth, Length, Ratio;
-            internal Settings(float fill, float cut, float length, float ratio)
-            { FillDepth = fill; CutDepth = cut; Length = length; Ratio = ratio; }
-            internal static Settings Default => new(2f, 20f, 1024f, 0.8f);
+            internal readonly float FillDepth, CutDepth, Length, Ratio, SmallArea, SensitiveDepth;
+            internal readonly int BudgetMillions;
+            internal Settings(float fill, float cut, float length, float ratio,
+                float smallArea, float sensitiveDepth, int budgetMillions)
+            {
+                FillDepth = fill; CutDepth = cut; Length = length; Ratio = ratio;
+                SmallArea = smallArea; SensitiveDepth = sensitiveDepth; BudgetMillions = budgetMillions;
+            }
+            internal static Settings Default => new(2f, 20f, 1024f, 0.8f, 10000f, 0.5f, 256);
             internal void Validate()
             {
                 if (!float.IsFinite(FillDepth) || FillDepth < 0f || FillDepth > 5f
                     || !float.IsFinite(CutDepth) || CutDepth < 1f || CutDepth > 100f
                     || !float.IsFinite(Length) || Length < 32f || Length > 2048f
-                    || !float.IsFinite(Ratio) || Ratio < 0.05f || Ratio > 1f)
+                    || !float.IsFinite(Ratio) || Ratio < 0.05f || Ratio > 1f
+                    || !float.IsFinite(SmallArea) || SmallArea < 1024f || SmallArea > MAX_SMALL_AREA
+                    || !float.IsFinite(SensitiveDepth) || SensitiveDepth < 0f || SensitiveDepth > 1f
+                    || BudgetMillions < 64 || BudgetMillions > 1024)
                     throw new InvalidDataException("Invalid treatment settings.");
             }
             public bool Equals(Settings s) => FillDepth == s.FillDepth && CutDepth == s.CutDepth
-                && Length == s.Length && Ratio == s.Ratio;
+                && Length == s.Length && Ratio == s.Ratio && SmallArea == s.SmallArea
+                && SensitiveDepth == s.SensitiveDepth && BudgetMillions == s.BudgetMillions;
             internal void Write(BinaryWriter w)
-            { w.Write(FillDepth); w.Write(CutDepth); w.Write(Length); w.Write(Ratio); }
+            {
+                w.Write(FillDepth); w.Write(CutDepth); w.Write(Length); w.Write(Ratio);
+                w.Write(SmallArea); w.Write(SensitiveDepth); w.Write(BudgetMillions);
+            }
             internal static Settings Read(BinaryReader r)
             {
-                var s = new Settings(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                var s = new Settings(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(),
+                    r.ReadSingle(), r.ReadSingle(), r.ReadInt32());
                 s.Validate(); return s;
             }
         }
@@ -88,9 +115,70 @@ namespace Game.Editor.WorldEditorV2.Data
             internal Decision Kind;
             internal Reason Why;
             internal SearchState Search;
+            internal LimitKind Limits;
             internal byte PolygonFlags;
             internal int Waypoint = -1;
             internal Candidate Pure, Mixed;
+        }
+
+        internal readonly struct Totals
+        {
+            internal readonly int Count;
+            internal readonly double Area, FillVolume;
+            internal Totals(int count, double area, double volume)
+            { Count = count; Area = area; FillVolume = volume; }
+            internal Totals Add(double area, double volume)
+                => new(Count + 1, Area + area, FillVolume + volume);
+        }
+
+        internal sealed class ReviewSummary
+        {
+            private readonly Totals[] _decisions = new Totals[(int)Decision.PreserveDryBasin + 1];
+            private readonly Totals[] _sizes = new Totals[4];
+            private readonly Totals[] _unresolved = new Totals[4];
+            private readonly int[] _limits = new int[4];
+            internal int MicroDeferred { get; private set; }
+            internal int LocalFills { get; private set; }
+            internal int LocalNotches { get; private set; }
+            internal int SensitiveFills { get; private set; }
+
+            internal static int Size(double area)
+                => area <= 64d ? 0 : area <= MICRO_AREA ? 1 : area <= MAX_SMALL_AREA ? 2 : 3;
+
+            internal Totals ByDecision(Decision decision) => _decisions[(int)decision];
+            internal Totals BySize(int size) => _sizes[size];
+            internal Totals Unresolved(int size) => _unresolved[size];
+            internal int LimitCount(int bit) => _limits[bit];
+
+            internal ReviewSummary(DepressionInventory input, Proposal[] records)
+            {
+                for (var i = 0; i < records.Length; i++)
+                {
+                    var p = records[i];
+                    var e = input.Get(i + 1);
+                    var area = e.Area(input.Input);
+                    var size = Size(area);
+                    var kind = (int)p.Kind;
+                    _decisions[kind] = _decisions[kind].Add(area, e.Volume);
+                    _sizes[size] = _sizes[size].Add(area, e.Volume);
+                    if (p.Kind == Decision.Unresolved)
+                    {
+                        _unresolved[size] = _unresolved[size].Add(area, e.Volume);
+                        for (var bit = 0; bit < _limits.Length; bit++)
+                            if (((int)p.Limits & (1 << bit)) != 0) _limits[bit]++;
+                    }
+                    if (p.Why == Reason.MicroNeedsReview) MicroDeferred++;
+                    if (p.Why == Reason.LocalFill)
+                    {
+                        LocalFills++;
+                        var spacing = input.Input.Input.Spacing;
+                        if (e.Steep || Math.Min(e.OceanSteps, e.LakeSteps)
+                            <= Math.Max(1, (int)Math.Ceiling(BUFFER / (double)spacing)))
+                            SensitiveFills++;
+                    }
+                    if (p.Why == Reason.LocalNotch) LocalNotches++;
+                }
+            }
         }
 
         private readonly Proposal[] _records;
@@ -101,14 +189,18 @@ namespace Game.Editor.WorldEditorV2.Data
         internal Settings Applied { get; }
         internal int UnmatchedBreaches { get; }
         internal double Seconds { get; }
+        internal long ChargedCells { get; }
+        internal ReviewSummary Summary { get; }
         internal int Count => _records.Length;
         internal Proposal Get(int id) => _records[id - 1];
 
         private DepressionTreatmentPlan(DepressionInventory input, string feature, string authored,
-            string identity, Settings settings, Proposal[] records, int unmatched, double seconds)
+            string identity, Settings settings, Proposal[] records, int unmatched, double seconds, long chargedCells)
         {
             Input = input; FeatureKey = feature; OverrideKey = authored; Identity = identity;
             Applied = settings; _records = records; UnmatchedBreaches = unmatched; Seconds = seconds;
+            ChargedCells = chargedCells;
+            Summary = new ReviewSummary(input, records);
         }
 
         private static void Progress(string message, double fraction)
@@ -277,6 +369,158 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        // Local analysis is separate from the regional Dijkstra budget.
+        // Each depression member is owned by exactly one canonical block.
+        private sealed class LocalReview
+        {
+            internal int Members;
+            internal bool CanFill = true;
+            internal double Lowest = double.PositiveInfinity;
+            internal int LowestIndex = int.MaxValue;
+            internal Candidate Notch;
+        }
+
+        // Hard protection: existing water, all eight water-adjacent land
+        // samples, authored polygons, world edge. Soft protection: existing
+        // 16 m buffer / steep edge, allowing only the small configured delta.
+        private static bool AllowsLocalChange(Region r, int i, double change, double cap,
+            Settings settings, byte[] mask)
+        {
+            if (change <= 0d) return true;
+            if (change > cap || r.Types[i] != CoastlineConditionedFields.LAND
+                || mask[r.Global(i)] != 0) return false;
+            var gx = r.X0 + i % r.W;
+            var gz = r.Z0 + i / r.W;
+            if (gx == 0 || gz == 0 || gx == r.Grid.Width - 1 || gz == r.Grid.Depth - 1) return false;
+            var x = i % r.W; var z = i / r.W;
+            if (x == 0 || z == 0 || x == r.W - 1 || z == r.D - 1) return false;
+            for (var dz = -1; dz <= 1; dz++)
+                for (var dx = -1; dx <= 1; dx++)
+                    if (r.Types[(z + dz) * r.W + x + dx] != CoastlineConditionedFields.LAND)
+                        return false;
+            return !r.Protected[i] || change <= settings.SensitiveDepth;
+        }
+
+        // Enumerate all simple cardinal paths of at most three edges from
+        // the deepest member. Reuse a four-cell stack, allocate only when a
+        // better exit is found. No independent region read or heap per pit.
+        private static Candidate LocalNotch(Region r, int id, int start, Settings s, byte[] mask)
+        {
+            var maxSteps = Math.Min(NOTCH_STEPS, (int)Math.Floor(Math.Min(32d, s.Length) / r.Grid.Spacing));
+            if (maxSteps < 1) return null;
+            var floor = (double)r.H[start];
+            var cap = Math.Min(NOTCH_DEPTH, s.CutDepth);
+            var stack = new int[NOTCH_STEPS + 1];
+            stack[0] = start;
+            Candidate best = null;
+            void Visit(int at, int steps, double cost, double maxCut)
+            {
+                if (steps > 0 && r.Labels[at] == 0 && r.H[at] < floor)
+                {
+                    if (best == null || cost < best.CutVolume || cost == best.CutVolume && steps + 1 < best.Count)
+                    {
+                        var path = new int[steps + 1];
+                        for (var i = 0; i <= steps; i++) path[i] = r.Global(stack[i]);
+                        best = new Candidate(floor, 0d, cost, 0d, maxCut, path);
+                    }
+                    return;
+                }
+                if (steps == maxSteps || best != null && cost > best.CutVolume) return;
+                for (var k = 0; k < 4; k++)
+                {
+                    var j = r.Neighbour(at, k);
+                    if (j < 0 || r.Types[j] != CoastlineConditionedFields.LAND
+                        || mask[r.Global(j)] != 0 || r.Labels[j] != 0 && r.Labels[j] != id) continue;
+                    var seen = false;
+                    for (var t = 0; t <= steps; t++)
+                        if (stack[t] == j) { seen = true; break; }
+                    if (seen) continue;
+                    var cut = Math.Max(0d, r.H[j] - floor);
+                    if (!AllowsLocalChange(r, j, cut, cap, s, mask)) continue;
+                    stack[steps + 1] = j;
+                    Visit(j, steps + 1, cost + cut * r.CellArea(j), Math.Max(maxCut, cut));
+                }
+            }
+            Visit(start, 0, 0d, 0d);
+            return best;
+        }
+
+        private static LocalReview[] ReviewLocal(DepressionInventory input, Proposal[] records,
+            Settings s, byte[] mask)
+        {
+            var g = input.Input.Input;
+            var local = new LocalReview[records.Length];
+            var eligible = 0;
+            for (var i = 0; i < records.Length; i++)
+            {
+                var p = records[i];
+                var e = input.Get(i + 1);
+                if (p.PolygonFlags != 0 || p.Waypoint != -1
+                    || p.Intent != DepressionTreatmentIntent.Automatic && p.Intent != DepressionTreatmentIntent.Correct
+                    || e.Area(input.Input) > s.SmallArea) continue;
+                local[i] = new LocalReview();
+                eligible++;
+            }
+            if (eligible == 0) return local;
+
+            const int block = ResampledHeightfields.BLOCK_SIZE;
+            // Enough context for all notch samples, their water buffer,
+            // slope neighbours, and hard eight-neighbour protection.
+            var halo = Math.Max(1, (int)Math.Ceiling(BUFFER / (double)g.Spacing)) + NOTCH_STEPS + 1;
+            var total = (long)g.BlocksX * g.BlocksZ;
+            for (var bz = 0; bz < g.BlocksZ; bz++)
+                for (var bx = 0; bx < g.BlocksX; bx++)
+                {
+                    Progress("Local depression review", 0.10d + 0.20d * ((long)bz * g.BlocksX + bx) / total);
+                    var x = bx * block; var z = bz * block;
+                    var w = Math.Min(block, g.Width - x); var d = Math.Min(block, g.Depth - z);
+                    var x0 = Math.Max(0, x - halo); var z0 = Math.Max(0, z - halo);
+                    var box = new RectInt(x0, z0, Math.Min(g.Width, x + w + halo) - x0,
+                        Math.Min(g.Depth, z + d + halo) - z0);
+                    var region = new Region(input.Input, mask, box);
+                    for (var row = 0; row < d; row++)
+                    {
+                        if ((row & 63) == 0)
+                            Progress("Review canonical block members",
+                                0.10d + 0.20d * ((long)bz * g.BlocksX + bx + row / (double)d) / total);
+                        for (var col = 0; col < w; col++)
+                        {
+                            var at = (z + row - z0) * region.W + x + col - x0;
+                            var id = region.Labels[at];
+                            if (id == 0) continue;
+                            var result = local[id - 1];
+                            if (result == null) continue;
+                            var e = input.Get(id);
+                            result.Members++;
+                            var depth = (double)e.Depression.Level - region.H[at];
+                            if (depth <= 0d || region.Types[at] != CoastlineConditionedFields.LAND)
+                                throw new InvalidDataException("Local review encountered invalid depression membership.");
+                            // Expand cheap full-fill assessment to small
+                            // basins but cap the larger small class at 1 m.
+                            var area = e.Area(input.Input);
+                            var cap = area <= DepressionInventory.MINOR_AREA ? s.FillDepth : Math.Min(1d, s.FillDepth);
+                            if (result.CanFill && !AllowsLocalChange(region, at, depth, cap, s, mask))
+                                result.CanFill = false;
+
+                            // Only micro basins receive the bounded notch
+                            // check. Use the actual raw minimum, not a
+                            // reconstructed floor from rounded fill depth.
+                            if (area > MICRO_AREA || records[id - 1].Intent == DepressionTreatmentIntent.Correct) continue;
+                            var h = (double)region.H[at];
+                            var global = region.Global(at);
+                            if (h > result.Lowest || h == result.Lowest && global >= result.LowestIndex) continue;
+                            result.Lowest = h;
+                            result.LowestIndex = global;
+                            result.Notch = LocalNotch(region, id, at, s, mask);
+                        }
+                    }
+                }
+            for (var i = 0; i < local.Length; i++)
+                if (local[i] != null && local[i].Members != input.Get(i + 1).Count)
+                    throw new InvalidDataException("Local review member coverage mismatch.");
+            return local;
+        }
+
         // Fixed level makes excavation additive. Optional second state layer
         // means the required waypoint has been visited.
         private static Candidate Search(Region r, int id, int start, int waypoint, double level,
@@ -363,7 +607,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         private static void Evaluate(DepressionInventory input, DepressionInventory.Entry e, Proposal p,
-            Settings s, byte[] mask, double progress, ref long budget)
+            Settings s, byte[] mask, LocalReview local, double progress, ref long budget)
         {
             var drainage = input.Input; var g = drainage.Input;
             var request = p.Intent;
@@ -380,14 +624,33 @@ namespace Game.Editor.WorldEditorV2.Data
 
             var forced = breach || request == DepressionTreatmentIntent.Drain;
             var area = e.Area(drainage); var b = e.Bounds;
-            var protectedFill = e.Steep || b.xMin == 0 || b.yMin == 0 || b.xMax == g.Width || b.yMax == g.Depth
-                || Math.Min(e.OceanSteps, e.LakeSteps) <= Math.Max(1, (int)Math.Ceiling(BUFFER / (double)g.Spacing));
-            var minor = area <= DepressionInventory.MINOR_AREA && e.MaximumDepth <= s.FillDepth && !protectedFill;
-            if (!forced && (minor || request == DepressionTreatmentIntent.Correct))
+            if (!forced)
             {
-                if (minor) { p.Kind = Decision.Correct; p.Why = request == DepressionTreatmentIntent.Correct ? Reason.Requested : Reason.Minor; }
-                else p.Why = Reason.ProtectedOrCap;
-                return;
+                if (request == DepressionTreatmentIntent.Correct)
+                {
+                    if (local != null && local.CanFill)
+                    { p.Kind = Decision.Correct; p.Why = Reason.LocalFill; }
+                    else p.Why = Reason.ProtectedOrCap;
+                    return;
+                }
+                if (local != null)
+                {
+                    p.Pure = local.Notch;
+                    if (p.Pure != null && p.Pure.Cost <= e.Volume * s.Ratio)
+                    {
+                        p.Kind = Decision.Breach; p.Why = Reason.LocalNotch; p.Search = SearchState.Local;
+                        return;
+                    }
+                    if (local.CanFill)
+                    { p.Kind = Decision.Correct; p.Why = Reason.LocalFill; return; }
+                    if (area <= MICRO_AREA)
+                    {
+                        // A failed bounded micro review is not budget
+                        // exhaustion and is not an automatic lake.
+                        p.Why = Reason.MicroNeedsReview; p.Search = SearchState.Local;
+                        return;
+                    }
+                }
             }
 
             // Start with a small local search; enlarge only if a treatment
@@ -398,12 +661,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (breach && !box.Contains(new Vector2Int(p.Waypoint % g.Width, p.Waypoint / g.Width)))
                 {
                     if (radius < s.Length) continue;
-                    p.Search = SearchState.Limited; break;
+                    p.Search = SearchState.Limited; p.Limits |= LimitKind.Waypoint; break;
                 }
                 var cells = (long)box.width * box.height;
                 var charge = cells * (breach ? 4 : 2);
-                if (box.width > MAX_AXIS || box.height > MAX_AXIS || cells > MAX_CELLS || charge > budget)
-                { p.Search = SearchState.Limited; break; }
+                if (box.width > MAX_AXIS || box.height > MAX_AXIS || cells > MAX_CELLS)
+                { p.Search = SearchState.Limited; p.Limits |= LimitKind.Region; break; }
+                if (charge > budget)
+                { p.Search = SearchState.Limited; p.Limits |= LimitKind.Budget; break; }
                 budget -= charge;
                 var region = new Region(drainage, mask, box);
                 var waypoint = breach ? region.Local(p.Waypoint) : -1;
@@ -420,7 +685,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (level > low && level < e.Depression.Level
                     && PartialFill(region, e.ID, level, s, out var fill, out var mf))
                     p.Mixed = Better(p.Mixed, Search(region, e.ID, start, waypoint, level, s, fill, mf, mask, progress, ref limited));
-                p.Search = limited ? SearchState.Limited : radius == s.Length ? SearchState.Evaluated : SearchState.Local;
+                if (limited) p.Limits |= LimitKind.Path;
+                p.Search = p.Limits != LimitKind.None ? SearchState.Limited
+                    : radius == s.Length ? SearchState.Evaluated : SearchState.Local;
                 if (Choose(p, e.Volume, s, forced)) return;
                 if (radius == s.Length) break;
             }
@@ -441,6 +708,7 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < records.Length; i++)
             { records[i] = new Proposal { Intent = overrides.Get(i + 1) }; ids[i] = i + 1; }
             var mask = MapAuthored(input, features, records, out var unmatched);
+            var local = ReviewLocal(input, records, settings, mask);
             bool Forced(int id) => records[id - 1].Intent == DepressionTreatmentIntent.Drain || records[id - 1].Waypoint >= 0;
             Array.Sort(ids, (a, b) =>
             {
@@ -448,17 +716,18 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (c == 0) c = input.Get(b).MaxMemberArea.CompareTo(input.Get(a).MaxMemberArea);
                 return c != 0 ? c : a.CompareTo(b);
             });
-            var budget = SEARCH_BUDGET;
+            var initialBudget = settings.BudgetMillions * 1000000L;
+            var budget = initialBudget;
             for (var i = 0; i < ids.Length; i++)
             {
-                var progress = 0.1d + 0.77d * i / Math.Max(1, ids.Length);
+                var progress = 0.30d + 0.57d * i / Math.Max(1, ids.Length);
                 if ((i & 63) == 0) Progress($"Review {i:N0}/{ids.Length:N0}", progress);
                 var id = ids[i];
-                Evaluate(input, input.Get(id), records[id - 1], settings, mask, progress, ref budget);
+                Evaluate(input, input.Get(id), records[id - 1], settings, mask, local[id - 1], progress, ref budget);
             }
             pixels = Overview(input, records);
             return new DepressionTreatmentPlan(input, features.ContentKey, overrides.ContentKey, overrides.Identity,
-                settings, records, unmatched, watch.Elapsed.TotalSeconds);
+                settings, records, unmatched, watch.Elapsed.TotalSeconds, initialBudget - budget);
         }
 
         internal static Color32 Colour(Decision kind) => kind switch
@@ -522,11 +791,11 @@ namespace Game.Editor.WorldEditorV2.Data
         internal void WriteCheckpoint(BinaryWriter w, Color32[] pixels)
         {
             w.Write(Identity); w.Write(FeatureKey); w.Write(OverrideKey); Applied.Write(w);
-            w.Write(Count); w.Write(UnmatchedBreaches); w.Write(Seconds);
+            w.Write(Count); w.Write(UnmatchedBreaches); w.Write(Seconds); w.Write(ChargedCells);
             foreach (var p in _records)
             {
                 w.Write((byte)p.Intent); w.Write((byte)p.Kind); w.Write((byte)p.Why); w.Write((byte)p.Search);
-                w.Write(p.PolygonFlags); w.Write(p.Waypoint);
+                w.Write((byte)p.Limits); w.Write(p.PolygonFlags); w.Write(p.Waypoint);
                 w.Write(p.Pure != null); p.Pure?.Write(w);
                 w.Write(p.Mixed != null); p.Mixed?.Write(w);
             }
@@ -546,8 +815,9 @@ namespace Game.Editor.WorldEditorV2.Data
             if (identity != overrides.Identity || feature != features.ContentKey || authored != overrides.ContentKey)
                 throw new InvalidDataException("Treatment proposals belong to different authored intent.");
             var settings = Settings.Read(r); var count = r.ReadInt32();
-            var unmatched = r.ReadInt32(); var seconds = r.ReadDouble();
-            if (count != input.Count || unmatched < 0 || unmatched > features.Count || !double.IsFinite(seconds) || seconds < 0d)
+            var unmatched = r.ReadInt32(); var seconds = r.ReadDouble(); var charged = r.ReadInt64();
+            if (count != input.Count || unmatched < 0 || unmatched > features.Count || !double.IsFinite(seconds) || seconds < 0d
+                || charged < 0L || charged > settings.BudgetMillions * 1000000L)
                 throw new InvalidDataException("Invalid treatment summary.");
             var g = input.Input.Input; var records = new Proposal[count];
             for (var i = 0; i < count; i++)
@@ -556,10 +826,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     Intent = (DepressionTreatmentIntent)r.ReadByte(), Kind = (Decision)r.ReadByte(),
                     Why = (Reason)r.ReadByte(), Search = (SearchState)r.ReadByte(),
-                    PolygonFlags = r.ReadByte(), Waypoint = r.ReadInt32()
+                    Limits = (LimitKind)r.ReadByte(), PolygonFlags = r.ReadByte(), Waypoint = r.ReadInt32()
                 };
                 if (p.Intent != overrides.Get(i + 1) || (uint)p.Kind > (uint)Decision.PreserveDryBasin
-                    || (uint)p.Why > (uint)Reason.NoCandidate || (uint)p.Search > (uint)SearchState.Limited
+                    || (uint)p.Why > (uint)Reason.MicroNeedsReview || (uint)p.Search > (uint)SearchState.Limited
+                    || ((byte)p.Limits & ~15) != 0
+                    || (p.Search == SearchState.Limited) != (p.Limits != LimitKind.None)
                     || p.PolygonFlags > 3 || p.Waypoint < -2 || p.Waypoint >= g.SampleCount)
                     throw new InvalidDataException("Invalid treatment proposal.");
                 if (r.ReadBoolean()) p.Pure = Candidate.Read(r, g, settings);
@@ -572,7 +844,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var bytes = WorldPipelineCheckpoints.ReadBytes(r, checked(pixels.Length * 4));
             for (var i = 0; i < pixels.Length; i++)
                 pixels[i] = new Color32(bytes[4 * i], bytes[4 * i + 1], bytes[4 * i + 2], bytes[4 * i + 3]);
-            return new DepressionTreatmentPlan(input, feature, authored, identity, settings, records, unmatched, seconds);
+            return new DepressionTreatmentPlan(input, feature, authored, identity, settings, records, unmatched, seconds, charged);
         }
     }
 }

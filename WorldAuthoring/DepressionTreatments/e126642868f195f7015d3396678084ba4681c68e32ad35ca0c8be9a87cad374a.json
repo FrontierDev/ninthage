@@ -1,0 +1,15 @@
+{
+    "schema": 1,
+    "identity": "e126642868f195f7015d3396678084ba4681c68e32ad35ca0c8be9a87cad374a",
+    "revision": 2,
+    "records": [
+        {
+            "id": 10303,
+            "intent": 2
+        },
+        {
+            "id": 20445,
+            "intent": 2
+        }
+    ]
+}

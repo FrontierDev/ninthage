@@ -141,7 +141,12 @@ namespace Game.Editor.WorldEditorV2.UI
                 var cut = EditorGUILayout.Slider("Max cut (m)", s.CutDepth, 1f, 100f);
                 var length = EditorGUILayout.Slider("Max path (m)", s.Length, 32f, 2048f);
                 var ratio = EditorGUILayout.Slider("Cut+fill / full fill", s.Ratio, 0.05f, 1f);
-                _treatmentSettings = new DepressionTreatmentPlan.Settings(fill, cut, length, ratio);
+                var smallArea = EditorGUILayout.Slider("Max local pit area (m²)", s.SmallArea, 1024f, 10000f);
+                var sensitive = EditorGUILayout.Slider("Soft-protected delta (m)", s.SensitiveDepth, 0f, 1f);
+                var budget = EditorGUILayout.IntSlider("Regional budget (M cells)", s.BudgetMillions, 64, 1024);
+                _treatmentSettings = new DepressionTreatmentPlan.Settings(fill, cut, length, ratio, smallArea, sensitive, budget);
+                EditorGUILayout.LabelField("Micro pass: up to 1024 m², three-edge notches. Existing water, immediately adjacent land and world edges remain protected.",
+                    EditorStyles.wordWrappedMiniLabel);
                 using (new EditorGUI.DisabledScope(_featureDocument == null || HasFeatureDraft))
                     if (GUILayout.Button(_treatmentPlan == null ? "Analyse treatments" : "Reanalyse treatments")) QueueTreatments();
             }
@@ -151,6 +156,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _showTreatmentMap = EditorGUILayout.ToggleLeft("Show treatment overview instead of selected map", _showTreatmentMap);
             DrawInspectorMetric("Analysis + overview", $"{_treatmentPlan.Seconds:F2} s");
             DrawInspectorMetric("Search-limited records", _treatmentLimited.ToString("N0"));
+            DrawCleanupDiagnostics(_treatmentPlan);
             DrawInspectorMetric("Unmatched breach points", _treatmentPlan.UnmatchedBreaches.ToString("N0"));
             var labels = new string[_treatmentCounts.Length + 1]; labels[0] = "All proposals";
             for (var i = 0; i < _treatmentCounts.Length; i++)
@@ -163,6 +169,50 @@ namespace Game.Editor.WorldEditorV2.UI
             var filter = EditorGUILayout.Popup("Proposal filter", _treatmentFilter, labels);
             if (filter != _treatmentFilter) { _treatmentFilter = filter; RefreshInventoryMatches(); }
             EditorGUILayout.LabelField("Largest depression per preview footprint; nearest water background may hide coastal pits. Disable overview to see canonical regional view.", EditorStyles.wordWrappedMiniLabel);
+        }
+
+        private bool _showCleanupDiagnostics;
+
+        private void DrawCleanupDiagnostics(DepressionTreatmentPlan plan)
+        {
+            var summary = plan.Summary;
+            DrawInspectorMetric("Regional charged cells",
+                $"{plan.ChargedCells / 1000000d:N2} / {plan.Applied.BudgetMillions:N0} M");
+            DrawInspectorMetric("Local fill proposals", summary.LocalFills.ToString("N0"));
+            DrawInspectorMetric("Soft-context local fills", summary.SensitiveFills.ToString("N0"));
+            DrawInspectorMetric("Local notch proposals", summary.LocalNotches.ToString("N0"));
+            DrawInspectorMetric("Micro pits needing review", summary.MicroDeferred.ToString("N0"));
+            _showCleanupDiagnostics = EditorGUILayout.Foldout(_showCleanupDiagnostics, "Cleanup coverage and limits", true);
+            if (!_showCleanupDiagnostics) return;
+
+            var sizeNames = new[] { "≤64 m²", "64–1024 m²", "1024–10000 m²", ">10000 m²" };
+            for (var i = 0; i < sizeNames.Length; i++)
+            {
+                var all = summary.BySize(i);
+                var unresolved = summary.Unresolved(i);
+                DrawInspectorHeading(sizeNames[i]);
+                DrawInspectorMetric("Unresolved / total", $"{unresolved.Count:N0} / {all.Count:N0}");
+                DrawInspectorMetric("Unresolved member area", $"{unresolved.Area / 1000000d:N4} / {all.Area / 1000000d:N4} km²");
+                DrawInspectorMetric("Unresolved full-fill volume", $"{unresolved.FillVolume:N0} / {all.FillVolume:N0} m³");
+            }
+            DrawInspectorHeading("Unresolved regional search limits");
+            DrawInspectorMetric("Budget exhausted", summary.LimitCount(0).ToString("N0"));
+            DrawInspectorMetric("Region cap", summary.LimitCount(1).ToString("N0"));
+            DrawInspectorMetric("Path length / repetition", summary.LimitCount(2).ToString("N0"));
+            DrawInspectorMetric("Waypoint beyond search", summary.LimitCount(3).ToString("N0"));
+            EditorGUILayout.LabelField("Limit counts can overlap. Micro pits deferred by policy are not regional budget failures.",
+                EditorStyles.wordWrappedMiniLabel);
+            DrawInspectorHeading("Coverage by treatment");
+            for (var i = 0; i <= (int)DepressionTreatmentPlan.Decision.PreserveDryBasin; i++)
+            {
+                var kind = (DepressionTreatmentPlan.Decision)i;
+                var t = summary.ByDecision(kind);
+                EditorGUILayout.LabelField(DecisionName(kind), EditorStyles.miniBoldLabel);
+                DrawInspectorMetric("Member area", $"{t.Area / 1000000d:N4} km²");
+                DrawInspectorMetric("Original full-fill volume", $"{t.FillVolume:N0} m³");
+            }
+            EditorGUILayout.LabelField("Area and volume describe the original depression members, not applied corrections or predicted lake extent.",
+                EditorStyles.wordWrappedMiniLabel);
         }
 
         private bool MatchesTreatment(int id) => _treatmentFilter == 0 || _treatmentPlan == null
@@ -185,6 +235,15 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Proposal", DecisionName(p.Kind));
             DrawInspectorMetric("Reason", p.Why.ToString());
             DrawInspectorMetric("Search", p.Search.ToString());
+            DrawInspectorMetric("Regional limits", p.Limits.ToString());
+            if (p.Why == DepressionTreatmentPlan.Reason.MicroNeedsReview)
+                EditorGUILayout.LabelField("Micro review found no admissible economical local treatment. Set Drain only if you intend a regional breach search; it does not bypass the regional protection caps.",
+                    EditorStyles.wordWrappedMiniLabel);
+            if (p.Why == DepressionTreatmentPlan.Reason.LocalFill)
+            {
+                DrawInspectorMetric("Proposed full fill", $"{_depressionInventory.Get(id).Volume:N1} m³");
+                DrawInspectorMetric("Maximum proposed raise", $"{_depressionInventory.Get(id).MaximumDepth:F3} m");
+            }
             DrawInspectorMetric("Authored polygon", p.PolygonFlags == 3 ? "Conflict" : p.PolygonFlags == 1 ? "Lake" : p.PolygonFlags == 2 ? "Closed" : "None");
             DrawInspectorMetric("Required breach", p.Waypoint == -2 ? "Conflicting points" : p.Waypoint < 0
                 ? "None" : DrainagePositionText(p.Waypoint));
