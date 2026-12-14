@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending;
+            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -184,6 +184,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _inventoryPending = false;
             _treatmentPending = false;
             _conditioningPending = false;
+            _environmentPending = false;
             _previewBuildPending = false;
             _previewBuildToken++;
             _actionToken++;
@@ -193,6 +194,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void ReleaseWorld()
         {
             SaveCheckpointView();
+            ReleaseEnvironment();
             ReleaseTerrainFeatures();
             ReleaseMask();
             _viewport?.CancelInteraction();
@@ -223,6 +225,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 OpenTerrainFeatures();
                 _needsFrame = true;
                 OpenPipelineCheckpoints();
+                OpenEnvironment();
             }
             catch (Exception exception) { _error = exception.Message; }
         }
@@ -560,7 +563,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var collapsed = width < 760f;
             var stacked = width < 560f;
             var inspectorWidth = stacked ? Mathf.Max(1f, width - 8f)
-                : (TerrainFeatureStage || HydrologyStage) ? (compact ? 300f : 380f)
+                : (TerrainFeatureStage || HydrologyStage || EnvironmentStage) ? (compact ? 300f : 380f)
                 : compact ? 280f : 320f;
             if (collapsed)
             {
@@ -610,7 +613,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade,
                         _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
-                        HydrologyStage ? HydrologyMapPreview
+                        EnvironmentStage ? EnvironmentMapPreview
+                            : HydrologyStage ? HydrologyMapPreview
                             : TerrainFeatureStage ? TerrainFeatureMapPreview
                             : ResamplingStage ? ResamplingMapPreview
                             : ElevationStage ? ElevationMapPreview
@@ -619,13 +623,16 @@ namespace Game.Editor.WorldEditorV2.UI
                         CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay : null,
                         CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
                             ? (Action<double, double>)PaintCoastalPreference : null, _preferenceRadius,
-                        CanInspectHydrology && _inspectorTab == 0
+                        EnvironmentStage && _environmentDraft != null && _environmentViews != null && !IsBusy && _inspectorTab == 0
+                            ? (Action<double, double, double>)EnvironmentClick
+                            : CanInspectHydrology && _inspectorTab == 0
                             ? (Action<double, double, double>)HydrologyClick
                             : CanInspectFeatureResult && _profilePlacement != 0 && _inspectorTab == 0
                                 ? (Action<double, double, double>)FeatureProfileClick
                                 : CanEditTerrainFeatures && _showTerrainFeatures && _inspectorTab == 0
                                     ? (Action<double, double, double>)FeatureMapClick : null,
-                        HydrologyStage ? (Action<Func<double, double, Vector2>>)DrawHydrologyOverlay
+                        EnvironmentStage ? (Action<Func<double, double, Vector2>>)DrawEnvironmentOverlay
+                            : HydrologyStage ? (Action<Func<double, double, Vector2>>)DrawHydrologyOverlay
                             : TerrainFeatureStage
                                 ? (Action<Func<double, double, Vector2>>)DrawFeatureInspectionOverlay : null,
                         InventoryRegionalPreview, _inventoryRegionBounds)) Repaint();

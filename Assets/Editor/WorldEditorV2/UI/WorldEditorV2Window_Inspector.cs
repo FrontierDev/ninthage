@@ -5,7 +5,7 @@ namespace Game.Editor.WorldEditorV2.UI
 {
     public sealed partial class WorldEditorV2Window
     {
-        private static readonly string[] IMPORT_OPERATIONS = { "1. Heightmap", "2. Continent mask" };
+        private static readonly string[] IMPORT_OPERATIONS = { "1. Heightmap", "2. Continent mask", "3. Environmental data" };
         private static readonly string[] RECONSTRUCTION_OPERATIONS =
         {
             "1. Coastline conditioning", "2. Dequantisation", "3. Elevation reconstruction", "4. Resampling"
@@ -94,6 +94,11 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (_inspectorTab != previousTab) ResetInspectorScroll();
                     DrawHydrologyInspectorNavigation(width);
                 }
+                else if (EnvironmentStage)
+                {
+                    if (_inspectorTab != previousTab) ResetInspectorScroll();
+                    DrawEnvironmentHeader(width);
+                }
             }
         }
 
@@ -162,7 +167,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!string.IsNullOrEmpty(_error)) EditorGUILayout.HelpBox(_error, MessageType.Error);
             var stageError = _selectedStage switch
             {
-                PipelineStage.Import => _maskError,
+                PipelineStage.Import => EnvironmentStage ? null : _maskError,
                 PipelineStage.Align => _alignmentError,
                 PipelineStage.Reconstruct => ResamplingStage ? _resamplingError
                     : ElevationStage ? _reconstructionError
@@ -184,6 +189,13 @@ namespace Game.Editor.WorldEditorV2.UI
                 EditorGUILayout.HelpBox("Elevation reconstruction draft changed. Reapply operation 3 before resampling.", MessageType.Warning);
             if (ResamplingStage && _resampledFields != null && !ResamplingCurrent)
                 EditorGUILayout.HelpBox("Resampling draft changed. Previous applied result retained until Apply.", MessageType.Warning);
+
+            if (EnvironmentStage)
+            {
+                if (_inspectorTab == 0) DrawEnvironmentControls();
+                else DrawEnvironmentDiagnostics();
+                return;
+            }
 
             if (_inspectorTab == 0)
             {
