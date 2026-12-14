@@ -1,0 +1,18 @@
+{
+    "schema": 1,
+    "sourceID": "f960d7aefba0b4d8251ff4a067bdae8771a52907b64bfee7a07122204b951cb4-5b2e8c116f9aafa3d39d37d69e077e734ddb4b977627fa5bedf3ab4c01a8309a",
+    "revision": 5,
+    "features": [
+        {
+            "_id": "49130ae37f2a4da390116b44df233ca1",
+            "_name": "The Kleftberg",
+            "_geometry": 0,
+            "_vertices": [
+                {
+                    "_x": 43087.31861653699,
+                    "_z": 33189.67746426115
+                }
+            ]
+        }
+    ]
+}

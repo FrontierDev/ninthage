@@ -17,13 +17,21 @@ namespace Game.Editor.WorldEditorV2.UI
         private string _featureName = "";
         private int _featureVertex;
         private bool _featureEditing;
-        private bool _showTerrainFeatures = true;
+        private static readonly string[] FEATURE_MAP_VIEWS = { "Resampled / reconstructed", "Original heightmap" };
+        private static readonly string[] FEATURE_FILTERS = { "All types", "Points", "Paths", "Polygons" };
+        private bool _showTerrainFeatures = true, _showFeatureNames = true;
+        private int _featureMapView, _featureFilter;
+        private Vector2 _featureListScroll;
         private bool TerrainFeatureStage => _selectedStage == PipelineStage.TerrainFeatures;
         private bool CanEditTerrainFeatures => TerrainFeatureStage && _featureDocument != null
             && ResamplingCurrent && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode;
-        private Texture2D TerrainFeatureMapPreview => _resampledPreview != null ? _resampledPreview
+        private Texture2D TerrainFeatureMapPreview => _featureMapView == 1 ? null
+            : _resampledPreview != null ? _resampledPreview
             : _reconstructedPreview != null ? _reconstructedPreview
             : _dequantisedPreview != null ? _dequantisedPreview : _coastPreview;
+
+        private bool MatchesFeatureFilter(TerrainFeatureDefinition feature)
+            => _featureFilter == 0 || (int)feature.Geometry == _featureFilter - 1;
 
         private void OpenTerrainFeatures()
         {
@@ -38,6 +46,8 @@ namespace Game.Editor.WorldEditorV2.UI
             _featureDocument = null;
             _selectedFeatureID = null;
             _featureError = null;
+            _featureListScroll = Vector2.zero;
+            _featureFilter = 0;
         }
 
         private void CancelFeatureDraft()
@@ -65,7 +75,26 @@ namespace Game.Editor.WorldEditorV2.UI
             CancelFeatureDraft();
             _selectedFeatureID = null;
             _draftGeometry = geometry;
-            _featureName = geometry.ToString();
+            if (_featureFilter != 0 && _featureFilter != (int)geometry + 1)
+            {
+                _featureFilter = (int)geometry + 1;
+                _featureListScroll = Vector2.zero;
+            }
+            _showTerrainFeatures = true;
+            var suffix = 1;
+            while (true)
+            {
+                _featureName = $"{geometry} {suffix++}";
+                var used = false;
+                for (var i = 0; i < _featureDocument.Count; i++)
+                    if (string.Equals(_featureDocument.GetFeature(i).Name, _featureName,
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        used = true;
+                        break;
+                    }
+                if (!used) break;
+            }
             _featureTool = geometry == TerrainFeatureGeometry.Point ? FeatureTool.AddPoint
                 : geometry == TerrainFeatureGeometry.Path ? FeatureTool.AddPath : FeatureTool.AddPolygon;
             _featureError = null;
@@ -160,7 +189,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void SelectFeatureAt(double x, double z, double metresPerPoint)
         {
-            var tolerance = 8d * metresPerPoint;
+            var tolerance = 12d * metresPerPoint;
             var best = tolerance * tolerance;
             string selected = null;
             // Last authored feature wins exact ties. Polygon outline only;
@@ -168,6 +197,7 @@ namespace Game.Editor.WorldEditorV2.UI
             for (var i = _featureDocument.Count - 1; i >= 0; i--)
             {
                 var feature = _featureDocument.GetFeature(i);
+                if (!MatchesFeatureFilter(feature)) continue;
                 for (var j = 0; j < feature.VertexCount; j++)
                 {
                     var a = feature.GetVertex(j);
@@ -182,43 +212,107 @@ namespace Game.Editor.WorldEditorV2.UI
             _selectedFeatureID = selected;
         }
 
+        private static bool TryProject(TerrainFeaturePosition position,
+            Func<double, double, Vector2> project, out Vector2 point)
+        {
+            point = default;
+            if (!double.IsFinite(position.X) || !double.IsFinite(position.Z)) return false;
+            point = project(position.X, position.Z);
+            return float.IsFinite(point.x) && float.IsFinite(point.y);
+        }
+
         private static void DrawFeatureGeometry(TerrainFeatureGeometry geometry, int count,
             Func<int, TerrainFeaturePosition> vertex, Func<double, double, Vector2> project,
             Color color, bool selected, int activeVertex)
         {
-            using (new Handles.DrawingScope(color))
+            var outline = new Color(0.06f, 0.08f, 0.10f, 0.95f);
+            var width = selected ? 4f : 2.5f;
+
+            // Draw all strokes before vertex symbols; a dark casing is readable
+            // against both pale mountains and dark ocean on either background.
+            for (var i = 0; i < count; i++)
             {
-                for (var i = 0; i < count; i++)
-                {
-                    var a = vertex(i);
-                    var p = project(a.X, a.Z);
-                    if (i + 1 < count || geometry == TerrainFeatureGeometry.Polygon && count >= 3)
-                    {
-                        var b = vertex((i + 1) % count);
-                        var q = project(b.X, b.Z);
-                        Handles.DrawLine(p, q, selected ? 3f : 1.5f);
-                    }
-                    var radius = i == activeVertex ? 5f : selected ? 4f : 3f;
-                    EditorGUI.DrawRect(new Rect(p.x - radius, p.y - radius, radius * 2f, radius * 2f),
-                        i == activeVertex ? Color.white : color);
-                }
+                if (i + 1 >= count && (geometry != TerrainFeatureGeometry.Polygon || count < 3)) continue;
+                if (!TryProject(vertex(i), project, out var a)
+                    || !TryProject(vertex((i + 1) % count), project, out var b)) continue;
+                using (new Handles.DrawingScope(outline)) Handles.DrawLine(a, b, width + 3f);
+                using (new Handles.DrawingScope(color)) Handles.DrawLine(a, b, width);
             }
+
+            for (var i = 0; i < count; i++)
+            {
+                if (!TryProject(vertex(i), project, out var p)) continue;
+                var pointFeature = geometry == TerrainFeatureGeometry.Point;
+                var active = i == activeVertex;
+                var radius = pointFeature ? (selected ? 9f : 7f) : active ? 7f : selected ? 5f : 3.5f;
+                using (new Handles.DrawingScope(outline))
+                    Handles.DrawSolidDisc(p, Vector3.forward, radius + 2f);
+                if (selected || active)
+                    using (new Handles.DrawingScope(Color.white))
+                        Handles.DrawSolidDisc(p, Vector3.forward, radius + 0.5f);
+                using (new Handles.DrawingScope(active ? Color.white : color))
+                    Handles.DrawSolidDisc(p, Vector3.forward, selected || active ? radius - 1.5f : radius);
+                if (pointFeature)
+                    using (new Handles.DrawingScope(outline))
+                        Handles.DrawSolidDisc(p, Vector3.forward, 2f);
+            }
+        }
+
+        private static void DrawFeatureName(string name, TerrainFeaturePosition anchor,
+            Func<double, double, Vector2> project, GUIStyle style, Color color, bool selected)
+        {
+            if (!TryProject(anchor, project, out var p)) return;
+            var content = new GUIContent(name);
+            var size = style.CalcSize(content);
+            var rect = new Rect(p.x + 12f, p.y - 10f, size.x + 12f, 20f);
+            EditorGUI.DrawRect(rect, new Color(0.05f, 0.07f, 0.09f, 0.92f));
+            EditorGUI.DrawRect(new Rect(rect.x, rect.y, 3f, rect.height), selected ? Color.white : color);
+            GUI.Label(new Rect(rect.x + 7f, rect.y, rect.width - 9f, rect.height), content, style);
         }
 
         private void DrawTerrainFeatureOverlay(Func<double, double, Vector2> project)
         {
             if (_featureDocument == null || !_showTerrainFeatures) return;
+            var labelStyle = new GUIStyle(EditorStyles.miniLabel)
+            {
+                alignment = TextAnchor.MiddleLeft,
+                fontSize = 11,
+                fontStyle = FontStyle.Bold,
+                clipping = TextClipping.Clip
+            };
+            labelStyle.normal.textColor = Color.white;
+            var selected = SelectedTerrainFeature();
+            // First render ordinary geometry, then selected geometry or draft.
             for (var i = 0; i < _featureDocument.Count; i++)
             {
                 var feature = _featureDocument.GetFeature(i);
-                var selected = feature.ID == _selectedFeatureID;
-                if (selected && _featureEditing) continue;
+                if (!MatchesFeatureFilter(feature) || feature.ID == _selectedFeatureID) continue;
                 DrawFeatureGeometry(feature.Geometry, feature.VertexCount, feature.GetVertex,
-                    project, FeatureColor(feature.Geometry), selected, -1);
+                    project, FeatureColor(feature.Geometry), false, -1);
+            }
+            if (_showFeatureNames)
+                for (var i = 0; i < _featureDocument.Count; i++)
+                {
+                    var feature = _featureDocument.GetFeature(i);
+                    if (!MatchesFeatureFilter(feature) || feature.ID == _selectedFeatureID) continue;
+                    DrawFeatureName(feature.Name, feature.GetVertex(0), project,
+                        labelStyle, FeatureColor(feature.Geometry), false);
+                }
+
+            if (selected != null && !_featureEditing && MatchesFeatureFilter(selected))
+            {
+                DrawFeatureGeometry(selected.Geometry, selected.VertexCount, selected.GetVertex,
+                    project, FeatureColor(selected.Geometry), true, -1);
+                DrawFeatureName(selected.Name, selected.GetVertex(0), project,
+                    labelStyle, FeatureColor(selected.Geometry), true);
             }
             if (_featureDraft.Count > 0)
+            {
                 DrawFeatureGeometry(_draftGeometry, _featureDraft.Count, i => _featureDraft[i],
                     project, Color.white, true, _featureEditing ? _featureVertex : -1);
+                DrawFeatureName(_featureName + " (draft)", _featureDraft[0], project,
+                    labelStyle, Color.white, true);
+            }
         }
 
         private void DrawFeatureDraftControls()
@@ -273,8 +367,112 @@ namespace Game.Editor.WorldEditorV2.UI
             if (GUILayout.Button("Cancel draft")) CancelFeatureDraft();
         }
 
+        private void DrawFeatureMapControls()
+        {
+            DrawInspectorHeading("Map view");
+            var view = EditorGUILayout.Popup(_featureMapView, FEATURE_MAP_VIEWS);
+            if (view != _featureMapView)
+            {
+                _featureMapView = view;
+                Repaint();
+            }
+            if (_featureMapView == 1 && (_preview == null || !_preview.IsBuilt))
+            {
+                EditorGUILayout.HelpBox("Original heightmap preview is not ready.", MessageType.Info);
+                using (new EditorGUI.DisabledScope(IsBusy || _preview == null))
+                    if (GUILayout.Button("Build / retry original preview")) QueueBuild();
+            }
+            else if (_featureMapView == 1)
+                EditorGUILayout.LabelField("Original imported elevations, before coastline conditioning or reconstruction.",
+                    EditorStyles.wordWrappedMiniLabel);
+            else
+                EditorGUILayout.LabelField(_resampledPreview != null ? "Applied resampled elevation."
+                    : _reconstructedPreview != null ? "Applied reconstructed elevation."
+                    : _dequantisedPreview != null ? "Applied dequantised elevation."
+                    : _coastPreview != null ? "Applied coastline elevation." : "Original heightmap fallback.",
+                    EditorStyles.wordWrappedMiniLabel);
+
+            _showTerrainFeatures = EditorGUILayout.ToggleLeft("Show features", _showTerrainFeatures);
+            using (new EditorGUI.DisabledScope(!_showTerrainFeatures))
+                _showFeatureNames = EditorGUILayout.ToggleLeft("Show feature names", _showFeatureNames);
+        }
+
+        private void DrawFeatureList()
+        {
+            DrawInspectorHeading("Saved features");
+            var nextFilter = EditorGUILayout.Popup("Feature type", _featureFilter, FEATURE_FILTERS);
+            if (nextFilter != _featureFilter)
+            {
+                _featureFilter = nextFilter;
+                _featureListScroll = Vector2.zero;
+                var selected = SelectedTerrainFeature();
+                if (selected != null && !MatchesFeatureFilter(selected)) _selectedFeatureID = null;
+                Repaint();
+            }
+
+            var visible = 0;
+            for (var i = 0; i < _featureDocument.Count; i++)
+                if (MatchesFeatureFilter(_featureDocument.GetFeature(i))) visible++;
+            EditorGUILayout.LabelField($"{visible:N0} of {_featureDocument.Count:N0} features", EditorStyles.miniLabel);
+
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            try
+            {
+                _featureListScroll.x = 0f;
+                _featureListScroll = EditorGUILayout.BeginScrollView(_featureListScroll,
+                    false, true, GUIStyle.none, GUI.skin.verticalScrollbar,
+                    GUI.skin.scrollView, GUILayout.Height(196f), GUILayout.ExpandHeight(false));
+                try
+                {
+                    if (visible == 0)
+                        EditorGUILayout.LabelField("No matching features.", EditorStyles.wordWrappedMiniLabel);
+                    var nameStyle = new GUIStyle(EditorStyles.label)
+                    {
+                        clipping = TextClipping.Clip,
+                        fontStyle = FontStyle.Bold,
+                        alignment = TextAnchor.MiddleLeft
+                    };
+                    var detailStyle = new GUIStyle(EditorStyles.miniLabel)
+                    {
+                        clipping = TextClipping.Clip,
+                        alignment = TextAnchor.MiddleLeft
+                    };
+                    for (var i = 0; i < _featureDocument.Count; i++)
+                    {
+                        var feature = _featureDocument.GetFeature(i);
+                        if (!MatchesFeatureFilter(feature)) continue;
+                        var selected = feature.ID == _selectedFeatureID;
+                        var rect = GUILayoutUtility.GetRect(1f, 34f, GUILayout.ExpandWidth(true));
+                        if (Event.current.type == EventType.Repaint)
+                        {
+                            var background = selected ? new Color(0.22f, 0.36f, 0.50f, 0.80f)
+                                : new Color(0.5f, 0.5f, 0.5f, i % 2 == 0 ? 0.09f : 0.03f);
+                            EditorGUI.DrawRect(rect, background);
+                            EditorGUI.DrawRect(new Rect(rect.x + 4f, rect.y + 7f, 4f, 20f),
+                                FeatureColor(feature.Geometry));
+                            var contentX = rect.x + 14f;
+                            var contentWidth = Mathf.Max(0f, rect.width - 19f);
+                            GUI.Label(new Rect(contentX, rect.y + 1f, contentWidth, 17f),
+                                feature.Name, nameStyle);
+                            GUI.Label(new Rect(contentX, rect.y + 17f, contentWidth, 15f),
+                                $"{feature.Geometry}  •  {feature.VertexCount} {(feature.VertexCount == 1 ? "vertex" : "vertices")}",
+                                detailStyle);
+                        }
+                        if (GUI.Button(rect, new GUIContent("", feature.Name), GUIStyle.none))
+                        {
+                            _selectedFeatureID = feature.ID;
+                            Repaint();
+                        }
+                    }
+                }
+                finally { EditorGUILayout.EndScrollView(); }
+            }
+            finally { EditorGUILayout.EndVertical(); }
+        }
+
         private void DrawTerrainFeatureControls()
         {
+            DrawFeatureMapControls();
             if (!ResamplingCurrent)
                 EditorGUILayout.HelpBox("Apply the current Reconstruction operations before editing features.", MessageType.Info);
             if (_featureDocument == null)
@@ -284,39 +482,56 @@ namespace Game.Editor.WorldEditorV2.UI
                 return;
             }
 
-            _showTerrainFeatures = EditorGUILayout.ToggleLeft("Show features", _showTerrainFeatures);
-            DrawInspectorMetric("Saved features", _featureDocument.Count.ToString());
-            DrawInspectorMetric("Document revision", _featureDocument.Revision.ToString());
-            EditorGUILayout.LabelField("Generic geometry only. Saved features do not modify elevation, water or drainage.",
-                EditorStyles.wordWrappedLabel);
+            // During a draft the inspector stays focused on editing, rather
+            // than permitting selection or filtering to lose the draft.
+            if (_featureEditing || _featureTool != FeatureTool.Select)
+            {
+                using (new EditorGUI.DisabledScope(!CanEditTerrainFeatures))
+                    DrawFeatureDraftControls();
+                return;
+            }
 
+            DrawInspectorHeading("Create feature");
             using (new EditorGUI.DisabledScope(!CanEditTerrainFeatures))
             {
-                if (_featureEditing || _featureTool != FeatureTool.Select)
+                EditorGUILayout.BeginHorizontal();
+                try
                 {
-                    DrawFeatureDraftControls();
-                    return;
+                    if (GUILayout.Button("Point", GUILayout.Height(28f))) BeginFeature(TerrainFeatureGeometry.Point);
+                    if (GUILayout.Button("Path", GUILayout.Height(28f))) BeginFeature(TerrainFeatureGeometry.Path);
+                    if (GUILayout.Button("Polygon", GUILayout.Height(28f))) BeginFeature(TerrainFeatureGeometry.Polygon);
                 }
-                DrawInspectorHeading("Create feature");
-                if (GUILayout.Button("Add point")) BeginFeature(TerrainFeatureGeometry.Point);
-                if (GUILayout.Button("Add path")) BeginFeature(TerrainFeatureGeometry.Path);
-                if (GUILayout.Button("Add polygon")) BeginFeature(TerrainFeatureGeometry.Polygon);
-                DrawInspectorHeading("Saved features");
-                for (var i = 0; i < _featureDocument.Count; i++)
+                finally { EditorGUILayout.EndHorizontal(); }
+            }
+
+            // Browsing/filtering saved data remains available on stale results.
+            DrawFeatureList();
+            var selected = SelectedTerrainFeature();
+            if (selected == null)
+            {
+                EditorGUILayout.LabelField("Select a feature in the list or on the map.", EditorStyles.wordWrappedMiniLabel);
+                return;
+            }
+
+            DrawInspectorHeading("Selected feature");
+            EditorGUILayout.LabelField(selected.Name, EditorStyles.wordWrappedLabel);
+            DrawInspectorMetric("Geometry", selected.Geometry.ToString());
+            DrawInspectorMetric("Vertices", selected.VertexCount.ToString());
+            if (selected.Geometry == TerrainFeatureGeometry.Point)
+            {
+                var p = selected.GetVertex(0);
+                DrawInspectorMetric("World X", $"{p.X:F1} m");
+                DrawInspectorMetric("World Z", $"{p.Z:F1} m");
+            }
+            using (new EditorGUI.DisabledScope(!CanEditTerrainFeatures))
+            {
+                EditorGUILayout.BeginHorizontal();
+                try
                 {
-                    var feature = _featureDocument.GetFeature(i);
-                    if (GUILayout.Toggle(feature.ID == _selectedFeatureID,
-                        $"{feature.Name} ({feature.Geometry})", GUI.skin.button))
-                        _selectedFeatureID = feature.ID;
+                    if (GUILayout.Button("Edit", GUILayout.Height(25f))) EditSelectedFeature(selected);
+                    if (GUILayout.Button("Delete...", GUILayout.Height(25f))) DeleteSelectedFeature(selected);
                 }
-                var selected = SelectedTerrainFeature();
-                if (selected == null) return;
-                DrawInspectorHeading("Selected feature");
-                DrawInspectorMetric("Name", selected.Name);
-                DrawInspectorMetric("Geometry", selected.Geometry.ToString());
-                DrawInspectorMetric("Vertices", selected.VertexCount.ToString());
-                if (GUILayout.Button("Edit feature")) EditSelectedFeature(selected);
-                if (GUILayout.Button("Delete feature")) DeleteSelectedFeature(selected);
+                finally { EditorGUILayout.EndHorizontal(); }
             }
         }
 

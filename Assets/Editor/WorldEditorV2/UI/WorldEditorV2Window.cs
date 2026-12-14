@@ -526,13 +526,17 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             DrawShellHeader();
             if (!CoastProfileStage || IsBusy || EditorApplication.isPlayingOrWillChangePlaymode) _viewport?.CancelBrush();
-            if (TerrainFeatureStage && !CanEditTerrainFeatures && (_featureEditing || _featureTool != FeatureTool.Select))
+            if (TerrainFeatureStage && (_featureDocument == null || !ResamplingCurrent
+                || EditorApplication.isPlayingOrWillChangePlaymode)
+                && (_featureEditing || _featureTool != FeatureTool.Select))
                 CancelFeatureDraft();
             var width = position.width;
             var compact = width < 900f;
             var collapsed = width < 760f;
             var stacked = width < 560f;
-            var inspectorWidth = stacked ? Mathf.Max(1f, width - 8f) : compact ? 280f : 320f;
+            var inspectorWidth = stacked ? Mathf.Max(1f, width - 8f)
+                : TerrainFeatureStage ? (compact ? 300f : 380f)
+                : compact ? 280f : 320f;
             if (collapsed)
             {
                 _showCompactMapControls = EditorGUILayout.Foldout(_showCompactMapControls, "Map controls", true);
