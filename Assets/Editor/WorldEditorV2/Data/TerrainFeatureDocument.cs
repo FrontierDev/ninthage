@@ -125,6 +125,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private string _savedText;
         private int _legacySchema;
         public int ConvertedLegacyPoints { get; private set; }
+        internal string ContentKey { get; private set; }
 
         [Serializable]
         private sealed class Payload
@@ -163,6 +164,7 @@ namespace Game.Editor.WorldEditorV2.Data
             _features = features;
             _revision = revision;
             _savedText = savedText;
+            ContentKey = WorldPipelineCheckpoints.HashText(savedText ?? "");
         }
 
         private static string Hash(string path)
@@ -226,6 +228,14 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             ValidateHydrologicalGraph(payload.features);
             return document;
+        }
+
+        internal void EnsureUnchangedForTreatment()
+        {
+            var exists = File.Exists(_path);
+            if (exists != (_savedText != null)
+                || exists && (new FileInfo(_path).Length > MAX_FILE_BYTES || File.ReadAllText(_path) != _savedText))
+                throw new IOException("Feature document changed on disk. Reopen the world before analysing treatments.");
         }
 
         public bool Contains(double x, double z)
@@ -416,6 +426,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (Encoding.UTF8.GetByteCount(text) > MAX_FILE_BYTES)
                 throw new InvalidDataException("Terrain feature document exceeds its size limit.");
 
+            var contentKey = WorldPipelineCheckpoints.HashText(text);
             Directory.CreateDirectory(Path.GetDirectoryName(_path));
             var temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -442,6 +453,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 _features = next;
                 _revision = revision;
                 _savedText = text;
+                ContentKey = contentKey;
                 _legacySchema = 0;
                 ConvertedLegacyPoints = 0;
             }

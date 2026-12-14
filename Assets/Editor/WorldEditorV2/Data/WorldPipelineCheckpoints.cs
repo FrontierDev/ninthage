@@ -9,12 +9,12 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal sealed class WorldPipelineCheckpoints : IDisposable
     {
-        internal const int ALIGN = 0, COAST = 1, DEQUANT = 2, RECONSTRUCT = 3, RESAMPLE = 4, HYDROLOGY = 5, INVENTORY = 6;
+        internal const int ALIGN = 0, COAST = 1, DEQUANT = 2, RECONSTRUCT = 3, RESAMPLE = 4, HYDROLOGY = 5, INVENTORY = 6, TREATMENTS = 7;
         private const int FORMAT = 1;
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
         // Slot 5 versions 1–3 were retired summit records; 4 is drainage.
-        private static readonly int[] VERSIONS = { 1, 1, 1, 1, 1, 5, 1 };
+        private static readonly int[] VERSIONS = { 1, 1, 1, 1, 1, 5, 1, 1 };
         private const int MAX_FILES = 1000000;
         private readonly string _root;
         private readonly FileStream _lease;
@@ -192,6 +192,30 @@ namespace Game.Editor.WorldEditorV2.Data
             return directory;
         }
 
+        private string DataKey(int stage)
+        {
+            if (stage >= _prefix) throw new InvalidOperationException("Checkpoint data not accepted.");
+            var entry = _entries[stage];
+            var text = new System.Text.StringBuilder();
+            text.Append(entry.Version).Append(':');
+            var catalog = Path.Combine(StagePath(stage, entry.ID), "catalog.bin");
+            if (HashFile(catalog) != entry.Digest) throw new InvalidDataException("Checkpoint catalog changed.");
+            ReadFile(catalog, reader =>
+            {
+                var count = reader.ReadInt32();
+                for (var i = 0; i < count; i++)
+                {
+                    var name = reader.ReadString(); var length = reader.ReadInt64(); var hash = reader.ReadString();
+                    if (name != "state.bin") text.Append(name).Append(':').Append(length).Append(':').Append(hash).Append(';');
+                }
+            });
+            return HashText(text.ToString());
+        }
+
+        internal string TreatmentIdentity(ResampledHeightfields grid)
+            => HashText($"{Path.GetFileName(_root)}:{grid.Width}:{grid.Depth}:{grid.Spacing}:"
+                + DataKey(RESAMPLE) + ":" + DataKey(HYDROLOGY));
+
         internal void Accept(int stage)
         {
             if (stage != _prefix || stage >= _entries.Count)
@@ -290,7 +314,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 foreach (var path in Directory.GetDirectories(_root))
                 {
                     var name = Path.GetFileName(path);
-                    if (name.Length != 35 || name[0] != 's' || name[1] < '0' || name[1] > '6'
+                    if (name.Length != 35 || name[0] != 's' || name[1] < '0' || name[1] > '7'
                         || name[2] != '_' || !Guid.TryParseExact(name.Substring(3), "N", out _)
                         || keep.Contains(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
                     DeleteOwnedDirectory(path);

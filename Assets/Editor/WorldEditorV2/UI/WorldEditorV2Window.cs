@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending;
+            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -182,6 +182,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _featureInspectionPending = false;
             _hydrologyPending = false;
             _inventoryPending = false;
+            _treatmentPending = false;
             _previewBuildPending = false;
             _previewBuildToken++;
             _actionToken++;

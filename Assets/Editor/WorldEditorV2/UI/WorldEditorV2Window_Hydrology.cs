@@ -22,7 +22,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool HydrologyStage => _selectedStage == PipelineStage.Hydrology;
         private bool HydrologyCurrent => ResamplingCurrent && _drainageFields != null
             && ReferenceEquals(_drainageFields.Input, _resampledFields);
-        private Texture2D HydrologyMapPreview => _drainageViews != null && _hydrologyView > 0
+        private Texture2D HydrologyMapPreview => ShowingTreatmentMap ? _treatmentPreview
+            : _drainageViews != null && _hydrologyView > 0
             ? _drainageViews[_hydrologyView - 1] : _resampledPreview != null ? _resampledPreview : _reconstructedPreview;
         private bool CanInspectHydrology => HydrologyStage && _drainageFields != null && !IsBusy
             && !EditorApplication.isPlayingOrWillChangePlaymode;
@@ -153,6 +154,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawHydrologyOverlay(Func<double, double, Vector2> project)
         {
             DrawInventoryBounds(project);
+            DrawTreatmentPath(project);
             if (_drainageFields == null || _drainageSelection < 0) return;
             void Marker(int index, string label, Color colour)
             {

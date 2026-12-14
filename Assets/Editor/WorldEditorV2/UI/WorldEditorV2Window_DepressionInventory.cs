@@ -37,6 +37,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseDepressionInventory()
         {
+            ReleaseTreatments();
             ReleaseInventoryRegion();
             _depressionInventory = null;
             _inventoryMatches.Clear();
@@ -64,6 +65,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     checkpoint.Commit(inventory.WriteCheckpoint);
                     ReleaseDepressionInventory();
                     _depressionInventory = inventory;
+                    OpenTreatmentOverrides();
                     RefreshInventoryMatches();
                     CheckpointPublished();
                 }
@@ -87,7 +89,7 @@ namespace Game.Editor.WorldEditorV2.UI
             for (var id = 1; id <= inventory.Count; id++)
             {
                 var e = inventory.Get(id);
-                if (_inventoryFilter != 0 && (int)e.Review(input) != _inventoryFilter - 1
+                if (!MatchesTreatment(id) || _inventoryFilter != 0 && (int)e.Review(input) != _inventoryFilter - 1
                     || e.Area(input) < _inventoryMinArea || e.Depression.MaxDepth < _inventoryMinDepth
                     || _inventoryNearOcean && !e.NearOcean(input.Input.Spacing)
                     || _inventoryNearLake && !e.NearLake(input.Input.Spacing)
@@ -208,7 +210,7 @@ namespace Game.Editor.WorldEditorV2.UI
             finally { if (texture != null) DestroyImmediate(texture); }
         }
 
-        private Texture2D InventoryRegionalPreview => HydrologyStage && _showInventory && _hydrologyView == 5
+        private Texture2D InventoryRegionalPreview => HydrologyStage && _showInventory && !ShowingTreatmentMap && _hydrologyView == 5
             ? _inventoryRegion : null;
 
         private void DrawInventoryBounds(Func<double, double, Vector2> project)
@@ -246,6 +248,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var input = inv.Input;
             DrawInspectorMetric("Inventory records", inv.Count.ToString("N0"));
             DrawInspectorMetric("Inventory build", $"{inv.Seconds:F2} s");
+            DrawTreatmentControls();
             EditorGUILayout.LabelField("Advisory only. Minor ≤4096 m² and ≤2 m depth; coastal / steep ≤10000 m² and near ocean or ≥35°; substantial ≥0.1 km² and ≥5 m. Coastal / steep takes priority. No category creates water.",
                 EditorStyles.wordWrappedMiniLabel);
             EditorGUI.BeginChangeCheck();
@@ -298,6 +301,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Nearest ocean (grid L1)", Distance(selected.OceanSteps));
             DrawInspectorMetric("Nearest inland water (grid L1)", Distance(selected.LakeSteps));
             DrawInspectorMetric("Steepest local land edge", $"{selected.SlopeDegrees:F1}°");
+            DrawSelectedTreatment(selected.ID);
             EditorGUILayout.LabelField("Max member accumulation is not total unique upstream area. Local slope includes member-to-land edges, not water-bed drops. Water proximity is truncated Manhattan distance between samples.",
                 EditorStyles.wordWrappedMiniLabel);
             using (new EditorGUI.DisabledScope(IsBusy || !InventoryCurrent || EditorApplication.isPlayingOrWillChangePlaymode))

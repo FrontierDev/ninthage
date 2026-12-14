@@ -118,11 +118,24 @@ namespace Game.Editor.WorldEditorV2.UI
                     ReadState(path, reader => _depressionInventory = DepressionInventory.ReadCheckpoint(_drainageFields, reader));
                     RefreshInventoryMatches();
                 }, ReleaseDepressionInventory)) return;
+                OpenTreatmentOverrides();
+                if (_treatmentOverrides == null || _featureDocument == null) return;
+                if (!RestoreStage(WorldPipelineCheckpoints.TREATMENTS, path =>
+                {
+                    ReadState(path, reader =>
+                    {
+                        _treatmentPlan = DepressionTreatmentPlan.ReadCheckpoint(_depressionInventory,
+                            _featureDocument, _treatmentOverrides, reader, out var pixels);
+                        _treatmentPreview = CreateTreatmentPreview(_treatmentPlan, pixels);
+                        _treatmentCounts = TreatmentCounts(_treatmentPlan, out _treatmentLimited);
+                        _treatmentSettings = _treatmentPlan.Applied;
+                    });
+                }, ReleaseTreatmentPlan)) return;
             }
             finally
             {
                 RestoreCheckpointView();
-                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Checkpoints.Count}/7 checkpoints restored.";
+                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Checkpoints.Count}/8 checkpoints restored.";
             }
         }
 
@@ -207,7 +220,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void CheckpointPublished()
         {
-            _checkpointStatus = $"{Checkpoints.Count}/7 terrain checkpoints saved.";
+            _checkpointStatus = $"{Checkpoints.Count}/8 terrain checkpoints saved.";
             Checkpoints.Prune();
         }
 
