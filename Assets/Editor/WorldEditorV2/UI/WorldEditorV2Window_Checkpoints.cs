@@ -106,11 +106,18 @@ namespace Game.Editor.WorldEditorV2.UI
                     });
                     _resamplingSpacing = _resampledFields.Spacing; _resamplingMethod = _resampledFields.Cubic ? 1 : 0;
                 }, ReleaseResampling)) return;
+                if (!RestoreStage(WorldPipelineCheckpoints.HYDROLOGY, path =>
+                {
+                    ReadState(path, reader => _drainageFields = DrainageFields.ReadCheckpoint(
+                        _resampledFields, path, reader));
+                    _drainageViews = CreateDrainageViews(_drainageFields, _drainageFields.ReadOverview());
+                    _hydrologyView = 1;
+                }, ReleaseHydrology)) return;
             }
             finally
             {
                 RestoreCheckpointView();
-                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Checkpoints.Count}/5 checkpoints restored.";
+                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Checkpoints.Count}/6 checkpoints restored.";
             }
         }
 
@@ -195,7 +202,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void CheckpointPublished()
         {
-            _checkpointStatus = $"{Checkpoints.Count}/5 terrain checkpoints saved.";
+            _checkpointStatus = $"{Checkpoints.Count}/6 terrain checkpoints saved.";
             Checkpoints.Prune();
         }
 

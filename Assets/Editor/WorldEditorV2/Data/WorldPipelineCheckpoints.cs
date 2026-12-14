@@ -9,11 +9,12 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal sealed class WorldPipelineCheckpoints : IDisposable
     {
-        internal const int ALIGN = 0, COAST = 1, DEQUANT = 2, RECONSTRUCT = 3, RESAMPLE = 4;
+        internal const int ALIGN = 0, COAST = 1, DEQUANT = 2, RECONSTRUCT = 3, RESAMPLE = 4, HYDROLOGY = 5;
         private const int FORMAT = 1;
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
-        private static readonly int[] VERSIONS = { 1, 1, 1, 1, 1 };
+        // Slot 5 versions 1–3 were retired summit records; 4 is drainage.
+        private static readonly int[] VERSIONS = { 1, 1, 1, 1, 1, 4 };
         private const int MAX_FILES = 1000000;
         private readonly string _root;
         private readonly FileStream _lease;
@@ -64,14 +65,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     if (reader.ReadInt32() != FORMAT) throw new InvalidDataException("Checkpoint index format changed.");
                     var count = reader.ReadInt32();
-                    if (count < 0 || count > VERSIONS.Length + 1)
+                    if (count < 0 || count > VERSIONS.Length)
                         throw new InvalidDataException("Invalid checkpoint count.");
                     for (var i = 0; i < count; i++)
                     {
                         var id = reader.ReadString(); var version = reader.ReadInt32(); var digest = reader.ReadString();
                         if (!Guid.TryParseExact(id, "N", out _) || digest.Length != 64)
                             throw new InvalidDataException("Invalid checkpoint identity.");
-                        if (i == VERSIONS.Length)
+                        if (i == HYDROLOGY && version >= 1 && version <= 3)
                         {
                             RetiredFeatureKey = id;
                             continue;

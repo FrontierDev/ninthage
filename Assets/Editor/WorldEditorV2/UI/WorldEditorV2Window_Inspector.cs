@@ -162,6 +162,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     : ElevationStage ? _reconstructionError
                     : DequantisationStage ? _dequantisationError : _coastError,
                 PipelineStage.TerrainFeatures => _featureError,
+                PipelineStage.Hydrology => _hydrologyError,
                 _ => null
             };
             if (!string.IsNullOrEmpty(stageError)) EditorGUILayout.HelpBox(stageError, MessageType.Error);
@@ -187,6 +188,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     case PipelineStage.Align: DrawAlignmentControls(); break;
                     case PipelineStage.Reconstruct: DrawReconstructionControls(); break;
                     case PipelineStage.TerrainFeatures: DrawTerrainFeatureControls(); break;
+                    case PipelineStage.Hydrology: DrawHydrologyControls(); break;
                     default:
                         EditorGUILayout.HelpBox(GetStageState(_selectedStage) == StageState.Locked
                             ? "Complete the preceding stages first." : "This stage has not been implemented.", MessageType.Info);
@@ -204,6 +206,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Align: DrawAlignmentDiagnostics(); break;
                 case PipelineStage.Reconstruct: DrawReconstructionDiagnostics(); break;
                 case PipelineStage.TerrainFeatures: DrawTerrainFeatureDiagnostics(); break;
+                case PipelineStage.Hydrology: DrawHydrologyDiagnostics(); break;
                 default:
                     EditorGUILayout.HelpBox("No result for this stage.", MessageType.Info);
                     break;

@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _featureInspectionPending;
+            || _resamplingPending || _featureInspectionPending || _hydrologyPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -89,6 +89,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     : ResamplingCurrent ? StageState.Complete : StageState.Ready;
                 case PipelineStage.TerrainFeatures: return !ResamplingCurrent ? StageState.Locked
                     : _featureDocument != null ? StageState.Complete : StageState.Ready;
+                case PipelineStage.Hydrology: return !ResamplingCurrent ? StageState.Locked
+                    : HydrologyCurrent ? StageState.Complete : StageState.Ready;
                 default: return StageState.Locked;
             }
         }
@@ -178,6 +180,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _reconstructionPending = false;
             _resamplingPending = false;
             _featureInspectionPending = false;
+            _hydrologyPending = false;
             _previewBuildPending = false;
             _previewBuildToken++;
             _actionToken++;
@@ -604,7 +607,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade,
                         _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
-                        TerrainFeatureStage ? TerrainFeatureMapPreview
+                        HydrologyStage ? HydrologyMapPreview
+                            : TerrainFeatureStage ? TerrainFeatureMapPreview
                             : ResamplingStage ? ResamplingMapPreview
                             : ElevationStage ? ElevationMapPreview
                             : DequantisationStage ? DequantisationMapPreview : ViewingCoast ? _coastPreview : null,
@@ -612,12 +616,15 @@ namespace Game.Editor.WorldEditorV2.UI
                         CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay : null,
                         CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
                             ? (Action<double, double>)PaintCoastalPreference : null, _preferenceRadius,
-                        CanInspectFeatureResult && _profilePlacement != 0 && _inspectorTab == 0
-                            ? (Action<double, double, double>)FeatureProfileClick
-                            : CanEditTerrainFeatures && _showTerrainFeatures && _inspectorTab == 0
-                                ? (Action<double, double, double>)FeatureMapClick : null,
-                        TerrainFeatureStage
-                            ? (Action<Func<double, double, Vector2>>)DrawFeatureInspectionOverlay : null)) Repaint();
+                        CanInspectHydrology && _inspectorTab == 0
+                            ? (Action<double, double, double>)HydrologyClick
+                            : CanInspectFeatureResult && _profilePlacement != 0 && _inspectorTab == 0
+                                ? (Action<double, double, double>)FeatureProfileClick
+                                : CanEditTerrainFeatures && _showTerrainFeatures && _inspectorTab == 0
+                                    ? (Action<double, double, double>)FeatureMapClick : null,
+                        HydrologyStage ? (Action<Func<double, double, Vector2>>)DrawHydrologyOverlay
+                            : TerrainFeatureStage
+                                ? (Action<Func<double, double, Vector2>>)DrawFeatureInspectionOverlay : null)) Repaint();
                 }
                 catch (Exception exception) { _error = exception.Message; }
             }
@@ -770,7 +777,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (_preview != null && !_preview.IsBuilt && GUILayout.Button("Build / Retry preview", GUILayout.Width(width))) QueueBuild();
                 }
                 if (ViewingDerivedMap)
-                    DrawSidebarText(DequantisationStage || ElevationStage || ResamplingStage || TerrainFeatureStage
+                    DrawSidebarText(DequantisationStage || ElevationStage || ResamplingStage || TerrainFeatureStage || HydrologyStage
                         ? "Derived view uses fixed shading or diagnostic colours."
                         : "Conditioned view uses fixed shaded relief. Switch to original for original-map controls.", width);
             }

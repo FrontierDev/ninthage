@@ -30,6 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseResampling()
         {
+            ReleaseHydrology();
             ReleaseFeatureInspection();
             _resampledFields?.Dispose();
             _resampledFields = null;
