@@ -65,14 +65,17 @@ namespace Game.Editor.WorldEditorV2.Viewport
         public bool Draw(Rect rect, bool showHeightmap, float seaLevel, float contourInterval, bool hillshade,
             Texture2D maskOverlay = null, Texture2D conditionedPreview = null,
             Texture2D coastProfileOverlay = null, Texture2D preferenceOverlay = null,
-            Action<double, double> brush = null, float brushRadius = 0f)
+            Action<double, double> brush = null, float brushRadius = 0f,
+            Action<double, double, double> featureClick = null,
+            Action<Func<double, double, Vector2>> featureOverlay = null)
         {
             GUI.BeginGroup(rect);
             try
             {
                 var local = new Rect(0, 0, rect.width, rect.height);
                 _control = GUIUtility.GetControlID(FocusType.Passive);
-                var changed = HandleBrush(local, brush, brushRadius) || HandleInput(local);
+                var changed = HandleBrush(local, brush, brushRadius)
+                    || HandleFeatureClick(local, featureClick) || HandleInput(local);
                 if (Event.current.type == EventType.Repaint && rect.width > 1f && rect.height > 1f)
                 {
                     EditorGUI.DrawRect(local, new Color(0.14f, 0.14f, 0.14f));
@@ -84,6 +87,12 @@ namespace Game.Editor.WorldEditorV2.Viewport
                     if (maskOverlay != null) DrawMaskOverlay(local, maskOverlay);
                     if (coastProfileOverlay != null) DrawMaskOverlay(local, coastProfileOverlay);
                     if (preferenceOverlay != null) DrawMaskOverlay(local, preferenceOverlay);
+                    if (featureOverlay != null)
+                    {
+                        Handles.BeginGUI();
+                        try { featureOverlay((x, z) => WorldToGUI(local, x, z)); }
+                        finally { Handles.EndGUI(); }
+                    }
                     if (brush != null && local.Contains(Event.current.mousePosition))
                     {
                         var p = Event.current.mousePosition;
@@ -109,6 +118,17 @@ namespace Game.Editor.WorldEditorV2.Viewport
             var v0 = (0.5d + Math.Clamp((lower.z - _definition.MinZ) / _definition.Depth, 0d, 1d) * (texture.height - 1)) / texture.height;
             var v1 = (0.5d + Math.Clamp((upper.z - _definition.MinZ) / _definition.Depth, 0d, 1d) * (texture.height - 1)) / texture.height;
             GUI.DrawTextureWithTexCoords(clipped, texture, new Rect((float)u0, (float)v0, (float)(u1 - u0), (float)(v1 - v0)), true);
+        }
+
+        private bool HandleFeatureClick(Rect rect, Action<double, double, double> click)
+        {
+            var e = Event.current;
+            if (click == null || e.type != EventType.MouseDown || e.button != 0
+                || GUIUtility.hotControl != 0 || !rect.Contains(e.mousePosition)) return false;
+            var world = GUIToWorld(rect, e.mousePosition);
+            click(world.x, world.z, _metresPerPixel);
+            e.Use();
+            return true;
         }
 
         private bool HandleBrush(Rect rect, Action<double, double> brush, float radius)

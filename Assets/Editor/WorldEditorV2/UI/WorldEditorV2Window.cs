@@ -56,18 +56,19 @@ namespace Game.Editor.WorldEditorV2.UI
         private float _minHeight, _maxHeight = 100f, _seaLevel, _contourInterval;
         private Rect _viewportRect;
 
-        private enum PipelineStage { Import, Align, Reconstruct, Hydrology, Erosion, Refinement, Final }
+        private enum PipelineStage { Import, Align, Reconstruct, TerrainFeatures, Hydrology, Erosion, Refinement, Final }
         private enum StageState { Required, Ready, Complete, Locked, NotImplemented }
 
         private static readonly string[] STAGE_NAMES =
         {
-            "Import", "Align fields", "Reconstruct", "Hydrology", "Multiscale erosion", "Refinement", "Final heightfield"
+            "Import", "Align fields", "Reconstruct", "Terrain features", "Hydrology", "Multiscale erosion", "Refinement", "Final heightfield"
         };
         private static readonly string[] STAGE_DESCRIPTIONS =
         {
             "Import the elevation raster and binary continent mask.",
             "Represent both sources on a common physical sample grid.",
             "Condition coastlines, remove source artefacts and reconstruct elevation at appropriate scales.",
+            "Author persistent geographical feature geometry without modifying terrain.",
             "Establish drainage directions, accumulated flow and major valleys.",
             "Develop landforms through successive hydraulic erosion, thermal weathering and deposition.",
             "Introduce finer-scale terrain morphology without losing the underlying geography.",
@@ -86,6 +87,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     : ImportComplete ? StageState.Ready : StageState.Locked;
                 case PipelineStage.Reconstruct: return !AlignmentComplete ? StageState.Locked
                     : ResamplingCurrent ? StageState.Complete : StageState.Ready;
+                case PipelineStage.TerrainFeatures: return ResamplingCurrent ? StageState.Ready : StageState.Locked;
                 default: return StageState.Locked;
             }
         }
@@ -103,6 +105,7 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (IsBusy || _selectedStage == stage) return;
             _viewport?.CancelInteraction();
+            CancelFeatureDraft();
             _selectedStage = stage;
             _inspectorTab = 0;
             ResetInspectorScroll();
@@ -111,7 +114,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawPipelineProgress()
         {
-            var columns = position.width >= 1050f ? 7 : position.width >= 720f ? 4 : position.width >= 450f ? 3 : 2;
+            var columns = position.width >= 1050f ? 8 : position.width >= 720f ? 4 : position.width >= 450f ? 3 : 2;
             var width = Mathf.Max(1f, (position.width - 16f - (columns - 1) * 4f) / columns);
             using (new EditorGUI.DisabledScope(IsBusy))
             {
@@ -180,6 +183,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseWorld()
         {
+            ReleaseTerrainFeatures();
             ReleaseMask();
             _viewport?.CancelInteraction();
             _preview?.Dispose();
@@ -205,6 +209,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 _error = null;
                 CreatePreview();
                 OpenMask();
+                OpenTerrainFeatures();
                 _needsFrame = true;
             }
             catch (Exception exception) { _error = exception.Message; }
@@ -521,6 +526,8 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             DrawShellHeader();
             if (!CoastProfileStage || IsBusy || EditorApplication.isPlayingOrWillChangePlaymode) _viewport?.CancelBrush();
+            if (TerrainFeatureStage && !CanEditTerrainFeatures && (_featureEditing || _featureTool != FeatureTool.Select))
+                CancelFeatureDraft();
             var width = position.width;
             var compact = width < 900f;
             var collapsed = width < 760f;
@@ -533,8 +540,8 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             if (stacked)
             {
-                var columns = position.width >= 1050f ? 7 : position.width >= 720f ? 4 : position.width >= 450f ? 3 : 2;
-                var available = Mathf.Max(2f, position.height - 95f - Mathf.CeilToInt(7f / columns) * 48f
+                var columns = position.width >= 1050f ? 8 : position.width >= 720f ? 4 : position.width >= 450f ? 3 : 2;
+                var available = Mathf.Max(2f, position.height - 95f - Mathf.CeilToInt((float)STAGE_NAMES.Length / columns) * 48f
                     - (collapsed && _showCompactMapControls ? Mathf.Min(180f, position.height * 0.35f) : 0f));
                 EditorGUILayout.BeginVertical();
                 try { DrawMap(available * 0.45f); DrawStageInspector(inspectorWidth); }
@@ -574,13 +581,18 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade,
                         _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
-                        ResamplingStage ? ResamplingMapPreview
+                        TerrainFeatureStage ? TerrainFeatureMapPreview
+                            : ResamplingStage ? ResamplingMapPreview
                             : ElevationStage ? ElevationMapPreview
                             : DequantisationStage ? DequantisationMapPreview : ViewingCoast ? _coastPreview : null,
                         ShowingCoastProfiles && !_paintPreferences ? _coastProfileOverlay : null,
                         CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay : null,
                         CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
-                            ? (Action<double, double>)PaintCoastalPreference : null, _preferenceRadius)) Repaint();
+                            ? (Action<double, double>)PaintCoastalPreference : null, _preferenceRadius,
+                        CanEditTerrainFeatures && _showTerrainFeatures && _inspectorTab == 0
+                            ? (Action<double, double, double>)FeatureMapClick : null,
+                        TerrainFeatureStage && _showTerrainFeatures
+                            ? (Action<Func<double, double, Vector2>>)DrawTerrainFeatureOverlay : null)) Repaint();
                 }
                 catch (Exception exception) { _error = exception.Message; }
             }
@@ -730,7 +742,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (_preview != null && !_preview.IsBuilt && GUILayout.Button("Build / Retry preview", GUILayout.Width(width))) QueueBuild();
                 }
                 if (ViewingDerivedMap)
-                    DrawSidebarText(DequantisationStage || ElevationStage || ResamplingStage
+                    DrawSidebarText(DequantisationStage || ElevationStage || ResamplingStage || TerrainFeatureStage
                         ? "Derived view uses fixed shading or diagnostic colours."
                         : "Conditioned view uses fixed shaded relief. Switch to original for original-map controls.", width);
             }

@@ -13,7 +13,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private static readonly string[] INSPECTOR_TABS = { "Controls", "Diagnostics" };
 
         private int _importOperation, _reconstructionOperation, _inspectorTab;
-        private readonly Vector2[] _inspectorScroll = new Vector2[7 * 2];
+        private readonly Vector2[] _inspectorScroll = new Vector2[STAGE_NAMES.Length * 2];
         private bool _showSourceDiagnostics;
         private float _inspectorContentWidth;
 
@@ -161,6 +161,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 PipelineStage.Reconstruct => ResamplingStage ? _resamplingError
                     : ElevationStage ? _reconstructionError
                     : DequantisationStage ? _dequantisationError : _coastError,
+                PipelineStage.TerrainFeatures => _featureError,
                 _ => null
             };
             if (!string.IsNullOrEmpty(stageError)) EditorGUILayout.HelpBox(stageError, MessageType.Error);
@@ -185,6 +186,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     case PipelineStage.Import: DrawImportControls(); break;
                     case PipelineStage.Align: DrawAlignmentControls(); break;
                     case PipelineStage.Reconstruct: DrawReconstructionControls(); break;
+                    case PipelineStage.TerrainFeatures: DrawTerrainFeatureControls(); break;
                     default:
                         EditorGUILayout.HelpBox(GetStageState(_selectedStage) == StageState.Locked
                             ? "Complete the preceding stages first." : "This stage has not been implemented.", MessageType.Info);
@@ -201,6 +203,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     return;
                 case PipelineStage.Align: DrawAlignmentDiagnostics(); break;
                 case PipelineStage.Reconstruct: DrawReconstructionDiagnostics(); break;
+                case PipelineStage.TerrainFeatures: DrawTerrainFeatureDiagnostics(); break;
                 default:
                     EditorGUILayout.HelpBox("No result for this stage.", MessageType.Info);
                     break;
