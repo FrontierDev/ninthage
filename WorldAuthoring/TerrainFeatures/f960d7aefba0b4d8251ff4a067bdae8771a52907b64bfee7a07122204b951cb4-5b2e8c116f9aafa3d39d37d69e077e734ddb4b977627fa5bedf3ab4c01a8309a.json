@@ -1,23 +1,23 @@
 {
     "schema": 2,
     "sourceID": "f960d7aefba0b4d8251ff4a067bdae8771a52907b64bfee7a07122204b951cb4-5b2e8c116f9aafa3d39d37d69e077e734ddb4b977627fa5bedf3ab4c01a8309a",
-    "revision": 38,
+    "revision": 44,
     "features": [
         {
-            "_id": "da166fe812af4e41b05f07d8a45fe2c9",
-            "_name": "Summit 5",
+            "_id": "49974725d6aa421b8179fa0967c0df33",
+            "_name": "Summit 1",
             "_geometry": 0,
             "_kind": 1,
             "_summit": {
-                "_targetElevation": 1250.0,
-                "_influenceRadius": 800.0,
+                "_targetElevation": 2000.0,
+                "_influenceRadius": 1500.0,
                 "_summitRadius": 100.0,
                 "_terrainPreservation": 0.75
             },
             "_vertices": [
                 {
-                    "_x": 42698.4191942184,
-                    "_z": 34551.31257250447
+                    "_x": 44917.4130606556,
+                    "_z": 34616.2917485971
                 }
             ]
         }

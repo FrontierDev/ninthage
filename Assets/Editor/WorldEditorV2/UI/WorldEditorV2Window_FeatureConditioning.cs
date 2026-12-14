@@ -435,6 +435,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     if (!_featureInspectionPending || !ReferenceEquals(_conditionedFields, result)
                         || !ReferenceEquals(_provider, provider) || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    var definition = provider.Definition;
+                    var elevationRange = (double)definition.MaxHeight - definition.MinHeight;
                     var distance = new double[n];
                     var original = new float[n];
                     var baseHeight = new float[n];
@@ -454,7 +456,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         var iz = Math.Min(input.Depth - 2, (int)Math.Floor(v));
                         result.ReadRegion(ix, iz, 2, 2, heights, types, baseSamples);
                         distance[i] = t * length;
-                        original[i] = provider.Sample(x, z);
+                        original[i] = (float)(definition.MinHeight + provider.Sample(x, z) * elevationRange);
                         baseHeight[i] = FeatureConditionedHeightfields.Bilinear(baseSamples[0], baseSamples[1],
                             baseSamples[2], baseSamples[3], u - ix, v - iz);
                         modified[i] = FeatureConditionedHeightfields.Bilinear(heights[0], heights[1],
