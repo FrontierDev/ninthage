@@ -29,6 +29,13 @@ namespace Game.Editor.WorldEditorV2.Data
         internal int EdgeOutlets { get; }
         internal int DepressionCount { get; }
         internal int RaisedSamples { get; }
+        internal int FlatSamples { get; }
+        internal int RaisedFlatSamples { get; }
+        internal int ChangedFlatSamples { get; }
+        internal int NoHigherFlatSamples { get; }
+        internal int MaxFlatDistance { get; }
+        internal double DirectionSeconds { get; }
+        internal double TopologySeconds { get; }
         internal ulong LandAreaUnits { get; }
         internal ulong OceanAreaUnits { get; }
         internal ulong LakeAreaUnits { get; }
@@ -43,6 +50,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private sealed class Metrics
         {
             internal int OceanOutlets, LakeOutlets, EdgeOutlets, Depressions, Raised;
+            internal int FlatSamples, RaisedFlatSamples, ChangedFlatSamples, NoHigherFlatSamples, MaxFlatDistance;
+            internal double DirectionSeconds, TopologySeconds;
             internal ulong LandArea, OceanArea, LakeArea, EdgeArea;
             internal uint MaxArea;
             internal float MaxDepth;
@@ -93,6 +102,13 @@ namespace Game.Editor.WorldEditorV2.Data
             EdgeOutlets = m.EdgeOutlets;
             DepressionCount = m.Depressions;
             RaisedSamples = m.Raised;
+            FlatSamples = m.FlatSamples;
+            RaisedFlatSamples = m.RaisedFlatSamples;
+            ChangedFlatSamples = m.ChangedFlatSamples;
+            NoHigherFlatSamples = m.NoHigherFlatSamples;
+            MaxFlatDistance = m.MaxFlatDistance;
+            DirectionSeconds = m.DirectionSeconds;
+            TopologySeconds = m.TopologySeconds;
             LandAreaUnits = m.LandArea;
             OceanAreaUnits = m.OceanArea;
             LakeAreaUnits = m.LakeArea;
@@ -306,38 +322,160 @@ namespace Game.Editor.WorldEditorV2.Data
             if (used != order.Length) throw new InvalidDataException("Flood did not reach every land sample.");
         }
 
-        private static void Route(int w, int d, float[] filled, float[] raise, byte[] direction,
-            int[] order, uint[] area, int[] catchment, Metrics m, int spacing)
+        // One-based graph distances on legal equal-filled-height edges.
+        // Zero means unreached; no elevation perturbation is performed.
+        private static void PropagateFlatDistance(int w, int d, float[] filled, byte[] direction,
+            int[] order, int[] distance, int[] queue, string message, double start, double span)
         {
+            var tail = 0;
             for (var p = 0; p < order.Length; p++)
             {
-                if ((p & 65535) == 0) Progress("Resolve D8 and catchments", 0.46d + 0.16d * p / Math.Max(1, order.Length));
+                if ((p & 65535) == 0) Progress(message + " — seeds", start + span * 0.2d * p / Math.Max(1, order.Length));
+                var i = order[p];
+                if (distance[i] == 1) queue[tail++] = i;
+            }
+            var head = 0;
+            while (head < tail)
+            {
+                if ((head & 65535) == 0) Progress(message,
+                    start + span * (0.2d + 0.8d * head / Math.Max(1, order.Length)));
+                var i = queue[head++];
+                var x = i % w;
+                var z = i / w;
+                for (var k = 0; k < 8; k++)
+                {
+                    var j = Neighbour(x, z, k, w, d, direction);
+                    if (j < 0 || !IsLand(direction[j]) || distance[j] != 0 || filled[j] != filled[i]) continue;
+                    distance[j] = distance[i] + 1;
+                    queue[tail++] = j;
+                }
+            }
+        }
+
+        // Twice the toward-low distance dominates the away-high distance.
+        private static int FlatPotential(int i, int[] toward, int[] away)
+            => 2 * toward[i] - away[i];
+
+        private static void ResolveDirections(int w, int d, float[] filled, float[] original,
+            byte[] direction, int[] order, int[] toward, int[] away, int[] queue, Metrics m)
+        {
+            var watch = Stopwatch.StartNew();
+
+            // Keep the provisional flood parent on unresolved flats until
+            // final selection so we can count changed directions.
+            for (var p = 0; p < order.Length; p++)
+            {
+                if ((p & 65535) == 0) Progress("Find flat boundaries and strict D8 receivers",
+                    0.46d + 0.045d * p / Math.Max(1, order.Length));
+                var i = order[p];
+                var terminal = direction[i] >= 8;
+                var x = i % w;
+                var z = i / w;
+                var best = 0d;
+                var receiver = direction[i];
+                for (var k = 0; k < 8; k++)
+                {
+                    var j = Neighbour(x, z, k, w, d, direction);
+                    if (j < 0 || !IsLand(direction[j])) continue;
+                    var drop = (double)filled[i] - filled[j];
+                    if (drop < 0d) away[i] = 1;
+                    if (terminal || drop <= 0d) continue;
+                    var slope = drop * ((k & 1) == 0 ? 1d : 0.7071067811865475d);
+                    if (slope > best)
+                    {
+                        best = slope;
+                        receiver = (byte)k;
+                    }
+                }
+                if (terminal || best > 0d)
+                {
+                    toward[i] = 1;
+                    direction[i] = receiver;
+                }
+            }
+
+            // Priority-Flood guarantees every equal-height component has
+            // a route to lower ground or a terminal. The old heap array
+            // is available as a bounded FIFO after the flood completes.
+            PropagateFlatDistance(w, d, filled, direction, order, toward, queue,
+                "Propagate distance towards drainage exits", 0.505d, 0.045d);
+            PropagateFlatDistance(w, d, filled, direction, order, away, queue,
+                "Propagate distance away from higher terrain", 0.55d, 0.045d);
+
+            for (var p = 0; p < order.Length; p++)
+            {
+                if ((p & 65535) == 0) Progress("Resolve flat drainage gradients",
+                    0.595d + 0.04d * p / Math.Max(1, order.Length));
+                var i = order[p];
+                if (toward[i] == 0)
+                    throw new InvalidDataException("Filled flat has no reachable drainage exit.");
+                if (toward[i] == 1) continue;
+
+                m.FlatSamples++;
+                if (filled[i] > original[i]) m.RaisedFlatSamples++;
+                if (away[i] == 0) m.NoHigherFlatSamples++;
+                m.MaxFlatDistance = Math.Max(m.MaxFlatDistance, toward[i] - 1);
+
+                var potential = FlatPotential(i, toward, away);
+                var x = i % w;
+                var z = i / w;
+                var best = 0d;
+                var receiver = -1;
+                for (var k = 0; k < 8; k++)
+                {
+                    var j = Neighbour(x, z, k, w, d, direction);
+                    if (j < 0 || !IsLand(direction[j]) || filled[j] != filled[i]) continue;
+                    var drop = potential - FlatPotential(j, toward, away);
+                    if (drop <= 0) continue;
+                    var slope = drop * ((k & 1) == 0 ? 1d : 0.7071067811865475d);
+                    if (slope > best)
+                    {
+                        best = slope;
+                        receiver = k;
+                    }
+                }
+                if (receiver < 0)
+                    throw new InvalidDataException("Flat gradient has no strictly decreasing receiver.");
+                if (direction[i] != receiver) m.ChangedFlatSamples++;
+                direction[i] = (byte)receiver;
+            }
+
+            m.DirectionSeconds = watch.Elapsed.TotalSeconds;
+            // Reclaim existing planes for catchment and depression labels.
+            Array.Clear(toward, 0, toward.Length);
+            Array.Clear(away, 0, away.Length);
+        }
+
+        private static void Route(int w, int d, float[] filled, float[] raise, byte[] direction,
+            int[] order, uint[] area, int[] catchment, int[] labels, int[] queue, Metrics m, int spacing)
+        {
+            ResolveDirections(w, d, filled, raise, direction, order, catchment, labels, queue, m);
+
+            // The new directions need not follow Priority-Flood visit order.
+            // Build final graph indegrees and retain original summation order
+            // for the unchanged analytical fill totals.
+            var watch = Stopwatch.StartNew();
+            for (var p = 0; p < order.Length; p++)
+            {
+                if ((p & 65535) == 0) Progress("Build drainage dependencies and local area",
+                    0.635d + 0.04d * p / Math.Max(1, order.Length));
                 var i = order[p];
                 var dir = direction[i];
                 if (dir < 8)
                 {
-                    var x = i % w;
-                    var z = i / w;
-                    var best = 0d;
-                    for (var k = 0; k < 8; k++)
-                    {
-                        var j = Neighbour(x, z, k, w, d, direction);
-                        if (j < 0 || !IsLand(direction[j])) continue;
-                        var slope = ((double)filled[i] - filled[j]) * ((k & 1) == 0 ? 1d : 0.7071067811865475d);
-                        if (slope > best) { best = slope; dir = (byte)k; }
-                    }
-                    direction[i] = dir;
-                    var receiver = Receiver(i, dir, w);
-                    // The receiver must already have a terminal label.
-                    if ((uint)receiver >= (uint)filled.Length || catchment[receiver] == 0)
-                        throw new InvalidDataException("Invalid or cyclic drainage receiver.");
-                    catchment[i] = catchment[receiver];
+                    var j = Receiver(i, dir, w);
+                    if ((uint)j >= (uint)filled.Length || !IsLand(direction[j]))
+                        throw new InvalidDataException("Invalid drainage dependency.");
+                    catchment[j]++;
                 }
-                else catchment[i] = i + 1;
+                else if (dir > EDGE_OUTLET)
+                    throw new InvalidDataException("Unresolved land direction.");
+
                 area[i] = LocalArea(i, w, d);
                 m.LandArea += area[i];
                 var delta = filled[i] - raise[i];
-                if (!float.IsFinite(delta) || delta < 0f) throw new InvalidDataException("Invalid analytical depth.");
+                if (!float.IsFinite(delta) || delta < 0f)
+                    throw new InvalidDataException("Invalid analytical depth.");
                 raise[i] = delta;
                 if (delta > 0f)
                 {
@@ -348,28 +486,62 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             for (var i = 0; i < direction.Length; i++)
             {
-                if ((i & 65535) == 0) Progress("Exclude water depth", 0.62d + 0.02d * i / direction.Length);
+                if ((i & 65535) == 0) Progress("Exclude water depth",
+                    0.675d + 0.01d * i / direction.Length);
                 if (!IsLand(direction[i])) raise[i] = 0f;
             }
-            for (var p = order.Length - 1; p >= 0; p--)
+
+            // Reuse order as the headwater-to-outlet FIFO. During initial
+            // compaction the write cursor never passes the read cursor.
+            var tail = 0;
+            for (var p = 0; p < order.Length; p++)
             {
-                if ((p & 65535) == 0) Progress("Accumulate contributing area",
-                    0.64d + 0.12d * (order.Length - 1 - p) / Math.Max(1, order.Length));
+                if ((p & 65535) == 0) Progress("Seed headwater dependencies",
+                    0.685d + 0.01d * p / Math.Max(1, order.Length));
                 var i = order[p];
+                if (catchment[i] == 0) order[tail++] = i;
+            }
+            var head = 0;
+            while (head < tail)
+            {
+                if ((head & 65535) == 0) Progress("Accumulate area in topological order",
+                    0.695d + 0.04d * head / Math.Max(1, order.Length));
+                var i = order[head++];
                 var dir = direction[i];
                 m.MaxArea = Math.Max(m.MaxArea, area[i]);
                 if (dir < 8)
                 {
-                    var receiver = Receiver(i, dir, w);
-                    area[receiver] = checked(area[receiver] + area[i]);
+                    var j = Receiver(i, dir, w);
+                    area[j] = checked(area[j] + area[i]);
+                    if (--catchment[j] == 0) order[tail++] = j;
                 }
                 else if (dir == OCEAN_OUTLET) m.OceanArea += area[i];
                 else if (dir == LAKE_OUTLET) m.LakeArea += area[i];
                 else if (dir == EDGE_OUTLET) m.EdgeArea += area[i];
                 else throw new InvalidDataException("Unresolved land direction.");
             }
+            if (head != order.Length)
+                throw new InvalidDataException("Drainage receiver graph contains a cycle or unresolved dependency.");
             if (m.LandArea != m.OceanArea + m.LakeArea + m.EdgeArea)
                 throw new InvalidDataException("Contributing-area conservation failed.");
+
+            // Land indegrees are now zero. Resolve terminal labels with
+            // downstream vertices first, using reverse topological order.
+            for (var p = order.Length - 1; p >= 0; p--)
+            {
+                if ((p & 65535) == 0) Progress("Resolve terminal catchments",
+                    0.735d + 0.025d * (order.Length - 1 - p) / Math.Max(1, order.Length));
+                var i = order[p];
+                var dir = direction[i];
+                if (dir >= 8) catchment[i] = i + 1;
+                else
+                {
+                    var terminal = catchment[Receiver(i, dir, w)];
+                    if (terminal == 0) throw new InvalidDataException("Missing downstream catchment label.");
+                    catchment[i] = terminal;
+                }
+            }
+            m.TopologySeconds = watch.Elapsed.TotalSeconds;
         }
 
         private static void LabelDepressions(string directory, int w, int d, float[] filled, float[] raise,
@@ -590,8 +762,9 @@ namespace Game.Editor.WorldEditorV2.Data
             Flood(input.Width, input.Depth, filled, direction, heap, order);
             var area = new uint[n];
             var catchment = new int[n];
-            Route(input.Width, input.Depth, filled, raise, direction, order, area, catchment, m, input.Spacing);
             var labels = new int[n];
+            Route(input.Width, input.Depth, filled, raise, direction, order, area,
+                catchment, labels, heap.Items, m, input.Spacing);
             LabelDepressions(directory, input.Width, input.Depth, filled, raise, direction, labels, heap.Items, m);
             WriteBlocks(input, directory, filled, raise, direction, area, catchment, labels);
             pixels = BuildOverview(input, raise, direction, area, catchment, labels, m);
@@ -620,6 +793,13 @@ namespace Game.Editor.WorldEditorV2.Data
             writer.Write(MaxDepth);
             writer.Write(FillVolume);
             writer.Write(BuildSeconds);
+            writer.Write(FlatSamples);
+            writer.Write(RaisedFlatSamples);
+            writer.Write(ChangedFlatSamples);
+            writer.Write(NoHigherFlatSamples);
+            writer.Write(MaxFlatDistance);
+            writer.Write(DirectionSeconds);
+            writer.Write(TopologySeconds);
         }
 
         internal static DrainageFields ReadCheckpoint(ResampledHeightfields input, string directory, BinaryReader reader)
@@ -642,7 +822,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 MaxArea = reader.ReadUInt32(),
                 MaxDepth = reader.ReadSingle(),
                 Volume = reader.ReadDouble(),
-                Seconds = reader.ReadDouble()
+                Seconds = reader.ReadDouble(),
+                FlatSamples = reader.ReadInt32(),
+                RaisedFlatSamples = reader.ReadInt32(),
+                ChangedFlatSamples = reader.ReadInt32(),
+                NoHigherFlatSamples = reader.ReadInt32(),
+                MaxFlatDistance = reader.ReadInt32(),
+                DirectionSeconds = reader.ReadDouble(),
+                TopologySeconds = reader.ReadDouble()
             };
             var terminals = (long)m.OceanOutlets + m.LakeOutlets + m.EdgeOutlets;
             if (m.OceanOutlets < 0 || m.LakeOutlets < 0 || m.EdgeOutlets < 0
@@ -652,7 +839,15 @@ namespace Game.Editor.WorldEditorV2.Data
                 || m.LakeArea > m.LandArea || m.EdgeArea > m.LandArea
                 || m.LandArea != m.OceanArea + m.LakeArea + m.EdgeArea || m.MaxArea > m.LandArea
                 || !float.IsFinite(m.MaxDepth) || m.MaxDepth < 0f || !double.IsFinite(m.Volume)
-                || m.Volume < 0d || !double.IsFinite(m.Seconds) || m.Seconds < 0d)
+                || m.Volume < 0d || !double.IsFinite(m.Seconds) || m.Seconds < 0d
+                || m.FlatSamples < 0 || m.FlatSamples > input.LandSamples - terminals
+                || m.RaisedFlatSamples < 0 || m.RaisedFlatSamples > m.FlatSamples || m.RaisedFlatSamples > m.Raised
+                || m.ChangedFlatSamples < 0 || m.ChangedFlatSamples > m.FlatSamples
+                || m.NoHigherFlatSamples < 0 || m.NoHigherFlatSamples > m.FlatSamples
+                || m.MaxFlatDistance < 0 || m.MaxFlatDistance >= Math.Max(1L, input.LandSamples)
+                || (m.MaxFlatDistance == 0) != (m.FlatSamples == 0)
+                || !double.IsFinite(m.DirectionSeconds) || m.DirectionSeconds < 0d
+                || !double.IsFinite(m.TopologySeconds) || m.TopologySeconds < 0d)
                 throw new InvalidDataException("Invalid drainage diagnostics.");
             for (var bz = 0; bz < input.BlocksZ; bz++)
                 for (var bx = 0; bx < input.BlocksX; bx++)

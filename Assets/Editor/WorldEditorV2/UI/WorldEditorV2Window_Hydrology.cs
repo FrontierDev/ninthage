@@ -273,6 +273,17 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("To inland water", Area(r.LakeAreaUnits));
             DrawInspectorMetric("To world edges", Area(r.EdgeAreaUnits));
             DrawInspectorMetric("Area conservation", "Exact quarter-cell units");
+            DrawInspectorHeading("Flat drainage resolution");
+            DrawInspectorMetric("Flat-routed land samples", r.FlatSamples.ToString("N0"));
+            DrawInspectorMetric("Raised flat samples", r.RaisedFlatSamples.ToString("N0"));
+            DrawInspectorMetric("Unraised flat samples", (r.FlatSamples - r.RaisedFlatSamples).ToString("N0"));
+            DrawInspectorMetric("Different from flood parent", r.ChangedFlatSamples.ToString("N0"));
+            DrawInspectorMetric("No higher flat boundary", r.NoHigherFlatSamples.ToString("N0"));
+            DrawInspectorMetric("Max graph distance to exit", $"{r.MaxFlatDistance:N0} steps");
+            DrawInspectorMetric("Direction resolution", $"{r.DirectionSeconds:F2} s");
+            DrawInspectorMetric("Topology + accumulation", $"{r.TopologySeconds:F2} s");
+            EditorGUILayout.LabelField("Flat distances are graph steps, not physical channel lengths. A changed direction is not proof of improved morphology. Filled depressions remain analytical candidates, not lakes.",
+                EditorStyles.wordWrappedMiniLabel);
             DrawInspectorMetric("Max contributing area", Area(r.MaxAreaUnits));
             DrawInspectorMetric("Drainage payload", $"{r.PayloadBytes / (1024d * 1024d):N1} MiB");
             DrawInspectorMetric("Analysis + payload + overview", $"{r.BuildSeconds:F2} s");
