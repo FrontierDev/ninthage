@@ -23,7 +23,8 @@ namespace Game.Editor.WorldEditorV2.UI
             && _runoffView < 0 && _conditioningView < 0 && !_showTreatmentMap;
         private bool ValleyClimateCurrent => ValleysCurrent && RunoffCurrent && _valleyClimate != null
             && ReferenceEquals(_valleyClimate.Network, _valleys) && ReferenceEquals(_valleyClimate.Runoff, _runoffFields);
-        private Texture2D ValleyOverlay => _showValleyClimate && ValleyClimateCurrent ? _valleyClimateOverlay : _valleyOverlay;
+        private Texture2D ValleyOverlay => ShowingCorridors ? _corridorOverlays[_corridorView]
+            : _showValleyClimate && ValleyClimateCurrent ? _valleyClimateOverlay : _valleyOverlay;
 
         private void ReleaseValleyClimate()
         {
@@ -33,6 +34,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseValleys()
         {
+            ReleaseCorridors();
             ReleaseValleyClimate();
             if (_valleyOverlay != null) DestroyImmediate(_valleyOverlay);
             _valleyOverlay = null; _valleys = null; _selectedValleyID = 0; _selectedValleySample = -1;
@@ -99,7 +101,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     overlay.SetPixels32(pixels); overlay.Apply(false, true);
                     VerifyInputs();
                     ReleaseValleyClimate(); _valleyClimate = result; _valleyClimateOverlay = overlay; overlay = null;
-                    _showValleyClimate = true; _showValleys = true; _runoffView = -1; _conditioningView = -1; _showTreatmentMap = false;
+                    _showCorridors = false; _showValleyClimate = true; _showValleys = true; _runoffView = -1; _conditioningView = -1; _showTreatmentMap = false;
                     _valleyError = null;
                 }
                 catch (Exception e) { _valleyError = e.Message; }
@@ -134,15 +136,19 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!RunoffCurrent) HydrologyCaption("Build current climate-weighted runoff first; valley geometry is unaffected.");
             using (new EditorGUI.DisabledScope(IsBusy || !ValleysCurrent || !RunoffCurrent || EditorApplication.isPlayingOrWillChangePlaymode))
                 if (HydrologyButton(_valleyClimate == null ? "Apply valley climate" : "Refresh valley climate")) QueueValleyClimate();
+            DrawCorridorControls();
         }
         private void DrawValleyLegend()
         {
             using (new EditorGUILayout.HorizontalScope(GUILayout.Width(_inspectorContentWidth)))
             {
-                if (GUILayout.Toggle(!_showValleyClimate || !ValleyClimateCurrent, "Hierarchy", EditorStyles.miniButtonLeft)) _showValleyClimate = false;
+                if (GUILayout.Button("Hierarchy", EditorStyles.miniButtonLeft)) { _showCorridors = false; _showValleyClimate = false; }
                 using (new EditorGUI.DisabledScope(!ValleyClimateCurrent))
-                    if (GUILayout.Toggle(_showValleyClimate && ValleyClimateCurrent, "Climate", EditorStyles.miniButtonRight)) _showValleyClimate = true;
+                    if (GUILayout.Button("Climate", EditorStyles.miniButtonMid)) { _showCorridors = false; _showValleyClimate = true; }
+                using (new EditorGUI.DisabledScope(!CorridorsCurrent))
+                    if (GUILayout.Button("Corridors", EditorStyles.miniButtonRight)) { _showValleyClimate = false; _showCorridors = true; }
             }
+            if (ShowingCorridors) { DrawCorridorLegend(); return; }
             if (_showValleyClimate && ValleyClimateCurrent)
             {
                 DrawSidebarMarker(new Color32(220, 147, 70, 255), "0 precipitation index", _inspectorContentWidth);
@@ -160,10 +166,12 @@ namespace Game.Editor.WorldEditorV2.UI
         }
         private void InspectValley(double x, double z, double metresPerPoint)
         {
+            if (ShowingCorridors) { InspectCorridor(x, z); Repaint(); return; }
             _selectedValleyID = _valleys.PickPreview(x, z, metresPerPoint, out _selectedValleySample); Repaint();
         }
         private void DrawValleySample()
         {
+            if (ShowingCorridors) { DrawCorridorSample(); return; }
             DrawInspectorHeading("Nearest visible valley sample");
             if (_selectedValleyID == 0) { HydrologyCaption("Click a visible valley line to inspect it."); return; }
             var s = _valleys.GetSegment(_selectedValleyID);
@@ -211,6 +219,7 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             DrawInspectorMetric("Elapsed / estimated memory", $"{_valleys.Seconds:F2} s / {ValleyNetwork.EstimatedWorkingBytes(_valleys.Input.Grid) / (1024d * 1024d * 1024d):F2} GiB");
             HydrologyCaption("Session-only candidate axes; no verified valley floors or terrain modifications.");
+            DrawCorridorDiagnostics();
         }
     }
 }
