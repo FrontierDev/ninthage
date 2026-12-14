@@ -62,6 +62,30 @@ namespace Game.Editor.WorldEditorV2.Data
             MaxElevation = max;
         }
 
+        internal void WriteCheckpoint(BinaryWriter writer)
+        {
+            WorldPipelineCheckpoints.WriteFloats(writer, _elevation);
+            writer.Write(Strength);
+            writer.Write(QuantisationInterval);
+            writer.Write(OccupiedLevels);
+            writer.Write(ModifiedLandSamples);
+            writer.Write(ProtectedLandSamples);
+            writer.Write(MeanCorrection);
+            writer.Write(RMSCorrection);
+            writer.Write(MaxCorrection);
+            writer.Write(EqualPairsBefore);
+            writer.Write(EqualPairsAfter);
+            writer.Write(MinElevation);
+            writer.Write(MaxElevation);
+        }
+
+        internal static DequantisedHeightfields ReadCheckpoint(CoastlineConditionedFields input, BinaryReader reader)
+        {
+            var count = checked(input.Source.Width * input.Source.Depth);
+            if (count > MAX_SAMPLES) throw new InvalidDataException("Checkpoint grid exceeds native limit.");
+            return new DequantisedHeightfields(input, WorldPipelineCheckpoints.ReadFloats(reader, count), reader.ReadSingle(), reader.ReadDouble(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadSingle(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadSingle(), reader.ReadSingle());
+        }
+
         /// <summary>Gets the reconstructed elevation at the canonical lattice coordinate.</summary>
         public float GetElevation(int x, int z)
         {

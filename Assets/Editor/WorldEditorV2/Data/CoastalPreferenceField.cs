@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
@@ -15,6 +16,24 @@ namespace Game.Editor.WorldEditorV2.Data
             Source = source ?? throw new ArgumentNullException(nameof(source));
             if ((long)source.Width * source.Depth > 4194304 || source.Width > 16384 || source.Depth > 16384)
                 throw new ArgumentException("Coastal preferences exceed the native-grid limit.");
+        }
+
+        internal static void WriteCheckpoint(CoastalPreferenceField field, BinaryWriter writer)
+        {
+            writer.Write(field != null);
+            if (field == null) return;
+            writer.Write(field.Version); writer.Write(field._values != null);
+            if (field._values != null) writer.Write(field._values);
+        }
+
+        internal static CoastalPreferenceField ReadCheckpoint(AlignedHeightfields source, BinaryReader reader)
+        {
+            if (!reader.ReadBoolean()) return null;
+            var version = reader.ReadInt32();
+            if (version < 0) throw new InvalidDataException("Invalid coastal preference version.");
+            var field = new CoastalPreferenceField(source) { Version = version };
+            if (reader.ReadBoolean()) field._values = WorldPipelineCheckpoints.ReadBytes(reader, checked(source.Width * source.Depth * 5));
+            return field;
         }
 
         public bool Paint(double x, double z, float radius, float strength, int kind, bool erase)

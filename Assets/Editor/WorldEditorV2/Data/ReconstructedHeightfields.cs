@@ -79,6 +79,35 @@ namespace Game.Editor.WorldEditorV2.Data
             MaxElevation = max;
         }
 
+        internal void WriteCheckpoint(BinaryWriter writer)
+        {
+            WorldPipelineCheckpoints.WriteFloats(writer, _elevation);
+            writer.Write(Scale);
+            writer.Write(Strength);
+            writer.Write(CorrectionLimit);
+            writer.Write(ProtectedLandSamples);
+            writer.Write(ModifiedLandSamples);
+            writer.Write(LimitedLandSamples);
+            writer.Write(MeanCorrection);
+            writer.Write(RMSCorrection);
+            writer.Write(MaxCorrection);
+            writer.Write(InputLandPeak);
+            writer.Write(OutputLandPeak);
+            writer.Write(RoughnessBefore);
+            writer.Write(RoughnessAfter);
+            writer.Write(EnvelopeRMS);
+            writer.Write(EnvelopeMax);
+            writer.Write(MinElevation);
+            writer.Write(MaxElevation);
+        }
+
+        internal static ReconstructedHeightfields ReadCheckpoint(DequantisedHeightfields input, BinaryReader reader)
+        {
+            var count = checked(input.Source.Width * input.Source.Depth);
+            if (count > MAX_SAMPLES) throw new InvalidDataException("Checkpoint grid exceeds native limit.");
+            return new ReconstructedHeightfields(input, WorldPipelineCheckpoints.ReadFloats(reader, count), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadSingle(), reader.ReadSingle());
+        }
+
         /// <summary>Gets the reconstructed elevation at the canonical native-grid coordinate.</summary>
         public float GetElevation(int x, int z)
         {

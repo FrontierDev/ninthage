@@ -1,6 +1,7 @@
 using Game.Editor.WorldEditorV2.Data;
 using Game.Editor.WorldEditorV2.Heightmaps;
 using System;
+using System.IO;
 using UnityEditor;
 using UnityEngine;
 
@@ -37,6 +38,20 @@ namespace Game.Editor.WorldEditorV2.Viewport
         {
             _centerX = Math.Clamp(_centerX, _definition.MinX, _definition.MinX + _definition.Width);
             _centerZ = Math.Clamp(_centerZ, _definition.MinZ, _definition.MinZ + _definition.Depth);
+        }
+
+        internal void WriteCheckpointView(BinaryWriter writer)
+        {
+            writer.Write(_centerX); writer.Write(_centerZ); writer.Write(_metresPerPixel);
+        }
+
+        internal void RestoreCheckpointView(double x, double z, double scale)
+        {
+            if (!double.IsFinite(x) || !double.IsFinite(z) || !double.IsFinite(scale) || scale < 0.125d)
+                throw new InvalidDataException("Invalid saved map framing.");
+            _centerX = x; _centerZ = z;
+            _metresPerPixel = Math.Min(scale, Math.Max(_definition.Width, _definition.Depth) * 4d);
+            ClampCenter();
         }
 
         private double FitScale(Rect rect) => Math.Max(_definition.Width / Math.Max(1, rect.width),

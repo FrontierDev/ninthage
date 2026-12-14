@@ -75,6 +75,60 @@ namespace Game.Editor.WorldEditorV2.Data
             Source = source; _classes = classes; OceanSamples = ocean; _nodes = nodes; _chains = chains;
         }
 
+        internal void WriteCheckpoint(BinaryWriter writer)
+        {
+            writer.Write(OceanSamples); writer.Write(_classes); writer.Write(_nodes.Length);
+            foreach (var node in _nodes)
+            {
+                writer.Write(node.A); writer.Write(node.B); writer.Write(node.N0);
+                writer.Write(node.N1); writer.Write(node.Chain); writer.Write(node.Arc);
+            }
+            writer.Write(_chains.Length);
+            foreach (var chain in _chains) { writer.Write(chain.Length); writer.Write(chain.Closed); }
+        }
+
+        internal static CoastlineProfiles ReadCheckpoint(AlignedHeightfields source, BinaryReader reader)
+        {
+            var count = checked(source.Width * source.Depth);
+            var ocean = reader.ReadInt32(); var classes = WorldPipelineCheckpoints.ReadBytes(reader, count);
+            var n = reader.ReadInt32();
+            if (n < 0 || n > MAX_CROSSINGS) throw new InvalidDataException("Invalid shoreline node count.");
+            var nodes = new Crossing[n];
+            for (var i = 0; i < n; i++)
+                nodes[i] = new Crossing { A = reader.ReadInt32(), B = reader.ReadInt32(), N0 = reader.ReadInt32(),
+                    N1 = reader.ReadInt32(), Chain = reader.ReadInt32(), Arc = reader.ReadDouble() };
+            var c = reader.ReadInt32();
+            if (c < 0 || c > n || (n > 0 && c == 0)) throw new InvalidDataException("Invalid shoreline chain count.");
+            var chains = new Chain[c];
+            for (var i = 0; i < c; i++) chains[i] = new Chain(reader.ReadDouble(), reader.ReadBoolean());
+            foreach (var node in nodes)
+                if ((uint)node.A >= (uint)count || (uint)node.B >= (uint)count
+                    || node.N0 < -1 || node.N0 >= n || node.N1 < -1 || node.N1 >= n
+                    || (uint)node.Chain >= (uint)c || !double.IsFinite(node.Arc))
+                    throw new InvalidDataException("Invalid shoreline topology checkpoint.");
+            return new CoastlineProfiles(source, classes, ocean, nodes, chains);
+        }
+
+        internal static void WritePlan(BinaryWriter writer, AutomaticPlan plan)
+        {
+            writer.Write(plan.Values.Length);
+            foreach (var v in plan.Values) { writer.Write(v.x); writer.Write(v.y); writer.Write(v.z); writer.Write(v.w); }
+            writer.Write(plan.Kinds);
+            for (var i = 0; i < KIND_COUNT; i++) writer.Write(plan.GetStretchCount(i));
+        }
+
+        internal AutomaticPlan ReadPlan(BinaryReader reader)
+        {
+            var count = reader.ReadInt32();
+            if (count != CrossingCount) throw new InvalidDataException("Coastline plan does not match topology.");
+            var values = new Vector4[count];
+            for (var i = 0; i < count; i++)
+                values[i] = new Vector4(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+            var kinds = WorldPipelineCheckpoints.ReadBytes(reader, count); var runs = new int[KIND_COUNT];
+            for (var i = 0; i < KIND_COUNT; i++) runs[i] = reader.ReadInt32();
+            return new AutomaticPlan(values, kinds, runs);
+        }
+
         internal byte[] CopyClasses() => (byte[])_classes.Clone();
 
         private static bool IsOcean(byte[] types, int i) => types[i] == CoastlineConditionedFields.OCEAN;

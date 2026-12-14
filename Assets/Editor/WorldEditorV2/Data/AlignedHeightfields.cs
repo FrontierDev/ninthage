@@ -47,6 +47,29 @@ namespace Game.Editor.WorldEditorV2.Data
             LandSamples = landSamples; MaskResampled = maskResampled;
         }
 
+        internal void WriteCheckpoint(BinaryWriter writer)
+        {
+            writer.Write(Width); writer.Write(Depth);
+            writer.Write(MinElevation);
+            writer.Write(MaxElevation);
+            writer.Write(LandSamples);
+            writer.Write(MaskResampled);
+            WorldPipelineCheckpoints.WriteFloats(writer, _elevation);
+            WorldPipelineCheckpoints.WriteFloats(writer, _land);
+        }
+
+        internal static AlignedHeightfields ReadCheckpoint(WorldAuthoringDefinition definition, BinaryReader reader)
+        {
+            var w = reader.ReadInt32(); var d = reader.ReadInt32();
+            var count = checked(w * d);
+            if (w != definition.SourceWidth || d != definition.SourceHeight || count > MAX_SAMPLES)
+                throw new InvalidDataException("Alignment checkpoint dimensions differ.");
+            var min = reader.ReadSingle(); var max = reader.ReadSingle();
+            var landCount = reader.ReadInt32(); var resampled = reader.ReadBoolean();
+            return new AlignedHeightfields(definition, WorldPipelineCheckpoints.ReadFloats(reader, count),
+                WorldPipelineCheckpoints.ReadFloats(reader, count), min, max, landCount, resampled);
+        }
+
         private int Index(int x, int z)
         {
             if ((uint)x >= (uint)Width || (uint)z >= (uint)Depth)

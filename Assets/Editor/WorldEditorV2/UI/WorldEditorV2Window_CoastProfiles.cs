@@ -154,7 +154,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 _showPreferences = EditorGUILayout.ToggleLeft("Show painted preferences", _showPreferences);
                 if (GUILayout.Button("Clear preferences") && _coastPreferences != null && _coastPreferences.Clear()) UpdatePreferenceOverlay();
             }
-            EditorGUILayout.LabelField("Preferences remain only while this aligned source is open. Colours blend where preferences overlap.", EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField("Preferences are saved with this aligned source in the local checkpoint cache. Colours blend where preferences overlap.", EditorStyles.wordWrappedLabel);
             for (var kind = 1; kind <= 5; kind++)
                 DrawSidebarMarker(CoastlineProfiles.KindColour(kind), COAST_KIND_NAMES[kind], _inspectorContentWidth);
             if (_coastFields == null) return;

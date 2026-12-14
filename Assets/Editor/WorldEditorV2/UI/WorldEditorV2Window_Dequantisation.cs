@@ -146,6 +146,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     preview = CreateCoastPreview(input, result);
                     difference = CreateDequantisationOverlay(result, false);
                     terraces = CreateDequantisationOverlay(result, true);
+                    Checkpoints.Save(WorldPipelineCheckpoints.DEQUANT, result.WriteCheckpoint);
                     ReleaseDequantisation();
                     _dequantisedFields = result;
                     _dequantisedPreview = preview;
@@ -153,6 +154,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     _dequantisedTerraces = terraces;
                     preview = difference = terraces = null;
                     _dequantisationView = 1;
+                    CheckpointPublished();
                 }
                 catch (Exception exception) { _dequantisationError = exception.Message; }
                 finally

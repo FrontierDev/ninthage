@@ -186,6 +186,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseWorld()
         {
+            SaveCheckpointView();
             ReleaseTerrainFeatures();
             ReleaseMask();
             _viewport?.CancelInteraction();
@@ -194,6 +195,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _provider?.Dispose();
             _provider = null;
             _viewport = null;
+            ClosePipelineCheckpoints();
         }
 
         private void OpenWorld()
@@ -214,6 +216,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 OpenMask();
                 OpenTerrainFeatures();
                 _needsFrame = true;
+                OpenPipelineCheckpoints();
             }
             catch (Exception exception) { _error = exception.Message; }
         }
@@ -323,6 +326,11 @@ namespace Game.Editor.WorldEditorV2.UI
                     var result = CoastlineConditionedFields.Build(source, draft, profiles, preferences);
                     preview = CreateCoastPreview(result);
                     overlay = CreateCoastProfileOverlay(profiles, result.Plan);
+                    Checkpoints.Save(WorldPipelineCheckpoints.COAST, writer =>
+                    {
+                        profiles.WriteCheckpoint(writer); CoastalPreferenceField.WriteCheckpoint(preferences, writer);
+                        result.WriteCheckpoint(writer);
+                    });
                     ReleaseCoastline();
                     if (_coastProfileOverlay != null) DestroyImmediate(_coastProfileOverlay);
                     _coastProfiles = profiles;
@@ -333,6 +341,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     preview = overlay = null;
                     _showCoastPreview = true;
                     _showCoastProfiles = false;
+                    CheckpointPublished();
                 }
                 catch (Exception exception) { _coastError = exception.Message; }
                 finally
@@ -407,9 +416,12 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (!_alignmentPending || _provider != source || _mask != mask || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     var fields = AlignedHeightfields.Build(source, mask);
                     var overlay = CreateAlignedMaskOverlay(fields);
+                    try { Checkpoints.Save(WorldPipelineCheckpoints.ALIGN, fields.WriteCheckpoint); }
+                    catch { DestroyImmediate(overlay); throw; }
                     ReleaseAlignedFields();
                     _alignedFields = fields;
                     _alignedMaskOverlay = overlay;
+                    CheckpointPublished();
                 }
                 catch (Exception exception) { _alignmentError = exception.Message; }
                 finally
@@ -497,8 +509,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 try
                 {
                     if (!_maskImportPending || _provider != provider || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    SaveCheckpointView();
                     ContinentMaskSource.Import(texture, flip, replace);
                     OpenMask();
+                    OpenPipelineCheckpoints();
                 }
                 catch (Exception exception)
                 {
@@ -620,6 +634,9 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.EndHorizontal();
             if (_alignmentPending) EditorGUILayout.LabelField("Alignment in progress.", EditorStyles.miniLabel);
             else if (_coastPending) EditorGUILayout.LabelField("Coastline preparation in progress.", EditorStyles.miniLabel);
+            if (!string.IsNullOrEmpty(_checkpointStatus))
+                EditorGUILayout.LabelField(_checkpointStatus, EditorStyles.wordWrappedMiniLabel);
+
             DrawPipelineProgress();
         }
 

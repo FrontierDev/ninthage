@@ -144,11 +144,13 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (!_resamplingPending || !ElevationCurrent || !ReferenceEquals(_reconstructedFields, input)
                         || spacing != _resamplingSpacing || cubic != (_resamplingMethod == 1)
                         || EditorApplication.isPlayingOrWillChangePlaymode) return;
-                    result = ResampledHeightfields.Build(input, definition, spacing, cubic,
-                        out var heights, out var types);
+                    using var checkpoint = Checkpoints.Begin(WorldPipelineCheckpoints.RESAMPLE);
+                    result = ResampledHeightfields.Build(input, definition, spacing, cubic, out var heights, out var types, checkpoint.DirectoryPath);
                     preview = CreateResampledPreview(result, heights, types, 1);
                     water = CreateResampledPreview(result, heights, types, 2);
                     blocks = CreateResampledPreview(result, heights, types, 3);
+                    checkpoint.Commit(writer => result.WriteCheckpoint(writer, heights, types));
+                    result.RetainCheckpoint();
                     ReleaseResampling();
                     _resampledFields = result;
                     _resampledPreview = preview;
@@ -157,6 +159,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     result = null;
                     preview = water = blocks = null;
                     _resamplingView = 1;
+                    CheckpointPublished();
                 }
                 catch (Exception exception) { _resamplingError = exception.Message; }
                 finally

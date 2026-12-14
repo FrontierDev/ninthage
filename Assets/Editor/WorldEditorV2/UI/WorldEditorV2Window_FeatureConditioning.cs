@@ -103,10 +103,14 @@ namespace Game.Editor.WorldEditorV2.UI
                         || !ReferenceEquals(_resampledFields, input)
                         || !ReferenceEquals(_featureDocument, document) || document.Revision != revision
                         || EditorApplication.isPlayingOrWillChangePlaymode) return;
-                    result = FeatureConditionedHeightfields.Build(input, document, revision, snapshot, useGpu);
+                    using var checkpoint = Checkpoints.Begin(WorldPipelineCheckpoints.FEATURES);
+                    result = FeatureConditionedHeightfields.Build(input, document, revision, snapshot, useGpu, checkpoint.DirectoryPath);
                     var overviewWatch = Stopwatch.StartNew();
-                    views = BuildConditionedOverview(result);
+                    views = BuildConditionedOverview(result, out var overviewPixels);
                     var overviewSeconds = overviewWatch.Elapsed.TotalSeconds;
+                    WriteCheckpointOverview(checkpoint.DirectoryPath, overviewPixels);
+                    checkpoint.Commit(writer => result.WriteCheckpoint(writer, overviewSeconds));
+                    result.RetainCheckpoint();
                     // Publish both before destroying anything belonging to the previous result.
                     var previous = _conditionedFields;
                     var previousViews = _conditionedViews;
@@ -122,6 +126,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     _featureMapView = 2;
                     DestroyFeatureTextures(previousViews);
                     previous?.Dispose();
+                    CheckpointPublished();
                 }
                 catch (Exception exception) { _featureApplyError = exception.Message; }
                 finally
@@ -280,12 +285,12 @@ namespace Game.Editor.WorldEditorV2.UI
             return lo;
         }
 
-        private static Texture2D[] BuildConditionedOverview(FeatureConditionedHeightfields result)
+        private static Texture2D[] BuildConditionedOverview(FeatureConditionedHeightfields result, out Color32[][] pixels)
         {
             var input = result.Input;
             var w = input.PreviewWidth;
             var d = input.PreviewDepth;
-            var pixels = FeaturePixels(checked(w * d));
+            pixels = FeaturePixels(checked(w * d));
             var xs = FeatureSampleIndices(input.Width, w);
             var zs = FeatureSampleIndices(input.Depth, d);
             const int BLOCK = ResampledHeightfields.BLOCK_SIZE;
@@ -305,6 +310,29 @@ namespace Game.Editor.WorldEditorV2.UI
                     RenderFeatureSamples(result, core, xs, zs, x0, x1, z0, z1, w, pixels);
                 }
             return CreateFeatureTextures(w, d, pixels);
+        }
+
+        private static void WriteCheckpointOverview(string directory, Color32[][] pixels)
+        {
+            WorldPipelineCheckpoints.WriteFile(System.IO.Path.Combine(directory, "overview.bin"), writer =>
+            {
+                var buffer = new byte[65536];
+                for (var view = 0; view < pixels.Length; view++)
+                {
+                    if (view == 1) continue;
+                    var values = pixels[view];
+                    for (var offset = 0; offset < values.Length;)
+                    {
+                        var count = Math.Min(buffer.Length / 4, values.Length - offset);
+                        for (var i = 0; i < count; i++)
+                        {
+                            var v = values[offset + i]; var k = i * 4;
+                            buffer[k] = v.r; buffer[k + 1] = v.g; buffer[k + 2] = v.b; buffer[k + 3] = v.a;
+                        }
+                        writer.Write(buffer, 0, count * 4); offset += count;
+                    }
+                }
+            });
         }
 
         private void QueueFeatureRegion()
@@ -604,7 +632,7 @@ namespace Game.Editor.WorldEditorV2.UI
             using (new EditorGUI.DisabledScope(!CanEditTerrainFeatures || HasFeatureDraft
                 || !FeatureConditioningCurrent || FeatureConditioningApproved))
                 if (GUILayout.Button(FeatureConditioningApproved ? "Approved" : "Approve applied terrain"))
-                    _featureApproved = true;
+                    ApproveFeatureCheckpoint();
             EditorGUILayout.HelpBox("Experimental constrained solve. Review real elevation, slope, curvature, profiles and summit plateaus before approval.",
                 MessageType.Info);
             if (_conditionedFields == null) return;

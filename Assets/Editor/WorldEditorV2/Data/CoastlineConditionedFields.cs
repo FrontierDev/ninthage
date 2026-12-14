@@ -92,6 +92,43 @@ namespace Game.Editor.WorldEditorV2.Data
             Plan = plan;
         }
 
+        internal static void WriteSettings(BinaryWriter writer, Settings value)
+        {
+            writer.Write(value.Sea); writer.Write(value.Freeboard); writer.Write(value.LandWidth);
+            writer.Write(value.OffshoreDepth); writer.Write(value.ShelfWidth); writer.Write(value.DeepOceanDepth);
+        }
+
+        internal static Settings ReadSettings(BinaryReader reader, bool validate = true)
+        {
+            var value = new Settings(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+            if (validate) value.Validate();
+            return value;
+        }
+
+        internal void WriteCheckpoint(BinaryWriter writer)
+        {
+            WriteSettings(writer, Applied);
+            writer.Write(OceanSamples);
+            writer.Write(InlandWaterSamples);
+            writer.Write(RaisedLandSamples);
+            writer.Write(LowLandSamples);
+            writer.Write(MaxLandUplift);
+            writer.Write(MinElevation);
+            writer.Write(MaxElevation);
+            WorldPipelineCheckpoints.WriteFloats(writer, _elevation); WorldPipelineCheckpoints.WriteFloats(writer, _distance);
+            writer.Write(_waterClass); CoastlineProfiles.WritePlan(writer, Plan);
+        }
+
+        internal static CoastlineConditionedFields ReadCheckpoint(AlignedHeightfields source, CoastlineProfiles profiles, BinaryReader reader)
+        {
+            var count = checked(source.Width * source.Depth); var settings = ReadSettings(reader);
+            var ocean = reader.ReadInt32(); var inland = reader.ReadInt32(); var raised = reader.ReadInt32(); var low = reader.ReadInt32();
+            var uplift = reader.ReadSingle(); var min = reader.ReadSingle(); var max = reader.ReadSingle();
+            var elevation = WorldPipelineCheckpoints.ReadFloats(reader, count); var distance = WorldPipelineCheckpoints.ReadFloats(reader, count);
+            var water = WorldPipelineCheckpoints.ReadBytes(reader, count); var plan = profiles.ReadPlan(reader);
+            return new CoastlineConditionedFields(source, settings, elevation, distance, water, ocean, inland, raised, low, uplift, min, max, plan);
+        }
+
         private int Index(int x, int z)
         {
             if ((uint)x >= (uint)Source.Width || (uint)z >= (uint)Source.Depth)

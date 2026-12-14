@@ -1,0 +1,323 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using UnityEditor;
+using UnityEngine;
+
+namespace Game.Editor.WorldEditorV2.Data
+{
+    internal sealed class WorldPipelineCheckpoints : IDisposable
+    {
+        internal const int ALIGN = 0, COAST = 1, DEQUANT = 2, RECONSTRUCT = 3, RESAMPLE = 4, FEATURES = 5;
+        private const int FORMAT = 1;
+        // Increment the affected stage if its algorithm, record layout or
+        // interpretation of its upstream result changes.
+        private static readonly int[] VERSIONS = { 1, 1, 1, 1, 1, 1 };
+        private const int MAX_FILES = 1000000;
+        private readonly string _root;
+        private readonly FileStream _lease;
+        private List<Entry> _entries = new();
+        private int _prefix;
+        private bool _approved, _indexValid = true;
+        internal string Warning { get; private set; }
+        internal string AlignmentKey => _prefix > 0 ? _entries[0].ID : "";
+        internal string LastKey => _prefix > 0 ? _entries[_prefix - 1].ID : "";
+        internal bool Approved => _prefix == VERSIONS.Length && _approved;
+        internal int Count => _prefix;
+
+        private sealed class Entry
+        {
+            internal string ID, Digest;
+            internal int Version;
+        }
+
+        internal static string HashFile(string path)
+        {
+            using var stream = File.OpenRead(path);
+            using var sha = SHA256.Create();
+            return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+        }
+
+        internal static string HashText(string text)
+        {
+            using var sha = SHA256.Create();
+            return BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(text)))
+                .Replace("-", "").ToLowerInvariant();
+        }
+
+        internal WorldPipelineCheckpoints(string sourceDirectory, string maskName)
+        {
+            if (!BitConverter.IsLittleEndian) throw new PlatformNotSupportedException("Checkpoint storage requires little-endian.");
+            var key = HashText(HashFile(Path.Combine(sourceDirectory, "world.json")) + ":"
+                + HashFile(Path.Combine(sourceDirectory, "heightmap.f32")) + ":"
+                + HashFile(Path.Combine(sourceDirectory, maskName)));
+            _root = Path.GetFullPath(Path.Combine("Library", "WorldEditorV2", "Checkpoints", key));
+            Directory.CreateDirectory(_root);
+            _lease = new FileStream(Path.Combine(_root, "writer.lock"), FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None);
+            try
+            {
+                var index = Path.Combine(_root, "index.bin");
+                if (!File.Exists(index)) return;
+                ReadFile(index, reader =>
+                {
+                    if (reader.ReadInt32() != FORMAT) throw new InvalidDataException("Checkpoint index format changed.");
+                    var count = reader.ReadInt32();
+                    if (count < 0 || count > VERSIONS.Length) throw new InvalidDataException("Invalid checkpoint count.");
+                    for (var i = 0; i < count; i++)
+                    {
+                        var id = reader.ReadString(); var version = reader.ReadInt32(); var digest = reader.ReadString();
+                        if (!Guid.TryParseExact(id, "N", out _) || digest.Length != 64)
+                            throw new InvalidDataException("Invalid checkpoint identity.");
+                        _entries.Add(new Entry { ID = id, Version = version, Digest = digest });
+                    }
+                    _approved = reader.ReadBoolean() && count == VERSIONS.Length;
+                });
+            }
+            catch (Exception exception)
+            {
+                _entries.Clear(); _approved = false; _indexValid = false;
+                Warning = "Checkpoint index unavailable: " + exception.Message;
+            }
+        }
+
+        private string StagePath(int stage, string id) => Path.Combine(_root, $"s{stage}_{id}");
+
+        internal static void ReadFile(string path, Action<BinaryReader> read)
+        {
+            using var reader = new BinaryReader(File.OpenRead(path));
+            read(reader);
+            if (reader.BaseStream.Position != reader.BaseStream.Length)
+                throw new InvalidDataException("Unexpected trailing checkpoint data.");
+        }
+
+        internal static void WriteFile(string path, Action<BinaryWriter> write)
+        {
+            using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            using var writer = new BinaryWriter(stream);
+            write(writer); writer.Flush(); stream.Flush(true);
+        }
+
+        private void ReplaceFile(string name, Action<BinaryWriter> write)
+        {
+            var target = Path.Combine(_root, name);
+            var temp = Path.Combine(_root, Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                WriteFile(temp, write);
+                if (File.Exists(target)) File.Replace(temp, target, null);
+                else File.Move(temp, target);
+            }
+            finally
+            {
+                if (File.Exists(temp))
+                    try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        private void WriteIndex(List<Entry> entries, bool approved)
+        {
+            ReplaceFile("index.bin", writer =>
+            {
+                writer.Write(FORMAT); writer.Write(entries.Count);
+                foreach (var e in entries) { writer.Write(e.ID); writer.Write(e.Version); writer.Write(e.Digest); }
+                writer.Write(approved);
+            });
+        }
+
+        private static void Progress(string message, int index, int count)
+        {
+            if (EditorUtility.DisplayCancelableProgressBar("Terrain checkpoints", message,
+                index / (float)Math.Max(1, count)))
+                throw new OperationCanceledException("Checkpoint operation canceled.");
+        }
+
+        internal string OpenNext(int stage)
+        {
+            if (stage != _prefix) throw new InvalidOperationException("Checkpoint restoration order mismatch.");
+            if (stage >= _entries.Count) return null;
+            var entry = _entries[stage];
+            if (entry.Version != VERSIONS[stage])
+                throw new InvalidDataException("Checkpoint algorithm or format version changed.");
+            var directory = StagePath(stage, entry.ID);
+            var catalog = Path.Combine(directory, "catalog.bin");
+            if (HashFile(catalog) != entry.Digest) throw new InvalidDataException("Checkpoint catalog checksum mismatch.");
+            ReadFile(catalog, reader =>
+            {
+                var count = reader.ReadInt32();
+                if (count <= 0 || count > MAX_FILES) throw new InvalidDataException("Invalid checkpoint file count.");
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                for (var i = 0; i < count; i++)
+                {
+                    var name = reader.ReadString(); var length = reader.ReadInt64(); var hash = reader.ReadString();
+                    if (name != Path.GetFileName(name) || name == "." || name == ".." || name == "catalog.bin"
+                        || !names.Add(name) || length < 0 || hash.Length != 64)
+                        throw new InvalidDataException("Invalid checkpoint catalog entry.");
+                    var path = Path.Combine(directory, name);
+                    if ((i & 15) == 0) Progress("Verify " + name, i, count);
+                    if (!File.Exists(path) || new FileInfo(path).Length != length || HashFile(path) != hash)
+                        throw new InvalidDataException("Missing or damaged checkpoint file: " + name);
+                }
+                if (!names.Contains("state.bin") || Directory.GetFiles(directory).Length != count + 1
+                    || Directory.GetDirectories(directory).Length != 0)
+                    throw new InvalidDataException("Checkpoint directory does not match catalog.");
+            });
+            return directory;
+        }
+
+        internal void Accept(int stage)
+        {
+            if (stage != _prefix || stage >= _entries.Count)
+                throw new InvalidOperationException("Checkpoint restoration order mismatch.");
+            _prefix++;
+        }
+
+        internal sealed class Transaction : IDisposable
+        {
+            private readonly WorldPipelineCheckpoints _owner;
+            internal readonly int Stage;
+            internal readonly string ID;
+            internal string DirectoryPath { get; }
+            private bool _committed;
+
+            internal Transaction(WorldPipelineCheckpoints owner, int stage)
+            {
+                _owner = owner; Stage = stage; ID = Guid.NewGuid().ToString("N");
+                DirectoryPath = owner.StagePath(stage, ID);
+                Directory.CreateDirectory(DirectoryPath);
+            }
+
+            internal void Commit(Action<BinaryWriter> write)
+            {
+                if (_committed) throw new InvalidOperationException("Checkpoint already committed.");
+                try
+                {
+                    WriteFile(Path.Combine(DirectoryPath, "state.bin"), write);
+                    _owner.Commit(this);
+                    _committed = true;
+                }
+                finally { EditorUtility.ClearProgressBar(); }
+            }
+
+            public void Dispose()
+            {
+                if (!_committed) DeleteOwnedDirectory(DirectoryPath);
+            }
+        }
+
+        internal Transaction Begin(int stage)
+        {
+            if (stage < 0 || stage >= VERSIONS.Length || stage > _prefix)
+                throw new InvalidOperationException("Checkpoint upstream has not been restored or committed.");
+            return new Transaction(this, stage);
+        }
+
+        internal void Save(int stage, Action<BinaryWriter> write)
+        {
+            using var transaction = Begin(stage);
+            transaction.Commit(write);
+        }
+
+        private void Commit(Transaction transaction)
+        {
+            var files = Directory.GetFiles(transaction.DirectoryPath);
+            Array.Sort(files, StringComparer.Ordinal);
+            if (files.Length == 0 || files.Length > MAX_FILES) throw new IOException("Invalid checkpoint file count.");
+            var catalog = Path.Combine(transaction.DirectoryPath, "catalog.bin");
+            WriteFile(catalog, writer =>
+            {
+                writer.Write(files.Length);
+                for (var i = 0; i < files.Length; i++)
+                {
+                    var path = files[i];
+                    if ((i & 15) == 0) Progress("Seal " + Path.GetFileName(path), i, files.Length);
+                    writer.Write(Path.GetFileName(path)); writer.Write(new FileInfo(path).Length); writer.Write(HashFile(path));
+                }
+            });
+            var next = _entries.GetRange(0, transaction.Stage);
+            next.Add(new Entry { ID = transaction.ID, Version = VERSIONS[transaction.Stage], Digest = HashFile(catalog) });
+            WriteIndex(next, false);
+            _entries = next; _prefix = next.Count; _approved = false; _indexValid = true; Warning = null;
+        }
+
+        internal void Approve()
+        {
+            if (_prefix != VERSIONS.Length) throw new InvalidOperationException("No complete checkpoint to approve.");
+            WriteIndex(_entries, true); _approved = true;
+        }
+
+        internal void SaveView(Action<BinaryWriter> write) => ReplaceFile("view.bin", write);
+        internal void ReadView(Action<BinaryReader> read)
+        {
+            var path = Path.Combine(_root, "view.bin");
+            if (File.Exists(path)) ReadFile(path, read);
+        }
+
+        private static void DeleteOwnedDirectory(string path)
+        {
+            try { if (Directory.Exists(path)) Directory.Delete(path, true); }
+            catch (Exception exception) { Debug.LogWarning("Could not remove terrain checkpoint: " + exception.Message); }
+        }
+
+        internal void Prune()
+        {
+            if (!_indexValid) return;
+            try
+            {
+                var keep = new HashSet<string>(StringComparer.Ordinal);
+                for (var i = 0; i < _entries.Count; i++) keep.Add(StagePath(i, _entries[i].ID));
+                foreach (var path in Directory.GetDirectories(_root))
+                {
+                    var name = Path.GetFileName(path);
+                    if (name.Length != 35 || name[0] != 's' || name[1] < '0' || name[1] > '5'
+                        || name[2] != '_' || !Guid.TryParseExact(name.Substring(3), "N", out _)
+                        || keep.Contains(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
+                    DeleteOwnedDirectory(path);
+                }
+            }
+            catch (Exception exception) { Debug.LogWarning("Terrain checkpoint cleanup: " + exception.Message); }
+        }
+
+        public void Dispose() => _lease.Dispose();
+
+        internal static void WriteFloats(BinaryWriter writer, float[] values)
+        {
+            var buffer = new byte[65536];
+            var length = checked(values.Length * sizeof(float));
+            for (var offset = 0; offset < length;)
+            {
+                var count = Math.Min(buffer.Length, length - offset);
+                Buffer.BlockCopy(values, offset, buffer, 0, count);
+                writer.Write(buffer, 0, count); offset += count;
+            }
+        }
+
+        internal static float[] ReadFloats(BinaryReader reader, int count)
+        {
+            if (count < 0 || count > 16777216) throw new InvalidDataException("Invalid native/preview sample count.");
+            var values = new float[count]; var buffer = new byte[65536];
+            var length = checked(count * sizeof(float));
+            for (var offset = 0; offset < length;)
+            {
+                var n = Math.Min(buffer.Length, length - offset);
+                for (var read = 0; read < n;)
+                {
+                    var step = reader.Read(buffer, read, n - read);
+                    if (step == 0) throw new EndOfStreamException();
+                    read += step;
+                }
+                Buffer.BlockCopy(buffer, 0, values, offset, n); offset += n;
+            }
+            return values;
+        }
+
+        internal static byte[] ReadBytes(BinaryReader reader, int count)
+        {
+            if (count < 0 || count > 83886080) throw new InvalidDataException("Invalid byte plane size.");
+            var values = reader.ReadBytes(count);
+            if (values.Length != count) throw new EndOfStreamException();
+            return values;
+        }
+    }
+}

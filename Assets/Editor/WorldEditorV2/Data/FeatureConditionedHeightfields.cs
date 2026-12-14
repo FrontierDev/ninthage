@@ -17,8 +17,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const long MAX_TOTAL_SAMPLES = 8388608L;
         private readonly string _directory;
         private readonly Patch[] _patches;
+        private readonly double _checkpointSumSquares;
         private readonly SummitReport[] _reports;
-        private bool _disposed;
+        private bool _disposed, _retainedCheckpoint;
 
         private sealed class Group
         {
@@ -105,6 +106,7 @@ namespace Game.Editor.WorldEditorV2.Data
             GpuDispatches = metrics.Gpu.Dispatches;
             PayloadBytes = metrics.Payload;
             MaxAbsCorrection = maxCorrection;
+            _checkpointSumSquares = metrics.SumSquares;
             RMSCorrection = Math.Sqrt(metrics.SumSquares / input.SampleCount);
             AllowedRMSCorrection = metrics.Allowed == 0 ? 0d : Math.Sqrt(metrics.SumSquares / metrics.Allowed);
             MinElevation = metrics.Min;
@@ -115,6 +117,67 @@ namespace Game.Editor.WorldEditorV2.Data
             MaxAbsBaseCurvature = metrics.BaseCurvature;
             MaxAbsModifiedCurvature = metrics.ModifiedCurvature;
             MaxCurvatureChange = metrics.CurvatureChange;
+        }
+
+        internal void RetainCheckpoint() => _retainedCheckpoint = true;
+
+        internal void WriteCheckpoint(BinaryWriter writer, double overviewSeconds)
+        {
+            writer.Write(Document.CheckpointFingerprint()); writer.Write(Revision); writer.Write(overviewSeconds);
+            writer.Write(AllowedSamples); writer.Write(ModifiedSamples); writer.Write(Iterations); writer.Write(PayloadBytes); writer.Write(UsedGpu); writer.Write(BuildSeconds); writer.Write(SolveSeconds); writer.Write(DiskSeconds); writer.Write(GpuUploadSeconds); writer.Write(GpuBatchSeconds); writer.Write(GpuCorrectionReadSeconds); writer.Write(GpuRefinements); writer.Write(GpuBatches); writer.Write(GpuDispatches); writer.Write(MinElevation); writer.Write(MaxElevation); writer.Write(MaxBaseSlope); writer.Write(MaxModifiedSlope); writer.Write(MaxSlopeChange); writer.Write(MaxAbsBaseCurvature); writer.Write(MaxAbsModifiedCurvature); writer.Write(MaxCurvatureChange); writer.Write(MaxAbsCorrection); writer.Write(_checkpointSumSquares);
+            writer.Write(_patches.Length);
+            foreach (var p in _patches)
+            { writer.Write(p.Bounds.x); writer.Write(p.Bounds.y); writer.Write(p.Bounds.width); writer.Write(p.Bounds.height); }
+            writer.Write(_reports.Length);
+            foreach (var p in _reports)
+            { writer.Write(p.ID); writer.Write(p.Name); writer.Write(p.Target); writer.Write(p.Achieved); writer.Write(p.NeighbourhoodMaximum); writer.Write(p.PlateauSamples); writer.Write(p.ModifiedSamples); }
+        }
+
+        internal static FeatureConditionedHeightfields ReadCheckpoint(ResampledHeightfields input,
+            TerrainFeatureDocument document, string directory, BinaryReader reader, out double overviewSeconds)
+        {
+            var fingerprint = reader.ReadString(); var revision = reader.ReadInt64();
+            if (document == null || document.Revision != revision || document.CheckpointFingerprint() != fingerprint)
+                throw new InvalidDataException("Saved terrain feature definitions changed; reapply terrain features.");
+            overviewSeconds = reader.ReadDouble();
+            var metrics = new Metrics
+            {
+                Allowed = reader.ReadInt64(), Modified = reader.ReadInt64(), Iterations = reader.ReadInt64(),
+                Payload = reader.ReadInt64(), UseGpu = reader.ReadBoolean(), BuildSeconds = reader.ReadDouble(),
+                SolveSeconds = reader.ReadDouble(), DiskSeconds = reader.ReadDouble()
+            };
+            metrics.Gpu.UploadSeconds = reader.ReadDouble(); metrics.Gpu.BatchSeconds = reader.ReadDouble();
+            metrics.Gpu.CorrectionReadSeconds = reader.ReadDouble(); metrics.Gpu.Refinements = reader.ReadInt64();
+            metrics.Gpu.Batches = reader.ReadInt64(); metrics.Gpu.Dispatches = reader.ReadInt64();
+            metrics.Min = reader.ReadSingle(); metrics.Max = reader.ReadSingle();
+            metrics.BaseSlope = reader.ReadSingle(); metrics.ModifiedSlope = reader.ReadSingle(); metrics.SlopeChange = reader.ReadSingle();
+            metrics.BaseCurvature = reader.ReadSingle(); metrics.ModifiedCurvature = reader.ReadSingle(); metrics.CurvatureChange = reader.ReadSingle();
+            var maxCorrection = reader.ReadSingle(); metrics.SumSquares = reader.ReadDouble();
+            var count = reader.ReadInt32();
+            if (count < 0 || count > MAX_SUMMITS) throw new InvalidDataException("Invalid feature patch count.");
+            var patches = new Patch[count]; long payload = 0;
+            for (var i = 0; i < count; i++)
+            {
+                var x = reader.ReadInt32(); var z = reader.ReadInt32(); var w = reader.ReadInt32(); var d = reader.ReadInt32();
+                var samples = (long)w * d;
+                if (x < 0 || z < 0 || w <= 0 || d <= 0 || (long)x + w > input.Width || (long)z + d > input.Depth
+                    || samples > SummitConstraintSolver.MAX_REGION_SAMPLES)
+                    throw new InvalidDataException("Invalid feature patch rectangle.");
+                var bounds = new RectInt(x, z, w, d);
+                for (var j = 0; j < i; j++)
+                    if (bounds.Overlaps(patches[j].Bounds)) throw new InvalidDataException("Overlapping feature patches.");
+                var path = Path.Combine(directory, $"p_{i}.bin");
+                if (new FileInfo(path).Length != samples * 5L) throw new InvalidDataException("Invalid feature patch length.");
+                payload += samples * 5L; patches[i] = new Patch(bounds, path);
+            }
+            if (payload != metrics.Payload || payload > MAX_TOTAL_SAMPLES * 5L)
+                throw new InvalidDataException("Feature checkpoint payload mismatch.");
+            var reportCount = reader.ReadInt32();
+            if (reportCount < 0 || reportCount > MAX_SUMMITS) throw new InvalidDataException("Invalid summit report count.");
+            var reports = new SummitReport[reportCount];
+            for (var i = 0; i < reportCount; i++) reports[i] = new SummitReport(reader.ReadString(), reader.ReadString(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadInt32(), reader.ReadInt64());
+            return new FeatureConditionedHeightfields(input, document, revision, directory, patches, reports, metrics, maxCorrection)
+            { _retainedCheckpoint = true };
         }
 
         public SummitReport GetSummitReport(int index) => _reports[index];
@@ -135,7 +198,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             if (_disposed) return;
             _disposed = true;
-            DeleteDirectory(_directory);
+            if (!_retainedCheckpoint) DeleteDirectory(_directory);
         }
 
         private static RectInt BoundsFor(ResampledHeightfields input, TerrainFeatureDefinition summit)
@@ -466,7 +529,8 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         public static FeatureConditionedHeightfields Build(ResampledHeightfields input,
-            TerrainFeatureDocument document, long revision, TerrainFeatureDefinition[] summits, bool useGpu = false)
+            TerrainFeatureDocument document, long revision, TerrainFeatureDefinition[] summits, bool useGpu = false,
+            string checkpointDirectory = null)
         {
             var buildWatch = Stopwatch.StartNew();
             if (input == null || document == null || summits == null || document.Revision != revision)
@@ -493,8 +557,8 @@ namespace Game.Editor.WorldEditorV2.Data
             long required = 64L * 1024L * 1024L;
             foreach (var group in groups) required += (long)group.Bounds.width * group.Bounds.height * 5L;
             var root = Path.Combine(Path.GetTempPath(), "NinthAge.WorldEditorV2.FeatureConditioning");
-            var directory = Path.Combine(root, Guid.NewGuid().ToString("N"));
-            if (new DriveInfo(Path.GetPathRoot(directory)).AvailableFreeSpace < required)
+            var directory = checkpointDirectory ?? Path.Combine(root, Guid.NewGuid().ToString("N"));
+            if (new DriveInfo(Path.GetPathRoot(Path.GetFullPath(directory))).AvailableFreeSpace < required)
                 throw new IOException("Insufficient disk space for feature conditioning.");
             var patches = new List<Patch>();
             var reports = new List<SummitReport>();

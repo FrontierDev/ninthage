@@ -121,12 +121,14 @@ namespace Game.Editor.WorldEditorV2.UI
                     var result = ReconstructedHeightfields.Build(input, scale, strength, limit);
                     preview = CreateCoastPreview(input.Input, input, result);
                     difference = CreateElevationDifference(result);
+                    Checkpoints.Save(WorldPipelineCheckpoints.RECONSTRUCT, result.WriteCheckpoint);
                     ReleaseElevationReconstruction();
                     _reconstructedFields = result;
                     _reconstructedPreview = preview;
                     _reconstructedDifference = difference;
                     preview = difference = null;
                     _elevationView = 1;
+                    CheckpointPublished();
                 }
                 catch (Exception exception) { _reconstructionError = exception.Message; }
                 finally

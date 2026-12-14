@@ -15,7 +15,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const byte OCEAN = CoastlineConditionedFields.OCEAN;
         private const byte LAKE = CoastlineConditionedFields.INLAND_WATER;
         private readonly string _directory;
-        private bool _disposed;
+        private bool _disposed, _retainedCheckpoint;
 
         public ReconstructedHeightfields Input { get; }
         public WorldAuthoringDefinition Definition { get; }
@@ -60,6 +60,38 @@ namespace Game.Editor.WorldEditorV2.Data
             MaxElevation = max;
         }
 
+        internal void RetainCheckpoint() => _retainedCheckpoint = true;
+
+        internal void WriteCheckpoint(BinaryWriter writer, float[] previewElevation, byte[] previewTypes)
+        {
+            writer.Write(Spacing); writer.Write(Cubic); writer.Write(Width); writer.Write(Depth); writer.Write(PreviewWidth); writer.Write(PreviewDepth); writer.Write(LandSamples); writer.Write(OceanSamples); writer.Write(LowLandSamples); writer.Write(MixedSamples); writer.Write(MinElevation); writer.Write(MaxElevation);
+            WorldPipelineCheckpoints.WriteFloats(writer, previewElevation); writer.Write(previewTypes);
+        }
+
+        internal static ResampledHeightfields ReadCheckpoint(ReconstructedHeightfields input, WorldAuthoringDefinition definition,
+            string directory, BinaryReader reader, out float[] heights, out byte[] types)
+        {
+            var spacing = reader.ReadInt32(); var cubic = reader.ReadBoolean();
+            var width = reader.ReadInt32(); var depth = reader.ReadInt32();
+            var pw = reader.ReadInt32(); var pd = reader.ReadInt32();
+            GetDimensions(definition, spacing, out var w, out var d);
+            if (width != w || depth != d || pw < 2 || pd < 2 || pw > 2048 || pd > 2048
+                || pw > SystemInfo.maxTextureSize || pd > SystemInfo.maxTextureSize)
+                throw new InvalidDataException("Invalid resampled checkpoint dimensions.");
+            var result = new ResampledHeightfields(input, definition, spacing, cubic, width, depth, directory,
+                pw, pd, reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadInt64(), reader.ReadSingle(), reader.ReadSingle()) { _retainedCheckpoint = true };
+            for (var bz = 0; bz < result.BlocksZ; bz++)
+                for (var bx = 0; bx < result.BlocksX; bx++)
+                {
+                    var bw = Math.Min(BLOCK_SIZE, width - bx * BLOCK_SIZE);
+                    var bd = Math.Min(BLOCK_SIZE, depth - bz * BLOCK_SIZE);
+                    if (new FileInfo(BlockPath(directory, bx, bz)).Length != (long)bw * bd * 5L)
+                        throw new InvalidDataException("Resampled checkpoint block length mismatch.");
+                }
+            heights = WorldPipelineCheckpoints.ReadFloats(reader, checked(pw * pd)); types = WorldPipelineCheckpoints.ReadBytes(reader, heights.Length);
+            return result;
+        }
+
         public static void GetDimensions(WorldAuthoringDefinition definition, int spacing,
             out int width, out int depth)
         {
@@ -102,7 +134,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             if (_disposed) return;
             _disposed = true;
-            DeleteDirectory(_directory);
+            if (!_retainedCheckpoint) DeleteDirectory(_directory);
         }
 
         private static void ReadExactly(Stream stream, byte[] buffer, int count)
@@ -167,6 +199,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 FileAccess.Write, FileShare.None, 65536, FileOptions.SequentialScan);
             stream.Write(bytes, 0, count * 4);
             stream.Write(types, 0, count);
+            stream.Flush(true);
         }
 
         private static int[] PreviewIndices(int count, int resolution)
@@ -210,7 +243,7 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>Builds a complete unpublished disk result and bounded preview samples.</summary>
         public static ResampledHeightfields Build(ReconstructedHeightfields input,
             WorldAuthoringDefinition definition, int spacing, bool cubic,
-            out float[] previewElevation, out byte[] previewTypes)
+            out float[] previewElevation, out byte[] previewTypes, string checkpointDirectory = null)
         {
             if (input == null) throw new ArgumentNullException(nameof(input));
             if (!BitConverter.IsLittleEndian)
@@ -234,7 +267,8 @@ namespace Game.Editor.WorldEditorV2.Data
             previewTypes = new byte[pw * pd];
 
             var root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "NinthAge.WorldEditorV2.Resampling"));
-            var directory = Path.Combine(root, Guid.NewGuid().ToString("N"));
+            var directory = checkpointDirectory ?? Path.Combine(root, Guid.NewGuid().ToString("N"));
+            root = Path.GetFullPath(directory);
             var required = checked((long)width * depth * 5L);
             var drive = new DriveInfo(Path.GetPathRoot(root));
             if (drive.AvailableFreeSpace < required + 64L * 1024L * 1024L)

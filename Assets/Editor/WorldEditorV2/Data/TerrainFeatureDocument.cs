@@ -137,6 +137,8 @@ namespace Game.Editor.WorldEditorV2.Data
             public TerrainFeatureDefinition[] features;
         }
 
+        internal string CheckpointFingerprint() => WorldPipelineCheckpoints.HashText(_savedText == null ? "absent" : "saved:" + _savedText);
+
         public long Revision => _revision;
         public int Count => _features.Length;
         public string PathOnDisk => _path;

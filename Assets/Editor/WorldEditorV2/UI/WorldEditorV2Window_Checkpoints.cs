@@ -1,0 +1,230 @@
+using System;
+using System.IO;
+using Game.Editor.WorldEditorV2.Data;
+using Game.Editor.WorldEditorV2.Heightmaps;
+using UnityEditor;
+using UnityEngine;
+
+namespace Game.Editor.WorldEditorV2.UI
+{
+    public sealed partial class WorldEditorV2Window
+    {
+        private WorldPipelineCheckpoints _checkpoints;
+        private string _checkpointStatus;
+        private WorldPipelineCheckpoints Checkpoints => _checkpoints
+            ?? throw new InvalidOperationException("Terrain checkpoint storage unavailable; reopen world.");
+
+        private void OpenPipelineCheckpoints()
+        {
+            ClosePipelineCheckpoints();
+            _checkpointStatus = null;
+            if (!ImportComplete) return;
+            try
+            {
+                _checkpoints = new WorldPipelineCheckpoints(WorldAuthoringDefinition.DATA_PATH, ContinentMaskSource.FILE_NAME);
+                RestorePipelineCheckpoints();
+            }
+            catch (Exception exception) { _checkpointStatus = "Checkpoint open failed: " + exception.Message; }
+            finally { EditorUtility.ClearProgressBar(); }
+        }
+
+        private void ClosePipelineCheckpoints()
+        {
+            if (_checkpoints == null) return;
+            _checkpoints.Prune(); _checkpoints.Dispose(); _checkpoints = null;
+        }
+
+        private bool RestoreStage(int stage, Action<string> restore, Action release)
+        {
+            try
+            {
+                var path = Checkpoints.OpenNext(stage);
+                if (path == null) return false;
+                restore(path); Checkpoints.Accept(stage); return true;
+            }
+            catch (Exception exception)
+            {
+                release();
+                _checkpointStatus = $"Checkpoint {stage + 1} not restored: {exception.Message}";
+                return false;
+            }
+        }
+
+        private static void ReadState(string path, Action<BinaryReader> read)
+            => WorldPipelineCheckpoints.ReadFile(Path.Combine(path, "state.bin"), read);
+
+        private void RestorePipelineCheckpoints()
+        {
+            _checkpointStatus = Checkpoints.Warning;
+            try
+            {
+                if (!RestoreStage(0, path =>
+                {
+                    ReadState(path, reader => _alignedFields = AlignedHeightfields.ReadCheckpoint(_provider.Definition, reader));
+                    _alignedMaskOverlay = CreateAlignedMaskOverlay(_alignedFields);
+                }, ReleaseAlignedFields)) return;
+                if (!RestoreStage(1, path =>
+                {
+                    ReadState(path, reader =>
+                    {
+                        _coastProfiles = CoastlineProfiles.ReadCheckpoint(_alignedFields, reader);
+                        _coastPreferences = CoastalPreferenceField.ReadCheckpoint(_alignedFields, reader);
+                        _coastFields = CoastlineConditionedFields.ReadCheckpoint(_alignedFields, _coastProfiles, reader);
+                    });
+                    SetCoastDraft(_coastFields.Applied);
+                    _appliedPreferenceVersion = _coastPreferences?.Version ?? 0;
+                    _coastPreview = CreateCoastPreview(_coastFields);
+                    _coastProfileOverlay = CreateCoastProfileOverlay(_coastProfiles, _coastFields.Plan);
+                    if (_coastPreferences != null) UpdatePreferenceOverlay();
+                }, () => { ReleaseCoastProfiles(); ReleaseCoastline(); })) return;
+                if (!RestoreStage(2, path =>
+                {
+                    ReadState(path, reader => _dequantisedFields = DequantisedHeightfields.ReadCheckpoint(_coastFields, reader));
+                    _dequantisationStrength = _dequantisedFields.Strength;
+                    _dequantisedPreview = CreateCoastPreview(_coastFields, _dequantisedFields);
+                    _dequantisedDifference = CreateDequantisationOverlay(_dequantisedFields, false);
+                    _dequantisedTerraces = CreateDequantisationOverlay(_dequantisedFields, true);
+                }, ReleaseDequantisation)) return;
+                if (!RestoreStage(3, path =>
+                {
+                    ReadState(path, reader => _reconstructedFields = ReconstructedHeightfields.ReadCheckpoint(_dequantisedFields, reader));
+                    _reconstructionScale = _reconstructedFields.Scale;
+                    _reconstructionStrength = _reconstructedFields.Strength;
+                    _reconstructionLimit = _reconstructedFields.CorrectionLimit;
+                    _reconstructedPreview = CreateCoastPreview(_coastFields, _dequantisedFields, _reconstructedFields);
+                    _reconstructedDifference = CreateElevationDifference(_reconstructedFields);
+                }, ReleaseElevationReconstruction)) return;
+                if (!RestoreStage(4, path =>
+                {
+                    ReadState(path, reader =>
+                    {
+                        _resampledFields = ResampledHeightfields.ReadCheckpoint(_reconstructedFields, _provider.Definition,
+                            path, reader, out var heights, out var types);
+                        _resampledPreview = CreateResampledPreview(_resampledFields, heights, types, 1);
+                        _resampledWater = CreateResampledPreview(_resampledFields, heights, types, 2);
+                        _resampledBlocks = CreateResampledPreview(_resampledFields, heights, types, 3);
+                    });
+                    _resamplingSpacing = _resampledFields.Spacing; _resamplingMethod = _resampledFields.Cubic ? 1 : 0;
+                }, ReleaseResampling)) return;
+                if (!RestoreStage(5, path =>
+                {
+                    ReadState(path, reader => _conditionedFields = FeatureConditionedHeightfields.ReadCheckpoint(
+                        _resampledFields, _featureDocument, path, reader, out _featureOverviewSeconds));
+                    WorldPipelineCheckpoints.ReadFile(Path.Combine(path, "overview.bin"), reader =>
+                    {
+                        var w = _resampledFields.PreviewWidth; var d = _resampledFields.PreviewDepth;
+                        var pixels = FeaturePixels(checked(w * d));
+                        for (var view = 0; view < 7; view++)
+                        {
+                            if (view == 1) continue;
+                            var bytes = WorldPipelineCheckpoints.ReadBytes(reader, checked(w * d * 4));
+                            for (var i = 0; i < pixels[view].Length; i++)
+                            {
+                                var k = i * 4;
+                                pixels[view][i] = new Color32(bytes[k], bytes[k + 1], bytes[k + 2], bytes[k + 3]);
+                            }
+                        }
+                        _conditionedViews = CreateFeatureTextures(w, d, pixels);
+                    });
+                    _featureMapView = 2;
+                }, ReleaseFeatureConditioning)) return;
+                _featureApproved = Checkpoints.Approved;
+            }
+            finally
+            {
+                RestoreCheckpointView();
+                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Checkpoints.Count}/6 checkpoints restored.";
+            }
+        }
+
+        private void SetCoastDraft(CoastlineConditionedFields.Settings value)
+        {
+            _coastSea = value.Sea; _coastFreeboard = value.Freeboard; _coastLandWidth = value.LandWidth;
+            _coastOffshoreDepth = value.OffshoreDepth; _coastShelfWidth = value.ShelfWidth;
+            _coastDeepOceanDepth = value.DeepOceanDepth;
+        }
+
+        private void SaveCheckpointView()
+        {
+            if (_checkpoints == null || _viewport == null) return;
+            try
+            {
+                Checkpoints.SaveView(writer =>
+                {
+                    writer.Write(1); writer.Write(Checkpoints.AlignmentKey); writer.Write(Checkpoints.LastKey);
+                    writer.Write((int)_selectedStage); writer.Write(_reconstructionOperation); writer.Write(_inspectorTab);
+                    _viewport.WriteCheckpointView(writer);
+                    CoastlineConditionedFields.WriteSettings(writer, CoastDraft);
+                    writer.Write(_dequantisationStrength);
+                    writer.Write(_reconstructionScale); writer.Write(_reconstructionStrength); writer.Write(_reconstructionLimit);
+                    writer.Write(_resamplingSpacing); writer.Write(_resamplingMethod); writer.Write(_featureUseGpu);
+                    writer.Write(_preferenceKind); writer.Write(_preferenceRadius);
+                    writer.Write(_preferenceStrength); writer.Write(_erasePreferences);
+                    writer.Write(_dequantisationView); writer.Write(_elevationView); writer.Write(_resamplingView); writer.Write(_featureMapView);
+                    CoastalPreferenceField.WriteCheckpoint(_coastPreferences, writer);
+                });
+            }
+            catch (Exception exception) { Debug.LogWarning("Could not save terrain editor view: " + exception.Message); }
+        }
+
+        private void RestoreCheckpointView()
+        {
+            try
+            {
+                Checkpoints.ReadView(reader =>
+                {
+                    if (reader.ReadInt32() != 1) throw new InvalidDataException("Unknown terrain view format.");
+                    var alignment = reader.ReadString(); var last = reader.ReadString();
+                    var stage = reader.ReadInt32(); var operation = reader.ReadInt32(); var tab = reader.ReadInt32();
+                    var x = reader.ReadDouble(); var z = reader.ReadDouble(); var metres = reader.ReadDouble();
+                    var settings = CoastlineConditionedFields.ReadSettings(reader, false);
+                    var dequant = reader.ReadSingle(); var scale = reader.ReadSingle();
+                    var strength = reader.ReadSingle(); var limit = reader.ReadSingle();
+                    var spacing = reader.ReadInt32(); var method = reader.ReadInt32(); var gpu = reader.ReadBoolean();
+                    var brushKind = reader.ReadInt32(); var brushRadius = reader.ReadSingle();
+                    var brushStrength = reader.ReadSingle(); var brushErase = reader.ReadBoolean();
+                    var dv = reader.ReadInt32(); var ev = reader.ReadInt32(); var rv = reader.ReadInt32(); var fv = reader.ReadInt32();
+                    var sameAlignment = _alignedFields != null && alignment == Checkpoints.AlignmentKey;
+                    var preferences = sameAlignment ? CoastalPreferenceField.ReadCheckpoint(_alignedFields, reader) : null;
+                    if (!sameAlignment) reader.BaseStream.Position = reader.BaseStream.Length;
+                    if (reader.BaseStream.Position != reader.BaseStream.Length) throw new InvalidDataException("Invalid saved view.");
+                    _viewport.RestoreCheckpointView(x, z, metres); _needsFrame = false;
+                    if ((uint)stage < (uint)STAGE_NAMES.Length) _selectedStage = (PipelineStage)stage;
+                    _reconstructionOperation = Mathf.Clamp(operation, 0, 3); _inspectorTab = Mathf.Clamp(tab, 0, 1);
+                    _featureUseGpu = gpu;
+                    _dequantisationView = Mathf.Clamp(dv, 0, 3); _elevationView = Mathf.Clamp(ev, 0, 2);
+                    _resamplingView = Mathf.Clamp(rv, 0, 3); _featureMapView = Mathf.Clamp(fv, 0, _conditionedFields != null ? 6 : 1);
+                    if (last == Checkpoints.LastKey)
+                    {
+                        SetCoastDraft(settings);
+                        _dequantisationStrength = Mathf.Clamp01(dequant);
+                        _reconstructionScale = Mathf.Clamp(scale, 100f, 800f);
+                        _reconstructionStrength = Mathf.Clamp01(strength); _reconstructionLimit = Mathf.Clamp(limit, 25f, 300f);
+                        if (Array.IndexOf(RESAMPLING_SPACINGS, spacing) >= 0) _resamplingSpacing = spacing;
+                        _resamplingMethod = Mathf.Clamp(method, 0, 1);
+                        _preferenceKind = Mathf.Clamp(brushKind, 1, 5);
+                        _preferenceRadius = Mathf.Clamp(brushRadius, 64f, 16384f);
+                        _preferenceStrength = Mathf.Clamp01(brushStrength); _erasePreferences = brushErase;
+                    }
+                    if (sameAlignment && preferences != null && preferences.Version >= (_coastPreferences?.Version ?? 0))
+                    {
+                        _coastPreferences = preferences; UpdatePreferenceOverlay();
+                    }
+                });
+            }
+            catch (Exception exception) { Debug.LogWarning("Could not restore terrain editor view: " + exception.Message); }
+        }
+
+        private void CheckpointPublished()
+        {
+            _checkpointStatus = $"{Checkpoints.Count}/6 terrain checkpoints saved.";
+            Checkpoints.Prune();
+        }
+
+        private void ApproveFeatureCheckpoint()
+        {
+            try { Checkpoints.Approve(); _featureApproved = true; }
+            catch (Exception exception) { _featureApplyError = exception.Message; }
+        }
+    }
+}
