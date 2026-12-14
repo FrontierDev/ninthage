@@ -56,6 +56,7 @@ namespace Game.Editor.WorldEditorV2.Data
         public long Revision { get; }
         public int SummitCount => _reports.Length;
         public int PatchCount => _patches.Length;
+        internal RectInt GetPatchBounds(int index) => _patches[index].Bounds;
         public long AllowedSamples { get; }
         public long ModifiedSamples { get; }
         public long Iterations { get; }

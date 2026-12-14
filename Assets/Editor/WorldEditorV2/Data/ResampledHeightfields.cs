@@ -160,6 +160,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (elevation == null || types == null || elevation.Length != count || types.Length != count)
                 throw new ArgumentException("Read buffers must match the requested rectangle.");
             var bytes = new byte[BLOCK_SIZE * sizeof(float)];
+            byte[] bulk = null;
             for (var bz = z / BLOCK_SIZE; bz <= (z + depth - 1) / BLOCK_SIZE; bz++)
                 for (var bx = x / BLOCK_SIZE; bx <= (x + width - 1) / BLOCK_SIZE; bx++)
                 {
@@ -177,6 +178,36 @@ namespace Game.Editor.WorldEditorV2.Data
                         FileAccess.Read, FileShare.Read, 65536, FileOptions.RandomAccess);
                     if (stream.Length != blockCount * 5L)
                         throw new InvalidDataException("Unexpected resampling block length.");
+
+                    // Full-width runs occupy contiguous rows within each
+                    // on-disk plane. Read each plane once instead of seeking
+                    // back and forth for every row of the core block.
+                    if (run == bw && top - bottom > 1)
+                    {
+                        var rows = top - bottom;
+                        var samples = checked(rows * bw);
+                        var heightBytes = checked(samples * sizeof(float));
+                        if (bulk == null || bulk.Length < heightBytes)
+                            bulk = new byte[heightBytes];
+                        var local = (bottom - sz) * bw;
+                        stream.Position = local * 4L;
+                        ReadExactly(stream, bulk, heightBytes);
+                        for (var row = 0; row < rows; row++)
+                        {
+                            var destination = (bottom + row - z) * width + left - x;
+                            Buffer.BlockCopy(bulk, row * bw * 4, elevation, destination * 4, bw * 4);
+                        }
+
+                        stream.Position = blockCount * 4L + local;
+                        ReadExactly(stream, bulk, samples);
+                        for (var row = 0; row < rows; row++)
+                        {
+                            var destination = (bottom + row - z) * width + left - x;
+                            Buffer.BlockCopy(bulk, row * bw, types, destination, bw);
+                        }
+                        continue;
+                    }
+
                     for (var row = bottom; row < top; row++)
                     {
                         var local = (row - sz) * bw + left - sx;

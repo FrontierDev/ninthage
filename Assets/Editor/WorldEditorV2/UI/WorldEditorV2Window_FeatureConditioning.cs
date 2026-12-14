@@ -14,6 +14,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool _featureApplyPending, _featureInspectionPending, _featureApproved;
         private bool _featureUseGpu = true;
         private double _featureOverviewSeconds;
+        private FeatureOverviewBase _featureOverviewBase;
+        private FeatureOverviewTimings _featureOverviewTimings;
         private string _featureApplyError, _featureInspectionError;
         private Rect _featureRegionBounds;
         private int _profilePlacement;
@@ -62,6 +64,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _conditionedFields = null;
             _featureApproved = false;
             _featureOverviewSeconds = 0d;
+            _featureOverviewTimings = null;
             _featureApplyError = _featureInspectionError = null;
             _profileA = _profileB = null;
             _profilePlacement = 0;
@@ -106,7 +109,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     using var checkpoint = Checkpoints.Begin(WorldPipelineCheckpoints.FEATURES);
                     result = FeatureConditionedHeightfields.Build(input, document, revision, snapshot, useGpu, checkpoint.DirectoryPath);
                     var overviewWatch = Stopwatch.StartNew();
-                    views = BuildConditionedOverview(result, out var overviewPixels);
+                    views = BuildConditionedOverview(result, out var overviewPixels, out var overviewTimings);
                     var overviewSeconds = overviewWatch.Elapsed.TotalSeconds;
                     WriteCheckpointOverview(checkpoint.DirectoryPath, overviewPixels);
                     checkpoint.Commit(writer => result.WriteCheckpoint(writer, overviewSeconds));
@@ -117,6 +120,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     _conditionedFields = result;
                     _conditionedViews = views;
                     _featureOverviewSeconds = overviewSeconds;
+                    _featureOverviewTimings = overviewTimings;
                     result = null;
                     views = null;
                     _featureApproved = false;
@@ -285,31 +289,222 @@ namespace Game.Editor.WorldEditorV2.UI
             return lo;
         }
 
-        private static Texture2D[] BuildConditionedOverview(FeatureConditionedHeightfields result, out Color32[][] pixels)
+        private sealed class FeatureOverviewBase
+        {
+            internal readonly ResampledHeightfields Input;
+            internal readonly int[] X, Z;
+            internal readonly float[] Height, Dx, Dz, Laplacian;
+            internal readonly byte[] Types;
+            internal readonly Color32[] Slope;
+
+            internal FeatureOverviewBase(ResampledHeightfields input)
+            {
+                Input = input;
+                X = FeatureSampleIndices(input.Width, input.PreviewWidth);
+                Z = FeatureSampleIndices(input.Depth, input.PreviewDepth);
+                var count = checked(X.Length * Z.Length);
+                Height = new float[count];
+                Dx = new float[count];
+                Dz = new float[count];
+                Laplacian = new float[count];
+                Types = new byte[count];
+                Slope = new Color32[count];
+            }
+        }
+
+        // Applied-result diagnostics for this editor session only. The existing
+        // persisted aggregate overview time remains the checkpoint diagnostic.
+        private sealed class FeatureOverviewTimings
+        {
+            internal bool CacheHit;
+            internal long BaseReadSamples, PatchReadSamples, PatchPixelWrites;
+            internal double BaseSeconds, BackgroundSeconds, PatchSeconds, TextureSeconds;
+        }
+
+        private static RectInt ExpandOverviewRect(ResampledHeightfields input, RectInt rect)
+        {
+            var x0 = Math.Max(0, rect.xMin - 1);
+            var z0 = Math.Max(0, rect.yMin - 1);
+            var x1 = Math.Min(input.Width, rect.xMax + 1);
+            var z1 = Math.Min(input.Depth, rect.yMax + 1);
+            return new RectInt(x0, z0, x1 - x0, z1 - z0);
+        }
+
+        private static FeatureOverviewBase BuildFeatureOverviewBase(
+            FeatureConditionedHeightfields result, FeatureOverviewTimings timings)
         {
             var input = result.Input;
-            var w = input.PreviewWidth;
-            var d = input.PreviewDepth;
-            pixels = FeaturePixels(checked(w * d));
-            var xs = FeatureSampleIndices(input.Width, w);
-            var zs = FeatureSampleIndices(input.Depth, d);
+            var cache = new FeatureOverviewBase(input);
+            var pixelWidth = cache.X.Length;
             const int BLOCK = ResampledHeightfields.BLOCK_SIZE;
             var blocks = (long)input.BlocksX * input.BlocksZ;
+
+            // Reuse exact-sized read arrays where the halo rectangle size
+            // repeats. ReadRegion owns the canonical block/plane mapping.
+            float[] height = null;
+            byte[] types = null;
             for (var bz = 0; bz < input.BlocksZ; bz++)
                 for (var bx = 0; bx < input.BlocksX; bx++)
                 {
                     var core = new RectInt(bx * BLOCK, bz * BLOCK,
-                        Math.Min(BLOCK, input.Width - bx * BLOCK), Math.Min(BLOCK, input.Depth - bz * BLOCK));
-                    var x0 = LowerBound(xs, core.xMin);
-                    var x1 = LowerBound(xs, core.xMax);
-                    var z0 = LowerBound(zs, core.yMin);
-                    var z1 = LowerBound(zs, core.yMax);
-                    if (x0 == x1 || z0 == z1) continue;
-                    FeatureProgress("Terrain feature overview", $"Block {bx + 1}, {bz + 1}",
-                        (float)(((long)bz * input.BlocksX + bx) / (double)blocks));
-                    RenderFeatureSamples(result, core, xs, zs, x0, x1, z0, z1, w, pixels);
+                        Math.Min(BLOCK, input.Width - bx * BLOCK),
+                        Math.Min(BLOCK, input.Depth - bz * BLOCK));
+                    var px0 = LowerBound(cache.X, core.xMin);
+                    var px1 = LowerBound(cache.X, core.xMax);
+                    var pz0 = LowerBound(cache.Z, core.yMin);
+                    var pz1 = LowerBound(cache.Z, core.yMax);
+                    if (px0 == px1 || pz0 == pz1) continue;
+                    FeatureProgress("Terrain feature overview",
+                        $"Cache base block {bx + 1}, {bz + 1}",
+                        0.5f * (float)(((long)bz * input.BlocksX + bx) / (double)blocks));
+                    var read = ExpandOverviewRect(input, core);
+                    var count = checked(read.width * read.height);
+                    if (height == null || height.Length != count)
+                    {
+                        height = new float[count];
+                        types = new byte[count];
+                    }
+                    input.ReadRegion(read.x, read.y, read.width, read.height, height, types);
+                    timings.BaseReadSamples += count;
+                    for (var pz = pz0; pz < pz1; pz++)
+                        for (var px = px0; px < px1; px++)
+                        {
+                            var x = cache.X[px] - read.x;
+                            var z = cache.Z[pz] - read.y;
+                            var i = z * read.width + x;
+                            var p = pz * pixelWidth + px;
+                            FeatureConditionedHeightfields.Derivatives(height, types,
+                                read.width, read.height, x, z, input.Spacing,
+                                out var dx, out var dz, out var laplacian);
+                            cache.Height[p] = height[i];
+                            cache.Types[p] = types[i];
+                            cache.Dx[p] = dx;
+                            cache.Dz[p] = dz;
+                            cache.Laplacian[p] = laplacian;
+                            // View 5 depends only on type and slope, never on
+                            // the applied result's elevation/curvature bounds.
+                            cache.Slope[p] = FeaturePixel(result, 5, height[i], height[i],
+                                types[i], 0, dx, dz, dx, dz, laplacian);
+                        }
                 }
-            return CreateFeatureTextures(w, d, pixels);
+            return cache;
+        }
+
+        private static void RenderFeatureOverviewBackground(
+            FeatureConditionedHeightfields result, FeatureOverviewBase cache, Color32[][] pixels)
+        {
+            var width = cache.X.Length;
+            var depth = cache.Z.Length;
+            const byte LAND = CoastlineConditionedFields.LAND;
+            const byte WATER = CoastlineConditionedFields.OCEAN;
+
+            // Exact existing palette values for unchanged land and water.
+            // These views are independent of result bounds when h == h0
+            // and allowed == 0. All non-land types share the same colours.
+            var landDifference = FeaturePixel(result, 3, 0f, 0f, LAND, 0, 0f, 0f, 0f, 0f, 0f);
+            var waterDifference = FeaturePixel(result, 3, 0f, 0f, WATER, 0, 0f, 0f, 0f, 0f, 0f);
+            var landSupport = FeaturePixel(result, 4, 0f, 0f, LAND, 0, 0f, 0f, 0f, 0f, 0f);
+            var waterSupport = FeaturePixel(result, 4, 0f, 0f, WATER, 0, 0f, 0f, 0f, 0f, 0f);
+            Array.Copy(cache.Slope, pixels[5], cache.Slope.Length);
+
+            for (var z = 0; z < depth; z++)
+            {
+                if ((z & 31) == 0)
+                    FeatureProgress("Terrain feature overview", $"Render base row {z + 1}/{depth}",
+                        0.5f + 0.25f * z / depth);
+                var end = (z + 1) * width;
+                for (var p = z * width; p < end; p++)
+                {
+                    var h = cache.Height[p];
+                    var type = cache.Types[p];
+                    var dx = cache.Dx[p];
+                    var dz = cache.Dz[p];
+                    var laplacian = cache.Laplacian[p];
+                    // Recolour globally with this result's actual extrema.
+                    // Never reuse elevation or curvature colours from an
+                    // earlier applied result with different display scales.
+                    var elevation = FeaturePixel(result, 0, h, h, type, 0,
+                        dx, dz, dx, dz, laplacian);
+                    pixels[0][p] = elevation;
+                    pixels[2][p] = elevation;
+                    pixels[3][p] = type == LAND ? landDifference : waterDifference;
+                    pixels[4][p] = type == LAND ? landSupport : waterSupport;
+                    pixels[6][p] = FeaturePixel(result, 6, h, h, type, 0,
+                        dx, dz, dx, dz, laplacian);
+                }
+            }
+        }
+
+        private static void RenderFeatureOverviewPatches(FeatureConditionedHeightfields result,
+            FeatureOverviewBase cache, Color32[][] pixels, FeatureOverviewTimings timings)
+        {
+            var input = result.Input;
+            const int BLOCK = ResampledHeightfields.BLOCK_SIZE;
+            for (var index = 0; index < result.PatchCount; index++)
+            {
+                // A modified sample changes its own views and can affect
+                // derivative stencils of the four adjacent centres. Expand
+                // the affected rectangle by one canonical sample, including
+                // centres that are themselves outside the patch.
+                var affected = ExpandOverviewRect(input, result.GetPatchBounds(index));
+                for (var z = affected.yMin; z < affected.yMax; z += BLOCK)
+                    for (var x = affected.xMin; x < affected.xMax; x += BLOCK)
+                    {
+                        var core = new RectInt(x, z,
+                            Math.Min(BLOCK, affected.xMax - x),
+                            Math.Min(BLOCK, affected.yMax - z));
+                        var px0 = LowerBound(cache.X, core.xMin);
+                        var px1 = LowerBound(cache.X, core.xMax);
+                        var pz0 = LowerBound(cache.Z, core.yMin);
+                        var pz1 = LowerBound(cache.Z, core.yMax);
+                        if (px0 == px1 || pz0 == pz1) continue;
+                        FeatureProgress("Terrain feature overview",
+                            $"Render patch {index + 1}/{result.PatchCount}",
+                            0.75f + 0.20f * index / result.PatchCount);
+                        // RenderFeatureSamples obtains a further one-sample
+                        // read halo and overlays ALL patches intersecting it.
+                        // Therefore adjacent patch halos may overwrite the
+                        // same pixels, but always with the same final values.
+                        var read = ExpandOverviewRect(input, core);
+                        timings.PatchReadSamples += (long)read.width * read.height;
+                        timings.PatchPixelWrites += (long)(px1 - px0) * (pz1 - pz0);
+                        RenderFeatureSamples(result, core, cache.X, cache.Z,
+                            px0, px1, pz0, pz1, cache.X.Length, pixels);
+                    }
+            }
+        }
+
+        private Texture2D[] BuildConditionedOverview(FeatureConditionedHeightfields result,
+            out Color32[][] pixels, out FeatureOverviewTimings timings)
+        {
+            timings = new FeatureOverviewTimings();
+            var watch = Stopwatch.StartNew();
+            var input = result.Input;
+            var cache = _featureOverviewBase;
+            timings.CacheHit = cache != null && ReferenceEquals(cache.Input, input);
+            if (!timings.CacheHit)
+            {
+                // Publish only a fully built base cache. An interrupted scan
+                // must not leave a partially initialized cache for later use.
+                cache = BuildFeatureOverviewBase(result, timings);
+                _featureOverviewBase = cache;
+            }
+            timings.BaseSeconds = watch.Elapsed.TotalSeconds;
+
+            watch.Restart();
+            pixels = FeaturePixels(checked(cache.X.Length * cache.Z.Length));
+            RenderFeatureOverviewBackground(result, cache, pixels);
+            timings.BackgroundSeconds = watch.Elapsed.TotalSeconds;
+
+            watch.Restart();
+            RenderFeatureOverviewPatches(result, cache, pixels, timings);
+            timings.PatchSeconds = watch.Elapsed.TotalSeconds;
+
+            watch.Restart();
+            FeatureProgress("Terrain feature overview", "Create textures", 0.95f);
+            var textures = CreateFeatureTextures(cache.X.Length, cache.Z.Length, pixels);
+            timings.TextureSeconds = watch.Elapsed.TotalSeconds;
+            return textures;
         }
 
         private static void WriteCheckpointOverview(string directory, Color32[][] pixels)
@@ -715,6 +910,20 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Solver wall time", $"{result.SolveSeconds:F2} s");
             DrawInspectorMetric("Patch disk I/O (within build)", $"{result.DiskSeconds:F2} s");
             DrawInspectorMetric("Overview (including reads)", $"{_featureOverviewSeconds:F2} s");
+            var overview = _featureOverviewTimings;
+            if (overview != null)
+            {
+                DrawInspectorMetric("Overview base cache", overview.CacheHit ? "Reused" : "Built");
+                DrawInspectorMetric("Base cache lookup / build", $"{overview.BaseSeconds:F3} s");
+                DrawInspectorMetric("Overview background", $"{overview.BackgroundSeconds:F3} s");
+                DrawInspectorMetric("Overview patch rendering", $"{overview.PatchSeconds:F3} s");
+                DrawInspectorMetric("Overview texture creation", $"{overview.TextureSeconds:F3} s");
+                DrawInspectorMetric("Base samples requested", overview.BaseReadSamples.ToString("N0"));
+                DrawInspectorMetric("Patch samples requested", overview.PatchReadSamples.ToString("N0"));
+                DrawInspectorMetric("Patch pixel writes", overview.PatchPixelWrites.ToString("N0"));
+                EditorGUILayout.LabelField("Overview detail is session-local. Sample counts include repeated halo reads; pixel writes can include overlapping patch halos. These are not physical disk bytes or unique changed pixels.",
+                    EditorStyles.wordWrappedMiniLabel);
+            }
             DrawInspectorMetric("Build + overview", $"{result.BuildSeconds + _featureOverviewSeconds:F2} s");
             if (result.UsedGpu && result.SummitCount > 0)
             {
