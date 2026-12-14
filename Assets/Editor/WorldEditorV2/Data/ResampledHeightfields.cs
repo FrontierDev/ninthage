@@ -271,6 +271,62 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
         }
 
+        // A derived grid uses the same canonical geometry and block format.
+        // Its transaction, not this grid object, owns the generation folder.
+        internal static ResampledHeightfields BuildDerived(ResampledHeightfields source, string directory,
+            Action<int, int, int, int, float[], byte[]> produceBlock,
+            out float[] previewElevation, out byte[] previewTypes)
+        {
+            var pw = source.PreviewWidth;
+            var pd = source.PreviewDepth;
+            var px = PreviewIndices(source.Width, pw);
+            var pz = PreviewIndices(source.Depth, pd);
+            previewElevation = new float[pw * pd];
+            previewTypes = new byte[pw * pd];
+            var sea = source.Input.Input.Input.Applied.Sea;
+            var min = float.PositiveInfinity;
+            var max = float.NegativeInfinity;
+            long land = 0, ocean = 0, low = 0;
+            float[] heights = null;
+            byte[] types = null, bytes = null;
+            for (var bz = 0; bz < source.BlocksZ; bz++)
+                for (var bx = 0; bx < source.BlocksX; bx++)
+                {
+                    var x = bx * BLOCK_SIZE;
+                    var z = bz * BLOCK_SIZE;
+                    var w = Math.Min(BLOCK_SIZE, source.Width - x);
+                    var d = Math.Min(BLOCK_SIZE, source.Depth - z);
+                    var count = w * d;
+                    if (heights == null || heights.Length != count)
+                    {
+                        heights = new float[count];
+                        types = new byte[count];
+                        bytes = new byte[count * sizeof(float)];
+                    }
+                    produceBlock(x, z, w, d, heights, types);
+                    for (var i = 0; i < count; i++)
+                    {
+                        var h = heights[i];
+                        min = Math.Min(min, h);
+                        max = Math.Max(max, h);
+                        if (types[i] == LAND)
+                        {
+                            land++;
+                            if (h <= sea) low++;
+                        }
+                        else if (types[i] == OCEAN) ocean++;
+                    }
+                    WriteBlock(directory, bx, bz, heights, types, bytes, count);
+                    CopyPreviewBlock(heights, types, x, z, w, d, px, pz, previewElevation, previewTypes);
+                }
+            if (land != source.LandSamples || ocean != source.OceanSamples)
+                throw new InvalidDataException("Derived grid changed canonical water classes.");
+            return new ResampledHeightfields(source.Input, source.Definition, source.Spacing, source.Cubic,
+                source.Width, source.Depth, directory, pw, pd, land, ocean, low, source.MixedSamples, min, max)
+            { _retainedCheckpoint = true };
+        }
+
+
         /// <summary>Builds a complete unpublished disk result and bounded preview samples.</summary>
         public static ResampledHeightfields Build(ReconstructedHeightfields input,
             WorldAuthoringDefinition definition, int spacing, bool cubic,

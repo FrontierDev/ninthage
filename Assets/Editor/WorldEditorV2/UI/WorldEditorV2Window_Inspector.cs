@@ -87,7 +87,13 @@ namespace Game.Editor.WorldEditorV2.UI
                         ResetInspectorScroll();
                     }
                 }
+                var previousTab = _inspectorTab;
                 _inspectorTab = GUILayout.Toolbar(_inspectorTab, INSPECTOR_TABS, GUILayout.Width(width));
+                if (HydrologyStage)
+                {
+                    if (_inspectorTab != previousTab) ResetInspectorScroll();
+                    DrawHydrologyInspectorNavigation(width);
+                }
             }
         }
 
@@ -181,7 +187,8 @@ namespace Game.Editor.WorldEditorV2.UI
 
             if (_inspectorTab == 0)
             {
-                EditorGUILayout.LabelField(STAGE_DESCRIPTIONS[(int)_selectedStage], EditorStyles.wordWrappedLabel);
+                if (!HydrologyStage)
+                    EditorGUILayout.LabelField(STAGE_DESCRIPTIONS[(int)_selectedStage], EditorStyles.wordWrappedLabel);
                 switch (_selectedStage)
                 {
                     case PipelineStage.Import: DrawImportControls(); break;
@@ -206,7 +213,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Align: DrawAlignmentDiagnostics(); break;
                 case PipelineStage.Reconstruct: DrawReconstructionDiagnostics(); break;
                 case PipelineStage.TerrainFeatures: DrawTerrainFeatureDiagnostics(); break;
-                case PipelineStage.Hydrology: DrawHydrologyDiagnostics(); break;
+                case PipelineStage.Hydrology: DrawHydrologyDiagnostics(); return;
                 default:
                     EditorGUILayout.HelpBox("No result for this stage.", MessageType.Info);
                     break;

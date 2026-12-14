@@ -12,7 +12,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private DepressionTreatmentPlan _treatmentPlan;
         private DepressionTreatmentPlan.Settings _treatmentSettings = DepressionTreatmentPlan.Settings.Default;
         private Texture2D _treatmentPreview;
-        private bool _treatmentPending, _showTreatmentMap, _showTreatments;
+        private bool _treatmentPending, _showTreatmentMap, _showTreatmentParameters, _showCandidateDetails;
         private string _treatmentError, _treatmentOverrideError;
         private int[] _treatmentCounts;
         private int _treatmentFilter, _treatmentLimited;
@@ -37,6 +37,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseTreatmentPlan()
         {
+            ReleaseLocalConditioning();
             if (_treatmentPreview != null) DestroyImmediate(_treatmentPreview);
             _treatmentPreview = null; _treatmentPlan = null; _treatmentCounts = null;
             _showTreatmentMap = false; _treatmentError = null; _treatmentFilter = 0; _treatmentLimited = 0;
@@ -121,57 +122,105 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawTreatmentControls()
         {
-            DrawInspectorHeading("Depression treatment");
-            _showTreatments = EditorGUILayout.Foldout(_showTreatments, "Review automatic proposals", true);
-            if (!_showTreatments) return;
+            DrawInspectorHeading("3. Treatment proposals");
+            DrawInspectorMetric("State", _treatmentPlan == null ? "Not analysed" : TreatmentCurrent ? "Current" : "Stale");
             if (!string.IsNullOrEmpty(_treatmentOverrideError)) EditorGUILayout.HelpBox(_treatmentOverrideError, MessageType.Error);
             if (!string.IsNullOrEmpty(_treatmentError)) EditorGUILayout.HelpBox(_treatmentError, MessageType.Warning);
             if (_treatmentOverrides == null)
             {
-                using (new EditorGUI.DisabledScope(IsBusy || !InventoryCurrent))
-                    if (GUILayout.Button("Retry opening treatment overrides")) OpenTreatmentOverrides();
+                if (_depressionInventory == null)
+                    HydrologyCaption("Build the inventory first.");
+                else using (new EditorGUI.DisabledScope(IsBusy || !InventoryCurrent))
+                    if (HydrologyButton("Retry opening treatment overrides")) OpenTreatmentOverrides();
                 return;
             }
             DrawInspectorMetric("Explicit overrides", _treatmentOverrides.Count.ToString("N0"));
-            EditorGUILayout.LabelField("All others are automatic. Overrides belong to an exact data fingerprint. Changed data opens a new document; old override files are retained, never silently remapped.", EditorStyles.wordWrappedMiniLabel);
             var s = _treatmentSettings;
             using (new EditorGUI.DisabledScope(IsBusy || !InventoryCurrent || EditorApplication.isPlayingOrWillChangePlaymode))
             {
-                var fill = EditorGUILayout.Slider("Max local fill (m)", s.FillDepth, 0f, 5f);
-                var cut = EditorGUILayout.Slider("Max cut (m)", s.CutDepth, 1f, 100f);
-                var length = EditorGUILayout.Slider("Max path (m)", s.Length, 32f, 2048f);
-                var ratio = EditorGUILayout.Slider("Cut+fill / full fill", s.Ratio, 0.05f, 1f);
-                var smallArea = EditorGUILayout.Slider("Max local pit area (m²)", s.SmallArea, 1024f, 10000f);
-                var sensitive = EditorGUILayout.Slider("Soft-protected delta (m)", s.SensitiveDepth, 0f, 1f);
-                var budget = EditorGUILayout.IntSlider("Regional budget (M cells)", s.BudgetMillions, 64, 1024);
-                _treatmentSettings = new DepressionTreatmentPlan.Settings(fill, cut, length, ratio, smallArea, sensitive, budget);
-                EditorGUILayout.LabelField("Micro pass: up to 1024 m², three-edge notches. Existing water, immediately adjacent land and world edges remain protected.",
-                    EditorStyles.wordWrappedMiniLabel);
-                using (new EditorGUI.DisabledScope(_featureDocument == null || HasFeatureDraft))
-                    if (GUILayout.Button(_treatmentPlan == null ? "Analyse treatments" : "Reanalyse treatments")) QueueTreatments();
+                _showTreatmentParameters = EditorGUILayout.Foldout(_showTreatmentParameters, "Treatment parameters", true);
+                if (_showTreatmentParameters)
+                {
+                    HydrologyCaption("Local conditioning");
+                    var fill = HydrologySlider("Maximum local fill (m)", s.FillDepth, 0f, 5f);
+                    var smallArea = HydrologySlider("Maximum local pit area (m²)", s.SmallArea, 1024f, 10000f);
+                    var sensitive = HydrologySlider("Soft-protected delta (m)", s.SensitiveDepth, 0f, 1f);
+                    HydrologyCaption("Regional breach search");
+                    var cut = HydrologySlider("Maximum cut (m)", s.CutDepth, 1f, 100f);
+                    var length = HydrologySlider("Maximum path (m)", s.Length, 32f, 2048f);
+                    var ratio = HydrologySlider("Cut + fill / full fill", s.Ratio, 0.05f, 1f);
+                    var budget = HydrologyIntSlider("Regional budget (million cells)", s.BudgetMillions, 64, 1024);
+                    _treatmentSettings = new DepressionTreatmentPlan.Settings(fill, cut, length, ratio, smallArea, sensitive, budget);
+                    HydrologyCaption("Micro pass: up to 1024 m², three-edge notches. Existing water, immediately adjacent land and world edges remain protected.");
+                }
+                using (new EditorGUI.DisabledScope(_featureDocument == null || HasFeatureDraft || _checkpoints == null))
+                    if (HydrologyButton(_treatmentPlan == null ? "Analyse treatments" : "Reanalyse treatments")) QueueTreatments();
             }
-            if (_featureDocument == null) EditorGUILayout.HelpBox("Open feature document before analysis (empty is valid).", MessageType.Warning);
+            if (_featureDocument == null) HydrologyCaption("Open the feature document first; an empty document is valid.");
+            else if (HasFeatureDraft) HydrologyCaption("Save or cancel the feature draft first.");
+            if (_treatmentPlan != null && !TreatmentCurrent)
+                HydrologyCaption("Parameters or authoring changed. Previous proposals remain until reanalysis.");
+            if (_treatmentPlan != null && HydrologyButton("View treatment diagnostics"))
+            {
+                _inspectorTab = 1;
+                _hydrologyDiagnosticPage = 1;
+                ResetInspectorScroll();
+            }
+        }
+
+        private void DrawProposalFilter()
+        {
             if (_treatmentPlan == null) return;
-            if (!TreatmentCurrent) EditorGUILayout.HelpBox("Proposals are stale. Reanalyse before use.", MessageType.Warning);
-            _showTreatmentMap = EditorGUILayout.ToggleLeft("Show treatment overview instead of selected map", _showTreatmentMap);
+            var labels = new string[_treatmentCounts.Length + 1];
+            labels[0] = "All proposals";
+            for (var i = 0; i < _treatmentCounts.Length; i++)
+                labels[i + 1] = $"{DecisionName((DepressionTreatmentPlan.Decision)i)} ({_treatmentCounts[i]:N0})";
+            var filter = HydrologyPopup("Treatment", _treatmentFilter, labels);
+            if (filter != _treatmentFilter)
+            {
+                _treatmentFilter = filter;
+                RefreshInventoryMatches();
+            }
+        }
+
+        private void DrawTreatmentDiagnostics()
+        {
+            DrawInspectorHeading("Treatment summary");
+            if (_treatmentPlan == null)
+            {
+                HydrologyCaption("Analyse treatments in Setup first.");
+                return;
+            }
+            DrawInspectorMetric("State", TreatmentCurrent ? "Current" : "Stale");
+            if (!TreatmentCurrent) EditorGUILayout.HelpBox("These statistics describe the previous applied proposals.", MessageType.Warning);
             DrawInspectorMetric("Analysis + overview", $"{_treatmentPlan.Seconds:F2} s");
             DrawInspectorMetric("Search-limited records", _treatmentLimited.ToString("N0"));
-            DrawCleanupDiagnostics(_treatmentPlan);
             DrawInspectorMetric("Unmatched breach points", _treatmentPlan.UnmatchedBreaches.ToString("N0"));
-            var labels = new string[_treatmentCounts.Length + 1]; labels[0] = "All proposals";
+            DrawInspectorHeading("Proposals by treatment");
             for (var i = 0; i < _treatmentCounts.Length; i++)
             {
                 var kind = (DepressionTreatmentPlan.Decision)i;
-                labels[i + 1] = DecisionName(kind);
                 DrawSidebarMarker(DepressionTreatmentPlan.Colour(kind),
                     $"{DecisionName(kind)} ({_treatmentCounts[i]:N0})", _inspectorContentWidth);
             }
-            var filter = EditorGUILayout.Popup("Proposal filter", _treatmentFilter, labels);
-            if (filter != _treatmentFilter) { _treatmentFilter = filter; RefreshInventoryMatches(); }
-            EditorGUILayout.LabelField("Largest depression per preview footprint; nearest water background may hide coastal pits. Disable overview to see canonical regional view.", EditorStyles.wordWrappedMiniLabel);
+            DrawInspectorHeading("Local cleanup and search");
+            DrawCleanupDiagnostics(_treatmentPlan);
+            _showAppliedTreatmentSettings = EditorGUILayout.Foldout(_showAppliedTreatmentSettings, "Applied parameters", true);
+            if (_showAppliedTreatmentSettings)
+            {
+                var a = _treatmentPlan.Applied;
+                DrawInspectorMetric("Maximum local fill", $"{a.FillDepth:F2} m");
+                DrawInspectorMetric("Maximum cut", $"{a.CutDepth:F2} m");
+                DrawInspectorMetric("Maximum path", $"{a.Length:N0} m");
+                DrawInspectorMetric("Cut+fill / full fill", $"{a.Ratio:F2}");
+                DrawInspectorMetric("Maximum local pit area", $"{a.SmallArea:N0} m²");
+                DrawInspectorMetric("Soft-protected delta", $"{a.SensitiveDepth:F2} m");
+                DrawInspectorMetric("Regional budget", $"{a.BudgetMillions:N0} M cells");
+            }
         }
 
-        private bool _showCleanupDiagnostics;
+        private bool _showAppliedTreatmentSettings;
+        private bool _showCleanupSizes, _showCleanupLimits, _showCleanupCoverage;
 
         private void DrawCleanupDiagnostics(DepressionTreatmentPlan plan)
         {
@@ -182,37 +231,44 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Soft-context local fills", summary.SensitiveFills.ToString("N0"));
             DrawInspectorMetric("Local notch proposals", summary.LocalNotches.ToString("N0"));
             DrawInspectorMetric("Micro pits needing review", summary.MicroDeferred.ToString("N0"));
-            _showCleanupDiagnostics = EditorGUILayout.Foldout(_showCleanupDiagnostics, "Cleanup coverage and limits", true);
-            if (!_showCleanupDiagnostics) return;
-
-            var sizeNames = new[] { "≤64 m²", "64–1024 m²", "1024–10000 m²", ">10000 m²" };
-            for (var i = 0; i < sizeNames.Length; i++)
+            _showCleanupSizes = EditorGUILayout.Foldout(_showCleanupSizes, "Unresolved by size", true);
+            if (_showCleanupSizes)
             {
-                var all = summary.BySize(i);
-                var unresolved = summary.Unresolved(i);
-                DrawInspectorHeading(sizeNames[i]);
-                DrawInspectorMetric("Unresolved / total", $"{unresolved.Count:N0} / {all.Count:N0}");
-                DrawInspectorMetric("Unresolved member area", $"{unresolved.Area / 1000000d:N4} / {all.Area / 1000000d:N4} km²");
-                DrawInspectorMetric("Unresolved full-fill volume", $"{unresolved.FillVolume:N0} / {all.FillVolume:N0} m³");
+                var sizeNames = new[] { "≤64 m²", "64–1024 m²", "1024–10000 m²", ">10000 m²" };
+                for (var i = 0; i < sizeNames.Length; i++)
+                {
+                    var all = summary.BySize(i);
+                    var unresolved = summary.Unresolved(i);
+                    DrawInspectorHeading(sizeNames[i]);
+                    DrawInspectorMetric("Unresolved / total", $"{unresolved.Count:N0} / {all.Count:N0}");
+                    DrawInspectorMetric("Unresolved member area", $"{unresolved.Area / 1000000d:N4} / {all.Area / 1000000d:N4} km²");
+                    DrawInspectorMetric("Unresolved full-fill volume", $"{unresolved.FillVolume:N0} / {all.FillVolume:N0} m³");
+                }
             }
-            DrawInspectorHeading("Unresolved regional search limits");
-            DrawInspectorMetric("Budget exhausted", summary.LimitCount(0).ToString("N0"));
-            DrawInspectorMetric("Region cap", summary.LimitCount(1).ToString("N0"));
-            DrawInspectorMetric("Path length / repetition", summary.LimitCount(2).ToString("N0"));
-            DrawInspectorMetric("Waypoint beyond search", summary.LimitCount(3).ToString("N0"));
-            EditorGUILayout.LabelField("Limit counts can overlap. Micro pits deferred by policy are not regional budget failures.",
-                EditorStyles.wordWrappedMiniLabel);
-            DrawInspectorHeading("Coverage by treatment");
-            for (var i = 0; i <= (int)DepressionTreatmentPlan.Decision.PreserveDryBasin; i++)
+            _showCleanupLimits = EditorGUILayout.Foldout(_showCleanupLimits, "Regional search limits", true);
+            if (_showCleanupLimits)
             {
-                var kind = (DepressionTreatmentPlan.Decision)i;
-                var t = summary.ByDecision(kind);
-                EditorGUILayout.LabelField(DecisionName(kind), EditorStyles.miniBoldLabel);
-                DrawInspectorMetric("Member area", $"{t.Area / 1000000d:N4} km²");
-                DrawInspectorMetric("Original full-fill volume", $"{t.FillVolume:N0} m³");
+                DrawInspectorMetric("Budget exhausted", summary.LimitCount(0).ToString("N0"));
+                DrawInspectorMetric("Region cap", summary.LimitCount(1).ToString("N0"));
+                DrawInspectorMetric("Path length / repetition", summary.LimitCount(2).ToString("N0"));
+                DrawInspectorMetric("Waypoint beyond search", summary.LimitCount(3).ToString("N0"));
+                EditorGUILayout.LabelField("Limit counts can overlap. Micro pits deferred by policy are not regional budget failures.",
+                    EditorStyles.wordWrappedMiniLabel);
             }
-            EditorGUILayout.LabelField("Area and volume describe the original depression members, not applied corrections or predicted lake extent.",
-                EditorStyles.wordWrappedMiniLabel);
+            _showCleanupCoverage = EditorGUILayout.Foldout(_showCleanupCoverage, "Area and volume by treatment", true);
+            if (_showCleanupCoverage)
+            {
+                for (var i = 0; i <= (int)DepressionTreatmentPlan.Decision.PreserveDryBasin; i++)
+                {
+                    var kind = (DepressionTreatmentPlan.Decision)i;
+                    var t = summary.ByDecision(kind);
+                    EditorGUILayout.LabelField(DecisionName(kind), EditorStyles.miniBoldLabel);
+                    DrawInspectorMetric("Member area", $"{t.Area / 1000000d:N4} km²");
+                    DrawInspectorMetric("Original full-fill volume", $"{t.FillVolume:N0} m³");
+                }
+                EditorGUILayout.LabelField("Area and volume describe the original depression members, not applied corrections or predicted lake extent.",
+                    EditorStyles.wordWrappedMiniLabel);
+            }
         }
 
         private bool MatchesTreatment(int id) => _treatmentFilter == 0 || _treatmentPlan == null
@@ -220,34 +276,41 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawSelectedTreatment(int id)
         {
-            if (!_showTreatments || _treatmentOverrides == null) return;
+            if (_treatmentOverrides == null) return;
             DrawInspectorHeading("Treatment intent");
             var intent = _treatmentOverrides.Get(id);
             using (new EditorGUI.DisabledScope(IsBusy || !InventoryCurrent || EditorApplication.isPlayingOrWillChangePlaymode))
             {
-                var next = (DepressionTreatmentIntent)EditorGUILayout.Popup("Override", (int)intent, TREATMENT_INTENTS);
+                var next = (DepressionTreatmentIntent)HydrologyPopup("Treatment override", (int)intent, TREATMENT_INTENTS);
                 if (next != intent)
                     try { _treatmentOverrides.Set(id, next); _treatmentError = null; }
                     catch (Exception e) { _treatmentError = e.Message; }
             }
-            if (_treatmentPlan == null) return;
+            if (_treatmentPlan == null)
+            {
+                HydrologyCaption("No treatment proposal yet. Analyse in Setup.");
+                return;
+            }
+            if (!TreatmentCurrent) HydrologyCaption("Proposal shown below is stale.");
+            if (_treatmentOverrides.Get(id) != DepressionTreatmentIntent.Automatic)
+                HydrologyCaption("Saved override is specific to the current drainage-data fingerprint.");
             var p = _treatmentPlan.Get(id);
             DrawInspectorMetric("Proposal", DecisionName(p.Kind));
             DrawInspectorMetric("Reason", p.Why.ToString());
             DrawInspectorMetric("Search", p.Search.ToString());
-            DrawInspectorMetric("Regional limits", p.Limits.ToString());
+            if (p.Limits != DepressionTreatmentPlan.LimitKind.None)
+                DrawInspectorMetric("Regional limits", p.Limits.ToString());
             if (p.Why == DepressionTreatmentPlan.Reason.MicroNeedsReview)
                 EditorGUILayout.LabelField("Micro review found no admissible economical local treatment. Set Drain only if you intend a regional breach search; it does not bypass the regional protection caps.",
                     EditorStyles.wordWrappedMiniLabel);
             if (p.Why == DepressionTreatmentPlan.Reason.LocalFill)
             {
-                DrawInspectorMetric("Proposed full fill", $"{_depressionInventory.Get(id).Volume:N1} m³");
-                DrawInspectorMetric("Maximum proposed raise", $"{_depressionInventory.Get(id).MaximumDepth:F3} m");
+                HydrologyCaption("Proposed full fill equals the original fill volume and maximum depth above.");
             }
             DrawInspectorMetric("Authored polygon", p.PolygonFlags == 3 ? "Conflict" : p.PolygonFlags == 1 ? "Lake" : p.PolygonFlags == 2 ? "Closed" : "None");
             DrawInspectorMetric("Required breach", p.Waypoint == -2 ? "Conflicting points" : p.Waypoint < 0
                 ? "None" : DrainagePositionText(p.Waypoint));
-            DrawInspectorMetric("Full fill comparison", $"{_depressionInventory.Get(id).Volume:N0} m³");
+
             void Candidate(string name, DepressionTreatmentPlan.Candidate c)
             {
                 DrawInspectorHeading(name);
@@ -260,14 +323,20 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawInspectorMetric("Max partial fill", $"{c.MaxFill:F2} m");
                 DrawInspectorMetric("Exit (X, Z)", DrainagePositionText(c.GetPoint(c.Count - 1)));
             }
-            Candidate("Breach (orange)", p.Pure);
-            Candidate("Combined (yellow)", p.Mixed);
-            EditorGUILayout.LabelField("One-sample-wide level cuts; no graded channel, downstream feasibility, whole-basin connectivity or water balance proven.", EditorStyles.wordWrappedMiniLabel);
+            if (p.Pure == null && p.Mixed == null) return;
+            _showCandidateDetails = EditorGUILayout.Foldout(_showCandidateDetails, "Breach / combined candidates", true);
+            if (_showCandidateDetails)
+            {
+                Candidate("Breach (orange)", p.Pure);
+                Candidate("Combined (yellow)", p.Mixed);
+                HydrologyCaption("One-sample-wide level cuts; no graded channel, downstream feasibility, whole-basin connectivity or water balance proven.");
+            }
         }
 
         private void DrawTreatmentPath(Func<double, double, Vector2> project)
         {
-            if (!_showTreatments || !_showInventory || _treatmentPlan == null || _inventorySelected <= 0) return;
+            if (_treatmentPlan == null || _inventorySelected <= 0
+                || (!ShowingTreatmentMap && _hydrologyView != 5)) return;
             var p = _treatmentPlan.Get(_inventorySelected);
             void Path(DepressionTreatmentPlan.Candidate c, Color color)
             {
@@ -284,6 +353,6 @@ namespace Game.Editor.WorldEditorV2.UI
             Path(p.Mixed, new Color(1f, 0.95f, 0.3f));
         }
 
-        private bool ShowingTreatmentMap => _showInventory && _showTreatments && _showTreatmentMap && _treatmentPreview != null;
+        private bool ShowingTreatmentMap => _showTreatmentMap && _treatmentPreview != null;
     }
 }

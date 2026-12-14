@@ -699,6 +699,134 @@ namespace Game.Editor.WorldEditorV2.Data
             p.Why = p.Search == SearchState.Limited ? Reason.SearchLimit : Reason.NoCandidate;
         }
 
+        // Only #825 local proposals are admissible here. The exact
+        // source, authoring and settings have been fixed by the caller.
+        internal ResampledHeightfields BuildLocalGrid(TerrainFeatureDocument features, string directory,
+            LocalConditionedFields.Changes changes, out float[] previewElevation, out byte[] previewTypes,
+            out float[] deltaPreview)
+        {
+            var drainage = Input.Input;
+            var g = drainage.Input;
+            var settings = Applied;
+            var scratch = new Proposal[Count];
+            var fills = new bool[Count];
+            var notches = new bool[Count];
+            var cuts = new Dictionary<int, float>();
+            for (var i = 0; i < Count; i++)
+            {
+                scratch[i] = new Proposal { Intent = _records[i].Intent };
+                var p = _records[i];
+                fills[i] = p.Kind == Decision.Correct && p.Why == Reason.LocalFill;
+                notches[i] = p.Kind == Decision.Breach && p.Why == Reason.LocalNotch;
+                if (fills[i]) changes.FillProposals++;
+                if (notches[i]) changes.NotchProposals++;
+            }
+
+            // Recreate the preservation mask using the same canonical
+            // rasterization as the applied plan. No inferred constraints.
+            var mask = MapAuthored(Input, features, scratch, out _);
+            for (var i = 0; i < Count; i++)
+            {
+                if (!fills[i] && !notches[i]) continue;
+                var p = _records[i];
+                if (scratch[i].PolygonFlags != 0 || scratch[i].Waypoint != -1
+                    || p.Intent != DepressionTreatmentIntent.Automatic && p.Intent != DepressionTreatmentIntent.Correct
+                    || Input.Get(i + 1).Area(drainage) > settings.SmallArea)
+                    throw new InvalidDataException("Local proposal conflicts with current preserved intent.");
+                if (!notches[i]) continue;
+                var c = p.Pure;
+                if (p.Intent != DepressionTreatmentIntent.Automatic || c == null || c.Count < 2
+                    || c.Count > NOTCH_STEPS + 1 || (c.Count - 1) * (double)g.Spacing > Math.Min(32d, settings.Length)
+                    || c.FillVolume != 0d || c.MaxFill != 0d || c.MaxCut > Math.Min(NOTCH_DEPTH, settings.CutDepth)
+                    || Input.Get(i + 1).Area(drainage) > MICRO_AREA
+                    || (double)(float)c.Level != c.Level)
+                    throw new InvalidDataException("Invalid applied local notch.");
+                var floor = (float)c.Level;
+                for (var j = 0; j < c.Count; j++)
+                {
+                    var index = c.GetPoint(j);
+                    if (cuts.TryGetValue(index, out var old))
+                    {
+                        cuts[index] = Math.Min(old, floor);
+                        changes.SharedPathSamples++;
+                    }
+                    else cuts.Add(index, floor);
+                }
+            }
+
+            var members = new int[Count];
+            var delta = new float[g.PreviewWidth * g.PreviewDepth];
+            var halo = Math.Max(1, (int)Math.Ceiling(BUFFER / (double)g.Spacing)) + 1;
+            var total = (long)g.BlocksX * g.BlocksZ;
+            long done = 0;
+            void Produce(int x, int z, int w, int d, float[] heights, byte[] types)
+            {
+                Progress("Apply local conditioning — canonical blocks", 0.1d + 0.89d * done / total);
+                var x0 = Math.Max(0, x - halo);
+                var z0 = Math.Max(0, z - halo);
+                var box = new RectInt(x0, z0, Math.Min(g.Width, x + w + halo) - x0,
+                    Math.Min(g.Depth, z + d + halo) - z0);
+                var region = new Region(drainage, mask, box);
+                for (var row = 0; row < d; row++)
+                {
+                    if ((row & 63) == 0)
+                        Progress("Condition original local samples",
+                            0.1d + 0.89d * (done + row / (double)d) / total);
+                    for (var col = 0; col < w; col++)
+                    {
+                        var at = (z + row - z0) * region.W + x + col - x0;
+                        var output = row * w + col;
+                        var global = region.Global(at);
+                        var id = region.Labels[at];
+                        var old = region.H[at];
+                        var height = old;
+                        var hasCut = cuts.TryGetValue(global, out var floor);
+                        var fill = id != 0 && fills[id - 1];
+                        if (fill)
+                        {
+                            if (hasCut) throw new InvalidDataException("Local fill and notch footprints overlap.");
+                            var e = Input.Get(id);
+                            var cap = e.Area(drainage) <= DepressionInventory.MINOR_AREA
+                                ? settings.FillDepth : Math.Min(1d, settings.FillDepth);
+                            height = e.Depression.Level;
+                            if (height <= old || !AllowsLocalChange(region, at, (double)height - old, cap, settings, mask))
+                                throw new InvalidDataException("Local fill no longer satisfies its safety envelope.");
+                            members[id - 1]++;
+                        }
+                        else if (hasCut)
+                        {
+                            if (region.Types[at] != CoastlineConditionedFields.LAND || mask[global] != 0
+                                || id != 0 && !notches[id - 1])
+                                throw new InvalidDataException("Local notch crosses a protected or unrelated basin.");
+                            height = Math.Min(old, floor);
+                            if (!AllowsLocalChange(region, at, (double)old - height,
+                                Math.Min(NOTCH_DEPTH, settings.CutDepth), settings, mask))
+                                throw new InvalidDataException("Merged local notch exceeds its safety envelope.");
+                        }
+
+                        // Float32 output is authoritative. Measure the
+                        // actual unique sample change, never sum proposals.
+                        heights[output] = height;
+                        types[output] = region.Types[at];
+                        if (height == old) continue;
+                        var change = (double)height - old;
+                        changes.Add(change, region.CellArea(at));
+                        var pixel = Map(z + row, g.Depth, g.PreviewDepth) * g.PreviewWidth
+                            + Map(x + col, g.Width, g.PreviewWidth);
+                        if (Math.Abs(change) > Math.Abs((double)delta[pixel])) delta[pixel] = (float)change;
+                    }
+                }
+                done++;
+            }
+            var result = ResampledHeightfields.BuildDerived(g, directory, Produce, out previewElevation, out previewTypes);
+            for (var i = 0; i < Count; i++)
+                if (fills[i] && members[i] != Input.Get(i + 1).Count)
+                    throw new InvalidDataException("Incomplete local fill membership.");
+            deltaPreview = delta;
+            return result;
+        }
+
+
         internal static DepressionTreatmentPlan Build(DepressionInventory input, TerrainFeatureDocument features,
             DepressionTreatmentOverrides overrides, Settings settings, out Color32[] pixels)
         {

@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending;
+            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -183,6 +183,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _hydrologyPending = false;
             _inventoryPending = false;
             _treatmentPending = false;
+            _conditioningPending = false;
             _previewBuildPending = false;
             _previewBuildToken++;
             _actionToken++;
@@ -559,7 +560,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var collapsed = width < 760f;
             var stacked = width < 560f;
             var inspectorWidth = stacked ? Mathf.Max(1f, width - 8f)
-                : TerrainFeatureStage ? (compact ? 300f : 380f)
+                : (TerrainFeatureStage || HydrologyStage) ? (compact ? 300f : 380f)
                 : compact ? 280f : 320f;
             if (collapsed)
             {

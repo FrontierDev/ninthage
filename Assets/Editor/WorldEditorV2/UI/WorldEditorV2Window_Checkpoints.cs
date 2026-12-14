@@ -131,11 +131,21 @@ namespace Game.Editor.WorldEditorV2.UI
                         _treatmentSettings = _treatmentPlan.Applied;
                     });
                 }, ReleaseTreatmentPlan)) return;
+                if (!RestoreStage(WorldPipelineCheckpoints.LOCAL_CONDITIONING, path =>
+                {
+                    ReadState(path, reader =>
+                    {
+                        _localConditioning = LocalConditionedFields.ReadCheckpoint(_treatmentPlan, path, reader,
+                            out var heights, out var types, out var delta);
+                        _conditioningViews = CreateConditioningViews(_localConditioning, heights, types, delta,
+                            _localConditioning.After.ReadOverview());
+                    });
+                }, ReleaseLocalConditioning)) return;
             }
             finally
             {
                 RestoreCheckpointView();
-                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Checkpoints.Count}/8 checkpoints restored.";
+                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Checkpoints.Count}/9 checkpoints restored.";
             }
         }
 
@@ -220,7 +230,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void CheckpointPublished()
         {
-            _checkpointStatus = $"{Checkpoints.Count}/8 terrain checkpoints saved.";
+            _checkpointStatus = $"{Checkpoints.Count}/9 terrain checkpoints saved.";
             Checkpoints.Prune();
         }
 

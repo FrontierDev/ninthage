@@ -22,7 +22,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool HydrologyStage => _selectedStage == PipelineStage.Hydrology;
         private bool HydrologyCurrent => ResamplingCurrent && _drainageFields != null
             && ReferenceEquals(_drainageFields.Input, _resampledFields);
-        private Texture2D HydrologyMapPreview => ShowingTreatmentMap ? _treatmentPreview
+        private Texture2D HydrologyMapPreview => ShowingConditionedMap ? _conditioningViews[_conditioningView]
+            : ShowingTreatmentMap ? _treatmentPreview
             : _drainageViews != null && _hydrologyView > 0
             ? _drainageViews[_hydrologyView - 1] : _resampledPreview != null ? _resampledPreview : _reconstructedPreview;
         private bool CanInspectHydrology => HydrologyStage && _drainageFields != null && !IsBusy
@@ -127,6 +128,11 @@ namespace Game.Editor.WorldEditorV2.UI
         private void HydrologyClick(double x, double z, double metresPerPoint)
         {
             if (!CanInspectHydrology) return;
+            if (ShowingConditionedMap)
+            {
+                InspectConditionedSample(x, z);
+                return;
+            }
             var result = _drainageFields;
             var input = result.Input;
             var u = (int)Math.Clamp(Math.Floor((x - input.MinX) / input.Spacing + 0.5d), 0d, input.Width - 1d);
@@ -153,6 +159,23 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawHydrologyOverlay(Func<double, double, Vector2> project)
         {
+            // Original depression / spill / outlet overlays refer to the
+            // old graph and must not be drawn over the new analysis.
+            if (ShowingConditionedMap)
+            {
+                if (_conditioningSample >= 0)
+                {
+                    var position = DrainagePosition(_conditioningSample);
+                    var p = project(position.X, position.Z);
+                    if (float.IsFinite(p.x) && float.IsFinite(p.y))
+                    {
+                        using (new Handles.DrawingScope(Color.white))
+                            Handles.DrawSolidDisc(p, Vector3.forward, 4f);
+                        GUI.Label(new Rect(p.x + 8f, p.y - 10f, 130f, 20f), "Comparison sample", EditorStyles.whiteMiniLabel);
+                    }
+                }
+                return;
+            }
             DrawInventoryBounds(project);
             DrawTreatmentPath(project);
             if (_drainageFields == null || _drainageSelection < 0) return;
@@ -174,25 +197,132 @@ namespace Game.Editor.WorldEditorV2.UI
             Marker(_drainageSelection, "Sample", Color.white);
         }
 
+        private static readonly string[] HYDROLOGY_CONTROL_PAGES = { "Setup", "Review", "Sample" };
+        private static readonly string[] HYDROLOGY_DIAGNOSTIC_PAGES = { "Drainage", "Treatments" };
+        private int _hydrologyControlPage, _hydrologyDiagnosticPage;
+        private bool _showHydrologyLegend, _showDrainageOutlets, _showFlatDiagnostics;
+
+        private bool HydrologyButton(string label)
+            => GUILayout.Button(label, GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
+
+        private void HydrologyCaption(string value)
+            => EditorGUILayout.LabelField(value, EditorStyles.wordWrappedMiniLabel,
+                GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
+
+        private int HydrologyPopup(string label, int value, string[] options)
+        {
+            HydrologyCaption(label);
+            return EditorGUILayout.Popup(value, options, GUILayout.Width(_inspectorContentWidth));
+        }
+
+        // Put labels above sliders rather than competing with the slider
+        // and numeric field in the narrow inspector column.
+        private float HydrologySlider(string label, float value, float min, float max)
+        {
+            HydrologyCaption(label);
+            var fieldWidth = EditorGUIUtility.fieldWidth;
+            try
+            {
+                EditorGUIUtility.fieldWidth = 56f;
+                return EditorGUILayout.Slider(value, min, max, GUILayout.Width(_inspectorContentWidth));
+            }
+            finally { EditorGUIUtility.fieldWidth = fieldWidth; }
+        }
+
+        private int HydrologyIntSlider(string label, int value, int min, int max)
+        {
+            HydrologyCaption(label);
+            var fieldWidth = EditorGUIUtility.fieldWidth;
+            try
+            {
+                EditorGUIUtility.fieldWidth = 56f;
+                return EditorGUILayout.IntSlider(value, min, max, GUILayout.Width(_inspectorContentWidth));
+            }
+            finally { EditorGUIUtility.fieldWidth = fieldWidth; }
+        }
+
+        private void DrawHydrologyInspectorNavigation(float width)
+        {
+            if (_drainageFields != null) DrawCombinedHydrologyMapSelector(width);
+            var control = _inspectorTab == 0;
+            var page = control ? _hydrologyControlPage : _hydrologyDiagnosticPage;
+            var selected = GUILayout.Toolbar(page, control ? HYDROLOGY_CONTROL_PAGES : HYDROLOGY_DIAGNOSTIC_PAGES,
+                GUILayout.Width(width));
+            if (selected == page) return;
+            if (control) _hydrologyControlPage = selected;
+            else _hydrologyDiagnosticPage = selected;
+            ResetInspectorScroll();
+        }
+
         private void DrawHydrologyControls()
         {
-            DrawInspectorHeading("Global drainage analysis");
-            if (!ResamplingCurrent) EditorGUILayout.HelpBox("Apply current resampling settings first.", MessageType.Info);
+            DrawHydrologyLegend();
+            switch (_hydrologyControlPage)
+            {
+                case 0: DrawHydrologySetup(); break;
+                case 1: DrawDepressionInventoryControls(); break;
+                case 2: DrawHydrologySample(); break;
+            }
+        }
+
+        private void DrawHydrologySetup()
+        {
+            HydrologyCaption("Analyse drainage, build the inventory, then propose treatments. No elevations or water classes are changed.");
+            DrawInspectorHeading("1. Drainage");
             var admission = DrainageFields.AdmissionError(_resampledFields);
+            DrawInspectorMetric("State", _drainageFields == null ? "Not analysed" : HydrologyCurrent ? "Current" : "Stale");
+            if (!ResamplingCurrent) HydrologyCaption("Apply current resampling settings first.");
             if (admission != null) EditorGUILayout.HelpBox(admission, MessageType.Warning);
             if (_resampledFields != null)
             {
                 DrawInspectorMetric("Canonical samples", _resampledFields.SampleCount.ToString("N0"));
-                DrawInspectorMetric("Working-set estimate", $"{DrainageFields.EstimatedWorkingBytes(_resampledFields) / (1024d * 1024d * 1024d):F2} GiB");
+                DrawInspectorMetric("Estimated working set", $"{DrainageFields.EstimatedWorkingBytes(_resampledFields) / (1024d * 1024d * 1024d):F2} GiB");
             }
             using (new EditorGUI.DisabledScope(IsBusy || !ResamplingCurrent || admission != null
                 || _checkpoints == null || EditorApplication.isPlayingOrWillChangePlaymode))
-                if (GUILayout.Button(_drainageFields == null ? "Analyse drainage" : "Reanalyse drainage")) QueueHydrology();
-            EditorGUILayout.HelpBox("Analytical only. Ocean and inland-water shores and world edges are provisional terminal outlets. No lake surface levels or onward drainage are inferred.", MessageType.Info);
+                if (HydrologyButton(_drainageFields == null ? "Analyse drainage" : "Reanalyse drainage")) QueueHydrology();
+
+            DrawInspectorHeading("2. Depression inventory");
+            DrawInspectorMetric("State", _depressionInventory == null ? "Not built" : InventoryCurrent ? "Current" : "Stale");
+            if (!string.IsNullOrEmpty(_inventoryError)) EditorGUILayout.HelpBox(_inventoryError, MessageType.Warning);
+            using (new EditorGUI.DisabledScope(IsBusy || !HydrologyCurrent || _checkpoints == null
+                || EditorApplication.isPlayingOrWillChangePlaymode))
+                if (HydrologyButton(_depressionInventory == null ? "Build inventory" : "Rebuild inventory"))
+                    QueueDepressionInventory();
+            DrawTreatmentControls();
+            DrawConditioningControls();
+        }
+
+        private void DrawHydrologyLegend()
+        {
+            if (ShowingConditionedMap)
+            {
+                HydrologyCaption(CONDITIONING_MAPS[_conditioningView] + (ConditioningCurrent ? "" : " (stale)"));
+                if (_conditioningView == 1) HydrologyCaption("Green: raised; orange: lowered. Strongest absolute change per preview footprint.");
+                else if (_conditioningView >= 2) HydrologyCaption("Analytical drainage of conditioned terrain; no new water levels or lake classes.");
+                return;
+            }
             if (_drainageFields == null) return;
-            if (!HydrologyCurrent) EditorGUILayout.HelpBox("Previous drainage result is stale.", MessageType.Warning);
-            DrawInspectorHeading("Map view");
-            _hydrologyView = EditorGUILayout.Popup(_hydrologyView, HYDROLOGY_VIEWS);
+            _showHydrologyLegend = EditorGUILayout.Foldout(_showHydrologyLegend, "Map legend", true);
+            if (!_showHydrologyLegend) return;
+            if (ShowingTreatmentMap)
+            {
+                for (var i = 0; i <= (int)DepressionTreatmentPlan.Decision.PreserveDryBasin; i++)
+                {
+                    var kind = (DepressionTreatmentPlan.Decision)i;
+                    DrawSidebarMarker(DepressionTreatmentPlan.Colour(kind), DecisionName(kind), _inspectorContentWidth);
+                }
+                HydrologyCaption("Largest depression per preview footprint; nearest water class may hide small pits.");
+                if (!TreatmentCurrent) HydrologyCaption("Displayed proposals are stale.");
+                return;
+            }
+            if (InventoryRegionalPreview != null)
+            {
+                DrawSidebarMarker(new Color32(255, 164, 64, 255), "Selected depression", _inspectorContentWidth);
+                DrawSidebarMarker(new Color32(124, 101, 83, 255), "Other depressions", _inspectorContentWidth);
+                HydrologyCaption(_inventoryRegionClipped ? "Canonical crop around spill." : "Canonical regional view.");
+                return;
+            }
             var result = _drainageFields;
             switch (_hydrologyView)
             {
@@ -223,8 +353,24 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             if (_hydrologyView > 0)
                 EditorGUILayout.LabelField("Water background uses nearest canonical class; small coastal channels may be hidden.", EditorStyles.wordWrappedMiniLabel);
-            DrawDepressionInventoryControls();
-            DrawInspectorHeading("Inspect canonical sample");
+        }
+
+        private void DrawHydrologySample()
+        {
+            if (ShowingConditionedMap)
+            {
+                DrawConditioningSample();
+                return;
+            }
+            DrawInspectorHeading("Canonical sample");
+            var result = _drainageFields;
+            if (result == null)
+            {
+                EditorGUILayout.LabelField("Analyse drainage in Setup first.", EditorStyles.wordWrappedMiniLabel);
+                return;
+            }
+            if (!HydrologyCurrent)
+                EditorGUILayout.HelpBox("Sample belongs to stale drainage.", MessageType.Warning);
             EditorGUILayout.LabelField("Click map to inspect actual grid values, not the overview pixel.", EditorStyles.wordWrappedMiniLabel);
             if (_drainageSelection < 0) return;
             var sample = _drainageSample;
@@ -251,12 +397,32 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
             }
             else EditorGUILayout.LabelField("Water excluded from land flow; bed is not a water surface.", EditorStyles.wordWrappedMiniLabel);
-            if (GUILayout.Button("Clear selection")) _drainageSelection = -1;
+            if (_depressionInventory != null && sample.Depression > 0
+                && sample.Depression <= _depressionInventory.Count)
+            {
+                if (HydrologyButton("Review this depression"))
+                {
+                    _hydrologyControlPage = 1;
+                    SelectInventoryDepression(sample.Depression);
+                }
+            }
+            if (HydrologyButton("Clear sample")) _drainageSelection = -1;
+
         }
 
         private void DrawHydrologyDiagnostics()
         {
-            DrawInspectorHeading("Drainage diagnostics");
+            if (_hydrologyDiagnosticPage == 0) DrawDrainageDiagnostics();
+            else
+            {
+                DrawConditioningDiagnostics();
+                DrawTreatmentDiagnostics();
+            }
+        }
+
+        private void DrawDrainageDiagnostics()
+        {
+            DrawInspectorHeading("Drainage summary");
             var r = _drainageFields;
             if (r == null)
             {
@@ -266,33 +432,49 @@ namespace Game.Editor.WorldEditorV2.UI
             string Area(ulong units) => $"{r.AreaSquareMetres(units) / 1000000d:N3} km²";
             DrawInspectorMetric("State", HydrologyCurrent ? "Current" : "Stale");
             DrawInspectorMetric("Spacing", $"{r.Input.Spacing} m");
-            DrawInspectorMetric("Ocean terminal cells", r.OceanOutlets.ToString("N0"));
-            DrawInspectorMetric("Inland-water terminal cells", r.LakeOutlets.ToString("N0"));
-            DrawInspectorMetric("World-edge terminal cells", r.EdgeOutlets.ToString("N0"));
             DrawInspectorMetric("Filled depressions", r.DepressionCount.ToString("N0"));
             DrawInspectorMetric("Analytically raised samples", r.RaisedSamples.ToString("N0"));
             DrawInspectorMetric("Maximum fill depth", $"{r.MaxDepth:F2} m");
             DrawInspectorMetric("Analytical fill volume", $"{r.FillVolume:N0} m³");
             DrawInspectorMetric("Total contributing land", Area(r.LandAreaUnits));
-            DrawInspectorMetric("To ocean shores", Area(r.OceanAreaUnits));
-            DrawInspectorMetric("To inland water", Area(r.LakeAreaUnits));
-            DrawInspectorMetric("To world edges", Area(r.EdgeAreaUnits));
-            DrawInspectorMetric("Area conservation", "Exact quarter-cell units");
-            DrawInspectorHeading("Flat drainage resolution");
-            DrawInspectorMetric("Flat-routed land samples", r.FlatSamples.ToString("N0"));
-            DrawInspectorMetric("Raised flat samples", r.RaisedFlatSamples.ToString("N0"));
-            DrawInspectorMetric("Unraised flat samples", (r.FlatSamples - r.RaisedFlatSamples).ToString("N0"));
-            DrawInspectorMetric("Different from flood parent", r.ChangedFlatSamples.ToString("N0"));
-            DrawInspectorMetric("No higher flat boundary", r.NoHigherFlatSamples.ToString("N0"));
-            DrawInspectorMetric("Max graph distance to exit", $"{r.MaxFlatDistance:N0} steps");
-            DrawInspectorMetric("Direction resolution", $"{r.DirectionSeconds:F2} s");
-            DrawInspectorMetric("Topology + accumulation", $"{r.TopologySeconds:F2} s");
-            EditorGUILayout.LabelField("Flat distances are graph steps, not physical channel lengths. A changed direction is not proof of improved morphology. Filled depressions remain analytical candidates, not lakes.",
-                EditorStyles.wordWrappedMiniLabel);
             DrawInspectorMetric("Max contributing area", Area(r.MaxAreaUnits));
-            DrawInspectorMetric("Drainage payload", $"{r.PayloadBytes / (1024d * 1024d):N1} MiB");
             DrawInspectorMetric("Analysis + payload + overview", $"{r.BuildSeconds:F2} s");
+            DrawInspectorMetric("Drainage payload", $"{r.PayloadBytes / (1024d * 1024d):N1} MiB");
+            if (_depressionInventory != null)
+            {
+                DrawInspectorMetric("Inventory records", _depressionInventory.Count.ToString("N0"));
+                DrawInspectorMetric("Inventory build", $"{_depressionInventory.Seconds:F2} s");
+                DrawInspectorMetric("Inventory", InventoryCurrent ? "Current" : "Stale");
+            }
+
+            _showDrainageOutlets = EditorGUILayout.Foldout(_showDrainageOutlets, "Outlet distribution", true);
+            if (_showDrainageOutlets)
+            {
+                DrawInspectorMetric("Ocean terminal cells", r.OceanOutlets.ToString("N0"));
+                DrawInspectorMetric("Inland-water terminal cells", r.LakeOutlets.ToString("N0"));
+                DrawInspectorMetric("World-edge terminal cells", r.EdgeOutlets.ToString("N0"));
+                DrawInspectorMetric("To ocean shores", Area(r.OceanAreaUnits));
+                DrawInspectorMetric("To inland water", Area(r.LakeAreaUnits));
+                DrawInspectorMetric("To world edges", Area(r.EdgeAreaUnits));
+                DrawInspectorMetric("Area conservation", "Exact quarter-cell units");
+            }
+
+            _showFlatDiagnostics = EditorGUILayout.Foldout(_showFlatDiagnostics, "Flat drainage resolution", true);
+            if (_showFlatDiagnostics)
+            {
+                DrawInspectorMetric("Flat-routed land samples", r.FlatSamples.ToString("N0"));
+                DrawInspectorMetric("Raised flat samples", r.RaisedFlatSamples.ToString("N0"));
+                DrawInspectorMetric("Unraised flat samples", (r.FlatSamples - r.RaisedFlatSamples).ToString("N0"));
+                DrawInspectorMetric("Different from flood parent", r.ChangedFlatSamples.ToString("N0"));
+                DrawInspectorMetric("No higher flat boundary", r.NoHigherFlatSamples.ToString("N0"));
+                DrawInspectorMetric("Max graph distance to exit", $"{r.MaxFlatDistance:N0} steps");
+                DrawInspectorMetric("Direction resolution", $"{r.DirectionSeconds:F2} s");
+                DrawInspectorMetric("Topology + accumulation", $"{r.TopologySeconds:F2} s");
+                EditorGUILayout.LabelField("Flat distances are graph steps, not physical channel lengths. A changed direction is not proof of improved morphology. Filled depressions remain analytical candidates, not lakes.",
+                    EditorStyles.wordWrappedMiniLabel);
+            }
             EditorGUILayout.LabelField("Timing excludes texture upload and checkpoint seal/verification. Fill volume is geometric, not actual water volume.", EditorStyles.wordWrappedMiniLabel);
         }
+
     }
 }

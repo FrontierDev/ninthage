@@ -14,7 +14,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private static readonly string[] INVENTORY_SORTS = { "Area descending", "Maximum depth descending",
             "Mean depth descending", "Fill volume descending", "Max member accumulation descending", "ID ascending" };
         private DepressionInventory _depressionInventory;
-        private bool _inventoryPending, _showInventory;
+        private bool _inventoryPending, _showDepressionDetails, _showInventoryFilters, _showDepressionContext;
         private string _inventoryError;
         private int _inventoryFilter, _inventorySort, _inventoryPage, _inventorySelected;
         private float _inventoryMinArea, _inventoryMinDepth;
@@ -42,6 +42,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _depressionInventory = null;
             _inventoryMatches.Clear();
             _inventorySelected = _inventoryPage = 0;
+            _showDepressionDetails = false;
             _inventoryError = null;
         }
 
@@ -118,6 +119,8 @@ namespace Game.Editor.WorldEditorV2.UI
             if (_depressionInventory == null || id < 1 || id > _depressionInventory.Count) return;
             ReleaseInventoryRegion();
             _inventorySelected = id;
+            _showDepressionDetails = true;
+            ResetInspectorScroll();
             _inventoryError = null;
         }
 
@@ -199,6 +202,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 texture = null;
                 _inventoryRegionBounds = bounds;
                 _inventoryRegionClipped = b.xMin < x0 || b.xMax > x1 || b.yMin < z0 || b.yMax > z1;
+                _conditioningView = -1;
+                _showTreatmentMap = false;
                 _hydrologyView = 5;
                 _viewport.RestoreCheckpointView(bounds.center.x, bounds.center.y,
                     Math.Max(0.125d, Math.Max(bounds.width, bounds.height) / 400d));
@@ -210,12 +215,12 @@ namespace Game.Editor.WorldEditorV2.UI
             finally { if (texture != null) DestroyImmediate(texture); }
         }
 
-        private Texture2D InventoryRegionalPreview => HydrologyStage && _showInventory && !ShowingTreatmentMap && _hydrologyView == 5
+        private Texture2D InventoryRegionalPreview => HydrologyStage && !ShowingTreatmentMap && !ShowingConditionedMap && _hydrologyView == 5
             ? _inventoryRegion : null;
 
         private void DrawInventoryBounds(Func<double, double, Vector2> project)
         {
-            if (!_showInventory || _hydrologyView != 5 || _depressionInventory == null || _inventorySelected == 0) return;
+            if ((!ShowingTreatmentMap && _hydrologyView != 5) || _depressionInventory == null || _inventorySelected == 0) return;
             var e = _depressionInventory.Get(_inventorySelected);
             var grid = _depressionInventory.Input.Input;
             var b = e.Bounds;
@@ -234,41 +239,68 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawDepressionInventoryControls()
         {
-            DrawInspectorHeading("Depression inventory");
-            _showInventory = EditorGUILayout.Foldout(_showInventory, "Review depressions", true);
-            if (!_showInventory) return;
-            using (new EditorGUI.DisabledScope(IsBusy || !HydrologyCurrent || _checkpoints == null
-                || EditorApplication.isPlayingOrWillChangePlaymode))
-                if (GUILayout.Button(_depressionInventory == null ? "Build inventory" : "Rebuild inventory"))
-                    QueueDepressionInventory();
             if (!string.IsNullOrEmpty(_inventoryError)) EditorGUILayout.HelpBox(_inventoryError, MessageType.Warning);
             var inv = _depressionInventory;
-            if (inv == null) return;
+            if (inv == null)
+            {
+                HydrologyCaption("Build the depression inventory in Setup first.");
+                return;
+            }
             if (!InventoryCurrent) EditorGUILayout.HelpBox("Inventory belongs to stale drainage.", MessageType.Warning);
+            if (_treatmentPlan != null && !TreatmentCurrent)
+                EditorGUILayout.HelpBox("Proposals are stale. Reanalyse in Setup.", MessageType.Warning);
+            if (!string.IsNullOrEmpty(_treatmentError)) EditorGUILayout.HelpBox(_treatmentError, MessageType.Warning);
+            if (!string.IsNullOrEmpty(_treatmentOverrideError)) EditorGUILayout.HelpBox(_treatmentOverrideError, MessageType.Error);
+
+            if (_showDepressionDetails && _inventorySelected > 0)
+            {
+                DrawSelectedDepression(inv);
+                return;
+            }
+
+            DrawInspectorHeading("Browse depressions");
             var input = inv.Input;
-            DrawInspectorMetric("Inventory records", inv.Count.ToString("N0"));
-            DrawInspectorMetric("Inventory build", $"{inv.Seconds:F2} s");
-            DrawTreatmentControls();
-            EditorGUILayout.LabelField("Advisory only. Minor ≤4096 m² and ≤2 m depth; coastal / steep ≤10000 m² and near ocean or ≥35°; substantial ≥0.1 km² and ≥5 m. Coastal / steep takes priority. No category creates water.",
-                EditorStyles.wordWrappedMiniLabel);
+            if (_drainageSelection >= 0 && _drainageSample.Depression > 0
+                && HydrologyButton("Review clicked depression"))
+                SelectInventoryDepression(_drainageSample.Depression);
+            if (_inventorySelected > 0 && HydrologyButton($"Open selected #{_inventorySelected}"))
+            {
+                _showDepressionDetails = true;
+                ResetInspectorScroll();
+            }
+            DrawProposalFilter();
             EditorGUI.BeginChangeCheck();
-            _inventoryFilter = EditorGUILayout.Popup("Review", _inventoryFilter, INVENTORY_FILTERS);
-            _inventorySort = EditorGUILayout.Popup("Sort", _inventorySort, INVENTORY_SORTS);
-            _inventoryMinArea = Mathf.Max(0f, EditorGUILayout.FloatField("Min area (m²)", _inventoryMinArea));
-            _inventoryMinDepth = Mathf.Max(0f, EditorGUILayout.FloatField("Min max depth (m)", _inventoryMinDepth));
-            if (!float.IsFinite(_inventoryMinArea)) _inventoryMinArea = 0f;
-            if (!float.IsFinite(_inventoryMinDepth)) _inventoryMinDepth = 0f;
-            _inventoryNearOcean = EditorGUILayout.ToggleLeft("Within 256 m of ocean (grid L1)", _inventoryNearOcean);
-            _inventoryNearLake = EditorGUILayout.ToggleLeft("Within 256 m of inland water (grid L1)", _inventoryNearLake);
-            _inventorySteep = EditorGUILayout.ToggleLeft("Local slope ≥35°", _inventorySteep);
+            _inventorySort = HydrologyPopup("Sort by", _inventorySort, INVENTORY_SORTS);
+            _showInventoryFilters = EditorGUILayout.Foldout(_showInventoryFilters, "Additional filters", true);
+            if (_showInventoryFilters)
+            {
+                _inventoryFilter = HydrologyPopup("Review class", _inventoryFilter, INVENTORY_FILTERS);
+                HydrologyCaption("Minimum area (m²)");
+                _inventoryMinArea = Mathf.Max(0f, EditorGUILayout.FloatField(_inventoryMinArea, GUILayout.Width(_inspectorContentWidth)));
+                HydrologyCaption("Minimum maximum depth (m)");
+                _inventoryMinDepth = Mathf.Max(0f, EditorGUILayout.FloatField(_inventoryMinDepth, GUILayout.Width(_inspectorContentWidth)));
+                if (!float.IsFinite(_inventoryMinArea)) _inventoryMinArea = 0f;
+                if (!float.IsFinite(_inventoryMinDepth)) _inventoryMinDepth = 0f;
+                _inventoryNearOcean = EditorGUILayout.ToggleLeft("Near ocean (256 m L1)", _inventoryNearOcean);
+                _inventoryNearLake = EditorGUILayout.ToggleLeft("Near inland water (256 m L1)", _inventoryNearLake);
+                _inventorySteep = EditorGUILayout.ToggleLeft("Local slope ≥35°", _inventorySteep);
+                HydrologyCaption("Review classes are advisory, not water or terrain decisions. Minor ≤4096 m² and ≤2 m depth; coastal / steep ≤10000 m² and near ocean or ≥35°; substantial ≥0.1 km² and ≥5 m. Coastal / steep takes priority.");
+            }
             if (EditorGUI.EndChangeCheck()) RefreshInventoryMatches();
+            if (HydrologyButton("Reset filters"))
+            {
+                _inventoryFilter = _treatmentFilter = 0;
+                _inventoryMinArea = _inventoryMinDepth = 0f;
+                _inventoryNearOcean = _inventoryNearLake = _inventorySteep = false;
+                RefreshInventoryMatches();
+            }
             var pages = Math.Max(1, (_inventoryMatches.Count + INVENTORY_PAGE_SIZE - 1) / INVENTORY_PAGE_SIZE);
-            DrawInspectorMetric("Matching", _inventoryMatches.Count.ToString("N0"));
-            using (new EditorGUILayout.HorizontalScope())
+            DrawInspectorMetric("Matching / total", $"{_inventoryMatches.Count:N0} / {inv.Count:N0}");
+            using (new EditorGUILayout.HorizontalScope(GUILayout.Width(_inspectorContentWidth)))
             {
                 using (new EditorGUI.DisabledScope(_inventoryPage == 0))
-                    if (GUILayout.Button("Previous")) _inventoryPage--;
-                GUILayout.Label($"{_inventoryPage + 1}/{pages}", EditorStyles.miniLabel);
+                    if (GUILayout.Button("Prev")) _inventoryPage--;
+                GUILayout.Label($"{_inventoryPage + 1}/{pages}", EditorStyles.centeredGreyMiniLabel, GUILayout.ExpandWidth(true));
                 using (new EditorGUI.DisabledScope(_inventoryPage + 1 >= pages))
                     if (GUILayout.Button("Next")) _inventoryPage++;
             }
@@ -276,49 +308,62 @@ namespace Game.Editor.WorldEditorV2.UI
                 i < Math.Min(_inventoryMatches.Count, (_inventoryPage + 1) * INVENTORY_PAGE_SIZE); i++)
             {
                 var e = inv.Get(_inventoryMatches[i]);
-                if (GUILayout.Button($"#{e.ID}  {e.Area(input):N0} m²  {e.Depression.MaxDepth:F2} m",
-                    e.ID == _inventorySelected ? EditorStyles.miniButtonMid : EditorStyles.miniButton))
-                    SelectInventoryDepression(e.ID);
+                var label = $"#{e.ID}  {e.Area(input):N0} m² · {e.Depression.MaxDepth:F2} m";
+                var style = new GUIStyle(EditorStyles.miniButton) { wordWrap = true, alignment = TextAnchor.MiddleLeft };
+                if (GUILayout.Button(label, style, GUILayout.Width(_inspectorContentWidth),
+                    GUILayout.MinHeight(22f))) SelectInventoryDepression(e.ID);
             }
-            if (_drainageSelection >= 0 && _drainageSample.Depression > 0
-                && GUILayout.Button("Review clicked depression"))
-                SelectInventoryDepression(_drainageSample.Depression);
-            if (_inventorySelected == 0) return;
+        }
+
+        private void DrawSelectedDepression(DepressionInventory inv)
+        {
+            if (HydrologyButton("Back to list"))
+            {
+                _showDepressionDetails = false;
+                ResetInspectorScroll();
+                return;
+            }
+            var input = inv.Input;
             var selected = inv.Get(_inventorySelected);
             var dep = selected.Depression;
             DrawInspectorHeading($"Depression #{selected.ID}");
-            DrawInspectorMetric("Review", DepressionInventory.ReviewName(selected.Review(input)));
             DrawInspectorMetric("Area", $"{selected.Area(input):N0} m²");
-            DrawInspectorMetric("Samples", dep.Samples.ToString("N0"));
-            DrawInspectorMetric("Mean depth", $"{selected.MeanDepth(input):F3} m");
             DrawInspectorMetric("Maximum depth", $"{dep.MaxDepth:F3} m");
-            DrawInspectorMetric("Fill volume", $"{selected.Volume:N0} m³");
-            DrawInspectorMetric("Analytical spill level", $"{dep.Level:F2} m");
-            DrawInspectorMetric("Spill (X, Z)", DrainagePositionText(dep.Spill));
-            DrawInspectorMetric("Spill receiver", DrainagePositionText(dep.Receiver));
-            DrawInspectorMetric("Max member accumulation", $"{input.AreaSquareMetres(selected.MaxMemberArea) / 1000000d:N6} km²");
-            string Distance(int steps) => steps == int.MaxValue ? ">256 m / absent" : $"{steps * input.Input.Spacing:N0} m";
-            DrawInspectorMetric("Nearest ocean (grid L1)", Distance(selected.OceanSteps));
-            DrawInspectorMetric("Nearest inland water (grid L1)", Distance(selected.LakeSteps));
-            DrawInspectorMetric("Steepest local land edge", $"{selected.SlopeDegrees:F1}°");
+            DrawInspectorMetric("Full fill volume", $"{selected.Volume:N0} m³");
             DrawSelectedTreatment(selected.ID);
-            EditorGUILayout.LabelField("Max member accumulation is not total unique upstream area. Local slope includes member-to-land edges, not water-bed drops. Water proximity is truncated Manhattan distance between samples.",
-                EditorStyles.wordWrappedMiniLabel);
+
             using (new EditorGUI.DisabledScope(IsBusy || !InventoryCurrent || EditorApplication.isPlayingOrWillChangePlaymode))
-                if (GUILayout.Button("Inspect canonical region")) InspectInventoryRegion();
+                if (HydrologyButton("Inspect canonical region")) InspectInventoryRegion();
             if (_inventoryRegion != null)
             {
-                EditorGUILayout.LabelField(_inventoryRegionClipped ? "Region cropped about spill (1024 sample cap)."
-                    : "Selected depression and local surroundings.", EditorStyles.wordWrappedMiniLabel);
-                DrawSidebarMarker(new Color32(255, 164, 64, 255), "Selected depression", _inspectorContentWidth);
-                DrawSidebarMarker(new Color32(124, 101, 83, 255), "Other depressions", _inspectorContentWidth);
-                if (GUILayout.Button("Hide regional view")) ReleaseInventoryRegion();
+                HydrologyCaption(_inventoryRegionClipped ? "Region cropped about spill (1024 sample cap)."
+                    : "Selected depression and local surroundings.");
+                if (HydrologyButton("Hide regional view")) ReleaseInventoryRegion();
             }
-            if (GUILayout.Button("Clear review selection"))
+            _showDepressionContext = EditorGUILayout.Foldout(_showDepressionContext, "Depression geography", true);
+            if (_showDepressionContext)
+            {
+                DrawInspectorMetric("Review", DepressionInventory.ReviewName(selected.Review(input)));
+                DrawInspectorMetric("Samples", dep.Samples.ToString("N0"));
+                DrawInspectorMetric("Mean depth", $"{selected.MeanDepth(input):F3} m");
+                DrawInspectorMetric("Analytical spill level", $"{dep.Level:F2} m");
+                DrawInspectorMetric("Spill (X, Z)", DrainagePositionText(dep.Spill));
+                DrawInspectorMetric("Spill receiver", DrainagePositionText(dep.Receiver));
+                DrawInspectorMetric("Max member accumulation", $"{input.AreaSquareMetres(selected.MaxMemberArea) / 1000000d:N6} km²");
+                string Distance(int steps) => steps == int.MaxValue ? ">256 m / absent" : $"{steps * input.Input.Spacing:N0} m";
+                DrawInspectorMetric("Nearest ocean (grid L1)", Distance(selected.OceanSteps));
+                DrawInspectorMetric("Nearest inland water (grid L1)", Distance(selected.LakeSteps));
+                DrawInspectorMetric("Steepest local land edge", $"{selected.SlopeDegrees:F1}°");
+                HydrologyCaption("Max member accumulation is not total unique upstream area. Local slope includes member-to-land edges, not water-bed drops. Proximity is truncated Manhattan distance between samples.");
+            }
+            if (HydrologyButton("Clear review selection"))
             {
                 _inventorySelected = 0;
+                _showDepressionDetails = false;
                 ReleaseInventoryRegion();
+                ResetInspectorScroll();
             }
         }
+
     }
 }
