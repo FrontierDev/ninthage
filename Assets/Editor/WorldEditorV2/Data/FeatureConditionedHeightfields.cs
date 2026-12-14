@@ -46,6 +46,7 @@ namespace Game.Editor.WorldEditorV2.Data
             internal bool UseGpu;
             internal double BuildSeconds, SolveSeconds, DiskSeconds;
             internal readonly GpuSummitSolver.Timings Gpu = new();
+            internal readonly SummitConstraintSolver.Statistics Solver = new();
             internal float Min, Max, BaseSlope, ModifiedSlope, SlopeChange;
             internal float BaseCurvature, ModifiedCurvature, CurvatureChange;
         }
@@ -58,6 +59,17 @@ namespace Game.Editor.WorldEditorV2.Data
         public long AllowedSamples { get; }
         public long ModifiedSamples { get; }
         public long Iterations { get; }
+        public long ActiveSetPasses { get; }
+        public long StrictPasses { get; }
+        public long HierarchyBuilds { get; }
+        public long PredictorChecks { get; }
+        public long EarlyTransitions { get; }
+        public long BoundAdditions { get; }
+        public long BoundReleases { get; }
+        public int MaxPassesPerGroup { get; }
+        public int PeakActiveBounds { get; }
+        public double WorstFinalResidualRatio { get; }
+        public double WorstFinalProjectedGradient { get; }
         public bool UsedGpu { get; }
         public double BuildSeconds { get; }
         public double SolveSeconds { get; }
@@ -94,6 +106,17 @@ namespace Game.Editor.WorldEditorV2.Data
             AllowedSamples = metrics.Allowed;
             ModifiedSamples = metrics.Modified;
             Iterations = metrics.Iterations;
+            ActiveSetPasses = metrics.Solver.ActiveSetPasses;
+            StrictPasses = metrics.Solver.StrictPasses;
+            HierarchyBuilds = metrics.Solver.HierarchyBuilds;
+            PredictorChecks = metrics.Solver.PredictorChecks;
+            EarlyTransitions = metrics.Solver.EarlyTransitions;
+            BoundAdditions = metrics.Solver.BoundAdditions;
+            BoundReleases = metrics.Solver.BoundReleases;
+            MaxPassesPerGroup = metrics.Solver.MaxPassesPerGroup;
+            PeakActiveBounds = metrics.Solver.PeakActiveBounds;
+            WorstFinalResidualRatio = metrics.Solver.WorstFinalResidualRatio;
+            WorstFinalProjectedGradient = metrics.Solver.WorstFinalProjectedGradient;
             UsedGpu = metrics.UseGpu;
             BuildSeconds = metrics.BuildSeconds;
             SolveSeconds = metrics.SolveSeconds;
@@ -125,6 +148,18 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             writer.Write(Document.CheckpointFingerprint()); writer.Write(Revision); writer.Write(overviewSeconds);
             writer.Write(AllowedSamples); writer.Write(ModifiedSamples); writer.Write(Iterations); writer.Write(PayloadBytes); writer.Write(UsedGpu); writer.Write(BuildSeconds); writer.Write(SolveSeconds); writer.Write(DiskSeconds); writer.Write(GpuUploadSeconds); writer.Write(GpuBatchSeconds); writer.Write(GpuCorrectionReadSeconds); writer.Write(GpuRefinements); writer.Write(GpuBatches); writer.Write(GpuDispatches); writer.Write(MinElevation); writer.Write(MaxElevation); writer.Write(MaxBaseSlope); writer.Write(MaxModifiedSlope); writer.Write(MaxSlopeChange); writer.Write(MaxAbsBaseCurvature); writer.Write(MaxAbsModifiedCurvature); writer.Write(MaxCurvatureChange); writer.Write(MaxAbsCorrection); writer.Write(_checkpointSumSquares);
+            writer.Write(ActiveSetPasses);
+            writer.Write(StrictPasses);
+            writer.Write(HierarchyBuilds);
+            writer.Write(PredictorChecks);
+            writer.Write(EarlyTransitions);
+            writer.Write(BoundAdditions);
+            writer.Write(BoundReleases);
+            writer.Write(MaxPassesPerGroup);
+            writer.Write(PeakActiveBounds);
+            writer.Write(WorstFinalResidualRatio);
+            writer.Write(WorstFinalProjectedGradient);
+
             writer.Write(_patches.Length);
             foreach (var p in _patches)
             { writer.Write(p.Bounds.x); writer.Write(p.Bounds.y); writer.Write(p.Bounds.width); writer.Write(p.Bounds.height); }
@@ -166,6 +201,18 @@ namespace Game.Editor.WorldEditorV2.Data
             metrics.BaseSlope = reader.ReadSingle(); metrics.ModifiedSlope = reader.ReadSingle(); metrics.SlopeChange = reader.ReadSingle();
             metrics.BaseCurvature = reader.ReadSingle(); metrics.ModifiedCurvature = reader.ReadSingle(); metrics.CurvatureChange = reader.ReadSingle();
             var maxCorrection = reader.ReadSingle(); metrics.SumSquares = reader.ReadDouble();
+            metrics.Solver.ActiveSetPasses = reader.ReadInt64();
+            metrics.Solver.StrictPasses = reader.ReadInt64();
+            metrics.Solver.HierarchyBuilds = reader.ReadInt64();
+            metrics.Solver.PredictorChecks = reader.ReadInt64();
+            metrics.Solver.EarlyTransitions = reader.ReadInt64();
+            metrics.Solver.BoundAdditions = reader.ReadInt64();
+            metrics.Solver.BoundReleases = reader.ReadInt64();
+            metrics.Solver.MaxPassesPerGroup = reader.ReadInt32();
+            metrics.Solver.PeakActiveBounds = reader.ReadInt32();
+            metrics.Solver.WorstFinalResidualRatio = reader.ReadDouble();
+            metrics.Solver.WorstFinalProjectedGradient = reader.ReadDouble();
+
             var count = reader.ReadInt32();
             if (count < 0 || count > MAX_SUMMITS) throw new InvalidDataException("Invalid feature patch count.");
             var patches = new Patch[count]; long payload = 0;
@@ -460,7 +507,7 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 displacement = SummitConstraintSolver.Solve(op, fixedCell, fixedValue, upper,
                     message => Progress(prefix + " — " + message, fraction), out iterations,
-                    metrics.UseGpu, metrics.Gpu);
+                    metrics.UseGpu, metrics.Gpu, metrics.Solver);
             }
             catch (OperationCanceledException) { throw; }
             catch (InvalidOperationException exception)

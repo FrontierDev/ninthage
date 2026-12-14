@@ -698,6 +698,19 @@ namespace Game.Editor.WorldEditorV2.UI
                 : result.UsedGpu ? "GPU mixed precision" : "CPU double reference");
             DrawInspectorMetric(result.UsedGpu ? "Scheduled GPU PCG steps" : "CPU PCG iterations",
                 result.Iterations.ToString("N0"));
+            DrawInspectorMetric("Active-set passes (total)", result.ActiveSetPasses.ToString("N0"));
+            DrawInspectorMetric("Strictly solved faces", result.StrictPasses.ToString("N0"));
+            DrawInspectorMetric("Hierarchy builds", result.HierarchyBuilds.ToString("N0"));
+            DrawInspectorMetric("Prediction checks", result.PredictorChecks.ToString("N0"));
+            DrawInspectorMetric("Early face transitions", result.EarlyTransitions.ToString("N0"));
+            DrawInspectorMetric("Bound activations", result.BoundAdditions.ToString("N0"));
+            DrawInspectorMetric("Bound releases", result.BoundReleases.ToString("N0"));
+            DrawInspectorMetric("Most passes in one group", result.MaxPassesPerGroup.ToString("N0"));
+            DrawInspectorMetric("Peak active bounds in one group", result.PeakActiveBounds.ToString("N0"));
+            DrawInspectorMetric("Worst final residual / tolerance", result.WorstFinalResidualRatio.ToString("G5"));
+            DrawInspectorMetric("Worst final projected gradient", result.WorstFinalProjectedGradient.ToString("G5"));
+            EditorGUILayout.LabelField("Pass and transition totals include all solved groups. Bound activations/releases are events, not distinct samples. Early transitions use provisional GPU corrections only; every published group passes the strict CPU checks.",
+                EditorStyles.wordWrappedMiniLabel);
             DrawInspectorMetric("Build wall time", $"{result.BuildSeconds:F2} s");
             DrawInspectorMetric("Solver wall time", $"{result.SolveSeconds:F2} s");
             DrawInspectorMetric("Patch disk I/O (within build)", $"{result.DiskSeconds:F2} s");

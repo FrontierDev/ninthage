@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 
 namespace Game.Editor.WorldEditorV2.Data
@@ -13,6 +14,10 @@ namespace Game.Editor.WorldEditorV2.Data
         private const double BOUND_TOLERANCE = 0.0001d;
         private const double KKT_TOLERANCE = 0.001d;
         private const double MIN_TERRAIN_COUPLING = 0.5d;
+        private const double PREDICTED_BOUND_TOLERANCE = 0.05d;
+        private const int MAX_EARLY_TRANSITIONS = 8;
+        private const int MAX_PREDICTOR_CHECKS_PER_PASS = 2;
+        private const int RESERVED_STRICT_PASSES = 16;
 
         internal static double DeformationLength(double influenceRadius) => influenceRadius / 3d;
 
@@ -343,13 +348,28 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        internal sealed class Statistics
+        {
+            internal long ActiveSetPasses, StrictPasses, HierarchyBuilds;
+            internal long PredictorChecks, EarlyTransitions, BoundAdditions, BoundReleases;
+            internal int MaxPassesPerGroup, PeakActiveBounds;
+            internal double WorstFinalResidualRatio, WorstFinalProjectedGradient;
+        }
+
         internal static double[] Solve(Operator op, byte[] fixedCell, double[] fixedValue,
             double[] upper, Action<string> progress, out int iterations,
-            bool useGpu = false, GpuSummitSolver.Timings gpuTimings = null)
+            bool useGpu = false, GpuSummitSolver.Timings gpuTimings = null,
+            Statistics statistics = null)
         {
             var n = op.Count;
             var displacement = (double[])fixedValue.Clone();
             var active = new byte[n];
+            statistics ??= new Statistics();
+            var bounded = new List<int>();
+            for (var i = 0; i < n; i++)
+                if (fixedCell[i] == 0 && double.IsFinite(upper[i])) bounded.Add(i);
+            var activeCount = 0;
+            var earlyTransitions = 0;
             var gradient = new double[n];
             var residual = new double[n];
             var preconditioned = new double[n];
@@ -362,8 +382,57 @@ namespace Game.Editor.WorldEditorV2.Data
             var lastTolerance = 0d;
             using var gpu = useGpu ? new GpuSummitSolver(op, gpuTimings ?? new GpuSummitSolver.Timings()) : null;
 
+            // Exact face solves use the original add-before-release policy.
+            // Early predictions are provisional working-set decisions only.
+            bool ChangeActiveSet(bool predictive, out int added, out int released)
+            {
+                added = 0;
+                released = 0;
+                var hasPrimalViolation = false;
+                var admission = predictive ? PREDICTED_BOUND_TOLERANCE : BOUND_TOLERANCE;
+                foreach (var i in bounded)
+                {
+                    if (active[i] != 0) continue;
+                    var excess = displacement[i] - upper[i];
+                    if (excess > BOUND_TOLERANCE) hasPrimalViolation = true;
+                    if (excess > admission)
+                    {
+                        active[i] = 1;
+                        added++;
+                    }
+                }
+
+                // Do not release while an unresolved primal violation exists.
+                // For an inexact face, require a multiplier sign appreciably
+                // stronger than the largest current free-row residual.
+                if (added == 0 && !hasPrimalViolation && activeCount != 0)
+                {
+                    var releaseTolerance = KKT_TOLERANCE;
+                    if (predictive)
+                    {
+                        var freeMaximum = 0d;
+                        for (var i = 0; i < n; i++)
+                            freeMaximum = Math.Max(freeMaximum, Math.Abs(residual[i]));
+                        releaseTolerance = Math.Max(releaseTolerance, 4d * freeMaximum);
+                    }
+                    foreach (var i in bounded)
+                    {
+                        if (active[i] == 0 || gradient[i] <= releaseTolerance) continue;
+                        active[i] = 0;
+                        released++;
+                    }
+                }
+                activeCount += added - released;
+                statistics.BoundAdditions += added;
+                statistics.BoundReleases += released;
+                statistics.PeakActiveBounds = Math.Max(statistics.PeakActiveBounds, activeCount);
+                return added != 0 || released != 0;
+            }
+
             for (var pass = 0; pass < MAX_ACTIVE_PASSES; pass++)
             {
+                statistics.ActiveSetPasses++;
+                statistics.MaxPassesPerGroup = Math.Max(statistics.MaxPassesPerGroup, pass + 1);
                 for (var i = 0; i < n; i++)
                 {
                     if (fixedCell[i] != 0) displacement[i] = fixedValue[i];
@@ -399,14 +468,23 @@ namespace Game.Editor.WorldEditorV2.Data
 
                 var norm = TrueResidual();
                 var cg = 0;
+                var changedEarly = false;
+                if (!double.IsFinite(norm))
+                    throw new InvalidOperationException("Nonfinite initial true residual.");
                 if (norm > tolerance && gpu != null)
                 {
+                    statistics.HierarchyBuilds++;
                     var hierarchy = new Multigrid(op, fixedCell, active,
                         message => progress($"GPU active set {pass + 1}: {message}"));
                     gpu.PreparePass(hierarchy, message => progress($"GPU active set {pass + 1}: {message}"));
                     var bestNorm = norm;
                     var stalled = 0;
                     var refinements = 0;
+                    var predictorChecks = 0;
+                    var nextPredictionNorm = 0.25d * norm;
+                    var canPredict = bounded.Count != 0
+                        && earlyTransitions < MAX_EARLY_TRANSITIONS
+                        && pass < MAX_ACTIVE_PASSES - RESERVED_STRICT_PASSES;
                     while (norm > tolerance)
                     {
                         var budget = Math.Min(MAX_CG_ITERATIONS - cg, MAX_TOTAL_ITERATIONS - iterations);
@@ -423,6 +501,29 @@ namespace Game.Editor.WorldEditorV2.Data
                             throw new InvalidOperationException("Nonfinite CPU true residual after GPU refinement.");
                         progress($"GPU active set {pass + 1}, refinement {refinements}, scheduled steps {iterations:N0}, true residual {norm:G6} / {tolerance:G6}");
                         if (norm <= tolerance) break;
+
+                        // Reuse the CPU true residual and displacement already
+                        // obtained at a normal GPU refinement boundary.
+                        // Never test recursively updated Float32 residuals.
+                        if (canPredict && predictorChecks < MAX_PREDICTOR_CHECKS_PER_PASS
+                            && norm <= nextPredictionNorm)
+                        {
+                            predictorChecks++;
+                            statistics.PredictorChecks++;
+                            nextPredictionNorm = 0.1d * norm;
+                            if (ChangeActiveSet(true, out var added, out var released))
+                            {
+                                earlyTransitions++;
+                                statistics.EarlyTransitions++;
+                                changedEarly = true;
+                                lastNorm = norm;
+                                progress($"GPU provisional active set {pass + 1}: +{added}, -{released}, "
+                                    + $"active {activeCount:N0}, true residual {norm:G6} / {tolerance:G6}, "
+                                    + $"scheduled steps {iterations:N0}; rebuild next face.");
+                                break;
+                            }
+                        }
+
                         if (norm < bestNorm * 0.99d)
                         {
                             bestNorm = norm;
@@ -435,6 +536,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 else if (norm > tolerance)
                 {
+                    statistics.HierarchyBuilds++;
                     var mg = new Multigrid(op, fixedCell, active,
                         message => progress($"Active set {pass + 1}: {message}"));
                     mg.Apply(residual, preconditioned);
@@ -492,39 +594,52 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                 }
 
+                // A predicted face change invalidates the current residual and
+                // hierarchy. Restart with exact fixed/active values; never
+                // publish a result or run the strict check on the old face.
+                if (changedEarly) continue;
+
                 lastNorm = TrueResidual();
                 if (!double.IsFinite(lastNorm) || lastNorm > tolerance)
                     throw new InvalidOperationException($"Summit true residual {lastNorm:G6} exceeds tolerance {tolerance:G6} at pass {pass + 1}.");
-                var added = false;
-                for (var i = 0; i < n; i++)
-                    if (fixedCell[i] == 0 && active[i] == 0
-                        && displacement[i] > upper[i] + BOUND_TOLERANCE)
-                    {
-                        active[i] = 1;
-                        added = true;
-                    }
-                if (added) continue;
-                var released = false;
-                for (var i = 0; i < n; i++)
-                    if (active[i] != 0 && gradient[i] > KKT_TOLERANCE)
-                    {
-                        active[i] = 0;
-                        released = true;
-                    }
-                if (released) continue;
+                statistics.StrictPasses++;
+                if (ChangeActiveSet(false, out var exactAdded, out var exactReleased))
+                {
+                    progress($"Strict active set {pass + 1}: +{exactAdded}, -{exactReleased}, "
+                        + $"active {activeCount:N0}, true residual {lastNorm:G6} / {tolerance:G6}, "
+                        + $"steps {iterations:N0}");
+                    continue;
+                }
 
+                var projectedMaximum = 0d;
                 for (var i = 0; i < n; i++)
                 {
-                    if (!double.IsFinite(displacement[i])
-                        || fixedCell[i] == 0 && displacement[i] > upper[i] + BOUND_TOLERANCE
-                        || fixedCell[i] == 0 && active[i] == 0 && Math.Abs(gradient[i]) > KKT_TOLERANCE)
-                        throw new InvalidOperationException("Summit solution failed the final feasibility/KKT check.");
+                    if (!double.IsFinite(displacement[i]))
+                        throw new InvalidOperationException("Nonfinite final summit displacement.");
+                    if (fixedCell[i] != 0)
+                    {
+                        if (displacement[i] != fixedValue[i])
+                            throw new InvalidOperationException("Summit solution changed a fixed variable.");
+                        continue;
+                    }
+                    if (displacement[i] > upper[i] + BOUND_TOLERANCE
+                        || active[i] != 0 && displacement[i] != upper[i]
+                        || !double.IsFinite(gradient[i]))
+                        throw new InvalidOperationException("Summit solution failed the final feasibility check.");
+                    var violation = active[i] != 0 ? Math.Max(0d, gradient[i]) : Math.Abs(gradient[i]);
+                    projectedMaximum = Math.Max(projectedMaximum, violation);
                 }
-                progress($"Converged: {pass + 1} active-set passes, {iterations:N0} iterations, true residual {lastNorm:G6} / {tolerance:G6}, {watch.Elapsed.TotalSeconds:F1} s");
+                if (projectedMaximum > KKT_TOLERANCE)
+                    throw new InvalidOperationException("Summit solution failed the final projected KKT check.");
+                statistics.WorstFinalResidualRatio = Math.Max(statistics.WorstFinalResidualRatio, lastNorm / tolerance);
+                statistics.WorstFinalProjectedGradient = Math.Max(statistics.WorstFinalProjectedGradient, projectedMaximum);
+                progress($"Converged: {pass + 1} active-set passes ({earlyTransitions} provisional), "
+                    + $"{iterations:N0} steps, true residual {lastNorm:G6} / {tolerance:G6}, "
+                    + $"projected gradient {projectedMaximum:G6}, {watch.Elapsed.TotalSeconds:F1} s");
                 return displacement;
             }
             throw new InvalidOperationException(
-                $"Summit active set did not converge: {MAX_ACTIVE_PASSES} passes, {iterations:N0} iterations, last true residual {lastNorm:G6}, tolerance {lastTolerance:G6}, elapsed {watch.Elapsed.TotalSeconds:F1} s.");
+                $"Summit active set did not converge: {MAX_ACTIVE_PASSES} passes ({earlyTransitions} provisional), {iterations:N0} steps, last true residual {lastNorm:G6}, tolerance {lastTolerance:G6}, elapsed {watch.Elapsed.TotalSeconds:F1} s.");
         }
     }
 }

@@ -13,7 +13,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int FORMAT = 1;
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
-        private static readonly int[] VERSIONS = { 1, 1, 1, 1, 1, 2 };
+        private static readonly int[] VERSIONS = { 1, 1, 1, 1, 1, 3 };
         private const int MAX_FILES = 1000000;
         private readonly string _root;
         private readonly FileStream _lease;
