@@ -1,5 +1,5 @@
 using System;
-using UnityEditor;
+using System.Diagnostics;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
@@ -20,6 +20,11 @@ namespace Game.Editor.WorldEditorV2.Data
             private readonly int _width, _depth;
             private readonly double[] _mass, _curvature, _east, _north, _degree, _diagonal, _work;
             internal int Count => _mass.Length;
+            internal int Width => _width;
+            internal int Depth => _depth;
+            internal double Shift(int i) => Math.Sqrt(_mass[i]);
+            internal double East(int i) => _east[i] * 0.5d * (Math.Sqrt(_curvature[i]) + Math.Sqrt(_curvature[i + 1]));
+            internal double North(int i) => _north[i] * 0.5d * (Math.Sqrt(_curvature[i]) + Math.Sqrt(_curvature[i + _width]));
 
             internal Operator(int width, int depth, int spacing, float[] heights,
                 float[] preservation, float[] influence, byte[] allowed)
@@ -121,6 +126,214 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        // B is a positive shifted weighted graph Laplacian on the current
+        // free variables. Its Galerkin coarse operators use piecewise-constant
+        // 2x2 aggregates. Two identical symmetric V-cycles approximate B^-2.
+        // This is a fixed SPD preconditioner within one active-set pass.
+        private sealed class Multigrid
+        {
+            private sealed class Level
+            {
+                internal readonly int Width, Depth, Count;
+                internal readonly byte[] Present;
+                internal readonly double[] Shift, East, North, Diagonal, Rhs, Solution;
+                internal Level Coarse;
+                internal double[] Factor;
+
+                internal Level(int width, int depth)
+                {
+                    Width = width;
+                    Depth = depth;
+                    Count = checked(width * depth);
+                    Present = new byte[Count];
+                    Shift = new double[Count];
+                    East = new double[Count];
+                    North = new double[Count];
+                    Diagonal = new double[Count];
+                    Rhs = new double[Count];
+                    Solution = new double[Count];
+                }
+
+                internal void Finish()
+                {
+                    for (var z = 0; z < Depth; z++)
+                        for (var x = 0; x < Width; x++)
+                        {
+                            var i = z * Width + x;
+                            if (Present[i] == 0) { Diagonal[i] = 1d; continue; }
+                            var d = Shift[i];
+                            if (x > 0) d += East[i - 1];
+                            if (x + 1 < Width) d += East[i];
+                            if (z > 0) d += North[i - Width];
+                            if (z + 1 < Depth) d += North[i];
+                            Diagonal[i] = d;
+                        }
+                }
+
+                internal double NeighbourSum(int i, int x, int z)
+                {
+                    double sum = 0d;
+                    if (x > 0) sum += East[i - 1] * Solution[i - 1];
+                    if (x + 1 < Width) sum += East[i] * Solution[i + 1];
+                    if (z > 0) sum += North[i - Width] * Solution[i - Width];
+                    if (z + 1 < Depth) sum += North[i] * Solution[i + Width];
+                    return sum;
+                }
+
+                internal void Smooth(bool reverse)
+                {
+                    for (var k = 0; k < Count; k++)
+                    {
+                        var i = reverse ? Count - 1 - k : k;
+                        if (Present[i] == 0) continue;
+                        Solution[i] = (Rhs[i] + NeighbourSum(i, i % Width, i / Width)) / Diagonal[i];
+                    }
+                }
+
+                internal void MakeFactor()
+                {
+                    // Only the final <=32 rectangular cells use dense storage.
+                    // Absent cells are decoupled identity rows with zero RHS.
+                    Factor = new double[Count * Count];
+                    for (var z = 0; z < Depth; z++)
+                        for (var x = 0; x < Width; x++)
+                        {
+                            var i = z * Width + x;
+                            Factor[i * Count + i] = Diagonal[i];
+                            if (x > 0) Factor[i * Count + i - 1] = -East[i - 1];
+                            if (z > 0) Factor[i * Count + i - Width] = -North[i - Width];
+                        }
+                    for (var i = 0; i < Count; i++)
+                        for (var j = 0; j <= i; j++)
+                        {
+                            var value = Factor[i * Count + j];
+                            for (var k = 0; k < j; k++)
+                                value -= Factor[i * Count + k] * Factor[j * Count + k];
+                            if (i == j)
+                            {
+                                if (!(value > 0d) || !double.IsFinite(value))
+                                    throw new InvalidOperationException("Multigrid coarse operator is not positive definite.");
+                                Factor[i * Count + j] = Math.Sqrt(value);
+                            }
+                            else Factor[i * Count + j] = value / Factor[j * Count + j];
+                        }
+                }
+
+                internal void SolveCoarse()
+                {
+                    for (var i = 0; i < Count; i++)
+                    {
+                        var value = Rhs[i];
+                        for (var j = 0; j < i; j++) value -= Factor[i * Count + j] * Solution[j];
+                        Solution[i] = value / Factor[i * Count + i];
+                    }
+                    for (var i = Count - 1; i >= 0; i--)
+                    {
+                        var value = Solution[i];
+                        for (var j = i + 1; j < Count; j++) value -= Factor[j * Count + i] * Solution[j];
+                        Solution[i] = value / Factor[i * Count + i];
+                    }
+                }
+
+                internal void Cycle()
+                {
+                    Array.Clear(Solution, 0, Count);
+                    if (Coarse == null) { SolveCoarse(); return; }
+                    Smooth(false);
+                    Smooth(false);
+                    Array.Clear(Coarse.Rhs, 0, Coarse.Count);
+                    for (var z = 0; z < Depth; z++)
+                        for (var x = 0; x < Width; x++)
+                        {
+                            var i = z * Width + x;
+                            if (Present[i] == 0) continue;
+                            var residual = Rhs[i] - Diagonal[i] * Solution[i] + NeighbourSum(i, x, z);
+                            Coarse.Rhs[(z / 2) * Coarse.Width + x / 2] += residual;
+                        }
+                    Coarse.Cycle();
+                    for (var z = 0; z < Depth; z++)
+                        for (var x = 0; x < Width; x++)
+                        {
+                            var i = z * Width + x;
+                            if (Present[i] != 0)
+                                Solution[i] += Coarse.Solution[(z / 2) * Coarse.Width + x / 2];
+                        }
+                    Smooth(true);
+                    Smooth(true);
+                }
+            }
+
+            private readonly Level _fine;
+            internal int Levels { get; }
+
+            internal Multigrid(Operator op, byte[] fixedCell, byte[] active, Action<string> progress)
+            {
+                _fine = new Level(op.Width, op.Depth);
+                for (var i = 0; i < op.Count; i++)
+                    if (fixedCell[i] == 0 && active[i] == 0)
+                    {
+                        _fine.Present[i] = 1;
+                        _fine.Shift[i] = op.Shift(i);
+                    }
+
+                void Edge(int a, int b, double weight, double[] edges)
+                {
+                    var freeA = _fine.Present[a] != 0;
+                    var freeB = _fine.Present[b] != 0;
+                    if (freeA && freeB) edges[a] = weight;
+                    else if (freeA) _fine.Shift[a] += weight;
+                    else if (freeB) _fine.Shift[b] += weight;
+                }
+
+                for (var z = 0; z < op.Depth; z++)
+                {
+                    if ((z & 127) == 0) progress("Build shifted-Laplacian preconditioner");
+                    for (var x = 0; x < op.Width; x++)
+                    {
+                        var i = z * op.Width + x;
+                        if (x + 1 < op.Width) Edge(i, i + 1, op.East(i), _fine.East);
+                        if (z + 1 < op.Depth) Edge(i, i + op.Width, op.North(i), _fine.North);
+                    }
+                }
+                _fine.Finish();
+                var level = _fine;
+                var levels = 1;
+                while (level.Count > 32)
+                {
+                    var coarse = new Level((level.Width + 1) / 2, (level.Depth + 1) / 2);
+                    for (var z = 0; z < level.Depth; z++)
+                        for (var x = 0; x < level.Width; x++)
+                        {
+                            var i = z * level.Width + x;
+                            if (level.Present[i] == 0) continue;
+                            var c = (z / 2) * coarse.Width + x / 2;
+                            coarse.Present[c] = 1;
+                            coarse.Shift[c] += level.Shift[i];
+                            // Internal edges of an aggregate cancel exactly in P^T B P.
+                            if ((x & 1) != 0 && x + 1 < level.Width)
+                                coarse.East[c] += level.East[i];
+                            if ((z & 1) != 0 && z + 1 < level.Depth)
+                                coarse.North[c] += level.North[i];
+                        }
+                    coarse.Finish();
+                    level.Coarse = coarse;
+                    level = coarse;
+                    levels++;
+                }
+                level.MakeFactor();
+                Levels = levels;
+            }
+
+            internal void Apply(double[] residual, double[] output)
+            {
+                Array.Copy(residual, _fine.Rhs, _fine.Count);
+                _fine.Cycle();
+                Array.Copy(_fine.Solution, _fine.Rhs, _fine.Count);
+                _fine.Cycle();
+                Array.Copy(_fine.Solution, output, _fine.Count);
+            }
+        }
+
         internal static double[] Solve(Operator op, byte[] fixedCell, double[] fixedValue,
             double[] upper, Action<string> progress, out int iterations)
         {
@@ -129,15 +342,17 @@ namespace Game.Editor.WorldEditorV2.Data
             var active = new byte[n];
             var gradient = new double[n];
             var residual = new double[n];
+            var preconditioned = new double[n];
             var direction = new double[n];
             var product = new double[n];
             var fixedOnly = new double[n];
+            var watch = Stopwatch.StartNew();
             iterations = 0;
+            var lastNorm = 0d;
+            var lastTolerance = 0d;
 
             for (var pass = 0; pass < MAX_ACTIVE_PASSES; pass++)
             {
-                // Inactive free cells warm-start from the preceding solution.
-                // Fixed values (including protected zero cells) never change.
                 for (var i = 0; i < n; i++)
                 {
                     if (fixedCell[i] != 0) displacement[i] = fixedValue[i];
@@ -149,55 +364,92 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var i = 0; i < n; i++)
                     if (fixedCell[i] == 0 && active[i] == 0)
                         rhsNorm2 += product[i] * product[i];
-                var tolerance = Math.Max(1e-5d, 1e-7d * Math.Sqrt(rhsNorm2));
-                // Absolute projected KKT tolerance must also hold.
-                tolerance = Math.Min(tolerance, KKT_TOLERANCE * 0.5d);
+                var tolerance = Math.Min(Math.Max(1e-5d, 1e-7d * Math.Sqrt(rhsNorm2)), KKT_TOLERANCE * 0.5d);
+                lastTolerance = tolerance;
 
-                op.Multiply(displacement, gradient);
-                double rho = 0d, norm2 = 0d;
-                for (var i = 0; i < n; i++)
+                double TrueResidual()
                 {
-                    var free = fixedCell[i] == 0 && active[i] == 0;
-                    residual[i] = free ? -gradient[i] : 0d;
-                    direction[i] = residual[i] / op.Diagonal(i);
-                    rho += residual[i] * direction[i];
-                    norm2 += residual[i] * residual[i];
-                }
-
-                var cg = 0;
-                for (; Math.Sqrt(norm2) > tolerance; cg++)
-                {
-                    if (cg >= MAX_CG_ITERATIONS || iterations >= MAX_TOTAL_ITERATIONS)
-                        throw new InvalidOperationException("Summit constraint solve did not converge within its iteration budget.");
-                    if ((iterations & 31) == 0)
-                        progress($"Active set {pass + 1}, iteration {iterations:N0}");
-                    op.Multiply(direction, product);
-                    double denominator = 0d;
-                    for (var i = 0; i < n; i++) denominator += direction[i] * product[i];
-                    if (!(denominator > 0d) || !double.IsFinite(rho) || !double.IsFinite(denominator))
-                        throw new InvalidOperationException("Summit constraint solve lost numerical definiteness.");
-                    var alpha = rho / denominator;
-                    double newRho = 0d;
-                    norm2 = 0d;
+                    op.Multiply(displacement, gradient);
+                    double sum = 0d;
                     for (var i = 0; i < n; i++)
                     {
-                        if (fixedCell[i] != 0 || active[i] != 0) continue;
-                        displacement[i] += alpha * direction[i];
-                        residual[i] -= alpha * product[i];
-                        norm2 += residual[i] * residual[i];
-                        newRho += residual[i] * residual[i] / op.Diagonal(i);
+                        residual[i] = fixedCell[i] == 0 && active[i] == 0 ? -gradient[i] : 0d;
+                        sum += residual[i] * residual[i];
                     }
-                    if (!double.IsFinite(norm2) || !double.IsFinite(newRho))
-                        throw new InvalidOperationException("Nonfinite summit solution.");
-                    var beta = newRho / rho;
-                    for (var i = 0; i < n; i++)
-                        direction[i] = fixedCell[i] != 0 || active[i] != 0
-                            ? 0d : residual[i] / op.Diagonal(i) + beta * direction[i];
-                    rho = newRho;
-                    iterations++;
+                    return Math.Sqrt(sum);
                 }
 
-                op.Multiply(displacement, gradient);
+                double Dot(double[] a, double[] b)
+                {
+                    double sum = 0d;
+                    for (var i = 0; i < n; i++) sum += a[i] * b[i];
+                    return sum;
+                }
+
+                var norm = TrueResidual();
+                var cg = 0;
+                if (norm > tolerance)
+                {
+                    var mg = new Multigrid(op, fixedCell, active,
+                        message => progress($"Active set {pass + 1}: {message}"));
+                    mg.Apply(residual, preconditioned);
+                    Array.Copy(preconditioned, direction, n);
+                    var rho = Dot(residual, preconditioned);
+                    while (norm > tolerance)
+                    {
+                        if (cg >= MAX_CG_ITERATIONS || iterations >= MAX_TOTAL_ITERATIONS)
+                        {
+                            norm = TrueResidual();
+                            if (norm <= tolerance) break;
+                            throw new InvalidOperationException(
+                                $"Summit solve iteration budget exceeded: pass {pass + 1}, pass iterations {cg:N0}, total {iterations:N0}, true residual {norm:G6}, tolerance {tolerance:G6}, elapsed {watch.Elapsed.TotalSeconds:F1} s.");
+                        }
+                        if ((cg & 15) == 0)
+                            progress($"Active set {pass + 1}, iteration {iterations:N0}, levels {mg.Levels}, residual {norm:G5} / {tolerance:G5}, {watch.Elapsed.TotalSeconds:F1} s");
+                        op.Multiply(direction, product);
+                        var denominator = Dot(direction, product);
+                        if (!(denominator > 0d) || !(rho > 0d) || !double.IsFinite(rho) || !double.IsFinite(denominator))
+                            throw new InvalidOperationException($"Summit solve lost positive definiteness at pass {pass + 1}, iteration {iterations:N0}.");
+                        var alpha = rho / denominator;
+                        double norm2 = 0d;
+                        for (var i = 0; i < n; i++)
+                        {
+                            if (fixedCell[i] != 0 || active[i] != 0) continue;
+                            displacement[i] += alpha * direction[i];
+                            residual[i] -= alpha * product[i];
+                            norm2 += residual[i] * residual[i];
+                        }
+                        norm = Math.Sqrt(norm2);
+                        cg++;
+                        iterations++;
+                        if (!double.IsFinite(norm))
+                            throw new InvalidOperationException("Nonfinite summit solution.");
+                        // Restart only on material residual drift; keep conjugacy
+                        // otherwise. Always verify a claimed convergence.
+                        var restart = false;
+                        if ((cg & 127) == 0 || norm <= tolerance)
+                        {
+                            var recursiveNorm = norm;
+                            norm = TrueResidual();
+                            restart = Math.Abs(norm - recursiveNorm) > Math.Max(tolerance * 0.1d, norm * 0.01d)
+                                || recursiveNorm <= tolerance && norm > tolerance;
+                        }
+                        if (!double.IsFinite(norm)) throw new InvalidOperationException("Nonfinite true residual.");
+                        if (norm <= tolerance) break;
+                        mg.Apply(residual, preconditioned);
+                        var nextRho = Dot(residual, preconditioned);
+                        if (!(nextRho > 0d) || !double.IsFinite(nextRho))
+                            throw new InvalidOperationException("Nonpositive preconditioned residual.");
+                        var beta = restart ? 0d : nextRho / rho;
+                        for (var i = 0; i < n; i++)
+                            direction[i] = preconditioned[i] + beta * direction[i];
+                        rho = nextRho;
+                    }
+                }
+
+                lastNorm = TrueResidual();
+                if (!double.IsFinite(lastNorm) || lastNorm > tolerance)
+                    throw new InvalidOperationException($"Summit true residual {lastNorm:G6} exceeds tolerance {tolerance:G6} at pass {pass + 1}.");
                 var added = false;
                 for (var i = 0; i < n; i++)
                     if (fixedCell[i] == 0 && active[i] == 0
@@ -223,9 +475,11 @@ namespace Game.Editor.WorldEditorV2.Data
                         || fixedCell[i] == 0 && active[i] == 0 && Math.Abs(gradient[i]) > KKT_TOLERANCE)
                         throw new InvalidOperationException("Summit solution failed the final feasibility/KKT check.");
                 }
+                progress($"Converged: {pass + 1} active-set passes, {iterations:N0} iterations, true residual {lastNorm:G6} / {tolerance:G6}, {watch.Elapsed.TotalSeconds:F1} s");
                 return displacement;
             }
-            throw new InvalidOperationException("Summit constraint active set did not converge.");
+            throw new InvalidOperationException(
+                $"Summit active set did not converge: {MAX_ACTIVE_PASSES} passes, {iterations:N0} iterations, last true residual {lastNorm:G6}, tolerance {lastTolerance:G6}, elapsed {watch.Elapsed.TotalSeconds:F1} s.");
         }
     }
 }
