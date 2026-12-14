@@ -736,6 +736,24 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawInspectorHeading(report.Name);
                 DrawInspectorMetric("Target", $"{report.Target:F2} m");
                 DrawInspectorMetric("Achieved", $"{report.Achieved:F2} m");
+                DrawInspectorMetric("Resampled anchor", $"{report.BaseElevation:F2} m");
+                DrawInspectorMetric("Anchor correction", $"{report.AnchorCorrection:+0.00;-0.00;0.00} m");
+                DrawInspectorMetric("Influence radius", $"{report.InfluenceRadius:F0} m");
+                DrawInspectorMetric("Nominal deformation length", $"{report.NominalDeformationLength:F1} m");
+                if (report.HasHalfCorrectionFootprint)
+                {
+                    var halfArea = (double)report.HalfCorrectionSamples * result.Input.Spacing * result.Input.Spacing;
+                    var equivalentRadius = Math.Sqrt(halfArea / Math.PI);
+                    DrawInspectorMetric("Half-correction area", $"{halfArea / 1000000d:F4} km²");
+                    DrawInspectorMetric("Equivalent half-correction radius", $"{equivalentRadius:F1} m");
+                    DrawInspectorMetric("Radius / influence", $"{equivalentRadius / report.InfluenceRadius:P1}");
+                }
+                else
+                    DrawInspectorMetric("Half-correction footprint", "N/A (anchor change ≤ 0.05 m)");
+                DrawInspectorMetric("Max correction gradient", $"{report.MaxCorrectionGradient:F4} m/m");
+                DrawInspectorMetric("Max abs correction Laplacian", $"{report.MaxAbsCorrectionLaplacian:G4} m^-1");
+                EditorGUILayout.LabelField("Footprint: same-sign land samples within the influence disc at least half the anchor correction. Equivalent-area radius, not a directional crossing. Joint corrections are included; not attributable to one summit.",
+                    EditorStyles.wordWrappedMiniLabel);
                 DrawInspectorMetric("Error", $"{report.Achieved - report.Target:+0.000;-0.000;0.000} m");
                 DrawInspectorMetric("Neighbourhood max", $"{report.NeighbourhoodMaximum:F2} m");
                 DrawInspectorMetric("Local maximum", report.IsLocalMaximum ? "Yes (non-strict)" : "No");

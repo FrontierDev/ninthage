@@ -12,6 +12,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int MAX_TOTAL_ITERATIONS = 60000;
         private const double BOUND_TOLERANCE = 0.0001d;
         private const double KKT_TOLERANCE = 0.001d;
+        private const double MIN_TERRAIN_COUPLING = 0.5d;
+
+        internal static double DeformationLength(double influenceRadius) => influenceRadius / 3d;
 
         // A = M + L + L K L. L is the symmetric weighted graph Laplacian.
         // Fixed cells are included in every operator evaluation, including halo rows.
@@ -48,19 +51,20 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var p = Math.Max(preservation[a], preservation[b]);
                     var slope = ((double)heights[a] - heights[b]) / spacing;
-                    return 1d / (1d + 4d * p * slope * slope);
+                    return Math.Max(MIN_TERRAIN_COUPLING, 1d / (1d + 4d * p * slope * slope));
                 }
 
                 for (var z = 0; z < depth; z++)
                     for (var x = 0; x < width; x++)
                     {
                         var i = z * width + x;
-                        var p = preservation[i];
-                        var r = Math.Max(spacing, influence[i]);
-                        _mass[i] = allowed[i] == 0 ? 1d
-                            : Math.Max(0.0001d, Math.Pow(spacing / (0.5d * r), 2d)) * (1d + 3d * p);
-                        _curvature[i] = allowed[i] == 0 ? 1d
-                            : Math.Min(256d, Math.Pow(Math.Max(spacing, r / 6d) / spacing, 2d));
+                        // A constant-coefficient interior has the characteristic
+                        // deformation length ell in physical metres. Keep the
+                        // existing fixed-exterior coefficients and halo rows.
+                        var ell = DeformationLength(Math.Max(spacing, influence[i]));
+                        var ratio = ell / spacing;
+                        _mass[i] = allowed[i] == 0 ? 1d : 0.5d / (ratio * ratio);
+                        _curvature[i] = allowed[i] == 0 ? 1d : 0.5d * ratio * ratio;
                         if (x + 1 < width)
                         {
                             var w = Weight(i, i + 1);

@@ -130,7 +130,20 @@ namespace Game.Editor.WorldEditorV2.Data
             { writer.Write(p.Bounds.x); writer.Write(p.Bounds.y); writer.Write(p.Bounds.width); writer.Write(p.Bounds.height); }
             writer.Write(_reports.Length);
             foreach (var p in _reports)
-            { writer.Write(p.ID); writer.Write(p.Name); writer.Write(p.Target); writer.Write(p.Achieved); writer.Write(p.NeighbourhoodMaximum); writer.Write(p.PlateauSamples); writer.Write(p.ModifiedSamples); }
+            {
+                writer.Write(p.ID);
+                writer.Write(p.Name);
+                writer.Write(p.Target);
+                writer.Write(p.Achieved);
+                writer.Write(p.NeighbourhoodMaximum);
+                writer.Write(p.PlateauSamples);
+                writer.Write(p.ModifiedSamples);
+                writer.Write(p.BaseElevation);
+                writer.Write(p.InfluenceRadius);
+                writer.Write(p.HalfCorrectionSamples);
+                writer.Write(p.MaxCorrectionGradient);
+                writer.Write(p.MaxAbsCorrectionLaplacian);
+            }
         }
 
         internal static FeatureConditionedHeightfields ReadCheckpoint(ResampledHeightfields input,
@@ -175,7 +188,11 @@ namespace Game.Editor.WorldEditorV2.Data
             var reportCount = reader.ReadInt32();
             if (reportCount < 0 || reportCount > MAX_SUMMITS) throw new InvalidDataException("Invalid summit report count.");
             var reports = new SummitReport[reportCount];
-            for (var i = 0; i < reportCount; i++) reports[i] = new SummitReport(reader.ReadString(), reader.ReadString(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadInt32(), reader.ReadInt64());
+            for (var i = 0; i < reportCount; i++)
+                reports[i] = new SummitReport(reader.ReadString(), reader.ReadString(),
+                    reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(),
+                    reader.ReadInt32(), reader.ReadInt64(), reader.ReadSingle(),
+                    reader.ReadSingle(), reader.ReadInt64(), reader.ReadDouble(), reader.ReadDouble());
             return new FeatureConditionedHeightfields(input, document, revision, directory, patches, reports, metrics, maxCorrection)
             { _retainedCheckpoint = true };
         }
@@ -487,12 +504,42 @@ namespace Game.Editor.WorldEditorV2.Data
                     maximum = Math.Max(maximum, output[j]);
                     if (Math.Abs((double)output[j] - target) <= HEIGHT_TOLERANCE) plateau++;
                 });
-                VisitDisc(input, b, p, summit.Summit.InfluenceRadius,
-                    j => { if (output[j] != baseHeight[j]) changed++; });
+                var baseElevation = Bilinear(baseHeight[i], baseHeight[i + 1],
+                    baseHeight[i + w], baseHeight[i + w + 1], fx, fz);
+                var anchorCorrection = (double)achieved - baseElevation;
+                var hasFootprint = Math.Abs(anchorCorrection) > HEIGHT_TOLERANCE;
+                var sign = anchorCorrection < 0d ? -1d : 1d;
+                var threshold = 0.5d * Math.Abs(anchorCorrection);
+                long halfCorrectionSamples = 0;
+                var maxGradient = 0d;
+                var maxLaplacian = 0d;
+                VisitDisc(input, b, p, summit.Summit.InfluenceRadius, j =>
+                {
+                    if (output[j] != baseHeight[j]) changed++;
+                    if (types[j] != LAND) return;
+                    var correction = (double)output[j] - baseHeight[j];
+                    if (hasFootprint && sign * correction >= threshold) halfCorrectionSamples++;
+
+                    // Use the canonical land-substituted stencil with a full halo,
+                    // exactly as the existing patch derivative diagnostics do.
+                    var x = j % w;
+                    var z = j / w;
+                    if (x == 0 || z == 0 || x == w - 1 || z == h - 1) return;
+                    Derivatives(baseHeight, types, w, h, x, z, s,
+                        out var dx0, out var dz0, out var lap0);
+                    Derivatives(output, types, w, h, x, z, s,
+                        out var dx1, out var dz1, out var lap1);
+                    var dx = (double)dx1 - dx0;
+                    var dz = (double)dz1 - dz0;
+                    maxGradient = Math.Max(maxGradient, Math.Sqrt(dx * dx + dz * dz));
+                    maxLaplacian = Math.Max(maxLaplacian, Math.Abs((double)lap1 - lap0));
+                });
                 if (Math.Abs((double)achieved - target) > HEIGHT_TOLERANCE
                     || maximum > target + HEIGHT_TOLERANCE || !float.IsFinite(maximum))
                     throw new InvalidOperationException($"'{summit.Name}' failed the achieved-height/local-maximum check.");
-                reports.Add(new SummitReport(summit.ID, summit.Name, target, achieved, maximum, plateau, changed));
+                reports.Add(new SummitReport(summit.ID, summit.Name, target, achieved, maximum,
+                    plateau, changed, baseElevation, summit.Summit.InfluenceRadius,
+                    halfCorrectionSamples, maxGradient, maxLaplacian));
             }
 
             for (var z = 1; z < h - 1; z++)
@@ -662,11 +709,21 @@ namespace Game.Editor.WorldEditorV2.Data
         public float NeighbourhoodMaximum { get; }
         public int PlateauSamples { get; }
         public long ModifiedSamples { get; }
+        public float BaseElevation { get; }
+        public float InfluenceRadius { get; }
+        public long HalfCorrectionSamples { get; }
+        public double MaxCorrectionGradient { get; }
+        public double MaxAbsCorrectionLaplacian { get; }
+        public double AnchorCorrection => (double)Achieved - BaseElevation;
+        public double NominalDeformationLength => SummitConstraintSolver.DeformationLength(InfluenceRadius);
+        public bool HasHalfCorrectionFootprint => Math.Abs(AnchorCorrection) > 0.05d;
         public bool IsLocalMaximum => Math.Abs((double)Achieved - Target) <= 0.05d
             && NeighbourhoodMaximum <= Target + 0.05d;
 
         internal SummitReport(string id, string name, float target, float achieved,
-            float maximum, int plateau, long modified)
+            float maximum, int plateau, long modified, float baseElevation,
+            float influenceRadius, long halfCorrectionSamples, double maxCorrectionGradient,
+            double maxAbsCorrectionLaplacian)
         {
             ID = id;
             Name = name;
@@ -675,6 +732,11 @@ namespace Game.Editor.WorldEditorV2.Data
             NeighbourhoodMaximum = maximum;
             PlateauSamples = plateau;
             ModifiedSamples = modified;
+            BaseElevation = baseElevation;
+            InfluenceRadius = influenceRadius;
+            HalfCorrectionSamples = halfCorrectionSamples;
+            MaxCorrectionGradient = maxCorrectionGradient;
+            MaxAbsCorrectionLaplacian = maxAbsCorrectionLaplacian;
         }
     }
 }
