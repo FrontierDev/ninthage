@@ -1,5 +1,6 @@
 ﻿using System;
 using Game.Editor.WorldEditorV2.Data;
+using System.IO;
 using UnityEditor;
 using UnityEngine;
 
@@ -8,7 +9,10 @@ namespace Game.Editor.WorldEditorV2.UI
     public sealed partial class WorldEditorV2Window
     {
         private ValleyNetwork _valleys;
+        private ValleyNetwork.ClimateAttributes _valleyClimate;
         private Texture2D _valleyOverlay;
+        private Texture2D _valleyClimateOverlay;
+        private bool _showValleyClimate;
         private double _valleyMinimumArea = ValleyNetwork.DEFAULT_MINIMUM_AREA;
         private bool _valleysPending, _showValleys, _showValleyDiagnostics;
         private string _valleyError;
@@ -17,9 +21,19 @@ namespace Game.Editor.WorldEditorV2.UI
             && ReferenceEquals(_valleys.Input, _localConditioning) && _valleys.MinimumArea.Equals(_valleyMinimumArea);
         private bool ShowingValleys => ValleysCurrent && _showValleys && _valleyOverlay != null
             && _runoffView < 0 && _conditioningView < 0 && !_showTreatmentMap;
+        private bool ValleyClimateCurrent => ValleysCurrent && RunoffCurrent && _valleyClimate != null
+            && ReferenceEquals(_valleyClimate.Network, _valleys) && ReferenceEquals(_valleyClimate.Runoff, _runoffFields);
+        private Texture2D ValleyOverlay => _showValleyClimate && ValleyClimateCurrent ? _valleyClimateOverlay : _valleyOverlay;
+
+        private void ReleaseValleyClimate()
+        {
+            if (_valleyClimateOverlay != null) DestroyImmediate(_valleyClimateOverlay);
+            _valleyClimateOverlay = null; _valleyClimate = null; _showValleyClimate = false;
+        }
 
         private void ReleaseValleys()
         {
+            ReleaseValleyClimate();
             if (_valleyOverlay != null) DestroyImmediate(_valleyOverlay);
             _valleyOverlay = null; _valleys = null; _selectedValleyID = 0; _selectedValleySample = -1;
             _showValleys = false; _valleyError = null;
@@ -53,6 +67,46 @@ namespace Game.Editor.WorldEditorV2.UI
                 finally { if (overlay != null) DestroyImmediate(overlay); EditorUtility.ClearProgressBar(); _valleysPending = false; Repaint(); }
             };
         }
+        private void QueueValleyClimate()
+        {
+            if (IsBusy || !ValleysCurrent || !RunoffCurrent || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            var network = _valleys; var runoff = _runoffFields; var environment = AppliedEnvironment;
+            var environmentKey = AppliedEnvironmentKey; var checkpoints = _checkpoints;
+            var features = _featureDocument; var overrides = _treatmentOverrides; var token = ++_actionToken;
+            _valleysPending = true; _viewport?.CancelInteraction();
+            EditorApplication.delayCall += () =>
+            {
+                if (this == null || token != _actionToken) return;
+                Texture2D overlay = null;
+                try
+                {
+                    if (!_valleysPending || !ValleysCurrent || !RunoffCurrent || !ReferenceEquals(network, _valleys)
+                        || !ReferenceEquals(runoff, _runoffFields) || !ReferenceEquals(environment, AppliedEnvironment)
+                        || environmentKey != AppliedEnvironmentKey || !ReferenceEquals(checkpoints, _checkpoints)
+                        || !ReferenceEquals(features, _featureDocument) || !ReferenceEquals(overrides, _treatmentOverrides)
+                        || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    void VerifyInputs()
+                    {
+                        features.EnsureUnchangedForTreatment(); overrides.EnsureUnchanged();
+                        if (!File.Exists(_environmentPath) || WorldPipelineCheckpoints.HashFile(_environmentPath) != environmentKey)
+                            throw new IOException("Saved environmental input changed on disk. Reload it before applying valley climate.");
+                    }
+                    VerifyInputs();
+                    var result = network.BuildClimate(runoff, environment.MaxPrecipitation, out var pixels);
+                    var grid = network.Input.Grid;
+                    overlay = new Texture2D(grid.PreviewWidth, grid.PreviewDepth, TextureFormat.RGBA32, false, true)
+                    { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+                    overlay.SetPixels32(pixels); overlay.Apply(false, true);
+                    VerifyInputs();
+                    ReleaseValleyClimate(); _valleyClimate = result; _valleyClimateOverlay = overlay; overlay = null;
+                    _showValleyClimate = true; _showValleys = true; _runoffView = -1; _conditioningView = -1; _showTreatmentMap = false;
+                    _valleyError = null;
+                }
+                catch (Exception e) { _valleyError = e.Message; }
+                finally { if (overlay != null) DestroyImmediate(overlay); EditorUtility.ClearProgressBar(); _valleysPending = false; Repaint(); }
+            };
+        }
+
         private void DrawValleyControls()
         {
             DrawInspectorHeading("Valley identification");
@@ -76,9 +130,27 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!string.IsNullOrEmpty(_valleyError)) EditorGUILayout.HelpBox(_valleyError, MessageType.Warning);
             using (new EditorGUI.DisabledScope(IsBusy || !ConditioningCurrent || HasFeatureDraft || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
                 if (HydrologyButton(_valleys == null ? "Identify valleys" : "Rebuild valleys")) QueueValleys();
+            DrawInspectorMetric("Valley climate", _valleyClimate == null ? "Not applied" : ValleyClimateCurrent ? "Current" : "Stale/unavailable");
+            if (!RunoffCurrent) HydrologyCaption("Build current climate-weighted runoff first; valley geometry is unaffected.");
+            using (new EditorGUI.DisabledScope(IsBusy || !ValleysCurrent || !RunoffCurrent || EditorApplication.isPlayingOrWillChangePlaymode))
+                if (HydrologyButton(_valleyClimate == null ? "Apply valley climate" : "Refresh valley climate")) QueueValleyClimate();
         }
         private void DrawValleyLegend()
         {
+            using (new EditorGUILayout.HorizontalScope(GUILayout.Width(_inspectorContentWidth)))
+            {
+                if (GUILayout.Toggle(!_showValleyClimate || !ValleyClimateCurrent, "Hierarchy", EditorStyles.miniButtonLeft)) _showValleyClimate = false;
+                using (new EditorGUI.DisabledScope(!ValleyClimateCurrent))
+                    if (GUILayout.Toggle(_showValleyClimate && ValleyClimateCurrent, "Climate", EditorStyles.miniButtonRight)) _showValleyClimate = true;
+            }
+            if (_showValleyClimate && ValleyClimateCurrent)
+            {
+                DrawSidebarMarker(new Color32(220, 147, 70, 255), "0 precipitation index", _inspectorContentWidth);
+                DrawSidebarMarker(new Color32(68, 173, 235, 255), $"{_valleyClimate.MaximumPrecipitation:F1} source maximum", _inspectorContentWidth);
+                DrawSidebarMarker(new Color32(170, 170, 170, 255), "Incomplete climate coverage", _inspectorContentWidth);
+                HydrologyCaption("Upstream known-area precipitation index; grey means incomplete coverage. Geometry is unchanged.");
+                return;
+            }
             for (var i = 1; i <= 3; i++)
             {
                 var rank = (ValleyNetwork.Rank)i; var scale = i == 1 ? 1 : i == 2 ? 4 : 16;
@@ -100,6 +172,18 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Maximum contributing area", $"{_localConditioning.After.AreaSquareMetres(s.MaxAreaUnits) / 1000000d:N3} km²");
             DrawInspectorMetric("Downstream", s.DownstreamID > 0 ? s.DownstreamID.ToString() : DrainageFields.DirectionName(s.TerminalDirection));
             DrawInspectorMetric("Position", DrainagePositionText(_selectedValleySample));
+            if (ValleyClimateCurrent)
+            {
+                var climate = _valleyClimate.GetSegment(s.ID);
+                var mean = climate.KnownAreaMean(s.MaxAreaUnits);
+                DrawInspectorMetric("Upstream precipitation-weighted accumulation", $"{_valleyClimate.Runoff.WeightedSquareKilometres(climate.WeightedUnits):N6} index·km²");
+                DrawInspectorMetric(climate.MissingUnits > 0 ? "Known-area mean precipitation index" : "Upstream mean precipitation index",
+                    double.IsNaN(mean) ? "Unknown" : $"{mean:F3}");
+                DrawInspectorMetric("Known climate coverage", $"{100d * (s.MaxAreaUnits - climate.MissingUnits) / s.MaxAreaUnits:F2}%");
+                if (climate.MissingUnits > 0) HydrologyCaption("Incomplete coverage: weighted accumulation is a lower bound.");
+                HydrologyCaption("Upstream values are at the downstream-most owned sample, not necessarily the clicked point.");
+            }
+            else HydrologyCaption("Climate not applied/current.");
             if (s.DownstreamID > 0 && HydrologyButton("Select downstream valley"))
             { _selectedValleyID = s.DownstreamID; _selectedValleySample = _valleys.GetSampleIndex(s.DownstreamID, 0); }
             if (HydrologyButton("Clear valley selection")) { _selectedValleyID = 0; _selectedValleySample = -1; }
@@ -117,6 +201,14 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Total length", $"{_valleys.TotalLengthMetres / 1000d:N2} km");
             DrawInspectorMetric("Ocean / lake / edge terminals", $"{_valleys.TerminalCount(8):N0} / {_valleys.TerminalCount(9):N0} / {_valleys.TerminalCount(10):N0}");
             DrawInspectorMetric("Retained result (approx.)", $"{_valleys.ResultBytes / (1024d * 1024d):N1} MiB");
+            DrawInspectorMetric("Valley climate", _valleyClimate == null ? "Not applied" : ValleyClimateCurrent ? "Current" : "Stale/unavailable");
+            if (ValleyClimateCurrent)
+            {
+                HydrologyCaption("Climate source digest: " + _valleyClimate.Runoff.EnvironmentKey);
+                DrawInspectorMetric("Climate scale", $"0–{_valleyClimate.MaximumPrecipitation:F1} precipitation index");
+                var bytes = 16L * _valleys.SegmentCount + 4L * _valleys.Input.Grid.PreviewWidth * _valleys.Input.Grid.PreviewDepth;
+                DrawInspectorMetric("Climate records + overlay (approx.)", $"{bytes / (1024d * 1024d):N1} MiB");
+            }
             DrawInspectorMetric("Elapsed / estimated memory", $"{_valleys.Seconds:F2} s / {ValleyNetwork.EstimatedWorkingBytes(_valleys.Input.Grid) / (1024d * 1024d * 1024d):F2} GiB");
             HydrologyCaption("Session-only candidate axes; no verified valley floors or terrain modifications.");
         }

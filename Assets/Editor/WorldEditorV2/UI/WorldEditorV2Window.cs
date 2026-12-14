@@ -614,7 +614,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 try
                 {
                     if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade,
-                        HydrologyStage && ShowingValleys ? _valleyOverlay
+                        HydrologyStage && ShowingValleys ? ValleyOverlay
                             : _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
                         EnvironmentStage ? EnvironmentMapPreview
                             : HydrologyStage ? HydrologyMapPreview

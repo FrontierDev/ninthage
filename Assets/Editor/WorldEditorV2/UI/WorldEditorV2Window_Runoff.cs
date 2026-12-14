@@ -24,6 +24,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseRunoff()
         {
+            ReleaseValleyClimate();
             DestroyDrainageViews(_runoffViews); _runoffViews = null; _runoffFields = null;
             _runoffView = _runoffSample = -1; _runoffError = null;
         }

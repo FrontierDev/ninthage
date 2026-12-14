@@ -193,6 +193,53 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidDataException("Invalid runoff metrics or conservation failure.");
         }
 
+        private readonly struct SampleRequest
+        {
+            internal readonly int Block, Local, Output;
+            internal SampleRequest(int block, int local, int output)
+            { Block = block; Local = local; Output = output; }
+        }
+
+        internal Sample[] ReadSamples(int[] indices)
+        {
+            var g = Input.Grid;
+            var requests = new SampleRequest[indices.Length];
+            var samples = new Sample[indices.Length];
+            for (var i = 0; i < indices.Length; i++)
+            {
+                var index = indices[i];
+                if (index < 0 || index >= g.SampleCount) throw new ArgumentOutOfRangeException(nameof(indices));
+                var x = index % g.Width; var z = index / g.Width;
+                var bx = x / BLOCK; var bz = z / BLOCK;
+                var bw = Math.Min(BLOCK, g.Width - bx * BLOCK);
+                requests[i] = new SampleRequest(bz * g.BlocksX + bx, (z - bz * BLOCK) * bw + x - bx * BLOCK, i);
+            }
+            Array.Sort(requests, (a, b) =>
+            {
+                var c = a.Block.CompareTo(b.Block);
+                return c != 0 ? c : a.Local.CompareTo(b.Local);
+            });
+            var start = 0;
+            while (start < requests.Length)
+            {
+                if (EditorUtility.DisplayCancelableProgressBar("Valley climate", "Read runoff samples",
+                    0.75f * start / requests.Length)) throw new OperationCanceledException("Valley climate canceled.");
+                var block = requests[start].Block; var bx = block % g.BlocksX; var bz = block / g.BlocksX;
+                var bw = Math.Min(BLOCK, g.Width - bx * BLOCK); var bd = Math.Min(BLOCK, g.Depth - bz * BLOCK);
+                var n = bw * bd;
+                using var reader = new BinaryReader(File.OpenRead(BlockPath(_directory, bx, bz)));
+                if (reader.BaseStream.Length != 12L * n) throw new InvalidDataException("Invalid runoff block length.");
+                while (start < requests.Length && requests[start].Block == block)
+                {
+                    var request = requests[start++];
+                    reader.BaseStream.Position = 8L * request.Local; var weighted = reader.ReadDouble();
+                    reader.BaseStream.Position = 8L * n + 4L * request.Local;
+                    samples[request.Output] = new Sample(weighted, reader.ReadUInt32());
+                }
+            }
+            return samples;
+        }
+
         internal Sample ReadSample(int index)
         {
             var g = Input.Grid;

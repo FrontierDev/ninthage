@@ -11,6 +11,26 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const int MAX_SELECTED_SAMPLES = 2000000, MAX_SEGMENTS = 100000;
         internal const double DEFAULT_MINIMUM_AREA = 1d;
         internal enum Rank : byte { Secondary = 1, Major = 2, Principal = 3 }
+        internal readonly struct ClimateSample
+        {
+            internal readonly double WeightedUnits;
+            internal readonly uint MissingUnits;
+            internal ClimateSample(double weightedUnits, uint missingUnits)
+            { WeightedUnits = weightedUnits; MissingUnits = missingUnits; }
+            internal double KnownAreaMean(uint areaUnits)
+                => areaUnits > MissingUnits ? WeightedUnits / (areaUnits - MissingUnits) : double.NaN;
+        }
+
+        internal sealed class ClimateAttributes
+        {
+            private readonly ClimateSample[] _samples;
+            internal ValleyNetwork Network { get; }
+            internal RunoffFields Runoff { get; }
+            internal float MaximumPrecipitation { get; }
+            internal ClimateAttributes(ValleyNetwork network, RunoffFields runoff, float maximumPrecipitation, ClimateSample[] samples)
+            { Network = network; Runoff = runoff; MaximumPrecipitation = maximumPrecipitation; _samples = samples; }
+            internal ClimateSample GetSegment(int id) => _samples[id - 1];
+        }
         internal readonly struct Segment
         {
             internal readonly int ID, First, Count, DownstreamID;
@@ -154,6 +174,41 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             return new ValleyNetwork(input, minimumArea, canonical, segments, picks, pickIDs, ranks, outlets, outletCount, lengthTotal, watch.Elapsed.TotalSeconds);
         }
+        internal ClimateAttributes BuildClimate(RunoffFields runoff, float maximumPrecipitation, out Color32[] pixels)
+        {
+            if (!ReferenceEquals(runoff.Input, Input))
+                throw new InvalidOperationException("Runoff belongs to different conditioned terrain.");
+            var indices = new int[SegmentCount];
+            for (var i = 0; i < indices.Length; i++)
+            {
+                var segment = _segments[i];
+                indices[i] = _indices[segment.First + segment.Count - 1];
+            }
+            var source = runoff.ReadSamples(indices);
+            var samples = new ClimateSample[source.Length];
+            for (var i = 0; i < source.Length; i++)
+            {
+                var s = source[i];
+                if (s.MissingUnits > _segments[i].MaxAreaUnits || !double.IsFinite(s.WeightedUnits) || s.WeightedUnits < 0d)
+                    throw new InvalidDataException("Valley climate sample is inconsistent with contributing area.");
+                samples[i] = new ClimateSample(s.WeightedUnits, s.MissingUnits);
+            }
+            var result = new ClimateAttributes(this, runoff, maximumPrecipitation, samples);
+            pixels = new Color32[_previewSegments.Length];
+            for (var p = 0; p < pixels.Length; p++)
+            {
+                if ((p & 65535) == 0) Progress("Colour valley climate", 0.75d + 0.23d * p / Math.Max(1, pixels.Length));
+                var id = _previewSegments[p];
+                if (id == 0) continue;
+                var sample = result.GetSegment(id);
+                if (sample.MissingUnits != 0) { pixels[p] = new Color32(170, 170, 170, 255); continue; }
+                var mean = sample.KnownAreaMean(_segments[id - 1].MaxAreaUnits);
+                var t = maximumPrecipitation > 0f ? Mathf.Clamp01((float)(mean / maximumPrecipitation)) : 0f;
+                pixels[p] = Color32.Lerp(new Color32(220, 147, 70, 255), new Color32(68, 173, 235, 255), t);
+            }
+            return result;
+        }
+
         internal int PickPreview(double worldX, double worldZ, double metresPerPoint, out int canonicalIndex)
         {
             canonicalIndex = -1; var g = Input.Grid; var width = g.Definition.Width; var depth = g.Definition.Depth;
