@@ -10,6 +10,48 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>Defines spatial geometry without assigning generation semantics.</summary>
     public enum TerrainFeatureGeometry { Point = 0, Path = 1, Polygon = 2 }
 
+    /// <summary>Authored hydrological intent, never an applied result.</summary>
+    public enum HydrologicalFeatureKind
+    {
+        None = 0, RiverSource = 1, RiverConfluence = 2, RiverMouth = 3,
+        RiverCorridor = 4, Lake = 5, LakeOutlet = 6, ClosedBasin = 7, DrainageBreach = 8
+    }
+
+    public static class HydrologicalFeatureRules
+    {
+        public static string Name(HydrologicalFeatureKind kind) => kind switch
+        {
+            HydrologicalFeatureKind.None => "Generic",
+            HydrologicalFeatureKind.RiverSource => "River source",
+            HydrologicalFeatureKind.RiverConfluence => "River confluence",
+            HydrologicalFeatureKind.RiverMouth => "River mouth",
+            HydrologicalFeatureKind.RiverCorridor => "River corridor",
+            HydrologicalFeatureKind.Lake => "Lake",
+            HydrologicalFeatureKind.LakeOutlet => "Lake outlet",
+            HydrologicalFeatureKind.ClosedBasin => "Closed basin",
+            HydrologicalFeatureKind.DrainageBreach => "Drainage breach",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+
+        public static TerrainFeatureGeometry Geometry(HydrologicalFeatureKind kind) => kind switch
+        {
+            HydrologicalFeatureKind.RiverSource or HydrologicalFeatureKind.RiverConfluence
+                or HydrologicalFeatureKind.RiverMouth or HydrologicalFeatureKind.LakeOutlet
+                or HydrologicalFeatureKind.DrainageBreach => TerrainFeatureGeometry.Point,
+            HydrologicalFeatureKind.RiverCorridor => TerrainFeatureGeometry.Path,
+            HydrologicalFeatureKind.Lake or HydrologicalFeatureKind.ClosedBasin => TerrainFeatureGeometry.Polygon,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+
+        public static bool IsUpstreamNode(HydrologicalFeatureKind kind)
+            => kind == HydrologicalFeatureKind.RiverSource || kind == HydrologicalFeatureKind.RiverConfluence
+                || kind == HydrologicalFeatureKind.LakeOutlet;
+
+        public static bool IsDownstreamNode(HydrologicalFeatureKind kind)
+            => kind == HydrologicalFeatureKind.RiverConfluence || kind == HydrologicalFeatureKind.RiverMouth
+                || kind == HydrologicalFeatureKind.Lake;
+    }
+
     /// <summary>Stores an absolute world-space position in metres.</summary>
     [Serializable]
     public struct TerrainFeaturePosition
@@ -35,21 +77,35 @@ namespace Game.Editor.WorldEditorV2.Data
         [SerializeField] private string _name;
         [SerializeField] private TerrainFeatureGeometry _geometry;
         [SerializeField] private TerrainFeaturePosition[] _vertices;
+        [SerializeField] private HydrologicalFeatureKind _hydrologyKind;
+        [SerializeField] private string _upstreamID, _downstreamID, _lakeID;
 
         public string ID => _id;
         public string Name => _name;
         public TerrainFeatureGeometry Geometry => _geometry;
+        public HydrologicalFeatureKind HydrologyKind => _hydrologyKind;
+        public string UpstreamID => _upstreamID ?? "";
+        public string DownstreamID => _downstreamID ?? "";
+        public string LakeID => _lakeID ?? "";
         public int VertexCount => _vertices.Length;
         public TerrainFeaturePosition GetVertex(int index) => _vertices[index];
 
         internal TerrainFeatureDefinition(string id, string name, TerrainFeatureGeometry geometry,
-            TerrainFeaturePosition[] vertices)
+            TerrainFeaturePosition[] vertices, HydrologicalFeatureKind hydrologyKind = HydrologicalFeatureKind.None,
+            string upstreamID = "", string downstreamID = "", string lakeID = "")
         {
             _id = id;
             _name = name;
             _geometry = geometry;
             _vertices = (TerrainFeaturePosition[])vertices.Clone();
+            _hydrologyKind = hydrologyKind;
+            _upstreamID = upstreamID ?? "";
+            _downstreamID = downstreamID ?? "";
+            _lakeID = lakeID ?? "";
         }
+
+        internal TerrainFeatureDefinition WithoutHydrology()
+            => new TerrainFeatureDefinition(ID, Name, Geometry, _vertices);
 
         internal bool HasVertices => _vertices != null;
     }
@@ -57,7 +113,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>Owns the persisted feature definitions for one imported elevation source.</summary>
     public sealed class TerrainFeatureDocument
     {
-        private const int SCHEMA = 3;
+        private const int SCHEMA = 4;
         public const int MAX_FEATURES = 4096;
         public const int MAX_VERTICES = 256;
         private const long MAX_FILE_BYTES = 64L * 1024L * 1024L;
@@ -79,8 +135,8 @@ namespace Game.Editor.WorldEditorV2.Data
             public TerrainFeatureDefinition[] features;
         }
 
-        // Only used to interpret legacy schema 1/2 records on load. The
-        // active feature model and schema 3 contain geometry only.
+        // Only used to interpret legacy schema 1/2 records on load.
+        // Old summit kind 1 is never a hydrological feature.
         [Serializable]
         private sealed class LegacyFeature
         {
@@ -130,25 +186,31 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidDataException("Terrain feature document exceeds its size limit.");
             var text = File.ReadAllText(path);
             var payload = JsonUtility.FromJson<Payload>(text);
-            if (payload == null || (payload.schema != 1 && payload.schema != 2 && payload.schema != SCHEMA) || payload.sourceID != sourceID
+            if (payload == null || (payload.schema < 1 || payload.schema > SCHEMA) || payload.sourceID != sourceID
                 || payload.revision < 1L || payload.features == null
                 || payload.features.Length > MAX_FEATURES)
                 throw new InvalidDataException("Unsupported or mismatched terrain feature document.");
             var document = new TerrainFeatureDocument(source, sourceID, path,
                 payload.features, payload.revision, text);
             LegacyPayload legacy = null;
-            if (payload.schema < SCHEMA)
+            if (payload.schema < SCHEMA) document._legacySchema = payload.schema;
+            if (payload.schema <= 2)
             {
                 legacy = JsonUtility.FromJson<LegacyPayload>(text);
                 if (legacy?.features == null || legacy.features.Length != payload.features.Length)
                     throw new InvalidDataException("Invalid legacy feature document.");
-                document._legacySchema = payload.schema;
             }
 
             var ids = new HashSet<string>(StringComparer.Ordinal);
             for (var i = 0; i < payload.features.Length; i++)
             {
                 var feature = payload.features[i];
+                if (payload.schema < SCHEMA && feature != null && feature.HasVertices
+                    && feature.VertexCount <= MAX_VERTICES)
+                {
+                    feature = feature.WithoutHydrology();
+                    payload.features[i] = feature;
+                }
                 document.Validate(feature);
                 if (legacy != null)
                 {
@@ -162,6 +224,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (!ids.Add(feature.ID))
                     throw new InvalidDataException("Duplicate terrain feature ID.");
             }
+            ValidateHydrologicalGraph(payload.features);
             return document;
         }
 
@@ -208,6 +271,26 @@ namespace Game.Editor.WorldEditorV2.Data
                 || feature.Geometry == TerrainFeatureGeometry.Polygon && count >= 3))
                 throw new InvalidDataException("Invalid feature geometry or vertex count.");
 
+            var kind = feature.HydrologyKind;
+            if ((uint)kind > (uint)HydrologicalFeatureKind.DrainageBreach
+                || kind != HydrologicalFeatureKind.None && HydrologicalFeatureRules.Geometry(kind) != feature.Geometry)
+                throw new InvalidDataException("Invalid hydrological kind or geometry.");
+            if (kind == HydrologicalFeatureKind.RiverCorridor)
+            {
+                if (!Guid.TryParseExact(feature.UpstreamID, "N", out _)
+                    || !Guid.TryParseExact(feature.DownstreamID, "N", out _)
+                    || feature.UpstreamID == feature.DownstreamID || feature.LakeID.Length != 0)
+                    throw new InvalidDataException("A corridor requires distinct upstream and downstream IDs.");
+            }
+            else if (kind == HydrologicalFeatureKind.LakeOutlet)
+            {
+                if (!Guid.TryParseExact(feature.LakeID, "N", out _)
+                    || feature.UpstreamID.Length != 0 || feature.DownstreamID.Length != 0)
+                    throw new InvalidDataException("A lake outlet requires one owning lake ID.");
+            }
+            else if (feature.UpstreamID.Length != 0 || feature.DownstreamID.Length != 0 || feature.LakeID.Length != 0)
+                throw new InvalidDataException("This feature kind does not own hydrological references.");
+
             for (var i = 0; i < count; i++)
             {
                 var p = feature.GetVertex(i);
@@ -217,6 +300,18 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (Equal(p, feature.GetVertex(j)))
                         throw new InvalidDataException("Feature contains repeated vertices.");
             }
+            if (kind == HydrologicalFeatureKind.RiverCorridor)
+                for (var i = 0; i + 1 < count; i++)
+                {
+                    var a = feature.GetVertex(i);
+                    var b = feature.GetVertex(i + 1);
+                    if (i > 0 && (OnSegment(feature.GetVertex(i - 1), a, b)
+                        || OnSegment(a, b, feature.GetVertex(i - 1))))
+                        throw new InvalidDataException("River corridor has overlapping adjacent segments.");
+                    for (var j = i + 2; j + 1 < count; j++)
+                        if (Intersects(a, b, feature.GetVertex(j), feature.GetVertex(j + 1)))
+                            throw new InvalidDataException("River corridor intersects itself.");
+                }
             if (feature.Geometry != TerrainFeatureGeometry.Polygon) return;
 
             var origin = feature.GetVertex(0);
@@ -241,6 +336,63 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidDataException("Polygon area must be at least 0.01 square metres.");
         }
 
+        // Validate the entire candidate document before any durable mutation.
+        private static void ValidateHydrologicalGraph(TerrainFeatureDefinition[] features)
+        {
+            var indices = new Dictionary<string, int>(features.Length, StringComparer.Ordinal);
+            for (var i = 0; i < features.Length; i++) indices.Add(features[i].ID, i);
+            var edges = new List<int>[features.Length];
+            var indegree = new int[features.Length];
+            int Resolve(string id)
+            {
+                if (!indices.TryGetValue(id, out var index))
+                    throw new InvalidDataException("A hydrological reference does not exist.");
+                return index;
+            }
+            void Edge(int from, int to)
+            {
+                if (from == to) throw new InvalidDataException("A hydrological link cannot reference itself.");
+                (edges[from] ??= new List<int>()).Add(to);
+                indegree[to]++;
+            }
+
+            for (var i = 0; i < features.Length; i++)
+            {
+                var feature = features[i];
+                if (feature.HydrologyKind == HydrologicalFeatureKind.RiverCorridor)
+                {
+                    var from = Resolve(feature.UpstreamID);
+                    var to = Resolve(feature.DownstreamID);
+                    if (!HydrologicalFeatureRules.IsUpstreamNode(features[from].HydrologyKind)
+                        || !HydrologicalFeatureRules.IsDownstreamNode(features[to].HydrologyKind))
+                        throw new InvalidDataException($"Invalid endpoint type for corridor '{feature.Name}'.");
+                    Edge(from, to);
+                }
+                else if (feature.HydrologyKind == HydrologicalFeatureKind.LakeOutlet)
+                {
+                    var lake = Resolve(feature.LakeID);
+                    if (features[lake].HydrologyKind != HydrologicalFeatureKind.Lake)
+                        throw new InvalidDataException($"Outlet '{feature.Name}' must reference a lake.");
+                    Edge(lake, i);
+                }
+            }
+            var queue = new int[features.Length];
+            var tail = 0;
+            for (var i = 0; i < features.Length; i++)
+                if (indegree[i] == 0) queue[tail++] = i;
+            var head = 0;
+            while (head < tail)
+            {
+                var i = queue[head++];
+                var outgoing = edges[i];
+                if (outgoing == null) continue;
+                foreach (var next in outgoing)
+                    if (--indegree[next] == 0) queue[tail++] = next;
+            }
+            if (head != features.Length)
+                throw new InvalidDataException("Authored hydrological links form a directed cycle.");
+        }
+
         private int Find(string id)
         {
             for (var i = 0; i < _features.Length; i++)
@@ -252,6 +404,7 @@ namespace Game.Editor.WorldEditorV2.Data
         // before any authoritative in-memory state changes.
         private void Commit(TerrainFeatureDefinition[] next)
         {
+            ValidateHydrologicalGraph(next);
             var revision = checked(_revision + 1L);
             var text = JsonUtility.ToJson(new Payload
             {
@@ -301,12 +454,15 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        public string Add(string name, TerrainFeatureGeometry geometry, TerrainFeaturePosition[] vertices)
+        public string Add(string name, TerrainFeatureGeometry geometry, TerrainFeaturePosition[] vertices,
+            HydrologicalFeatureKind hydrologyKind = HydrologicalFeatureKind.None,
+            string upstreamID = "", string downstreamID = "", string lakeID = "")
         {
             if (_features.Length >= MAX_FEATURES)
                 throw new InvalidOperationException("Terrain feature limit reached.");
             var id = Guid.NewGuid().ToString("N");
-            var feature = new TerrainFeatureDefinition(id, name.Trim(), geometry, vertices);
+            var feature = new TerrainFeatureDefinition(id, name.Trim(), geometry, vertices,
+                hydrologyKind, upstreamID, downstreamID, lakeID);
             Validate(feature);
             var next = new TerrainFeatureDefinition[_features.Length + 1];
             Array.Copy(_features, next, _features.Length);
@@ -315,14 +471,20 @@ namespace Game.Editor.WorldEditorV2.Data
             return id;
         }
 
-        public void Replace(string id, string name, TerrainFeaturePosition[] vertices)
+        public void Replace(string id, string name, TerrainFeaturePosition[] vertices,
+            HydrologicalFeatureKind hydrologyKind, string upstreamID, string downstreamID, string lakeID)
         {
             var index = Find(id);
             if (index < 0) throw new InvalidOperationException("Terrain feature no longer exists.");
             var old = _features[index];
-            var feature = new TerrainFeatureDefinition(id, name.Trim(), old.Geometry, vertices);
+            if (old.HydrologyKind != HydrologicalFeatureKind.None && hydrologyKind != old.HydrologyKind)
+                throw new InvalidOperationException("An authored hydrological kind cannot be changed in place.");
+            var feature = new TerrainFeatureDefinition(id, name.Trim(), old.Geometry, vertices,
+                hydrologyKind, upstreamID, downstreamID, lakeID);
             Validate(feature);
-            if (old.Name == feature.Name && old.VertexCount == feature.VertexCount)
+            if (old.Name == feature.Name && old.VertexCount == feature.VertexCount
+                && old.HydrologyKind == feature.HydrologyKind && old.UpstreamID == feature.UpstreamID
+                && old.DownstreamID == feature.DownstreamID && old.LakeID == feature.LakeID)
             {
                 var same = true;
                 for (var i = 0; i < old.VertexCount; i++)
@@ -338,6 +500,9 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var index = Find(id);
             if (index < 0) throw new InvalidOperationException("Terrain feature no longer exists.");
+            foreach (var feature in _features)
+                if (feature.UpstreamID == id || feature.DownstreamID == id || feature.LakeID == id)
+                    throw new InvalidOperationException($"'{feature.Name}' references this feature. Remove or relink it first.");
             var next = new TerrainFeatureDefinition[_features.Length - 1];
             Array.Copy(_features, 0, next, 0, index);
             Array.Copy(_features, index + 1, next, index, next.Length - index);

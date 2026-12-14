@@ -13,12 +13,21 @@ namespace Game.Editor.WorldEditorV2.UI
         private string _featureError, _selectedFeatureID;
         private FeatureTool _featureTool;
         private TerrainFeatureGeometry _draftGeometry;
+        private HydrologicalFeatureKind _draftHydrologyKind;
+        private string _draftUpstreamID = "", _draftDownstreamID = "", _draftLakeID = "";
+        private int _newHydrologyKind;
+        private int _featureDrainageBackground;
         private readonly List<TerrainFeaturePosition> _featureDraft = new();
         private string _featureName = "";
         private int _featureVertex;
         private bool _featureEditing;
         private static readonly string[] FEATURE_MAP_VIEWS = { "Resampled base", "Original heightmap" };
-        private static readonly string[] FEATURE_FILTERS = { "All types", "Generic points", "Generic paths", "Generic polygons" };
+        private static readonly string[] FEATURE_FILTERS = { "All types", "Generic points", "Generic paths", "Generic polygons",
+            "River sources", "River confluences", "River mouths", "River corridors", "Lakes", "Lake outlets", "Closed basins", "Drainage breaches" };
+        private static readonly string[] HYDROLOGICAL_CREATION_TYPES = { "River source", "River confluence", "River mouth",
+            "River corridor", "Lake", "Lake outlet", "Closed basin", "Drainage breach" };
+        private static readonly string[] FEATURE_DRAINAGE_BACKGROUNDS = { "Elevation", "Contributing area",
+            "Depression fill depth", "Flow direction", "Outlet catchments", "Filled depression IDs" };
         private bool _showTerrainFeatures = true, _showFeatureNames = true;
         private int _featureMapView, _featureFilter;
         private Vector2 _featureListScroll;
@@ -26,17 +35,35 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool CanEditTerrainFeatures => TerrainFeatureStage && _featureDocument != null
             && ResamplingCurrent && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode;
         private Texture2D TerrainFeatureMapPreview => _featureMapView == 1 ? null
+            : HydrologyCurrent && _drainageViews != null && _featureDrainageBackground > 0
+                ? _drainageViews[_featureDrainageBackground - 1]
             : _resampledPreview != null ? _resampledPreview
             : _reconstructedPreview != null ? _reconstructedPreview
             : _dequantisedPreview != null ? _dequantisedPreview : _coastPreview;
 
-        private static int FeatureCategory(TerrainFeatureGeometry geometry) => (int)geometry + 1;
+        private static int FeatureCategory(TerrainFeatureGeometry geometry, HydrologicalFeatureKind kind)
+            => kind == HydrologicalFeatureKind.None ? (int)geometry + 1 : (int)kind + 3;
 
-        private static string FeatureTypeName(TerrainFeatureGeometry geometry)
-            => $"Generic {geometry.ToString().ToLowerInvariant()}";
+        private static string FeatureTypeName(TerrainFeatureGeometry geometry, HydrologicalFeatureKind kind)
+            => kind == HydrologicalFeatureKind.None ? $"Generic {geometry.ToString().ToLowerInvariant()}"
+                : HydrologicalFeatureRules.Name(kind);
+
+        private static Color HydrologicalColor(HydrologicalFeatureKind kind, TerrainFeatureGeometry geometry)
+            => kind switch
+            {
+                HydrologicalFeatureKind.RiverSource => new Color(0.35f, 0.95f, 0.9f),
+                HydrologicalFeatureKind.RiverConfluence => new Color(0.45f, 0.85f, 0.4f),
+                HydrologicalFeatureKind.RiverMouth => new Color(0.35f, 0.65f, 1f),
+                HydrologicalFeatureKind.RiverCorridor => new Color(0.25f, 0.8f, 1f),
+                HydrologicalFeatureKind.Lake => new Color(0.35f, 0.55f, 1f),
+                HydrologicalFeatureKind.LakeOutlet => new Color(0.7f, 0.85f, 1f),
+                HydrologicalFeatureKind.ClosedBasin => new Color(0.75f, 0.55f, 1f),
+                HydrologicalFeatureKind.DrainageBreach => new Color(1f, 0.55f, 0.3f),
+                _ => FeatureColor(geometry)
+            };
 
         private bool MatchesFeatureFilter(TerrainFeatureDefinition feature)
-            => _featureFilter == 0 || FeatureCategory(feature.Geometry) == _featureFilter;
+            => _featureFilter == 0 || FeatureCategory(feature.Geometry, feature.HydrologyKind) == _featureFilter;
 
         private void OpenTerrainFeatures()
         {
@@ -54,6 +81,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _featureError = null;
             _featureListScroll = Vector2.zero;
             _featureFilter = 0;
+            _featureDrainageBackground = 0;
         }
 
         private void CancelFeatureDraft()
@@ -63,6 +91,8 @@ namespace Game.Editor.WorldEditorV2.UI
             _featureEditing = false;
             _featureName = "";
             _featureVertex = 0;
+            _draftHydrologyKind = HydrologicalFeatureKind.None;
+            _draftUpstreamID = _draftDownstreamID = _draftLakeID = "";
         }
 
         private TerrainFeatureDefinition SelectedTerrainFeature()
@@ -76,13 +106,15 @@ namespace Game.Editor.WorldEditorV2.UI
             return null;
         }
 
-        private void BeginFeature(TerrainFeatureGeometry geometry)
+        private void BeginFeature(TerrainFeatureGeometry geometry,
+            HydrologicalFeatureKind kind = HydrologicalFeatureKind.None)
         {
             _profilePlacement = 0;
             CancelFeatureDraft();
             _selectedFeatureID = null;
             _draftGeometry = geometry;
-            var category = FeatureCategory(geometry);
+            _draftHydrologyKind = kind;
+            var category = FeatureCategory(geometry, kind);
             if (_featureFilter != 0 && _featureFilter != category)
             {
                 _featureFilter = category;
@@ -92,7 +124,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var suffix = 1;
             while (true)
             {
-                var prefix = geometry.ToString();
+                var prefix = kind == HydrologicalFeatureKind.None ? geometry.ToString() : HydrologicalFeatureRules.Name(kind);
                 _featureName = $"{prefix} {suffix++}";
                 var used = false;
                 for (var i = 0; i < _featureDocument.Count; i++)
@@ -115,6 +147,10 @@ namespace Game.Editor.WorldEditorV2.UI
             CancelFeatureDraft();
             _featureEditing = true;
             _draftGeometry = feature.Geometry;
+            _draftHydrologyKind = feature.HydrologyKind;
+            _draftUpstreamID = feature.UpstreamID;
+            _draftDownstreamID = feature.DownstreamID;
+            _draftLakeID = feature.LakeID;
             _featureName = feature.Name;
             for (var i = 0; i < feature.VertexCount; i++) _featureDraft.Add(feature.GetVertex(i));
             _featureError = null;
@@ -125,8 +161,11 @@ namespace Game.Editor.WorldEditorV2.UI
             try
             {
                 var vertices = _featureDraft.ToArray();
-                if (_featureEditing) _featureDocument.Replace(_selectedFeatureID, _featureName, vertices);
-                else _selectedFeatureID = _featureDocument.Add(_featureName, _draftGeometry, vertices);
+                if (_featureEditing) _featureDocument.Replace(_selectedFeatureID, _featureName, vertices,
+                    _draftHydrologyKind, _draftUpstreamID, _draftDownstreamID, _draftLakeID);
+                else _selectedFeatureID = _featureDocument.Add(_featureName, _draftGeometry, vertices,
+                    _draftHydrologyKind, _draftUpstreamID, _draftDownstreamID, _draftLakeID);
+                if (_featureFilter != 0) _featureFilter = FeatureCategory(_draftGeometry, _draftHydrologyKind);
                 CancelFeatureDraft();
                 _featureError = null;
             }
@@ -299,7 +338,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 var feature = _featureDocument.GetFeature(i);
                 if (!MatchesFeatureFilter(feature) || feature.ID == _selectedFeatureID) continue;
                 DrawFeatureGeometry(feature.Geometry, feature.VertexCount, feature.GetVertex,
-                    project, FeatureColor(feature.Geometry), false, -1);
+                    project, HydrologicalColor(feature.HydrologyKind, feature.Geometry), false, -1);
+                if (feature.HydrologyKind == HydrologicalFeatureKind.RiverCorridor)
+                    DrawRiverGuideArrows(feature.VertexCount, feature.GetVertex, project, Color.white);
             }
             if (_showFeatureNames)
                 for (var i = 0; i < _featureDocument.Count; i++)
@@ -307,31 +348,150 @@ namespace Game.Editor.WorldEditorV2.UI
                     var feature = _featureDocument.GetFeature(i);
                     if (!MatchesFeatureFilter(feature) || feature.ID == _selectedFeatureID) continue;
                     DrawFeatureName(feature.Name, feature.GetVertex(0), project,
-                        labelStyle, FeatureColor(feature.Geometry), false);
+                        labelStyle, HydrologicalColor(feature.HydrologyKind, feature.Geometry), false);
                 }
 
             if (selected != null && !_featureEditing && MatchesFeatureFilter(selected))
             {
                 DrawFeatureGeometry(selected.Geometry, selected.VertexCount, selected.GetVertex,
-                    project, FeatureColor(selected.Geometry), true, -1);
+                    project, HydrologicalColor(selected.HydrologyKind, selected.Geometry), true, -1);
+                if (selected.HydrologyKind == HydrologicalFeatureKind.RiverCorridor)
+                    DrawRiverGuideArrows(selected.VertexCount, selected.GetVertex, project, Color.white);
                 DrawFeatureName(selected.Name, selected.GetVertex(0), project,
-                    labelStyle, FeatureColor(selected.Geometry), true);
+                    labelStyle, HydrologicalColor(selected.HydrologyKind, selected.Geometry), true);
             }
             if (_featureDraft.Count > 0)
             {
                 DrawFeatureGeometry(_draftGeometry, _featureDraft.Count, i => _featureDraft[i],
                     project, Color.white, true, _featureEditing ? _featureVertex : -1);
+                if (_draftHydrologyKind == HydrologicalFeatureKind.RiverCorridor)
+                    DrawRiverGuideArrows(_featureDraft.Count, i => _featureDraft[i], project, Color.white);
                 var draftName = _featureName + " (draft)";
                 DrawFeatureName(draftName, _featureDraft[0], project,
                     labelStyle, Color.white, true);
             }
         }
 
+        private static string HydrologicalIntent(HydrologicalFeatureKind kind) => kind switch
+        {
+            HydrologicalFeatureKind.RiverSource => "Intended river origin. No discharge or elevation assigned.",
+            HydrologicalFeatureKind.RiverConfluence => "Required junction. Connect incoming and outgoing corridors separately.",
+            HydrologicalFeatureKind.RiverMouth => "Intended drainage destination; water connection resolved later.",
+            HydrologicalFeatureKind.RiverCorridor => "Directed guide, first vertex upstream to last downstream. Referenced endpoints are not snapped vertices.",
+            HydrologicalFeatureKind.Lake => "Intended standing-water region; no water class, bed or level changed.",
+            HydrologicalFeatureKind.LakeOutlet => "Intended outlet of the selected lake. Add downstream corridor separately.",
+            HydrologicalFeatureKind.ClosedBasin => "Intended internally draining region; standing water not required.",
+            HydrologicalFeatureKind.DrainageBreach => "Intended barrier-crossing location; no channel depth or terrain change.",
+            _ => "Neutral geometry without hydrological meaning."
+        };
+
+        private string FeatureReferencePopup(string label, string current, Func<HydrologicalFeatureKind, bool> accepts)
+        {
+            var ids = new List<string> { "" };
+            var names = new List<string> { "Select feature..." };
+            for (var i = 0; i < _featureDocument.Count; i++)
+            {
+                var feature = _featureDocument.GetFeature(i);
+                if (feature.ID == _selectedFeatureID || !accepts(feature.HydrologyKind)) continue;
+                ids.Add(feature.ID);
+                names.Add($"{feature.Name} [{HydrologicalFeatureRules.Name(feature.HydrologyKind)} · {feature.ID.Substring(0, 8)}]");
+            }
+            return ids[EditorGUILayout.Popup(label, Math.Max(0, ids.IndexOf(current)), names.ToArray())];
+        }
+
+        private string ReferenceName(string id)
+        {
+            for (var i = 0; i < _featureDocument.Count; i++)
+            {
+                var feature = _featureDocument.GetFeature(i);
+                if (feature.ID == id) return feature.Name;
+            }
+            return "Not assigned";
+        }
+
+        private void DrawHydrologyDraftControls()
+        {
+            if (_featureEditing && SelectedTerrainFeature()?.HydrologyKind == HydrologicalFeatureKind.None)
+            {
+                var choices = new List<HydrologicalFeatureKind> { HydrologicalFeatureKind.None };
+                var names = new List<string> { "Generic (no hydrological intent)" };
+                for (var i = 1; i <= (int)HydrologicalFeatureKind.DrainageBreach; i++)
+                {
+                    var kind = (HydrologicalFeatureKind)i;
+                    if (HydrologicalFeatureRules.Geometry(kind) != _draftGeometry) continue;
+                    choices.Add(kind);
+                    names.Add(HydrologicalFeatureRules.Name(kind));
+                }
+                var next = choices[EditorGUILayout.Popup("Hydrological type",
+                    Math.Max(0, choices.IndexOf(_draftHydrologyKind)), names.ToArray())];
+                if (next != _draftHydrologyKind)
+                {
+                    _draftHydrologyKind = next;
+                    _draftUpstreamID = _draftDownstreamID = _draftLakeID = "";
+                }
+            }
+
+            if (_draftHydrologyKind == HydrologicalFeatureKind.None) return;
+            EditorGUILayout.LabelField(HydrologicalIntent(_draftHydrologyKind), EditorStyles.wordWrappedMiniLabel);
+            if (_draftHydrologyKind == HydrologicalFeatureKind.RiverCorridor)
+            {
+                _draftUpstreamID = FeatureReferencePopup("Upstream", _draftUpstreamID, HydrologicalFeatureRules.IsUpstreamNode);
+                _draftDownstreamID = FeatureReferencePopup("Downstream", _draftDownstreamID, HydrologicalFeatureRules.IsDownstreamNode);
+                if (GUILayout.Button("Reverse guide vertices"))
+                {
+                    _featureDraft.Reverse();
+                    if (_featureDraft.Count > 0) _featureVertex = _featureDraft.Count - 1 - _featureVertex;
+                }
+            }
+            else if (_draftHydrologyKind == HydrologicalFeatureKind.LakeOutlet)
+                _draftLakeID = FeatureReferencePopup("Owning lake", _draftLakeID, kind => kind == HydrologicalFeatureKind.Lake);
+        }
+
+        private bool HydrologyDraftReady => _draftHydrologyKind switch
+        {
+            HydrologicalFeatureKind.RiverCorridor => _draftUpstreamID.Length != 0 && _draftDownstreamID.Length != 0
+                && _draftUpstreamID != _draftDownstreamID,
+            HydrologicalFeatureKind.LakeOutlet => _draftLakeID.Length != 0,
+            _ => true
+        };
+
+        private void DrawHydrologySelectedControls(TerrainFeatureDefinition feature)
+        {
+            if (feature.HydrologyKind == HydrologicalFeatureKind.None) return;
+            EditorGUILayout.LabelField(HydrologicalIntent(feature.HydrologyKind), EditorStyles.wordWrappedMiniLabel);
+            if (feature.HydrologyKind == HydrologicalFeatureKind.RiverCorridor)
+            {
+                DrawInspectorMetric("Upstream", ReferenceName(feature.UpstreamID));
+                DrawInspectorMetric("Downstream", ReferenceName(feature.DownstreamID));
+            }
+            else if (feature.HydrologyKind == HydrologicalFeatureKind.LakeOutlet)
+                DrawInspectorMetric("Owning lake", ReferenceName(feature.LakeID));
+        }
+
+        private static void DrawRiverGuideArrows(int count, Func<int, TerrainFeaturePosition> vertex,
+            Func<double, double, Vector2> project, Color color)
+        {
+            using (new Handles.DrawingScope(color))
+                for (var i = 1; i < count; i++)
+                {
+                    if (!TryProject(vertex(i - 1), project, out var a)
+                        || !TryProject(vertex(i), project, out var b)) continue;
+                    var delta = b - a;
+                    if (delta.sqrMagnitude < 24f * 24f) continue;
+                    var u = delta.normalized;
+                    var normal = new Vector2(-u.y, u.x);
+                    var tip = (a + b) * 0.5f + u * 4f;
+                    var back = tip - u * 8f;
+                    Handles.DrawLine(tip, back + normal * 4f, 2f);
+                    Handles.DrawLine(tip, back - normal * 4f, 2f);
+                }
+        }
+
         private void DrawFeatureDraftControls()
         {
             DrawInspectorHeading(_featureEditing ? "Edit feature" : "New feature");
             _featureName = EditorGUILayout.TextField("Name", _featureName);
-            DrawInspectorMetric("Type", FeatureTypeName(_draftGeometry));
+            DrawInspectorMetric("Type", FeatureTypeName(_draftGeometry, _draftHydrologyKind));
             DrawInspectorMetric("Geometry", _draftGeometry.ToString());
             DrawInspectorMetric("Vertices", _featureDraft.Count.ToString());
             if (_featureEditing)
@@ -373,9 +533,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 EditorGUILayout.LabelField(_featureTool == FeatureTool.MoveVertex
                     ? "Click the new position of the selected vertex."
                     : "Click successive positions to append vertices.", EditorStyles.wordWrappedMiniLabel);
+            DrawHydrologyDraftControls();
             var required = _draftGeometry == TerrainFeatureGeometry.Point ? 1
                 : _draftGeometry == TerrainFeatureGeometry.Path ? 2 : 3;
-            using (new EditorGUI.DisabledScope(_featureDraft.Count < required))
+            using (new EditorGUI.DisabledScope(_featureDraft.Count < required || !HydrologyDraftReady))
                 if (GUILayout.Button("Save feature")) SaveFeatureDraft();
             if (GUILayout.Button("Cancel draft")) CancelFeatureDraft();
         }
@@ -405,6 +566,17 @@ namespace Game.Editor.WorldEditorV2.UI
                     : _coastPreview != null ? "Applied coastline elevation." : "Original heightmap fallback.",
                     EditorStyles.wordWrappedMiniLabel);
 
+            if (_featureMapView == 0)
+            {
+                using (new EditorGUI.DisabledScope(!HydrologyCurrent))
+                    _featureDrainageBackground = EditorGUILayout.Popup("Drainage background",
+                        _featureDrainageBackground, FEATURE_DRAINAGE_BACKGROUNDS);
+                if (_featureDrainageBackground != 0)
+                    EditorGUILayout.LabelField(HydrologyCurrent
+                        ? "Current analytical drainage background; authored geometry does not change it."
+                        : "Drainage background unavailable or stale; showing elevation instead.",
+                        EditorStyles.wordWrappedMiniLabel);
+            }
             _showTerrainFeatures = EditorGUILayout.ToggleLeft("Show features", _showTerrainFeatures);
             using (new EditorGUI.DisabledScope(!_showTerrainFeatures))
                 _showFeatureNames = EditorGUILayout.ToggleLeft("Show feature names", _showFeatureNames);
@@ -462,13 +634,13 @@ namespace Game.Editor.WorldEditorV2.UI
                                 : new Color(0.5f, 0.5f, 0.5f, i % 2 == 0 ? 0.09f : 0.03f);
                             EditorGUI.DrawRect(rect, background);
                             EditorGUI.DrawRect(new Rect(rect.x + 4f, rect.y + 7f, 4f, 20f),
-                                FeatureColor(feature.Geometry));
+                                HydrologicalColor(feature.HydrologyKind, feature.Geometry));
                             var contentX = rect.x + 14f;
                             var contentWidth = Mathf.Max(0f, rect.width - 19f);
                             GUI.Label(new Rect(contentX, rect.y + 1f, contentWidth, 17f),
                                 feature.Name, nameStyle);
                             GUI.Label(new Rect(contentX, rect.y + 17f, contentWidth, 15f),
-                                $"{FeatureTypeName(feature.Geometry)}  •  {feature.VertexCount} {(feature.VertexCount == 1 ? "vertex" : "vertices")}",
+                                $"{FeatureTypeName(feature.Geometry, feature.HydrologyKind)}  •  {feature.VertexCount} {(feature.VertexCount == 1 ? "vertex" : "vertices")}",
                                 detailStyle);
                         }
                         if (GUI.Button(rect, new GUIContent("", feature.Name), GUIStyle.none))
@@ -521,6 +693,16 @@ namespace Game.Editor.WorldEditorV2.UI
                 finally { EditorGUILayout.EndHorizontal(); }
             }
 
+            DrawInspectorHeading("Create hydrological feature");
+            using (new EditorGUI.DisabledScope(!CanEditTerrainFeatures))
+            {
+                _newHydrologyKind = EditorGUILayout.Popup("Type", _newHydrologyKind, HYDROLOGICAL_CREATION_TYPES);
+                var kind = (HydrologicalFeatureKind)(_newHydrologyKind + 1);
+                EditorGUILayout.LabelField(HydrologicalIntent(kind), EditorStyles.wordWrappedMiniLabel);
+                if (GUILayout.Button("Create " + HydrologicalFeatureRules.Name(kind)))
+                    BeginFeature(HydrologicalFeatureRules.Geometry(kind), kind);
+            }
+
             DrawFeatureProfileControls();
 
             // Browsing/filtering saved data remains available on stale results.
@@ -534,9 +716,10 @@ namespace Game.Editor.WorldEditorV2.UI
 
             DrawInspectorHeading("Selected feature");
             EditorGUILayout.LabelField(selected.Name, EditorStyles.wordWrappedLabel);
-            DrawInspectorMetric("Type", FeatureTypeName(selected.Geometry));
+            DrawInspectorMetric("Type", FeatureTypeName(selected.Geometry, selected.HydrologyKind));
             DrawInspectorMetric("Geometry", selected.Geometry.ToString());
             DrawInspectorMetric("Vertices", selected.VertexCount.ToString());
+            DrawHydrologySelectedControls(selected);
             if (selected.Geometry == TerrainFeatureGeometry.Point)
             {
                 var p = selected.GetVertex(0);
@@ -566,9 +749,15 @@ namespace Game.Editor.WorldEditorV2.UI
             var points = 0;
             var paths = 0;
             var polygons = 0;
+            var hydrologicalCounts = new int[(int)HydrologicalFeatureKind.DrainageBreach + 1];
             for (var i = 0; i < _featureDocument.Count; i++)
             {
                 var feature = _featureDocument.GetFeature(i);
+                if (feature.HydrologyKind != HydrologicalFeatureKind.None)
+                {
+                    hydrologicalCounts[(int)feature.HydrologyKind]++;
+                    continue;
+                }
                 switch (feature.Geometry)
                 {
                     case TerrainFeatureGeometry.Point: points++; break;
@@ -580,8 +769,10 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Generic points", points.ToString());
             DrawInspectorMetric("Generic paths", paths.ToString());
             DrawInspectorMetric("Generic polygons", polygons.ToString());
+            for (var i = 1; i < hydrologicalCounts.Length; i++)
+                DrawInspectorMetric(HydrologicalFeatureRules.Name((HydrologicalFeatureKind)i), hydrologicalCounts[i].ToString());
             EditorGUILayout.LabelField(_featureDocument.PathOnDisk, EditorStyles.wordWrappedMiniLabel);
-            EditorGUILayout.LabelField("Saved geometry is optional and does not modify elevation. Hydrology will use the applied resampled heightfield.",
+            EditorGUILayout.LabelField("Saved hydrological intent is optional. It does not modify elevation, water or current analytical drainage.",
                 EditorStyles.wordWrappedLabel);
         }
     }
