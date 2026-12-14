@@ -1,16 +1,23 @@
 {
-    "schema": 1,
+    "schema": 2,
     "sourceID": "f960d7aefba0b4d8251ff4a067bdae8771a52907b64bfee7a07122204b951cb4-5b2e8c116f9aafa3d39d37d69e077e734ddb4b977627fa5bedf3ab4c01a8309a",
-    "revision": 5,
+    "revision": 7,
     "features": [
         {
-            "_id": "49130ae37f2a4da390116b44df233ca1",
-            "_name": "The Kleftberg",
+            "_id": "b20c5ebad5dd404e896a69f195461e7f",
+            "_name": "Summit 1",
             "_geometry": 0,
+            "_kind": 1,
+            "_summit": {
+                "_targetElevation": 1500.0,
+                "_influenceRadius": 797.7999877929688,
+                "_summitRadius": 195.0,
+                "_terrainPreservation": 0.7319999933242798
+            },
             "_vertices": [
                 {
-                    "_x": 43087.31861653699,
-                    "_z": 33189.67746426115
+                    "_x": 43896.83931668055,
+                    "_z": 33146.48202676492
                 }
             ]
         }

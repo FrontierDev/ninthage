@@ -13,12 +13,14 @@ namespace Game.Editor.WorldEditorV2.UI
         private string _featureError, _selectedFeatureID;
         private FeatureTool _featureTool;
         private TerrainFeatureGeometry _draftGeometry;
+        private TerrainFeatureKind _draftKind;
+        private MountainSummitSettings _draftSummit;
         private readonly List<TerrainFeaturePosition> _featureDraft = new();
         private string _featureName = "";
         private int _featureVertex;
         private bool _featureEditing;
         private static readonly string[] FEATURE_MAP_VIEWS = { "Resampled / reconstructed", "Original heightmap" };
-        private static readonly string[] FEATURE_FILTERS = { "All types", "Points", "Paths", "Polygons" };
+        private static readonly string[] FEATURE_FILTERS = { "All types", "Generic points", "Generic paths", "Generic polygons", "Mountain summits" };
         private bool _showTerrainFeatures = true, _showFeatureNames = true;
         private int _featureMapView, _featureFilter;
         private Vector2 _featureListScroll;
@@ -30,8 +32,14 @@ namespace Game.Editor.WorldEditorV2.UI
             : _reconstructedPreview != null ? _reconstructedPreview
             : _dequantisedPreview != null ? _dequantisedPreview : _coastPreview;
 
+        private static int FeatureCategory(TerrainFeatureKind kind, TerrainFeatureGeometry geometry)
+            => kind == TerrainFeatureKind.MountainSummit ? 4 : (int)geometry + 1;
+
+        private static string FeatureTypeName(TerrainFeatureKind kind, TerrainFeatureGeometry geometry)
+            => kind == TerrainFeatureKind.MountainSummit ? "Mountain summit" : $"Generic {geometry.ToString().ToLowerInvariant()}";
+
         private bool MatchesFeatureFilter(TerrainFeatureDefinition feature)
-            => _featureFilter == 0 || (int)feature.Geometry == _featureFilter - 1;
+            => _featureFilter == 0 || FeatureCategory(feature.Kind, feature.Geometry) == _featureFilter;
 
         private void OpenTerrainFeatures()
         {
@@ -57,6 +65,8 @@ namespace Game.Editor.WorldEditorV2.UI
             _featureEditing = false;
             _featureName = "";
             _featureVertex = 0;
+            _draftKind = TerrainFeatureKind.Generic;
+            _draftSummit = default;
         }
 
         private TerrainFeatureDefinition SelectedTerrainFeature()
@@ -70,21 +80,26 @@ namespace Game.Editor.WorldEditorV2.UI
             return null;
         }
 
-        private void BeginFeature(TerrainFeatureGeometry geometry)
+        private void BeginFeature(TerrainFeatureGeometry geometry, TerrainFeatureKind kind = TerrainFeatureKind.Generic)
         {
             CancelFeatureDraft();
             _selectedFeatureID = null;
             _draftGeometry = geometry;
-            if (_featureFilter != 0 && _featureFilter != (int)geometry + 1)
+            _draftKind = kind;
+            _draftSummit = kind == TerrainFeatureKind.MountainSummit
+                ? MountainSummitSettings.CreateDefault(0f) : default;
+            var category = FeatureCategory(kind, geometry);
+            if (_featureFilter != 0 && _featureFilter != category)
             {
-                _featureFilter = (int)geometry + 1;
+                _featureFilter = category;
                 _featureListScroll = Vector2.zero;
             }
             _showTerrainFeatures = true;
             var suffix = 1;
             while (true)
             {
-                _featureName = $"{geometry} {suffix++}";
+                var prefix = kind == TerrainFeatureKind.MountainSummit ? "Summit" : geometry.ToString();
+                _featureName = $"{prefix} {suffix++}";
                 var used = false;
                 for (var i = 0; i < _featureDocument.Count; i++)
                     if (string.Equals(_featureDocument.GetFeature(i).Name, _featureName,
@@ -105,6 +120,8 @@ namespace Game.Editor.WorldEditorV2.UI
             CancelFeatureDraft();
             _featureEditing = true;
             _draftGeometry = feature.Geometry;
+            _draftKind = feature.Kind;
+            _draftSummit = feature.Summit;
             _featureName = feature.Name;
             for (var i = 0; i < feature.VertexCount; i++) _featureDraft.Add(feature.GetVertex(i));
             _featureError = null;
@@ -115,8 +132,10 @@ namespace Game.Editor.WorldEditorV2.UI
             try
             {
                 var vertices = _featureDraft.ToArray();
-                if (_featureEditing) _featureDocument.Replace(_selectedFeatureID, _featureName, vertices);
-                else _selectedFeatureID = _featureDocument.Add(_featureName, _draftGeometry, vertices);
+                if (_draftKind == TerrainFeatureKind.MountainSummit)
+                    ValidateSummitPlacement(vertices);
+                if (_featureEditing) _featureDocument.Replace(_selectedFeatureID, _featureName, vertices, _draftSummit);
+                else _selectedFeatureID = _featureDocument.Add(_featureName, _draftGeometry, vertices, _draftKind, _draftSummit);
                 CancelFeatureDraft();
                 _featureError = null;
             }
@@ -138,7 +157,8 @@ namespace Game.Editor.WorldEditorV2.UI
             Repaint();
         }
 
-        private static Color FeatureColor(TerrainFeatureGeometry geometry) => geometry switch
+        private static Color FeatureColor(TerrainFeatureKind kind, TerrainFeatureGeometry geometry)
+            => kind == TerrainFeatureKind.MountainSummit ? new Color(1f, 0.52f, 0.23f) : geometry switch
         {
             TerrainFeatureGeometry.Point => new Color(1f, 0.78f, 0.28f),
             TerrainFeatureGeometry.Path => new Color(0.35f, 0.80f, 1f),
@@ -153,7 +173,19 @@ namespace Game.Editor.WorldEditorV2.UI
             switch (_featureTool)
             {
                 case FeatureTool.AddPoint:
-                    if (_featureDraft.Count == 0) _featureDraft.Add(point);
+                    if (_featureDraft.Count == 0)
+                    {
+                        if (_draftKind == TerrainFeatureKind.MountainSummit)
+                        {
+                            if (!TrySummitReferences(point, out var original, out _))
+                            {
+                                _featureError = "Original summit elevation is unavailable.";
+                                return;
+                            }
+                            _draftSummit = MountainSummitSettings.CreateDefault(original);
+                        }
+                        _featureDraft.Add(point);
+                    }
                     else _featureDraft[0] = point;
                     break;
                 case FeatureTool.AddPath:
@@ -221,11 +253,17 @@ namespace Game.Editor.WorldEditorV2.UI
             return float.IsFinite(point.x) && float.IsFinite(point.y);
         }
 
-        private static void DrawFeatureGeometry(TerrainFeatureGeometry geometry, int count,
+        private static void DrawFeatureGeometry(TerrainFeatureKind kind, TerrainFeatureGeometry geometry, int count,
             Func<int, TerrainFeaturePosition> vertex, Func<double, double, Vector2> project,
             Color color, bool selected, int activeVertex)
         {
             var outline = new Color(0.06f, 0.08f, 0.10f, 0.95f);
+            if (kind == TerrainFeatureKind.MountainSummit && count == 1)
+            {
+                if (TryProject(vertex(0), project, out var centre))
+                    DrawSummitMarker(centre, color, selected, outline);
+                return;
+            }
             var width = selected ? 4f : 2.5f;
 
             // Draw all strokes before vertex symbols; a dark casing is readable
@@ -258,6 +296,58 @@ namespace Game.Editor.WorldEditorV2.UI
             }
         }
 
+        private static void DrawSummitMarker(Vector2 centre, Color color, bool selected, Color outline)
+        {
+            var radius = selected ? 11f : 9f;
+            void Triangle(float r, Color fill)
+            {
+                using (new Handles.DrawingScope(fill))
+                    Handles.DrawAAConvexPolygon(
+                        new Vector3(centre.x, centre.y - r, 0f),
+                        new Vector3(centre.x - r, centre.y + r * 0.8f, 0f),
+                        new Vector3(centre.x + r, centre.y + r * 0.8f, 0f));
+            }
+            Triangle(radius + 2.5f, outline);
+            if (selected) Triangle(radius + 0.5f, Color.white);
+            Triangle(selected ? radius - 1.5f : radius, color);
+        }
+
+        private static void DrawSummitRadii(TerrainFeaturePosition position, MountainSummitSettings summit,
+            Func<double, double, Vector2> project)
+        {
+            if (!TryProject(position, project, out var centre)) return;
+            void Ring(float metres, Color color)
+            {
+                if (!float.IsFinite(metres) || metres <= 0f || metres > MountainSummitSettings.MAX_INFLUENCE_RADIUS
+                    || !TryProject(new TerrainFeaturePosition(position.X + metres, position.Z), project, out var edge))
+                    return;
+                var radius = Vector2.Distance(centre, edge);
+                if (!float.IsFinite(radius) || radius <= 0f) return;
+                // Draw in the existing GUI Handles scope. Use the same
+                // thickness-capable DrawLine API as existing feature outlines.
+                const int SEGMENTS = 64;
+                for (var pass = 0; pass < 2; pass++)
+                    using (new Handles.DrawingScope(pass == 0
+                        ? new Color(0.06f, 0.08f, 0.10f, 0.85f) : color))
+                    {
+                        var previous = centre + new Vector2(radius, 0f);
+                        for (var i = 1; i <= SEGMENTS; i++)
+                        {
+                            var angle = 2f * Mathf.PI * i / SEGMENTS;
+                            var next = centre + radius * new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                            Handles.DrawLine(previous, next, pass == 0 ? 3f : 1.5f);
+                            previous = next;
+                        }
+                    }
+            }
+            Ring(summit.InfluenceRadius, new Color(1f, 0.52f, 0.23f, 0.95f));
+            Ring(summit.SummitRadius, Color.white);
+        }
+
+        private static string FeatureMapName(TerrainFeatureDefinition feature)
+            => feature.Kind == TerrainFeatureKind.MountainSummit
+                ? $"{feature.Name} · {feature.Summit.TargetElevation:F0} m" : feature.Name;
+
         private static void DrawFeatureName(string name, TerrainFeaturePosition anchor,
             Func<double, double, Vector2> project, GUIStyle style, Color color, bool selected)
         {
@@ -287,38 +377,126 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 var feature = _featureDocument.GetFeature(i);
                 if (!MatchesFeatureFilter(feature) || feature.ID == _selectedFeatureID) continue;
-                DrawFeatureGeometry(feature.Geometry, feature.VertexCount, feature.GetVertex,
-                    project, FeatureColor(feature.Geometry), false, -1);
+                DrawFeatureGeometry(feature.Kind, feature.Geometry, feature.VertexCount, feature.GetVertex,
+                    project, FeatureColor(feature.Kind, feature.Geometry), false, -1);
             }
             if (_showFeatureNames)
                 for (var i = 0; i < _featureDocument.Count; i++)
                 {
                     var feature = _featureDocument.GetFeature(i);
                     if (!MatchesFeatureFilter(feature) || feature.ID == _selectedFeatureID) continue;
-                    DrawFeatureName(feature.Name, feature.GetVertex(0), project,
-                        labelStyle, FeatureColor(feature.Geometry), false);
+                    DrawFeatureName(FeatureMapName(feature), feature.GetVertex(0), project,
+                        labelStyle, FeatureColor(feature.Kind, feature.Geometry), false);
                 }
 
             if (selected != null && !_featureEditing && MatchesFeatureFilter(selected))
             {
-                DrawFeatureGeometry(selected.Geometry, selected.VertexCount, selected.GetVertex,
-                    project, FeatureColor(selected.Geometry), true, -1);
-                DrawFeatureName(selected.Name, selected.GetVertex(0), project,
-                    labelStyle, FeatureColor(selected.Geometry), true);
+                if (selected.Kind == TerrainFeatureKind.MountainSummit)
+                    DrawSummitRadii(selected.GetVertex(0), selected.Summit, project);
+                DrawFeatureGeometry(selected.Kind, selected.Geometry, selected.VertexCount, selected.GetVertex,
+                    project, FeatureColor(selected.Kind, selected.Geometry), true, -1);
+                DrawFeatureName(FeatureMapName(selected), selected.GetVertex(0), project,
+                    labelStyle, FeatureColor(selected.Kind, selected.Geometry), true);
             }
             if (_featureDraft.Count > 0)
             {
-                DrawFeatureGeometry(_draftGeometry, _featureDraft.Count, i => _featureDraft[i],
-                    project, Color.white, true, _featureEditing ? _featureVertex : -1);
-                DrawFeatureName(_featureName + " (draft)", _featureDraft[0], project,
+                if (_draftKind == TerrainFeatureKind.MountainSummit)
+                    DrawSummitRadii(_featureDraft[0], _draftSummit, project);
+                DrawFeatureGeometry(_draftKind, _draftGeometry, _featureDraft.Count, i => _featureDraft[i],
+                    project, _draftKind == TerrainFeatureKind.MountainSummit
+                        ? FeatureColor(_draftKind, _draftGeometry) : Color.white,
+                    true, _featureEditing ? _featureVertex : -1);
+                var draftName = _draftKind == TerrainFeatureKind.MountainSummit
+                    ? $"{_featureName} · {_draftSummit.TargetElevation:F0} m (draft)" : _featureName + " (draft)";
+                DrawFeatureName(draftName, _featureDraft[0], project,
                     labelStyle, Color.white, true);
             }
+        }
+
+        // Bilinear references from immutable native arrays, not peak estimates.
+        private bool TrySummitReferences(TerrainFeaturePosition position, out float original, out float reconstructed)
+        {
+            original = reconstructed = 0f;
+            if (_reconstructedFields == null || !_featureDocument.Contains(position.X, position.Z)) return false;
+            var field = _reconstructedFields;
+            var source = field.Source;
+            var u = Math.Clamp((position.X - source.MinX) / source.SpacingX, 0d, source.Width - 1d);
+            var v = Math.Clamp((position.Z - source.MinZ) / source.SpacingZ, 0d, source.Depth - 1d);
+            var x = Math.Min(source.Width - 2, (int)Math.Floor(u));
+            var z = Math.Min(source.Depth - 2, (int)Math.Floor(v));
+            var fx = u - x;
+            var fz = v - z;
+            double Bilinear(float a, float b, float c, float d)
+            {
+                var lower = a + ((double)b - a) * fx;
+                var upper = c + ((double)d - c) * fx;
+                return lower + (upper - lower) * fz;
+            }
+            original = (float)Bilinear(source.GetElevation(x, z), source.GetElevation(x + 1, z),
+                source.GetElevation(x, z + 1), source.GetElevation(x + 1, z + 1));
+            reconstructed = (float)Bilinear(field.GetElevation(x, z), field.GetElevation(x + 1, z),
+                field.GetElevation(x, z + 1), field.GetElevation(x + 1, z + 1));
+            return float.IsFinite(original) && float.IsFinite(reconstructed);
+        }
+
+        private void ValidateSummitPlacement(TerrainFeaturePosition[] vertices)
+        {
+            if (!CanEditTerrainFeatures || vertices.Length != 1 || !_draftSummit.IsValid
+                || !_featureDocument.Contains(vertices[0].X, vertices[0].Z))
+                throw new InvalidOperationException("Summit requires valid settings and a position within the current world.");
+            var field = _resampledFields;
+            var x = (int)Math.Clamp(Math.Floor((vertices[0].X - field.MinX) / field.Spacing + 0.5d), 0d, field.Width - 1d);
+            var z = (int)Math.Clamp(Math.Floor((vertices[0].Z - field.MinZ) / field.Spacing + 0.5d), 0d, field.Depth - 1d);
+            var height = new float[1];
+            var type = new byte[1];
+            field.ReadRegion(x, z, 1, 1, height, type);
+            if (type[0] != CoastlineConditionedFields.LAND)
+                throw new InvalidOperationException("The nearest current resampled sample is water. Place the summit on land.");
+        }
+
+        private void DrawSummitReferences(TerrainFeaturePosition position)
+        {
+            if (TrySummitReferences(position, out var original, out var reconstructed))
+            {
+                DrawInspectorMetric("Original elevation", $"{original:F1} m");
+                DrawInspectorMetric("Reconstructed elevation", $"{reconstructed:F1} m");
+                EditorGUILayout.LabelField(ElevationCurrent ? "Bilinear native-grid reference elevations."
+                    : "Reference elevations from the last applied reconstruction (stale).",
+                    EditorStyles.wordWrappedMiniLabel);
+            }
+            else EditorGUILayout.LabelField("Elevation references unavailable.", EditorStyles.wordWrappedMiniLabel);
+        }
+
+        private void DrawSummitDraftSettings()
+        {
+            DrawInspectorHeading("Summit constraints");
+            if (_featureDraft.Count != 1)
+            {
+                EditorGUILayout.LabelField("Place the summit on the map first. Target elevation starts at the original elevation.",
+                    EditorStyles.wordWrappedMiniLabel);
+                return;
+            }
+            DrawSummitReferences(_featureDraft[0]);
+            var target = EditorGUILayout.FloatField("Target elevation (m)", _draftSummit.TargetElevation);
+            var influence = EditorGUILayout.FloatField("Influence radius (m)", _draftSummit.InfluenceRadius);
+            var radius = EditorGUILayout.FloatField("Summit radius (m)", _draftSummit.SummitRadius);
+            EditorGUILayout.LabelField("Terrain preservation");
+            var preservation = EditorGUILayout.Slider(_draftSummit.TerrainPreservation, 0f, 1f);
+            if (GUILayout.Button("Use original elevation")
+                && TrySummitReferences(_featureDraft[0], out var original, out _))
+                target = Math.Clamp(original, MountainSummitSettings.MIN_ELEVATION, MountainSummitSettings.MAX_ELEVATION);
+            _draftSummit = new MountainSummitSettings(target, influence, radius, preservation);
+            if (!_draftSummit.IsValid)
+                EditorGUILayout.HelpBox("Elevation: -10,000 to 10,000 m. Influence: 100–10,000 m. Summit radius: 16–2,000 m and smaller than influence radius. Preservation: 0–1.", MessageType.Warning);
+            EditorGUILayout.LabelField("Outer orange ring: maximum influence extent. Inner white ring: summit neighbourhood. These are constraint bounds, not a mountain footprint or an elevation preview.",
+                EditorStyles.wordWrappedMiniLabel);
         }
 
         private void DrawFeatureDraftControls()
         {
             DrawInspectorHeading(_featureEditing ? "Edit feature" : "New feature");
             _featureName = EditorGUILayout.TextField("Name", _featureName);
+            DrawInspectorMetric("Type", FeatureTypeName(_draftKind, _draftGeometry));
             DrawInspectorMetric("Geometry", _draftGeometry.ToString());
             DrawInspectorMetric("Vertices", _featureDraft.Count.ToString());
             if (_featureEditing)
@@ -362,7 +540,9 @@ namespace Game.Editor.WorldEditorV2.UI
                     : "Click successive positions to append vertices.", EditorStyles.wordWrappedMiniLabel);
             var required = _draftGeometry == TerrainFeatureGeometry.Point ? 1
                 : _draftGeometry == TerrainFeatureGeometry.Path ? 2 : 3;
-            using (new EditorGUI.DisabledScope(_featureDraft.Count < required))
+            if (_draftKind == TerrainFeatureKind.MountainSummit) DrawSummitDraftSettings();
+            using (new EditorGUI.DisabledScope(_featureDraft.Count < required
+                || _draftKind == TerrainFeatureKind.MountainSummit && !_draftSummit.IsValid))
                 if (GUILayout.Button("Save feature")) SaveFeatureDraft();
             if (GUILayout.Button("Cancel draft")) CancelFeatureDraft();
         }
@@ -449,13 +629,13 @@ namespace Game.Editor.WorldEditorV2.UI
                                 : new Color(0.5f, 0.5f, 0.5f, i % 2 == 0 ? 0.09f : 0.03f);
                             EditorGUI.DrawRect(rect, background);
                             EditorGUI.DrawRect(new Rect(rect.x + 4f, rect.y + 7f, 4f, 20f),
-                                FeatureColor(feature.Geometry));
+                                FeatureColor(feature.Kind, feature.Geometry));
                             var contentX = rect.x + 14f;
                             var contentWidth = Mathf.Max(0f, rect.width - 19f);
                             GUI.Label(new Rect(contentX, rect.y + 1f, contentWidth, 17f),
                                 feature.Name, nameStyle);
                             GUI.Label(new Rect(contentX, rect.y + 17f, contentWidth, 15f),
-                                $"{feature.Geometry}  •  {feature.VertexCount} {(feature.VertexCount == 1 ? "vertex" : "vertices")}",
+                                $"{FeatureTypeName(feature.Kind, feature.Geometry)}  •  {(feature.Kind == TerrainFeatureKind.MountainSummit ? $"{feature.Summit.TargetElevation:F0} m" : $"{feature.VertexCount} {(feature.VertexCount == 1 ? "vertex" : "vertices")}")}",
                                 detailStyle);
                         }
                         if (GUI.Button(rect, new GUIContent("", feature.Name), GUIStyle.none))
@@ -502,6 +682,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (GUILayout.Button("Polygon", GUILayout.Height(28f))) BeginFeature(TerrainFeatureGeometry.Polygon);
                 }
                 finally { EditorGUILayout.EndHorizontal(); }
+                if (GUILayout.Button("Mountain summit", GUILayout.Height(28f)))
+                    BeginFeature(TerrainFeatureGeometry.Point, TerrainFeatureKind.MountainSummit);
             }
 
             // Browsing/filtering saved data remains available on stale results.
@@ -515,6 +697,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
             DrawInspectorHeading("Selected feature");
             EditorGUILayout.LabelField(selected.Name, EditorStyles.wordWrappedLabel);
+            DrawInspectorMetric("Type", FeatureTypeName(selected.Kind, selected.Geometry));
             DrawInspectorMetric("Geometry", selected.Geometry.ToString());
             DrawInspectorMetric("Vertices", selected.VertexCount.ToString());
             if (selected.Geometry == TerrainFeatureGeometry.Point)
@@ -522,6 +705,16 @@ namespace Game.Editor.WorldEditorV2.UI
                 var p = selected.GetVertex(0);
                 DrawInspectorMetric("World X", $"{p.X:F1} m");
                 DrawInspectorMetric("World Z", $"{p.Z:F1} m");
+                if (selected.Kind == TerrainFeatureKind.MountainSummit)
+                {
+                    DrawSummitReferences(p);
+                    DrawInspectorMetric("Target elevation", $"{selected.Summit.TargetElevation:F1} m");
+                    DrawInspectorMetric("Influence radius", $"{selected.Summit.InfluenceRadius:F0} m");
+                    DrawInspectorMetric("Summit radius", $"{selected.Summit.SummitRadius:F0} m");
+                    DrawInspectorMetric("Terrain preservation", $"{selected.Summit.TerrainPreservation:P0}");
+                    EditorGUILayout.LabelField("Authored constraint only; no terrain deformation has been applied.",
+                        EditorStyles.wordWrappedMiniLabel);
+                }
             }
             using (new EditorGUI.DisabledScope(!CanEditTerrainFeatures))
             {
@@ -546,19 +739,29 @@ namespace Game.Editor.WorldEditorV2.UI
             var points = 0;
             var paths = 0;
             var polygons = 0;
+            var summits = 0;
             for (var i = 0; i < _featureDocument.Count; i++)
-                switch (_featureDocument.GetFeature(i).Geometry)
+            {
+                var feature = _featureDocument.GetFeature(i);
+                if (feature.Kind == TerrainFeatureKind.MountainSummit)
+                {
+                    summits++;
+                    continue;
+                }
+                switch (feature.Geometry)
                 {
                     case TerrainFeatureGeometry.Point: points++; break;
                     case TerrainFeatureGeometry.Path: paths++; break;
                     case TerrainFeatureGeometry.Polygon: polygons++; break;
                 }
+            }
             DrawInspectorMetric("Revision", _featureDocument.Revision.ToString());
-            DrawInspectorMetric("Points", points.ToString());
-            DrawInspectorMetric("Paths", paths.ToString());
-            DrawInspectorMetric("Polygons", polygons.ToString());
+            DrawInspectorMetric("Generic points", points.ToString());
+            DrawInspectorMetric("Generic paths", paths.ToString());
+            DrawInspectorMetric("Generic polygons", polygons.ToString());
+            DrawInspectorMetric("Mountain summits", summits.ToString());
             EditorGUILayout.LabelField(_featureDocument.PathOnDisk, EditorStyles.wordWrappedMiniLabel);
-            EditorGUILayout.LabelField("Saved geometry only; no feature-specific generation or hydrology is implemented.",
+            EditorGUILayout.LabelField("Saved generic geometry and summit constraints only; no elevation generation or hydrology is implemented.",
                 EditorStyles.wordWrappedLabel);
         }
     }

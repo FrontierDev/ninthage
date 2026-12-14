@@ -10,6 +10,60 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>Defines spatial geometry without assigning generation semantics.</summary>
     public enum TerrainFeatureGeometry { Point = 0, Path = 1, Polygon = 2 }
 
+    /// <summary>Defines geographical meaning independently of geometry.</summary>
+    public enum TerrainFeatureKind { Generic = 0, MountainSummit = 1 }
+
+    /// <summary>Stores summit constraints without prescribing terrain deformation.</summary>
+    [Serializable]
+    public struct MountainSummitSettings
+    {
+        public const float MIN_ELEVATION = -10000f;
+        public const float MAX_ELEVATION = 10000f;
+        public const float MIN_INFLUENCE_RADIUS = 100f;
+        public const float MAX_INFLUENCE_RADIUS = 10000f;
+        public const float MIN_SUMMIT_RADIUS = 16f;
+        public const float MAX_SUMMIT_RADIUS = 2000f;
+        [SerializeField] private float _targetElevation;
+        [SerializeField] private float _influenceRadius;
+        [SerializeField] private float _summitRadius;
+        [SerializeField] private float _terrainPreservation;
+
+        public float TargetElevation => _targetElevation;
+        public float InfluenceRadius => _influenceRadius;
+        public float SummitRadius => _summitRadius;
+        public float TerrainPreservation => _terrainPreservation;
+
+        public MountainSummitSettings(float targetElevation, float influenceRadius,
+            float summitRadius, float terrainPreservation)
+        {
+            _targetElevation = targetElevation;
+            _influenceRadius = influenceRadius;
+            _summitRadius = summitRadius;
+            _terrainPreservation = terrainPreservation;
+        }
+
+        public static MountainSummitSettings CreateDefault(float elevation)
+            => new(Math.Clamp(elevation, MIN_ELEVATION, MAX_ELEVATION), 1500f, 100f, 0.75f);
+
+        internal bool IsEmpty => _targetElevation == 0f && _influenceRadius == 0f
+            && _summitRadius == 0f && _terrainPreservation == 0f;
+
+        internal bool SameAs(MountainSummitSettings other)
+            => _targetElevation == other._targetElevation
+                && _influenceRadius == other._influenceRadius
+                && _summitRadius == other._summitRadius
+                && _terrainPreservation == other._terrainPreservation;
+
+        internal bool IsValid => float.IsFinite(_targetElevation)
+            && _targetElevation >= MIN_ELEVATION && _targetElevation <= MAX_ELEVATION
+            && float.IsFinite(_influenceRadius) && _influenceRadius >= MIN_INFLUENCE_RADIUS
+            && _influenceRadius <= MAX_INFLUENCE_RADIUS
+            && float.IsFinite(_summitRadius) && _summitRadius >= MIN_SUMMIT_RADIUS
+            && _summitRadius <= MAX_SUMMIT_RADIUS && _summitRadius < _influenceRadius
+            && float.IsFinite(_terrainPreservation) && _terrainPreservation >= 0f
+            && _terrainPreservation <= 1f;
+    }
+
     /// <summary>Stores an absolute world-space position in metres.</summary>
     [Serializable]
     public struct TerrainFeaturePosition
@@ -34,18 +88,24 @@ namespace Game.Editor.WorldEditorV2.Data
         [SerializeField] private string _id;
         [SerializeField] private string _name;
         [SerializeField] private TerrainFeatureGeometry _geometry;
+        [SerializeField] private TerrainFeatureKind _kind;
+        [SerializeField] private MountainSummitSettings _summit;
         [SerializeField] private TerrainFeaturePosition[] _vertices;
 
         public string ID => _id;
         public string Name => _name;
         public TerrainFeatureGeometry Geometry => _geometry;
+        public TerrainFeatureKind Kind => _kind;
+        public MountainSummitSettings Summit => _summit;
         public int VertexCount => _vertices.Length;
         public TerrainFeaturePosition GetVertex(int index) => _vertices[index];
 
         internal TerrainFeatureDefinition(string id, string name, TerrainFeatureGeometry geometry,
-            TerrainFeaturePosition[] vertices)
+            TerrainFeaturePosition[] vertices, TerrainFeatureKind kind, MountainSummitSettings summit)
         {
             _id = id;
+            _kind = kind;
+            _summit = summit;
             _name = name;
             _geometry = geometry;
             _vertices = (TerrainFeaturePosition[])vertices.Clone();
@@ -57,7 +117,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>Owns the persisted feature definitions for one imported elevation source.</summary>
     public sealed class TerrainFeatureDocument
     {
-        private const int SCHEMA = 1;
+        private const int SCHEMA = 2;
         public const int MAX_FEATURES = 4096;
         public const int MAX_VERTICES = 256;
         private const long MAX_FILE_BYTES = 64L * 1024L * 1024L;
@@ -114,7 +174,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidDataException("Terrain feature document exceeds its size limit.");
             var text = File.ReadAllText(path);
             var payload = JsonUtility.FromJson<Payload>(text);
-            if (payload == null || payload.schema != SCHEMA || payload.sourceID != sourceID
+            if (payload == null || (payload.schema != 1 && payload.schema != SCHEMA) || payload.sourceID != sourceID
                 || payload.revision < 1L || payload.features == null
                 || payload.features.Length > MAX_FEATURES)
                 throw new InvalidDataException("Unsupported or mismatched terrain feature document.");
@@ -124,6 +184,8 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var feature in payload.features)
             {
                 document.Validate(feature);
+                if (payload.schema == 1 && feature.Kind != TerrainFeatureKind.Generic)
+                    throw new InvalidDataException("Legacy feature documents may contain only generic geometry.");
                 if (!ids.Add(feature.ID))
                     throw new InvalidDataException("Duplicate terrain feature ID.");
             }
@@ -167,6 +229,17 @@ namespace Game.Editor.WorldEditorV2.Data
                 || string.IsNullOrWhiteSpace(feature.Name) || feature.Name.Length > 80
                 || !feature.HasVertices || feature.VertexCount > MAX_VERTICES)
                 throw new InvalidDataException("Invalid feature identity, name or vertex count.");
+            if (feature.Kind == TerrainFeatureKind.Generic)
+            {
+                if (!feature.Summit.IsEmpty)
+                    throw new InvalidDataException("Generic geometry must not contain summit settings.");
+            }
+            else if (feature.Kind == TerrainFeatureKind.MountainSummit)
+            {
+                if (feature.Geometry != TerrainFeatureGeometry.Point || !feature.Summit.IsValid)
+                    throw new InvalidDataException("A mountain summit requires point geometry and valid summit settings; summit radius must be smaller than influence radius.");
+            }
+            else throw new InvalidDataException("Unknown terrain feature kind.");
             var count = feature.VertexCount;
             if (!(feature.Geometry == TerrainFeatureGeometry.Point && count == 1
                 || feature.Geometry == TerrainFeatureGeometry.Path && count >= 2
@@ -259,12 +332,13 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        public string Add(string name, TerrainFeatureGeometry geometry, TerrainFeaturePosition[] vertices)
+        public string Add(string name, TerrainFeatureGeometry geometry, TerrainFeaturePosition[] vertices,
+            TerrainFeatureKind kind = TerrainFeatureKind.Generic, MountainSummitSettings summit = default)
         {
             if (_features.Length >= MAX_FEATURES)
                 throw new InvalidOperationException("Terrain feature limit reached.");
             var id = Guid.NewGuid().ToString("N");
-            var feature = new TerrainFeatureDefinition(id, name.Trim(), geometry, vertices);
+            var feature = new TerrainFeatureDefinition(id, name.Trim(), geometry, vertices, kind, summit);
             Validate(feature);
             var next = new TerrainFeatureDefinition[_features.Length + 1];
             Array.Copy(_features, next, _features.Length);
@@ -273,14 +347,15 @@ namespace Game.Editor.WorldEditorV2.Data
             return id;
         }
 
-        public void Replace(string id, string name, TerrainFeaturePosition[] vertices)
+        public void Replace(string id, string name, TerrainFeaturePosition[] vertices, MountainSummitSettings summit)
         {
             var index = Find(id);
             if (index < 0) throw new InvalidOperationException("Terrain feature no longer exists.");
             var old = _features[index];
-            var feature = new TerrainFeatureDefinition(id, name.Trim(), old.Geometry, vertices);
+            var feature = new TerrainFeatureDefinition(id, name.Trim(), old.Geometry, vertices, old.Kind, summit);
             Validate(feature);
-            if (old.Name == feature.Name && old.VertexCount == feature.VertexCount)
+            if (old.Name == feature.Name && old.VertexCount == feature.VertexCount
+                && old.Summit.SameAs(feature.Summit))
             {
                 var same = true;
                 for (var i = 0; i < old.VertexCount; i++)
