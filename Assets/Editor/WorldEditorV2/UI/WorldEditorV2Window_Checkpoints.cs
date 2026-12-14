@@ -30,6 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ClosePipelineCheckpoints()
         {
+            ReleaseRunoff();
             if (_checkpoints == null) return;
             _checkpoints.Prune(); _checkpoints.Dispose(); _checkpoints = null;
         }
@@ -141,11 +142,20 @@ namespace Game.Editor.WorldEditorV2.UI
                             _localConditioning.After.ReadOverview());
                     });
                 }, ReleaseLocalConditioning)) return;
+                if (AppliedEnvironmentKey != null && !_environmentBlocked)
+                    RestoreStage(WorldPipelineCheckpoints.RUNOFF, path =>
+                    {
+                        RunoffFields result = null; Color32[][] pixels = null;
+                        ReadState(path, reader => result = RunoffFields.ReadCheckpoint(_localConditioning,
+                            Checkpoints.LastTerrainKey, AppliedEnvironmentKey, path, reader, out pixels));
+                        var views = CreateRunoffViews(result, pixels);
+                        _runoffFields = result; _runoffViews = views;
+                    }, ReleaseRunoff);
             }
             finally
             {
                 RestoreCheckpointView();
-                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Checkpoints.Count}/9 checkpoints restored.";
+                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Math.Min(Checkpoints.Count, 9)}/9 checkpoints restored.";
             }
         }
 
@@ -163,7 +173,7 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 Checkpoints.SaveView(writer =>
                 {
-                    writer.Write(1); writer.Write(Checkpoints.AlignmentKey); writer.Write(Checkpoints.LastKey);
+                    writer.Write(1); writer.Write(Checkpoints.AlignmentKey); writer.Write(Checkpoints.LastTerrainKey);
                     writer.Write((int)_selectedStage); writer.Write(_reconstructionOperation); writer.Write(_inspectorTab);
                     _viewport.WriteCheckpointView(writer);
                     CoastlineConditionedFields.WriteSettings(writer, CoastDraft);
@@ -206,7 +216,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     _reconstructionOperation = Mathf.Clamp(operation, 0, 3); _inspectorTab = Mathf.Clamp(tab, 0, 1);
                     _dequantisationView = Mathf.Clamp(dv, 0, 3); _elevationView = Mathf.Clamp(ev, 0, 2);
                     _resamplingView = Mathf.Clamp(rv, 0, 3); _featureMapView = fv == 1 ? 1 : 0;
-                    if (last == Checkpoints.LastKey || Checkpoints.Count == 5
+                    if (last == Checkpoints.LastTerrainKey || Checkpoints.Count == 5
                         && Checkpoints.RetiredFeatureKey != null && last == Checkpoints.RetiredFeatureKey)
                     {
                         SetCoastDraft(settings);
@@ -230,7 +240,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void CheckpointPublished()
         {
-            _checkpointStatus = $"{Checkpoints.Count}/9 terrain checkpoints saved.";
+            _checkpointStatus = $"{Math.Min(Checkpoints.Count, 9)}/9 terrain checkpoints saved.";
             Checkpoints.Prune();
         }
 

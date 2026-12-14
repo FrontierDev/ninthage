@@ -22,7 +22,9 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool HydrologyStage => _selectedStage == PipelineStage.Hydrology;
         private bool HydrologyCurrent => ResamplingCurrent && _drainageFields != null
             && ReferenceEquals(_drainageFields.Input, _resampledFields);
-        private Texture2D HydrologyMapPreview => ShowingConditionedMap ? _conditioningViews[_conditioningView]
+        private Texture2D HydrologyMapPreview => ShowingValleys ? _conditioningViews[0]
+            : ShowingRunoffMap ? _runoffViews[_runoffView]
+            : ShowingConditionedMap ? _conditioningViews[_conditioningView]
             : ShowingTreatmentMap ? _treatmentPreview
             : _drainageViews != null && _hydrologyView > 0
             ? _drainageViews[_hydrologyView - 1] : _resampledPreview != null ? _resampledPreview : _reconstructedPreview;
@@ -128,6 +130,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private void HydrologyClick(double x, double z, double metresPerPoint)
         {
             if (!CanInspectHydrology) return;
+            if (ShowingValleys) { InspectValley(x, z, metresPerPoint); return; }
+            if (ShowingRunoffMap) { InspectRunoffSample(x, z); return; }
             if (ShowingConditionedMap)
             {
                 InspectConditionedSample(x, z);
@@ -159,6 +163,32 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawHydrologyOverlay(Func<double, double, Vector2> project)
         {
+            if (ShowingValleys)
+            {
+                if (_selectedValleySample >= 0)
+                {
+                    var point = DrainagePosition(_selectedValleySample); var p = project(point.X, point.Z);
+                    if (float.IsFinite(p.x) && float.IsFinite(p.y))
+                    {
+                        using (new Handles.DrawingScope(Color.white)) Handles.DrawSolidDisc(p, Vector3.forward, 4f);
+                        GUI.Label(new Rect(p.x + 8f, p.y - 10f, 130f, 20f), $"Valley {_selectedValleyID}", EditorStyles.whiteMiniLabel);
+                    }
+                }
+                return;
+            }
+            if (ShowingRunoffMap)
+            {
+                if (_runoffSample >= 0)
+                {
+                    var position = DrainagePosition(_runoffSample); var p = project(position.X, position.Z);
+                    if (float.IsFinite(p.x) && float.IsFinite(p.y))
+                    {
+                        using (new Handles.DrawingScope(Color.white)) Handles.DrawSolidDisc(p, Vector3.forward, 4f);
+                        GUI.Label(new Rect(p.x + 8f, p.y - 10f, 130f, 20f), "Runoff sample", EditorStyles.whiteMiniLabel);
+                    }
+                }
+                return;
+            }
             // Original depression / spill / outlet overlays refer to the
             // old graph and must not be drawn over the new analysis.
             if (ShowingConditionedMap)
@@ -291,10 +321,20 @@ namespace Game.Editor.WorldEditorV2.UI
                     QueueDepressionInventory();
             DrawTreatmentControls();
             DrawConditioningControls();
+            DrawRunoffControls();
+            DrawValleyControls();
         }
 
         private void DrawHydrologyLegend()
         {
+            if (ShowingValleys) { DrawValleyLegend(); return; }
+            if (ShowingRunoffMap)
+            {
+                HydrologyCaption(RUNOFF_MAPS[_runoffView]);
+                HydrologyCaption(_runoffView == 0 ? "Dark to cyan: logarithmic index?km?." : "Dark to orange: logarithmic missing climate km?.");
+                HydrologyCaption("Blue backgrounds are water. Max-pooled overview; click for exact values. Incomplete coverage is not measured zero.");
+                return;
+            }
             if (ShowingConditionedMap)
             {
                 HydrologyCaption(CONDITIONING_MAPS[_conditioningView] + (ConditioningCurrent ? "" : " (stale)"));
@@ -357,6 +397,8 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawHydrologySample()
         {
+            if (ShowingValleys) { DrawValleySample(); return; }
+            if (ShowingRunoffMap) { DrawRunoffSample(); return; }
             if (ShowingConditionedMap)
             {
                 DrawConditioningSample();
@@ -417,6 +459,8 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 DrawConditioningDiagnostics();
                 DrawTreatmentDiagnostics();
+                DrawRunoffDiagnostics();
+                DrawValleyDiagnostics();
             }
         }
 

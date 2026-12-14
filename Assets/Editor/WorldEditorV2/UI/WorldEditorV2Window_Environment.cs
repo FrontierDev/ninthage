@@ -53,10 +53,11 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void OpenEnvironment()
         {
+            var previousKey = AppliedEnvironmentKey;
             ReleaseEnvironment();
-            if (_provider == null) return;
             try
             {
+                if (_provider == null) return;
                 _environmentKey = AzgaarEnvironmentalFields.TerrainKey(_provider.SourcePath);
                 _environmentPath = AzgaarEnvironmentalFields.StorePath(_environmentKey);
                 var fields = AzgaarEnvironmentalFields.Open(_environmentPath, _provider.Definition, _environmentKey, out var hash);
@@ -66,6 +67,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 _environmentRegistration = fields.Mapping;
             }
             catch (Exception e) { _environmentBlocked = true; _environmentError = e.Message; }
+            finally { if (_environmentBlocked || previousKey != AppliedEnvironmentKey) ReleaseRunoff(); }
         }
 
         private bool TryEnvironmentLand(double x, double z, out bool land)
@@ -199,8 +201,10 @@ namespace Game.Editor.WorldEditorV2.UI
             var fields = _environmentDraft;
             QueueEnvironment(() =>
             {
+                var previousKey = AppliedEnvironmentKey;
                 var hash = fields.Save(_environmentPath, _environmentFileHash);
                 _environmentApplied = fields; _environmentFileHash = hash;
+                if (previousKey != hash) ReleaseRunoff();
             });
         }
 

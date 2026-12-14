@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending;
+            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -185,6 +185,8 @@ namespace Game.Editor.WorldEditorV2.UI
             _treatmentPending = false;
             _conditioningPending = false;
             _environmentPending = false;
+            _runoffPending = false;
+            _valleysPending = false;
             _previewBuildPending = false;
             _previewBuildToken++;
             _actionToken++;
@@ -224,8 +226,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 OpenMask();
                 OpenTerrainFeatures();
                 _needsFrame = true;
-                OpenPipelineCheckpoints();
                 OpenEnvironment();
+                OpenPipelineCheckpoints();
             }
             catch (Exception exception) { _error = exception.Message; }
         }
@@ -612,7 +614,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 try
                 {
                     if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade,
-                        _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
+                        HydrologyStage && ShowingValleys ? _valleyOverlay
+                            : _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
                         EnvironmentStage ? EnvironmentMapPreview
                             : HydrologyStage ? HydrologyMapPreview
                             : TerrainFeatureStage ? TerrainFeatureMapPreview
@@ -635,7 +638,7 @@ namespace Game.Editor.WorldEditorV2.UI
                             : HydrologyStage ? (Action<Func<double, double, Vector2>>)DrawHydrologyOverlay
                             : TerrainFeatureStage
                                 ? (Action<Func<double, double, Vector2>>)DrawFeatureInspectionOverlay : null,
-                        InventoryRegionalPreview, _inventoryRegionBounds)) Repaint();
+                        ShowingRunoffMap || ShowingValleys ? null : InventoryRegionalPreview, _inventoryRegionBounds)) Repaint();
                 }
                 catch (Exception exception) { _error = exception.Message; }
             }

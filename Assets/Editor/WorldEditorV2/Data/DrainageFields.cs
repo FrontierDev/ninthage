@@ -158,9 +158,9 @@ namespace Game.Editor.WorldEditorV2.Data
             return nz * w + nx;
         }
 
-        private static int Receiver(int i, byte d, int w) => d < 8 ? i + DZ[d] * w + DX[d] : -1;
+        internal static int Receiver(int i, byte d, int w) => d < 8 ? i + DZ[d] * w + DX[d] : -1;
 
-        private static uint LocalArea(int i, int w, int d)
+        internal static uint LocalArea(int i, int w, int d)
         {
             var x = i % w;
             var z = i / w;
@@ -602,7 +602,7 @@ namespace Game.Editor.WorldEditorV2.Data
             });
         }
 
-        private static void WritePlane(BinaryWriter writer, Array plane, int stride, int w,
+        internal static void WritePlane(BinaryWriter writer, Array plane, int stride, int w,
             int x, int z, int bw, int bd, byte[] scratch)
         {
             var bytes = bw * stride;
@@ -638,7 +638,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
         }
 
-        private static int MapIndex(int i, int from, int to) => (int)(((long)i * (to - 1) + (from - 1) / 2L) / (from - 1));
+        internal static int MapIndex(int i, int from, int to) => (int)(((long)i * (to - 1) + (from - 1) / 2L) / (from - 1));
 
         private static Color32 LabelColour(int id)
         {
@@ -918,6 +918,36 @@ namespace Game.Editor.WorldEditorV2.Data
                 ReadPlane(reader, catchment, 4 * n, scratch);
                 ReadPlane(reader, depression, 4 * n, scratch);
             });
+        }
+
+        internal void ReadValleyBlock(int bx, int bz, byte[] direction, uint[] area)
+        {
+            if ((uint)bx >= (uint)Input.BlocksX || (uint)bz >= (uint)Input.BlocksZ)
+                throw new ArgumentOutOfRangeException(nameof(bx));
+            var bw = Math.Min(BLOCK, Input.Width - bx * BLOCK);
+            var bd = Math.Min(BLOCK, Input.Depth - bz * BLOCK);
+            var n = checked(bw * bd);
+            if (direction?.Length != n || area?.Length != n) throw new ArgumentException("Valley planes must match actual block dimensions.");
+            using var reader = new BinaryReader(File.OpenRead(BlockPath(_directory, bx, bz)));
+            if (reader.BaseStream.Length != (long)n * BYTES_PER_SAMPLE) throw new InvalidDataException("Invalid drainage block length.");
+            reader.BaseStream.Position = 8L * n;
+            var scratch = new byte[65536];
+            ReadPlane(reader, direction, n, scratch);
+            ReadPlane(reader, area, 4 * n, scratch);
+        }
+
+        internal byte[] ReadDirectionBlock(int bx, int bz)
+        {
+            if ((uint)bx >= (uint)Input.BlocksX || (uint)bz >= (uint)Input.BlocksZ)
+                throw new ArgumentOutOfRangeException(nameof(bx));
+            var bw = Math.Min(BLOCK, Input.Width - bx * BLOCK);
+            var bd = Math.Min(BLOCK, Input.Depth - bz * BLOCK);
+            var n = checked(bw * bd);
+            using var reader = new BinaryReader(File.OpenRead(BlockPath(_directory, bx, bz)));
+            var stream = reader.BaseStream;
+            if (stream.Length != (long)n * BYTES_PER_SAMPLE) throw new InvalidDataException("Invalid drainage block length.");
+            stream.Position = 8L * n;
+            return WorldPipelineCheckpoints.ReadBytes(reader, n);
         }
 
         internal Sample ReadSample(int index)
