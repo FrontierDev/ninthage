@@ -948,6 +948,60 @@ namespace Game.Editor.WorldEditorV2.Data
             return new Sample(filled, raise, dir, area, catchment, reader.ReadInt32());
         }
 
+        // Read the immutable record table in one sequential operation.
+        internal DepressionRecord[] ReadDepressions()
+        {
+            var records = new DepressionRecord[DepressionCount];
+            WorldPipelineCheckpoints.ReadFile(DepressionPath(_directory), reader =>
+            {
+                for (var i = 0; i < records.Length; i++)
+                    records[i] = new DepressionRecord(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(),
+                        reader.ReadSingle(), reader.ReadSingle(), reader.ReadInt32(), reader.ReadUInt32());
+            });
+            return records;
+        }
+
+        // Regional inspection needs only the canonical label plane, not
+        // six full blocks or a per-pixel file open.
+        internal void ReadDepressionLabels(int x, int z, int width, int depth, int[] labels)
+        {
+            if (x < 0 || z < 0 || width < 1 || depth < 1
+                || (long)x + width > Input.Width || (long)z + depth > Input.Depth
+                || (long)width * depth > ResampledHeightfields.MAX_READ_SAMPLES
+                || labels?.Length != (long)width * depth)
+                throw new ArgumentException("Invalid depression label region.");
+
+            var scratch = new byte[BLOCK * sizeof(int)];
+            for (var bz = z / BLOCK; bz <= (z + depth - 1) / BLOCK; bz++)
+                for (var bx = x / BLOCK; bx <= (x + width - 1) / BLOCK; bx++)
+                {
+                    var sx = bx * BLOCK;
+                    var sz = bz * BLOCK;
+                    var bw = Math.Min(BLOCK, Input.Width - sx);
+                    var bd = Math.Min(BLOCK, Input.Depth - sz);
+                    var left = Math.Max(x, sx);
+                    var right = Math.Min(x + width, sx + bw);
+                    var bottom = Math.Max(z, sz);
+                    var top = Math.Min(z + depth, sz + bd);
+                    var count = (long)bw * bd;
+                    using var reader = new BinaryReader(File.OpenRead(BlockPath(_directory, bx, bz)));
+                    if (reader.BaseStream.Length != count * BYTES_PER_SAMPLE)
+                        throw new InvalidDataException("Invalid drainage block length.");
+                    var bytes = (right - left) * sizeof(int);
+                    for (var row = bottom; row < top; row++)
+                    {
+                        reader.BaseStream.Position = 17L * count + 4L * ((row - sz) * bw + left - sx);
+                        for (var read = 0; read < bytes;)
+                        {
+                            var next = reader.Read(scratch, read, bytes - read);
+                            if (next == 0) throw new EndOfStreamException();
+                            read += next;
+                        }
+                        Buffer.BlockCopy(scratch, 0, labels, 4 * ((row - z) * width + left - x), bytes);
+                    }
+                }
+        }
+
         internal DepressionRecord ReadDepression(int id)
         {
             if (id <= 0 || id > DepressionCount) throw new ArgumentOutOfRangeException(nameof(id));

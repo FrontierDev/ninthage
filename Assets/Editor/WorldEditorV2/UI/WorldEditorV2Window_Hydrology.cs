@@ -62,6 +62,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseHydrology()
         {
+            ReleaseDepressionInventory();
             DestroyDrainageViews(_drainageViews);
             _drainageViews = null;
             _drainageFields = null;
@@ -151,6 +152,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawHydrologyOverlay(Func<double, double, Vector2> project)
         {
+            DrawInventoryBounds(project);
             if (_drainageFields == null || _drainageSelection < 0) return;
             void Marker(int index, string label, Color colour)
             {
@@ -219,6 +221,7 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             if (_hydrologyView > 0)
                 EditorGUILayout.LabelField("Water background uses nearest canonical class; small coastal channels may be hidden.", EditorStyles.wordWrappedMiniLabel);
+            DrawDepressionInventoryControls();
             DrawInspectorHeading("Inspect canonical sample");
             EditorGUILayout.LabelField("Click map to inspect actual grid values, not the overview pixel.", EditorStyles.wordWrappedMiniLabel);
             if (_drainageSelection < 0) return;

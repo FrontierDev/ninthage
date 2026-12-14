@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _featureInspectionPending || _hydrologyPending;
+            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -181,6 +181,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _resamplingPending = false;
             _featureInspectionPending = false;
             _hydrologyPending = false;
+            _inventoryPending = false;
             _previewBuildPending = false;
             _previewBuildToken++;
             _actionToken++;
@@ -624,7 +625,8 @@ namespace Game.Editor.WorldEditorV2.UI
                                     ? (Action<double, double, double>)FeatureMapClick : null,
                         HydrologyStage ? (Action<Func<double, double, Vector2>>)DrawHydrologyOverlay
                             : TerrainFeatureStage
-                                ? (Action<Func<double, double, Vector2>>)DrawFeatureInspectionOverlay : null)) Repaint();
+                                ? (Action<Func<double, double, Vector2>>)DrawFeatureInspectionOverlay : null,
+                        InventoryRegionalPreview, _inventoryRegionBounds)) Repaint();
                 }
                 catch (Exception exception) { _error = exception.Message; }
             }

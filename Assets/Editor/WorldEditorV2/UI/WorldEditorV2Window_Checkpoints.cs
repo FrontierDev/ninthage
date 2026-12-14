@@ -113,11 +113,16 @@ namespace Game.Editor.WorldEditorV2.UI
                     _drainageViews = CreateDrainageViews(_drainageFields, _drainageFields.ReadOverview());
                     _hydrologyView = 1;
                 }, ReleaseHydrology)) return;
+                if (!RestoreStage(WorldPipelineCheckpoints.INVENTORY, path =>
+                {
+                    ReadState(path, reader => _depressionInventory = DepressionInventory.ReadCheckpoint(_drainageFields, reader));
+                    RefreshInventoryMatches();
+                }, ReleaseDepressionInventory)) return;
             }
             finally
             {
                 RestoreCheckpointView();
-                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Checkpoints.Count}/6 checkpoints restored.";
+                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Checkpoints.Count}/7 checkpoints restored.";
             }
         }
 
@@ -202,7 +207,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void CheckpointPublished()
         {
-            _checkpointStatus = $"{Checkpoints.Count}/6 terrain checkpoints saved.";
+            _checkpointStatus = $"{Checkpoints.Count}/7 terrain checkpoints saved.";
             Checkpoints.Prune();
         }
 

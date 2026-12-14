@@ -9,12 +9,12 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal sealed class WorldPipelineCheckpoints : IDisposable
     {
-        internal const int ALIGN = 0, COAST = 1, DEQUANT = 2, RECONSTRUCT = 3, RESAMPLE = 4, HYDROLOGY = 5;
+        internal const int ALIGN = 0, COAST = 1, DEQUANT = 2, RECONSTRUCT = 3, RESAMPLE = 4, HYDROLOGY = 5, INVENTORY = 6;
         private const int FORMAT = 1;
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
         // Slot 5 versions 1–3 were retired summit records; 4 is drainage.
-        private static readonly int[] VERSIONS = { 1, 1, 1, 1, 1, 5 };
+        private static readonly int[] VERSIONS = { 1, 1, 1, 1, 1, 5, 1 };
         private const int MAX_FILES = 1000000;
         private readonly string _root;
         private readonly FileStream _lease;
@@ -290,7 +290,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 foreach (var path in Directory.GetDirectories(_root))
                 {
                     var name = Path.GetFileName(path);
-                    if (name.Length != 35 || name[0] != 's' || name[1] < '0' || name[1] > '5'
+                    if (name.Length != 35 || name[0] != 's' || name[1] < '0' || name[1] > '6'
                         || name[2] != '_' || !Guid.TryParseExact(name.Substring(3), "N", out _)
                         || keep.Contains(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
                     DeleteOwnedDirectory(path);
