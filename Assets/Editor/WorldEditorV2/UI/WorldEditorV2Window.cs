@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _featureApplyPending || _featureInspectionPending;
+            || _resamplingPending || _featureInspectionPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -88,7 +88,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Reconstruct: return !AlignmentComplete ? StageState.Locked
                     : ResamplingCurrent ? StageState.Complete : StageState.Ready;
                 case PipelineStage.TerrainFeatures: return !ResamplingCurrent ? StageState.Locked
-                    : FeatureConditioningApproved ? StageState.Complete : StageState.Ready;
+                    : _featureDocument != null ? StageState.Complete : StageState.Ready;
                 default: return StageState.Locked;
             }
         }
@@ -177,7 +177,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _dequantisationPending = false;
             _reconstructionPending = false;
             _resamplingPending = false;
-            _featureApplyPending = _featureInspectionPending = false;
+            _featureInspectionPending = false;
             _previewBuildPending = false;
             _previewBuildToken++;
             _actionToken++;
@@ -617,9 +617,7 @@ namespace Game.Editor.WorldEditorV2.UI
                             : CanEditTerrainFeatures && _showTerrainFeatures && _inspectorTab == 0
                                 ? (Action<double, double, double>)FeatureMapClick : null,
                         TerrainFeatureStage
-                            ? (Action<Func<double, double, Vector2>>)DrawFeatureInspectionOverlay : null,
-                        TerrainFeatureStage && _featureMapView != 1 ? CurrentFeatureRegionTexture : null,
-                        _featureRegionBounds)) Repaint();
+                            ? (Action<Func<double, double, Vector2>>)DrawFeatureInspectionOverlay : null)) Repaint();
                 }
                 catch (Exception exception) { _error = exception.Message; }
             }

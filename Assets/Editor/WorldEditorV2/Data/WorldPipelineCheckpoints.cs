@@ -9,21 +9,21 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal sealed class WorldPipelineCheckpoints : IDisposable
     {
-        internal const int ALIGN = 0, COAST = 1, DEQUANT = 2, RECONSTRUCT = 3, RESAMPLE = 4, FEATURES = 5;
+        internal const int ALIGN = 0, COAST = 1, DEQUANT = 2, RECONSTRUCT = 3, RESAMPLE = 4;
         private const int FORMAT = 1;
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
-        private static readonly int[] VERSIONS = { 1, 1, 1, 1, 1, 3 };
+        private static readonly int[] VERSIONS = { 1, 1, 1, 1, 1 };
         private const int MAX_FILES = 1000000;
         private readonly string _root;
         private readonly FileStream _lease;
         private List<Entry> _entries = new();
         private int _prefix;
-        private bool _approved, _indexValid = true;
+        private bool _indexValid = true;
         internal string Warning { get; private set; }
         internal string AlignmentKey => _prefix > 0 ? _entries[0].ID : "";
         internal string LastKey => _prefix > 0 ? _entries[_prefix - 1].ID : "";
-        internal bool Approved => _prefix == VERSIONS.Length && _approved;
+        internal string RetiredFeatureKey { get; private set; }
         internal int Count => _prefix;
 
         private sealed class Entry
@@ -64,21 +64,46 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     if (reader.ReadInt32() != FORMAT) throw new InvalidDataException("Checkpoint index format changed.");
                     var count = reader.ReadInt32();
-                    if (count < 0 || count > VERSIONS.Length) throw new InvalidDataException("Invalid checkpoint count.");
+                    if (count < 0 || count > VERSIONS.Length + 1)
+                        throw new InvalidDataException("Invalid checkpoint count.");
                     for (var i = 0; i < count; i++)
                     {
                         var id = reader.ReadString(); var version = reader.ReadInt32(); var digest = reader.ReadString();
                         if (!Guid.TryParseExact(id, "N", out _) || digest.Length != 64)
                             throw new InvalidDataException("Invalid checkpoint identity.");
+                        if (i == VERSIONS.Length)
+                        {
+                            RetiredFeatureKey = id;
+                            continue;
+                        }
                         _entries.Add(new Entry { ID = id, Version = version, Digest = digest });
                     }
-                    _approved = reader.ReadBoolean() && count == VERSIONS.Length;
+                    // FORMAT 1 reserved approval flag: obsolete summit approval.
+                    reader.ReadBoolean();
                 });
             }
             catch (Exception exception)
             {
-                _entries.Clear(); _approved = false; _indexValid = false;
+                _entries.Clear(); RetiredFeatureKey = null; _indexValid = false;
                 Warning = "Checkpoint index unavailable: " + exception.Message;
+                return;
+            }
+
+            if (RetiredFeatureKey != null)
+            {
+                try
+                {
+                    // Atomically retire the legacy sixth entry before it can
+                    // ever be pruned. Preserve all five upstream identities.
+                    WriteIndex(_entries);
+                }
+                catch (Exception exception)
+                {
+                    // The five retained entries are still readable. Do not
+                    // prune any directory until a successful index commit.
+                    _indexValid = false;
+                    Warning = "Legacy feature checkpoint could not be retired on disk: " + exception.Message;
+                }
             }
         }
 
@@ -116,13 +141,13 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        private void WriteIndex(List<Entry> entries, bool approved)
+        private void WriteIndex(List<Entry> entries)
         {
             ReplaceFile("index.bin", writer =>
             {
                 writer.Write(FORMAT); writer.Write(entries.Count);
                 foreach (var e in entries) { writer.Write(e.ID); writer.Write(e.Version); writer.Write(e.Digest); }
-                writer.Write(approved);
+                writer.Write(false); // FORMAT 1 reserved legacy approval field
             });
         }
 
@@ -237,14 +262,8 @@ namespace Game.Editor.WorldEditorV2.Data
             });
             var next = _entries.GetRange(0, transaction.Stage);
             next.Add(new Entry { ID = transaction.ID, Version = VERSIONS[transaction.Stage], Digest = HashFile(catalog) });
-            WriteIndex(next, false);
-            _entries = next; _prefix = next.Count; _approved = false; _indexValid = true; Warning = null;
-        }
-
-        internal void Approve()
-        {
-            if (_prefix != VERSIONS.Length) throw new InvalidOperationException("No complete checkpoint to approve.");
-            WriteIndex(_entries, true); _approved = true;
+            WriteIndex(next);
+            _entries = next; _prefix = next.Count; _indexValid = true; Warning = null; RetiredFeatureKey = null;
         }
 
         internal void SaveView(Action<BinaryWriter> write) => ReplaceFile("view.bin", write);

@@ -1,7 +1,7 @@
 {
     "schema": 2,
     "sourceID": "f960d7aefba0b4d8251ff4a067bdae8771a52907b64bfee7a07122204b951cb4-5b2e8c116f9aafa3d39d37d69e077e734ddb4b977627fa5bedf3ab4c01a8309a",
-    "revision": 45,
+    "revision": 52,
     "features": [
         {
             "_id": "49974725d6aa421b8179fa0967c0df33",
@@ -22,20 +22,92 @@
             ]
         },
         {
-            "_id": "2f08f86f8f6445449673e23218c87913",
-            "_name": "Summit 2",
+            "_id": "05b69262039b4d24b50ea9d4cddabb79",
+            "_name": "Summit 3",
             "_geometry": 0,
             "_kind": 1,
             "_summit": {
-                "_targetElevation": 1877.0,
+                "_targetElevation": 1851.1182861328125,
                 "_influenceRadius": 1500.0,
                 "_summitRadius": 100.0,
                 "_terrainPreservation": 0.75
             },
             "_vertices": [
                 {
-                    "_x": 44395.883718301644,
-                    "_z": 34745.46308984603
+                    "_x": 44665.018994666345,
+                    "_z": 35394.08429788244
+                }
+            ]
+        },
+        {
+            "_id": "0248083f758a4205b33d398355a5282a",
+            "_name": "Summit 4",
+            "_geometry": 0,
+            "_kind": 1,
+            "_summit": {
+                "_targetElevation": 1494.5281982421875,
+                "_influenceRadius": 1500.0,
+                "_summitRadius": 100.0,
+                "_terrainPreservation": 0.75
+            },
+            "_vertices": [
+                {
+                    "_x": 46192.860898762825,
+                    "_z": 34420.64916067328
+                }
+            ]
+        },
+        {
+            "_id": "b4c55a89db884608923ddbb7c6da0ea9",
+            "_name": "Summit 2",
+            "_geometry": 0,
+            "_kind": 1,
+            "_summit": {
+                "_targetElevation": 1033.0982666015625,
+                "_influenceRadius": 1500.0,
+                "_summitRadius": 100.0,
+                "_terrainPreservation": 0.75
+            },
+            "_vertices": [
+                {
+                    "_x": 43158.34333103097,
+                    "_z": 36840.179730730255
+                }
+            ]
+        },
+        {
+            "_id": "029979b3434e43daa593404ff9e098db",
+            "_name": "Summit 5",
+            "_geometry": 0,
+            "_kind": 1,
+            "_summit": {
+                "_targetElevation": 1071.2427978515625,
+                "_influenceRadius": 1500.0,
+                "_summitRadius": 100.0,
+                "_terrainPreservation": 0.75
+            },
+            "_vertices": [
+                {
+                    "_x": 41340.404862865544,
+                    "_z": 37581.537616684225
+                }
+            ]
+        },
+        {
+            "_id": "c5224aa0041240ad9ca0f97fe111291f",
+            "_name": "Summit 6",
+            "_geometry": 0,
+            "_kind": 1,
+            "_summit": {
+                "_targetElevation": 1000.0,
+                "_influenceRadius": 3000.0,
+                "_summitRadius": 250.0,
+                "_terrainPreservation": 0.75
+            },
+            "_vertices": [
+                {
+                    "_x": 41520.90939161951,
+                    "_z": 36047.24912227505
                 }
             ]
         }

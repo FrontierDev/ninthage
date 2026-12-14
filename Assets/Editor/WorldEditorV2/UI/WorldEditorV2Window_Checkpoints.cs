@@ -106,34 +106,11 @@ namespace Game.Editor.WorldEditorV2.UI
                     });
                     _resamplingSpacing = _resampledFields.Spacing; _resamplingMethod = _resampledFields.Cubic ? 1 : 0;
                 }, ReleaseResampling)) return;
-                if (!RestoreStage(5, path =>
-                {
-                    ReadState(path, reader => _conditionedFields = FeatureConditionedHeightfields.ReadCheckpoint(
-                        _resampledFields, _featureDocument, path, reader, out _featureOverviewSeconds));
-                    WorldPipelineCheckpoints.ReadFile(Path.Combine(path, "overview.bin"), reader =>
-                    {
-                        var w = _resampledFields.PreviewWidth; var d = _resampledFields.PreviewDepth;
-                        var pixels = FeaturePixels(checked(w * d));
-                        for (var view = 0; view < 7; view++)
-                        {
-                            if (view == 1) continue;
-                            var bytes = WorldPipelineCheckpoints.ReadBytes(reader, checked(w * d * 4));
-                            for (var i = 0; i < pixels[view].Length; i++)
-                            {
-                                var k = i * 4;
-                                pixels[view][i] = new Color32(bytes[k], bytes[k + 1], bytes[k + 2], bytes[k + 3]);
-                            }
-                        }
-                        _conditionedViews = CreateFeatureTextures(w, d, pixels);
-                    });
-                    _featureMapView = 2;
-                }, ReleaseFeatureConditioning)) return;
-                _featureApproved = Checkpoints.Approved;
             }
             finally
             {
                 RestoreCheckpointView();
-                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Checkpoints.Count}/6 checkpoints restored.";
+                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Checkpoints.Count}/5 checkpoints restored.";
             }
         }
 
@@ -157,7 +134,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     CoastlineConditionedFields.WriteSettings(writer, CoastDraft);
                     writer.Write(_dequantisationStrength);
                     writer.Write(_reconstructionScale); writer.Write(_reconstructionStrength); writer.Write(_reconstructionLimit);
-                    writer.Write(_resamplingSpacing); writer.Write(_resamplingMethod); writer.Write(_featureUseGpu);
+                    writer.Write(_resamplingSpacing); writer.Write(_resamplingMethod); writer.Write(false); // Reserved legacy solver flag
                     writer.Write(_preferenceKind); writer.Write(_preferenceRadius);
                     writer.Write(_preferenceStrength); writer.Write(_erasePreferences);
                     writer.Write(_dequantisationView); writer.Write(_elevationView); writer.Write(_resamplingView); writer.Write(_featureMapView);
@@ -180,7 +157,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     var settings = CoastlineConditionedFields.ReadSettings(reader, false);
                     var dequant = reader.ReadSingle(); var scale = reader.ReadSingle();
                     var strength = reader.ReadSingle(); var limit = reader.ReadSingle();
-                    var spacing = reader.ReadInt32(); var method = reader.ReadInt32(); var gpu = reader.ReadBoolean();
+                    var spacing = reader.ReadInt32(); var method = reader.ReadInt32();
+                    reader.ReadBoolean(); // Reserved legacy solver flag
                     var brushKind = reader.ReadInt32(); var brushRadius = reader.ReadSingle();
                     var brushStrength = reader.ReadSingle(); var brushErase = reader.ReadBoolean();
                     var dv = reader.ReadInt32(); var ev = reader.ReadInt32(); var rv = reader.ReadInt32(); var fv = reader.ReadInt32();
@@ -191,10 +169,10 @@ namespace Game.Editor.WorldEditorV2.UI
                     _viewport.RestoreCheckpointView(x, z, metres); _needsFrame = false;
                     if ((uint)stage < (uint)STAGE_NAMES.Length) _selectedStage = (PipelineStage)stage;
                     _reconstructionOperation = Mathf.Clamp(operation, 0, 3); _inspectorTab = Mathf.Clamp(tab, 0, 1);
-                    _featureUseGpu = gpu;
                     _dequantisationView = Mathf.Clamp(dv, 0, 3); _elevationView = Mathf.Clamp(ev, 0, 2);
-                    _resamplingView = Mathf.Clamp(rv, 0, 3); _featureMapView = Mathf.Clamp(fv, 0, _conditionedFields != null ? 6 : 1);
-                    if (last == Checkpoints.LastKey)
+                    _resamplingView = Mathf.Clamp(rv, 0, 3); _featureMapView = fv == 1 ? 1 : 0;
+                    if (last == Checkpoints.LastKey || Checkpoints.Count == 5
+                        && Checkpoints.RetiredFeatureKey != null && last == Checkpoints.RetiredFeatureKey)
                     {
                         SetCoastDraft(settings);
                         _dequantisationStrength = Mathf.Clamp01(dequant);
@@ -217,14 +195,10 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void CheckpointPublished()
         {
-            _checkpointStatus = $"{Checkpoints.Count}/6 terrain checkpoints saved.";
+            _checkpointStatus = $"{Checkpoints.Count}/5 terrain checkpoints saved.";
             Checkpoints.Prune();
         }
 
-        private void ApproveFeatureCheckpoint()
-        {
-            try { Checkpoints.Approve(); _featureApproved = true; }
-            catch (Exception exception) { _featureApplyError = exception.Message; }
-        }
+
     }
 }
