@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Stopwatch = System.Diagnostics.Stopwatch;
 using UnityEditor;
 using UnityEngine;
 
@@ -41,6 +42,9 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             internal long Allowed, Modified, Iterations, Payload;
             internal double SumSquares;
+            internal bool UseGpu;
+            internal double BuildSeconds, SolveSeconds, DiskSeconds;
+            internal readonly GpuSummitSolver.Timings Gpu = new();
             internal float Min, Max, BaseSlope, ModifiedSlope, SlopeChange;
             internal float BaseCurvature, ModifiedCurvature, CurvatureChange;
         }
@@ -53,6 +57,16 @@ namespace Game.Editor.WorldEditorV2.Data
         public long AllowedSamples { get; }
         public long ModifiedSamples { get; }
         public long Iterations { get; }
+        public bool UsedGpu { get; }
+        public double BuildSeconds { get; }
+        public double SolveSeconds { get; }
+        public double DiskSeconds { get; }
+        public double GpuUploadSeconds { get; }
+        public double GpuBatchSeconds { get; }
+        public double GpuCorrectionReadSeconds { get; }
+        public long GpuRefinements { get; }
+        public long GpuBatches { get; }
+        public long GpuDispatches { get; }
         public long PayloadBytes { get; }
         public float MaxAbsCorrection { get; }
         public double RMSCorrection { get; }
@@ -79,6 +93,16 @@ namespace Game.Editor.WorldEditorV2.Data
             AllowedSamples = metrics.Allowed;
             ModifiedSamples = metrics.Modified;
             Iterations = metrics.Iterations;
+            UsedGpu = metrics.UseGpu;
+            BuildSeconds = metrics.BuildSeconds;
+            SolveSeconds = metrics.SolveSeconds;
+            DiskSeconds = metrics.DiskSeconds;
+            GpuUploadSeconds = metrics.Gpu.UploadSeconds;
+            GpuBatchSeconds = metrics.Gpu.BatchSeconds;
+            GpuCorrectionReadSeconds = metrics.Gpu.CorrectionReadSeconds;
+            GpuRefinements = metrics.Gpu.Refinements;
+            GpuBatches = metrics.Gpu.Batches;
+            GpuDispatches = metrics.Gpu.Dispatches;
             PayloadBytes = metrics.Payload;
             MaxAbsCorrection = maxCorrection;
             RMSCorrection = Math.Sqrt(metrics.SumSquares / input.SampleCount);
@@ -274,7 +298,9 @@ namespace Game.Editor.WorldEditorV2.Data
             var fixedValue = new double[n];
             var upper = new double[n];
             Array.Fill(upper, double.PositiveInfinity);
+            var diskWatch = Stopwatch.StartNew();
             input.ReadRegion(b.x, b.y, w, h, baseHeight, types);
+            metrics.DiskSeconds += diskWatch.Elapsed.TotalSeconds;
             var prefix = $"Group {number + 1}/{groupCount}: '{group.Summits[0].Name}'";
             var fraction = (float)number / Math.Max(1, groupCount);
             foreach (var summit in group.Summits)
@@ -346,19 +372,22 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (fixedCell[i] != 0 && fixedValue[i] > upper[i] + ANCHOR_TOLERANCE)
                     throw new InvalidOperationException($"{prefix}: a fixed sample exceeds a summit neighbourhood bound.");
 
+            var solveWatch = Stopwatch.StartNew();
             var op = new SummitConstraintSolver.Operator(w, h, s, baseHeight, preservation, influence, allowed);
             double[] displacement;
             int iterations;
             try
             {
                 displacement = SummitConstraintSolver.Solve(op, fixedCell, fixedValue, upper,
-                    message => Progress(prefix + " — " + message, fraction), out iterations);
+                    message => Progress(prefix + " — " + message, fraction), out iterations,
+                    metrics.UseGpu, metrics.Gpu);
             }
             catch (OperationCanceledException) { throw; }
             catch (InvalidOperationException exception)
             {
                 throw new InvalidOperationException(prefix + ": " + exception.Message, exception);
             }
+            metrics.SolveSeconds += solveWatch.Elapsed.TotalSeconds;
             metrics.Iterations += iterations;
             var output = (float[])baseHeight.Clone();
             for (var i = 0; i < n; i++)
@@ -425,18 +454,21 @@ namespace Game.Editor.WorldEditorV2.Data
             Progress(prefix + " — write patch", fraction);
             var bytes = new byte[checked(n * sizeof(float))];
             Buffer.BlockCopy(output, 0, bytes, 0, bytes.Length);
+            diskWatch.Restart();
             using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 stream.Write(bytes, 0, bytes.Length);
                 stream.Write(allowed, 0, allowed.Length);
                 stream.Flush(true);
             }
+            metrics.DiskSeconds += diskWatch.Elapsed.TotalSeconds;
             metrics.Payload += (long)n * 5L;
         }
 
         public static FeatureConditionedHeightfields Build(ResampledHeightfields input,
-            TerrainFeatureDocument document, long revision, TerrainFeatureDefinition[] summits)
+            TerrainFeatureDocument document, long revision, TerrainFeatureDefinition[] summits, bool useGpu = false)
         {
+            var buildWatch = Stopwatch.StartNew();
             if (input == null || document == null || summits == null || document.Revision != revision)
                 throw new InvalidOperationException("Feature application inputs are no longer current.");
             if (summits.Length > MAX_SUMMITS)
@@ -466,7 +498,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new IOException("Insufficient disk space for feature conditioning.");
             var patches = new List<Patch>();
             var reports = new List<SummitReport>();
-            var metrics = new Metrics { Min = input.MinElevation, Max = input.MaxElevation };
+            var metrics = new Metrics { Min = input.MinElevation, Max = input.MaxElevation, UseGpu = useGpu };
             var maxCorrection = 0f;
             try
             {
@@ -478,6 +510,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     patches.Add(new Patch(groups[i].Bounds, path));
                 }
                 reports.Sort((a, b) => StringComparer.Ordinal.Compare(a.ID, b.ID));
+                metrics.BuildSeconds = buildWatch.Elapsed.TotalSeconds;
                 return new FeatureConditionedHeightfields(input, document, revision, directory,
                     patches.ToArray(), reports.ToArray(), metrics, maxCorrection);
             }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Stopwatch = System.Diagnostics.Stopwatch;
 using Game.Editor.WorldEditorV2.Data;
 using UnityEditor;
 using UnityEngine;
@@ -11,6 +12,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private FeatureConditionedHeightfields _conditionedFields;
         private Texture2D[] _conditionedViews, _featureRegionViews;
         private bool _featureApplyPending, _featureInspectionPending, _featureApproved;
+        private bool _featureUseGpu = true;
+        private double _featureOverviewSeconds;
         private string _featureApplyError, _featureInspectionError;
         private Rect _featureRegionBounds;
         private int _profilePlacement;
@@ -58,6 +61,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _conditionedFields?.Dispose();
             _conditionedFields = null;
             _featureApproved = false;
+            _featureOverviewSeconds = 0d;
             _featureApplyError = _featureInspectionError = null;
             _profileA = _profileB = null;
             _profilePlacement = 0;
@@ -83,6 +87,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (feature.Kind == TerrainFeatureKind.MountainSummit) summits.Add(feature);
             }
             var snapshot = summits.ToArray();
+            var useGpu = _featureUseGpu;
             var token = ++_actionToken;
             _featureApplyPending = true;
             _profilePlacement = 0;
@@ -98,13 +103,16 @@ namespace Game.Editor.WorldEditorV2.UI
                         || !ReferenceEquals(_resampledFields, input)
                         || !ReferenceEquals(_featureDocument, document) || document.Revision != revision
                         || EditorApplication.isPlayingOrWillChangePlaymode) return;
-                    result = FeatureConditionedHeightfields.Build(input, document, revision, snapshot);
+                    result = FeatureConditionedHeightfields.Build(input, document, revision, snapshot, useGpu);
+                    var overviewWatch = Stopwatch.StartNew();
                     views = BuildConditionedOverview(result);
+                    var overviewSeconds = overviewWatch.Elapsed.TotalSeconds;
                     // Publish both before destroying anything belonging to the previous result.
                     var previous = _conditionedFields;
                     var previousViews = _conditionedViews;
                     _conditionedFields = result;
                     _conditionedViews = views;
+                    _featureOverviewSeconds = overviewSeconds;
                     result = null;
                     views = null;
                     _featureApproved = false;
@@ -583,7 +591,13 @@ namespace Game.Editor.WorldEditorV2.UI
             if (_conditionedFields != null)
                 DrawInspectorMetric("Applied revision", _conditionedFields.Revision.ToString());
             if (!string.IsNullOrEmpty(_featureApplyError)) EditorGUILayout.HelpBox(_featureApplyError, MessageType.Error);
-            using (new EditorGUI.DisabledScope(!CanEditTerrainFeatures || HasFeatureDraft))
+            using (new EditorGUI.DisabledScope(IsBusy || HasFeatureDraft))
+                _featureUseGpu = EditorGUILayout.Popup("Solver backend", _featureUseGpu ? 0 : 1,
+                    new[] { "GPU mixed precision", "CPU reference (double)" }) == 0;
+            var gpuError = _featureUseGpu && count > 0 ? GpuSummitSolver.AdmissionError() : null;
+            if (gpuError != null)
+                EditorGUILayout.HelpBox(gpuError + " Select CPU reference explicitly.", MessageType.Warning);
+            using (new EditorGUI.DisabledScope(!CanEditTerrainFeatures || HasFeatureDraft || gpuError != null))
                 if (GUILayout.Button("Apply terrain features")) QueueFeatureConditioning();
             using (new EditorGUI.DisabledScope(!CanEditTerrainFeatures || HasFeatureDraft
                 || !FeatureConditioningCurrent || FeatureConditioningApproved))
@@ -650,7 +664,26 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Spacing", $"{result.Input.Spacing} m");
             DrawInspectorMetric("Patches", result.PatchCount.ToString());
             DrawInspectorMetric("Payload", $"{result.PayloadBytes / 1000000d:F2} MB");
-            DrawInspectorMetric("Solver iterations", result.Iterations.ToString("N0"));
+            DrawInspectorMetric("Applied backend", result.SummitCount == 0 ? "Identity (no summits)"
+                : result.UsedGpu ? "GPU mixed precision" : "CPU double reference");
+            DrawInspectorMetric(result.UsedGpu ? "Scheduled GPU PCG steps" : "CPU PCG iterations",
+                result.Iterations.ToString("N0"));
+            DrawInspectorMetric("Build wall time", $"{result.BuildSeconds:F2} s");
+            DrawInspectorMetric("Solver wall time", $"{result.SolveSeconds:F2} s");
+            DrawInspectorMetric("Patch disk I/O (within build)", $"{result.DiskSeconds:F2} s");
+            DrawInspectorMetric("Overview (including reads)", $"{_featureOverviewSeconds:F2} s");
+            DrawInspectorMetric("Build + overview", $"{result.BuildSeconds + _featureOverviewSeconds:F2} s");
+            if (result.UsedGpu && result.SummitCount > 0)
+            {
+                DrawInspectorMetric("GPU refinements", result.GpuRefinements.ToString("N0"));
+                DrawInspectorMetric("GPU submitted batches", result.GpuBatches.ToString("N0"));
+                DrawInspectorMetric("GPU scheduled dispatches", result.GpuDispatches.ToString("N0"));
+                DrawInspectorMetric("GPU upload (within solve)", $"{result.GpuUploadSeconds:F2} s");
+                DrawInspectorMetric("GPU submit + wait (within solve)", $"{result.GpuBatchSeconds:F2} s");
+                DrawInspectorMetric("GPU correction readback (within solve)", $"{result.GpuCorrectionReadSeconds:F2} s");
+                EditorGUILayout.LabelField("GPU times are host-observed wall times, not GPU timestamp measurements. Scheduled steps include gated no-ops in the final batch.",
+                    EditorStyles.wordWrappedMiniLabel);
+            }
             DrawInspectorMetric("Allowed samples", result.AllowedSamples.ToString("N0"));
             DrawInspectorMetric("Modified samples", result.ModifiedSamples.ToString("N0"));
             DrawInspectorMetric("Max abs correction", $"{result.MaxAbsCorrection:F3} m");

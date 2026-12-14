@@ -22,6 +22,10 @@ namespace Game.Editor.WorldEditorV2.Data
             internal int Count => _mass.Length;
             internal int Width => _width;
             internal int Depth => _depth;
+            internal double OriginalEast(int i) => _east[i];
+            internal double OriginalNorth(int i) => _north[i];
+            internal double Mass(int i) => _mass[i];
+            internal double Curvature(int i) => _curvature[i];
             internal double Shift(int i) => Math.Sqrt(_mass[i]);
             internal double East(int i) => _east[i] * 0.5d * (Math.Sqrt(_curvature[i]) + Math.Sqrt(_curvature[i + 1]));
             internal double North(int i) => _north[i] * 0.5d * (Math.Sqrt(_curvature[i]) + Math.Sqrt(_curvature[i + _width]));
@@ -130,9 +134,9 @@ namespace Game.Editor.WorldEditorV2.Data
         // free variables. Its Galerkin coarse operators use piecewise-constant
         // 2x2 aggregates. Two identical symmetric V-cycles approximate B^-2.
         // This is a fixed SPD preconditioner within one active-set pass.
-        private sealed class Multigrid
+        internal sealed class Multigrid
         {
-            private sealed class Level
+            internal sealed class Level
             {
                 internal readonly int Width, Depth, Count;
                 internal readonly byte[] Present;
@@ -264,6 +268,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
 
             private readonly Level _fine;
+            internal Level Fine => _fine;
             internal int Levels { get; }
 
             internal Multigrid(Operator op, byte[] fixedCell, byte[] active, Action<string> progress)
@@ -335,7 +340,8 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         internal static double[] Solve(Operator op, byte[] fixedCell, double[] fixedValue,
-            double[] upper, Action<string> progress, out int iterations)
+            double[] upper, Action<string> progress, out int iterations,
+            bool useGpu = false, GpuSummitSolver.Timings gpuTimings = null)
         {
             var n = op.Count;
             var displacement = (double[])fixedValue.Clone();
@@ -350,6 +356,7 @@ namespace Game.Editor.WorldEditorV2.Data
             iterations = 0;
             var lastNorm = 0d;
             var lastTolerance = 0d;
+            using var gpu = useGpu ? new GpuSummitSolver(op, gpuTimings ?? new GpuSummitSolver.Timings()) : null;
 
             for (var pass = 0; pass < MAX_ACTIVE_PASSES; pass++)
             {
@@ -388,7 +395,41 @@ namespace Game.Editor.WorldEditorV2.Data
 
                 var norm = TrueResidual();
                 var cg = 0;
-                if (norm > tolerance)
+                if (norm > tolerance && gpu != null)
+                {
+                    var hierarchy = new Multigrid(op, fixedCell, active,
+                        message => progress($"GPU active set {pass + 1}: {message}"));
+                    gpu.PreparePass(hierarchy, message => progress($"GPU active set {pass + 1}: {message}"));
+                    var bestNorm = norm;
+                    var stalled = 0;
+                    var refinements = 0;
+                    while (norm > tolerance)
+                    {
+                        var budget = Math.Min(MAX_CG_ITERATIONS - cg, MAX_TOTAL_ITERATIONS - iterations);
+                        if (budget <= 0 || refinements >= 64)
+                            throw new InvalidOperationException(
+                                $"GPU summit solve budget exceeded: pass {pass + 1}, scheduled steps {cg:N0}, total {iterations:N0}, refinements {refinements}, true residual {norm:G6}, tolerance {tolerance:G6}.");
+                        var steps = gpu.Refine(residual, norm, displacement, fixedCell, active, budget,
+                            message => progress($"GPU active set {pass + 1}, refinement {refinements + 1}, true residual {norm:G5} / {tolerance:G5}, {watch.Elapsed.TotalSeconds:F1} s — {message}"));
+                        cg += steps;
+                        iterations += steps;
+                        refinements++;
+                        norm = TrueResidual();
+                        if (!double.IsFinite(norm))
+                            throw new InvalidOperationException("Nonfinite CPU true residual after GPU refinement.");
+                        progress($"GPU active set {pass + 1}, refinement {refinements}, scheduled steps {iterations:N0}, true residual {norm:G6} / {tolerance:G6}");
+                        if (norm <= tolerance) break;
+                        if (norm < bestNorm * 0.99d)
+                        {
+                            bestNorm = norm;
+                            stalled = 0;
+                        }
+                        else if (++stalled >= 4)
+                            throw new InvalidOperationException(
+                                $"GPU refinement stalled: pass {pass + 1}, true residual {norm:G6}, best {bestNorm:G6}, tolerance {tolerance:G6}. Select CPU reference explicitly or report this case.");
+                    }
+                }
+                else if (norm > tolerance)
                 {
                     var mg = new Multigrid(op, fixedCell, active,
                         message => progress($"Active set {pass + 1}: {message}"));

@@ -1,0 +1,471 @@
+#pragma kernel ClearVector
+#pragma kernel CopyVector
+#pragma kernel ResetPcgState
+#pragma kernel InitializeCorrection
+#pragma kernel WeightedLaplacian
+#pragma kernel ApplyOperator
+#pragma kernel SmoothLevel
+#pragma kernel RestrictLevel
+#pragma kernel ProlongLevel
+#pragma kernel SolveCoarsest
+#pragma kernel DotPartials
+#pragma kernel ReducePartials
+#pragma kernel InitializeDirection
+#pragma kernel ComputeStep
+#pragma kernel UpdateCorrectionResidual
+#pragma kernel FinishIteration
+#pragma kernel UpdateDirection
+
+// Canonical rectangular grid: row-major X + Z * Width. All numerical
+// working buffers are Float32; masks are UInt32. This shader computes
+// an inner correction, not the authoritative double-precision solution.
+#define THREADS 128
+#define COARSE_LIMIT 32
+#define STATUS_RUNNING 0u
+#define STATUS_INNER_CONVERGED 1u
+#define STATUS_NUMERICAL_FAILURE 2u
+#define SLOT_RHO 0u
+#define SLOT_ALPHA 1u
+#define SLOT_BETA 2u
+#define SLOT_RESIDUAL_SQUARED 3u
+
+int _Width;
+int _Depth;
+int _Count;
+int _CoarseWidth;
+int _CoarseDepth;
+int _ReductionCount;
+int _Colour;
+float _InnerToleranceSquared;
+
+StructuredBuffer<float> _Input;
+RWStructuredBuffer<float> _Output;
+
+// Exact fine operator coefficients from CPU: (east edge, north edge,
+// mass, curvature weight). Missing boundary edges are zero.
+StructuredBuffer<float4> _OperatorCoefficients;
+StructuredBuffer<uint> _Free;
+RWStructuredBuffer<float2> _LaplacianOut;
+StructuredBuffer<float2> _LaplacianIn;
+StructuredBuffer<float> _OperatorInput;
+RWStructuredBuffer<float> _OperatorOutput;
+
+// Per-level Galerkin B coefficients: (east edge, north edge, diagonal,
+// unused zero). Present is 1 for an active aggregate, 0 otherwise.
+StructuredBuffer<float4> _LevelCoefficients;
+StructuredBuffer<uint> _Present;
+StructuredBuffer<float> _LevelRhs;
+StructuredBuffer<float> _LevelSolutionIn;
+RWStructuredBuffer<float> _LevelSolution;
+RWStructuredBuffer<float> _CoarseRhs;
+StructuredBuffer<float> _CoarseSolution;
+StructuredBuffer<float> _CoarseFactor;
+
+// PCG vectors and scalar state. Input aliases may be bound to the same
+// read-only buffer; an input and output may not alias in one dispatch.
+RWStructuredBuffer<float> _Correction;
+RWStructuredBuffer<float> _Residual;
+RWStructuredBuffer<float> _Direction;
+StructuredBuffer<float> _Preconditioned;
+StructuredBuffer<float> _Product;
+RWStructuredBuffer<float> _Scalars;
+RWStructuredBuffer<uint> _Status;
+StructuredBuffer<float> _DotA;
+StructuredBuffer<float> _DotB;
+StructuredBuffer<float2> _PartialIn;
+RWStructuredBuffer<float2> _PartialOut;
+groupshared float2 _SharedPair[THREADS];
+
+bool Running()
+{
+    return _Status[0] == STATUS_RUNNING;
+}
+
+bool ValidPositive(float value)
+{
+    return isfinite(value) && value > 0.0;
+}
+
+bool ValidResidual(float value)
+{
+    return isfinite(value) && value >= 0.0;
+}
+
+[numthreads(THREADS, 1, 1)]
+void ClearVector(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_Count) return;
+    _Output[id.x] = 0.0;
+}
+
+[numthreads(THREADS, 1, 1)]
+void CopyVector(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_Count || !Running()) return;
+    _Output[id.x] = _Input[id.x];
+}
+
+[numthreads(1, 1, 1)]
+void ResetPcgState(uint3 id : SV_DispatchThreadID)
+{
+    _Scalars[SLOT_RHO] = 0.0;
+    _Scalars[SLOT_ALPHA] = 0.0;
+    _Scalars[SLOT_BETA] = 0.0;
+    _Scalars[SLOT_RESIDUAL_SQUARED] = 0.0;
+    _Status[0] = STATUS_RUNNING;
+}
+
+[numthreads(THREADS, 1, 1)]
+void InitializeCorrection(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= (uint)_Count) return;
+    _Correction[i] = 0.0;
+    _Residual[i] = _Free[i] != 0u ? _Input[i] : 0.0;
+    _Direction[i] = 0.0;
+}
+
+// First operator pass. Evaluate L v at EVERY rectangular sample,
+// including fixed/halo samples: their L v is not generally zero.
+// Difference form is algebraically the same as degree*v - sum(w*vj)
+// and reduces cancellation for smooth Float32 corrections.
+[numthreads(THREADS, 1, 1)]
+void WeightedLaplacian(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= (uint)_Count || !Running()) return;
+    uint w = (uint)_Width;
+    uint x = i % w;
+    uint z = i / w;
+    float4 coeff = _OperatorCoefficients[i];
+    float centre = _OperatorInput[i];
+    float value = 0.0;
+    if (x > 0u)
+        value += _OperatorCoefficients[i - 1u].x * (centre - _OperatorInput[i - 1u]);
+    if (x + 1u < w)
+        value += coeff.x * (centre - _OperatorInput[i + 1u]);
+    if (z > 0u)
+        value += _OperatorCoefficients[i - w].y * (centre - _OperatorInput[i - w]);
+    if (z + 1u < (uint)_Depth)
+        value += coeff.y * (centre - _OperatorInput[i + w]);
+    _LaplacianOut[i] = float2(value, coeff.w * value);
+}
+
+// Second operator pass: A v = M v + L v + L(K L v).
+// Mask ONLY the final output row. Masking the first pass would change
+// the fourth-order Dirichlet operator and the optimization objective.
+[numthreads(THREADS, 1, 1)]
+void ApplyOperator(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= (uint)_Count || !Running()) return;
+    if (_Free[i] == 0u)
+    {
+        _OperatorOutput[i] = 0.0;
+        return;
+    }
+    uint w = (uint)_Width;
+    uint x = i % w;
+    uint z = i / w;
+    float4 coeff = _OperatorCoefficients[i];
+    float2 laplacian = _LaplacianIn[i];
+    float centre = laplacian.y;
+    float value = 0.0;
+    if (x > 0u)
+        value += _OperatorCoefficients[i - 1u].x * (centre - _LaplacianIn[i - 1u].y);
+    if (x + 1u < w)
+        value += coeff.x * (centre - _LaplacianIn[i + 1u].y);
+    if (z > 0u)
+        value += _OperatorCoefficients[i - w].y * (centre - _LaplacianIn[i - w].y);
+    if (z + 1u < (uint)_Depth)
+        value += coeff.y * (centre - _LaplacianIn[i + w].y);
+    _OperatorOutput[i] = coeff.z * _OperatorInput[i] + laplacian.x + value;
+}
+
+// A four-neighbour graph is bipartite on the rectangular lattice.
+// Only one colour writes in this dispatch; all neighbours read by
+// that colour belong to the other colour. A separate ordered dispatch
+// for the other colour is mandatory. Never combine both colours.
+[numthreads(THREADS, 1, 1)]
+void SmoothLevel(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= (uint)_Count || !Running()) return;
+    if (_Present[i] == 0u) return;
+    uint w = (uint)_Width;
+    uint x = i % w;
+    uint z = i / w;
+    if (((x + z) & 1u) != (uint)_Colour) return;
+    float4 coeff = _LevelCoefficients[i];
+    float value = _LevelRhs[i];
+    if (x > 0u)
+        value += _LevelCoefficients[i - 1u].x * _LevelSolution[i - 1u];
+    if (x + 1u < w)
+        value += coeff.x * _LevelSolution[i + 1u];
+    if (z > 0u)
+        value += _LevelCoefficients[i - w].y * _LevelSolution[i - w];
+    if (z + 1u < (uint)_Depth)
+        value += coeff.y * _LevelSolution[i + w];
+    _LevelSolution[i] = value / coeff.z;
+}
+
+float LevelResidual(uint i, uint x, uint z)
+{
+    if (_Present[i] == 0u) return 0.0;
+    uint w = (uint)_Width;
+    float4 coeff = _LevelCoefficients[i];
+    float value = _LevelRhs[i] - coeff.z * _LevelSolutionIn[i];
+    if (x > 0u)
+        value += _LevelCoefficients[i - 1u].x * _LevelSolutionIn[i - 1u];
+    if (x + 1u < w)
+        value += coeff.x * _LevelSolutionIn[i + 1u];
+    if (z > 0u)
+        value += _LevelCoefficients[i - w].y * _LevelSolutionIn[i - w];
+    if (z + 1u < (uint)_Depth)
+        value += coeff.y * _LevelSolutionIn[i + w];
+    return value;
+}
+
+// Restriction P^T: one thread gathers the residuals of the present
+// children of one coarse aggregate. No atomics or averaging.
+[numthreads(THREADS, 1, 1)]
+void RestrictLevel(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    uint cw = (uint)_CoarseWidth;
+    uint cd = (uint)_CoarseDepth;
+    if (i >= cw * cd || !Running()) return;
+    uint x0 = 2u * (i % cw);
+    uint z0 = 2u * (i / cw);
+    uint w = (uint)_Width;
+    float sum = 0.0;
+    [unroll]
+    for (uint dz = 0u; dz < 2u; dz++)
+    {
+        uint z = z0 + dz;
+        if (z >= (uint)_Depth) continue;
+        [unroll]
+        for (uint dx = 0u; dx < 2u; dx++)
+        {
+            uint x = x0 + dx;
+            if (x < w) sum += LevelResidual(z * w + x, x, z);
+        }
+    }
+    _CoarseRhs[i] = sum;
+}
+
+// Prolongation P: constant injection on present fine children, added
+// to their current correction. Absent children remain exactly zero.
+[numthreads(THREADS, 1, 1)]
+void ProlongLevel(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= (uint)_Count || !Running()) return;
+    if (_Present[i] == 0u)
+    {
+        _LevelSolution[i] = 0.0;
+        return;
+    }
+    uint w = (uint)_Width;
+    uint x = i % w;
+    uint z = i / w;
+    uint c = (z / 2u) * (uint)_CoarseWidth + x / 2u;
+    _LevelSolution[i] += _CoarseSolution[c];
+}
+
+// CPU constructs and factors the coarsest Galerkin matrix in double
+// precision (absent cells are decoupled identity rows). Upload its
+// lower Cholesky factor as Float32, tightly packed Count x Count.
+// A single thread performs both triangular solves; Count <= 32.
+[numthreads(1, 1, 1)]
+void SolveCoarsest(uint3 id : SV_DispatchThreadID)
+{
+    if (!Running()) return;
+    if (_Count <= 0 || _Count > COARSE_LIMIT)
+    {
+        _Status[0] = STATUS_NUMERICAL_FAILURE;
+        return;
+    }
+    uint n = (uint)_Count;
+    float work[COARSE_LIMIT];
+    [loop]
+    for (uint i = 0u; i < n; i++)
+    {
+        float value = _LevelRhs[i];
+        [loop]
+        for (uint j = 0u; j < i; j++)
+            value -= _CoarseFactor[i * n + j] * work[j];
+        float diagonal = _CoarseFactor[i * n + i];
+        if (!ValidPositive(diagonal))
+        {
+            _Status[0] = STATUS_NUMERICAL_FAILURE;
+            return;
+        }
+        work[i] = value / diagonal;
+    }
+    [loop]
+    for (int k = _Count - 1; k >= 0; k--)
+    {
+        uint i = (uint)k;
+        float value = work[i];
+        [loop]
+        for (uint j = i + 1u; j < n; j++)
+            value -= _CoarseFactor[j * n + i] * work[j];
+        value /= _CoarseFactor[i * n + i];
+        if (!isfinite(value))
+        {
+            _Status[0] = STATUS_NUMERICAL_FAILURE;
+            return;
+        }
+        work[i] = value;
+        _LevelSolution[i] = value;
+    }
+}
+
+// Pair reduction: (dot(a,b), dot(a,a)) in one pass. Inactive/padding
+// lanes contribute zero but must participate in all group barriers.
+// No wave intrinsics, float atomics, or cross-group synchronization.
+void WriteReducedPair(uint lane, uint group, float2 value)
+{
+    _SharedPair[lane] = value;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll]
+    for (uint stride = THREADS / 2u; stride > 0u; stride >>= 1u)
+    {
+        if (lane < stride)
+            _SharedPair[lane] += _SharedPair[lane + stride];
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (lane == 0u) _PartialOut[group] = _SharedPair[0];
+}
+
+[numthreads(THREADS, 1, 1)]
+void DotPartials(uint3 id : SV_DispatchThreadID,
+    uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+{
+    // Status is not written by any thread in this dispatch.
+    // Avoid a divergent return before the group synchronization.
+    float2 pair = float2(0.0, 0.0);
+    if (id.x < (uint)_Count && Running())
+    {
+        float a = _DotA[id.x];
+        float b = _DotB[id.x];
+        pair = float2(a * b, a * a);
+    }
+    WriteReducedPair(lane.x, group.x, pair);
+}
+
+[numthreads(THREADS, 1, 1)]
+void ReducePartials(uint3 id : SV_DispatchThreadID,
+    uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+{
+    float2 pair = float2(0.0, 0.0);
+    if (id.x < (uint)_ReductionCount && Running())
+        pair = _PartialIn[id.x];
+    WriteReducedPair(lane.x, group.x, pair);
+}
+
+// All scalar-state kernels are single-thread dispatches. PartialIn[0]
+// contains the final reduced pair from the preceding reduction.
+[numthreads(1, 1, 1)]
+void InitializeDirection(uint3 id : SV_DispatchThreadID)
+{
+    if (!Running()) return;
+    float2 pair = _PartialIn[0]; // rho, r^T r
+    _Scalars[SLOT_RESIDUAL_SQUARED] = pair.y;
+    if (!ValidResidual(pair.y) || !isfinite(pair.x))
+    {
+        _Status[0] = STATUS_NUMERICAL_FAILURE;
+        return;
+    }
+    if (pair.y <= _InnerToleranceSquared)
+    {
+        _Status[0] = STATUS_INNER_CONVERGED;
+        return;
+    }
+    if (!ValidPositive(pair.x))
+    {
+        _Status[0] = STATUS_NUMERICAL_FAILURE;
+        return;
+    }
+    _Scalars[SLOT_RHO] = pair.x;
+    _Scalars[SLOT_BETA] = 0.0;
+}
+
+[numthreads(1, 1, 1)]
+void ComputeStep(uint3 id : SV_DispatchThreadID)
+{
+    if (!Running()) return;
+    float denominator = _PartialIn[0].x; // p^T A p
+    float rho = _Scalars[SLOT_RHO];
+    if (!ValidPositive(denominator) || !ValidPositive(rho))
+    {
+        _Status[0] = STATUS_NUMERICAL_FAILURE;
+        return;
+    }
+    float alpha = rho / denominator;
+    if (!ValidPositive(alpha))
+    {
+        _Status[0] = STATUS_NUMERICAL_FAILURE;
+        return;
+    }
+    _Scalars[SLOT_ALPHA] = alpha;
+}
+
+[numthreads(THREADS, 1, 1)]
+void UpdateCorrectionResidual(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= (uint)_Count || !Running()) return;
+    if (_Free[i] == 0u)
+    {
+        _Correction[i] = 0.0;
+        _Residual[i] = 0.0;
+        return;
+    }
+    float alpha = _Scalars[SLOT_ALPHA];
+    _Correction[i] += alpha * _Direction[i];
+    _Residual[i] -= alpha * _Product[i];
+}
+
+[numthreads(1, 1, 1)]
+void FinishIteration(uint3 id : SV_DispatchThreadID)
+{
+    if (!Running()) return;
+    float2 pair = _PartialIn[0]; // next rho, r^T r
+    _Scalars[SLOT_RESIDUAL_SQUARED] = pair.y;
+    if (!ValidResidual(pair.y) || !isfinite(pair.x))
+    {
+        _Status[0] = STATUS_NUMERICAL_FAILURE;
+        return;
+    }
+    if (pair.y <= _InnerToleranceSquared)
+    {
+        _Status[0] = STATUS_INNER_CONVERGED;
+        return;
+    }
+    float rho = _Scalars[SLOT_RHO];
+    if (!ValidPositive(rho) || !ValidPositive(pair.x))
+    {
+        _Status[0] = STATUS_NUMERICAL_FAILURE;
+        return;
+    }
+    float beta = pair.x / rho;
+    if (!ValidPositive(beta))
+    {
+        _Status[0] = STATUS_NUMERICAL_FAILURE;
+        return;
+    }
+    _Scalars[SLOT_BETA] = beta;
+    _Scalars[SLOT_RHO] = pair.x;
+}
+
+[numthreads(THREADS, 1, 1)]
+void UpdateDirection(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= (uint)_Count || !Running()) return;
+    _Direction[i] = _Free[i] != 0u
+        ? _Preconditioned[i] + _Scalars[SLOT_BETA] * _Direction[i]
+        : 0.0;
+}
