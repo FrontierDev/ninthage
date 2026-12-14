@@ -19,9 +19,12 @@ namespace Game.Editor.WorldEditorV2.UI
             && ReferenceEquals(_morphology.Input, _localConditioning) && _morphology.Applied.Equals(MorphologyDraft);
         private bool ShowingMorphology => MorphologyCurrent && _showMorphology && _morphologyViews != null
             && !_showValleys && _runoffView < 0 && _conditioningView < 0 && !_showTreatmentMap;
-        private Texture2D MorphologyOverlay => _morphologyViews[_morphologyView];
+        private Texture2D MorphologyOverlay => _morphologyView >= 6
+            ? CoastalMorphologyCurrent ? _coastalMorphologyViews[_morphologyView - 6] : _morphologyViews[0]
+            : _morphologyViews[_morphologyView];
         private void ReleaseMorphology()
         {
+            ReleaseCoastalMorphology();
             DestroyDrainageViews(_morphologyViews); _morphologyViews = null; _morphology = null;
             _showMorphology = false; _showMorphologyAxes = false; _morphologyView = 0; _morphologySelection = -1; _morphologyError = null;
         }
@@ -81,13 +84,19 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!string.IsNullOrEmpty(_morphologyError)) EditorGUILayout.HelpBox(_morphologyError, MessageType.Warning);
             using (new EditorGUI.DisabledScope(IsBusy || !ConditioningCurrent || HasFeatureDraft || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
                 if (HydrologyButton(_morphology == null ? "Analyse terrain morphology" : "Reanalyse terrain morphology")) QueueMorphology();
+            DrawCoastalMorphologyControls();
         }
         private void DrawMorphologyLegend()
         {
-            _morphologyView = EditorGUILayout.Popup(_morphologyView, MORPHOLOGY_VIEWS, GUILayout.Width(_inspectorContentWidth));
+            if (!CoastalMorphologyCurrent && _morphologyView >= 6) _morphologyView = 0;
+            var options = CoastalMorphologyCurrent ? new string[8] : new string[6];
+            Array.Copy(MORPHOLOGY_VIEWS, options, 6);
+            if (CoastalMorphologyCurrent) Array.Copy(COASTAL_MORPHOLOGY_VIEWS, 0, options, 6, 2);
+            _morphologyView = EditorGUILayout.Popup(Math.Clamp(_morphologyView, 0, options.Length - 1), options, GUILayout.Width(_inspectorContentWidth));
             using (new EditorGUI.DisabledScope(!ValleysCurrent || _valleyOverlay == null))
                 _showMorphologyAxes = EditorGUILayout.ToggleLeft("Show valley axes for comparison", _showMorphologyAxes);
             HydrologyCaption("Existing landform metrics, not final playable floors. Mixed shore cells are omitted; square windows may include nearby islands.");
+            if (_morphologyView >= 6) { DrawCoastalMorphologyLegend(); return; }
             if (_morphologyView == 0)
             {
                 DrawSidebarMarker(new Color32(82,178,132,205), "Valley lowland", _inspectorContentWidth);
@@ -103,7 +112,7 @@ namespace Game.Editor.WorldEditorV2.UI
             else HydrologyCaption("Standardized position: blue −2, neutral 0, purple +2; grey insufficient support.");
         }
         private void InspectMorphology(double x, double z)
-        { _morphologySelection = _morphology.CellAt(x, z); Repaint(); }
+        { _morphologySelection = _morphology.CellAt(x, z); CaptureCoastalInspection(); Repaint(); }
         private void DrawMorphologyMarker(Func<double, double, Vector2> project)
         {
             if (_morphologySelection < 0) return;
@@ -135,10 +144,11 @@ namespace Game.Editor.WorldEditorV2.UI
                     DrawInspectorMetric("Evidence", evidence);
                 }
                 var region = _morphology.GetRegion(cell.RegionID);
-                DrawInspectorMetric("Region / area", $"{region.ID} / {_morphology.AreaKm2(region.Cells):N3} km²");
+                DrawInspectorMetric("Base region / area", $"{region.ID} / {_morphology.AreaKm2(region.Cells):N3} km²");
                 DrawInspectorMetric("Bounds (cell X, Z)", $"{region.MinX}, {region.MinZ} to {region.MaxX}, {region.MaxZ}");
                 DrawInspectorMetric("Region elevation", $"{region.MinHeight:F1}–{region.MaxHeight:F1} m");
             }
+            if (_morphologyView >= 6) DrawCoastalMorphologySample();
             if (HydrologyButton("Clear morphology selection")) _morphologySelection = -1;
         }
         private void DrawMorphologyDiagnostics()
@@ -164,6 +174,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Regions", m.RegionCount.ToString("N0"));
             DrawInspectorMetric("Elapsed / retained", $"{m.Seconds:F2} s / {m.ResultBytes / (1024d * 1024d):N1} MiB");
             DrawInspectorMetric("Estimated / preview", $"{TerrainMorphology.EstimatedWorkingBytes(m.Input.Grid) / (1024d * 1024d * 1024d):F2} GiB / {24d * m.Input.Grid.PreviewWidth * m.Input.Grid.PreviewDepth / (1024d * 1024d):N1} MiB");
+            DrawCoastalMorphologyDiagnostics();
         }
     }
 }

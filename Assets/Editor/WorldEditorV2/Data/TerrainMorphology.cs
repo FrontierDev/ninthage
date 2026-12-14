@@ -11,7 +11,7 @@ namespace Game.Editor.WorldEditorV2.Data
     {
         internal const int CELL_SIZE = 32, MAX_CELLS = 12000000, MAX_REGIONS = 500000;
         private static readonly int[] RADII = { 4, 16, 64, 256 };
-        internal enum Landform : byte { Water, MixedCoast, ValleyLowland, Plain, ElevatedBench, ValleySide, RollingSlope, SteepSlope, RidgeOrSummit, Uncertain }
+        internal enum Landform : byte { Water, MixedCoast, ValleyLowland, Plain, ElevatedBench, ValleySide, RollingSlope, SteepSlope, RidgeOrSummit, Uncertain, CoastalLowland }
         internal readonly struct Settings : IEquatable<Settings>
         {
             internal readonly double GentleDegrees, SteepDegrees, PositionStrength, MinimumRelief;
@@ -299,6 +299,7 @@ namespace Game.Editor.WorldEditorV2.Data
             Landform.ElevatedBench => new Color32(140,180,211,205), Landform.ValleySide => new Color32(222,178,102,190),
             Landform.RollingSlope => new Color32(179,150,108,180), Landform.SteepSlope => new Color32(176,101,68,205),
             Landform.RidgeOrSummit => new Color32(132,94,160,210), Landform.Uncertain => new Color32(150,150,150,190),
+            Landform.CoastalLowland => new Color32(48,187,190,205),
             _ => new Color32(0,0,0,0)
         };
         internal static Color32[] RenderLandforms(ResampledHeightfields grid, int width, int depth, byte[] classes)

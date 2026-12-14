@@ -1,0 +1,157 @@
+﻿using System;
+using Game.Editor.WorldEditorV2.Data;
+using UnityEditor;
+using UnityEngine;
+
+namespace Game.Editor.WorldEditorV2.UI
+{
+    public sealed partial class WorldEditorV2Window
+    {
+        private static readonly string[] COASTAL_MORPHOLOGY_VIEWS = { "Coast-aware landforms", "Coastal context" };
+        private CoastalMorphology _coastalMorphology;
+        private Texture2D[] _coastalMorphologyViews;
+        private string _coastalMorphologyError;
+        private bool _showCoastalMorphologyDiagnostics;
+        private float _coastalFreeboard = float.NaN;
+        private int _coastalFrontageKind = -1, _coastalMouthKind = -1, _coastalAssociatedKind = -1;
+        private bool CoastalMorphologyCurrent => MorphologyCurrent && CoastCurrent && _coastalMorphology != null
+            && ReferenceEquals(_coastalMorphology.Base, _morphology) && ReferenceEquals(_coastalMorphology.Coast, _coastFields)
+            && ReferenceEquals(_coastalMorphology.Profiles, _coastProfiles);
+        private void ReleaseCoastalMorphology()
+        {
+            DestroyDrainageViews(_coastalMorphologyViews); _coastalMorphologyViews = null; _coastalMorphology = null;
+            _coastalMorphologyError = null; _coastalFreeboard = float.NaN;
+            if (_morphologyView >= 6) _morphologyView = 0;
+        }
+        private void QueueCoastalMorphology()
+        {
+            if (IsBusy || !MorphologyCurrent || !CoastCurrent || _coastFields == null || _coastProfiles == null
+                || CoastalMorphology.AdmissionError(_morphology, _coastFields, _coastProfiles) != null || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            var source = _morphology; var coast = _coastFields; var profiles = _coastProfiles;
+            var features = _featureDocument; var overrides = _treatmentOverrides; var token = ++_actionToken;
+            _morphologyPending = true; _viewport?.CancelInteraction();
+            EditorApplication.delayCall += () =>
+            {
+                if (this == null || token != _actionToken) return;
+                Texture2D[] views = null;
+                try
+                {
+                    if (!_morphologyPending || !MorphologyCurrent || !CoastCurrent || !ReferenceEquals(source, _morphology)
+                        || !ReferenceEquals(coast, _coastFields) || !ReferenceEquals(profiles, _coastProfiles)
+                        || !ReferenceEquals(features, _featureDocument) || !ReferenceEquals(overrides, _treatmentOverrides)
+                        || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    features.EnsureUnchangedForTreatment(); overrides.EnsureUnchanged();
+                    var result = CoastalMorphology.Build(source, coast, profiles, out var pixels); var g = source.Input.Grid;
+                    views = new Texture2D[2];
+                    for (var i = 0; i < views.Length; i++)
+                    {
+                        views[i] = new Texture2D(g.PreviewWidth, g.PreviewDepth, TextureFormat.RGBA32, false, true)
+                        { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+                        views[i].SetPixels32(pixels[i]); views[i].Apply(false, true);
+                    }
+                    features.EnsureUnchangedForTreatment(); overrides.EnsureUnchanged();
+                    ReleaseCoastalMorphology(); _coastalMorphology = result; _coastalMorphologyViews = views; views = null;
+                    _showMorphology = true; _morphologyView = 6; _showValleys = false; _runoffView = -1; _conditioningView = -1;
+                    _showTreatmentMap = false; _morphologySelection = -1;
+                }
+                catch (Exception e) { _coastalMorphologyError = e.Message; }
+                finally { DestroyDrainageViews(views); EditorUtility.ClearProgressBar(); _morphologyPending = false; Repaint(); }
+            };
+        }
+        private void DrawCoastalMorphologyControls()
+        {
+            DrawInspectorHeading("Coastal morphology");
+            DrawInspectorMetric("State", _coastalMorphology == null ? "Not built" : CoastalMorphologyCurrent ? "Current" : "Stale");
+            if (_coastFields != null) DrawInspectorMetric("Applied sea level", $"{_coastFields.Applied.Sea:F2} m");
+            HydrologyCaption("Sandy-like cap 12 m and sheltered lowland cap 24 m above sea; rocky, steep and fallback coasts add no expansion.");
+            var error = CoastalMorphology.AdmissionError(_morphology, _coastFields, _coastProfiles);
+            if (error != null) HydrologyCaption(error);
+            else DrawInspectorMetric("Estimated additional work", $"{CoastalMorphology.EstimatedWorkingBytes(_morphology, _coastProfiles.CrossingCount) / (1024d * 1024d * 1024d):F2} GiB");
+            if (!string.IsNullOrEmpty(_coastalMorphologyError)) EditorGUILayout.HelpBox(_coastalMorphologyError, MessageType.Warning);
+            using (new EditorGUI.DisabledScope(IsBusy || !MorphologyCurrent || !CoastCurrent || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
+                if (HydrologyButton(_coastalMorphology == null ? "Analyse coastal morphology" : "Reanalyse coastal morphology")) QueueCoastalMorphology();
+        }
+        private void CaptureCoastalInspection()
+        {
+            _coastalFreeboard = float.NaN;
+            _coastalFrontageKind = _coastalMouthKind = _coastalAssociatedKind = -1;
+            if (!CoastalMorphologyCurrent || _morphologySelection < 0) return;
+            var cell = _coastalMorphology.GetCell(_morphologySelection);
+            if (cell.CrossingIndex >= 0)
+            {
+                _coastProfiles.GetAppliedCrossing(_coastFields.Plan, cell.CrossingIndex, out _, out _, out _, out var profile);
+                _coastalFreeboard = profile.Freeboard;
+            }
+            var frontage = _coastalMorphology.GetFrontageCrossing(_morphologySelection);
+            if (frontage >= 0) { _coastProfiles.GetAppliedCrossing(_coastFields.Plan, frontage, out _, out _, out var kind, out _); _coastalFrontageKind = kind; }
+            if (cell.MouthCrossingIndex >= 0) { _coastProfiles.GetAppliedCrossing(_coastFields.Plan, cell.MouthCrossingIndex, out _, out _, out var kind, out _); _coastalMouthKind = kind; }
+            if (cell.MouthFrontage >= 0)
+            {
+                var match = _coastalMorphology.GetFrontageCrossing(cell.MouthFrontage);
+                _coastProfiles.GetAppliedCrossing(_coastFields.Plan, match, out _, out _, out var kind, out _); _coastalAssociatedKind = kind;
+            }
+        }
+        private void DrawCoastalMorphologyLegend()
+        {
+            if (_morphologyView == 6)
+            {
+                DrawSidebarMarker(new Color32(48,187,190,205), "Coastal lowland", _inspectorContentWidth);
+                HydrologyCaption("Other colours use the base landform legend; coastal lowland is terrestrial.");
+            }
+            else
+            {
+                DrawSidebarMarker(new Color32(92,184,169,205), "Sandy coastal lowland (12 m cap)", _inspectorContentWidth);
+                DrawSidebarMarker(new Color32(45,177,195,205), "Sheltered coastal lowland (24 m cap)", _inspectorContentWidth);
+                DrawSidebarMarker(new Color32(150,150,150,190), "Unregistered frontage", _inspectorContentWidth);
+                for (var i = 0; i <= 5; i++) DrawSidebarMarker(CoastlineProfiles.KindColour(i), $"Applied coast type {i} frontage", _inspectorContentWidth);
+                DrawSidebarMarker(Color.white, "Potential ocean outlet ≥1 km²", _inspectorContentWidth);
+            }
+            HydrologyCaption("Frontage and outlet association are approximate at 32 m; white markers do not imply a river or playable floor.");
+        }
+        private void DrawCoastalMorphologySample()
+        {
+            if (!CoastalMorphologyCurrent || _morphologySelection < 0) return;
+            var c = _coastalMorphology.GetCell(_morphologySelection); var b = _morphology.GetCell(_morphologySelection);
+            DrawInspectorHeading("Coastal context");
+            DrawInspectorMetric("Base / final landform", $"{b.Kind} / {c.Kind}");
+            DrawInspectorMetric("Base / final region", $"{b.RegionID} / {c.RegionID}");
+            if (c.RegionID > 0)
+            { var region = _coastalMorphology.GetRegion(c.RegionID); DrawInspectorMetric("Final region area", $"{_morphology.AreaKm2(region.Cells):N3} km²"); }
+            DrawInspectorMetric("Ocean frontage", c.Frontage ? "Yes" : "No");
+            var frontageCrossing = _coastalMorphology.GetFrontageCrossing(_morphologySelection);
+            DrawInspectorMetric("Frontage crossing / type", frontageCrossing >= 0 ? $"{frontageCrossing} / {_coastalFrontageKind}" : "Unmatched / not frontage");
+            DrawInspectorMetric("Origin crossing / type", c.CrossingIndex < 0 ? "Unmatched" : $"{c.CrossingIndex} / {c.CoastKind}");
+            if (float.IsFinite(_coastalFreeboard)) DrawInspectorMetric("Applied profile freeboard", $"{_coastalFreeboard:F2} m (context only)");
+            if (float.IsFinite(b.MeanHeight)) DrawInspectorMetric("Mean above sea", $"{b.MeanHeight - _coastalMorphology.Coast.Applied.Sea:F2} m");
+            DrawInspectorMetric("Type allowance", c.CoastKind == 1 ? "12 m" : c.CoastKind == 4 ? "24 m" : "No promotion");
+            if (c.MouthIndex >= 0)
+            {
+                var g = _morphology.Input.Grid; var x = g.MinX + c.MouthIndex % g.Width * (double)g.Spacing; var z = g.MinZ + c.MouthIndex / g.Width * (double)g.Spacing;
+                DrawInspectorMetric("Potential outlet (X, Z)", $"{x:F0}, {z:F0} m");
+                DrawInspectorMetric("Ordinary upstream area", $"{_morphology.Input.After.AreaSquareMetres(c.MouthAreaUnits) / 1000000d:N3} km²");
+                DrawInspectorMetric("Outlet crossing / type", c.MouthCrossingIndex < 0 ? "Unmatched" : $"{c.MouthCrossingIndex} / {_coastalMouthKind}");
+                if (c.MouthFrontage >= 0)
+                {
+                    var associated = _coastalMorphology.GetCell(c.MouthFrontage);
+                    DrawInspectorMetric("Associated frontage", $"cell {c.MouthFrontage}, type {_coastalAssociatedKind}, {associated.Kind}, region {associated.RegionID}");
+                }
+                else HydrologyCaption("Outlet frontage association unmatched.");
+            }
+        }
+        private void DrawCoastalMorphologyDiagnostics()
+        {
+            _showCoastalMorphologyDiagnostics = EditorGUILayout.Foldout(_showCoastalMorphologyDiagnostics, "Coastal morphology", true);
+            if (!_showCoastalMorphologyDiagnostics) return;
+            if (_coastalMorphology == null) { HydrologyCaption("Analyse coastal morphology in Setup first."); return; }
+            var c = _coastalMorphology; DrawInspectorMetric("State", CoastalMorphologyCurrent ? "Current" : "Stale");
+            for (var i = 0; i <= (int)TerrainMorphology.Landform.CoastalLowland; i++)
+            { var kind = (TerrainMorphology.Landform)i; DrawInspectorMetric(kind.ToString(), $"{c.Count(kind):N0} / {_morphology.AreaKm2(c.Count(kind)):N3} km²"); }
+            DrawInspectorMetric("Sandy / sheltered lowland", $"{_morphology.AreaKm2(c.SandyCells):N3} / {_morphology.AreaKm2(c.ShelteredCells):N3} km²");
+            DrawInspectorMetric("Frontage / unmatched", $"{c.FrontageCells:N0} / {c.UnmatchedFrontageCells:N0}");
+            DrawInspectorMetric("Ocean outlets / representative / matched", $"{c.RawOceanOutlets:N0} / {c.MouthCells:N0} / {c.MatchedMouthCells:N0}");
+            DrawInspectorMetric("Final regions", c.RegionCount.ToString("N0"));
+            DrawInspectorMetric("Elapsed / retained", $"{c.Seconds:F2} s / {c.ResultBytes / (1024d * 1024d):N1} MiB");
+            HydrologyCaption("Candidate lowlands are terrain-defined; no width, flood elevation or actual water is implied.");
+        }
+    }
+}
