@@ -26,6 +26,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseLocalConditioning()
         {
+            ReleaseMorphology();
             ReleaseValleys();
             ReleaseRunoff();
             DestroyDrainageViews(_conditioningViews);
@@ -138,17 +139,21 @@ namespace Game.Editor.WorldEditorV2.UI
             var derivedStart = baseCount + treatmentCount;
             var runoffStart = derivedStart + derivedCount;
             var valleyIndex = runoffStart + runoffCount;
-            var options = new string[valleyIndex + (ValleysCurrent && _valleyOverlay != null ? 1 : 0)];
+            var valleyCount = ValleysCurrent && _valleyOverlay != null ? 1 : 0;
+            var morphologyIndex = valleyIndex + valleyCount;
+            var options = new string[morphologyIndex + (MorphologyCurrent && _morphologyViews != null ? 1 : 0)];
             Array.Copy(HYDROLOGY_VIEWS, options, baseCount);
             if (treatmentCount != 0) options[baseCount] = "Treatment proposals";
             if (derivedCount != 0) Array.Copy(CONDITIONING_MAPS, 0, options, derivedStart, derivedCount);
             if (runoffCount != 0) Array.Copy(RUNOFF_MAPS, 0, options, runoffStart, runoffCount);
-            if (options.Length > valleyIndex) options[valleyIndex] = "Valley hierarchy";
-            var current = ShowingValleys ? valleyIndex : ShowingRunoffMap ? runoffStart + _runoffView
+            if (valleyCount != 0) options[valleyIndex] = "Valley hierarchy";
+            if (options.Length > morphologyIndex) options[morphologyIndex] = "Terrain morphology";
+            var current = ShowingMorphology ? morphologyIndex : ShowingValleys ? valleyIndex : ShowingRunoffMap ? runoffStart + _runoffView
                 : ShowingConditionedMap ? derivedStart + _conditioningView : ShowingTreatmentMap ? baseCount : _hydrologyView;
             var next = EditorGUILayout.Popup(current, options, GUILayout.Width(width));
             if (next == current) return;
-            _showValleys = next == valleyIndex && options.Length > valleyIndex;
+            _showMorphology = next == morphologyIndex && options.Length > morphologyIndex;
+            _showValleys = next == valleyIndex && valleyCount != 0;
             _runoffView = next >= runoffStart && next < valleyIndex ? next - runoffStart : -1;
             _conditioningView = next >= derivedStart && next < runoffStart ? next - derivedStart : -1;
             _showTreatmentMap = treatmentCount != 0 && next == baseCount;

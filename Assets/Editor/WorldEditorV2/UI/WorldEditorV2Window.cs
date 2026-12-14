@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending;
+            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -187,6 +187,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _environmentPending = false;
             _runoffPending = false;
             _valleysPending = false;
+            _morphologyPending = false;
             _previewBuildPending = false;
             _previewBuildToken++;
             _actionToken++;
@@ -614,7 +615,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 try
                 {
                     if (_viewport.Draw(rect, _showHeightmap, _seaLevel, _contourInterval, _hillshade,
-                        HydrologyStage && ShowingValleys ? ValleyOverlay
+                        HydrologyStage && ShowingMorphology ? MorphologyOverlay
+                            : HydrologyStage && ShowingValleys ? ValleyOverlay
                             : _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
                         EnvironmentStage ? EnvironmentMapPreview
                             : HydrologyStage ? HydrologyMapPreview
@@ -622,7 +624,8 @@ namespace Game.Editor.WorldEditorV2.UI
                             : ResamplingStage ? ResamplingMapPreview
                             : ElevationStage ? ElevationMapPreview
                             : DequantisationStage ? DequantisationMapPreview : ViewingCoast ? _coastPreview : null,
-                        ShowingCoastProfiles && !_paintPreferences ? _coastProfileOverlay : null,
+                        HydrologyStage && ShowingMorphology && _showMorphologyAxes && ValleysCurrent ? _valleyOverlay
+                            : ShowingCoastProfiles && !_paintPreferences ? _coastProfileOverlay : null,
                         CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay : null,
                         CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
                             ? (Action<double, double>)PaintCoastalPreference : null, _preferenceRadius,
@@ -638,7 +641,7 @@ namespace Game.Editor.WorldEditorV2.UI
                             : HydrologyStage ? (Action<Func<double, double, Vector2>>)DrawHydrologyOverlay
                             : TerrainFeatureStage
                                 ? (Action<Func<double, double, Vector2>>)DrawFeatureInspectionOverlay : null,
-                        ShowingRunoffMap || ShowingValleys ? null : InventoryRegionalPreview, _inventoryRegionBounds)) Repaint();
+                        ShowingRunoffMap || ShowingValleys || ShowingMorphology ? null : InventoryRegionalPreview, _inventoryRegionBounds)) Repaint();
                 }
                 catch (Exception exception) { _error = exception.Message; }
             }

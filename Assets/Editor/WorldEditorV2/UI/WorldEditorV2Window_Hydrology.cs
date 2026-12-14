@@ -22,7 +22,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool HydrologyStage => _selectedStage == PipelineStage.Hydrology;
         private bool HydrologyCurrent => ResamplingCurrent && _drainageFields != null
             && ReferenceEquals(_drainageFields.Input, _resampledFields);
-        private Texture2D HydrologyMapPreview => ShowingValleys ? _conditioningViews[0]
+        private Texture2D HydrologyMapPreview => ShowingMorphology ? _conditioningViews[0]
+            : ShowingValleys ? _conditioningViews[0]
             : ShowingRunoffMap ? _runoffViews[_runoffView]
             : ShowingConditionedMap ? _conditioningViews[_conditioningView]
             : ShowingTreatmentMap ? _treatmentPreview
@@ -130,6 +131,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void HydrologyClick(double x, double z, double metresPerPoint)
         {
             if (!CanInspectHydrology) return;
+            if (ShowingMorphology) { InspectMorphology(x, z); return; }
             if (ShowingValleys) { InspectValley(x, z, metresPerPoint); return; }
             if (ShowingRunoffMap) { InspectRunoffSample(x, z); return; }
             if (ShowingConditionedMap)
@@ -163,6 +165,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawHydrologyOverlay(Func<double, double, Vector2> project)
         {
+            if (ShowingMorphology) { DrawMorphologyMarker(project); return; }
             if (ShowingValleys)
             {
                 if (_selectedValleySample >= 0)
@@ -323,10 +326,12 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawConditioningControls();
             DrawRunoffControls();
             DrawValleyControls();
+            DrawMorphologyControls();
         }
 
         private void DrawHydrologyLegend()
         {
+            if (ShowingMorphology) { DrawMorphologyLegend(); return; }
             if (ShowingValleys) { DrawValleyLegend(); return; }
             if (ShowingRunoffMap)
             {
@@ -397,6 +402,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawHydrologySample()
         {
+            if (ShowingMorphology) { DrawMorphologySample(); return; }
             if (ShowingValleys) { DrawValleySample(); return; }
             if (ShowingRunoffMap) { DrawRunoffSample(); return; }
             if (ShowingConditionedMap)
@@ -461,6 +467,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawTreatmentDiagnostics();
                 DrawRunoffDiagnostics();
                 DrawValleyDiagnostics();
+                DrawMorphologyDiagnostics();
             }
         }
 

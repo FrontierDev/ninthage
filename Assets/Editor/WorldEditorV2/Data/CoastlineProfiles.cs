@@ -69,6 +69,21 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>Gets the number of native-grid shoreline crossings.</summary>
         public int CrossingCount => _nodes.Length;
 
+        internal void GetAppliedCrossing(AutomaticPlan plan, int index,
+            out double worldX, out double worldZ, out byte kind, out CoastalProfile profile)
+        {
+            if (plan == null || plan.Kinds.Length != CrossingCount || plan.Values.Length != CrossingCount)
+                throw new ArgumentException("Applied coastal plan does not match shoreline topology.", nameof(plan));
+            if ((uint)index >= (uint)CrossingCount)
+                throw new ArgumentOutOfRangeException(nameof(index));
+            var node = _nodes[index];
+            worldX = Source.MinX + X(Source, node);
+            worldZ = Source.MinZ + Z(Source, node);
+            kind = plan.Kinds[index];
+            var value = plan.Values[index];
+            profile = new CoastalProfile(value.x, value.y, value.z, value.w);
+        }
+
         private CoastlineProfiles(AlignedHeightfields source, byte[] classes, int ocean,
             Crossing[] nodes, Chain[] chains)
         {
