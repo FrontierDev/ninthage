@@ -23,10 +23,24 @@ namespace Game.Editor.WorldEditorV2.UI
             _coastalMorphologyError = null; _coastalFreeboard = float.NaN;
             if (_morphologyView >= 6) _morphologyView = 0;
         }
+        private string CoastalMorphologyAdmissionError()
+        {
+            var error = CoastalMorphology.AdmissionError(_morphology, _coastFields, _coastProfiles);
+            if (error != null) return error;
+            var g = _morphology.Input.Grid;
+            var baseBytes = _morphology.ResultBytes + 24L * g.PreviewWidth * g.PreviewDepth;
+            var bytes = checked(CoastalMorphology.EstimatedWorkingBytes(_morphology, _coastProfiles.CrossingCount)
+                + baseBytes + (_coastalMorphology?.ResultBytes ?? 0L)
+                + (_coastalMorphologyViews == null ? 0L : 8L * g.PreviewWidth * g.PreviewDepth));
+            var physical = (long)SystemInfo.systemMemorySize * 1024L * 1024L;
+            return bytes > 4096L * 1024L * 1024L || physical > 0 && bytes > physical / 2
+                ? "Coastal morphology replacement exceeds the working memory limit including retained results."
+                : null;
+        }
         private void QueueCoastalMorphology()
         {
             if (IsBusy || !MorphologyCurrent || !CoastCurrent || _coastFields == null || _coastProfiles == null
-                || CoastalMorphology.AdmissionError(_morphology, _coastFields, _coastProfiles) != null || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                || CoastalMorphologyAdmissionError() != null || EditorApplication.isPlayingOrWillChangePlaymode) return;
             var source = _morphology; var coast = _coastFields; var profiles = _coastProfiles;
             var features = _featureDocument; var overrides = _treatmentOverrides; var token = ++_actionToken;
             _morphologyPending = true; _viewport?.CancelInteraction();
@@ -40,6 +54,8 @@ namespace Game.Editor.WorldEditorV2.UI
                         || !ReferenceEquals(coast, _coastFields) || !ReferenceEquals(profiles, _coastProfiles)
                         || !ReferenceEquals(features, _featureDocument) || !ReferenceEquals(overrides, _treatmentOverrides)
                         || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    var admission = CoastalMorphologyAdmissionError();
+                    if (admission != null) throw new InvalidOperationException(admission);
                     features.EnsureUnchangedForTreatment(); overrides.EnsureUnchanged();
                     var result = CoastalMorphology.Build(source, coast, profiles, out var pixels); var g = source.Input.Grid;
                     views = new Texture2D[2];
@@ -64,7 +80,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("State", _coastalMorphology == null ? "Not built" : CoastalMorphologyCurrent ? "Current" : "Stale");
             if (_coastFields != null) DrawInspectorMetric("Applied sea level", $"{_coastFields.Applied.Sea:F2} m");
             HydrologyCaption("Sandy-like cap 12 m and sheltered lowland cap 24 m above sea; rocky, steep and fallback coasts add no expansion.");
-            var error = CoastalMorphology.AdmissionError(_morphology, _coastFields, _coastProfiles);
+            var error = CoastalMorphologyAdmissionError();
             if (error != null) HydrologyCaption(error);
             else DrawInspectorMetric("Estimated additional work", $"{CoastalMorphology.EstimatedWorkingBytes(_morphology, _coastProfiles.CrossingCount) / (1024d * 1024d * 1024d):F2} GiB");
             if (!string.IsNullOrEmpty(_coastalMorphologyError)) EditorGUILayout.HelpBox(_coastalMorphologyError, MessageType.Warning);
@@ -107,6 +123,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawSidebarMarker(Color.white, "Potential ocean outlet ≥1 km²", _inspectorContentWidth);
             }
             HydrologyCaption("Frontage and outlet association are approximate at 32 m; white markers do not imply a river or playable floor.");
+            HydrologyCaption("Coastal colours cover the terrestrial fraction only; outlet markers are separate.");
         }
         private void DrawCoastalMorphologySample()
         {
@@ -114,9 +131,12 @@ namespace Game.Editor.WorldEditorV2.UI
             var c = _coastalMorphology.GetCell(_morphologySelection); var b = _morphology.GetCell(_morphologySelection);
             DrawInspectorHeading("Coastal context");
             DrawInspectorMetric("Base / final landform", $"{b.Kind} / {c.Kind}");
+            DrawInspectorMetric("Shore coverage", b.IsMixed
+                ? b.HasOcean ? "Mixed ocean/land" : "Mixed inland-water/land"
+                : b.LandUnits > 0 ? "Full land" : "No land");
             DrawInspectorMetric("Base / final region", $"{b.RegionID} / {c.RegionID}");
             if (c.RegionID > 0)
-            { var region = _coastalMorphology.GetRegion(c.RegionID); DrawInspectorMetric("Final region area", $"{_morphology.AreaKm2(region.Cells):N3} km²"); }
+            { var region = _coastalMorphology.GetRegion(c.RegionID); DrawInspectorMetric("Final region area", $"{_morphology.AreaFromUnits(region.LandAreaUnits):N3} km²"); }
             DrawInspectorMetric("Ocean frontage", c.Frontage ? "Yes" : "No");
             var frontageCrossing = _coastalMorphology.GetFrontageCrossing(_morphologySelection);
             DrawInspectorMetric("Frontage crossing / type", frontageCrossing >= 0 ? $"{frontageCrossing} / {_coastalFrontageKind}" : "Unmatched / not frontage");
@@ -144,9 +164,15 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!_showCoastalMorphologyDiagnostics) return;
             if (_coastalMorphology == null) { HydrologyCaption("Analyse coastal morphology in Setup first."); return; }
             var c = _coastalMorphology; DrawInspectorMetric("State", CoastalMorphologyCurrent ? "Current" : "Stale");
-            for (var i = 0; i <= (int)TerrainMorphology.Landform.CoastalLowland; i++)
-            { var kind = (TerrainMorphology.Landform)i; DrawInspectorMetric(kind.ToString(), $"{c.Count(kind):N0} / {_morphology.AreaKm2(c.Count(kind)):N3} km²"); }
-            DrawInspectorMetric("Sandy / sheltered lowland", $"{_morphology.AreaKm2(c.SandyCells):N3} / {_morphology.AreaKm2(c.ShelteredCells):N3} km²");
+            for (var i = (int)TerrainMorphology.Landform.ValleyLowland;
+                 i <= (int)TerrainMorphology.Landform.CoastalLowland; i++)
+            {
+                var kind = (TerrainMorphology.Landform)i;
+                DrawInspectorMetric(kind.ToString(),
+                    $"{c.Count(kind):N0} / {_morphology.AreaFromUnits(c.ClassAreaUnits(kind)):N3} km²");
+            }
+            DrawInspectorMetric("Sandy / sheltered lowland",
+                $"{_morphology.AreaFromUnits(c.SandyAreaUnits):N3} / {_morphology.AreaFromUnits(c.ShelteredAreaUnits):N3} km²");
             DrawInspectorMetric("Frontage / unmatched", $"{c.FrontageCells:N0} / {c.UnmatchedFrontageCells:N0}");
             DrawInspectorMetric("Ocean outlets / representative / matched", $"{c.RawOceanOutlets:N0} / {c.MouthCells:N0} / {c.MatchedMouthCells:N0}");
             DrawInspectorMetric("Final regions", c.RegionCount.ToString("N0"));

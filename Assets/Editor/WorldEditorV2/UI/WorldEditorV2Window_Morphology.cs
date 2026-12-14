@@ -28,9 +28,39 @@ namespace Game.Editor.WorldEditorV2.UI
             DestroyDrainageViews(_morphologyViews); _morphologyViews = null; _morphology = null;
             _showMorphology = false; _showMorphologyAxes = false; _morphologyView = 0; _morphologySelection = -1; _morphologyError = null;
         }
+        private static readonly string[] MORPHOLOGY_CREST_BEARINGS =
+            { "E–W", "N–S", "NE–SW", "NW–SE" };
+
+        private long RetainedMorphologyBytes()
+        {
+            long bytes = (_morphology?.ResultBytes ?? 0L)
+                + (_coastalMorphology?.ResultBytes ?? 0L);
+            if (_morphologyViews != null)
+                foreach (var view in _morphologyViews)
+                    bytes += (long)view.width * view.height * 4L;
+            if (_coastalMorphologyViews != null)
+                foreach (var view in _coastalMorphologyViews)
+                    bytes += (long)view.width * view.height * 4L;
+            return bytes;
+        }
+
+        private string MorphologyAdmissionError()
+        {
+            var grid = _localConditioning?.Grid;
+            var error = TerrainMorphology.AdmissionError(grid);
+            if (error != null) return error;
+            var bytes = checked(TerrainMorphology.EstimatedWorkingBytes(grid)
+                + RetainedMorphologyBytes());
+            var physical = (long)SystemInfo.systemMemorySize * 1024L * 1024L;
+            return bytes > 4096L * 1024L * 1024L
+                || physical > 0 && bytes > physical / 2
+                ? "Morphology replacement exceeds the working memory limit including retained results."
+                : null;
+        }
+
         private void QueueMorphology()
         {
-            if (IsBusy || !ConditioningCurrent || HasFeatureDraft || TerrainMorphology.AdmissionError(_localConditioning?.Grid) != null
+            if (IsBusy || !ConditioningCurrent || HasFeatureDraft || MorphologyAdmissionError() != null
                 || EditorApplication.isPlayingOrWillChangePlaymode) return;
             var input = _localConditioning; var settings = MorphologyDraft; var features = _featureDocument; var overrides = _treatmentOverrides; var token = ++_actionToken;
             _morphologyPending = true; _viewport?.CancelInteraction();
@@ -43,6 +73,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (!_morphologyPending || !ConditioningCurrent || HasFeatureDraft || !ReferenceEquals(input, _localConditioning)
                         || !settings.Equals(MorphologyDraft) || !ReferenceEquals(features, _featureDocument) || !ReferenceEquals(overrides, _treatmentOverrides)
                         || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    var admission = MorphologyAdmissionError();
+                    if (admission != null) throw new InvalidOperationException(admission);
                     features.EnsureUnchangedForTreatment(); overrides.EnsureUnchanged();
                     var result = TerrainMorphology.Build(input, settings, out var pixels); var g = input.Grid;
                     views = new Texture2D[6];
@@ -77,9 +109,9 @@ namespace Game.Editor.WorldEditorV2.UI
             HydrologyCaption("32 m cells; centred square radii 128, 512, 2048 and 8192 m; smoothing radius 64 m.");
             if (_morphology != null && !MorphologyCurrent && ReferenceEquals(_morphology.Input, _localConditioning) && HydrologyButton("Use applied settings"))
             { var a = _morphology.Applied; _morphologyGentle = a.GentleDegrees; _morphologySteep = a.SteepDegrees; _morphologyPosition = a.PositionStrength; _morphologyRelief = a.MinimumRelief; }
-            var error = TerrainMorphology.AdmissionError(_localConditioning?.Grid);
+            var error = MorphologyAdmissionError();
             if (error != null) HydrologyCaption(error);
-            else DrawInspectorMetric("Estimated working set", $"{TerrainMorphology.EstimatedWorkingBytes(_localConditioning.Grid) / (1024d * 1024d * 1024d):F2} GiB");
+            else DrawInspectorMetric("Estimated working set", $"{(TerrainMorphology.EstimatedWorkingBytes(_localConditioning.Grid) + RetainedMorphologyBytes()) / (1024d * 1024d * 1024d):F2} GiB");
             if (!ConditioningCurrent) HydrologyCaption("Apply current local conditioning first.");
             if (!string.IsNullOrEmpty(_morphologyError)) EditorGUILayout.HelpBox(_morphologyError, MessageType.Warning);
             using (new EditorGUI.DisabledScope(IsBusy || !ConditioningCurrent || HasFeatureDraft || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
@@ -95,7 +127,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _morphologyView = EditorGUILayout.Popup(Math.Clamp(_morphologyView, 0, options.Length - 1), options, GUILayout.Width(_inspectorContentWidth));
             using (new EditorGUI.DisabledScope(!ValleysCurrent || _valleyOverlay == null))
                 _showMorphologyAxes = EditorGUILayout.ToggleLeft("Show valley axes for comparison", _showMorphologyAxes);
-            HydrologyCaption("Existing landform metrics, not final playable floors. Mixed shore cells are omitted; square windows may include nearby islands.");
+            HydrologyCaption("Terrestrial fraction of mixed cells is classified; water is masked. Unresolved or disconnected land is grey. Existing landforms, not final playable floors.");
             if (_morphologyView >= 6) { DrawCoastalMorphologyLegend(); return; }
             if (_morphologyView == 0)
             {
@@ -108,8 +140,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawSidebarMarker(new Color32(132,94,160,210), "Ridge / summit", _inspectorContentWidth);
                 DrawSidebarMarker(new Color32(150,150,150,190), "Uncertain", _inspectorContentWidth);
             }
-            else if (_morphologyView == 1) HydrologyCaption($"Slope: green 0°, yellow {_morphology.Applied.GentleDegrees:F1}°, orange {_morphology.Applied.SteepDegrees:F1}°, purple ≥45°; grey unavailable.");
-            else HydrologyCaption("Standardized position: blue −2, neutral 0, purple +2; grey insufficient support.");
+            else if (_morphologyView == 1) HydrologyCaption($"128 m fitted slope: green 0°, yellow {_morphology.Applied.GentleDegrees:F1}°, orange {_morphology.Applied.SteepDegrees:F1}°, purple ≥45°; grey unavailable.");
+            else HydrologyCaption("Plane-adjusted standardized position: blue −2, neutral 0, purple +2; grey insufficient support or invalid fit.");
         }
         private void InspectMorphology(double x, double z)
         { _morphologySelection = _morphology.CellAt(x, z); CaptureCoastalInspection(); Repaint(); }
@@ -129,22 +161,33 @@ namespace Game.Editor.WorldEditorV2.UI
             var cell = _morphology.GetCell(_morphologySelection); var g = _morphology.Input.Grid;
             var x = g.MinX + (_morphologySelection % _morphology.Width + 0.5d) * 32d; var z = g.MinZ + (_morphologySelection / _morphology.Width + 0.5d) * 32d;
             DrawInspectorMetric("Cell centre", $"{x:F0}, {z:F0} m"); DrawInspectorMetric("Landform", cell.Kind.ToString());
-            if (cell.Kind != TerrainMorphology.Landform.Water && cell.Kind != TerrainMorphology.Landform.MixedCoast)
+            DrawInspectorMetric("Land fraction / area",
+                $"{cell.LandFraction:P1} / {_morphology.AreaFromUnits(cell.LandUnits):N5} km²");
+            DrawInspectorMetric("Mixed shoreline", cell.IsMixed ? "Yes" : "No");
+            if (cell.LandUnits > 0)
             {
-                DrawInspectorMetric("Centre / mean height", $"{cell.Height:F2} / {cell.MeanHeight:F2} m");
-                DrawInspectorMetric("Native relief", $"{cell.NativeRelief:F2} m"); DrawInspectorMetric("Broad slope", float.IsFinite(cell.SlopeDegrees) ? $"{cell.SlopeDegrees:F2}°" : "N/A");
+                DrawInspectorMetric("Terrestrial centroid", $"{cell.LandX:F1}, {cell.LandZ:F1} m");
+                DrawInspectorMetric("Native land connectivity", cell.HasConnectedLand ? "Connected" : "Disconnected");
+                if (!cell.HasConnectedLand)
+                    HydrologyCaption("Multiple disconnected land pieces in this cell; morphology unavailable.");
+                DrawInspectorMetric("Representative / mean land height", $"{cell.Height:F2} / {cell.MeanHeight:F2} m");
+                DrawInspectorMetric("Native relief", $"{cell.NativeRelief:F2} m"); DrawInspectorMetric("128 m fitted slope", float.IsFinite(cell.SlopeDegrees) ? $"{cell.SlopeDegrees:F2}°" : "N/A");
+                DrawInspectorMetric("Crest evidence", cell.CrestScale == byte.MaxValue
+                    ? "No two-sided crest evidence"
+                    : $"{128 * (1 << (2 * cell.CrestScale))} m / {MORPHOLOGY_CREST_BEARINGS[cell.CrestBearing]}");
                 for (var s = 0; s < 4; s++)
                 {
                     var v = _morphology.GetScale(_morphologySelection, s); var limit = _morphology.Applied.MinimumRelief * (1 << s);
                     var evidence = !v.Valid ? "N/A" : v.RelativeHeight <= -limit && v.Position <= -_morphology.Applied.PositionStrength ? "Low"
                         : v.RelativeHeight >= limit && v.Position >= _morphology.Applied.PositionStrength ? "High" : "Neither";
                     DrawInspectorHeading($"Radius {128 * (1 << (2 * s))} m");
-                    DrawInspectorMetric("Relative / deviation", v.Valid ? $"{v.RelativeHeight:F2} / {v.StandardDeviation:F2} m" : "N/A");
-                    DrawInspectorMetric("Position / support", v.Valid ? $"{v.Position:F2} / {v.Support:P1}" : $"N/A / {v.Support:P1}");
+                    DrawInspectorMetric("Plane-adjusted height / raw deviation", v.Valid ? $"{v.RelativeHeight:F2} / {v.StandardDeviation:F2} m" : "N/A");
+                    DrawInspectorMetric("Position / support", v.Valid ? $"{v.Position:F2} / {v.Support:P1}"
+                        : float.IsFinite(v.Support) ? $"N/A / {v.Support:P1}" : "N/A");
                     DrawInspectorMetric("Evidence", evidence);
                 }
                 var region = _morphology.GetRegion(cell.RegionID);
-                DrawInspectorMetric("Base region / area", $"{region.ID} / {_morphology.AreaKm2(region.Cells):N3} km²");
+                DrawInspectorMetric("Base region / area", $"{region.ID} / {_morphology.AreaFromUnits(region.LandAreaUnits):N3} km²");
                 DrawInspectorMetric("Bounds (cell X, Z)", $"{region.MinX}, {region.MinZ} to {region.MaxX}, {region.MaxZ}");
                 DrawInspectorMetric("Region elevation", $"{region.MinHeight:F1}–{region.MaxHeight:F1} m");
             }
@@ -162,18 +205,29 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Applied gentle / steep", $"{a.GentleDegrees:F1}° / {a.SteepDegrees:F1}°");
             DrawInspectorMetric("Position / relief", $"{a.PositionStrength:F2} / {a.MinimumRelief:F1} m");
             HydrologyCaption("Centred square radii: 128, 512, 2048, 8192 m; smoothing radius 64 m. Nearby islands can influence broad windows.");
-            for (var i = 0; i <= (int)TerrainMorphology.Landform.Uncertain; i++)
+            for (var i = (int)TerrainMorphology.Landform.ValleyLowland;
+                 i <= (int)TerrainMorphology.Landform.Uncertain; i++)
             {
                 var kind = (TerrainMorphology.Landform)i;
-                DrawInspectorMetric(kind.ToString(), $"{m.Count(kind):N0} / {m.AreaKm2(m.Count(kind)):N3} km²; largest {m.AreaKm2(m.Largest(kind)):N3} km²");
+                DrawInspectorMetric(kind.ToString(),
+                    $"{m.Count(kind):N0} / {m.AreaFromUnits(m.ClassAreaUnits(kind)):N3} km²; largest {m.AreaFromUnits(m.LargestAreaUnits(kind)):N3} km²");
             }
-            var land = m.Width * m.Depth - m.Count(TerrainMorphology.Landform.Water) - m.Count(TerrainMorphology.Landform.MixedCoast);
-            var gentle = m.Count(TerrainMorphology.Landform.ValleyLowland) + m.Count(TerrainMorphology.Landform.Plain) + m.Count(TerrainMorphology.Landform.ElevatedBench);
-            DrawInspectorMetric("Admitted land / mixed", $"{m.AreaKm2(land):N3} / {m.AreaKm2(m.Count(TerrainMorphology.Landform.MixedCoast)):N3} km²");
-            DrawInspectorMetric("Potential gentle land", $"{m.AreaKm2(gentle):N3} km² (not proven playable)");
+            var gentleUnits = m.ClassAreaUnits(TerrainMorphology.Landform.ValleyLowland)
+                + m.ClassAreaUnits(TerrainMorphology.Landform.Plain)
+                + m.ClassAreaUnits(TerrainMorphology.Landform.ElevatedBench);
+            var landArea = m.AreaFromUnits(m.TotalLandUnits);
+            DrawInspectorMetric("Full / partial / water cells",
+                $"{m.FullCells:N0} / {m.PartialCells:N0} / {m.Count(TerrainMorphology.Landform.Water):N0}");
+            DrawInspectorMetric("Disconnected partial cells / area",
+                $"{m.DisconnectedCells:N0} / {m.AreaFromUnits(m.DisconnectedAreaUnits):N3} km²");
+            DrawInspectorMetric("Land / nonland area",
+                $"{landArea:N3} / {m.AreaKm2(m.Width * m.Depth) - landArea:N3} km²");
+            DrawInspectorMetric("Potential gentle land",
+                $"{m.AreaFromUnits(gentleUnits):N3} km² (not proven playable)");
             DrawInspectorMetric("Regions", m.RegionCount.ToString("N0"));
             DrawInspectorMetric("Elapsed / retained", $"{m.Seconds:F2} s / {m.ResultBytes / (1024d * 1024d):N1} MiB");
             DrawInspectorMetric("Estimated / preview", $"{TerrainMorphology.EstimatedWorkingBytes(m.Input.Grid) / (1024d * 1024d * 1024d):F2} GiB / {24d * m.Input.Grid.PreviewWidth * m.Input.Grid.PreviewDepth / (1024d * 1024d):N1} MiB");
+            HydrologyCaption("Ridges require two-sided land crest evidence; position is relative to a local plane. Raw deviation describes neighbourhood relief.");
             DrawCoastalMorphologyDiagnostics();
         }
     }
