@@ -67,7 +67,8 @@ namespace Game.Editor.WorldEditorV2.Viewport
             Texture2D coastProfileOverlay = null, Texture2D preferenceOverlay = null,
             Action<double, double> brush = null, float brushRadius = 0f,
             Action<double, double, double> featureClick = null,
-            Action<Func<double, double, Vector2>> featureOverlay = null)
+            Action<Func<double, double, Vector2>> featureOverlay = null,
+            Texture2D regionalPreview = null, Rect regionalBounds = default)
         {
             GUI.BeginGroup(rect);
             try
@@ -83,6 +84,8 @@ namespace Game.Editor.WorldEditorV2.Viewport
                     {
                         if (conditionedPreview != null) DrawMaskOverlay(local, conditionedPreview);
                         else if (_preview != null && _preview.IsBuilt) DrawHeightmap(local, seaLevel, contourInterval, hillshade);
+                        if (regionalPreview != null) DrawWorldTexture(local, regionalPreview, regionalBounds.xMin,
+                            regionalBounds.yMin, regionalBounds.width, regionalBounds.height);
                     }
                     if (maskOverlay != null) DrawMaskOverlay(local, maskOverlay);
                     if (coastProfileOverlay != null) DrawMaskOverlay(local, coastProfileOverlay);
@@ -108,16 +111,33 @@ namespace Game.Editor.WorldEditorV2.Viewport
 
         private void DrawMaskOverlay(Rect rect, Texture2D texture)
         {
-            var a = WorldToGUI(rect, _definition.MinX, _definition.MinZ + _definition.Depth);
-            var b = WorldToGUI(rect, _definition.MinX + _definition.Width, _definition.MinZ);
+            DrawWorldTexture(rect, texture, _definition.MinX, _definition.MinZ, _definition.Width, _definition.Depth);
+        }
+
+        private void DrawWorldTexture(Rect rect, Texture2D texture, double minX, double minZ, double width, double depth)
+        {
+            var a = WorldToGUI(rect, minX, minZ + depth);
+            var b = WorldToGUI(rect, minX + width, minZ);
             if (!TryIntersect(Rect.MinMaxRect(a.x, a.y, b.x, b.y), rect, out var clipped)) return;
             var lower = GUIToWorld(rect, new Vector2(clipped.xMin, clipped.yMax));
             var upper = GUIToWorld(rect, new Vector2(clipped.xMax, clipped.yMin));
-            var u0 = (0.5d + Math.Clamp((lower.x - _definition.MinX) / _definition.Width, 0d, 1d) * (texture.width - 1)) / texture.width;
-            var u1 = (0.5d + Math.Clamp((upper.x - _definition.MinX) / _definition.Width, 0d, 1d) * (texture.width - 1)) / texture.width;
-            var v0 = (0.5d + Math.Clamp((lower.z - _definition.MinZ) / _definition.Depth, 0d, 1d) * (texture.height - 1)) / texture.height;
-            var v1 = (0.5d + Math.Clamp((upper.z - _definition.MinZ) / _definition.Depth, 0d, 1d) * (texture.height - 1)) / texture.height;
+            var u0 = (0.5d + Math.Clamp((lower.x - minX) / width, 0d, 1d) * (texture.width - 1)) / texture.width;
+            var u1 = (0.5d + Math.Clamp((upper.x - minX) / width, 0d, 1d) * (texture.width - 1)) / texture.width;
+            var v0 = (0.5d + Math.Clamp((lower.z - minZ) / depth, 0d, 1d) * (texture.height - 1)) / texture.height;
+            var v1 = (0.5d + Math.Clamp((upper.z - minZ) / depth, 0d, 1d) * (texture.height - 1)) / texture.height;
             GUI.DrawTextureWithTexCoords(clipped, texture, new Rect((float)u0, (float)v0, (float)(u1 - u0), (float)(v1 - v0)), true);
+        }
+
+        /// <summary>Returns the current clipped world footprint of the local viewport rectangle.</summary>
+        public Rect GetVisibleWorldBounds(Rect rect)
+        {
+            var a = GUIToWorld(rect, new Vector2(rect.xMin, rect.yMax));
+            var b = GUIToWorld(rect, new Vector2(rect.xMax, rect.yMin));
+            var x0 = Math.Clamp(a.x, _definition.MinX, _definition.MinX + _definition.Width);
+            var z0 = Math.Clamp(a.z, _definition.MinZ, _definition.MinZ + _definition.Depth);
+            var x1 = Math.Clamp(b.x, _definition.MinX, _definition.MinX + _definition.Width);
+            var z1 = Math.Clamp(b.z, _definition.MinZ, _definition.MinZ + _definition.Depth);
+            return Rect.MinMaxRect((float)x0, (float)z0, (float)x1, (float)z1);
         }
 
         private bool HandleFeatureClick(Rect rect, Action<double, double, double> click)

@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending;
+            || _resamplingPending || _featureApplyPending || _featureInspectionPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -87,7 +87,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     : ImportComplete ? StageState.Ready : StageState.Locked;
                 case PipelineStage.Reconstruct: return !AlignmentComplete ? StageState.Locked
                     : ResamplingCurrent ? StageState.Complete : StageState.Ready;
-                case PipelineStage.TerrainFeatures: return ResamplingCurrent ? StageState.Ready : StageState.Locked;
+                case PipelineStage.TerrainFeatures: return !ResamplingCurrent ? StageState.Locked
+                    : FeatureConditioningApproved ? StageState.Complete : StageState.Ready;
                 default: return StageState.Locked;
             }
         }
@@ -105,6 +106,7 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (IsBusy || _selectedStage == stage) return;
             _viewport?.CancelInteraction();
+            _profilePlacement = 0;
             CancelFeatureDraft();
             _selectedStage = stage;
             _inspectorTab = 0;
@@ -175,6 +177,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _dequantisationPending = false;
             _reconstructionPending = false;
             _resamplingPending = false;
+            _featureApplyPending = _featureInspectionPending = false;
             _previewBuildPending = false;
             _previewBuildToken++;
             _actionToken++;
@@ -530,6 +533,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 || EditorApplication.isPlayingOrWillChangePlaymode)
                 && (_featureEditing || _featureTool != FeatureTool.Select))
                 CancelFeatureDraft();
+            if (!TerrainFeatureStage || EditorApplication.isPlayingOrWillChangePlaymode)
+                _profilePlacement = 0;
             var width = position.width;
             var compact = width < 900f;
             var collapsed = width < 760f;
@@ -593,10 +598,14 @@ namespace Game.Editor.WorldEditorV2.UI
                         CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay : null,
                         CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
                             ? (Action<double, double>)PaintCoastalPreference : null, _preferenceRadius,
-                        CanEditTerrainFeatures && _showTerrainFeatures && _inspectorTab == 0
-                            ? (Action<double, double, double>)FeatureMapClick : null,
-                        TerrainFeatureStage && _showTerrainFeatures
-                            ? (Action<Func<double, double, Vector2>>)DrawTerrainFeatureOverlay : null)) Repaint();
+                        CanInspectFeatureResult && _profilePlacement != 0 && _inspectorTab == 0
+                            ? (Action<double, double, double>)FeatureProfileClick
+                            : CanEditTerrainFeatures && _showTerrainFeatures && _inspectorTab == 0
+                                ? (Action<double, double, double>)FeatureMapClick : null,
+                        TerrainFeatureStage
+                            ? (Action<Func<double, double, Vector2>>)DrawFeatureInspectionOverlay : null,
+                        TerrainFeatureStage && _featureMapView != 1 ? CurrentFeatureRegionTexture : null,
+                        _featureRegionBounds)) Repaint();
                 }
                 catch (Exception exception) { _error = exception.Message; }
             }

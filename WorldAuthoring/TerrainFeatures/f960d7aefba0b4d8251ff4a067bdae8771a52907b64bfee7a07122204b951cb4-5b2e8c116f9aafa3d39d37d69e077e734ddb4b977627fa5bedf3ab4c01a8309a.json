@@ -1,77 +1,23 @@
 {
     "schema": 2,
     "sourceID": "f960d7aefba0b4d8251ff4a067bdae8771a52907b64bfee7a07122204b951cb4-5b2e8c116f9aafa3d39d37d69e077e734ddb4b977627fa5bedf3ab4c01a8309a",
-    "revision": 14,
+    "revision": 19,
     "features": [
         {
-            "_id": "cbe7d35bbb5746cda929271e047155f9",
-            "_name": "The Kleftberg",
+            "_id": "b8a951cb96d2425d8fc2210f74d97762",
+            "_name": "Summit 1",
             "_geometry": 0,
             "_kind": 1,
             "_summit": {
-                "_targetElevation": 1228.777587890625,
-                "_influenceRadius": 730.9000244140625,
-                "_summitRadius": 100.0,
-                "_terrainPreservation": 0.7390000224113464
-            },
-            "_vertices": [
-                {
-                    "_x": 43059.030269796196,
-                    "_z": 33176.83273862464
-                }
-            ]
-        },
-        {
-            "_id": "4f8ac41227dc4fc1abad3fc0ad5dc4d4",
-            "_name": "Mynid Nuraz",
-            "_geometry": 0,
-            "_kind": 1,
-            "_summit": {
-                "_targetElevation": 2500.0,
-                "_influenceRadius": 737.0,
-                "_summitRadius": 50.0,
-                "_terrainPreservation": 0.75
-            },
-            "_vertices": [
-                {
-                    "_x": 44533.038915388366,
-                    "_z": 35597.031903681425
-                }
-            ]
-        },
-        {
-            "_id": "f52a2d91d79b490796e30745b230c318",
-            "_name": "Mynid Pfont",
-            "_geometry": 0,
-            "_kind": 1,
-            "_summit": {
-                "_targetElevation": 1950.0,
-                "_influenceRadius": 684.0,
+                "_targetElevation": 1828.3804931640625,
+                "_influenceRadius": 1500.0,
                 "_summitRadius": 100.0,
                 "_terrainPreservation": 0.75
             },
             "_vertices": [
                 {
-                    "_x": 39508.06558929883,
-                    "_z": 38767.96013442504
-                }
-            ]
-        },
-        {
-            "_id": "9f11ce5b909849cb8fd0a651d77fa99e",
-            "_name": "Mynid Afon",
-            "_geometry": 0,
-            "_kind": 1,
-            "_summit": {
-                "_targetElevation": 1850.0,
-                "_influenceRadius": 628.0,
-                "_summitRadius": 100.0,
-                "_terrainPreservation": 0.75
-            },
-            "_vertices": [
-                {
-                    "_x": 42266.66628728205,
-                    "_z": 37560.14036936212
+                    "_x": 44606.43106455424,
+                    "_z": 35679.0449312535
                 }
             ]
         }

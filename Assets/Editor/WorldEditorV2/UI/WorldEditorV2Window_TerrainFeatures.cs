@@ -19,7 +19,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private string _featureName = "";
         private int _featureVertex;
         private bool _featureEditing;
-        private static readonly string[] FEATURE_MAP_VIEWS = { "Resampled / reconstructed", "Original heightmap" };
+        private static readonly string[] FEATURE_MAP_VIEWS = { "Resampled base", "Original heightmap",
+            "Modified heightmap", "Elevation difference", "Constraint influence", "Slope", "Curvature" };
         private static readonly string[] FEATURE_FILTERS = { "All types", "Generic points", "Generic paths", "Generic polygons", "Mountain summits" };
         private bool _showTerrainFeatures = true, _showFeatureNames = true;
         private int _featureMapView, _featureFilter;
@@ -28,6 +29,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool CanEditTerrainFeatures => TerrainFeatureStage && _featureDocument != null
             && ResamplingCurrent && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode;
         private Texture2D TerrainFeatureMapPreview => _featureMapView == 1 ? null
+            : _conditionedViews != null ? _conditionedViews[_featureMapView]
             : _resampledPreview != null ? _resampledPreview
             : _reconstructedPreview != null ? _reconstructedPreview
             : _dequantisedPreview != null ? _dequantisedPreview : _coastPreview;
@@ -50,6 +52,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseTerrainFeatures()
         {
+            ReleaseFeatureConditioning();
             CancelFeatureDraft();
             _featureDocument = null;
             _selectedFeatureID = null;
@@ -82,6 +85,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void BeginFeature(TerrainFeatureGeometry geometry, TerrainFeatureKind kind = TerrainFeatureKind.Generic)
         {
+            _profilePlacement = 0;
             CancelFeatureDraft();
             _selectedFeatureID = null;
             _draftGeometry = geometry;
@@ -117,6 +121,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void EditSelectedFeature(TerrainFeatureDefinition feature)
         {
+            _profilePlacement = 0;
             CancelFeatureDraft();
             _featureEditing = true;
             _draftGeometry = feature.Geometry;
@@ -550,7 +555,9 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawFeatureMapControls()
         {
             DrawInspectorHeading("Map view");
-            var view = EditorGUILayout.Popup(_featureMapView, FEATURE_MAP_VIEWS);
+            var available = _conditionedViews != null ? FEATURE_MAP_VIEWS
+                : new[] { FEATURE_MAP_VIEWS[0], FEATURE_MAP_VIEWS[1] };
+            var view = EditorGUILayout.Popup(Math.Min(_featureMapView, available.Length - 1), available);
             if (view != _featureMapView)
             {
                 _featureMapView = view;
@@ -565,12 +572,13 @@ namespace Game.Editor.WorldEditorV2.UI
             else if (_featureMapView == 1)
                 EditorGUILayout.LabelField("Original imported elevations, before coastline conditioning or reconstruction.",
                     EditorStyles.wordWrappedMiniLabel);
-            else
+            else if (_conditionedFields == null)
                 EditorGUILayout.LabelField(_resampledPreview != null ? "Applied resampled elevation."
                     : _reconstructedPreview != null ? "Applied reconstructed elevation."
                     : _dequantisedPreview != null ? "Applied dequantised elevation."
                     : _coastPreview != null ? "Applied coastline elevation." : "Original heightmap fallback.",
                     EditorStyles.wordWrappedMiniLabel);
+            DrawFeatureViewDescription();
 
             _showTerrainFeatures = EditorGUILayout.ToggleLeft("Show features", _showTerrainFeatures);
             using (new EditorGUI.DisabledScope(!_showTerrainFeatures))
@@ -686,6 +694,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     BeginFeature(TerrainFeatureGeometry.Point, TerrainFeatureKind.MountainSummit);
             }
 
+            DrawFeatureApplicationControls();
+
             // Browsing/filtering saved data remains available on stale results.
             DrawFeatureList();
             var selected = SelectedTerrainFeature();
@@ -712,7 +722,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     DrawInspectorMetric("Influence radius", $"{selected.Summit.InfluenceRadius:F0} m");
                     DrawInspectorMetric("Summit radius", $"{selected.Summit.SummitRadius:F0} m");
                     DrawInspectorMetric("Terrain preservation", $"{selected.Summit.TerrainPreservation:P0}");
-                    EditorGUILayout.LabelField("Authored constraint only; no terrain deformation has been applied.",
+                    EditorGUILayout.LabelField("Authored constraint. Inspect applied elevation and diagnostics separately.",
                         EditorStyles.wordWrappedMiniLabel);
                 }
             }
@@ -730,6 +740,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawTerrainFeatureDiagnostics()
         {
+            DrawFeatureApplicationDiagnostics();
             DrawInspectorHeading("Authored feature document");
             if (_featureDocument == null)
             {
@@ -761,7 +772,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Generic polygons", polygons.ToString());
             DrawInspectorMetric("Mountain summits", summits.ToString());
             EditorGUILayout.LabelField(_featureDocument.PathOnDisk, EditorStyles.wordWrappedMiniLabel);
-            EditorGUILayout.LabelField("Saved generic geometry and summit constraints only; no elevation generation or hydrology is implemented.",
+            EditorGUILayout.LabelField("Saved generic geometry and summit constraints. Applied structural elevation is a separate session result; hydrology is not implemented.",
                 EditorStyles.wordWrappedLabel);
         }
     }
