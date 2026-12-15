@@ -8,6 +8,7 @@ namespace Game.Editor.WorldEditorV2.UI
     public sealed partial class WorldEditorV2Window
     {
         private double _microCatchmentArea = TerrainContours.DEFAULT_MICRO_AREA;
+        private float _upperHillsidePosition = TerrainContours.DEFAULT_UPPER_POSITION;
         private TerrainContours _terrainContours;
         private Texture2D[] _contourViews;
         private string _contourError;
@@ -24,10 +25,11 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawContourViewNavigation(float width)
         {
-            DrawContourViewButton("All contours", "Watershed, valley walls and valley floor", 8, width);
-            DrawContourViewButton("Watershed regions", "Existing outlet catchments with coastal micro groups", 12, width);
-            DrawContourViewButton("Watershed boundaries", "Existing catchment interfaces; coastal micro divisions omitted", 9, width);
-            DrawContourViewButton("Valley wall slopes", "Observed lower break of rising hillside", 10, width);
+            DrawContourViewButton("All contours", "Watershed, lower and upper hillside boundaries, and valley floor", 8, width);
+            DrawContourViewButton("Watershed regions", "Existing outlet catchments with shoreline micro groups", 12, width);
+            DrawContourViewButton("Watershed boundaries", "Existing catchment interfaces; insignificant shore divisions omitted", 9, width);
+            DrawContourViewButton("Lower hillside boundary", "Existing regional position P=0.25 contour", 10, width);
+            DrawContourViewButton("Upper hillside boundary", "Connected valley-to-upland relative position contour", 13, width);
             DrawContourViewButton("Valley floor / river", "Unweighted major and minor channel paths", 11, width);
         }
 
@@ -87,6 +89,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var coast = _coastalMorphology;
             var network = _valleys;
             var microArea = _microCatchmentArea;
+            var upperPosition = _upperHillsidePosition;
             var features = _featureDocument;
             var overrides = _treatmentOverrides;
             var token = ++_actionToken;
@@ -101,14 +104,15 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (!_morphologyPending || !CoastalMorphologyCurrent || !ValleysCurrent
                         || !ReferenceEquals(morphology, _morphology)
                         || !ReferenceEquals(coast, _coastalMorphology) || !ReferenceEquals(network, _valleys)
-                        || !microArea.Equals(_microCatchmentArea) || !ReferenceEquals(features, _featureDocument)
+                        || !microArea.Equals(_microCatchmentArea) || !upperPosition.Equals(_upperHillsidePosition)
+                        || !ReferenceEquals(features, _featureDocument)
                         || !ReferenceEquals(overrides, _treatmentOverrides)
                         || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     var admission = ContourAdmissionError();
                     if (admission != null) throw new InvalidOperationException(admission);
                     features.EnsureUnchangedForTreatment();
                     overrides.EnsureUnchanged();
-                    var result = TerrainContours.Build(morphology, coast, network, microArea, out var pixels);
+                    var result = TerrainContours.Build(morphology, coast, network, microArea, upperPosition, out var pixels);
                     var g = morphology.Input.Grid;
                     views = new Texture2D[pixels.Length];
                     for (var i = 0; i < views.Length; i++)
@@ -164,10 +168,22 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (double.IsFinite(draft)) _microCatchmentArea = Math.Clamp(draft, 0d, 2d);
             }
             HydrologyCaption("Small ocean and inland-water catchments are grouped for geographical review only. World-edge basins retained. Zero disables all generalisation.");
+            DrawInspectorHeading("Hillside boundaries");
+            DrawInspectorMetric("Lower hillside position", "0.25 (25%)");
+            using (new EditorGUI.DisabledScope(IsBusy))
+            {
+                var draft = EditorGUILayout.FloatField("Upper hillside position", _upperHillsidePosition);
+                if (float.IsFinite(draft))
+                    _upperHillsidePosition = Mathf.Clamp(draft, TerrainContours.MIN_UPPER_POSITION,
+                        TerrainContours.MAX_UPPER_POSITION);
+            }
+            HydrologyCaption("Relative vertical position: 0 = valley bottom, 1 = upland. Upper contour default 0.75; reanalyse to apply. No terrain changes.");
             if (_terrainContours != null)
             {
+                DrawInspectorMetric("Applied upper hillside position", $"{_terrainContours.UpperPosition:F2}");
                 DrawInspectorMetric("Applied coastal threshold", $"{_terrainContours.MicroArea:F3} km²");
-                if (!_microCatchmentArea.Equals(_terrainContours.MicroArea))
+                if (!_microCatchmentArea.Equals(_terrainContours.MicroArea)
+                    || !_upperHillsidePosition.Equals(_terrainContours.UpperPosition))
                     HydrologyCaption("Draft differs from applied result. Reanalyse to apply.");
             }
             if (ValleysCurrent) DrawInspectorMetric("Major valley threshold", $"{_valleys.MinimumArea:F2} km²");
@@ -198,15 +214,22 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawSidebarMarker(TerrainContours.FRINGE, "Retained watershed / coastal fringe", _inspectorContentWidth);
             }
             if (_morphologyView == 8 || _morphologyView == 10)
-                DrawSidebarMarker(TerrainContours.WALL, "Lower hillside - regional position boundary", _inspectorContentWidth);
+                DrawSidebarMarker(TerrainContours.WALL, "Lower hillside — regional position 0.25", _inspectorContentWidth);
+            if (_morphologyView == 8 || _morphologyView == 13)
+                DrawSidebarMarker(TerrainContours.UPPER_WALL,
+                    $"Upper hillside — regional position {_terrainContours.UpperPosition:F2}",
+                    _inspectorContentWidth);
             if (_morphologyView == 8 || _morphologyView == 11)
             {
                 DrawSidebarMarker(TerrainContours.FLOOR, "Major valley floor / river reference", _inspectorContentWidth);
                 DrawSidebarMarker(TerrainContours.TRIBUTARY, "Smaller tributary reference", _inspectorContentWidth);
             }
             if (_morphologyView == 8)
-                DrawSidebarMarker(TerrainContours.COINCIDENT, "Divide / wall preview overlap", _inspectorContentWidth);
-            HydrologyCaption("P=0 denotes bottom and P=1 upland; orange is the provisional P=0.25 lower hillside boundary. Blue is unweighted drainage, not actual water.");
+            {
+                DrawSidebarMarker(TerrainContours.COINCIDENT, "Divide / hillside preview overlap", _inspectorContentWidth);
+                DrawSidebarMarker(TerrainContours.HILLSIDE_OVERLAP, "Lower / upper preview overlap", _inspectorContentWidth);
+            }
+            HydrologyCaption($"P=0 denotes valley bottom and P=1 upland. Orange is the existing lower boundary at 0.25; red-orange is the connected upper boundary at {_terrainContours.UpperPosition:F2}. Blue is analytical drainage, not actual water. No terrain changes.");
         }
 
         private void DrawContourSummary(TerrainContours t)
@@ -232,13 +255,19 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Major / minor channel nodes", $"{t.NativeMajorNodes:N0} / {t.NativeMinorNodes:N0}");
             DrawInspectorMetric("Upland reference seeds", t.UpperSeeds.ToString("N0"));
             DrawInspectorMetric("Regional position resolved / unresolved", $"{Area(t.RegionalPositionUnits):N3} / {Area(t.UnresolvedPositionUnits):N3} km²");
-            DrawInspectorMetric("Total wall faces", t.WallFaces.ToString("N0"));
-            DrawInspectorMetric("Coarse coincidence (same-region constraint)", $"{t.CoincidentFaces:N0} ({Percent(t.CoincidentFaces, t.WallFaces):F1}%)");
-            DrawInspectorMetric("Wall near coarse supported ridge", $"{t.WallNearRidgeFaces:N0} ({Percent(t.WallNearRidgeFaces, t.WallFaces):F1}%)");
-            DrawInspectorMetric("Combined preview overlap pixels", t.CombinedOverlapPixels.ToString("N0"));
+            DrawInspectorMetric("Lower hillside faces", t.WallFaces.ToString("N0"));
+            DrawInspectorMetric("Upper hillside faces", t.UpperWallFaces.ToString("N0"));
+            DrawInspectorMetric("Applied upper hillside position", $"{t.UpperPosition:F2}");
+            DrawInspectorMetric("Upper below / above connected evidence", $"{Area(t.UpperBelowConnectedUnits):N3} / {Area(t.UpperAboveConnectedUnits):N3} km²");
+            DrawInspectorMetric("Upper near coarse supported ridge", $"{t.UpperNearRidgeFaces:N0} ({Percent(t.UpperNearRidgeFaces, t.UpperWallFaces):F1}%)");
+            DrawInspectorMetric("Lower coarse coincidence (same-region constraint)", $"{t.CoincidentFaces:N0} ({Percent(t.CoincidentFaces, t.WallFaces):F1}%)");
+            DrawInspectorMetric("Lower near coarse supported ridge", $"{t.WallNearRidgeFaces:N0} ({Percent(t.WallNearRidgeFaces, t.WallFaces):F1}%)");
+            DrawInspectorMetric("Lower / divide overlap pixels", t.CombinedOverlapPixels.ToString("N0"));
+            DrawInspectorMetric("Upper / divide overlap pixels", t.UpperDivideOverlapPixels.ToString("N0"));
+            DrawInspectorMetric("Lower / upper overlap pixels", t.HillsideOverlapPixels.ToString("N0"));
             DrawInspectorMetric("Unresolved wall-height evidence", $"{Area(t.UnresolvedUnits):N3} km²");
             DrawInspectorMetric("Negative wall-relative elevation", $"{Area(t.NegativeRelativeUnits):N3} km²");
-            HydrologyCaption("Walls use same-region faces, so coarse coincidence is constrained and not a geometry quality score. Unresolved wall evidence is not unassigned watershed land.");
+            HydrologyCaption("Connected evidence supports analysis and is not candidate playable land. Same-region coincidence is constrained and not a geometry quality score.");
         }
 
         private void DrawContourReview()
@@ -246,8 +275,8 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorHeading("Contour review");
             DrawContourSummary(_terrainContours);
             DrawInspectorHeading("How to review");
-            HydrologyCaption("Inspect all three contour families locally, including inland shores, narrow strips and broad gradually rising valleys. Compare watershed regions with After: outlet catchments.");
-            HydrologyCaption("Open plains or unresolved terrain may lack wall evidence; compare slope breaks with original relief and contributing-area maps.");
+            HydrologyCaption("Inspect the lower and upper hillside boundaries separately, then All contours. The intended order is drainage, lower hillside, upper hillside, and enclosing ridge. The two hillside boundaries use the same regional position field.");
+            HydrologyCaption("Where no connected upland or valley evidence exists, an upper line may be absent. At 32 m both thresholds may occupy the same face. Inspect original terrain locally; no valley expansion or terrace analysis has been performed.");
             if (HydrologyButton("Reanalyse / setup"))
             {
                 _hydrologySetupGroup = SETUP_CONTOURS;
@@ -305,8 +334,11 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Connected bottom evidence", t.IsConnectedBottom(i) ? "Yes" : "No");
             DrawInspectorMetric("Coarse watershed faces", ContourFaces(t.DivideAt(i)));
             DrawInspectorMetric("Coarse crest-supported faces", ContourFaces(t.RidgeAt(i)));
-            DrawInspectorMetric("Valley wall faces", ContourFaces(t.WallAt(i)));
-            DrawInspectorMetric("Coarse coincident faces", ContourFaces((byte)(t.DivideAt(i) & t.WallAt(i))));
+            DrawInspectorMetric("Lower hillside faces", ContourFaces(t.WallAt(i)));
+            DrawInspectorMetric("Upper hillside threshold", t.UpperPosition.ToString("F2"));
+            DrawInspectorMetric("Upper hillside faces", ContourFaces(t.UpperWallAt(i)));
+            DrawInspectorMetric("Shared lower / upper faces", ContourFaces((byte)(t.WallAt(i) & t.UpperWallAt(i))));
+            DrawInspectorMetric("Lower / divide coarse coincident faces", ContourFaces((byte)(t.DivideAt(i) & t.WallAt(i))));
         }
 
         private void DrawClearContourSelection()

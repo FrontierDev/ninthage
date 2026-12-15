@@ -10,7 +10,7 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class TerrainContours
     {
         internal const double MIN_CHANNEL_AREA = 0.1d;
-        internal const int VIEW_COUNT = 5;
+        internal const int VIEW_COUNT = 6;
         internal const double DEFAULT_MICRO_AREA = 0.1d;
         internal static readonly Color32 FRINGE = new(116, 137, 148, 220);
         private const byte MINOR_FLOOR = 1, MAJOR_FLOOR = 2;
@@ -22,6 +22,22 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static readonly Color32 FLOOR = new(36, 149, 235, 255);
         internal static readonly Color32 TRIBUTARY = new(94, 195, 220, 220);
         internal static readonly Color32 COINCIDENT = new(232, 92, 113, 255);
+
+        internal const float DEFAULT_UPPER_POSITION = 0.75f;
+        internal const float MIN_UPPER_POSITION = 0.50f;
+        internal const float MAX_UPPER_POSITION = 0.95f;
+        internal static readonly Color32 UPPER_WALL = new(216, 75, 43, 255);
+        internal static readonly Color32 HILLSIDE_OVERLAP = new(255, 239, 177, 255);
+
+        internal float UpperPosition { get; }
+        private readonly byte[] _upperWall;
+        internal long UpperWallFaces { get; private set; }
+        internal long UpperBelowConnectedUnits { get; private set; }
+        internal long UpperAboveConnectedUnits { get; private set; }
+        internal long UpperNearRidgeFaces { get; private set; }
+        internal long HillsideOverlapPixels { get; private set; }
+        internal long UpperDivideOverlapPixels { get; private set; }
+        internal byte UpperWallAt(int i) => _upperWall[i];
 
         internal TerrainMorphology Morphology { get; }
         internal CoastalMorphology Coast { get; }
@@ -101,7 +117,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long WallNearRidgeFaces { get; private set; }
         internal long CombinedOverlapPixels { get; private set; }
 
-        internal long ResultBytes => 30L * _labels.LongLength;
+        internal long ResultBytes => 31L * _labels.LongLength;
         internal int ReferenceAt(int i) => _reference[i] - 1;
         internal int WatershedAt(int i) => _labels[i];
         internal float RelativeAt(int i) => _relative[i];
@@ -111,12 +127,13 @@ namespace Game.Editor.WorldEditorV2.Data
         internal byte RidgeAt(int i) => _ridge[i];
         internal byte WallAt(int i) => _wall[i];
 
-        private TerrainContours(TerrainMorphology morphology, CoastalMorphology coast, ValleyNetwork network, double microArea)
+        private TerrainContours(TerrainMorphology morphology, CoastalMorphology coast, ValleyNetwork network, double microArea, float upperPosition)
         {
             Morphology = morphology;
             Coast = coast;
             Network = network;
             MicroArea = microArea;
+            UpperPosition = upperPosition;
             var n = checked(morphology.Width * morphology.Depth);
             _reference = new int[n];
             _labels = new int[n];
@@ -132,13 +149,14 @@ namespace Game.Editor.WorldEditorV2.Data
             _divide = new byte[n];
             _ridge = new byte[n];
             _wall = new byte[n];
+            _upperWall = new byte[n];
         }
 
         internal static long EstimatedWorkingBytes(TerrainMorphology morphology, ValleyNetwork network)
         {
             var g = morphology.Input.Grid;
-            return checked(17L * g.SampleCount + 72L * morphology.Width * morphology.Depth
-                + 64L * g.PreviewWidth * g.PreviewDepth + 288L * MIB);
+            return checked(17L * g.SampleCount + 80L * morphology.Width * morphology.Depth
+                + 80L * g.PreviewWidth * g.PreviewDepth + 288L * MIB);
         }
 
         internal static string AdmissionError(TerrainMorphology morphology,
@@ -844,6 +862,81 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        private void TraceUpperWalls()
+        {
+            const byte below = 1;
+            const byte above = 2;
+            var n = _labels.Length;
+            var connected = new byte[n];
+            var queue = new int[n];
+            var tail = 0;
+
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Register valley-connected upper hillside references", 0.87d);
+                if (_bottom[i] == 0 || !float.IsFinite(_position[i])
+                    || _position[i] > UpperPosition) continue;
+                connected[i] = below;
+                queue[tail++] = i;
+            }
+            for (var head = 0; head < tail; head++)
+            {
+                if ((head & 65535) == 0) Progress("Connect terrain below upper hillside", 0.874d);
+                var i = queue[head];
+                UpperBelowConnectedUnits += Morphology.GetCell(i).LandUnits;
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    if (!SameRegionFace(i, j, dir) || connected[j] != 0
+                        || !float.IsFinite(_position[j]) || _position[j] > UpperPosition) continue;
+                    connected[j] = below;
+                    queue[tail++] = j;
+                }
+            }
+
+            tail = 0;
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Register valid upland anchors", 0.878d);
+                if (!UplandAnchor(i) || !float.IsFinite(_position[i])
+                    || _position[i] <= UpperPosition) continue;
+                connected[i] = above;
+                queue[tail++] = i;
+            }
+            for (var head = 0; head < tail; head++)
+            {
+                if ((head & 65535) == 0) Progress("Connect enclosing upland terrain", 0.882d);
+                var i = queue[head];
+                UpperAboveConnectedUnits += Morphology.GetCell(i).LandUnits;
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    if (!SameRegionFace(i, j, dir) || connected[j] != 0
+                        || !float.IsFinite(_position[j]) || _position[j] <= UpperPosition) continue;
+                    connected[j] = above;
+                    queue[tail++] = j;
+                }
+            }
+
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Extract upper hillside contours", 0.886d + 0.004d * i / n);
+                if (connected[i] != below) continue;
+                var a = Morphology.GetCell(i);
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    if (!SameRegionFace(i, j, dir) || connected[j] != above) continue;
+                    var b = Morphology.GetCell(j);
+                    if (!float.IsFinite(a.MeanHeight) || !float.IsFinite(b.MeanHeight)
+                        || b.MeanHeight + 0.001f < a.MeanHeight) continue;
+                    SetFace(_upperWall, i, j, dir);
+                    UpperWallFaces++;
+                    if (NearRidge(i) || NearRidge(j)) UpperNearRidgeFaces++;
+                }
+            }
+        }
+
         private static void PaintLine(byte[] target, int width, int height,
             int x0, int z0, int x1, int z1, byte flag)
         {
@@ -868,7 +961,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var g = Morphology.Input.Grid;
             for (var i = 0; i < direction.Length; i++)
             {
-                if ((i & 65535) == 0) Progress("Register actual channel edges", 0.88d);
+                if ((i & 65535) == 0) Progress("Register actual channel edges", 0.89d);
                 if (!Channel(direction[i], area[i], threshold) || direction[i] >= 8) continue;
                 var j = DrainageFields.Receiver(i, direction[i], g.Width);
                 var major = Morphology.Input.After.AreaSquareMetres(area[i]) / 1000000d >= Network.MinimumArea;
@@ -925,7 +1018,11 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 if ((i & 65535) == 0) Progress("Register valley wall contours", 0.90d + 0.03d * i / _labels.Length);
                 for (var dir = 0; dir < 2; dir++)
-                    if ((_wall[i] & (1 << dir)) != 0) PaintFace(walls, i, dir, 1);
+                {
+                    var bit = 1 << dir;
+                    if ((_wall[i] & bit) != 0) PaintFace(walls, i, dir, 1);
+                    if ((_upperWall[i] & bit) != 0) PaintFace(walls, i, dir, 2);
+                }
             }
             var result = new Color32[VIEW_COUNT][];
             for (var view = 0; view < VIEW_COUNT; view++) result[view] = new Color32[count];
@@ -938,34 +1035,42 @@ namespace Game.Editor.WorldEditorV2.Data
                 var raw = catchment[native];
                 if (raw != 0) result[4][p] = WatershedColour(GroupID(raw, parent), IsMicro(raw, parent));
                 var divide = divides[p] != 0;
-                var wall = walls[p] != 0;
+                var lower = (walls[p] & 1) != 0;
+                var upper = (walls[p] & 2) != 0;
                 var floor = floorPixels[p] != 0;
                 if (divide)
                     result[1][p] = (divides[p] & 2) != 0 ? RIDGE
                         : (divides[p] & 1) != 0 ? DIVIDE : FRINGE;
-                if (wall) result[2][p] = WALL;
+                if (lower) result[2][p] = WALL;
                 if (floor) result[3][p] = (floorPixels[p] & MAJOR_FLOOR) != 0 ? FLOOR : TRIBUTARY;
-                if (divide && wall)
-                {
-                    CombinedOverlapPixels++;
-                    result[0][p] = COINCIDENT;
-                }
+                if (upper) result[5][p] = UPPER_WALL;
+
+                if (divide && lower) CombinedOverlapPixels++;
+                if (divide && upper) UpperDivideOverlapPixels++;
+                if (lower && upper) HillsideOverlapPixels++;
+
+                if (divide && (lower || upper)) result[0][p] = COINCIDENT;
                 else if (floor) result[0][p] = result[3][p];
-                else if (wall) result[0][p] = WALL;
+                else if (lower && upper) result[0][p] = HILLSIDE_OVERLAP;
+                else if (upper) result[0][p] = UPPER_WALL;
+                else if (lower) result[0][p] = WALL;
                 else if (divide) result[0][p] = result[1][p];
             }
             return result;
         }
 
         internal static TerrainContours Build(TerrainMorphology morphology, CoastalMorphology coast,
-            ValleyNetwork network, double microArea, out Color32[][] pixels)
+            ValleyNetwork network, double microArea, float upperPosition, out Color32[][] pixels)
         {
             var admission = AdmissionError(morphology, coast, network);
             if (admission != null) throw new InvalidOperationException(admission);
             if (!double.IsFinite(microArea) || microArea < 0d || microArea > 2d)
                 throw new ArgumentOutOfRangeException(nameof(microArea));
+            if (!float.IsFinite(upperPosition) || upperPosition < MIN_UPPER_POSITION
+                || upperPosition > MAX_UPPER_POSITION)
+                throw new ArgumentOutOfRangeException(nameof(upperPosition));
             var watch = Stopwatch.StartNew();
-            var t = new TerrainContours(morphology, coast, network, microArea);
+            var t = new TerrainContours(morphology, coast, network, microArea, upperPosition);
             var g = morphology.Input.Grid;
             var floorPixels = new byte[checked(g.PreviewWidth * g.PreviewDepth)];
             var direction = t.ReadGraph(out var area, out var catchment);
@@ -977,6 +1082,7 @@ namespace Game.Editor.WorldEditorV2.Data
             t.TraceDivides();
             t.BuildRegionalPosition();
             t.TraceWalls();
+            t.TraceUpperWalls();
             t.RegisterFloorEdges(direction, area, threshold, floorPixels);
             pixels = t.MakePreviews(floorPixels, divides, catchment, parent);
             t.Seconds = watch.Elapsed.TotalSeconds;
