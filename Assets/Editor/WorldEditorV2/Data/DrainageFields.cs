@@ -936,6 +936,25 @@ namespace Game.Editor.WorldEditorV2.Data
             ReadPlane(reader, area, 4 * n, scratch);
         }
 
+        internal void ReadContourBlock(int bx, int bz, byte[] direction, uint[] area, int[] catchment)
+        {
+            if ((uint)bx >= (uint)Input.BlocksX || (uint)bz >= (uint)Input.BlocksZ)
+                throw new ArgumentOutOfRangeException(nameof(bx));
+            var bw = Math.Min(BLOCK, Input.Width - bx * BLOCK);
+            var bd = Math.Min(BLOCK, Input.Depth - bz * BLOCK);
+            var n = checked(bw * bd);
+            if (direction?.Length != n || area?.Length != n || catchment?.Length != n)
+                throw new ArgumentException("Contour planes must match actual block dimensions.");
+            using var reader = new BinaryReader(File.OpenRead(BlockPath(_directory, bx, bz)));
+            if (reader.BaseStream.Length != (long)n * BYTES_PER_SAMPLE)
+                throw new InvalidDataException("Invalid drainage block length.");
+            reader.BaseStream.Position = 8L * n;
+            var scratch = new byte[65536];
+            ReadPlane(reader, direction, n, scratch);
+            ReadPlane(reader, area, 4 * n, scratch);
+            ReadPlane(reader, catchment, 4 * n, scratch);
+        }
+
         internal byte[] ReadDirectionBlock(int bx, int bz)
         {
             if ((uint)bx >= (uint)Input.BlocksX || (uint)bz >= (uint)Input.BlocksZ)
