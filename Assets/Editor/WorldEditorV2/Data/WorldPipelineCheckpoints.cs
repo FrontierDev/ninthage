@@ -16,7 +16,7 @@ namespace Game.Editor.WorldEditorV2.Data
             "derived-valleys.bin", "derived-morphology.bin", "derived-coastal.bin",
             "derived-contours.bin", "derived-expansion.bin", "derived-terraces.bin"
         };
-        private static readonly int[] DERIVED_VERSIONS = { 1, 1, 1, 1, 1, 1 };
+        private static readonly int[] DERIVED_VERSIONS = { 1, 1, 1, 1, 1, 2 };
         private const long MAX_DERIVED_BYTES = 4L * 1024L * 1024L * 1024L;
         private const int FORMAT = 1;
         // Increment the affected stage if its algorithm, record layout or

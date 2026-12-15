@@ -8,37 +8,29 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal sealed class ValleyTerraceProposal
     {
-        internal const int VIEW_COUNT = 6;
+        internal const int VIEW_COUNT = 5;
         internal const float DEFAULT_CUT = 60f, DEFAULT_TRANSITION = 60f;
         internal const int DEFAULT_WIDTH = 256;
         private const double GENTLE_ADJUSTMENT = 5d;
-        private const double DRAINAGE_TOLERANCE = .25d;
         private const int MAX_TRIAL_RELAXATIONS = 8192;
         internal enum FitReason : byte
         {
             NotCandidate, Protected, MissingEvidence, DatumOrCap,
-            InfeasibleGrade, WorkLimit, Narrow, DrainageRejected,
-            Accepted, AlreadyGentle
+            InfeasibleGrade, WorkLimit, Narrow, Accepted, AlreadyGentle
         }
         private readonly byte[] _reason;
         private readonly byte[] _floor;
-        private readonly float[] _spillChange;
         internal FitReason ReasonAt(int i) => (FitReason)_reason[i];
         internal bool PlannedAt(int i) => _floor[i] != 0;
-        internal float SpillChangeAt(int i) => _spillChange[i];
         internal long CandidateUnits { get; private set; }
         internal long CandidateModifiedUnits { get; private set; }
         internal long CandidateGainedUnits { get; private set; }
-        internal long DrainageRejectedUnits { get; private set; }
         internal long WorkLimitUnits { get; private set; }
-        internal long[] ReasonUnits { get; } = new long[10];
-        internal long[] CandidateReasonUnits { get; } = new long[10];
+        private const int REASON_COUNT = (int)FitReason.AlreadyGentle + 1;
+        internal long[] ReasonUnits { get; } = new long[REASON_COUNT];
+        internal long[] CandidateReasonUnits { get; } = new long[REASON_COUNT];
         internal long PlannedUnits { get; private set; }
         internal long SupportingUnits { get; private set; }
-        internal int DrainageRejectedRegions { get; private set; }
-        internal long DrainageOffendingUnits { get; private set; }
-        internal long UnresolvedDrainageUnits { get; private set; }
-        internal double MaximumAddedSpill { get; private set; }
         internal bool FitUnresolved { get; private set; }
         private const double EPSILON = 0.000001d;
         internal static readonly Color32 FLOOR = new(44, 180, 112, 255);
@@ -73,7 +65,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal double MinHeight { get; private set; } = double.PositiveInfinity;
         internal double MaxHeight { get; private set; } = double.NegativeInfinity;
         internal double Seconds { get; private set; }
-        internal long ResultBytes => 16L * _cut.LongLength;
+        internal long ResultBytes => 12L * _cut.LongLength;
         internal double CutAt(int i) => _cut[i];
         internal double HeightAt(int i) => Input.Input.Morphology.GetCell(i).MeanHeight - _cut[i];
         internal Form FormAt(int i) => (Form)_form[i];
@@ -92,8 +84,6 @@ namespace Game.Editor.WorldEditorV2.Data
             _cut = new double[n];
             _reason = new byte[n];
             _floor = new byte[n];
-            _spillChange = new float[n];
-            Array.Fill(_spillChange, float.NaN);
             _form = new byte[n];
             _width = new byte[n];
         }
@@ -108,16 +98,13 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.WritePlane(writer, _width);
             WorldPipelineCheckpoints.WritePlane(writer, _reason);
             WorldPipelineCheckpoints.WritePlane(writer, _floor);
-            WorldPipelineCheckpoints.WritePlane(writer, _spillChange);
             WorldPipelineCheckpoints.WritePlane(writer, ReasonUnits);
             WorldPipelineCheckpoints.WritePlane(writer, CandidateReasonUnits);
-            writer.Write(PlannedUnits); writer.Write(SupportingUnits); writer.Write(DrainageRejectedRegions);
-            writer.Write(DrainageOffendingUnits); writer.Write(UnresolvedDrainageUnits); writer.Write(MaximumAddedSpill);
+            writer.Write(PlannedUnits); writer.Write(SupportingUnits);
             writer.Write(FitUnresolved);
             writer.Write(CandidateUnits);
             writer.Write(CandidateModifiedUnits);
             writer.Write(CandidateGainedUnits);
-            writer.Write(DrainageRejectedUnits);
             writer.Write(WorkLimitUnits);
             writer.Write(EligibleUnits);
             writer.Write(ModifiedUnits);
@@ -154,18 +141,13 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.ReadPlane(reader, result._width);
             WorldPipelineCheckpoints.ReadPlane(reader, result._reason);
             WorldPipelineCheckpoints.ReadPlane(reader, result._floor);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._spillChange);
             WorldPipelineCheckpoints.ReadPlane(reader, result.ReasonUnits);
             WorldPipelineCheckpoints.ReadPlane(reader, result.CandidateReasonUnits);
             result.PlannedUnits = reader.ReadInt64(); result.SupportingUnits = reader.ReadInt64();
-            result.DrainageRejectedRegions = reader.ReadInt32(); result.DrainageOffendingUnits = reader.ReadInt64();
-            result.UnresolvedDrainageUnits = reader.ReadInt64();
-            result.MaximumAddedSpill = reader.ReadDouble();
             result.FitUnresolved = reader.ReadBoolean();
             result.CandidateUnits = reader.ReadInt64();
             result.CandidateModifiedUnits = reader.ReadInt64();
             result.CandidateGainedUnits = reader.ReadInt64();
-            result.DrainageRejectedUnits = reader.ReadInt64();
             result.WorkLimitUnits = reader.ReadInt64();
             result.EligibleUnits = reader.ReadInt64();
             result.ModifiedUnits = reader.ReadInt64();
@@ -185,7 +167,7 @@ namespace Game.Editor.WorldEditorV2.Data
             result.MaxHeight = reader.ReadDouble();
             result.Seconds = reader.ReadDouble();
             var gentle = new byte[result._cut.Length];
-            var reasons = new long[10]; var candidateReasons = new long[10];
+            var reasons = new long[REASON_COUNT]; var candidateReasons = new long[REASON_COUNT];
             long candidates = 0, modified = 0, candidateModified = 0, candidateGained = 0;
             long beforeWidth = 0, afterWidth = 0, gained = 0, lost = 0, planned = 0, supporting = 0;
             for (var i = 0; i < result._cut.Length; i++)
@@ -257,7 +239,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 || beforeWidth != result.BeforeWidthUnits || afterWidth != result.AfterWidthUnits
                 || gained != result.GainedWidthUnits || lost != result.LostWidthUnits || lost != 0
                 || planned != result.PlannedUnits || supporting != result.SupportingUnits
-                || result.DrainageRejectedUnits != reasons[(int)FitReason.DrainageRejected]
                 || result.WorkLimitUnits != reasons[(int)FitReason.WorkLimit])
                 throw new InvalidDataException("Invalid terrace checkpoint area accounting.");
             for (var i = 0; i < result._cut.Length; i++)
@@ -286,8 +267,8 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var m = input.Input.Morphology;
             var g = m.Input.Grid;
-            // Retained proposal, flags, requests, queues, heaps, width work,
-            // coarse previews and allocation margin.
+            // Conservative geometric-fit bound, including retained proposal,
+            // queues, heaps, width work, coarse previews and allocation margin.
             return checked(176L * m.Width * m.Depth
                 + 64L * g.PreviewWidth * g.PreviewDepth + 128L * 1024L * 1024L);
         }
@@ -404,40 +385,6 @@ namespace Game.Editor.WorldEditorV2.Data
             while (queue.Count != 0) queued[queue.Dequeue()] = 0;
             changed.Clear(); saved.Clear();
             return failure;
-        }
-
-        private double[] DrainageSpill(double[] original, bool proposed)
-        {
-            var m = Input.Input.Morphology;
-            var t = Input.Input;
-            var n = original.Length;
-            var spill = new double[n];
-            Array.Fill(spill, double.PositiveInfinity);
-            for (var i = 0; i < n; i++)
-            {
-                if ((i & 65535) == 0) Progress("Register fixed drainage references", .70d);
-                if (!double.IsFinite(original[i]) || t.WatershedAt(i) == 0) continue;
-                if (t.IsPrimaryFloor(i) || t.IsTributaryFloor(i) || t.Coast.GetCell(i).Frontage
-                    || float.IsFinite(m.InlandShoreHeightAt(i)))
-                    spill[i] = proposed ? original[i] - _cut[i] : original[i];
-            }
-            var heap = new CutHeap(spill, .72d);
-            while (heap.Count > 0)
-            {
-                if ((heap.Count & 65535) == 0) Progress("Recompute regional drainage accessibility", .72d);
-                var i = heap.Pop();
-                if (!double.IsFinite(spill[i])) break;
-                for (var dir = 0; dir < 4; dir++)
-                {
-                    var j = Neighbour(i,dir);
-                    if (!Face(i,j,dir) || !double.IsFinite(original[j])
-                        || t.WatershedAt(i) != t.WatershedAt(j)
-                        || (t.RidgeAt(i) & (1 << dir)) != 0) continue;
-                    var h = proposed ? original[j] - _cut[j] : original[j];
-                    heap.Decrease(j, Math.Max(spill[i], h));
-                }
-            }
-            return spill;
         }
 
         private bool AtAuthoringDivide(int i)
@@ -666,49 +613,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 { _floor[i] = 0; _reason[i] = (byte)FitReason.Narrow; }
                 Refit(); MeasureAfter();
             }
-            var baseline = DrainageSpill(original, false); var proposed = DrainageSpill(original, true);
-            var modifiedRegions = new System.Collections.Generic.HashSet<int>();
-            var rejected = new System.Collections.Generic.HashSet<int>();
-            for (var i = 0; i < n; i++) if (_cut[i] > 0d) modifiedRegions.Add(t.WatershedAt(i));
-            for (var i = 0; i < n; i++)
-            {
-                if (!double.IsFinite(original[i])) continue;
-                if (double.IsFinite(baseline[i]) && double.IsFinite(proposed[i]))
-                {
-                    var before = Math.Max(0d, baseline[i] - original[i]);
-                    var after = Math.Max(0d, proposed[i] - (original[i] - _cut[i]));
-                    var change = after - before;
-                    _spillChange[i] = (float)change;
-                    if (change > DRAINAGE_TOLERANCE && modifiedRegions.Contains(t.WatershedAt(i)))
-                    {
-                        DrainageOffendingUnits += m.GetCell(i).LandUnits;
-                        MaximumAddedSpill = Math.Max(MaximumAddedSpill, change);
-                        rejected.Add(t.WatershedAt(i));
-                    }
-                }
-                else if (modifiedRegions.Contains(t.WatershedAt(i)))
-                {
-                    DrainageOffendingUnits += m.GetCell(i).LandUnits;
-                    rejected.Add(t.WatershedAt(i));
-                }
-            }
-            if (rejected.Count != 0)
-            {
-                DrainageRejectedRegions = rejected.Count;
-                for (var i = 0; i < n; i++) if (rejected.Contains(t.WatershedAt(i)))
-                {
-                    if (_floor[i] != 0 || _cut[i] > 0d)
-                    { _reason[i] = (byte)FitReason.DrainageRejected; DrainageRejectedUnits += m.GetCell(i).LandUnits; }
-                    _floor[i] = 0; _cut[i] = 0d;
-                }
-                proposed = DrainageSpill(original, true); MeasureAfter();
-                for (var i = 0; i < n; i++)
-                    if (double.IsFinite(original[i]) && double.IsFinite(baseline[i]) && double.IsFinite(proposed[i]))
-                        _spillChange[i] = (float)(Math.Max(0d, proposed[i] - (original[i] - _cut[i]))
-                            - Math.Max(0d, baseline[i] - original[i]));
-            }
-            modifiedRegions.Clear();
-            for (var i = 0; i < n; i++) if (_cut[i] > 0d) modifiedRegions.Add(t.WatershedAt(i));
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Verify final surface", .89d);
@@ -729,11 +633,6 @@ namespace Game.Editor.WorldEditorV2.Data
                     PlannedUnits += b.LandUnits;
                 }
                 else if (_cut[i] > .001d) SupportingUnits += b.LandUnits;
-                if (double.IsFinite(original[i]) && modifiedRegions.Contains(t.WatershedAt(i))
-                    && (!double.IsFinite(baseline[i]) || !double.IsFinite(proposed[i])
-                        || Math.Max(0d, proposed[i] - (original[i] - _cut[i]))
-                            - Math.Max(0d, baseline[i] - original[i]) > DRAINAGE_TOLERANCE))
-                    throw new InvalidOperationException("Modified terrain failed regional drainage validation.");
                 var kind = Input.ClassAt(i);
                 if (kind == ValleyExpansionPotential.Classification.Candidate || kind == ValleyExpansionPotential.Classification.Priority)
                 {
@@ -746,13 +645,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (FormAt(i) != Form.Held)
                     _form[i] = (byte)(WidthAfterAt(i) ? (WidthBeforeAt(i) ? Form.ExistingFloor : Form.NewFloor)
                         : _cut[i] > .001d ? Form.Transition : Form.Unchanged);
-                if (!double.IsFinite(original[i]))
-                {
-                    UnresolvedDrainageUnits += b.LandUnits;
-                    continue;
-                }
-                if (!double.IsFinite(baseline[i]) || !double.IsFinite(proposed[i]))
-                    UnresolvedDrainageUnits += b.LandUnits;
+                if (!double.IsFinite(original[i])) continue;
                 for (var dir = 0; dir < 2; dir++)
                 {
                     var j = Neighbour(i, dir); if (!Face(i, j, dir) || !double.IsFinite(original[j])) continue;
@@ -1007,7 +900,6 @@ namespace Game.Editor.WorldEditorV2.Data
             // preview pixel. Use a fixed NW-facing illumination for both.
             var relief = new Color32[_cut.Length];
             var grades = new Color32[_cut.Length];
-            var rejectedRegions = new System.Collections.Generic.HashSet<int>();
             double[] cutBreaks = { .001d, 5d, 15d, 30d, 60d, 120d };
             Color32[] cutColours = { new(255, 235, 150, 255), new(245, 193, 80, 255),
                 new(232, 143, 45, 255), new(210, 92, 39, 255), new(163, 48, 32, 255), new(113, 28, 30, 255) };
@@ -1017,8 +909,6 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 if ((i & 65535) == 0) Progress("Render proposed relief and actual grades", .90d + .04d * i / _cut.Length);
                 var h = HeightAt(i);
-                if (ReasonAt(i) == FitReason.DrainageRejected)
-                    rejectedRegions.Add(Input.Input.WatershedAt(i));
                 if (m.GetCell(i).LandUnits == 0 || !double.IsFinite(h)) continue;
                 double Difference(int dir)
                 {
@@ -1068,14 +958,9 @@ namespace Game.Editor.WorldEditorV2.Data
                     FitReason.InfeasibleGrade => new Color32(202, 74, 55, 255),
                     FitReason.WorkLimit => new Color32(188, 70, 168, 255),
                     FitReason.Narrow => new Color32(248, 213, 94, 255),
-                    FitReason.DrainageRejected => new Color32(80, 83, 187, 255),
                     FitReason.MissingEvidence => new Color32(132, 132, 132, 255),
                     _ => default
                 };
-                result[5][p] = rejectedRegions.Contains(Input.Input.WatershedAt(i)) ? new Color32(80, 83, 187, 255)
-                    : !float.IsFinite(_spillChange[i]) ? new Color32(132, 132, 132, 255)
-                    : _spillChange[i] > .01f ? new Color32(202, 74, 55, 255)
-                    : _spillChange[i] < -.01f ? new Color32(44, 166, 160, 255) : new Color32(132, 132, 132, 255);
                 result[3][p] = grades[i];
             }
             return result;

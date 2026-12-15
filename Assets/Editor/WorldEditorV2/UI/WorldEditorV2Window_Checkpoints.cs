@@ -348,7 +348,7 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 ValleyTerraceProposal terraces = null; Texture2D[] terraceViews = null; Texture2D[] combined = null;
                 Restore(WorldPipelineCheckpoints.DerivedStage.Terraces,
-                    16L * cells + 6L * previewBytes + 1048576L,
+                    12L * cells + ValleyTerraceProposal.VIEW_COUNT * previewBytes + 1048576L,
                     reader =>
                     {
                         terraces = ValleyTerraceProposal.ReadCheckpoint(_expansion, reader, out var pixels);
@@ -467,11 +467,24 @@ namespace Game.Editor.WorldEditorV2.UI
                                 _expansionScore = Mathf.Clamp(score, .05f, .95f); _expansionArea = Mathf.Clamp(area, .01f, 2f);
                                 _preserveExpansionUplands = preserve; _expansionUplandPosition = Mathf.Clamp(upland, ValleyExpansionPotential.MIN_UPLAND_POSITION, ValleyExpansionPotential.MAX_UPLAND_POSITION);
                             }
-                            if (_derivedIDs[4] != null && Match(4) && Match(5) && float.IsFinite(cut) && float.IsFinite(transition))
+                            if (_derivedIDs[4] != null && Match(4)
+                                && (_derivedIDs[5] == null || Match(5))
+                                && float.IsFinite(cut) && float.IsFinite(transition))
                             { _terraceCut = Mathf.Clamp(cut, 0f, 2000f); _terraceTransition = Mathf.Clamp(transition, _expansionGrade, 100f); _terraceWidth = 32 * Mathf.Clamp(Mathf.RoundToInt(width / 32f), 1, 32); }
                             _hydrologySetupGroup = Mathf.Clamp(setup, 0, HYDROLOGY_SETUP_GROUPS.Length - 1);
                             _hydrologyControlPage = Mathf.Clamp(page, 0, HYDROLOGY_CONTROL_PAGES.Length - 1);
                             _hydrologyDiagnosticPage = Mathf.Clamp(diagnostic, 0, HYDROLOGY_DIAGNOSTIC_PAGES.Length - 1);
+                            if (group == 1 && map >= TERRACE_FIRST_VIEW)
+                            {
+                                if (TerracesCurrent && map == TERRACE_FIRST_VIEW + 5)
+                                    map = TERRACE_FIRST_VIEW + 4;
+                                else if (!TerracesCurrent && ExpansionCurrent)
+                                {
+                                    map = EXPANSION_FIRST_VIEW;
+                                    _hydrologySetupGroup = SETUP_TERRACES;
+                                    _hydrologyControlPage = 0;
+                                }
+                            }
                             if (group == 1 && MorphologyCurrent && map >= 0
                                 && (map < 6 || map < 8 && CoastalMorphologyCurrent
                                     || map >= 8 && map < EXPANSION_FIRST_VIEW && TerrainContoursCurrent

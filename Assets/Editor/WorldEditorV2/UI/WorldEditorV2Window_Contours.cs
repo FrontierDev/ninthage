@@ -55,7 +55,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private static readonly string[] EXPANSION_MAPS =
             { "Terrain allocation", "Expansion suitability", "Terrain protection", "Connected priority areas" };
         private static readonly string[] TERRACE_MAPS =
-            { "Proposed relief", "Measured floors", "Terrain cut", "Local grade", "Expansion outcome", "Drainage change" };
+            { "Proposed relief", "Measured floors", "Terrain cut", "Local grade", "Expansion outcome" };
         private void DrawContourViewNavigation(float width)
         {
             var first = ShowingTerraces ? TERRACE_FIRST_VIEW : ShowingExpansion ? EXPANSION_FIRST_VIEW : 8;
@@ -406,7 +406,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 ResetInspectorScroll();
             }
             DrawInspectorMetric("State", _terraces == null ? "Not built" : TerracesCurrent ? "Current" : "Stale");
-            HydrologyCaption("Fit connected gentle surfaces within the accepted terrain allocation. Original terrain remains unchanged.");
+            HydrologyCaption("Fit connected gentle surfaces within the accepted terrain allocation. Drainage references are geographical constraints only; local water flow is not evaluated. Original terrain remains unchanged.");
             using (new EditorGUI.DisabledScope(IsBusy))
             {
                 _terraceCut = ExpansionField("Maximum terrain cut (m)", _terraceCut, 0f, 2000f);
@@ -826,16 +826,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 Marker(new Color32(202, 74, 55, 255), "Infeasible grade");
                 Marker(new Color32(188, 70, 168, 255), "Work limit");
                 Marker(new Color32(248, 213, 94, 255), "Insufficient width");
-                Marker(new Color32(80, 83, 187, 255), "Drainage rejected");
                 Marker(new Color32(132, 132, 132, 255), "Missing evidence");
-            }
-            else if (view == 5)
-            {
-                Marker(new Color32(202, 74, 55, 255), "Increased spill depth");
-                Marker(new Color32(44, 166, 160, 255), "Decreased spill depth");
-                Marker(new Color32(132, 132, 132, 255), "Neutral or unresolved");
-                Marker(new Color32(80, 83, 187, 255), "Rejected region");
-                HydrologyCaption("Regional minimax spill change, not water depth.");
             }
             else
             {
@@ -854,16 +845,13 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Net gain / lost", $"{Area(t.AfterWidthUnits - t.BeforeWidthUnits)} / {Area(t.LostWidthUnits)}");
             DrawInspectorMetric("Largest region before / after", $"{Area(t.LargestBeforeUnits)} / {Area(t.LargestAfterUnits)}");
             DrawInspectorMetric("Modified / largest cut", $"{Area(t.ModifiedUnits)} / {t.LargestCut:F2} m");
-            DrawInspectorMetric("Drainage rejected / unresolved", $"{Area(t.DrainageRejectedUnits)} / {Area(t.UnresolvedDrainageUnits)}");
+            DrawInspectorMetric("Candidates newly width-supported", Area(t.CandidateGainedUnits));
             if (t.FitUnresolved) HydrologyCaption("The fit remained unresolved; the original surface is shown.");
             else if (t.ModifiedUnits == 0) HydrologyCaption("No terrain change was produced by these settings.");
             if (diagnostics)
             {
                 DrawInspectorMetric("Eligible terrain", Area(t.EligibleUnits));
-                DrawInspectorMetric("Candidate gained", Area(t.CandidateGainedUnits));
                 DrawInspectorMetric("Planned / supporting", $"{Area(t.PlannedUnits)} / {Area(t.SupportingUnits)}");
-                DrawInspectorMetric("Rejected regions / offending area", $"{t.DrainageRejectedRegions:N0} / {Area(t.DrainageOffendingUnits)}");
-                DrawInspectorMetric("Maximum added spill", $"{t.MaximumAddedSpill:F2} m");
                 DrawInspectorMetric("Fit state", t.FitUnresolved ? "Unresolved; original surface restored" : "Evaluated");
                 DrawInspectorMetric("Connected regions before / after", $"{t.BeforeRegions:N0} / {t.AfterRegions:N0}");
                 DrawInspectorMetric("Gentle area before / after", $"{Area(t.BeforeGentleUnits)} / {Area(t.AfterGentleUnits)}");
@@ -876,13 +864,13 @@ namespace Game.Editor.WorldEditorV2.UI
                     DrawInspectorMetric(reason.ToString(), $"{Area(t.ReasonUnits[(int)reason])} (candidates {Area(t.CandidateReasonUnits[(int)reason])})");
                 HydrologyCaption("Work limit means the fit was deferred, not that the terrain was physically infeasible.");
             }
-            HydrologyCaption("Coarse width and drainage checks do not certify native terrain or playable floor.");
+            HydrologyCaption("Read-only coarse geometry proposal. Width and grade do not certify native terrain or playable floors.");
         }
 
         private void DrawTerraceReview()
         {
             DrawTerraceSummary(false);
-            HydrologyCaption("Compare measured floors, outcomes and drainage with original terrain. The fit is greedy and may reject a cell that another constraint order could admit.");
+            HydrologyCaption("Compare measured floors and expansion outcomes with original terrain. The fit is greedy and may reject a cell that another constraint order could admit.");
             if (HydrologyButton("Edit terrace settings"))
             { _hydrologySetupGroup = SETUP_TERRACES; _hydrologyControlPage = 0; ResetInspectorScroll(); }
         }
@@ -901,8 +889,6 @@ namespace Game.Editor.WorldEditorV2.UI
             string Grade(double value) => double.IsFinite(value) ? $"{value * 100d:F2}%" : "Unavailable";
             DrawInspectorMetric("Original / proposed grade", $"{Grade(before)} / {Grade(after)}");
             DrawInspectorMetric("Width-supported before / after", $"{t.WidthBeforeAt(i)} / {t.WidthAfterAt(i)}");
-            var spill = t.SpillChangeAt(i);
-            DrawInspectorMetric("Regional spill change", float.IsFinite(spill) ? $"{spill:F2} m" : "Unresolved");
             DrawExpansionProfile(i);
             HydrologyCaption("White = original land mean; cyan = proposed. Grid transect, not a perpendicular section.");
         }
