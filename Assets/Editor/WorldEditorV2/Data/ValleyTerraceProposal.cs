@@ -13,6 +13,16 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const int DEFAULT_WIDTH = 256;
         private const double GENTLE_ADJUSTMENT = 5d;
         private const int MAX_TRIAL_RELAXATIONS = 8192;
+        private const double CURVE_LATERAL = 64d, CURVE_STEP = 48d, CURVE_TARGET = 32d;
+        private const double CURVE_MIN_DEFICIT = 16d, CURVE_TRACE = 128d, CURVE_REACH = 256d;
+        private const double CURVE_MAX_EXTRA_CUT = 16d;
+        private const int CURVE_MAX_PROBES = 262144;
+        internal enum CurveState : byte { Skipped, NoEvidence, Applied, NoImprovement, WorkLimit }
+        internal CurveState CurvatureState { get; private set; }
+        internal int CurvatureProbes { get; private set; }
+        internal int CurvatureAccepted { get; private set; }
+        internal double CurvatureBefore { get; private set; }
+        internal double CurvatureAfter { get; private set; }
         internal enum FitReason : byte
         {
             NotCandidate, Protected, MissingEvidence, DatumOrCap,
@@ -160,6 +170,8 @@ namespace Game.Editor.WorldEditorV2.Data
             writer.Write(MinHeight);
             writer.Write(MaxHeight);
             writer.Write(Seconds);
+            writer.Write((byte)CurvatureState); writer.Write(CurvatureProbes); writer.Write(CurvatureAccepted);
+            writer.Write(CurvatureBefore); writer.Write(CurvatureAfter);
             var g = m.Input.Grid;
             WorldPipelineCheckpoints.WritePreviews(writer, pixels, g.PreviewWidth, g.PreviewDepth);
         }
@@ -203,6 +215,20 @@ namespace Game.Editor.WorldEditorV2.Data
             result.MinHeight = reader.ReadDouble();
             result.MaxHeight = reader.ReadDouble();
             result.Seconds = reader.ReadDouble();
+            result.CurvatureState = (CurveState)reader.ReadByte();
+            result.CurvatureProbes = reader.ReadInt32(); result.CurvatureAccepted = reader.ReadInt32();
+            result.CurvatureBefore = reader.ReadDouble(); result.CurvatureAfter = reader.ReadDouble();
+            if ((byte)result.CurvatureState > (byte)CurveState.WorkLimit || result.CurvatureProbes < 0
+                || result.CurvatureProbes > CURVE_MAX_PROBES || result.CurvatureAccepted < 0
+                || result.CurvatureAccepted > result.CurvatureProbes
+                || !double.IsFinite(result.CurvatureBefore) || !double.IsFinite(result.CurvatureAfter)
+                || result.CurvatureBefore < 0d || result.CurvatureAfter < 0d
+                || result.CurvatureAfter > result.CurvatureBefore
+                || (result.CurvatureState == CurveState.Applied
+                    ? result.CurvatureAccepted == 0 || result.CurvatureAfter >= result.CurvatureBefore
+                    : result.CurvatureAccepted != 0 || result.CurvatureAfter != result.CurvatureBefore)
+                || result.CurvatureProbes == 0 && (result.CurvatureBefore != 0d || result.CurvatureAfter != 0d))
+                throw new InvalidDataException("Invalid terrace curvature diagnostics.");
             var gentle = new byte[result._cut.Length];
             var reasons = new long[REASON_COUNT]; var candidateReasons = new long[REASON_COUNT];
             long candidates = 0, modified = 0, candidateModified = 0, candidateGained = 0;
@@ -306,8 +332,8 @@ namespace Game.Editor.WorldEditorV2.Data
             var g = m.Input.Grid;
             // Conservative geometric-fit bound, including retained proposal,
             // queues, heaps, width work, coarse previews and allocation margin.
-            return checked(184L * m.Width * m.Depth
-                + 64L * g.PreviewWidth * g.PreviewDepth + 128L * 1024L * 1024L);
+            return checked(248L * m.Width * m.Depth + g.SampleCount
+                + 64L * g.PreviewWidth * g.PreviewDepth + 64L * 1024L * 1024L + 128L * 1024L * 1024L);
         }
 
         private static void Progress(string message, double fraction)
@@ -515,7 +541,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     || kind == ValleyExpansionPotential.Classification.Priority
                     || kind == ValleyExpansionPotential.Classification.Gentle);
         }
-        private double DatumAt(int i)
+        internal double DatumAt(int i)
         {
             var c = Input.Input.Coast;
             var datum = (double)c.Coast.Applied.Sea;
@@ -536,6 +562,349 @@ namespace Game.Editor.WorldEditorV2.Data
             var t = Input.Input;
             return Face(i, j, dir) && t.WatershedAt(i) != 0
                 && t.WatershedAt(i) == t.WatershedAt(j) && (t.RidgeAt(i) & (1 << dir)) == 0;
+        }
+
+        private readonly struct CurveProbe
+        {
+            internal readonly int Index;
+            internal readonly double UpX, UpZ, BeforeDeficit, Score;
+            internal CurveProbe(int index, double upX, double upZ, double deficit, double score)
+            { Index = index; UpX = upX; UpZ = upZ; BeforeDeficit = deficit; Score = score; }
+        }
+
+        private byte[] ReadCurveDirections()
+        {
+            var m = Input.Input.Morphology; var g = m.Input.Grid;
+            var result = new byte[checked((int)g.SampleCount)];
+            var block = ResampledHeightfields.BLOCK_SIZE;
+            for (var bz = 0; bz < g.BlocksZ; bz++)
+            for (var bx = 0; bx < g.BlocksX; bx++)
+            {
+                Progress("Read existing drainage directions for terrace faces", .82d);
+                var sx = bx * block; var sz = bz * block;
+                var bw = Math.Min(block, g.Width - sx); var bd = Math.Min(block, g.Depth - sz);
+                var data = m.Input.After.ReadDirectionBlock(bx, bz);
+                for (var z = 0; z < bd; z++)
+                    Array.Copy(data, z * bw, result, (sz + z) * g.Width + sx, bw);
+            }
+            return result;
+        }
+
+        private int CurveAnalysisCell(int native)
+        {
+            var m = Input.Input.Morphology; var g = m.Input.Grid;
+            var k = TerrainMorphology.CELL_SIZE / g.Spacing;
+            return Math.Min(m.Depth - 1, native / g.Width / k) * m.Width
+                + Math.Min(m.Width - 1, native % g.Width / k);
+        }
+
+        private bool CurveReference(int r, byte[] direction, int watershed)
+        {
+            if (r < 0 || r >= direction.Length || direction[r] >= 8) return false;
+            var t = Input.Input; var cell = CurveAnalysisCell(r);
+            return t.WatershedAt(cell) == watershed && watershed != 0
+                && (t.IsPrimaryFloor(cell) || t.IsTributaryFloor(cell));
+        }
+
+        private bool CurveStep(int current, byte[] direction, int watershed, out int next, out double distance)
+        {
+            var g = Input.Input.Morphology.Input.Grid;
+            next = -1; distance = 0d;
+            if (direction[current] >= 8) return false;
+            var receiver = DrainageFields.Receiver(current, direction[current], g.Width);
+            if (receiver < 0 || receiver >= direction.Length) return false;
+            var dx = receiver % g.Width - current % g.Width;
+            var dz = receiver / g.Width - current / g.Width;
+            if (Math.Abs(dx) > 1 || Math.Abs(dz) > 1 || Input.Input.WatershedAt(CurveAnalysisCell(receiver)) != watershed)
+                return false;
+            next = receiver; distance = g.Spacing * Math.Sqrt(dx * dx + dz * dz);
+            return true;
+        }
+
+        private bool TryCurveUpstream(int i, byte[] direction, out double ux, out double uz)
+        {
+            ux = uz = 0d;
+            var t = Input.Input; var m = t.Morphology; var g = m.Input.Grid; var b = m.GetCell(i);
+            var watershed = t.WatershedAt(i); var r = t.ReferenceAt(i);
+            if (CoastalReachAt(i) || t.Coast.GentleTargetAt(i) || t.IsCoastalFringe(i)
+                || !float.IsFinite(t.ValleyPositionAt(i)) || t.RawCatchmentAt(i) == 0
+                || b.IsMixed || !b.HasConnectedLand || !CurveReference(r, direction, watershed)) return false;
+            var current = r; var length = 0d;
+            var limit = (int)Math.Ceiling(CURVE_TRACE / g.Spacing) + 1;
+            for (var step = 0; length < CURVE_TRACE && step < limit; step++)
+            {
+                if (!CurveStep(current, direction, watershed, out var next, out var distance)) return false;
+                current = next; length += distance;
+            }
+            if (length < CURVE_TRACE) return false;
+            var dx = (r % g.Width - current % g.Width) * (double)g.Spacing;
+            var dz = (r / g.Width - current / g.Width) * (double)g.Spacing;
+            var displacement = Math.Sqrt(dx * dx + dz * dz);
+            if (displacement < .75d * length) return false;
+            var start = m.GetCell(CurveAnalysisCell(r)); var end = m.GetCell(CurveAnalysisCell(current));
+            if (!float.IsFinite(start.MeanHeight) || !float.IsFinite(end.MeanHeight)
+                || start.MeanHeight - end.MeanHeight < .5d) return false;
+            ux = dx / displacement; uz = dz / displacement;
+            dx = b.LandX - (g.MinX + r % g.Width * (double)g.Spacing);
+            dz = b.LandZ - (g.MinZ + r / g.Width * (double)g.Spacing);
+            return dx * dx + dz * dz <= 192d * 192d && Math.Abs(dx * uz - dz * ux) <= 96d;
+        }
+
+        private bool CurveSameReach(int a, int b, byte[] direction)
+        {
+            if (a < 0 || b < 0 || a >= direction.Length || b >= direction.Length
+                || direction[a] >= 8 || direction[b] >= 8) return false;
+            var t = Input.Input; var region = t.WatershedAt(CurveAnalysisCell(a));
+            if (region == 0 || t.WatershedAt(CurveAnalysisCell(b)) != region) return false;
+            if (a == b) return true;
+            var spacing = t.Morphology.Input.Grid.Spacing;
+            var limit = (int)Math.Ceiling(CURVE_REACH / spacing) + 1;
+            bool Reaches(int start, int target)
+            {
+                var current = start; var length = 0d;
+                for (var step = 0; step < limit; step++)
+                {
+                    if (!CurveStep(current, direction, region, out var next, out var distance)) return false;
+                    length += distance;
+                    if (length > CURVE_REACH) return false;
+                    if (next == target) return true;
+                    current = next;
+                }
+                return false;
+            }
+            return Reaches(a, b) || Reaches(b, a);
+        }
+
+        private bool CurveCell(int i, int region)
+        {
+            var t = Input.Input; var b = t.Morphology.GetCell(i);
+            return region != 0 && t.WatershedAt(i) == region && b.HasConnectedLand && !b.IsMixed
+                && b.LandUnits != 0 && float.IsFinite(b.MeanHeight) && !t.IsCoastalFringe(i)
+                && !CoastalReachAt(i) && !t.Coast.GentleTargetAt(i);
+        }
+
+        private bool CurveRectangle(int a, int b, int region)
+        {
+            var w = Input.Input.Morphology.Width;
+            var minX = Math.Min(a % w, b % w); var maxX = Math.Max(a % w, b % w);
+            var minZ = Math.Min(a / w, b / w); var maxZ = Math.Max(a / w, b / w);
+            for (var z = minZ; z <= maxZ; z++)
+            for (var x = minX; x <= maxX; x++)
+            {
+                var i = z * w + x;
+                if (!CurveCell(i, region)) return false;
+                if (x < maxX && (!RegionFace(i, i + 1, 0) || !RegionFace(i + 1, i, 2))) return false;
+                if (z < maxZ && (!RegionFace(i, i + w, 1) || !RegionFace(i + w, i, 3))) return false;
+            }
+            return true;
+        }
+
+        private static bool CurveLane(ReadOnlySpan<int> samples, byte[] mask, out double s, out int inside, out int outside)
+        {
+            s = 0d; inside = outside = -1;
+            if (mask[samples[0]] == 0 || mask[samples[4]] != 0) return false;
+            var last = 0;
+            while (last + 1 < 5 && mask[samples[last + 1]] != 0) last++;
+            for (var p = last + 1; p < 5; p++) if (mask[samples[p]] != 0) return false;
+            inside = samples[last]; outside = samples[last + 1];
+            s = (last - 2 + .5d) * CURVE_STEP;
+            return true;
+        }
+
+        private bool TryCurveDeficit(int i, double ux, double uz, byte[] mask, Span<int> frontier, out double deficit)
+        {
+            deficit = 0d;
+            var t = Input.Input; var m = t.Morphology; var g = m.Input.Grid;
+            var anchor = m.GetCell(i); var region = t.WatershedAt(i);
+            Span<int> samples = stackalloc int[15];
+            for (var lane = 0; lane < 3; lane++)
+            for (var p = 0; p < 5; p++)
+            {
+                var x = (int)Math.Floor((anchor.LandX - (lane - 1) * CURVE_LATERAL * uz + (p - 2) * CURVE_STEP * ux - g.MinX) / TerrainMorphology.CELL_SIZE);
+                var z = (int)Math.Floor((anchor.LandZ + (lane - 1) * CURVE_LATERAL * ux + (p - 2) * CURVE_STEP * uz - g.MinZ) / TerrainMorphology.CELL_SIZE);
+                if (x < 0 || z < 0 || x >= m.Width || z >= m.Depth) return false;
+                var index = z * m.Width + x; var offset = lane * 5 + p;
+                if (!CurveCell(index, region)) return false;
+                for (var k = 0; k < offset; k++) if (samples[k] == index) return false;
+                samples[offset] = index;
+            }
+            if (samples[7] != i) return false;
+            for (var lane = 0; lane < 3; lane++)
+            for (var p = 0; p < 5; p++)
+            {
+                var k = lane * 5 + p;
+                if (p < 4 && !CurveRectangle(samples[k], samples[k + 1], region)) return false;
+                if (lane < 2 && !CurveRectangle(samples[k], samples[k + 5], region)) return false;
+            }
+            Span<double> s = stackalloc double[3];
+            for (var lane = 0; lane < 3; lane++)
+                if (!CurveLane(samples.Slice(lane * 5, 5), mask, out s[lane], out frontier[lane * 2], out frontier[lane * 2 + 1])) return false;
+            deficit = Math.Max(0d, CURVE_TARGET - (s[1] - (s[0] + s[2]) * .5d));
+            return true;
+        }
+
+        private void ShapeUpstreamFaces(double[] original, double[] lower, byte[] gentle, byte[] candidate,
+            Action<double[]> refit, Action measureAfter)
+        {
+            var t = Input.Input; var m = t.Morphology; var n = _cut.Length;
+            var mask = new byte[n];
+            for (var i = 0; i < n; i++) if ((_width[i] & 6) == 6) mask[i] = 1;
+            var direction = ReadCurveDirections();
+            var probes = new System.Collections.Generic.List<CurveProbe>();
+            Span<int> frontier = stackalloc int[6];
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Measure upstream terrace fronts", .82d);
+                if (candidate[i] == 0 || _floor[i] != 0 || mask[i] != 0 || CoastalReachAt(i)) continue;
+                var hasNeighbour = false;
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    if (RegionFace(i, j, dir) && mask[j] != 0) { hasNeighbour = true; break; }
+                }
+                if (!hasNeighbour) continue;
+                var neighbour = -1; var bestDot = double.NegativeInfinity;
+                if (!TryCurveUpstream(i, direction, out var ux, out var uz)) continue;
+                var cell = m.GetCell(i);
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    if (!RegionFace(i, j, dir) || !RegionFace(j, i, (dir + 2) % 4) || mask[j] == 0) continue;
+                    var b = m.GetCell(j);
+                    var dot = (cell.LandX - b.LandX) * ux + (cell.LandZ - b.LandZ) * uz;
+                    if (dot > 0d && (dot > bestDot || dot == bestDot && j < neighbour))
+                    { neighbour = j; bestDot = dot; }
+                }
+                if (neighbour < 0 || HeightAt(i) - HeightAt(neighbour)
+                    <= Input.GradePercent / 100d * Distance(cell, m.GetCell(neighbour)) + EPSILON) continue;
+                if (!TryCurveDeficit(i, ux, uz, mask, frontier, out var deficit)
+                    || frontier[3] != i || deficit < CURVE_MIN_DEFICIT) continue;
+                var reference = t.ReferenceAt(i); var region = t.WatershedAt(i); var valid = true;
+                for (var p = 0; p < 6 && valid; p++)
+                {
+                    var a = t.ReferenceAt(frontier[p]);
+                    if (!CurveReference(a, direction, region) || !CurveSameReach(reference, a, direction)) { valid = false; break; }
+                    for (var q = 0; q < p; q++)
+                        if (!CurveSameReach(a, t.ReferenceAt(frontier[q]), direction)) { valid = false; break; }
+                }
+                if (!valid) continue;
+                if (probes.Count == CURVE_MAX_PROBES) { CurvatureState = CurveState.WorkLimit; return; }
+                var score = Input.ScoreAt(i);
+                probes.Add(new CurveProbe(i, ux, uz, deficit, float.IsFinite(score) ? Math.Clamp(score, 0f, 1f) : .5d));
+            }
+            direction = null;
+            if (probes.Count == 0) { CurvatureState = CurveState.NoEvidence; return; }
+            probes.Sort((a, b) =>
+            {
+                var order = b.BeforeDeficit.CompareTo(a.BeforeDeficit);
+                if (order == 0) order = b.Score.CompareTo(a.Score);
+                return order == 0 ? a.Index.CompareTo(b.Index) : order;
+            });
+            CurvatureProbes = probes.Count;
+            double beforeSum = 0d;
+            foreach (var probe in probes) beforeSum += probe.BeforeDeficit;
+            CurvatureBefore = CurvatureAfter = beforeSum / probes.Count;
+
+            var baselineCut = (double[])_cut.Clone();
+            var baselineFloor = (byte[])_floor.Clone(); var baselineReason = (byte[])_reason.Clone();
+            var baselineWidth = (byte[])_width.Clone();
+            void Rollback(CurveState state)
+            {
+                Array.Copy(baselineCut, _cut, n); Array.Copy(baselineFloor, _floor, n);
+                Array.Copy(baselineReason, _reason, n); Array.Copy(baselineWidth, _width, n);
+                measureAfter(); CurvatureState = state; CurvatureAccepted = 0; CurvatureAfter = CurvatureBefore;
+            }
+            var curveLower = new double[n]; var envelope = new double[n];
+            for (var i = 0; i < n; i++)
+            {
+                if (!double.IsFinite(original[i])) { curveLower[i] = envelope[i] = double.PositiveInfinity; continue; }
+                var baseline = original[i] - baselineCut[i];
+                var fixedCoast = CoastalReachAt(i) || t.Coast.GentleTargetAt(i) || IsShore(i);
+                curveLower[i] = Math.Max(lower[i], fixedCoast ? baseline : baseline - CURVE_MAX_EXTRA_CUT);
+                envelope[i] = -curveLower[i];
+            }
+            CloseEnvelope(envelope, original, gentle, "Resolve terrace curvature bounds", .83d);
+            for (var i = 0; i < n; i++)
+                if (double.IsFinite(envelope[i]))
+                {
+                    envelope[i] = -envelope[i];
+                    if (envelope[i] > original[i] - baselineCut[i] + EPSILON)
+                        throw new InvalidOperationException("Baseline terrace curvature bounds are infeasible.");
+                }
+            var stamp = new int[n]; var queued = new byte[n];
+            var queue = new System.Collections.Generic.Queue<int>(Math.Min(n, MAX_TRIAL_RELAXATIONS));
+            var changed = new System.Collections.Generic.List<int>(Math.Min(n, MAX_TRIAL_RELAXATIONS));
+            var saved = new System.Collections.Generic.List<double>(Math.Min(n, MAX_TRIAL_RELAXATIONS));
+            var admitted = new System.Collections.Generic.List<CurveProbe>();
+            long work = 0; var workLimit = 8L * n; var generation = 0;
+            var scanned = 0;
+            foreach (var probe in probes)
+            {
+                if ((scanned++ & 1023) == 0) Progress("Fit upstream terrace fronts", .84d);
+                if (!TryCurveDeficit(probe.Index, probe.UpX, probe.UpZ, mask, frontier, out var deficit)
+                    || frontier[3] != probe.Index || deficit < CURVE_MIN_DEFICIT) continue;
+                var result = TryFloor(probe.Index, original, envelope, gentle, stamp, queued, ++generation,
+                    queue, changed, saved, ref work, workLimit);
+                if (work >= workLimit) { Rollback(CurveState.WorkLimit); return; }
+                if (result != FitReason.Accepted) continue;
+                _reason[probe.Index] = (byte)FitReason.Accepted;
+                mask[probe.Index] = 1; admitted.Add(probe);
+            }
+            if (admitted.Count == 0) { Rollback(CurveState.NoImprovement); return; }
+            bool RefitAndMeasure()
+            {
+                refit(curveLower);
+                for (var i = 0; i < n; i++)
+                    if (double.IsFinite(original[i]) && HeightAt(i) > original[i] - baselineCut[i] + EPSILON)
+                        return false;
+                measureAfter();
+                for (var i = 0; i < n; i++) mask[i] = (_width[i] & 6) == 6 ? (byte)1 : (byte)0;
+                return true;
+            }
+            if (!RefitAndMeasure()) { Rollback(CurveState.NoImprovement); return; }
+            for (var pass = 0; pass <= 2; pass++)
+            {
+                var kept = 0;
+                for (var p = 0; p < admitted.Count; p++)
+                {
+                    if ((p & 1023) == 0) Progress("Validate upstream terrace fronts", .86d);
+                    var probe = admitted[p];
+                    if (_floor[probe.Index] == VALLEY_FLOOR && mask[probe.Index] != 0
+                        && TryCurveDeficit(probe.Index, probe.UpX, probe.UpZ, mask, frontier, out var deficit)
+                        && deficit <= probe.BeforeDeficit - 1d)
+                    { admitted[kept++] = probe; continue; }
+                    if (pass == 2) { Rollback(CurveState.NoImprovement); return; }
+                    _floor[probe.Index] = baselineFloor[probe.Index]; _reason[probe.Index] = baselineReason[probe.Index];
+                }
+                if (kept == admitted.Count) break;
+                admitted.RemoveRange(kept, admitted.Count - kept);
+                if (!RefitAndMeasure()) { Rollback(CurveState.NoImprovement); return; }
+            }
+            if (admitted.Count == 0) { Rollback(CurveState.NoImprovement); return; }
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Verify upstream terrace fit", .87d);
+                var b = m.GetCell(i); var baseline = original[i] - baselineCut[i];
+                var coast = CoastalReachAt(i) || t.Coast.GentleTargetAt(i) || IsShore(i);
+                if ((baselineWidth[i] & 6 & ~_width[i]) != 0 || baselineFloor[i] != 0 && _floor[i] != baselineFloor[i]
+                    || gentle[i] != 0 && (!double.IsFinite(GradeAt(i, true)) || GradeAt(i, true) > Input.GradePercent / 100d + EPSILON)
+                    || double.IsFinite(original[i]) && (HeightAt(i) < curveLower[i] - EPSILON || HeightAt(i) > baseline + EPSILON
+                        || coast && Math.Abs(HeightAt(i) - baseline) > EPSILON)
+                    || FormAt(i) == Form.Held && _cut[i] != baselineCut[i]
+                    || _cut[i] > 0d && (!CanEdit(i, b) || HeightAt(i) < LowerBoundAt(i, original[i], gentle[i] != 0) - EPSILON))
+                { Rollback(CurveState.NoImprovement); return; }
+            }
+            double afterSum = 0d;
+            scanned = 0;
+            foreach (var probe in probes)
+            {
+                if ((scanned++ & 1023) == 0) Progress("Compare upstream terrace fronts", .88d);
+                afterSum += TryCurveDeficit(probe.Index, probe.UpX, probe.UpZ, mask, frontier, out var deficit)
+                    ? deficit : probe.BeforeDeficit + CURVE_TARGET;
+            }
+            if (afterSum >= beforeSum - EPSILON) { Rollback(CurveState.NoImprovement); return; }
+            CurvatureState = CurveState.Applied; CurvatureAccepted = admitted.Count;
+            CurvatureAfter = afterSum / probes.Count;
         }
 
         private void FitSurface()
@@ -682,22 +1051,23 @@ namespace Game.Editor.WorldEditorV2.Data
                 _reason[i] = (byte)TryFloor(i, original, envelope, gentle, stamp, queued, ++generation,
                     queue, changed, saved, ref work, workLimit);
             }
-            ApplySurface(original, lower, gentle);
+            ApplySurface(original, lower, gentle, candidate);
         }
 
-        private void ApplySurface(double[] original, double[] lower, byte[] gentle)
+        private void ApplySurface(double[] original, double[] lower, byte[] gentle, byte[] candidate)
         {
             var m = Input.Input.Morphology; var t = Input.Input; var n = _cut.Length;
-            void Refit()
+            void Refit(double[] bounds = null)
             {
+                bounds ??= lower;
                 var upper = (double[])original.Clone();
                 CloseEnvelope(upper, original, gentle, "Fit highest feasible surface", .58d);
                 for (var i = 0; i < n; i++)
                 {
                     if (!double.IsFinite(original[i])) { _cut[i] = 0d; continue; }
-                    if (upper[i] < lower[i] - EPSILON || upper[i] > original[i] + EPSILON)
+                    if (upper[i] < bounds[i] - EPSILON || upper[i] > original[i] + EPSILON)
                         throw new InvalidOperationException("Surface fit exceeded terrain bounds.");
-                    _cut[i] = Math.Max(0d, original[i] - Math.Max(lower[i], Math.Min(original[i], upper[i])));
+                    _cut[i] = Math.Max(0d, original[i] - Math.Max(bounds[i], Math.Min(original[i], upper[i])));
                 }
             }
             void MeasureAfter()
@@ -738,6 +1108,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 { _floor[i] = 0; _reason[i] = (byte)FitReason.Narrow; }
                 Refit(); MeasureAfter();
             }
+            if (!FitUnresolved && MaximumCut > 0f && AfterWidthUnits > 0)
+                ShapeUpstreamFaces(original, lower, gentle, candidate, Refit, MeasureAfter);
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Verify final surface", .89d);

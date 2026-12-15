@@ -25,6 +25,8 @@ namespace Game.Editor.WorldEditorV2.UI
             && _morphologyView >= EXPANSION_FIRST_VIEW && _morphologyView < TERRACE_FIRST_VIEW;
 
         private ValleyTerraceProposal _terraces;
+        private NativeTerracePreviewWindow _nativeTerracePreview;
+        internal string NativeTerraceGeneration => _derivedIDs[5] ?? "unsaved";
         private string _terraceError;
         private float _terraceCut = ValleyTerraceProposal.DEFAULT_CUT;
         private float _terraceTransition = ValleyTerraceProposal.DEFAULT_TRANSITION;
@@ -72,6 +74,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseTerrainContours()
         {
+            CloseNativeTerracePreview();
             _derivedIDs[3] = null; _derivedIDs[4] = null; _derivedIDs[5] = null;
             _derivedStatus[3] = null; _derivedStatus[4] = null; _derivedStatus[5] = null;
             DestroyDrainageViews(_contourViews);
@@ -352,6 +355,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     Array.Copy(views, 0, combined, TerrainContours.VIEW_COUNT, views.Length);
                     var id = SaveDerived(WorldPipelineCheckpoints.DerivedStage.Expansion, result.ResultBytes, pixels.Length,
                         writer => result.WriteCheckpoint(writer, pixels));
+                    CloseNativeTerracePreview();
                     var old = _contourViews;
                     _contourViews = combined;
                     _expansion = result;
@@ -489,6 +493,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     Array.Copy(views, 0, combined, retained, views.Length);
                     var id = SaveDerived(WorldPipelineCheckpoints.DerivedStage.Terraces, result.ResultBytes, pixels.Length,
                         writer => result.WriteCheckpoint(writer, pixels));
+                    CloseNativeTerracePreview();
                     var old = _contourViews;
                     _contourViews = combined;
                     _terraces = result;
@@ -850,10 +855,14 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Coastal gentle before / after", $"{Area(t.CoastalBeforeGentleUnits)} / {Area(t.CoastalAfterGentleUnits)}");
             DrawInspectorMetric("Coastal target / reached", $"{Area(t.CoastalTargetUnits)} / {Area(t.CoastalReachUnits)}");
             DrawInspectorMetric("Coastal newly gentle", Area(t.CoastalNewGentleUnits));
+            DrawInspectorMetric("Upstream face shaping", $"{t.CurvatureState}; {t.CurvatureAccepted:N0} retained");
+            HydrologyCaption("Upstream bow preference on measurable inland terrace fronts; not a new grade or drainage constraint. Some natural straight fronts remain.");
             if (t.FitUnresolved) HydrologyCaption("Valley width pruning unresolved; remaining coastal requests retained.");
             else if (t.ModifiedUnits == 0) HydrologyCaption("No terrain change was produced by these settings.");
             if (diagnostics)
             {
+                DrawInspectorMetric("Measured face probes", $"{t.CurvatureProbes:N0}");
+                DrawInspectorMetric("Mean concavity deficit before / after", t.CurvatureProbes == 0 ? "N/A" : $"{t.CurvatureBefore:F2} / {t.CurvatureAfter:F2} m");
                 DrawInspectorMetric("Eligible terrain", Area(t.EligibleUnits));
                 DrawInspectorMetric("Planned / supporting", $"{Area(t.PlannedUnits)} / {Area(t.SupportingUnits)}");
                 DrawInspectorMetric("Fit state", t.FitUnresolved ? "Valley width pruning unresolved; remaining coastal requests retained." : "Evaluated");
@@ -881,6 +890,35 @@ namespace Game.Editor.WorldEditorV2.UI
             HydrologyCaption("Compare measured floors and expansion outcomes with original terrain. The fit is greedy and may reject a cell that another constraint order could admit.");
             if (HydrologyButton("Edit terrace settings"))
             { _hydrologySetupGroup = SETUP_TERRACES; _hydrologyControlPage = 0; ResetInspectorScroll(); }
+            HydrologyCaption("Click the map to select a location, then open a native-grid comparison.");
+            DrawNativeTerracePreviewButton(_morphologySelection);
+        }
+
+        private void CloseNativeTerracePreview()
+        {
+            if (_nativeTerracePreview != null) _nativeTerracePreview.Close();
+            _nativeTerracePreview = null;
+        }
+
+        private void OpenNativeTerracePreview(int i)
+        {
+            if (IsBusy || !TerracesCurrent || i < 0 || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            CloseNativeTerracePreview();
+            var proposal = _terraces;
+            try
+            {
+                _nativeTerracePreview = NativeTerracePreviewWindow.Open(this, proposal, i,
+                    () => this != null && TerracesCurrent && ReferenceEquals(proposal, _terraces)
+                        && !EditorApplication.isPlayingOrWillChangePlaymode);
+                _terraceError = null;
+            }
+            catch (Exception e) { _terraceError = e.Message; }
+        }
+
+        private void DrawNativeTerracePreviewButton(int i)
+        {
+            using (new EditorGUI.DisabledScope(IsBusy || i < 0 || !TerracesCurrent || EditorApplication.isPlayingOrWillChangePlaymode))
+                if (HydrologyButton("Inspect selected area in 3D")) OpenNativeTerracePreview(i);
         }
 
         private void DrawTerraceSample(int i)
@@ -904,6 +942,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Coastal reach", t.CoastalReachAt(i).ToString());
             DrawInspectorMetric("Floor mode", t.CoastalPlannedAt(i) ? "Coast" : t.PlannedAt(i) ? "Valley" : "None");
             DrawInspectorMetric("Mixed shoreline anchor", (b.IsMixed && t.CoastalReachAt(i)).ToString());
+            DrawNativeTerracePreviewButton(i);
             if (b.LandUnits == 0 || !float.IsFinite(b.MeanHeight)) { HydrologyCaption("No terrestrial elevation evidence."); return; }
             DrawInspectorMetric("Original / proposed", $"{b.MeanHeight:F2} / {t.HeightAt(i):F2} m");
             DrawInspectorMetric("Actual cut", $"{t.CutAt(i):F2} m");

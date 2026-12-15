@@ -1,0 +1,356 @@
+using System;
+using System.Collections.Generic;
+using Game.Editor.WorldEditorV2.Data;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Game.Editor.WorldEditorV2.UI
+{
+    internal sealed class NativeTerracePreviewWindow : EditorWindow
+    {
+        private static readonly int[] EXTENTS = { 512, 1024, 2048 };
+        private WorldEditorV2Window _owner;
+        private ValleyTerraceProposal _proposal;
+        private Func<bool> _isCurrent;
+        private NativeTerraceSurface _surface;
+        private PreviewRenderUtility _preview;
+        private Material[] _materials;
+        private Mesh _originalMesh, _proposedMesh;
+        private int _cell, _extent;
+        private bool _showProposed = true;
+        private bool _frameOnRepaint;
+        private float _yaw = 45f, _pitch = 35f, _distance, _radius;
+        private Vector3 _target;
+        private Bounds _bounds;
+        private string _error;
+        private Metrics _metrics;
+        private string _generation;
+        private Vector2 _metricsScroll;
+        private float _previewAspect = 1f;
+
+        private sealed class Metrics
+        {
+            internal int X, Z, Width, Depth, Cells;
+            internal long LandVertices, Changed;
+            internal double OriginalMin = double.PositiveInfinity, OriginalMax = double.NegativeInfinity;
+            internal double ProposedMin = double.PositiveInfinity, ProposedMax = double.NegativeInfinity;
+            internal double MaxCut, AllArea, BeforeArea, AfterArea, GainedArea, LostArea;
+            internal double TargetMean, RealizedMean, MaxMeanError;
+        }
+
+        internal static NativeTerracePreviewWindow Open(WorldEditorV2Window owner,
+            ValleyTerraceProposal proposal, int cell, Func<bool> isCurrent)
+        {
+            var window = CreateInstance<NativeTerracePreviewWindow>();
+            try
+            {
+                window._owner = owner; window._proposal = proposal; window._cell = cell;
+                window._generation = owner.NativeTerraceGeneration;
+                window._isCurrent = isCurrent; window._surface = new NativeTerraceSurface(proposal);
+                window.titleContent = new GUIContent($"Terrace cell {cell}");
+                window.minSize = new Vector2(720f, 480f);
+                window.Initialize();
+                window.Show();
+                return window;
+            }
+            catch
+            {
+                window.Close();
+                if (window != null) DestroyImmediate(window);
+                throw;
+            }
+        }
+
+        private void Initialize()
+        {
+            var shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null) throw new InvalidOperationException("The URP Lit shader is unavailable. Enable the project's Universal Render Pipeline before opening the terrace preview.");
+            _materials = new Material[3];
+            var colours = new[] { new Color(.50f, .65f, .43f), new Color(.25f, .49f, .65f), new Color(.64f, .59f, .47f) };
+            for (var i = 0; i < _materials.Length; i++)
+            {
+                _materials[i] = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+                _materials[i].SetColor("_BaseColor", colours[i]);
+                _materials[i].SetFloat("_Smoothness", .05f);
+            }
+            _preview = new PreviewRenderUtility();
+            _preview.camera.fieldOfView = 40f;
+            _preview.camera.orthographic = false;
+            _preview.lights[0].intensity = 1.15f;
+            _preview.lights[0].transform.rotation = Quaternion.Euler(45f, 35f, 0f);
+            _preview.lights[1].intensity = .45f;
+            _preview.lights[1].transform.rotation = Quaternion.Euler(340f, 220f, 0f);
+            _preview.ambientColor = new Color(.32f, .32f, .32f);
+            var spacing = _surface.Grid.Spacing;
+            var extent = 512;
+            if (1024 / spacing + 1 <= 513) extent = 1024;
+            Rebuild(extent);
+        }
+
+        private static void DestroyMesh(Mesh mesh)
+        {
+            if (mesh != null) DestroyImmediate(mesh);
+        }
+
+        private void Rebuild(int extent)
+        {
+            var m = _proposal.Input.Input.Morphology; var grid = _surface.Grid;
+            var cellsX = Math.Min(m.Width, extent / TerrainMorphology.CELL_SIZE);
+            var cellsZ = Math.Min(m.Depth, extent / TerrainMorphology.CELL_SIZE);
+            var cx0 = Math.Clamp(_cell % m.Width - cellsX / 2, 0, m.Width - cellsX);
+            var cz0 = Math.Clamp(_cell / m.Width - cellsZ / 2, 0, m.Depth - cellsZ);
+            var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
+            var x = cx0 * k; var z = cz0 * k;
+            var width = cellsX * k + 1; var depth = cellsZ * k + 1;
+            var count = checked(width * depth);
+            var original = new float[count]; var proposed = new float[count]; var types = new byte[count];
+            _surface.ReadRegion(x, z, width, depth, original, proposed, types);
+            var metrics = Measure(original, proposed, types, x, z, width, depth, cellsX, cellsZ, cx0, cz0, k);
+            double min = double.PositiveInfinity, max = double.NegativeInfinity;
+            for (var i = 0; i < count; i++)
+            {
+                min = Math.Min(min, Math.Min(original[i], proposed[i]));
+                max = Math.Max(max, Math.Max(original[i], proposed[i]));
+            }
+            var origin = (min + max) * .5d;
+            var triangles = new[] { new List<int>(), new List<int>(), new List<int>() };
+            for (var j = 0; j < depth - 1; j++)
+            for (var i = 0; i < width - 1; i++)
+            {
+                var a = j * width + i; var b = a + 1; var c = a + width; var d = c + 1;
+                AddTriangle(triangles, types, a, c, b);
+                AddTriangle(triangles, types, b, c, d);
+            }
+            Mesh before = null, after = null;
+            try
+            {
+                before = BuildMesh(original, width, depth, grid.Spacing, origin, triangles);
+                after = BuildMesh(proposed, width, depth, grid.Spacing, origin, triangles);
+                var bounds = before.bounds; bounds.Encapsulate(after.bounds);
+                var oldBefore = _originalMesh; var oldAfter = _proposedMesh;
+                _originalMesh = before; _proposedMesh = after; before = after = null;
+                _bounds = bounds; _target = bounds.center; _radius = Mathf.Max(1f, bounds.extents.magnitude);
+                _metrics = metrics; _extent = extent; _error = null;
+                _frameOnRepaint = true;
+                DestroyMesh(oldBefore); DestroyMesh(oldAfter);
+            }
+            finally { DestroyMesh(before); DestroyMesh(after); }
+        }
+
+        private static void AddTriangle(List<int>[] triangles, byte[] types, int a, int b, int c)
+        {
+            var type = types[a];
+            var group = type == types[b] && type == types[c]
+                ? type == CoastlineConditionedFields.LAND ? 0 : 1 : 2;
+            triangles[group].Add(a); triangles[group].Add(b); triangles[group].Add(c);
+        }
+
+        private static Mesh BuildMesh(float[] heights, int width, int depth, int spacing, double origin, List<int>[] triangles)
+        {
+            var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave, indexFormat = IndexFormat.UInt32 };
+            try
+            {
+                var vertices = new Vector3[heights.Length];
+                for (var z = 0; z < depth; z++)
+                    for (var x = 0; x < width; x++)
+                        vertices[z * width + x] = new Vector3((float)((x - (width - 1) / 2d) * spacing),
+                            (float)(heights[z * width + x] - origin), (float)((z - (depth - 1) / 2d) * spacing));
+                mesh.vertices = vertices; mesh.subMeshCount = 3;
+                for (var i = 0; i < 3; i++) mesh.SetTriangles(triangles[i], i);
+                mesh.RecalculateNormals(); mesh.RecalculateBounds();
+                return mesh;
+            }
+            catch { DestroyMesh(mesh); throw; }
+        }
+
+        private Metrics Measure(float[] original, float[] proposed, byte[] types, int x, int z,
+            int width, int depth, int cellsX, int cellsZ, int cx0, int cz0, int k)
+        {
+            var result = new Metrics { X = x, Z = z, Width = width, Depth = depth };
+            var spacing = _surface.Grid.Spacing; var land = CoastlineConditionedFields.LAND;
+            for (var i = 0; i < original.Length; i++)
+            {
+                if (types[i] != land) continue;
+                result.LandVertices++;
+                var cut = (double)original[i] - proposed[i];
+                if (cut > .001d) result.Changed++;
+                result.MaxCut = Math.Max(result.MaxCut, cut);
+                result.OriginalMin = Math.Min(result.OriginalMin, original[i]);
+                result.OriginalMax = Math.Max(result.OriginalMax, original[i]);
+                result.ProposedMin = Math.Min(result.ProposedMin, proposed[i]);
+                result.ProposedMax = Math.Max(result.ProposedMax, proposed[i]);
+            }
+            var triangleArea = spacing * (double)spacing / 2000000d;
+            var goal = _proposal.Input.GradePercent;
+            void Triangle(int a, int b, int c, int right)
+            {
+                if (types[a] != land || types[b] != land || types[c] != land) return;
+                double Slope(float[] heights)
+                {
+                    var dx = ((double)heights[a] - heights[right]) / spacing;
+                    var dz = ((double)heights[b] - heights[right]) / spacing;
+                    return 100d * Math.Sqrt(dx * dx + dz * dz);
+                }
+                var before = Slope(original) <= goal; var after = Slope(proposed) <= goal;
+                result.AllArea += triangleArea;
+                if (before) result.BeforeArea += triangleArea;
+                if (after) result.AfterArea += triangleArea;
+                if (after && !before) result.GainedArea += triangleArea;
+                if (before && !after) result.LostArea += triangleArea;
+            }
+            for (var j = 0; j < depth - 1; j++)
+            for (var i = 0; i < width - 1; i++)
+            {
+                var a = j * width + i; var b = a + 1; var c = a + width; var d = c + 1;
+                Triangle(b, c, a, a); Triangle(c, b, d, d);
+            }
+            var m = _proposal.Input.Input.Morphology;
+            double targetSum = 0d, realizedSum = 0d, totalUnits = 0d;
+            for (var cz = 0; cz < cellsZ; cz++)
+            for (var cx = 0; cx < cellsX; cx++)
+            {
+                var coarse = (cz0 + cz) * m.Width + cx0 + cx;
+                var target = _proposal.CutAt(coarse);
+                if (target <= 0d) continue;
+                double sum = 0d; long units = 0;
+                for (var j = 0; j <= k; j++)
+                for (var i = 0; i <= k; i++)
+                {
+                    var p = (cz * k + j) * width + cx * k + i;
+                    if (types[p] != land) continue;
+                    var weight = (i == 0 || i == k ? 1 : 2) * (j == 0 || j == k ? 1 : 2);
+                    units += weight; sum += weight * ((double)original[p] - proposed[p]);
+                }
+                if (units == 0) continue;
+                var mean = sum / units;
+                result.Cells++; totalUnits += units; targetSum += target * units; realizedSum += sum;
+                result.MaxMeanError = Math.Max(result.MaxMeanError, Math.Abs(target - mean));
+            }
+            if (totalUnits > 0d) { result.TargetMean = targetSum / totalUnits; result.RealizedMean = realizedSum / totalUnits; }
+            return result;
+        }
+
+        private void Update()
+        {
+            if (_isCurrent != null && (_owner == null || !_isCurrent())) Close();
+        }
+
+        private void OnDisable()
+        {
+            _isCurrent = null; _owner = null; _proposal = null; _surface = null;
+            DestroyMesh(_originalMesh); DestroyMesh(_proposedMesh);
+            _originalMesh = _proposedMesh = null;
+            if (_materials != null)
+                foreach (var material in _materials) if (material != null) DestroyImmediate(material);
+            _materials = null;
+            if (_preview != null) { _preview.Cleanup(); _preview = null; }
+        }
+
+        private void ResetCamera(float aspect)
+        {
+            _yaw = 45f; _pitch = 35f;
+            var vertical = 20f * Mathf.Deg2Rad;
+            var horizontal = Mathf.Atan(Mathf.Tan(vertical) * Mathf.Max(.01f, aspect));
+            _distance = _radius / Mathf.Sin(Mathf.Min(vertical, horizontal)) * 1.25f;
+        }
+
+        private void OnGUI()
+        {
+            if (_isCurrent == null || _owner == null || !_isCurrent()) { Close(); return; }
+            var spacing = _surface.Grid.Spacing;
+            var extents = new List<int>(); var labels = new List<string>();
+            foreach (var extent in EXTENTS)
+                if (extent / spacing + 1 <= 513) { extents.Add(extent); labels.Add($"{extent} m"); }
+            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+            var selected = extents.IndexOf(_extent);
+            var choice = EditorGUILayout.Popup(selected, labels.ToArray(), EditorStyles.toolbarPopup, GUILayout.Width(100f));
+            if (choice != selected && choice >= 0)
+            {
+                try { Rebuild(extents[choice]); }
+                catch (Exception e) { _error = e.Message; }
+            }
+            _showProposed = GUILayout.Toolbar(_showProposed ? 1 : 0, new[] { "Original", "Reconstructed" }, EditorStyles.toolbarButton) == 1;
+            if (GUILayout.Button("Reset view", EditorStyles.toolbarButton, GUILayout.Width(85f))) ResetCamera(_previewAspect);
+            EditorGUILayout.EndHorizontal();
+            if (!string.IsNullOrEmpty(_error)) EditorGUILayout.HelpBox(_error, MessageType.Error);
+            EditorGUILayout.BeginHorizontal();
+            var rect = GUILayoutUtility.GetRect(100f, 10000f, 100f, 10000f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            DrawPreview(rect);
+            _metricsScroll = EditorGUILayout.BeginScrollView(_metricsScroll, GUILayout.Width(255f));
+            DrawMetrics();
+            EditorGUILayout.EndScrollView();
+            EditorGUILayout.EndHorizontal();
+        }
+
+        private void DrawPreview(Rect rect)
+        {
+            var e = Event.current;
+            if (rect.Contains(e.mousePosition) && e.type == EventType.MouseDrag && e.button == 0)
+            {
+                _yaw += e.delta.x * .4f; _pitch = Mathf.Clamp(_pitch - e.delta.y * .4f, 10f, 85f);
+                e.Use(); Repaint();
+            }
+            if (rect.Contains(e.mousePosition) && e.type == EventType.ScrollWheel)
+            {
+                _distance = Mathf.Clamp(_distance * Mathf.Exp(e.delta.y * .08f), _radius * .25f, _radius * 10f);
+                e.Use(); Repaint();
+            }
+            if (e.type != EventType.Repaint || rect.width <= 0f || rect.height <= 0f) return;
+            _previewAspect = rect.width / rect.height;
+            if (_frameOnRepaint)
+            {
+                ResetCamera(_previewAspect);
+                _frameOnRepaint = false;
+            }
+            var camera = _preview.camera;
+            var rotation = Quaternion.Euler(_pitch, _yaw, 0f);
+            camera.transform.rotation = rotation; camera.transform.position = _target - rotation * Vector3.forward * _distance;
+            camera.nearClipPlane = Mathf.Max(.05f, _distance - _radius * 2f);
+            camera.farClipPlane = _distance + _radius * 3f + 100f;
+            var begun = false;
+            try
+            {
+                _preview.BeginPreview(rect, GUIStyle.none); begun = true;
+                var mesh = _showProposed ? _proposedMesh : _originalMesh;
+                for (var i = 0; i < 3; i++) _preview.DrawMesh(mesh, Matrix4x4.identity, _materials[i], i);
+                _preview.Render(true);
+            }
+            finally { if (begun) _preview.EndAndDrawPreview(rect); }
+        }
+
+        private void DrawMetrics()
+        {
+            var m = _metrics; var grid = _surface.Grid;
+            EditorGUILayout.LabelField($"Selected cell {_cell}", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Applied generation", _generation);
+            EditorGUILayout.LabelField($"Cut {_proposal.MaximumCut:F0} m; transition {_proposal.TransitionPercent:F1}%");
+            EditorGUILayout.LabelField($"Inland width {_proposal.MinimumWidth} m; grade {_proposal.Input.GradePercent:F1}%");
+            EditorGUILayout.LabelField($"Sample spacing: {grid.Spacing} m");
+            EditorGUILayout.LabelField($"X: {grid.MinX + m.X * (double)grid.Spacing:N0} to {grid.MinX + (m.X + m.Width - 1) * (double)grid.Spacing:N0} m");
+            EditorGUILayout.LabelField($"Z: {grid.MinZ + m.Z * (double)grid.Spacing:N0} to {grid.MinZ + (m.Z + m.Depth - 1) * (double)grid.Spacing:N0} m");
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField($"Land vertices: {m.LandVertices:N0}");
+            EditorGUILayout.LabelField($"Changed vertices: {m.Changed:N0}");
+            EditorGUILayout.LabelField($"Largest realized cut: {m.MaxCut:F2} m");
+            if (m.LandVertices != 0)
+            {
+                EditorGUILayout.LabelField($"Original land: {m.OriginalMin:F1} to {m.OriginalMax:F1} m");
+                EditorGUILayout.LabelField($"Reconstructed: {m.ProposedMin:F1} to {m.ProposedMax:F1} m");
+            }
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField($"All-land triangles: {m.AllArea:F3} km²");
+            EditorGUILayout.LabelField($"Gentle before / after: {m.BeforeArea:F3} / {m.AfterArea:F3} km²");
+            EditorGUILayout.LabelField($"Gentle gained / lost: {m.GainedArea:F3} / {m.LostArea:F3} km²");
+            EditorGUILayout.LabelField($"Native triangle slope goal: {_proposal.Input.GradePercent:F1}%");
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField($"Assessed modified cells: {m.Cells:N0}");
+            EditorGUILayout.LabelField(m.Cells == 0 ? "Mean cut transfer: N/A" : $"Mean target / realized: {m.TargetMean:F2} / {m.RealizedMean:F2} m");
+            EditorGUILayout.LabelField(m.Cells == 0 ? "Maximum mean error: N/A" : $"Maximum mean error: {m.MaxMeanError:F2} m");
+            EditorGUILayout.Space();
+            EditorGUILayout.HelpBox("Conservative cut transfer; original fine relief retained. Native grade and mean lowering may differ from the 32 m proposal.", MessageType.None);
+            EditorGUILayout.LabelField("Green-grey: land; blue: water-class terrain; tan: mixed", EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.LabelField("Blue shows terrain geometry, not a water surface.", EditorStyles.wordWrappedMiniLabel);
+        }
+    }
+}
