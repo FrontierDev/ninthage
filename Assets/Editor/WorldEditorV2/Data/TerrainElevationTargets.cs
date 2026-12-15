@@ -20,16 +20,107 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int MAX_FIT_SIDE = 128;
         private const byte OUTER_EDGE = 1, BAND_EDGE = 2, BAND_MARGIN = 4;
 
+        private const double SECTION_LIMIT = 2048d;
+        private const double BEARING_RADIUS = 128d;
+        private const double WALL_RUN = 64d;
+        private const double WALL_GRADE = 0.21255656167d; // tan(12 degrees)
+        private const int RAY_CAPACITY = 2 * 64 + 8;
+        private const int MAX_BRIDGE_STEPS = 16;
+        private const byte MEASURED_WALL = 8;
+
+        internal enum SideStop : byte
+        {
+            Invalid, Wall, Crest, Barrier, Water, Disconnected, Edge, Limit, AxisMismatch
+        }
+
+        internal readonly struct CrossSection
+        {
+            internal readonly double NormalX, NormalZ, LeftWidth, RightWidth, LeftObserved, RightObserved;
+            internal readonly SideStop LeftStop, RightStop;
+
+            internal CrossSection(double nx, double nz, double left, double right,
+                double leftObserved, double rightObserved, SideStop leftStop, SideStop rightStop)
+            {
+                NormalX = nx;
+                NormalZ = nz;
+                LeftWidth = left;
+                RightWidth = right;
+                LeftObserved = leftObserved;
+                RightObserved = rightObserved;
+                LeftStop = leftStop;
+                RightStop = rightStop;
+            }
+
+            internal bool Valid => NormalX != 0d || NormalZ != 0d;
+        }
+
+        private readonly struct RayCell
+        {
+            internal readonly int Index;
+            internal readonly double Entry, Exit, Height;
+            internal double Distance => (Entry + Exit) * 0.5d;
+            internal RayCell(int index, double entry, double exit, double height)
+            {
+                Index = index;
+                Entry = entry;
+                Exit = exit;
+                Height = height;
+            }
+        }
+
+        private readonly struct RayResult
+        {
+            internal readonly int ObservedCount, AcceptedCount;
+            internal readonly double Observed, Width, Floor;
+            internal readonly SideStop Stop;
+
+            internal RayResult(int observedCount, int acceptedCount, double observed,
+                double width, double floor, SideStop stop)
+            {
+                ObservedCount = observedCount;
+                AcceptedCount = acceptedCount;
+                Observed = observed;
+                Width = width;
+                Floor = floor;
+                Stop = stop;
+            }
+        }
+
+        internal readonly struct CrossPoint
+        {
+            internal readonly double Distance, Height;
+            internal CrossPoint(double distance, double height)
+            {
+                Distance = distance;
+                Height = height;
+            }
+        }
+
+        private readonly CrossSection[] _sections;
+        internal CrossSection GetCrossSection(int slot) => _sections[slot];
+        internal int SectionCount { get; private set; }
+        internal int InvalidSections { get; private set; }
+        internal int TwoWallSections { get; private set; }
+        internal int OneWallSections { get; private set; }
+        internal int NoWallSections { get; private set; }
+        internal int LimitSides { get; private set; }
+        internal int MismatchSides { get; private set; }
+        internal int MatchedOceanReaches { get; private set; }
+        internal int SkippedBridges { get; private set; }
+        internal long AxisReferenceUnits { get; private set; }
+        internal long DisconnectedSweepUnits { get; private set; }
+
+        private static bool WallFound(SideStop stop) => stop == SideStop.Wall || stop == SideStop.Crest;
+
         internal enum ValleyForm : byte
         {
-            None, MainFloor, Shelf, LowerSide, Coastal
+            None, MainFloor, Shelf, LowerSide, Coastal, AxisReference
         }
 
         private readonly int[] _formAxis, _bandBySlot;
         private readonly byte[] _form, _formEdges;
 
         internal long EnvelopeUnits { get; private set; }
-        internal long UnclaimedFormUnits { get; private set; }
         internal long EnvelopeFloorUnits { get; private set; }
         internal long EnvelopeShelfUnits { get; private set; }
         internal long EnvelopeSideUnits { get; private set; }
@@ -50,8 +141,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal bool IsBandMargin(int index) => (_formEdges[index] & BAND_MARGIN) != 0;
 
         private bool SameFormBand(int a, int b)
-            => FormBand(a) == FormBand(b)
-                && (FormAt(a) == ValleyForm.Shelf) == (FormAt(b) == ValleyForm.Shelf);
+            => FormBand(a) == FormBand(b);
 
         private bool FormFloor(int i)
         {
@@ -261,7 +351,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly Profile[] _profiles;
         private readonly long[] _areaBySurface = new long[5];
 
-        internal long ResultBytes => 36L * _canonical.Length + 39L * _axis.Length
+        internal long ResultBytes => 92L * _canonical.Length + 39L * _axis.Length
             + 48L * _profiles.Length + 4L * _profilePreview.Length
             + 96L * _terraces.Capacity + 40L;
 
@@ -293,6 +383,7 @@ namespace Game.Editor.WorldEditorV2.Data
             _usable = new byte[n];
             _formAxis = new int[n];
             _bandBySlot = new int[count];
+            _sections = new CrossSection[count];
             _form = new byte[n];
             _formEdges = new byte[n];
             Array.Fill(_beforeGrade, float.NaN);
@@ -333,7 +424,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var g = morphology.Input.Grid;
             return checked(208L * morphology.Width * morphology.Depth
-                + 96L * network.SelectedSamples + 128L * network.SegmentCount
+                + 160L * network.SelectedSamples + 128L * network.SegmentCount
                 + 56L * g.PreviewWidth * g.PreviewDepth + 128L * 1024L * 1024L);
         }
 
@@ -530,31 +621,306 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        private bool LowEvidence(int i, int scale)
+        private void AxisPosition(int slot, out double x, out double z)
         {
-            var v = Morphology.GetScale(i, scale);
-            return v.Valid && v.RelativeHeight <= -Morphology.Applied.MinimumRelief * (1 << scale)
-                && v.Position <= -Morphology.Applied.PositionStrength;
+            var g = Morphology.Input.Grid;
+            var index = _canonical[slot];
+            x = g.MinX + index % g.Width * (double)g.Spacing;
+            z = g.MinZ + index / g.Width * (double)g.Spacing;
         }
 
-        private ValleyForm EligibleForm(int i)
+        private bool SectionNormal(ValleyNetwork.Segment s, int slot, int lo, int hi,
+            out double nx, out double nz)
         {
-            var b = Morphology.GetCell(i);
-            if (!b.HasConnectedLand || b.LandUnits == 0) return ValleyForm.None;
-            var c = Coast.GetCell(i);
-            if (c.Kind == TerrainMorphology.Landform.ValleyLowland) return ValleyForm.MainFloor;
-            if (c.Kind == TerrainMorphology.Landform.CoastalLowland)
-                return c.CoastKind == 1 || c.CoastKind == 4 ? ValleyForm.Coastal : ValleyForm.None;
+            AxisPosition(lo, out var ax, out var az);
+            AxisPosition(hi, out var bx, out var bz);
+            var dx = bx - ax;
+            var dz = bz - az;
+            if (dx == 0d && dz == 0d)
+            {
+                var next = slot + 1 < s.First + s.Count ? slot + 1
+                    : s.DownstreamID > 0 ? Network.GetSegment(s.DownstreamID).First : -1;
+                var previous = slot > s.First ? slot - 1 : -1;
+                AxisPosition(slot, out ax, out az);
+                if (next >= 0)
+                {
+                    AxisPosition(next, out bx, out bz);
+                    dx = bx - ax;
+                    dz = bz - az;
+                }
+                else if (previous >= 0)
+                {
+                    AxisPosition(previous, out bx, out bz);
+                    dx = ax - bx;
+                    dz = az - bz;
+                }
+            }
+            var length = Math.Sqrt(dx * dx + dz * dz);
+            if (length <= 0d)
+            {
+                nx = nz = 0d;
+                return false;
+            }
+            // Left when looking downstream, in world X/Z coordinates.
+            nx = -dz / length;
+            nz = dx / length;
+            return true;
+        }
 
-            if (!float.IsFinite(b.SlopeDegrees) || b.SlopeDegrees > Morphology.Applied.GentleDegrees)
-                return ValleyForm.None;
-            if (c.Kind == TerrainMorphology.Landform.Plain && (LowEvidence(i, 1) || LowEvidence(i, 2)))
-                return ValleyForm.MainFloor;
-            if (c.Kind == TerrainMorphology.Landform.ElevatedBench && LowEvidence(i, 2))
-                return ValleyForm.Shelf;
-            if (c.Kind == TerrainMorphology.Landform.ValleySide && (LowEvidence(i, 1) || LowEvidence(i, 2)))
-                return ValleyForm.LowerSide;
-            return ValleyForm.None;
+        private byte MouthKind(ValleyNetwork.Segment s)
+        {
+            if (s.DownstreamID != 0 || s.TerminalDirection != DrainageFields.OCEAN_OUTLET)
+                return 0;
+            var terminal = _canonical[s.First + s.Count - 1];
+            var c = Coast.GetCell(AnalysisCell(terminal));
+            if (c.MouthIndex != terminal || c.MouthCrossingIndex < 0 || c.MouthFrontage < 0)
+                return 0;
+            Coast.Profiles.GetAppliedCrossing(Coast.Coast.Plan, c.MouthCrossingIndex,
+                out _, out _, out var kind, out _);
+            return kind == 1 || kind == 4 ? kind : (byte)0;
+        }
+
+        private double MouthWindow(ValleyNetwork.Segment s, int slot, byte kind)
+        {
+            var length = kind == 4 ? 1024d : kind == 1 ? 512d : 0d;
+            return length > 0d && _distance[s.First + s.Count - 1] - _distance[slot] <= length
+                ? length : 0d;
+        }
+
+        private bool CoastalSupport(int i, double distance, byte mouthKind, double mouthWindow)
+        {
+            if (mouthWindow <= 0d || distance > mouthWindow) return false;
+            var b = Morphology.GetCell(i);
+            var c = Coast.GetCell(i);
+            return c.Kind == TerrainMorphology.Landform.CoastalLowland && c.CoastKind == mouthKind
+                && b.MeanHeight <= Coast.Coast.Applied.Sea + (mouthKind == 4 ? 24d : 12d);
+        }
+
+        private bool OpenLowEvidence(int i)
+        {
+            for (var scale = 1; scale <= 2; scale++)
+            {
+                var v = Morphology.GetScale(i, scale);
+                if (v.Valid && v.RelativeHeight <= -0.5d * Morphology.Applied.MinimumRelief * (1 << scale)
+                    && v.Position <= -0.5d * Morphology.Applied.PositionStrength)
+                    return true;
+            }
+            return false;
+        }
+
+        private RayResult TraceSide(double x, double z, double dx, double dz,
+            byte mouthKind, double mouthWindow, RayCell[] ray)
+        {
+            var i = Morphology.CellAt(x, z);
+            if (i < 0) return default;
+            var center = Morphology.GetCell(i);
+            if (!center.HasConnectedLand || !float.IsFinite(center.MeanHeight)) return default;
+            var g = Morphology.Input.Grid;
+            var w = Morphology.Width;
+            var cx = i % w;
+            var cz = i / w;
+            var size = (double)TerrainMorphology.CELL_SIZE;
+            var sx = Math.Sign(dx);
+            var sz = Math.Sign(dz);
+            var tx = sx == 0 ? double.PositiveInfinity
+                : Math.Max(0d, (g.MinX + (cx + (sx > 0 ? 1 : 0)) * size - x) / dx);
+            var tz = sz == 0 ? double.PositiveInfinity
+                : Math.Max(0d, (g.MinZ + (cz + (sz > 0 ? 1 : 0)) * size - z) / dz);
+            var stepX = sx == 0 ? double.PositiveInfinity : size / Math.Abs(dx);
+            var stepZ = sz == 0 ? double.PositiveInfinity : size / Math.Abs(dz);
+
+            var t = 0d;
+            var count = 0;
+            var confirmed = 0;
+            var floor = (double)center.MeanHeight;
+            var relief = Math.Max(12d, Morphology.Applied.MinimumRelief);
+            var drop = Math.Max(16d, 2d * Morphology.Applied.MinimumRelief);
+            var stop = SideStop.Limit;
+
+            while (count < ray.Length)
+            {
+                var b = Morphology.GetCell(i);
+                var h = (double)b.MeanHeight;
+                var end = Math.Min(SECTION_LIMIT, Math.Min(tx, tz));
+                if (t <= 64d) floor = Math.Min(floor, h);
+                ray[count++] = new RayCell(i, t, end, h);
+                var k = count - 1;
+                if (k > 0)
+                {
+                    var hard = b.Kind == TerrainMorphology.Landform.RidgeOrSummit
+                        || b.Kind == TerrainMorphology.Landform.SteepSlope;
+                    if (hard)
+                    {
+                        if (h - floor >= relief)
+                        {
+                            stop = SideStop.Crest;
+                            confirmed = k; // exclude the confirming ridge/steep cell
+                        }
+                        else stop = SideStop.Barrier;
+                        break;
+                    }
+                    if (t > 32d && h < center.MeanHeight - drop)
+                    {
+                        stop = SideStop.AxisMismatch;
+                        break;
+                    }
+
+                    // Closest earlier positive-length observation at least WALL_RUN away.
+                    if (end > t)
+                    {
+                        var q = k - 1;
+                        while (q >= 0 && (ray[q].Exit <= ray[q].Entry
+                            || ray[k].Distance - ray[q].Distance < WALL_RUN)) q--;
+                        if (q >= 0)
+                        {
+                            var distance = ray[k].Distance - ray[q].Distance;
+                            var rise = h - ray[q].Height;
+                            if (rise >= relief && rise >= WALL_GRADE * distance && h - floor >= relief)
+                            {
+                                var rising = 0;
+                                var sustained = true;
+                                var last = ray[q].Height;
+                                for (var p = q + 1; p <= k; p++)
+                                {
+                                    if (ray[p].Exit <= ray[p].Entry) continue;
+                                    var delta = ray[p].Height - last;
+                                    if (delta < -2d) sustained = false;
+                                    if (delta > 0.5d) rising++;
+                                    last = ray[p].Height;
+                                }
+                                if (sustained && rising >= 2)
+                                {
+                                    stop = SideStop.Wall;
+                                    // Include the onset and first shoulder, not the high confirming wall.
+                                    confirmed = Math.Min(k, q + 2);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (end >= SECTION_LIMIT) break;
+                var crossX = tx <= tz;
+                var direction = crossX ? (sx > 0 ? 0 : 2) : (sz > 0 ? 1 : 3);
+                var j = FormNeighbour(i, direction);
+                if (j < 0)
+                {
+                    stop = SideStop.Edge;
+                    break;
+                }
+                var next = Morphology.GetCell(j);
+                if (next.LandUnits == 0)
+                {
+                    stop = SideStop.Water;
+                    break;
+                }
+                if (!next.HasConnectedLand || !float.IsFinite(next.MeanHeight)
+                    || !Morphology.CanConnect(i, j, direction))
+                {
+                    stop = SideStop.Disconnected;
+                    break;
+                }
+                t = end;
+                i = j;
+                if (crossX) tx += stepX;
+                else tz += stepZ;
+            }
+
+            // If no enclosing rise was observed, do not silently treat the search bound
+            // or a broad preclassified coastal plain as a wall. A limited continuous
+            // evidence-supported lowland prefix is an OPEN boundary.
+            var accepted = confirmed;
+            if (accepted == 0 && count > 0)
+            {
+                accepted = 1;
+                var limit = Math.Max(4d, Morphology.Applied.MinimumRelief);
+                var gentle = Math.Tan(Morphology.Applied.GentleDegrees * Math.PI / 180d);
+                for (var p = 1; p < count; p++)
+                {
+                    var b = Morphology.GetCell(ray[p].Index);
+                    if (b.Kind == TerrainMorphology.Landform.RidgeOrSummit
+                        || b.Kind == TerrainMorphology.Landform.SteepSlope
+                        || ray[p].Height < center.MeanHeight - drop) break;
+                    var length = ray[p].Distance - ray[p - 1].Distance;
+                    if (length <= 0d)
+                    {
+                        // A corner touch cannot establish positive new width.
+                        // Keep it only as a connected step; following cell still must pass.
+                        accepted = p + 1;
+                        continue;
+                    }
+                    var coast = CoastalSupport(ray[p].Index, ray[p].Exit, mouthKind, mouthWindow);
+                    var low = Coast.GetCell(ray[p].Index).Kind != TerrainMorphology.Landform.CoastalLowland
+                        && OpenLowEvidence(ray[p].Index);
+                    if ((!coast && !low) || ray[p].Height > floor + limit
+                        || Math.Abs(ray[p].Height - ray[p - 1].Height) > gentle * length) break;
+                    accepted = p + 1;
+                }
+            }
+            return new RayResult(count, accepted, count > 0 ? ray[count - 1].Exit : 0d,
+                accepted > 0 ? ray[accepted - 1].Exit : 0d, floor, stop);
+        }
+
+        private ValleyForm ProfileForm(RayCell[] ray, RayResult result, int p,
+            byte mouthKind, double mouthWindow)
+        {
+            var c = ray[p];
+            if (CoastalSupport(c.Index, c.Exit, mouthKind, mouthWindow)) return ValleyForm.Coastal;
+            var lo = p;
+            var hi = p;
+            while (lo > 0 && c.Distance - ray[lo].Distance < 32d) lo--;
+            while (hi + 1 < result.AcceptedCount && ray[hi].Distance - c.Distance < 32d) hi++;
+            var span = ray[hi].Distance - ray[lo].Distance;
+            var min = c.Height;
+            var max = c.Height;
+            for (var k = lo; k <= hi; k++)
+            {
+                min = Math.Min(min, ray[k].Height);
+                max = Math.Max(max, ray[k].Height);
+            }
+            var gentle = Math.Tan(Morphology.Applied.GentleDegrees * Math.PI / 180d);
+            var grade = span > 0d ? (max - min) / span : double.PositiveInfinity;
+            if (c.Height <= result.Floor + Math.Max(4d, Morphology.Applied.MinimumRelief)
+                && grade <= gentle) return ValleyForm.MainFloor;
+            if (c.Height > result.Floor + Math.Max(4d, Morphology.Applied.MinimumRelief)
+                && span >= 48d && max - min <= 4d && grade <= gentle) return ValleyForm.Shelf;
+            return ValleyForm.LowerSide;
+        }
+
+        private void StampSide(int slot, RayCell[] ray, RayResult result,
+            byte mouthKind, double mouthWindow, double[] score)
+        {
+            if (result.AcceptedCount < 2) return; // reference-only axis handled separately
+            AxisPosition(slot, out var x, out var z);
+            for (var p = 0; p < result.AcceptedCount; p++)
+            {
+                var i = ray[p].Index;
+                var b = Morphology.GetCell(i);
+                var dx = b.LandX - x;
+                var dz = b.LandZ - z;
+                var distance = dx * dx + dz * dz;
+                var previous = _formAxis[i];
+                if (distance < score[i] || distance == score[i] && (previous == 0 || slot + 1 < previous))
+                {
+                    score[i] = distance;
+                    _formAxis[i] = slot + 1;
+                    _form[i] = (byte)ProfileForm(ray, result, p, mouthKind, mouthWindow);
+                }
+                if (p == result.AcceptedCount - 1 && WallFound(result.Stop))
+                    _formEdges[i] |= MEASURED_WALL;
+            }
+        }
+
+        private CrossSection TraceSection(int slot, double x, double z, double nx, double nz,
+            byte kind, double mouthWindow, RayCell[] ray, double[] score)
+        {
+            var left = TraceSide(x, z, nx, nz, kind, mouthWindow, ray);
+            StampSide(slot, ray, left, kind, mouthWindow, score);
+            var right = TraceSide(x, z, -nx, -nz, kind, mouthWindow, ray);
+            StampSide(slot, ray, right, kind, mouthWindow, score);
+            return new CrossSection(nx, nz, left.Width, right.Width, left.Observed, right.Observed,
+                left.Stop, right.Stop);
         }
 
         private int FormNeighbour(int i, int direction)
@@ -572,57 +938,150 @@ namespace Game.Editor.WorldEditorV2.Data
             };
         }
 
-        private void BuildValleyEnvelope()
+        private void SweepBetween(int a, int b, ValleyNetwork.Segment s, byte kind,
+            RayCell[] ray, double[] score)
         {
-            BuildBandStations();
+            var u = _sections[a];
+            var v = _sections[b];
+            if (!u.Valid || !v.Valid) return;
+            if (u.NormalX * v.NormalX + u.NormalZ * v.NormalZ < 0.25d)
+            {
+                SkippedBridges++;
+                return;
+            }
+            AxisPosition(a, out var ax, out var az);
+            AxisPosition(b, out var bx, out var bz);
+            double Length(double x, double z) => Math.Sqrt(x * x + z * z);
+            var left = Length(bx + v.NormalX * v.LeftWidth - ax - u.NormalX * u.LeftWidth,
+                bz + v.NormalZ * v.LeftWidth - az - u.NormalZ * u.LeftWidth);
+            var right = Length(bx - v.NormalX * v.RightWidth - ax + u.NormalX * u.RightWidth,
+                bz - v.NormalZ * v.RightWidth - az + u.NormalZ * u.RightWidth);
+            var steps = Math.Max(1, (int)Math.Ceiling(Math.Max(Length(bx - ax, bz - az),
+                Math.Max(left, right)) / 16d));
+            if (steps > MAX_BRIDGE_STEPS)
+            {
+                SkippedBridges++;
+                return;
+            }
+            for (var p = 1; p < steps; p++)
+            {
+                var t = p / (double)steps;
+                var nx = u.NormalX + t * (v.NormalX - u.NormalX);
+                var nz = u.NormalZ + t * (v.NormalZ - u.NormalZ);
+                var length = Length(nx, nz);
+                var slot = t <= 0.5d ? a : b;
+                var window = _segment[slot] == s.ID ? MouthWindow(s, slot, kind) : 0d;
+                TraceSection(slot, ax + t * (bx - ax), az + t * (bz - az),
+                    nx / length, nz / length, kind, window, ray, score);
+            }
+        }
+
+        private void BuildValleyEnvelope(int[] queue)
+        {
+            BuildBandStations(); // preserves actual _distance and existing band references
             var n = _form.Length;
-            var cost = new double[n];
-            Array.Fill(cost, double.PositiveInfinity);
-            var heap = new EnvelopeHeap(cost, _formAxis);
+            var score = new double[n];
+            Array.Fill(score, double.PositiveInfinity);
+            var ray = new RayCell[RAY_CAPACITY];
+
+            for (var id = 1; id <= Network.SegmentCount; id++)
+            {
+                var s = Network.GetSegment(id);
+                var first = s.First;
+                var end = first + s.Count - 1;
+                var kind = MouthKind(s);
+                if (kind != 0) MatchedOceanReaches++;
+                var lo = first;
+                var hi = first;
+                for (var slot = first; slot <= end; slot++)
+                {
+                    if ((slot & 255) == 0)
+                        Progress("Measure valley cross-sections", 0.35d + 0.08d * slot / Math.Max(1, _canonical.Length));
+                    while (lo < slot && _distance[slot] - _distance[lo] > BEARING_RADIUS) lo++;
+                    while (hi < end && _distance[hi + 1] - _distance[slot] <= BEARING_RADIUS) hi++;
+                    var b = Morphology.GetCell(AnalysisCell(_canonical[slot]));
+                    if (!b.HasConnectedLand || !SectionNormal(s, slot, lo, hi, out var nx, out var nz))
+                    {
+                        InvalidSections++;
+                        continue;
+                    }
+                    AxisPosition(slot, out var x, out var z);
+                    var section = TraceSection(slot, x, z, nx, nz, kind, MouthWindow(s, slot, kind), ray, score);
+                    _sections[slot] = section;
+                    SectionCount++;
+                    var walls = (WallFound(section.LeftStop) ? 1 : 0) + (WallFound(section.RightStop) ? 1 : 0);
+                    if (walls == 2) TwoWallSections++;
+                    else if (walls == 1) OneWallSections++;
+                    else NoWallSections++;
+                    if (section.LeftStop == SideStop.Limit) LimitSides++;
+                    if (section.RightStop == SideStop.Limit) LimitSides++;
+                    if (section.LeftStop == SideStop.AxisMismatch) MismatchSides++;
+                    if (section.RightStop == SideStop.AxisMismatch) MismatchSides++;
+                }
+            }
+
+            // All actual normals exist before junction sweeps.
+            for (var id = 1; id <= Network.SegmentCount; id++)
+            {
+                var s = Network.GetSegment(id);
+                var kind = MouthKind(s);
+                var end = s.First + s.Count - 1;
+                for (var slot = s.First; slot <= end; slot++)
+                {
+                    if ((slot & 255) == 0)
+                        Progress("Join successive measured profiles", 0.43d + 0.03d * slot / Math.Max(1, _canonical.Length));
+                    var next = slot < end ? slot + 1
+                        : s.DownstreamID > 0 ? Network.GetSegment(s.DownstreamID).First : -1;
+                    if (next >= 0) SweepBetween(slot, next, s, kind, ray, score);
+                }
+            }
+
+            // Reference cells are NOT counted as wall-supported valley floors.
+            // Prune any swept island that has no real shared-land path to a measured axis.
+            var seen = new byte[n];
+            var tail = 0;
             for (var i = 0; i < n; i++)
             {
-                if ((i & 65535) == 0) Progress("Admit valley landforms", 0.35d + 0.035d * i / n);
-                var form = EligibleForm(i);
-                _form[i] = (byte)form;
+                if ((i & 65535) == 0) Progress("Register actual valley references", 0.46d);
                 if (_axis[i] == 0) continue;
-                if (form == ValleyForm.None)
+                var b = Morphology.GetCell(i);
+                if (!b.HasConnectedLand)
                 {
                     UnclaimedAxisCells++;
                     continue;
                 }
-                ClaimedAxisCells++;
-                cost[i] = 0d;
+                if (_formAxis[i] == 0)
+                {
+                    _form[i] = (byte)ValleyForm.AxisReference;
+                    UnclaimedAxisCells++;
+                }
+                else ClaimedAxisCells++;
                 _formAxis[i] = _axis[i];
-                heap.PushOrDecrease(i);
+                seen[i] = 1;
+                queue[tail++] = i;
             }
-
-            var maxGrade = Math.Tan(Morphology.Applied.GentleDegrees * Math.PI / 180d);
-            var popped = 0;
-            while (heap.Count > 0)
+            for (var head = 0; head < tail; head++)
             {
-                if ((popped++ & 65535) == 0)
-                    Progress("Trace connected valley envelopes", 0.385d + 0.08d * popped / n);
-                var i = heap.Pop();
-                var a = Morphology.GetCell(i);
+                if ((head & 65535) == 0) Progress("Check measured envelope connectivity", 0.465d);
+                var i = queue[head];
                 for (var dir = 0; dir < 4; dir++)
                 {
                     var j = FormNeighbour(i, dir);
-                    if (j < 0 || _form[j] == 0 || !Morphology.CanConnect(i, j, dir)) continue;
-                    var b = Morphology.GetCell(j);
-                    var dx = b.LandX - a.LandX;
-                    var dz = b.LandZ - a.LandZ;
-                    var length = Math.Sqrt(dx * dx + dz * dz);
-                    var relief = Math.Abs((double)b.MeanHeight - a.MeanHeight);
-                    if (length <= 0d || relief > maxGrade * length) continue;
-                    var side = _form[j] == (byte)ValleyForm.LowerSide || _form[j] == (byte)ValleyForm.Shelf;
-                    var next = cost[i] + length * (side ? 1.5d : 1d) + 4d * relief;
-                    if (next > cost[j] || next == cost[j] && _formAxis[i] >= _formAxis[j]) continue;
-                    cost[j] = next;
-                    _formAxis[j] = _formAxis[i];
-                    heap.PushOrDecrease(j);
+                    if (j < 0 || seen[j] != 0 || _formAxis[j] == 0
+                        || !Morphology.CanConnect(i, j, dir)) continue;
+                    seen[j] = 1;
+                    queue[tail++] = j;
                 }
             }
-            // cost/heap are operation scratch; not retained as a second result.
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Discard disconnected sweep fragments", 0.468d);
+                if (_formAxis[i] == 0 || seen[i] != 0) continue;
+                DisconnectedSweepUnits += Morphology.GetCell(i).LandUnits;
+                _formAxis[i] = 0;
+                _form[i] = 0;
+                _formEdges[i] = 0;
+            }
         }
 
         private void MarkValleyBoundaries(int[] queue)
@@ -635,9 +1094,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 if ((i & 65535) == 0) Progress("Trace enclosing slopes and internal bands", 0.47d);
                 if (_form[i] == 0) continue;
                 var units = Morphology.GetCell(i).LandUnits;
-                if (_formAxis[i] == 0)
+                if (_formAxis[i] == 0) continue;
+                if (FormAt(i) == ValleyForm.AxisReference)
                 {
-                    UnclaimedFormUnits += units;
+                    AxisReferenceUnits += units;
                     continue;
                 }
                 EnvelopeUnits += units;
@@ -657,13 +1117,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var dir = 0; dir < 4; dir++)
                 {
                     var j = FormNeighbour(i, dir);
-                    if (j < 0 || _formAxis[j] == 0 || !Morphology.CanConnect(i, j, dir))
+                    if (j < 0 || _formAxis[j] == 0 || FormAt(j) == ValleyForm.AxisReference
+                        || !Morphology.CanConnect(i, j, dir))
                     {
                         _formEdges[i] |= OUTER_EDGE;
                         continue;
                     }
-                    // Lower-side class is context; only actual longitudinal or shelf
-                    // boundaries create internal terrace transitions.
                     if (!SameFormBand(i, j)) _formEdges[i] |= BAND_EDGE;
                 }
                 if ((_formEdges[i] & BAND_EDGE) == 0) continue;
@@ -679,7 +1138,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var dir = 0; dir < 4; dir++)
                 {
                     var j = FormNeighbour(i, dir);
-                    if (j < 0 || _formAxis[j] == 0 || !SameFormBand(i, j)
+                    if (j < 0 || _formAxis[j] == 0 || FormAt(j) == ValleyForm.AxisReference || !SameFormBand(i, j)
                         || !Morphology.CanConnect(i, j, dir)) continue;
                     _formEdges[j] |= BAND_MARGIN;
                 }
@@ -688,67 +1147,6 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 if ((i & 65535) == 0) Progress("Measure internal transition margins", 0.49d);
                 if (IsBandMargin(i)) MarginUnits += Morphology.GetCell(i).LandUnits;
-            }
-        }
-
-        private sealed class EnvelopeHeap
-        {
-            private readonly double[] _cost;
-            private readonly int[] _source, _heap, _position;
-            internal int Count { get; private set; }
-
-            internal EnvelopeHeap(double[] cost, int[] source)
-            {
-                _cost = cost;
-                _source = source;
-                _heap = new int[cost.Length];
-                _position = new int[cost.Length];
-            }
-
-            private bool Less(int a, int b)
-            {
-                if (_cost[a] != _cost[b]) return _cost[a] < _cost[b];
-                if (_source[a] != _source[b]) return _source[a] < _source[b];
-                return a < b;
-            }
-
-            private void Put(int pos, int vertex)
-            {
-                _heap[pos] = vertex;
-                _position[vertex] = pos + 1;
-            }
-
-            internal void PushOrDecrease(int vertex)
-            {
-                var pos = _position[vertex] - 1;
-                if (pos < 0) pos = Count++;
-                while (pos > 0)
-                {
-                    var parent = (pos - 1) / 2;
-                    if (!Less(vertex, _heap[parent])) break;
-                    Put(pos, _heap[parent]);
-                    pos = parent;
-                }
-                Put(pos, vertex);
-            }
-
-            internal int Pop()
-            {
-                var result = _heap[0];
-                var last = _heap[--Count];
-                _position[result] = 0;
-                if (Count == 0) return result;
-                var pos = 0;
-                while (2 * pos + 1 < Count)
-                {
-                    var child = 2 * pos + 1;
-                    if (child + 1 < Count && Less(_heap[child + 1], _heap[child])) child++;
-                    if (!Less(_heap[child], last)) break;
-                    Put(pos, _heap[child]);
-                    pos = child;
-                }
-                Put(pos, last);
-                return result;
             }
         }
 
@@ -971,9 +1369,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (_hold[i] == 0) _hold[i] = (byte)Hold.Natural;
                 NaturalUnits += Morphology.GetCell(i).LandUnits;
             }
-            BuildValleyEnvelope();
+            BuildValleyEnvelope(queue);
             MarkValleyBoundaries(queue);
-            FitValleyBands(lower, gentle, queue);
+            // Numerical elevation fitting is suspended pending owner validation of valley form.
             FillGentle(gentle, 0.785d);
             MarkWide(gentle, _usable, difference, row, w, d, Applied.WidthCells, true, 0.79d);
             MeasureWide(_usable, queue, 0.795d, out var after, out var afterCount, out var afterLargest);
@@ -1571,11 +1969,14 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static readonly Color32 FORM_MARGIN = new(228, 185, 112, 195);
         internal static readonly Color32 FORM_AXIS = new(35, 136, 218, 255);
 
+        internal static readonly Color32 FORM_OPEN = new(137, 135, 125, 255);
+
         private Color32 FormColour(int i)
         {
             var kind = FormAt(i);
-            if (kind == ValleyForm.None) return default;
-            if ((_formEdges[i] & OUTER_EDGE) != 0) return FORM_OUTLINE;
+            if (kind == ValleyForm.None || kind == ValleyForm.AxisReference) return default;
+            if ((_formEdges[i] & OUTER_EDGE) != 0)
+                return (_formEdges[i] & MEASURED_WALL) != 0 ? FORM_OUTLINE : FORM_OPEN;
             if ((_formEdges[i] & BAND_EDGE) != 0) return FORM_BAND;
             if (IsBandMargin(i)) return FORM_MARGIN;
             return kind switch
@@ -1587,6 +1988,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 _ => default
             };
         }
+
+        private static int BoundaryPriority(Color32 c)
+            => c.Equals(FORM_OUTLINE) ? 3 : c.Equals(FORM_BAND) ? 2 : c.Equals(FORM_OPEN) ? 1 : 0;
 
         private Color32 ElevationColour(double elevation)
         {
@@ -1657,17 +2061,18 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < _form.Length; i++)
             {
                 if ((i & 65535) == 0) Progress("Register valley boundaries", 0.97d);
-                if (_formAxis[i] == 0 || (_formEdges[i] & (OUTER_EDGE | BAND_EDGE)) == 0) continue;
+                if (_formAxis[i] == 0 || FormAt(i) == ValleyForm.AxisReference
+                    || (_formEdges[i] & (OUTER_EDGE | BAND_EDGE)) == 0) continue;
                 var b = Morphology.GetCell(i);
                 var gx = Math.Clamp((int)Math.Round((b.LandX - g.MinX) / g.Spacing), 0, g.Width - 1);
                 var gz = Math.Clamp((int)Math.Round((b.LandZ - g.MinZ) / g.Spacing), 0, g.Depth - 1);
                 var x = DrainageFields.MapIndex(gx, g.Width, pw);
                 var z = DrainageFields.MapIndex(gz, g.Depth, pd);
                 var p = z * pw + x;
-                if (!Morphology.IsPreviewLand(p) || _formAxis[Morphology.PreviewCell(x, z)] == 0) continue;
-                var outer = (_formEdges[i] & OUTER_EDGE) != 0;
-                if (outer || !pixels[7][p].Equals(FORM_OUTLINE))
-                    pixels[7][p] = outer ? FORM_OUTLINE : FORM_BAND;
+                if (!Morphology.IsPreviewLand(p) || _formAxis[Morphology.PreviewCell(x, z)] == 0
+                    || FormAt(Morphology.PreviewCell(x, z)) == ValleyForm.AxisReference) continue;
+                var colour = FormColour(i);
+                if (BoundaryPriority(colour) > BoundaryPriority(pixels[7][p])) pixels[7][p] = colour;
             }
 
             for (var slot = 0; slot < _canonical.Length; slot++)
@@ -1685,6 +2090,27 @@ namespace Game.Editor.WorldEditorV2.Data
                 pixels[0][p] = ElevationColour(_profileTarget[slot]);
             }
             return pixels;
+        }
+
+        internal CrossPoint[] GetCrossSectionPoints(int slot)
+        {
+            var section = _sections[slot];
+            if (!section.Valid) return Array.Empty<CrossPoint>();
+            var s = Network.GetSegment(_segment[slot]);
+            var kind = MouthKind(s);
+            var window = MouthWindow(s, slot, kind);
+            AxisPosition(slot, out var x, out var z);
+            var ray = new RayCell[RAY_CAPACITY];
+            var left = TraceSide(x, z, section.NormalX, section.NormalZ, kind, window, ray);
+            var points = new List<CrossPoint>(2 * RAY_CAPACITY + 1);
+            for (var p = left.ObservedCount - 1; p >= 0; p--)
+                points.Add(new CrossPoint(-ray[p].Distance, ray[p].Height));
+            var axis = Morphology.GetCell(AnalysisCell(_canonical[slot]));
+            points.Add(new CrossPoint(0d, axis.MeanHeight));
+            var right = TraceSide(x, z, -section.NormalX, -section.NormalZ, kind, window, ray);
+            for (var p = 0; p < right.ObservedCount; p++)
+                points.Add(new CrossPoint(ray[p].Distance, ray[p].Height));
+            return points.ToArray();
         }
 
         internal int PickProfile(double x, double z)

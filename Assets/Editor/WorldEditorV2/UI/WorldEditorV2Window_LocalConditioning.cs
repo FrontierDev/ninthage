@@ -152,7 +152,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (runoffCount != 0) Array.Copy(RUNOFF_MAPS, 0, options, runoffStart, runoffCount);
             if (valleyCount != 0) options[valleyIndex] = "Valley hierarchy";
             if (morphologyCount != 0) options[morphologyIndex] = "Terrain morphology";
-            if (targetCount != 0) options[targetIndex] = "Target elevations";
+            if (targetCount != 0) options[targetIndex] = "Valley form review";
 
             var current = ShowingElevationTargets ? targetIndex
                 : ShowingMorphology ? morphologyIndex
@@ -174,7 +174,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
             if (targets)
             {
-                _morphologyView = 10;
+                _morphologyView = 15;
                 _targetProfileSelection = -1;
                 _hydrologySetupGroup = SETUP_TARGETS;
                 _inspectorTab = 0;
