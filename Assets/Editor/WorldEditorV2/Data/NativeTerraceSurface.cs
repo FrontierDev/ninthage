@@ -140,7 +140,7 @@ namespace Game.Editor.WorldEditorV2.Data
             gradient[left] += d; gradient[centre] -= 2d * d; gradient[right] += d;
         }
 
-        private void FitPatch(int x, int z, int width, int depth, float[] original, float[] proposed, byte[] types, Action<float> progress)
+        private void FitPatch(int x, int z, int width, int depth, float[] original, float[] proposed, byte[] types, float[] lowerBounds, Action<float> progress)
         {
             var grid = Grid;
             var px = Math.Max(0, x - SOLVER_HALO); var pz = Math.Max(0, z - SOLVER_HALO);
@@ -232,11 +232,15 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 var src = (offsetZ + j) * w + offsetX; var dst = j * width;
                 Array.Copy(source, src, original, dst, width); Array.Copy(classes, src, types, dst, width);
-                for (var i = 0; i < width; i++) proposed[dst + i] = movable ? (float)current[src + i] : source[src + i];
+                for (var i = 0; i < width; i++)
+                {
+                    proposed[dst + i] = movable ? (float)current[src + i] : source[src + i];
+                    if (lowerBounds != null) lowerBounds[dst + i] = (float)lower[src + i];
+                }
             }
         }
 
-        internal void ReadRegion(int x, int z, int width, int depth, float[] original, float[] proposed, byte[] types)
+        internal void ReadRegion(int x, int z, int width, int depth, float[] original, float[] proposed, byte[] types, float[] lowerBounds = null)
         {
             var grid = Grid;
             if (x < 0 || z < 0 || width <= 0 || depth <= 0 || (long)x + width > grid.Width
@@ -244,7 +248,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new ArgumentOutOfRangeException(nameof(width), "Invalid or oversized resampling read.");
             var count = width * depth;
             if (original == null || proposed == null || types == null || original.Length != count
-                || proposed.Length != count || types.Length != count || ReferenceEquals(original, proposed))
+                || proposed.Length != count || types.Length != count || ReferenceEquals(original, proposed)
+                || lowerBounds != null && (lowerBounds.Length != count || ReferenceEquals(lowerBounds, original) || ReferenceEquals(lowerBounds, proposed)))
                 throw new ArgumentException("Distinct read buffers must match the requested rectangle.");
             var columns = (width + CORE_SIZE - 1) / CORE_SIZE; var rows = (depth + CORE_SIZE - 1) / CORE_SIZE;
             var total = columns * rows; var patch = 0;
@@ -255,7 +260,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var cw = Math.Min(CORE_SIZE, width - dx); var cd = Math.Min(CORE_SIZE, depth - dz);
                     var n = cw * cd; var before = new float[n]; var after = new float[n]; var kinds = new byte[n];
-                    FitPatch(x + dx, z + dz, cw, cd, before, after, kinds, fraction =>
+                    var bounds = lowerBounds == null ? null : new float[n];
+                    FitPatch(x + dx, z + dz, cw, cd, before, after, kinds, bounds, fraction =>
                     {
                         if (EditorUtility.DisplayCancelableProgressBar("Native terrace reconstruction", "Fitting conditioned elevation", (patch + fraction) / total))
                             throw new OperationCanceledException("Native terrace reconstruction canceled.");
@@ -264,6 +270,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         var dst = (dz + j) * width + dx; var src = j * cw;
                         Array.Copy(before, src, original, dst, cw); Array.Copy(after, src, proposed, dst, cw); Array.Copy(kinds, src, types, dst, cw);
+                        if (bounds != null) Array.Copy(bounds, src, lowerBounds, dst, cw);
                     }
                     patch++;
                 }

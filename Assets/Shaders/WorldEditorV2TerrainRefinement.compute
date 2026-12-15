@@ -1,0 +1,95 @@
+#pragma kernel BlurX
+#pragma kernel BlurZ
+#pragma kernel Combine
+
+StructuredBuffer<float> _Base;
+StructuredBuffer<float4> _Constraints;
+StructuredBuffer<float> _Input;
+RWStructuredBuffer<float> _Output;
+StructuredBuffer<float> _XZ;
+StructuredBuffer<float> _ZX;
+RWStructuredBuffer<float> _Result;
+
+int _Width;
+int _Depth;
+int _RadiusSamples;
+float _Spacing;
+float _RadiusMetres;
+float _Strength;
+
+uint Index(int2 p)
+{
+    return (uint)(p.y * _Width + p.x);
+}
+
+bool Inside(int2 p)
+{
+    return p.x >= 0 && p.y >= 0 && p.x < _Width && p.y < _Depth;
+}
+
+void Blur(uint2 id, int2 axis)
+{
+    if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
+    int2 p = int2(id);
+    uint i = Index(p);
+    float4 c = _Constraints[i];
+    float centre = _Input[i];
+    if (c.z <= 0.0 || c.w == 0.0)
+    {
+        _Output[i] = _Base[i];
+        return;
+    }
+
+    float delta = 0.0;
+    float total = 1.0;
+    [unroll]
+    for (int sign = -1; sign <= 1; sign += 2)
+    {
+        [loop]
+        for (int j = 1; j <= _RadiusSamples; j++)
+        {
+            float d = j * _Spacing;
+            if (d > _RadiusMetres) break;
+            int2 q = p + axis * (sign * j);
+            if (!Inside(q)) break;
+            uint n = Index(q);
+            float4 nc = _Constraints[n];
+            if (nc.w == 0.0) break;
+            float t = d / _RadiusMetres;
+            float weight = exp(-2.0 * t * t);
+            float value = nc.z <= 0.0 ? _Base[n] : _Input[n];
+            delta += weight * (value - centre);
+            total += weight;
+            if (nc.z <= 0.0) break;
+        }
+    }
+    _Output[i] = centre + delta / total;
+}
+
+[numthreads(8, 8, 1)]
+void BlurX(uint3 id : SV_DispatchThreadID)
+{
+    Blur(id.xy, int2(1, 0));
+}
+
+[numthreads(8, 8, 1)]
+void BlurZ(uint3 id : SV_DispatchThreadID)
+{
+    Blur(id.xy, int2(0, 1));
+}
+
+[numthreads(8, 8, 1)]
+void Combine(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
+    uint i = Index(int2(id.xy));
+    float b = _Base[i];
+    float4 c = _Constraints[i];
+    if (c.z <= 0.0 || c.w == 0.0 || _Strength == 0.0)
+    {
+        _Result[i] = b;
+        return;
+    }
+    float delta = 0.5 * ((_XZ[i] - b) + (_ZX[i] - b));
+    _Result[i] = clamp(b + (_Strength * c.z) * delta, c.x, c.y);
+}

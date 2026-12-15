@@ -14,14 +14,22 @@ namespace Game.Editor.WorldEditorV2.UI
         private ValleyTerraceProposal _proposal;
         private Func<bool> _isCurrent;
         private NativeTerraceSurface _surface;
+        private NativeTerrainRefinement _refinement;
+        private NativeTerrainRefinement.Settings? _appliedRefinement;
+        private float _refinementStrength = NativeTerrainRefinement.Settings.Default.Strength;
+        private float _refinementRadius = NativeTerrainRefinement.Settings.Default.Radius;
+        private float _refinementDisplacement = NativeTerrainRefinement.Settings.Default.MaximumDisplacement;
+        private RefinementMetrics _refinementMetrics;
+        private enum PreviewSurface { Original, Reconstructed, Refined }
+        private PreviewSurface _view = PreviewSurface.Reconstructed;
+        private double _elevationOrigin;
         private PreviewRenderUtility _preview;
         private Material[] _materials;
-        private Mesh _originalMesh, _proposedMesh;
+        private Mesh _originalMesh, _proposedMesh, _refinedMesh;
         private Mesh _referenceMesh;
         private Material _referenceMaterial;
-        private float _originalReferenceHeight, _proposedReferenceHeight;
+        private float _originalReferenceHeight, _proposedReferenceHeight, _refinedReferenceHeight;
         private int _cell, _extent;
-        private bool _showProposed = true;
         private bool _frameOnRepaint;
         private float _yaw = 45f, _pitch = 35f, _distance, _radius;
         private Vector3 _target;
@@ -44,6 +52,14 @@ namespace Game.Editor.WorldEditorV2.UI
             internal double IntendedExcessBefore, IntendedExcessAfter, MeanAbsCutError;
         }
 
+        private sealed class RefinementMetrics
+        {
+            internal long Changed;
+            internal double MaxLowering, MaxRaising, MeanAbsChange, AllGentleBefore, AllGentleAfter, GentleLost, GentleGained;
+            internal double IntendedGentleBefore, IntendedGentleAfter, MeanBendBefore, MeanBendAfter;
+            internal int BendSamples;
+        }
+
         internal static NativeTerracePreviewWindow Open(WorldEditorV2Window owner,
             ValleyTerraceProposal proposal, int cell, Func<bool> isCurrent)
         {
@@ -53,6 +69,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 window._owner = owner; window._proposal = proposal; window._cell = cell;
                 window._generation = owner.NativeTerraceGeneration;
                 window._isCurrent = isCurrent; window._surface = new NativeTerraceSurface(proposal);
+                window._refinement = new NativeTerrainRefinement(window._surface);
                 window.titleContent = new GUIContent($"Terrace cell {cell}");
                 window.minSize = new Vector2(720f, 480f);
                 window.Initialize();
@@ -123,7 +140,7 @@ namespace Game.Editor.WorldEditorV2.UI
             catch { DestroyMesh(mesh); throw; }
         }
 
-        private void Rebuild(int extent)
+        private void Rebuild(int extent, NativeTerrainRefinement.Settings? refinement = null)
         {
             var m = _proposal.Input.Input.Morphology; var grid = _surface.Grid;
             var cellsX = Math.Min(m.Width, extent / TerrainMorphology.CELL_SIZE);
@@ -135,13 +152,17 @@ namespace Game.Editor.WorldEditorV2.UI
             var width = cellsX * k + 1; var depth = cellsZ * k + 1;
             var count = checked(width * depth);
             var original = new float[count]; var proposed = new float[count]; var types = new byte[count];
-            _surface.ReadRegion(x, z, width, depth, original, proposed, types);
+            var refined = refinement.HasValue ? new float[count] : null;
+            if (refinement.HasValue) _refinement.ReadRegion(x, z, width, depth, refinement.Value, original, proposed, refined, types);
+            else _surface.ReadRegion(x, z, width, depth, original, proposed, types);
             var metrics = Measure(original, proposed, types, x, z, width, depth, cellsX, cellsZ, cx0, cz0, k);
+            var refinementMetrics = refined == null ? null : MeasureRefinement(proposed, refined, types, x, z, width, depth, k);
             double min = double.PositiveInfinity, max = double.NegativeInfinity;
             for (var i = 0; i < count; i++)
             {
                 min = Math.Min(min, Math.Min(original[i], proposed[i]));
                 max = Math.Max(max, Math.Max(original[i], proposed[i]));
+                if (refined != null) { min = Math.Min(min, refined[i]); max = Math.Max(max, refined[i]); }
             }
             var origin = (min + max) * .5d;
             var triangles = new[] { new List<int>(), new List<int>(), new List<int>() };
@@ -152,25 +173,33 @@ namespace Game.Editor.WorldEditorV2.UI
                 AddTriangle(triangles, types, a, c, b);
                 AddTriangle(triangles, types, b, c, d);
             }
-            Mesh before = null, after = null;
+            Mesh before = null, after = null, refinedMesh = null;
             try
             {
                 before = BuildMesh(original, width, depth, grid.Spacing, origin, triangles);
                 after = BuildMesh(proposed, width, depth, grid.Spacing, origin, triangles);
+                if (refined != null) refinedMesh = BuildMesh(refined, width, depth, grid.Spacing, origin, triangles);
                 var bounds = before.bounds; bounds.Encapsulate(after.bounds);
+                if (refinedMesh != null) bounds.Encapsulate(refinedMesh.bounds);
                 var centre = depth / 2 * width + width / 2;
                 var originalHeight = (float)(original[centre] - origin);
                 var proposedHeight = (float)(proposed[centre] - origin);
-                var oldBefore = _originalMesh; var oldAfter = _proposedMesh;
-                _originalMesh = before; _proposedMesh = after; before = after = null;
+                var refinedHeight = refined == null ? 0f : (float)(refined[centre] - origin);
+                var oldBefore = _originalMesh; var oldAfter = _proposedMesh; var oldRefined = _refinedMesh;
+                var sameExtent = _originalMesh != null && extent == _extent;
+                if (sameExtent) _target.y += (float)(_elevationOrigin - origin);
+                _originalMesh = before; _proposedMesh = after; _refinedMesh = refinedMesh; before = after = refinedMesh = null;
                 _originalReferenceHeight = originalHeight; _proposedReferenceHeight = proposedHeight;
-                _bounds = bounds; _target = new Vector3(0f, _showProposed ? proposedHeight : originalHeight, 0f);
+                _refinedReferenceHeight = refinedHeight; _elevationOrigin = origin;
+                _bounds = bounds;
+                if (!sameExtent) _target = new Vector3(0f, ReferenceHeight(), 0f);
                 _radius = Mathf.Max(1f, bounds.extents.magnitude + Vector3.Distance(bounds.center, _target));
-                _metrics = metrics; _extent = extent; _error = null;
-                _frameOnRepaint = true;
-                DestroyMesh(oldBefore); DestroyMesh(oldAfter);
+                _metrics = metrics; _refinementMetrics = refinementMetrics; _extent = extent; _error = null;
+                _appliedRefinement = refinement;
+                if (!sameExtent) _frameOnRepaint = true;
+                DestroyMesh(oldBefore); DestroyMesh(oldAfter); DestroyMesh(oldRefined);
             }
-            finally { DestroyMesh(before); DestroyMesh(after); }
+            finally { DestroyMesh(before); DestroyMesh(after); DestroyMesh(refinedMesh); }
         }
 
         private static void AddTriangle(List<int>[] triangles, byte[] types, int a, int b, int c)
@@ -284,6 +313,73 @@ namespace Game.Editor.WorldEditorV2.UI
             return result;
         }
 
+        private RefinementMetrics MeasureRefinement(float[] baseline, float[] refined, byte[] types,
+            int x, int z, int width, int depth, int k)
+        {
+            var result = new RefinementMetrics(); var land = CoastlineConditionedFields.LAND;
+            var spacing = _surface.Grid.Spacing; var goal = _proposal.Input.GradePercent;
+            var area = spacing * (double)spacing / 2000000d; var m = _proposal.Input.Input.Morphology;
+            long landCount = 0; double absChange = 0d;
+            for (var p = 0; p < baseline.Length; p++)
+            {
+                if (types[p] != land) continue;
+                var delta = (double)refined[p] - baseline[p]; var magnitude = Math.Abs(delta);
+                landCount++; absChange += magnitude; if (magnitude > .001d) result.Changed++;
+                result.MaxRaising = Math.Max(result.MaxRaising, delta); result.MaxLowering = Math.Max(result.MaxLowering, -delta);
+            }
+            if (landCount > 0) result.MeanAbsChange = absChange / landCount;
+            bool Gentle(float[] heights, int r, int a, int b)
+            {
+                var dx = ((double)heights[a] - heights[r]) / spacing; var dz = ((double)heights[b] - heights[r]) / spacing;
+                return 100d * Math.Sqrt(dx * dx + dz * dz) <= goal;
+            }
+            void Triangle(int r, int a, int b, bool intended)
+            {
+                if (types[r] != land || types[a] != land || types[b] != land) return;
+                var before = Gentle(baseline, r, a, b); var after = Gentle(refined, r, a, b);
+                if (before) result.AllGentleBefore += area; if (after) result.AllGentleAfter += area;
+                if (before && !after) result.GentleLost += area; if (!before && after) result.GentleGained += area;
+                if (intended) { if (before) result.IntendedGentleBefore += area; if (after) result.IntendedGentleAfter += area; }
+            }
+            for (var j = 0; j < depth - 1; j++)
+            for (var i = 0; i < width - 1; i++)
+            {
+                var a = j * width + i; var b = a + 1; var c = a + width; var d = c + 1;
+                var intended = _surface.IsNativeFloorAt(((z + j) / k) * m.Width + (x + i) / k);
+                Triangle(a, b, c, intended); Triangle(d, c, b, intended);
+            }
+            if (result.GentleLost != 0d || result.IntendedGentleBefore != result.IntendedGentleAfter)
+                throw new InvalidOperationException("Refinement changed protected gentle terrain or intended floors.");
+            void Bend(int a, int b, int c)
+            {
+                if (types[a] != land || types[b] != land || types[c] != land
+                    || Math.Abs((double)baseline[a] - refined[a]) <= .001d
+                    && Math.Abs((double)baseline[b] - refined[b]) <= .001d
+                    && Math.Abs((double)baseline[c] - refined[c]) <= .001d) return;
+                var scale = spacing * (double)spacing;
+                result.MeanBendBefore += Math.Abs((double)baseline[a] - 2d * baseline[b] + baseline[c]) / scale;
+                result.MeanBendAfter += Math.Abs((double)refined[a] - 2d * refined[b] + refined[c]) / scale;
+                result.BendSamples++;
+            }
+            for (var j = 0; j < depth; j++)
+                for (var i = 1; i < width - 1; i++) { var p = j * width + i; Bend(p - 1, p, p + 1); }
+            for (var j = 1; j < depth - 1; j++)
+                for (var i = 0; i < width; i++) { var p = j * width + i; Bend(p - width, p, p + width); }
+            if (result.BendSamples > 0) { result.MeanBendBefore /= result.BendSamples; result.MeanBendAfter /= result.BendSamples; }
+            return result;
+        }
+
+        private float ReferenceHeight() => _view == PreviewSurface.Original ? _originalReferenceHeight
+            : _view == PreviewSurface.Refined ? _refinedReferenceHeight : _proposedReferenceHeight;
+
+        private void ClearRefinement()
+        {
+            DestroyMesh(_refinedMesh); _refinedMesh = null; _appliedRefinement = null; _refinementMetrics = null;
+            if (_view == PreviewSurface.Refined) _view = PreviewSurface.Reconstructed;
+            _bounds = _originalMesh.bounds; _bounds.Encapsulate(_proposedMesh.bounds);
+            _radius = Mathf.Max(1f, _bounds.extents.magnitude + Vector3.Distance(_bounds.center, _target));
+        }
+
         private void Update()
         {
             if (_isCurrent != null && (_owner == null || !_isCurrent())) Close();
@@ -291,7 +387,8 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void OnDisable()
         {
-            _isCurrent = null; _owner = null; _proposal = null; _surface = null;
+            _isCurrent = null; _owner = null; _proposal = null; _surface = null; _refinement = null;
+            DestroyMesh(_refinedMesh); _refinedMesh = null; _appliedRefinement = null; _refinementMetrics = null;
             DestroyMesh(_originalMesh); DestroyMesh(_proposedMesh);
             DestroyMesh(_referenceMesh); _referenceMesh = null;
             if (_referenceMaterial != null) DestroyImmediate(_referenceMaterial);
@@ -306,7 +403,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void ResetCamera(float aspect)
         {
             _yaw = 45f; _pitch = 35f;
-            _target.y = _showProposed ? _proposedReferenceHeight : _originalReferenceHeight;
+            _target.y = ReferenceHeight();
             _radius = Mathf.Max(1f, _bounds.extents.magnitude + Vector3.Distance(_bounds.center, _target));
             var vertical = 20f * Mathf.Deg2Rad;
             var horizontal = Mathf.Atan(Mathf.Tan(vertical) * Mathf.Max(.01f, aspect));
@@ -325,10 +422,11 @@ namespace Game.Editor.WorldEditorV2.UI
             var choice = EditorGUILayout.Popup(selected, labels.ToArray(), EditorStyles.toolbarPopup, GUILayout.Width(100f));
             if (choice != selected && choice >= 0)
             {
-                try { Rebuild(extents[choice]); }
+                try { Rebuild(extents[choice], _appliedRefinement); }
                 catch (Exception e) { _error = e.Message; }
             }
-            _showProposed = GUILayout.Toolbar(_showProposed ? 1 : 0, new[] { "Original", "Reconstructed" }, EditorStyles.toolbarButton) == 1;
+            _view = (PreviewSurface)GUILayout.Toolbar((int)_view, _refinedMesh == null
+                ? new[] { "Original", "Reconstructed" } : new[] { "Original", "Reconstructed", "Refined" }, EditorStyles.toolbarButton);
             if (GUILayout.Button("Reset view", EditorStyles.toolbarButton, GUILayout.Width(85f))) ResetCamera(_previewAspect);
             EditorGUILayout.EndHorizontal();
             if (!string.IsNullOrEmpty(_error)) EditorGUILayout.HelpBox(_error, MessageType.Error);
@@ -370,9 +468,9 @@ namespace Game.Editor.WorldEditorV2.UI
             try
             {
                 _preview.BeginPreview(rect, GUIStyle.none); begun = true;
-                var mesh = _showProposed ? _proposedMesh : _originalMesh;
+                var mesh = _view == PreviewSurface.Original ? _originalMesh : _view == PreviewSurface.Refined ? _refinedMesh : _proposedMesh;
                 for (var i = 0; i < 3; i++) _preview.DrawMesh(mesh, Matrix4x4.identity, _materials[i], i);
-                var referenceHeight = _showProposed ? _proposedReferenceHeight : _originalReferenceHeight;
+                var referenceHeight = ReferenceHeight();
                 _preview.DrawMesh(_referenceMesh, Matrix4x4.Translate(new Vector3(0f, referenceHeight, 0f)), _referenceMaterial, 0);
                 _preview.Render(true);
             }
@@ -416,6 +514,43 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.HelpBox("Constrained elevation fitting. Protected and zero-cut cells and water are fixed; intended floors are fitted to continuous elevation and native slope targets. Native grade and mean cuts are measured, not guaranteed.", MessageType.None);
             EditorGUILayout.LabelField("Green-grey: land; blue: water-class terrain; tan: mixed", EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.LabelField("Blue shows terrain geometry, not a water surface.", EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Geometric refinement", EditorStyles.boldLabel);
+            _refinementStrength = EditorGUILayout.Slider("Refinement strength", _refinementStrength, 0f, 1f);
+            _refinementRadius = EditorGUILayout.Slider("Refinement radius (m)", _refinementRadius, 8f, 32f);
+            _refinementDisplacement = EditorGUILayout.Slider("Maximum refinement displacement (m)", _refinementDisplacement, 0f, 8f);
+            EditorGUILayout.LabelField("Transitions only; gentle terrain, intended floors, coastlines and protected relief are fixed. Refinement is not erosion.", EditorStyles.wordWrappedMiniLabel);
+            if (_appliedRefinement.HasValue)
+            {
+                var applied = _appliedRefinement.Value;
+                EditorGUILayout.LabelField($"Applied: {applied.Strength:F2}, {applied.Radius:F1} m, {applied.MaximumDisplacement:F1} m");
+                if (applied.Strength != _refinementStrength || applied.Radius != _refinementRadius || applied.MaximumDisplacement != _refinementDisplacement)
+                    EditorGUILayout.LabelField("Draft differs from applied refinement.", EditorStyles.wordWrappedMiniLabel);
+            }
+            if (GUILayout.Button(_appliedRefinement.HasValue ? "Rebuild refinement" : "Apply refinement"))
+            {
+                try
+                {
+                    var settings = new NativeTerrainRefinement.Settings(_refinementStrength, _refinementRadius, _refinementDisplacement);
+                    Rebuild(_extent, settings); _view = PreviewSurface.Refined;
+                }
+                catch (Exception e) { _error = e.Message; }
+            }
+            if (_appliedRefinement.HasValue && GUILayout.Button("Clear refinement")) ClearRefinement();
+            if (_refinementMetrics != null)
+            {
+                var r = _refinementMetrics;
+                EditorGUILayout.LabelField("Reconstructed → refined", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField($"Changed land vertices: {r.Changed:N0}");
+                EditorGUILayout.LabelField($"Mean absolute change: {r.MeanAbsChange:F3} m");
+                EditorGUILayout.LabelField($"Max lowering / raising: {r.MaxLowering:F3} / {r.MaxRaising:F3} m");
+                EditorGUILayout.LabelField($"Gentle before / after: {r.AllGentleBefore:F3} / {r.AllGentleAfter:F3} km²");
+                EditorGUILayout.LabelField($"Gentle gained / lost: {r.GentleGained:F3} / {r.GentleLost:F3} km²");
+                EditorGUILayout.LabelField($"Intended gentle before / after: {r.IntendedGentleBefore:F3} / {r.IntendedGentleAfter:F3} km²");
+                EditorGUILayout.LabelField(r.BendSamples == 0 ? "Mean curvature magnitude: N/A"
+                    : $"Mean curvature: {r.MeanBendBefore:F5} / {r.MeanBendAfter:F5} 1/m");
+                if (r.Changed == 0) EditorGUILayout.LabelField("No measurable change in this region.", EditorStyles.wordWrappedMiniLabel);
+            }
         }
     }
 }
