@@ -156,14 +156,14 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorHeading("Terrain contours");
             DrawInspectorMetric("State", _terrainContours == null ? "Not built"
                 : TerrainContoursCurrent ? "Current" : "Stale");
-            HydrologyCaption("Existing outlet catchments provide watershed assignment. Small ocean catchments are grouped for authoring only; original drainage remains unchanged. Wall and river contours are independent.");
+            HydrologyCaption("Existing outlet catchments provide watershed assignment. Small ocean and inland-water catchments are grouped for geographical review only. Original drainage remains unchanged. Wall and river contours are independent.");
             DrawInspectorMetric("Supplementary drainage threshold", $"{(ValleysCurrent ? Math.Min(TerrainContours.MIN_CHANNEL_AREA, _valleys.MinimumArea) : TerrainContours.MIN_CHANNEL_AREA):F2} km²");
             using (new EditorGUI.DisabledScope(IsBusy))
             {
-                var draft = EditorGUILayout.DoubleField("Coastal micro-catchment area (km²)", _microCatchmentArea);
+                var draft = EditorGUILayout.DoubleField("Shoreline micro-catchment area (km²)", _microCatchmentArea);
                 if (double.IsFinite(draft)) _microCatchmentArea = Math.Clamp(draft, 0d, 2d);
             }
-            HydrologyCaption("Ocean catchments strictly below this area are grouped; 0 disables grouping. Lake and world-edge catchments are retained.");
+            HydrologyCaption("Small ocean and inland-water catchments are grouped for geographical review only. World-edge basins retained. Zero disables all generalisation.");
             if (_terrainContours != null)
             {
                 DrawInspectorMetric("Applied coastal threshold", $"{_terrainContours.MicroArea:F3} km²");
@@ -187,7 +187,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (_morphologyView == 12)
             {
                 DrawInspectorHeading("Watershed assignment");
-                HydrologyCaption("Different colours identify original retained outlet catchments. Muted blue-grey areas are connected coastal micro-catchment groups, not new hydraulic basins. Click a region to inspect its original ID and geographical ID.");
+                HydrologyCaption("Original retained regions have distinct colours; consolidated narrow strips share their recipient colour. Muted blue-grey areas are shoreline fringe groups, not hydraulic basins.");
                 return;
             }
             DrawInspectorHeading("Terrain contours");
@@ -198,7 +198,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawSidebarMarker(TerrainContours.FRINGE, "Retained watershed / coastal fringe", _inspectorContentWidth);
             }
             if (_morphologyView == 8 || _morphologyView == 10)
-                DrawSidebarMarker(TerrainContours.WALL, "Valley wall — lower slope break", _inspectorContentWidth);
+                DrawSidebarMarker(TerrainContours.WALL, "Lower hillside - regional position boundary", _inspectorContentWidth);
             if (_morphologyView == 8 || _morphologyView == 11)
             {
                 DrawSidebarMarker(TerrainContours.FLOOR, "Major valley floor / river reference", _inspectorContentWidth);
@@ -206,7 +206,7 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             if (_morphologyView == 8)
                 DrawSidebarMarker(TerrainContours.COINCIDENT, "Divide / wall preview overlap", _inspectorContentWidth);
-            HydrologyCaption("Boundaries come from existing catchments. Orange follows independently observed slope breaks; blue is unweighted analytical drainage, not actual water. Terrain unchanged.");
+            HydrologyCaption("P=0 denotes bottom and P=1 upland; orange is the provisional P=0.25 lower hillside boundary. Blue is unweighted drainage, not actual water.");
         }
 
         private void DrawContourSummary(TerrainContours t)
@@ -215,27 +215,30 @@ namespace Game.Editor.WorldEditorV2.UI
             double NativeArea(ulong units) => t.Morphology.Input.After.AreaSquareMetres(units) / 1000000d;
             double Percent(long a, long b) => b > 0 ? 100d * a / b : 0d;
             DrawInspectorMetric("All native terrestrial area", $"{NativeArea(t.NativeLandUnits):N3} km²");
-            DrawInspectorMetric("Retained / coastal fringe area",
+            DrawInspectorMetric("Retained / shoreline fringe area",
                 $"{NativeArea(t.NativeRetainedUnits):N3} / {NativeArea(t.NativeFringeUnits):N3} km²");
             DrawInspectorMetric("Original catchments", t.RawCatchments.ToString("N0"));
-            DrawInspectorMetric("Retained catchments / fringe groups",
-                $"{t.RetainedCatchments:N0} / {t.FringeGroups:N0}");
-            DrawInspectorMetric("Original micro-catchments", t.MicroCatchments.ToString("N0"));
+            DrawInspectorMetric("Retained authoring regions / fringe groups",
+                $"{t.RetainedCatchments - t.ThinMerged:N0} / {t.FringeGroups:N0}");
+            DrawInspectorMetric("Ocean / inland micro-catchments", $"{t.OceanMicroCatchments:N0} / {t.InlandMicroCatchments:N0}");
+            DrawInspectorMetric("Thin candidates / merged", $"{t.ThinCandidates:N0} / {t.ThinMerged:N0}");
+            DrawInspectorMetric("Consolidated narrow area", $"{NativeArea(t.ThinMergedUnits):N3} km²");
+            DrawInspectorMetric("Suppressed narrow contacts", t.SuppressedThinFaces.ToString("N0"));
             DrawInspectorMetric("Applied coastal threshold", $"{t.MicroArea:F3} km²");
             DrawInspectorMetric("Native divide contacts", t.NativeDivideFaces.ToString("N0"));
             DrawInspectorMetric("Native crest-supported contacts", t.NativeCrestFaces.ToString("N0"));
             DrawInspectorMetric("Native fringe interfaces", t.NativeFringeFaces.ToString("N0"));
             DrawInspectorMetric("Hidden micro / micro contacts", t.SuppressedMicroFaces.ToString("N0"));
             DrawInspectorMetric("Major / minor channel nodes", $"{t.NativeMajorNodes:N0} / {t.NativeMinorNodes:N0}");
-            DrawInspectorMetric("Strong / accepted weak wall faces", $"{t.StrongWallFaces:N0} / {t.AcceptedWeakWallFaces:N0}");
-            DrawInspectorMetric("Weak candidates without strong connection", (t.WeakWallFaces - t.AcceptedWeakWallFaces).ToString("N0"));
+            DrawInspectorMetric("Upland reference seeds", t.UpperSeeds.ToString("N0"));
+            DrawInspectorMetric("Regional position resolved / unresolved", $"{Area(t.RegionalPositionUnits):N3} / {Area(t.UnresolvedPositionUnits):N3} km²");
             DrawInspectorMetric("Total wall faces", t.WallFaces.ToString("N0"));
-            DrawInspectorMetric("Coarse divide / wall coincidence", $"{t.CoincidentFaces:N0} ({Percent(t.CoincidentFaces, t.WallFaces):F1}%)");
+            DrawInspectorMetric("Coarse coincidence (same-region constraint)", $"{t.CoincidentFaces:N0} ({Percent(t.CoincidentFaces, t.WallFaces):F1}%)");
             DrawInspectorMetric("Wall near coarse supported ridge", $"{t.WallNearRidgeFaces:N0} ({Percent(t.WallNearRidgeFaces, t.WallFaces):F1}%)");
             DrawInspectorMetric("Combined preview overlap pixels", t.CombinedOverlapPixels.ToString("N0"));
             DrawInspectorMetric("Unresolved wall-height evidence", $"{Area(t.UnresolvedUnits):N3} km²");
             DrawInspectorMetric("Negative wall-relative elevation", $"{Area(t.NegativeRelativeUnits):N3} km²");
-            HydrologyCaption("Native watershed contacts and 32 m wall faces are different resolutions. Unresolved wall evidence is not unassigned watershed land.");
+            HydrologyCaption("Walls use same-region faces, so coarse coincidence is constrained and not a geometry quality score. Unresolved wall evidence is not unassigned watershed land.");
         }
 
         private void DrawContourReview()
@@ -243,7 +246,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorHeading("Contour review");
             DrawContourSummary(_terrainContours);
             DrawInspectorHeading("How to review");
-            HydrologyCaption("First select Watershed regions and compare them with After: outlet catchments. Then inspect the combined and independent contour views in mountains, interior and coastal areas.");
+            HydrologyCaption("Inspect all three contour families locally, including inland shores, narrow strips and broad gradually rising valleys. Compare watershed regions with After: outlet catchments.");
             HydrologyCaption("Open plains or unresolved terrain may lack wall evidence; compare slope breaks with original relief and contributing-area maps.");
             if (HydrologyButton("Reanalyse / setup"))
             {
@@ -283,7 +286,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Original outlet catchment", t.RawCatchmentAt(i) == 0 ? "None" : t.RawCatchmentAt(i).ToString());
             DrawInspectorMetric("Authoring region", t.WatershedAt(i) == 0 ? "None" : t.WatershedAt(i).ToString());
             DrawInspectorMetric("Region type", t.WatershedAt(i) == 0 ? "Unresolved coarse representative"
-                : t.IsCoastalFringe(i) ? "Coastal fringe" : "Original catchment");
+                : t.IsCoastalFringe(i) ? "Shoreline fringe" : t.IsConsolidatedStrip(i) ? "Consolidated narrow catchment" : "Original catchment");
             var native = t.ReferenceAt(i);
             if (native >= 0)
             {
@@ -295,7 +298,11 @@ namespace Game.Editor.WorldEditorV2.UI
             var relative = t.RelativeAt(i);
             DrawInspectorMetric("Wall-relative original height", float.IsFinite(relative) ? $"{relative:F2} m" : "Unresolved");
             DrawInspectorMetric("Floor line", t.IsPrimaryFloor(i) ? "Major" : t.IsTributaryFloor(i) ? "Tributary" : "None");
-            DrawInspectorMetric("Near-bottom support", t.HasLowSupport(i) ? "Yes" : "No");
+            var upper = t.UpperReferenceAt(i);
+            DrawInspectorMetric("Enclosing upland reference", upper >= 0 ? $"cell {upper}, {t.Morphology.GetCell(upper).MeanHeight:F2} m" : "Unresolved");
+            var position = t.ValleyPositionAt(i);
+            DrawInspectorMetric("Relative valley position", float.IsFinite(position) ? $"{position:F3}" : "Unresolved");
+            DrawInspectorMetric("Connected bottom evidence", t.IsConnectedBottom(i) ? "Yes" : "No");
             DrawInspectorMetric("Coarse watershed faces", ContourFaces(t.DivideAt(i)));
             DrawInspectorMetric("Coarse crest-supported faces", ContourFaces(t.RidgeAt(i)));
             DrawInspectorMetric("Valley wall faces", ContourFaces(t.WallAt(i)));

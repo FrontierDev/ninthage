@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using UnityEditor;
@@ -11,9 +12,6 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const double MIN_CHANNEL_AREA = 0.1d;
         internal const int VIEW_COUNT = 5;
         internal const double DEFAULT_MICRO_AREA = 0.1d;
-        private const double SUPPORT_SLOPE = 12d;
-        private const double WEAK_ENTRY = 0.03492076949d; // tan 2°
-        private const double STRONG_ENTRY = 0.06992681194d; // tan 4°
         internal static readonly Color32 FRINGE = new(116, 137, 148, 220);
         private const byte MINOR_FLOOR = 1, MAJOR_FLOOR = 2;
         private const long MIB = 1024L * 1024L;
@@ -30,8 +28,47 @@ namespace Game.Editor.WorldEditorV2.Data
         internal ValleyNetwork Network { get; }
         internal double Seconds { get; private set; }
 
+        private const int MAX_SHAPES = 500000, MAX_CONTACTS = 500000;
+        private const double MAX_STRIP_AREA = 10000000d;
+        private const double MAX_STRIP_WIDTH = 128d;
+        private const double MIN_STRIP_ELONGATION = 6d;
+        internal int ThinCandidates { get; private set; }
+        internal int ThinMerged { get; private set; }
+        internal ulong ThinMergedUnits { get; private set; }
+        internal long SuppressedThinFaces { get; private set; }
+        internal int OceanMicroCatchments { get; private set; }
+        internal int InlandMicroCatchments { get; private set; }
+        internal bool IsConsolidatedStrip(int i) => _fringe[i] == 0
+            && _rawLabels[i] != 0 && _rawLabels[i] != _labels[i];
+
+        private sealed class Shape
+        {
+            internal long Perimeter, LandContacts;
+            internal bool Thin;
+            internal int Target;
+            internal int BestContacts;
+        }
+
+        private sealed class Contact
+        {
+            internal int Count, Crest, ElevatedOrUnknown;
+        }
+
+
+
+        internal int UpperReferenceAt(int i) => _upper[i] - 1;
+        internal float ValleyPositionAt(int i) => _position[i];
+        internal bool IsConnectedBottom(int i) => _bottom[i] != 0;
+        internal long RegionalPositionUnits { get; private set; }
+        internal long UnresolvedPositionUnits { get; private set; }
+        internal int UpperSeeds { get; private set; }
+        private const float WALL_POSITION = 0.25f;
+
+        private readonly int[] _upper;
+        private readonly float[] _position;
+
         private readonly int[] _rawLabels;
-        private readonly byte[] _fringe, _fringeFace;
+        private readonly byte[] _fringe;
         internal double MicroArea { get; }
         internal int RawCatchments { get; private set; }
         internal int RetainedCatchments { get; private set; }
@@ -44,15 +81,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long NativeFringeFaces { get; private set; }
         internal long NativeCrestFaces { get; private set; }
         internal long SuppressedMicroFaces { get; private set; }
-        internal long StrongWallFaces { get; private set; }
-        internal long WeakWallFaces { get; private set; }
-        internal long AcceptedWeakWallFaces { get; private set; }
         internal int RawCatchmentAt(int i) => _rawLabels[i];
         internal bool IsCoastalFringe(int i) => _fringe[i] != 0;
 
         private readonly int[] _reference, _labels;
         private readonly float[] _relative;
-        private readonly byte[] _floor, _low, _divide, _ridge, _wall;
+        private readonly byte[] _floor, _bottom, _divide, _ridge, _wall;
         internal long LandUnits { get; private set; }
         internal long ChannelReferenceUnits { get; private set; }
         internal long TerminalReferenceUnits { get; private set; }
@@ -67,13 +101,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long WallNearRidgeFaces { get; private set; }
         internal long CombinedOverlapPixels { get; private set; }
 
-        internal long ResultBytes => 23L * _labels.LongLength;
+        internal long ResultBytes => 30L * _labels.LongLength;
         internal int ReferenceAt(int i) => _reference[i] - 1;
         internal int WatershedAt(int i) => _labels[i];
         internal float RelativeAt(int i) => _relative[i];
         internal bool IsPrimaryFloor(int i) => (_floor[i] & MAJOR_FLOOR) != 0;
         internal bool IsTributaryFloor(int i) => (_floor[i] & MINOR_FLOOR) != 0;
-        internal bool HasLowSupport(int i) => _low[i] != 0;
         internal byte DivideAt(int i) => _divide[i];
         internal byte RidgeAt(int i) => _ridge[i];
         internal byte WallAt(int i) => _wall[i];
@@ -89,11 +122,13 @@ namespace Game.Editor.WorldEditorV2.Data
             _labels = new int[n];
             _rawLabels = new int[n];
             _fringe = new byte[n];
-            _fringeFace = new byte[n];
             _relative = new float[n];
             Array.Fill(_relative, float.NaN);
             _floor = new byte[n];
-            _low = new byte[n];
+            _bottom = new byte[n];
+            _upper = new int[n];
+            _position = new float[n];
+            Array.Fill(_position, float.NaN);
             _divide = new byte[n];
             _ridge = new byte[n];
             _wall = new byte[n];
@@ -102,8 +137,8 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static long EstimatedWorkingBytes(TerrainMorphology morphology, ValleyNetwork network)
         {
             var g = morphology.Input.Grid;
-            return checked(17L * g.SampleCount + 64L * morphology.Width * morphology.Depth
-                + 64L * g.PreviewWidth * g.PreviewDepth + 128L * MIB);
+            return checked(17L * g.SampleCount + 72L * morphology.Width * morphology.Depth
+                + 64L * g.PreviewWidth * g.PreviewDepth + 288L * MIB);
         }
 
         internal static string AdmissionError(TerrainMorphology morphology,
@@ -230,16 +265,17 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         private static int GroupID(int raw, int[] parent)
-            => raw == 0 ? 0 : parent[raw - 1] == 0 ? raw : parent[raw - 1];
+            => raw == 0 ? 0 : parent[raw - 1] == 0 ? raw : Math.Abs(parent[raw - 1]);
 
         private static bool IsMicro(int raw, int[] parent)
-            => raw > 0 && parent[raw - 1] != 0;
+            => raw > 0 && parent[raw - 1] > 0;
 
-        private void JoinMicro(int i, int j, int[] catchment, int[] parent, int dir)
+        private void JoinMicro(int i, int j, int[] catchment, int[] parent, int dir, byte[] direction)
         {
             var a = catchment[i];
             var b = catchment[j];
             if (a == b || !IsMicro(a, parent) || !IsMicro(b, parent)) return;
+            if (direction[a - 1] != direction[b - 1]) return;
             var ra = Root(parent, a);
             var rb = Root(parent, b);
             if (ra == rb) return;
@@ -266,11 +302,13 @@ namespace Game.Editor.WorldEditorV2.Data
                     throw new InvalidDataException("Terminal catchment label does not match stored outlet.");
                 RawCatchments++;
                 NativeLandUnits += area[i];
-                if (d == DrainageFields.OCEAN_OUTLET
+                if ((d == DrainageFields.OCEAN_OUTLET || d == DrainageFields.LAKE_OUTLET)
                     && drainage.AreaSquareMetres(area[i]) < MicroArea * 1000000d)
                 {
                     parent[i] = i + 1;
                     MicroCatchments++;
+                    if (d == DrainageFields.OCEAN_OUTLET) OceanMicroCatchments++;
+                    else InlandMicroCatchments++;
                     NativeFringeUnits += area[i];
                 }
                 else RetainedCatchments++;
@@ -295,9 +333,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 registered += DrainageFields.LocalArea(i, g.Width, g.Depth);
                 if (!IsMicro(raw, parent)) continue;
                 if (i % g.Width + 1 < g.Width)
-                    JoinMicro(i, i + 1, catchment, parent, 0);
+                    JoinMicro(i, i + 1, catchment, parent, 0, direction);
                 if (i / g.Width + 1 < g.Depth)
-                    JoinMicro(i, i + g.Width, catchment, parent, 1);
+                    JoinMicro(i, i + g.Width, catchment, parent, 1, direction);
             }
             if (registered != NativeLandUnits)
                 throw new InvalidDataException("Native catchment assignment does not conserve land.");
@@ -308,7 +346,133 @@ namespace Game.Editor.WorldEditorV2.Data
                 parent[i] = Root(parent, i + 1);
                 if (parent[i] == i + 1) FringeGroups++;
             }
+            ConsolidateThinCatchments(direction, area, catchment, parent);
             return parent;
+        }
+
+        private bool ElevatedEvidence(int i)
+        {
+            var b = Morphology.GetCell(i);
+            if (!b.HasConnectedLand || !float.IsFinite(b.MeanHeight)) return true;
+            if (CrestEvidence(i)) return true;
+            for (var s = 0; s <= 1; s++)
+            {
+                var v = Morphology.GetScale(i, s);
+                if (!v.Valid) continue;
+                if (v.RelativeHeight >= Morphology.Applied.MinimumRelief
+                    && v.Position >= Morphology.Applied.PositionStrength)
+                    return true;
+            }
+            return false;
+        }
+
+        private void ConsolidateThinCatchments(byte[] direction, uint[] area,
+            int[] raw, int[] parent)
+        {
+            if (MicroArea == 0d) return;
+            var g = Morphology.Input.Grid;
+            var drainage = Morphology.Input.After;
+            var n = raw.Length;
+            var shapes = new Dictionary<int, Shape>();
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Register narrow-catchment candidates", 0.28d);
+                if (direction[i] != DrainageFields.OCEAN_OUTLET
+                    && direction[i] != DrainageFields.LAKE_OUTLET) continue;
+                if (IsMicro(i + 1, parent) || drainage.AreaSquareMetres(area[i]) > MAX_STRIP_AREA) continue;
+                if (shapes.Count >= MAX_SHAPES)
+                    throw new InvalidOperationException("Narrow-catchment inventory exceeds the bounded working set.");
+                shapes.Add(i + 1, new Shape());
+            }
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Measure native catchment shapes", 0.28d);
+                var a = raw[i];
+                if (!shapes.TryGetValue(a, out var s)) continue;
+                var x = i % g.Width;
+                var z = i / g.Width;
+                Count(x + 1 < g.Width ? raw[i + 1] : 0);
+                Count(z + 1 < g.Depth ? raw[i + g.Width] : 0);
+                Count(x > 0 ? raw[i - 1] : 0);
+                Count(z > 0 ? raw[i - g.Width] : 0);
+                void Count(int b)
+                {
+                    if (a == b) return;
+                    s.Perimeter++;
+                    if (b != 0) s.LandContacts++;
+                }
+            }
+            foreach (var kv in shapes)
+            {
+                var s = kv.Value;
+                if (s.Perimeter == 0 || s.LandContacts == 0) continue;
+                var a = drainage.AreaSquareMetres(area[kv.Key - 1]);
+                var width = 2d * a / (s.Perimeter * g.Spacing);
+                s.Thin = width > 0d && width < MAX_STRIP_WIDTH
+                    && a / (width * width) >= MIN_STRIP_ELONGATION;
+                if (s.Thin) ThinCandidates++;
+            }
+            // Key packs candidate in high 32 bits and potential recipient in low bits.
+            var contacts = new Dictionary<long, Contact>();
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Measure terrain-supported consolidation interfaces", 0.28d);
+                var a = raw[i];
+                if (a == 0) continue;
+                if (i % g.Width + 1 < g.Width) Face(i + 1, 0);
+                if (i / g.Width + 1 < g.Depth) Face(i + g.Width, 1);
+                void Face(int j, int dir)
+                {
+                    var b = raw[j];
+                    if (b == 0 || a == b) return;
+                    var ca = AnalysisCell(i);
+                    var cb = AnalysisCell(j);
+                    Consider(a, b, ca, cb, dir);
+                    Consider(b, a, cb, ca, dir + 2);
+                }
+                void Consider(int from, int to, int ca, int cb, int dir)
+                {
+                    if (!shapes.TryGetValue(from, out var s) || !s.Thin
+                        || IsMicro(to, parent)
+                        || direction[from - 1] != direction[to - 1]
+                        || area[to - 1] < 2UL * area[from - 1]
+                        || shapes.TryGetValue(to, out var target) && target.Thin) return;
+                    var key = ((long)from << 32) | (uint)to;
+                    if (!contacts.TryGetValue(key, out var c))
+                    {
+                        if (contacts.Count >= MAX_CONTACTS)
+                            throw new InvalidOperationException("Narrow-catchment interfaces exceed the bounded working set.");
+                        contacts.Add(key, c = new Contact());
+                    }
+                    c.Count++;
+                    if (CrestEvidence(ca) || CrestEvidence(cb)) c.Crest++;
+                    if (ElevatedEvidence(ca) || ElevatedEvidence(cb)
+                        || ca != cb && !Morphology.CanConnect(ca, cb, dir)) c.ElevatedOrUnknown++;
+                }
+            }
+            foreach (var kv in contacts)
+            {
+                var from = (int)(kv.Key >> 32);
+                var to = (int)(uint)kv.Key;
+                var s = shapes[from];
+                var c = kv.Value;
+                if (c.Count * (double)g.Spacing < 64d || c.Count < 0.35d * s.LandContacts
+                    || c.Crest != 0 || c.ElevatedOrUnknown > 0.10d * c.Count) continue;
+                if (c.Count > s.BestContacts || c.Count == s.BestContacts && to < s.Target)
+                {
+                    s.Target = to;
+                    s.BestContacts = c.Count;
+                }
+            }
+            foreach (var kv in shapes)
+            {
+                var s = kv.Value;
+                if (s.Target == 0) continue;
+                // Negative parent is a one-hop geographical strip assignment, not a micro group.
+                parent[kv.Key - 1] = -s.Target;
+                ThinMerged++;
+                ThinMergedUnits += area[kv.Key - 1];
+            }
         }
 
         private int[] ResolveWallReferences(byte[] direction, uint[] area, uint threshold)
@@ -422,12 +586,12 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private byte NativeBoundaryKind(int a, int b, int[] parent, int ca, int cb)
         {
-            if (a == 0 || b == 0 || a == b) return 0;
+            if (a == 0 || b == 0 || GroupID(a, parent) == GroupID(b, parent)) return 0;
+            var crest = CrestEvidence(ca) || CrestEvidence(cb);
+            if (crest) return 2;
             var ma = IsMicro(a, parent);
             var mb = IsMicro(b, parent);
             if (ma && mb) return 0;
-            // 1 ordinary analytical divide, 2 crest-supported, 4 fringe interface.
-            if (CrestEvidence(ca) || CrestEvidence(cb)) return 2;
             return ma || mb ? (byte)4 : (byte)1;
         }
 
@@ -475,13 +639,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var b = catchment[j];
                     if (b == 0 || a == b) return;
-                    if (IsMicro(a, parent) && IsMicro(b, parent))
+                    var flag = NativeBoundaryKind(a, b, parent, AnalysisCell(i), AnalysisCell(j));
+                    if (flag == 0)
                     {
-                        SuppressedMicroFaces++;
+                        if (IsMicro(a, parent) && IsMicro(b, parent)) SuppressedMicroFaces++;
+                        else if (GroupID(a, parent) == GroupID(b, parent)) SuppressedThinFaces++;
                         return;
                     }
-                    var flag = NativeBoundaryKind(a, b, parent, AnalysisCell(i), AnalysisCell(j));
-                    if (flag == 0) return;
                     NativeDivideFaces++;
                     if (flag == 2) NativeCrestFaces++;
                     if (IsMicro(a, parent) || IsMicro(b, parent)) NativeFringeFaces++;
@@ -502,107 +666,16 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var j = Neighbour(i, dir);
                     if (j < 0 || _labels[j] == 0 || _labels[i] == _labels[j]
-                        || (_fringe[i] != 0 && _fringe[j] != 0)
                         || !Morphology.CanConnect(i, j, dir)) continue;
+                    var crest = CrestEvidence(i) || CrestEvidence(j);
+                    if (_fringe[i] != 0 && _fringe[j] != 0 && !crest) continue;
                     SetFace(_divide, i, j, dir);
                     DivideFaces++;
-                    if (_fringe[i] != 0 || _fringe[j] != 0) SetFace(_fringeFace, i, j, dir);
-                    if (!CrestEvidence(i) && !CrestEvidence(j)) continue;
+                    if (!crest) continue;
                     SetFace(_ridge, i, j, dir);
                     RidgeFaces++;
                 }
             }
-        }
-
-        private bool SupportsBottom(int i)
-        {
-            var b = Morphology.GetCell(i);
-            var h = _relative[i];
-            if (!b.HasConnectedLand || !float.IsFinite(b.MeanHeight) || !float.IsFinite(b.SlopeDegrees)
-                || !float.IsFinite(h) || CrestEvidence(i)
-                || b.Kind == TerrainMorphology.Landform.SteepSlope) return false;
-            var relief = Morphology.Applied.MinimumRelief;
-            double sigma = 0d;
-            for (var scale = 1; scale <= 2; scale++)
-            {
-                var v = Morphology.GetScale(i, scale);
-                if (v.Valid) sigma = Math.Max(sigma, v.StandardDeviation);
-            }
-            var upper = Math.Max(relief, Math.Clamp(0.75d * sigma, 12d, 64d));
-            return h >= -Math.Max(16d, 2d * relief) && h <= upper
-                && b.SlopeDegrees <= Math.Min(SUPPORT_SLOPE, Morphology.Applied.GentleDegrees);
-        }
-
-        private bool ConnectedGentle(int i, int j, int dir)
-        {
-            if (!Morphology.CanConnect(i, j, dir)) return false;
-            var a = Morphology.GetCell(i);
-            var b = Morphology.GetCell(j);
-            var length = Distance(a, b);
-            var grade = Math.Tan(Math.Min(SUPPORT_SLOPE, Morphology.Applied.GentleDegrees) * Math.PI / 180d);
-            return length > 0d && Math.Abs((double)b.MeanHeight - a.MeanHeight) <= grade * length;
-        }
-
-        private void BuildBottomSupport()
-        {
-            var n = _labels.Length;
-            var queue = new int[n];
-            var tail = 0;
-            for (var i = 0; i < n; i++)
-            {
-                if ((i & 65535) == 0) Progress("Register bottom references", 0.65d + 0.03d * i / n);
-                var b = Morphology.GetCell(i);
-                if (!b.HasConnectedLand || !float.IsFinite(b.MeanHeight)) continue;
-                var channel = _floor[i] != 0 && !CrestEvidence(i);
-                var r = ReferenceAt(i);
-                var terminal = r >= 0 && AnalysisCell(r) == i && _fringe[i] == 0 && SupportsBottom(i);
-                if (!channel && !terminal) continue;
-                _low[i] = 1;
-                queue[tail++] = i;
-            }
-            for (var head = 0; head < tail; head++)
-            {
-                if ((head & 65535) == 0) Progress("Trace connected near-bottom support", 0.68d + 0.05d * head / n);
-                var i = queue[head];
-                for (var dir = 0; dir < 4; dir++)
-                {
-                    var j = Neighbour(i, dir);
-                    if (j < 0 || _low[j] != 0 || !SupportsBottom(j) || !ConnectedGentle(i, j, dir)) continue;
-                    _low[j] = 1;
-                    queue[tail++] = j;
-                }
-            }
-        }
-
-        private byte WallEvidence(int low, int high, int dir)
-        {
-            if (!Morphology.CanConnect(low, high, dir)) return 0;
-            var a = Morphology.GetCell(low);
-            var b = Morphology.GetCell(high);
-            if (!float.IsFinite(a.MeanHeight) || !float.IsFinite(b.MeanHeight)
-                || !float.IsFinite(a.SlopeDegrees) || !float.IsFinite(b.SlopeDegrees)) return 0;
-            var d1 = Distance(a, b);
-            var dh1 = (double)b.MeanHeight - a.MeanHeight;
-            if (d1 <= 0d || dh1 <= 0d || dh1 < WEAK_ENTRY * d1) return 0;
-            // Detect a local change in slope, not a global absolute steepness class.
-            var contrast = b.SlopeDegrees - Math.Min(a.SlopeDegrees, (float)SUPPORT_SLOPE);
-            if (b.SlopeDegrees < 4f || contrast < 2f) return 0;
-            var relief = Math.Clamp(0.5d * Morphology.Applied.MinimumRelief, 3d, 12d);
-            var strong = dh1 >= STRONG_ENTRY * d1 && b.SlopeDegrees >= 6f && contrast >= 3f;
-            for (var turn = -1; turn <= 1; turn++)
-            {
-                var nextDir = (dir + turn + 4) & 3;
-                var k = Neighbour(high, nextDir);
-                if (k < 0 || _low[k] != 0 || !Morphology.CanConnect(high, k, nextDir)) continue;
-                var c = Morphology.GetCell(k);
-                if (!float.IsFinite(c.MeanHeight)) continue;
-                var d2 = Distance(b, c);
-                var dh2 = (double)c.MeanHeight - b.MeanHeight;
-                if (d2 <= 0d || dh2 <= 0d || d1 + d2 < 48d) continue;
-                if (strong && dh1 + dh2 >= relief
-                    && dh1 + dh2 >= STRONG_ENTRY * (d1 + d2)) return 2;
-            }
-            return 1;
         }
 
         private bool NearRidge(int i)
@@ -621,110 +694,151 @@ namespace Game.Editor.WorldEditorV2.Data
             return false;
         }
 
-        private int EdgeID(int i, int dir)
+        private bool UplandSeed(int i)
         {
-            if (dir < 2) return 2 * i + dir;
-            return 2 * Neighbour(i, dir) + (dir - 2);
+            var b = Morphology.GetCell(i);
+            if (_labels[i] == 0 || !b.HasConnectedLand || !float.IsFinite(b.MeanHeight)
+                || !float.IsFinite(_relative[i])) return false;
+            var relief = Math.Max(12d, 1.5d * Morphology.Applied.MinimumRelief);
+            if (_relative[i] < relief) return false;
+            if (CrestEvidence(i)) return true;
+            // Broad elevation evidence, not just a local steep cell or arbitrary divide.
+            var v = Morphology.GetScale(i, 1); // 512 m
+            var u = Morphology.GetScale(i, 2); // 2048 m
+            var strength = Morphology.Applied.PositionStrength;
+            var elevated = v.Valid && v.RelativeHeight >= Morphology.Applied.MinimumRelief
+                && v.Position >= strength;
+            var broad = u.Valid && u.RelativeHeight >= 2d * Morphology.Applied.MinimumRelief
+                && u.Position >= strength;
+            return elevated && broad && (_divide[i] != 0
+                || b.Kind == TerrainMorphology.Landform.RidgeOrSummit);
         }
 
-        private void EdgeCorners(int edge, out int x0, out int z0, out int x1, out int z1)
+        private bool SameRegionFace(int i, int j, int dir)
+            => j >= 0 && _labels[i] != 0 && _labels[i] == _labels[j]
+                && Morphology.CanConnect(i, j, dir);
+
+        private bool FloorAnchor(int i)
+            => _floor[i] != 0 && !CrestEvidence(i);
+
+        private bool UplandAnchor(int i) => _upper[i] == i + 1 && !FloorAnchor(i);
+
+        private void BuildRegionalPosition()
         {
-            var i = edge / 2;
-            var x = i % Morphology.Width;
-            var z = i / Morphology.Width;
-            if ((edge & 1) == 0)
+            var n = _labels.Length;
+            var queue = new int[n];
+            var tail = 0;
+            for (var i = 0; i < n; i++)
             {
-                x0 = x1 = x + 1; z0 = z; z1 = z + 1;
+                if ((i & 65535) == 0) Progress("Register enclosing uplands", 0.65d);
+                if (!UplandSeed(i)) continue;
+                _upper[i] = i + 1;
+                queue[tail++] = i;
+                UpperSeeds++;
             }
-            else
+            for (var head = 0; head < tail; head++)
             {
-                x0 = x; x1 = x + 1; z0 = z1 = z + 1;
+                if ((head & 65535) == 0) Progress("Associate terrain with enclosing uplands", 0.68d);
+                var i = queue[head];
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    if (!SameRegionFace(i, j, dir) || _upper[j] != 0) continue;
+                    _upper[j] = _upper[i];
+                    queue[tail++] = j;
+                }
             }
-        }
-
-        private int IncidentEdge(int x, int z, int dir)
-        {
-            if ((uint)x >= (uint)Morphology.Width || (uint)z >= (uint)Morphology.Depth)
-                return -1;
-            var i = z * Morphology.Width + x;
-            return Neighbour(i, dir) < 0 ? -1 : 2 * i + dir;
-        }
-
-        private void ExtendWallAtCorner(int vx, int vz, byte[] candidates, int[] queue, ref int tail)
-        {
-            Span<int> edges = stackalloc int[4]
+            var minimumRelief = Math.Max(12d, 1.5d * Morphology.Applied.MinimumRelief);
+            var mismatch = Math.Max(8d, Morphology.Applied.MinimumRelief);
+            for (var i = 0; i < n; i++)
             {
-                IncidentEdge(vx - 1, vz - 1, 0),
-                IncidentEdge(vx - 1, vz, 0),
-                IncidentEdge(vx - 1, vz - 1, 1),
-                IncidentEdge(vx, vz - 1, 1)
-            };
-            var degree = 0;
-            foreach (var edge in edges)
-                if (edge >= 0 && (candidates[edge / 2] & (1 << (edge & 1))) != 0)
-                    degree++;
-            if (degree > 2) return;
-            foreach (var edge in edges)
+                if ((i & 65535) == 0) Progress("Calculate regional valley position", 0.71d);
+                var b = Morphology.GetCell(i);
+                var r = UpperReferenceAt(i);
+                if (r < 0 || !b.HasConnectedLand || !float.IsFinite(b.MeanHeight)
+                    || !float.IsFinite(_relative[i]) || _relative[i] < -mismatch) continue;
+                var lower = (double)b.MeanHeight - _relative[i];
+                var upper = (double)Morphology.GetCell(r).MeanHeight;
+                var range = upper - lower;
+                if (!double.IsFinite(range) || range < minimumRelief) continue;
+                var p = (float)Math.Clamp(_relative[i] / range, 0d, 1d);
+                _position[i] = FloorAnchor(i) ? 0f : UplandAnchor(i) ? 1f : p;
+            }
+            var next = new float[n];
+            for (var pass = 0; pass < 2; pass++)
             {
-                if (edge < 0) continue;
-                var i = edge / 2;
-                var dir = edge & 1;
-                var bit = 1 << dir;
-                if ((candidates[i] & bit) == 0 || (_wall[i] & bit) != 0) continue;
-                SetFace(_wall, i, Neighbour(i, dir), dir);
-                queue[tail++] = edge;
-                AcceptedWeakWallFaces++;
+                for (var i = 0; i < n; i++)
+                {
+                    if ((i & 65535) == 0) Progress("Reconcile regional reference coordinate", 0.73d + pass * 0.02d);
+                    var p = _position[i];
+                    if (!float.IsFinite(p) || FloorAnchor(i) || UplandAnchor(i))
+                    {
+                        next[i] = p;
+                        continue;
+                    }
+                    var sum = 4d * p;
+                    var count = 4;
+                    for (var dir = 0; dir < 4; dir++)
+                    {
+                        var j = Neighbour(i, dir);
+                        if (!SameRegionFace(i, j, dir) || !float.IsFinite(_position[j])) continue;
+                        sum += _position[j];
+                        count++;
+                    }
+                    next[i] = (float)(sum / count);
+                }
+                Array.Copy(next, _position, n);
+            }
+            tail = 0;
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Register connected lower terrain", 0.77d);
+                var b = Morphology.GetCell(i);
+                if (!float.IsFinite(_position[i]))
+                {
+                    UnresolvedPositionUnits += b.LandUnits;
+                    continue;
+                }
+                RegionalPositionUnits += b.LandUnits;
+                if (_position[i] > WALL_POSITION) continue;
+                var r = ReferenceAt(i);
+                if (!FloorAnchor(i) && (r < 0 || AnalysisCell(r) != i)) continue;
+                _bottom[i] = 1;
+                queue[tail++] = i;
+            }
+            for (var head = 0; head < tail; head++)
+            {
+                if ((head & 65535) == 0) Progress("Connect lower terrain to real drainage references", 0.79d);
+                var i = queue[head];
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    if (!SameRegionFace(i, j, dir) || _bottom[j] != 0
+                        || !float.IsFinite(_position[j]) || _position[j] > WALL_POSITION) continue;
+                    _bottom[j] = 1;
+                    queue[tail++] = j;
+                }
             }
         }
 
         private void TraceWalls()
         {
             var n = _labels.Length;
-            var candidates = new byte[n];
-            var queue = new int[checked(2 * n)];
-            var tail = 0;
             for (var i = 0; i < n; i++)
             {
-                if ((i & 65535) == 0) Progress("Detect candidate valley slope breaks", 0.73d + 0.06d * i / n);
-                if (_low[i] == 0) continue;
+                if ((i & 65535) == 0) Progress("Extract regional lower hillside contours", 0.81d + 0.06d * i / n);
+                if (_bottom[i] == 0) continue;
+                var a = Morphology.GetCell(i);
                 for (var dir = 0; dir < 4; dir++)
                 {
                     var j = Neighbour(i, dir);
-                    if (j < 0 || _low[j] != 0) continue;
-                    var evidence = WallEvidence(i, j, dir);
-                    if (evidence == 0) continue;
-                    var edge = EdgeID(i, dir);
-                    var cell = edge / 2;
-                    var positive = edge & 1;
-                    candidates[cell] |= (byte)(1 << positive);
-                    if (evidence == 1)
-                    {
-                        WeakWallFaces++;
-                        continue;
-                    }
-                    StrongWallFaces++;
+                    if (!SameRegionFace(i, j, dir) || _bottom[j] != 0
+                        || !float.IsFinite(_position[j]) || _position[j] <= WALL_POSITION) continue;
+                    var b = Morphology.GetCell(j);
+                    if (!float.IsFinite(b.MeanHeight) || b.MeanHeight + 0.001f < a.MeanHeight) continue;
                     SetFace(_wall, i, j, dir);
-                    queue[tail++] = edge;
-                }
-            }
-            for (var head = 0; head < tail; head++)
-            {
-                if ((head & 65535) == 0)
-                    Progress("Trace supported connected valley wall lines", 0.79d + 0.04d * head / Math.Max(1, 2d * n));
-                EdgeCorners(queue[head], out var x0, out var z0, out var x1, out var z1);
-                ExtendWallAtCorner(x0, z0, candidates, queue, ref tail);
-                ExtendWallAtCorner(x1, z1, candidates, queue, ref tail);
-            }
-            for (var i = 0; i < n; i++)
-            {
-                if ((i & 65535) == 0) Progress("Measure wall and divide separation", 0.83d + 0.04d * i / n);
-                for (var dir = 0; dir < 2; dir++)
-                {
-                    var bit = 1 << dir;
-                    if ((_wall[i] & bit) == 0) continue;
                     WallFaces++;
-                    if ((_divide[i] & bit) != 0) CoincidentFaces++;
-                    var j = Neighbour(i, dir);
+                    if ((_divide[i] & (1 << dir)) != 0) CoincidentFaces++;
                     if (NearRidge(i) || NearRidge(j)) WallNearRidgeFaces++;
                 }
             }
@@ -861,7 +975,7 @@ namespace Game.Editor.WorldEditorV2.Data
             t.RegisterReferences(direction, area, catchment, parent, reference, threshold, floorPixels);
             var divides = t.TraceNativeDivides(catchment, parent);
             t.TraceDivides();
-            t.BuildBottomSupport();
+            t.BuildRegionalPosition();
             t.TraceWalls();
             t.RegisterFloorEdges(direction, area, threshold, floorPixels);
             pixels = t.MakePreviews(floorPixels, divides, catchment, parent);

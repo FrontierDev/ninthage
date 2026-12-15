@@ -27,6 +27,17 @@ namespace Game.Editor.WorldEditorV2.Data
             internal readonly byte Kind;
             internal Crossing(int bin, int id, double x, double z, byte kind) { Bin = bin; ID = id; X = x; Z = z; Kind = kind; }
         }
+        internal enum InlandShoreKind : byte { None, Gentle, Sheltered, SteepOrUnresolved }
+        private readonly float[] _inlandDatum;
+        private readonly byte[] _inlandKind, _mouthType;
+        internal float InlandDatumAt(int i) => _inlandDatum[i];
+        internal InlandShoreKind InlandKindAt(int i) => (InlandShoreKind)_inlandKind[i];
+        internal byte MouthTypeAt(int i) => _mouthType[i];
+        internal int RawInlandOutlets { get; private set; }
+        internal int InlandFrontageCells { get; private set; }
+        internal int InlandMatchedMouthCells { get; private set; }
+        internal long InlandLowlandUnits { get; private set; }
+
         private readonly byte[] _classes, _frontage, _kind;
         private readonly int[] _labels, _crossing, _frontageCrossing, _mouth, _mouthFrontage, _mouthCrossing;
         private readonly uint[] _mouthArea;
@@ -50,13 +61,13 @@ namespace Game.Editor.WorldEditorV2.Data
         internal int ShelteredCells { get; private set; }
         internal int FrontageCells { get; private set; }
         internal double Seconds { get; private set; }
-        internal long ResultBytes => 31L * _classes.Length + 48L * _regions.Length;
+        internal long ResultBytes => 37L * _classes.Length + 48L * _regions.Length;
         private CoastalMorphology(TerrainMorphology source, CoastlineConditionedFields coast, CoastlineProfiles profiles,
             byte[] classes, byte[] frontage, byte[] kind, int[] labels, int[] crossing, int[] frontageCrossing,
-            int[] mouth, uint[] mouthArea, int[] mouthFrontage, int[] mouthCrossing, TerrainMorphology.Region[] regions, int[] counts, long[] areaUnits, long[] largestAreaUnits)
+            int[] mouth, uint[] mouthArea, int[] mouthFrontage, int[] mouthCrossing, TerrainMorphology.Region[] regions, int[] counts, long[] areaUnits, long[] largestAreaUnits, float[] inlandDatum, byte[] inlandKind, byte[] mouthType)
         { Base = source; Coast = coast; Profiles = profiles; _classes = classes; _frontage = frontage; _kind = kind; _labels = labels;
             _crossing = crossing; _frontageCrossing = frontageCrossing; _mouth = mouth; _mouthArea = mouthArea;
-            _mouthFrontage = mouthFrontage; _mouthCrossing = mouthCrossing; _regions = regions; _counts = counts; _classAreaUnits = areaUnits; _largestAreaUnits = largestAreaUnits; }
+            _mouthFrontage = mouthFrontage; _mouthCrossing = mouthCrossing; _regions = regions; _counts = counts; _classAreaUnits = areaUnits; _largestAreaUnits = largestAreaUnits; _inlandDatum = inlandDatum; _inlandKind = inlandKind; _mouthType = mouthType; }
         internal Cell GetCell(int index)
         {
             if ((uint)index >= (uint)_classes.Length) throw new ArgumentOutOfRangeException(nameof(index));
@@ -73,7 +84,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static long EstimatedWorkingBytes(TerrainMorphology source, int crossingCount)
         {
             var g = source.Input.Grid; var n = (long)source.Width * source.Depth;
-            return checked(96L * n + 64L * TerrainMorphology.MAX_REGIONS + 64L * crossingCount + 16L * g.PreviewWidth * g.PreviewDepth + 128L * 1024 * 1024);
+            return checked(108L * n + 64L * TerrainMorphology.MAX_REGIONS + 64L * crossingCount + 16L * g.PreviewWidth * g.PreviewDepth + 128L * 1024 * 1024);
         }
         internal static string AdmissionError(TerrainMorphology source, CoastlineConditionedFields coast, CoastlineProfiles profiles)
         {
@@ -152,6 +163,10 @@ namespace Game.Editor.WorldEditorV2.Data
             var classes = new byte[n]; var heights = new float[n]; var frontage = new byte[n]; var kinds = new byte[n]; Array.Fill(kinds, (byte)255);
             var crossing = new int[n]; var frontageCrossing = new int[n]; var mouth = new int[n]; var mouthArea = new uint[n];
             var mouthFrontage = new int[n]; var mouthCrossing = new int[n]; var labels = new int[n]; var queue = new int[n];
+            var inlandDatum = new float[n];
+            Array.Fill(inlandDatum, float.NaN);
+            var inlandKind = new byte[n];
+            var mouthType = new byte[n];
             var frontageCount = 0; var unmatchedFrontage = 0;
             for (var i = 0; i < n; i++)
             {
@@ -234,29 +249,115 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (kind == 4) { sheltered = tail; shelteredUnits = units; }
                 else { sandy = tail; sandyUnits = units; }
             }
-            var block = ResampledHeightfields.BLOCK_SIZE; var total = (long)g.BlocksX * g.BlocksZ; byte[] dirs = null; uint[] areas = null; var raw = 0; var occupied = 0;
+            var inlandFrontage = 0;
+            long inlandUnits = 0;
+            var inlandTail = 0;
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Register inland shoreline morphology", 0.49d);
+                var datum = source.InlandShoreHeightAt(i);
+                if (!float.IsFinite(datum)) continue;
+                inlandFrontage++;
+                inlandDatum[i] = datum;
+                var b = source.GetCell(i);
+                var kind = !b.HasConnectedLand || !float.IsFinite(b.SlopeDegrees)
+                    || b.Kind == TerrainMorphology.Landform.RidgeOrSummit
+                    || b.SlopeDegrees > 10f ? InlandShoreKind.SteepOrUnresolved
+                    : b.SlopeDegrees <= 4f ? InlandShoreKind.Sheltered : InlandShoreKind.Gentle;
+                inlandKind[i] = (byte)kind;
+                if (kind == InlandShoreKind.SteepOrUnresolved
+                    || frontage[i] != 0 || classes[i] == (byte)TerrainMorphology.Landform.CoastalLowland
+                    || !Eligible(source, i, kind == InlandShoreKind.Sheltered ? (byte)4 : (byte)1, datum))
+                    continue;
+                classes[i] = (byte)TerrainMorphology.Landform.CoastalLowland;
+                inlandUnits += b.LandUnits;
+                queue[inlandTail++] = i;
+            }
+            for (var head = 0; head < inlandTail; head++)
+            {
+                if ((head & 65535) == 0) Progress("Analyse connected inland coastal lowlands", 0.50d);
+                var i = queue[head];
+                var kind = (InlandShoreKind)inlandKind[i];
+                var datum = inlandDatum[i];
+                var x = i % w;
+                var z = i / w;
+                void Add(int j, int dir)
+                {
+                    if (frontage[j] != 0 || classes[j] == (byte)TerrainMorphology.Landform.CoastalLowland
+                        || float.IsFinite(inlandDatum[j]) || !source.CanConnect(i, j, dir)
+                        || !Eligible(source, j, kind == InlandShoreKind.Sheltered ? (byte)4 : (byte)1, datum))
+                        return;
+                    classes[j] = (byte)TerrainMorphology.Landform.CoastalLowland;
+                    inlandDatum[j] = datum;
+                    inlandKind[j] = (byte)kind;
+                    inlandUnits += source.GetCell(j).LandUnits;
+                    queue[inlandTail++] = j;
+                }
+                if (x + 1 < w) Add(i + 1, 0);
+                if (z + 1 < d) Add(i + w, 1);
+                if (x > 0) Add(i - 1, 2);
+                if (z > 0) Add(i - w, 3);
+            }
+            var block = ResampledHeightfields.BLOCK_SIZE; var total = (long)g.BlocksX * g.BlocksZ; byte[] dirs = null; uint[] areas = null; var raw = 0; var rawInland = 0; var occupied = 0;
             for (var bz = 0; bz < g.BlocksZ; bz++) for (var bx = 0; bx < g.BlocksX; bx++)
             {
-                Progress("Scan ordinary ocean outlets", 0.50d + 0.18d * ((long)bz * g.BlocksX + bx) / total);
+                Progress("Scan ordinary shoreline outlets", 0.50d + 0.18d * ((long)bz * g.BlocksX + bx) / total);
                 var bw = Math.Min(block, g.Width - bx * block); var bd = Math.Min(block, g.Depth - bz * block); var size = bw * bd;
                 if (dirs == null || dirs.Length != size) { dirs = new byte[size]; areas = new uint[size]; }
                 source.Input.After.ReadValleyBlock(bx, bz, dirs, areas);
                 for (var j = 0; j < size; j++)
                 {
-                    if (dirs[j] != DrainageFields.OCEAN_OUTLET) continue;
-                    raw++; var gx = bx * block + j % bw; var gz = bz * block + j / bw; var canonical = gz * g.Width + gx;
+                    var type = dirs[j];
+                    if (type != DrainageFields.OCEAN_OUTLET && type != DrainageFields.LAKE_OUTLET) continue;
+                    if (type == DrainageFields.OCEAN_OUTLET) raw++; else rawInland++;
+                    var gx = bx * block + j % bw; var gz = bz * block + j / bw; var canonical = gz * g.Width + gx;
                     var cx = Math.Min(w - 1, gx * g.Spacing / 32); var cz = Math.Min(d - 1, gz * g.Spacing / 32); var at = cz * w + cx;
                     if (mouth[at] == 0) occupied++;
                     else if (areas[j] < mouthArea[at] || areas[j] == mouthArea[at] && canonical >= mouth[at] - 1) continue;
-                    mouth[at] = canonical + 1; mouthArea[at] = areas[j];
+                    mouth[at] = canonical + 1; mouthArea[at] = areas[j]; mouthType[at] = type;
                 }
             }
             var matched = 0;
+            var inlandMatched = 0;
             for (var i = 0; i < n; i++)
             {
-                if ((i & 65535) == 0) Progress("Associate ocean outlets", 0.68d + 0.10d * i / n);
+                if ((i & 65535) == 0) Progress("Associate shoreline outlets", 0.68d + 0.10d * i / n);
                 if (mouth[i] == 0) continue;
                 var index = mouth[i] - 1; var wx = g.MinX + index % g.Width * (double)g.Spacing; var wz = g.MinZ + index / g.Width * (double)g.Spacing;
+                if (mouthType[i] == DrainageFields.LAKE_OUTLET)
+                {
+                    var inlandChosen = -1;
+                    var inlandBest = double.PositiveInfinity;
+                    var inlandX = i % w;
+                    var inlandZ = i / w;
+                    void ConsiderInland(int j, int dir)
+                    {
+                        if (j != i && !source.CanConnect(i, j, dir)) return;
+                        if (!float.IsFinite(source.InlandShoreHeightAt(j))) return;
+                        var b = source.GetCell(j);
+                        if (!b.HasConnectedLand) return;
+                        var dx = b.LandX - wx;
+                        var dz = b.LandZ - wz;
+                        var distance = dx * dx + dz * dz;
+                        if (distance < inlandBest || distance == inlandBest && j < inlandChosen)
+                        {
+                            inlandChosen = j;
+                            inlandBest = distance;
+                        }
+                    }
+                    ConsiderInland(i, -1);
+                    if (inlandX + 1 < w) ConsiderInland(i + 1, 0);
+                    if (inlandZ + 1 < d) ConsiderInland(i + w, 1);
+                    if (inlandX > 0) ConsiderInland(i - 1, 2);
+                    if (inlandZ > 0) ConsiderInland(i - w, 3);
+                    if (inlandChosen >= 0)
+                    {
+                        mouthFrontage[i] = inlandChosen + 1;
+                        inlandMatched++;
+                        matched++;
+                    }
+                    continue;
+                }
                 var id = Nearest(crossings, binsX, binsZ, g.MinX, g.MinZ, wx, wz, radius, 0); if (id < 0) continue;
                 mouthCrossing[i] = id + 1;
                 var mouthCell = source.GetCell(i);
@@ -301,9 +402,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 0.78d, 0.92d, out var counts, out _, out var areaUnits, out var largestAreaUnits);
             var result = new CoastalMorphology(source, coast, profiles, classes, frontage, kinds,
                 labels, crossing, frontageCrossing, mouth, mouthArea, mouthFrontage, mouthCrossing,
-                regions, counts, areaUnits, largestAreaUnits)
+                regions, counts, areaUnits, largestAreaUnits, inlandDatum, inlandKind, mouthType)
             {
                 RawOceanOutlets = raw,
+                RawInlandOutlets = rawInland,
+                InlandFrontageCells = inlandFrontage,
+                InlandMatchedMouthCells = inlandMatched,
+                InlandLowlandUnits = inlandUnits,
                 MouthCells = occupied,
                 MatchedMouthCells = matched,
                 UnmatchedFrontageCells = unmatchedFrontage,
@@ -328,6 +433,16 @@ namespace Game.Editor.WorldEditorV2.Data
                     var p = z * pw + x;
                     if (!Base.IsPreviewLand(p)) continue;
                     var i = Base.PreviewCell(x, z);
+                    if (_frontage[i] == 0 && _crossing[i] == 0 && _inlandKind[i] != 0)
+                    {
+                        var kind = (InlandShoreKind)_inlandKind[i];
+                        if (_classes[i] == (byte)TerrainMorphology.Landform.CoastalLowland)
+                            pixels[1][p] = new Color32(104, 173, 206, 205);
+                        else if (float.IsFinite(Base.InlandShoreHeightAt(i)))
+                            pixels[1][p] = kind == InlandShoreKind.SteepOrUnresolved
+                                ? new Color32(160, 122, 102, 205) : new Color32(134, 184, 214, 205);
+                        continue;
+                    }
                     if (_classes[i] == (byte)TerrainMorphology.Landform.CoastalLowland)
                         pixels[1][p] = _kind[i] == 4 ? new Color32(45,177,195,205) : new Color32(92,184,169,205);
                     else if (_frontage[i] != 0)

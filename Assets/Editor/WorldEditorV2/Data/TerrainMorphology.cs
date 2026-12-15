@@ -76,6 +76,8 @@ namespace Game.Editor.WorldEditorV2.Data
         }
         private readonly int _fullLandUnits;
         private readonly ushort[] _landUnits;
+        private readonly float[] _inlandShoreHeight;
+        internal float InlandShoreHeightAt(int i) => _inlandShoreHeight[i];
         private readonly byte[] _connected, _oceanDirection, _previewLand;
         private readonly float[] _offsetX, _offsetZ;
         private readonly ulong[] _edgeE, _edgeN, _edgeW, _edgeS;
@@ -134,7 +136,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal int Depth { get; }
         internal int RegionCount => _regions.Length;
         internal double Seconds { get; private set; }
-        internal long ResultBytes => 132L * _classes.Length + _previewLand.LongLength + 48L * _regions.Length;
+        internal long ResultBytes => 136L * _classes.Length + _previewLand.LongLength + 48L * _regions.Length;
         private TerrainMorphology(LocalConditionedFields input, Settings settings, int width, int depth)
         {
             Input = input; Applied = settings; Width = width; Depth = depth;
@@ -147,6 +149,8 @@ namespace Game.Editor.WorldEditorV2.Data
             _landUnits = new ushort[n];
             _connected = new byte[n];
             _oceanDirection = new byte[n];
+            _inlandShoreHeight = new float[n];
+            Array.Fill(_inlandShoreHeight, float.NaN);
             _offsetX = new float[n];
             _offsetZ = new float[n];
             _edgeE = new ulong[n];
@@ -203,7 +207,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static long EstimatedWorkingBytes(ResampledHeightfields grid)
         {
             var k = CELL_SIZE / grid.Spacing; var n = (long)((grid.Width - 1) / k) * ((grid.Depth - 1) / k);
-            return checked(320L * n + 64L * MAX_REGIONS + 32L * grid.PreviewWidth * grid.PreviewDepth + 128L * 1024L * 1024L);
+            return checked(324L * n + 64L * MAX_REGIONS + 32L * grid.PreviewWidth * grid.PreviewDepth + 128L * 1024L * 1024L);
         }
         internal static string AdmissionError(ResampledHeightfields grid)
         {
@@ -429,6 +433,8 @@ namespace Game.Editor.WorldEditorV2.Data
             var max = float.NegativeInfinity;
             ulong east = 0UL, north = 0UL, west = 0UL, south = 0UL;
             var side = k + 1;
+            double inlandSum = 0d;
+            var inlandContacts = 0;
 
             for (var j = 0; j <= k; j++)
             {
@@ -447,6 +453,14 @@ namespace Game.Editor.WorldEditorV2.Data
                         oceanZ += weight * (double)j;
                     }
                     if (types[p] != CoastlineConditionedFields.LAND) continue;
+                    if (i > 0 && types[p - 1] == CoastlineConditionedFields.INLAND_WATER)
+                    { inlandSum += h; inlandContacts++; }
+                    if (i < k && types[p + 1] == CoastlineConditionedFields.INLAND_WATER)
+                    { inlandSum += h; inlandContacts++; }
+                    if (j > 0 && types[p - stride] == CoastlineConditionedFields.INLAND_WATER)
+                    { inlandSum += h; inlandContacts++; }
+                    if (j < k && types[p + stride] == CoastlineConditionedFields.INLAND_WATER)
+                    { inlandSum += h; inlandContacts++; }
 
                     if (first < 0) first = j * side + i;
                     landNodes++;
@@ -465,6 +479,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
             _landUnits[at] = (ushort)landUnits;
             _ocean[at] = oceanUnits > 0 ? (byte)1 : (byte)0;
+            _inlandShoreHeight[at] = inlandContacts > 0
+                ? (float)(inlandSum / inlandContacts) : float.NaN;
             TotalLandUnits += landUnits;
             var centre = heights[origin + (k / 2) * stride + k / 2];
             if (landUnits == 0)

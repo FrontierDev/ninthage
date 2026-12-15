@@ -80,8 +80,8 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             DrawInspectorHeading("Coastal morphology");
             DrawInspectorMetric("State", _coastalMorphology == null ? "Not built" : CoastalMorphologyCurrent ? "Current" : "Stale");
-            if (_coastFields != null) DrawInspectorMetric("Applied sea level", $"{_coastFields.Applied.Sea:F2} m");
-            HydrologyCaption("Sandy-like cap 12 m and sheltered lowland cap 24 m above sea; rocky, steep and fallback coasts add no expansion.");
+            if (_coastFields != null) DrawInspectorMetric("Applied ocean sea level", $"{_coastFields.Applied.Sea:F2} m");
+            HydrologyCaption("Ocean caps use applied sea level. Inland shoreline analysis uses local land-side shoreline elevation, not global sea level.");
             var error = CoastalMorphologyAdmissionError();
             if (error != null) HydrologyCaption(error);
             else DrawInspectorMetric("Estimated additional work", $"{CoastalMorphology.EstimatedWorkingBytes(_morphology, _coastProfiles.CrossingCount) / (1024d * 1024d * 1024d):F2} GiB");
@@ -106,7 +106,10 @@ namespace Game.Editor.WorldEditorV2.UI
             if (cell.MouthFrontage >= 0)
             {
                 var match = _coastalMorphology.GetFrontageCrossing(cell.MouthFrontage);
-                _coastProfiles.GetAppliedCrossing(_coastFields.Plan, match, out _, out _, out var kind, out _); _coastalAssociatedKind = kind;
+                if (match >= 0)
+                {
+                    _coastProfiles.GetAppliedCrossing(_coastFields.Plan, match, out _, out _, out var kind, out _); _coastalAssociatedKind = kind;
+                }
             }
         }
         private void DrawCoastalMorphologyLegend()
@@ -122,7 +125,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawSidebarMarker(new Color32(45,177,195,205), "Sheltered coastal lowland (24 m cap)", _inspectorContentWidth);
                 DrawSidebarMarker(new Color32(150,150,150,190), "Unregistered frontage", _inspectorContentWidth);
                 for (var i = 0; i <= 5; i++) DrawSidebarMarker(CoastlineProfiles.KindColour(i), $"Applied coast type {i} frontage", _inspectorContentWidth);
-                DrawSidebarMarker(Color.white, "Potential ocean outlet ≥1 km²", _inspectorContentWidth);
+                DrawSidebarMarker(new Color32(104,173,206,205), "Inland coastal lowland", _inspectorContentWidth);
+                DrawSidebarMarker(new Color32(134,184,214,205), "Inland gentle / sheltered frontage", _inspectorContentWidth);
+                DrawSidebarMarker(new Color32(160,122,102,205), "Inland steep / unresolved frontage", _inspectorContentWidth);
+                DrawSidebarMarker(Color.white, "Potential shoreline outlet ≥1 km²", _inspectorContentWidth);
             }
             HydrologyCaption("Frontage and outlet association are approximate at 32 m; white markers do not imply a river or playable floor.");
             HydrologyCaption("Coastal colours cover the terrestrial fraction only; outlet markers are separate.");
@@ -144,13 +150,33 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Frontage crossing / type", frontageCrossing >= 0 ? $"{frontageCrossing} / {_coastalFrontageKind}" : "Unmatched / not frontage");
             DrawInspectorMetric("Origin crossing / type", c.CrossingIndex < 0 ? "Unmatched" : $"{c.CrossingIndex} / {c.CoastKind}");
             if (float.IsFinite(_coastalFreeboard)) DrawInspectorMetric("Applied profile freeboard", $"{_coastalFreeboard:F2} m (context only)");
-            if (float.IsFinite(b.MeanHeight)) DrawInspectorMetric("Mean above sea", $"{b.MeanHeight - _coastalMorphology.Coast.Applied.Sea:F2} m");
-            DrawInspectorMetric("Type allowance", c.CoastKind == 1 ? "12 m" : c.CoastKind == 4 ? "24 m" : "No promotion");
+            if ((c.Frontage || c.CrossingIndex >= 0) && float.IsFinite(b.MeanHeight)) DrawInspectorMetric("Mean above sea", $"{b.MeanHeight - _coastalMorphology.Coast.Applied.Sea:F2} m");
+            DrawInspectorMetric("Ocean profile allowance", c.CoastKind == 1 ? "12 m" : c.CoastKind == 4 ? "24 m" : "No promotion");
+            var inland = _coastalMorphology.InlandKindAt(_morphologySelection);
+            var datum = _coastalMorphology.InlandDatumAt(_morphologySelection);
+            DrawInspectorMetric("Inland frontage", float.IsFinite(_morphology.InlandShoreHeightAt(_morphologySelection)) ? "Yes" : "No");
+            if (float.IsFinite(datum))
+            {
+                DrawInspectorMetric("Inland shoreline context", inland.ToString());
+                DrawInspectorMetric("Local shoreline reference", $"{datum:F2} m");
+                DrawInspectorMetric("Land above local shoreline", $"{b.MeanHeight - datum:F2} m");
+            }
+            if (float.IsFinite(datum))
+                DrawInspectorMetric("Inland allowance", inland == CoastalMorphology.InlandShoreKind.Sheltered ? "24 m" : inland == CoastalMorphology.InlandShoreKind.Gentle ? "12 m" : "No promotion");
             if (c.MouthIndex >= 0)
             {
                 var g = _morphology.Input.Grid; var x = g.MinX + c.MouthIndex % g.Width * (double)g.Spacing; var z = g.MinZ + c.MouthIndex / g.Width * (double)g.Spacing;
                 DrawInspectorMetric("Potential outlet (X, Z)", $"{x:F0}, {z:F0} m");
                 DrawInspectorMetric("Ordinary upstream area", $"{_morphology.Input.After.AreaSquareMetres(c.MouthAreaUnits) / 1000000d:N3} km²");
+                var mouthType = _coastalMorphology.MouthTypeAt(_morphologySelection);
+                DrawInspectorMetric("Outlet type", mouthType == DrainageFields.LAKE_OUTLET ? "Inland water" : "Ocean");
+                if (mouthType == DrainageFields.LAKE_OUTLET)
+                {
+                    if (c.MouthFrontage >= 0)
+                        DrawInspectorMetric("Associated inland frontage", $"cell {c.MouthFrontage}, {_coastalMorphology.InlandKindAt(c.MouthFrontage)}");
+                    else HydrologyCaption("Inland outlet frontage association unmatched.");
+                    return;
+                }
                 DrawInspectorMetric("Outlet crossing / type", c.MouthCrossingIndex < 0 ? "Unmatched" : $"{c.MouthCrossingIndex} / {_coastalMouthKind}");
                 if (c.MouthFrontage >= 0)
                 {
@@ -173,10 +199,13 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawInspectorMetric(kind.ToString(),
                     $"{c.Count(kind):N0} / {_morphology.AreaFromUnits(c.ClassAreaUnits(kind)):N3} km²");
             }
-            DrawInspectorMetric("Sandy / sheltered lowland",
+            DrawInspectorMetric("Ocean sandy / sheltered lowland",
                 $"{_morphology.AreaFromUnits(c.SandyAreaUnits):N3} / {_morphology.AreaFromUnits(c.ShelteredAreaUnits):N3} km²");
             DrawInspectorMetric("Frontage / unmatched", $"{c.FrontageCells:N0} / {c.UnmatchedFrontageCells:N0}");
-            DrawInspectorMetric("Ocean outlets / representative / matched", $"{c.RawOceanOutlets:N0} / {c.MouthCells:N0} / {c.MatchedMouthCells:N0}");
+            DrawInspectorMetric("Ocean / inland raw outlets", $"{c.RawOceanOutlets:N0} / {c.RawInlandOutlets:N0}");
+            DrawInspectorMetric("All shoreline representatives / matched", $"{c.MouthCells:N0} / {c.MatchedMouthCells:N0}");
+            DrawInspectorMetric("Inland matched / frontage cells", $"{c.InlandMatchedMouthCells:N0} / {c.InlandFrontageCells:N0}");
+            DrawInspectorMetric("Inland lowland area", $"{_morphology.AreaFromUnits(c.InlandLowlandUnits):N3} km²");
             DrawInspectorMetric("Final regions", c.RegionCount.ToString("N0"));
             DrawInspectorMetric("Elapsed / retained", $"{c.Seconds:F2} s / {c.ResultBytes / (1024d * 1024d):N1} MiB");
             HydrologyCaption("Candidate lowlands are terrain-defined; no width, flood elevation or actual water is implied.");
