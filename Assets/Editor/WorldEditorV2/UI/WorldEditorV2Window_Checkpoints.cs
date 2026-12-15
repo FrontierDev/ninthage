@@ -54,6 +54,9 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OpenPipelineCheckpoints()
         {
             ClosePipelineCheckpoints();
+            var coastalDefaults = CoastalMorphology.DEFAULT_SETTINGS;
+            _coastalSandy = coastalDefaults.Sandy; _coastalSheltered = coastalDefaults.Sheltered;
+            _coastalRocky = coastalDefaults.Rocky; _coastalInland = coastalDefaults.Inland;
             _checkpointStatus = null;
             if (!ImportComplete) return;
             try
@@ -293,13 +296,18 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 CoastalMorphology coastal = null; Texture2D[] coastalViews = null;
                 Restore(WorldPipelineCheckpoints.DerivedStage.Coastal,
-                    37L * cells + 48L * TerrainMorphology.MAX_REGIONS + 2L * previewBytes + 1048576L,
+                    43L * cells + 48L * TerrainMorphology.MAX_REGIONS + 2L * previewBytes + 1048576L,
                     reader =>
                     {
                         coastal = CoastalMorphology.ReadCheckpoint(_morphology, _coastFields, _coastProfiles, reader, out var pixels);
                         coastalViews = CreateDerivedViews(pixels, grid.PreviewWidth, grid.PreviewDepth);
                     },
-                    () => { _coastalMorphology = coastal; _coastalMorphologyViews = coastalViews; coastalViews = null; },
+                    () =>
+                    {
+                        _coastalMorphology = coastal; _coastalMorphologyViews = coastalViews; coastalViews = null;
+                        _coastalSandy = coastal.Applied.Sandy; _coastalSheltered = coastal.Applied.Sheltered;
+                        _coastalRocky = coastal.Applied.Rocky; _coastalInland = coastal.Applied.Inland;
+                    },
                     () => DestroyDrainageViews(coastalViews));
             }
 
@@ -348,7 +356,7 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 ValleyTerraceProposal terraces = null; Texture2D[] terraceViews = null; Texture2D[] combined = null;
                 Restore(WorldPipelineCheckpoints.DerivedStage.Terraces,
-                    12L * cells + ValleyTerraceProposal.VIEW_COUNT * previewBytes + 1048576L,
+                    17L * cells + ValleyTerraceProposal.VIEW_COUNT * previewBytes + 1048576L,
                     reader =>
                     {
                         terraces = ValleyTerraceProposal.ReadCheckpoint(_expansion, reader, out var pixels);
@@ -384,7 +392,7 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 Checkpoints.SaveView(writer =>
                 {
-                    writer.Write(2); writer.Write(Checkpoints.AlignmentKey); writer.Write(Checkpoints.LastTerrainKey);
+                    writer.Write(3); writer.Write(Checkpoints.AlignmentKey); writer.Write(Checkpoints.LastTerrainKey);
                     writer.Write((int)_selectedStage); writer.Write(_reconstructionOperation); writer.Write(_inspectorTab);
                     _viewport.WriteCheckpointView(writer);
                     CoastlineConditionedFields.WriteSettings(writer, CoastDraft);
@@ -409,6 +417,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     writer.Write(_terraceCut); writer.Write(_terraceTransition); writer.Write(_terraceWidth);
                     writer.Write(Checkpoints.LastTerrainKey);
                     foreach (var id in _derivedIDs) writer.Write(id ?? "");
+                    writer.Write(_coastalSandy); writer.Write(_coastalSheltered); writer.Write(_coastalRocky); writer.Write(_coastalInland);
                 });
             }
             catch (Exception exception) { Debug.LogWarning("Could not save terrain editor view: " + exception.Message); }
@@ -421,7 +430,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 Checkpoints.ReadView(reader =>
                 {
                     var version = reader.ReadInt32();
-                    if (version != 1 && version != 2) throw new InvalidDataException("Unknown terrain view format.");
+                    if (version != 1 && version != 2 && version != 3) throw new InvalidDataException("Unknown terrain view format.");
                     var alignment = reader.ReadString(); var last = reader.ReadString();
                     var stage = reader.ReadInt32(); var operation = reader.ReadInt32(); var tab = reader.ReadInt32();
                     var x = reader.ReadDouble(); var z = reader.ReadDouble(); var metres = reader.ReadDouble();
@@ -435,7 +444,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     var dv = reader.ReadInt32(); var ev = reader.ReadInt32(); var rv = reader.ReadInt32(); var fv = reader.ReadInt32();
                     var sameAlignment = _alignedFields != null && alignment == Checkpoints.AlignmentKey;
                     var preferences = sameAlignment ? CoastalPreferenceField.ReadCheckpoint(_alignedFields, reader) : null;
-                    if (sameAlignment && version == 2)
+                    if (sameAlignment && version >= 2)
                     {
                         var group = reader.ReadInt32(); var map = reader.ReadInt32(); var setup = reader.ReadInt32();
                         var page = reader.ReadInt32(); var diagnostic = reader.ReadInt32(); var selection = reader.ReadInt32();
@@ -448,6 +457,9 @@ namespace Game.Editor.WorldEditorV2.UI
                         var cut = reader.ReadSingle(); var transition = reader.ReadSingle(); var width = reader.ReadInt32();
                         var terrain = WorldPipelineCheckpoints.ReadDerivedHeaderString(reader, 32); var ids = new string[6];
                         for (var i = 0; i < ids.Length; i++) ids[i] = WorldPipelineCheckpoints.ReadDerivedHeaderString(reader, 32);
+                        var coastalDraft = version >= 3
+                            ? new CoastalMorphology.Settings(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32())
+                            : CoastalMorphology.DEFAULT_SETTINGS;
                         bool Match(int i) => string.Equals(ids[i], _derivedIDs[i] ?? "", StringComparison.Ordinal);
                         if (terrain == Checkpoints.LastTerrainKey)
                         {
@@ -457,23 +469,46 @@ namespace Game.Editor.WorldEditorV2.UI
                                 _morphologyGentle = Math.Clamp(gentle, 3d, 15d); _morphologySteep = Math.Clamp(steep, 16d, 45d);
                                 _morphologyPosition = Math.Clamp(position, .3d, 1.2d); _morphologyRelief = Math.Clamp(relief, 2d, 32d);
                             }
-                            if (_derivedIDs[0] != null && _derivedIDs[1] != null && _derivedIDs[2] != null
-                                && Match(0) && Match(1) && Match(2) && Match(3) && double.IsFinite(micro) && float.IsFinite(upper))
+                            if (version >= 3)
+                            {
+                                var restored = Match(1) && coastalDraft.Valid ? coastalDraft : CoastalMorphology.DEFAULT_SETTINGS;
+                                _coastalSandy = restored.Sandy; _coastalSheltered = restored.Sheltered;
+                                _coastalRocky = restored.Rocky; _coastalInland = restored.Inland;
+                            }
+                            var coastalInvalidation = _derivedIDs[0] != null && _derivedIDs[1] != null && Match(0) && Match(1)
+                                && _derivedIDs[2] == null && _derivedIDs[3] == null && _derivedIDs[4] == null && _derivedIDs[5] == null;
+                            if ((coastalInvalidation || _derivedIDs[0] != null && _derivedIDs[1] != null && _derivedIDs[2] != null
+                                && Match(0) && Match(1) && Match(2) && Match(3)) && double.IsFinite(micro) && float.IsFinite(upper))
                             { _microCatchmentArea = Math.Clamp(micro, 0d, 2d); _upperHillsidePosition = Mathf.Clamp(upper, TerrainContours.MIN_UPPER_POSITION, TerrainContours.MAX_UPPER_POSITION); }
-                            if (_derivedIDs[3] != null && Match(3) && Match(4) && float.IsFinite(grade)
+                            if ((coastalInvalidation || _derivedIDs[3] != null && Match(3)
+                                && (_derivedIDs[4] == null || Match(4))) && float.IsFinite(grade)
                                 && float.IsFinite(rise) && float.IsFinite(score) && float.IsFinite(area) && float.IsFinite(upland))
                             {
                                 _expansionGrade = Mathf.Clamp(grade, 1f, 15f); _expansionRise = Mathf.Clamp(rise, 5f, 200f);
                                 _expansionScore = Mathf.Clamp(score, .05f, .95f); _expansionArea = Mathf.Clamp(area, .01f, 2f);
                                 _preserveExpansionUplands = preserve; _expansionUplandPosition = Mathf.Clamp(upland, ValleyExpansionPotential.MIN_UPLAND_POSITION, ValleyExpansionPotential.MAX_UPLAND_POSITION);
                             }
-                            if (_derivedIDs[4] != null && Match(4)
-                                && (_derivedIDs[5] == null || Match(5))
+                            if ((coastalInvalidation || _derivedIDs[3] != null && Match(3)
+                                && _derivedIDs[4] == null && _derivedIDs[5] == null
+                                || _derivedIDs[4] != null && Match(4)
+                                && (_derivedIDs[5] == null || Match(5)))
                                 && float.IsFinite(cut) && float.IsFinite(transition))
                             { _terraceCut = Mathf.Clamp(cut, 0f, 2000f); _terraceTransition = Mathf.Clamp(transition, _expansionGrade, 100f); _terraceWidth = 32 * Mathf.Clamp(Mathf.RoundToInt(width / 32f), 1, 32); }
                             _hydrologySetupGroup = Mathf.Clamp(setup, 0, HYDROLOGY_SETUP_GROUPS.Length - 1);
                             _hydrologyControlPage = Mathf.Clamp(page, 0, HYDROLOGY_CONTROL_PAGES.Length - 1);
                             _hydrologyDiagnosticPage = Mathf.Clamp(diagnostic, 0, HYDROLOGY_DIAGNOSTIC_PAGES.Length - 1);
+                            if (group == 1 && map >= 6 && !CoastalMorphologyCurrent && MorphologyCurrent)
+                            {
+                                map = 0;
+                                _hydrologySetupGroup = SETUP_COASTAL;
+                                _hydrologyControlPage = 0;
+                            }
+                            if (group == 1 && map >= EXPANSION_FIRST_VIEW && !ExpansionCurrent && TerrainContoursCurrent)
+                            {
+                                map = 8;
+                                _hydrologySetupGroup = SETUP_EXPANSION;
+                                _hydrologyControlPage = 0;
+                            }
                             if (group == 1 && map >= TERRACE_FIRST_VIEW)
                             {
                                 if (TerracesCurrent && map == TERRACE_FIRST_VIEW + 5)

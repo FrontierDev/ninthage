@@ -7,13 +7,15 @@ namespace Game.Editor.WorldEditorV2.UI
 {
     public sealed partial class WorldEditorV2Window
     {
-        private static readonly string[] COASTAL_MORPHOLOGY_VIEWS = { "Coast-aware landforms", "Coastal context" };
+        private static readonly string[] COASTAL_MORPHOLOGY_VIEWS = { "Coast-aware landforms", "Coastal extent / context" };
         private CoastalMorphology _coastalMorphology;
         private Texture2D[] _coastalMorphologyViews;
         private string _coastalMorphologyError;
         private bool _showCoastalMorphologyDiagnostics;
         private float _coastalFreeboard = float.NaN;
         private int _coastalFrontageKind = -1, _coastalMouthKind = -1, _coastalAssociatedKind = -1;
+        private int _coastalSandy = 256, _coastalSheltered = 512, _coastalRocky = 64, _coastalInland = 256;
+        private CoastalMorphology.Settings CoastalDraft => new(_coastalSandy, _coastalSheltered, _coastalRocky, _coastalInland);
         private bool CoastalMorphologyCurrent => MorphologyCurrent && CoastCurrent && _coastalMorphology != null
             && ReferenceEquals(_coastalMorphology.Base, _morphology) && ReferenceEquals(_coastalMorphology.Coast, _coastFields)
             && ReferenceEquals(_coastalMorphology.Profiles, _coastProfiles);
@@ -46,6 +48,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (IsBusy || !MorphologyCurrent || !CoastCurrent || _coastFields == null || _coastProfiles == null
                 || CoastalMorphologyAdmissionError() != null || EditorApplication.isPlayingOrWillChangePlaymode) return;
             var source = _morphology; var coast = _coastFields; var profiles = _coastProfiles;
+            var settings = CoastalDraft;
             var features = _featureDocument; var overrides = _treatmentOverrides; var token = ++_actionToken;
             _morphologyPending = true; _viewport?.CancelInteraction();
             EditorApplication.delayCall += () =>
@@ -57,11 +60,12 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (!_morphologyPending || !MorphologyCurrent || !CoastCurrent || !ReferenceEquals(source, _morphology)
                         || !ReferenceEquals(coast, _coastFields) || !ReferenceEquals(profiles, _coastProfiles)
                         || !ReferenceEquals(features, _featureDocument) || !ReferenceEquals(overrides, _treatmentOverrides)
+                        || !settings.Equals(CoastalDraft)
                         || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     var admission = CoastalMorphologyAdmissionError();
                     if (admission != null) throw new InvalidOperationException(admission);
                     features.EnsureUnchangedForTreatment(); overrides.EnsureUnchanged();
-                    var result = CoastalMorphology.Build(source, coast, profiles, out var pixels); var g = source.Input.Grid;
+                    var result = CoastalMorphology.Build(source, coast, profiles, settings, out var pixels); var g = source.Input.Grid;
                     views = new Texture2D[2];
                     for (var i = 0; i < views.Length; i++)
                     {
@@ -70,6 +74,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         views[i].SetPixels32(pixels[i]); views[i].Apply(false, true);
                     }
                     features.EnsureUnchangedForTreatment(); overrides.EnsureUnchanged();
+                    if (!settings.Equals(CoastalDraft)) throw new System.InvalidOperationException("Coastal extent settings changed during analysis.");
                     var id = SaveDerived(WorldPipelineCheckpoints.DerivedStage.Coastal, result.ResultBytes, 2,
                         writer => result.WriteCheckpoint(writer, pixels));
                     ReleaseCoastalMorphology(); _coastalMorphology = result; _coastalMorphologyViews = views; views = null;
@@ -85,6 +90,23 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             DrawInspectorHeading("Coastal morphology");
             DrawInspectorMetric("State", _coastalMorphology == null ? "Not built" : CoastalMorphologyCurrent ? "Current" : "Stale");
+            int WidthField(string label, int value) => 32 * Mathf.Clamp(
+                Mathf.RoundToInt(EditorGUILayout.IntField(label, value) / 32f), 1, 64);
+            using (new EditorGUI.DisabledScope(IsBusy))
+            {
+                _coastalSandy = WidthField("Sandy extent (m)", _coastalSandy);
+                _coastalSheltered = WidthField("Sheltered extent (m)", _coastalSheltered);
+                _coastalRocky = WidthField("Rocky extent (m)", _coastalRocky);
+                _coastalInland = WidthField("Lake extent (m)", _coastalInland);
+            }
+            HydrologyCaption("Extents are maximum connected land distances, including the frontage cell; they are not height caps.");
+            if (CoastalMorphologyCurrent)
+            {
+                var applied = _coastalMorphology.Applied;
+                DrawInspectorMetric("Applied sandy / sheltered", $"{applied.Sandy} / {applied.Sheltered} m");
+                DrawInspectorMetric("Applied rocky / lake", $"{applied.Rocky} / {applied.Inland} m");
+                if (!CoastalDraft.Equals(applied)) HydrologyCaption("Draft differs from applied extents. Reanalyse to apply.");
+            }
             if (_coastFields != null) DrawInspectorMetric("Applied ocean sea level", $"{_coastFields.Applied.Sea:F2} m");
             HydrologyCaption("Ocean caps use applied sea level. Inland shoreline analysis uses local land-side shoreline elevation, not global sea level.");
             var error = CoastalMorphologyAdmissionError();
@@ -134,8 +156,15 @@ namespace Game.Editor.WorldEditorV2.UI
                 for (var i = 0; i <= 5; i++) DrawSidebarMarker(CoastlineProfiles.KindColour(i), $"Applied coast type {i} frontage", _inspectorContentWidth);
                 DrawSidebarMarker(new Color32(104,173,206,205), "Inland coastal lowland", _inspectorContentWidth);
                 DrawSidebarMarker(new Color32(134,184,214,205), "Inland gentle / sheltered frontage", _inspectorContentWidth);
-                DrawSidebarMarker(new Color32(160,122,102,205), "Inland steep / unresolved frontage", _inspectorContentWidth);
+                DrawSidebarMarker(new Color32(160,122,102,205), "Original steep / unresolved lake frontage — gentle target where connected", _inspectorContentWidth);
+                DrawSidebarMarker(new Color32(235, 186, 98, 220), "Sandy target only", _inspectorContentWidth);
+                DrawSidebarMarker(new Color32(53, 122, 151, 220), "Sheltered target only", _inspectorContentWidth);
+                DrawSidebarMarker(new Color32(145, 145, 155, 220), "Rocky target context", _inspectorContentWidth);
+                DrawSidebarMarker(new Color32(193, 145, 231, 220), "Lake gentle target only", _inspectorContentWidth);
                 DrawSidebarMarker(Color.white, "Potential shoreline outlet ≥1 km²", _inspectorContentWidth);
+                var applied = _coastalMorphology.Applied;
+                HydrologyCaption($"Maximum connected extents: sandy {applied.Sandy} m, sheltered {applied.Sheltered} m, rocky {applied.Rocky} m, lake {applied.Inland} m. Target-only colours are not observed lowland.");
+                HydrologyCaption("Original steep / unresolved lake frontage is a gentle target when a target is present.");
             }
             HydrologyCaption("Frontage and outlet association are approximate at 32 m; white markers do not imply a river or playable floor.");
             HydrologyCaption("Coastal colours cover the terrestrial fraction only; outlet markers are separate.");
@@ -146,6 +175,17 @@ namespace Game.Editor.WorldEditorV2.UI
             var c = _coastalMorphology.GetCell(_morphologySelection); var b = _morphology.GetCell(_morphologySelection);
             DrawInspectorHeading("Coastal context");
             DrawInspectorMetric("Base / final landform", $"{b.Kind} / {c.Kind}");
+            var targetKind = _coastalMorphology.TargetKindAt(_morphologySelection);
+            var targetName = targetKind switch { 1 => "Sandy", 2 => "Rocky context", 4 => "Sheltered", CoastalMorphology.INLAND_TARGET => "Lake gentle", _ => "None" };
+            DrawInspectorMetric("Target kind", targetName);
+            if (targetKind != 255)
+            {
+                DrawInspectorMetric("Connected inland distance, incl. frontage cell", $"{_coastalMorphology.TargetDistanceAt(_morphologySelection)} m");
+                DrawInspectorMetric("Applied target width", $"{_coastalMorphology.Applied.Width(targetKind)} m");
+                var reference = _coastalMorphology.TargetDatumAt(_morphologySelection);
+                if (float.IsFinite(reference))
+                    DrawInspectorMetric(targetKind == CoastalMorphology.INLAND_TARGET ? "Land-side shoreline reference" : "Applied sea reference", $"{reference:F2} m");
+            }
             DrawInspectorMetric("Shore coverage", b.IsMixed
                 ? b.HasOcean ? "Mixed ocean/land" : "Mixed inland-water/land"
                 : b.LandUnits > 0 ? "Full land" : "No land");
@@ -161,6 +201,10 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Ocean profile allowance", c.CoastKind == 1 ? "12 m" : c.CoastKind == 4 ? "24 m" : "No promotion");
             var inland = _coastalMorphology.InlandKindAt(_morphologySelection);
             var datum = _coastalMorphology.InlandDatumAt(_morphologySelection);
+            if (inland == CoastalMorphology.InlandShoreKind.SteepOrUnresolved
+                && targetKind == CoastalMorphology.INLAND_TARGET
+                && float.IsFinite(_morphology.InlandShoreHeightAt(_morphologySelection)))
+                HydrologyCaption("Original steep / unresolved lake frontage — gentle target.");
             DrawInspectorMetric("Inland frontage", float.IsFinite(_morphology.InlandShoreHeightAt(_morphologySelection)) ? "Yes" : "No");
             if (float.IsFinite(datum))
             {
@@ -208,6 +252,8 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             DrawInspectorMetric("Ocean sandy / sheltered lowland",
                 $"{_morphology.AreaFromUnits(c.SandyAreaUnits):N3} / {_morphology.AreaFromUnits(c.ShelteredAreaUnits):N3} km²");
+            DrawInspectorMetric("Sandy / sheltered target area", $"{_morphology.AreaFromUnits(c.TargetAreaUnits(1)):N3} / {_morphology.AreaFromUnits(c.TargetAreaUnits(4)):N3} km²");
+            DrawInspectorMetric("Rocky / lake target area", $"{_morphology.AreaFromUnits(c.TargetAreaUnits(2)):N3} / {_morphology.AreaFromUnits(c.TargetAreaUnits(CoastalMorphology.INLAND_TARGET)):N3} km²");
             DrawInspectorMetric("Frontage / unmatched", $"{c.FrontageCells:N0} / {c.UnmatchedFrontageCells:N0}");
             DrawInspectorMetric("Ocean / inland raw outlets", $"{c.RawOceanOutlets:N0} / {c.RawInlandOutlets:N0}");
             DrawInspectorMetric("All shoreline representatives / matched", $"{c.MouthCells:N0} / {c.MatchedMouthCells:N0}");
@@ -215,7 +261,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Inland lowland area", $"{_morphology.AreaFromUnits(c.InlandLowlandUnits):N3} km²");
             DrawInspectorMetric("Final regions", c.RegionCount.ToString("N0"));
             DrawInspectorMetric("Elapsed / retained", $"{c.Seconds:F2} s / {c.ResultBytes / (1024d * 1024d):N1} MiB");
-            HydrologyCaption("Candidate lowlands are terrain-defined; no width, flood elevation or actual water is implied.");
+            HydrologyCaption("Observed lowlands use existing terrain; target extents do not imply terrain alteration or lake water elevation.");
         }
     }
 }

@@ -216,7 +216,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var coast = Input.Coast;
             var c = coast.GetCell(i);
             if ((float.IsFinite(Input.Morphology.InlandShoreHeightAt(i))
-                    && coast.InlandKindAt(i) == CoastalMorphology.InlandShoreKind.SteepOrUnresolved)
+                    && !coast.GentleTargetAt(i))
                 || (c.Frontage && (c.CrossingIndex < 0 || (c.CoastKind != 1 && c.CoastKind != 4))))
                 flags |= Protection.Shoreline;
 

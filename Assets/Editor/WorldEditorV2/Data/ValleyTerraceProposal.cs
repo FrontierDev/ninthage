@@ -65,7 +65,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal double MinHeight { get; private set; } = double.PositiveInfinity;
         internal double MaxHeight { get; private set; } = double.NegativeInfinity;
         internal double Seconds { get; private set; }
-        internal long ResultBytes => 12L * _cut.LongLength;
+        internal long ResultBytes => 13L * _cut.LongLength;
         internal double CutAt(int i) => _cut[i];
         internal double HeightAt(int i) => Input.Input.Morphology.GetCell(i).MeanHeight - _cut[i];
         internal Form FormAt(int i) => (Form)_form[i];
@@ -86,6 +86,43 @@ namespace Game.Editor.WorldEditorV2.Data
             _floor = new byte[n];
             _form = new byte[n];
             _width = new byte[n];
+            _coastalReach = new byte[n];
+            BuildCoastalReach();
+        }
+
+        internal long CoastalTargetUnits { get; private set; }
+        internal long CoastalReachUnits { get; private set; }
+        internal long CoastalProtectedUnits { get; private set; }
+        internal long CoastalBeforeGentleUnits { get; private set; }
+        internal long CoastalAfterGentleUnits { get; private set; }
+        internal long CoastalNewGentleUnits { get; private set; }
+        internal long CoastalModifiedUnits { get; private set; }
+        internal long CoastalPlannedUnits { get; private set; }
+        internal long[] CoastalReasonUnits { get; } = new long[REASON_COUNT];
+
+        private void MeasureCoastal()
+        {
+            var m = Input.Input.Morphology;
+            var goal = Input.GradePercent / 100d + EPSILON;
+            for (var i = 0; i < _cut.Length; i++)
+            {
+                if ((i & 65535) == 0) Progress("Measure coastal shelf evidence", .90d);
+                if (!Input.Input.Coast.GentleTargetAt(i)) continue;
+                var b = m.GetCell(i); var units = b.LandUnits;
+                CoastalTargetUnits += units;
+                if (CoastalReachAt(i)) CoastalReachUnits += units;
+                if (Input.ProtectionAt(i) != ValleyExpansionPotential.Protection.None) CoastalProtectedUnits += units;
+                if (_cut[i] > .001d) CoastalModifiedUnits += units;
+                if (CoastalPlannedAt(i)) CoastalPlannedUnits += units;
+                CoastalReasonUnits[(int)ReasonAt(i)] += units;
+                if (b.IsMixed || !b.HasConnectedLand || units == 0) continue;
+                var before = GradeAt(i, false); var after = GradeAt(i, true);
+                var wasGentle = double.IsFinite(before) && before <= goal;
+                var isGentle = double.IsFinite(after) && after <= goal;
+                if (wasGentle) CoastalBeforeGentleUnits += units;
+                if (isGentle) CoastalAfterGentleUnits += units;
+                if (isGentle && !wasGentle) CoastalNewGentleUnits += units;
+            }
         }
 
         internal void WriteCheckpoint(BinaryWriter writer, Color32[][] pixels)
@@ -176,10 +213,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 var cut = result._cut[i];
                 if (!double.IsFinite(cut) || cut < 0d || cut > cap + EPSILON
                     || result._form[i] > (byte)Form.Limited || result._width[i] > 3
-                    || result._reason[i] > (byte)FitReason.AlreadyGentle || result._floor[i] > 1
+                    || result._reason[i] > (byte)FitReason.AlreadyGentle || result._floor[i] > COAST_FLOOR
                     || result.FormAt(i) == Form.Held && cut != 0d
                     || result.WidthBeforeAt(i) && !result.WidthAfterAt(i)
-                    || result.PlannedAt(i) && (!result.WidthAfterAt(i) || result.ReasonAt(i) != FitReason.Accepted))
+                    || result._floor[i] == VALLEY_FLOOR && !result.WidthAfterAt(i)
+                    || result.PlannedAt(i) && result.ReasonAt(i) != FitReason.Accepted
+                    || result.CoastalPlannedAt(i) && !result.CoastalReachAt(i))
                     throw new InvalidDataException("Invalid terrace checkpoint cell.");
                 var originalGrade = result.GradeAt(i, false);
                 if (double.IsFinite(originalGrade) && originalGrade <= input.GradePercent / 100d + EPSILON)
@@ -189,6 +228,12 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (!double.IsFinite(proposedGrade) || proposedGrade > input.GradePercent / 100d + EPSILON
                         || cut > GENTLE_ADJUSTMENT + EPSILON)
                         throw new InvalidDataException("Original gentle terrain was not preserved in terrace checkpoint.");
+                }
+                if (result.CoastalPlannedAt(i))
+                {
+                    var grade = result.GradeAt(i, true);
+                    if (!double.IsFinite(grade) || grade > input.GradePercent / 100d + EPSILON)
+                        throw new InvalidDataException("Invalid coastal shelf grade.");
                 }
                 if (result.WidthAfterAt(i))
                 {
@@ -216,18 +261,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 if (cut > 0d)
                 {
-                    var cell = m.GetCell(i); var t = input.Input;
-                    var datum = (double)t.Coast.Coast.Applied.Sea;
-                    var inland = t.Coast.InlandDatumAt(i);
-                    if (float.IsFinite(inland)) datum = Math.Max(datum, inland);
-                    if (!cell.HasConnectedLand || cell.IsMixed || !float.IsFinite(cell.MeanHeight)
-                        || kind != ValleyExpansionPotential.Classification.Interior
-                            && kind != ValleyExpansionPotential.Classification.Candidate
-                            && kind != ValleyExpansionPotential.Classification.Priority
-                            && kind != ValleyExpansionPotential.Classification.Gentle
-                        || t.Coast.GetCell(i).Frontage || float.IsFinite(m.InlandShoreHeightAt(i))
-                        || t.WatershedAt(i) == 0 || result.AtAuthoringDivide(i)
-                        || cell.MeanHeight - cut < Math.Min(cell.MeanHeight, datum) - EPSILON)
+                    var cell = m.GetCell(i);
+                    if (!result.CanEdit(i, cell)
+                        || cell.MeanHeight - cut < result.LowerBoundAt(i, cell.MeanHeight, gentle[i] != 0) - EPSILON)
                         throw new InvalidDataException("Invalid terrace checkpoint terrain cut.");
                 }
             }
@@ -259,6 +295,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
             }
             var g = m.Input.Grid;
+            result.MeasureCoastal();
             pixels = WorldPipelineCheckpoints.ReadPreviews(reader, g.PreviewWidth, g.PreviewDepth, VIEW_COUNT);
             return result;
         }
@@ -269,7 +306,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var g = m.Input.Grid;
             // Conservative geometric-fit bound, including retained proposal,
             // queues, heaps, width work, coarse previews and allocation margin.
-            return checked(176L * m.Width * m.Depth
+            return checked(184L * m.Width * m.Depth
                 + 64L * g.PreviewWidth * g.PreviewDepth + 128L * 1024L * 1024L);
         }
 
@@ -342,7 +379,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var m = Input.Input.Morphology;
             var work = 0;
             var failure = FitReason.Accepted;
-            _floor[k] = 1;
+            _floor[k] = CoastalReachAt(k) ? COAST_FLOOR : VALLEY_FLOOR;
             void Enqueue(int i)
             {
                 if (queued[i] != 0) return;
@@ -399,15 +436,99 @@ namespace Game.Editor.WorldEditorV2.Data
             return false;
         }
 
-        private bool Editable(int i, TerrainMorphology.Cell b)
+        private const byte VALLEY_FLOOR = 1, COAST_FLOOR = 2;
+        private readonly byte[] _coastalReach;
+        internal bool CoastalReachAt(int i) => _coastalReach[i] != 0;
+        internal bool CoastalPlannedAt(int i) => _floor[i] == COAST_FLOOR;
+        private bool IsShore(int i)
         {
+            var t = Input.Input;
+            return t.Coast.GetCell(i).Frontage
+                || float.IsFinite(t.Morphology.InlandShoreHeightAt(i));
+        }
+        private bool CoastFace(int i, int j, int dir)
+        {
+            var t = Input.Input;
+            if (!Face(i, j, dir) || !t.Coast.GentleTargetAt(i)
+                || t.Coast.TargetKindAt(i) != t.Coast.TargetKindAt(j)
+                || (t.RidgeAt(i) & (1 << dir)) != 0
+                || (t.RidgeAt(j) & (1 << ((dir + 2) % 4))) != 0
+                || t.WatershedAt(i) == 0 || t.WatershedAt(j) == 0) return false;
+            return t.WatershedAt(i) == t.WatershedAt(j)
+                || t.IsCoastalFringe(i) || t.IsCoastalFringe(j);
+        }
+        private bool CoastalDivide(int i)
+        {
+            var t = Input.Input;
+            for (var dir = 0; dir < 4; dir++)
+            {
+                var j = Neighbour(i, dir);
+                if (!Face(i, j, dir) || t.WatershedAt(i) == t.WatershedAt(j)) continue;
+                if (!CoastFace(i, j, dir)) return true;
+            }
+            return false;
+        }
+        private void BuildCoastalReach()
+        {
+            var t = Input.Input; var m = t.Morphology;
+            var n = _coastalReach.Length;
+            var queue = new int[n]; var tail = 0;
+            bool Admitted(int i)
+            {
+                var b = m.GetCell(i);
+                return t.Coast.GentleTargetAt(i) && b.LandUnits != 0
+                    && b.HasConnectedLand && float.IsFinite(b.MeanHeight)
+                    && float.IsFinite(t.Coast.TargetDatumAt(i))
+                    && Input.ProtectionAt(i) == ValleyExpansionPotential.Protection.None
+                    && t.WatershedAt(i) != 0;
+            }
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Register coastal shelf origins", .01d);
+                if (!IsShore(i) || !Admitted(i)) continue;
+                _coastalReach[i] = 1; queue[tail++] = i;
+            }
+            for (var head = 0; head < tail; head++)
+            {
+                if ((head & 65535) == 0) Progress("Connect coastal shelf domains", .03d);
+                var i = queue[head];
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    if (!CoastFace(i, j, dir) || _coastalReach[j] != 0
+                        || !Admitted(j) || m.GetCell(j).IsMixed || CoastalDivide(j)) continue;
+                    _coastalReach[j] = 1; queue[tail++] = j;
+                }
+            }
+        }
+
+        private bool CanEdit(int i, TerrainMorphology.Cell b)
+        {
+            if (!b.HasConnectedLand || b.IsMixed || !float.IsFinite(b.MeanHeight)
+                || Input.ProtectionAt(i) != ValleyExpansionPotential.Protection.None
+                || Input.Input.WatershedAt(i) == 0) return false;
+            if (CoastalReachAt(i)) return !CoastalDivide(i);
             var kind = Input.ClassAt(i);
-            return (kind == ValleyExpansionPotential.Classification.Interior
+            return !IsShore(i) && !AtAuthoringDivide(i)
+                && (kind == ValleyExpansionPotential.Classification.Interior
                     || kind == ValleyExpansionPotential.Classification.Candidate
-                    || kind == ValleyExpansionPotential.Classification.Priority)
-                && b.HasConnectedLand && !b.IsMixed && float.IsFinite(b.MeanHeight)
-                && !Input.Input.Coast.GetCell(i).Frontage
-                && !float.IsFinite(Input.Input.Morphology.InlandShoreHeightAt(i));
+                    || kind == ValleyExpansionPotential.Classification.Priority
+                    || kind == ValleyExpansionPotential.Classification.Gentle);
+        }
+        private double DatumAt(int i)
+        {
+            var c = Input.Input.Coast;
+            var datum = (double)c.Coast.Applied.Sea;
+            var inland = c.InlandDatumAt(i);
+            if (float.IsFinite(inland)) datum = Math.Max(datum, inland);
+            if (CoastalReachAt(i) && c.TargetKindAt(i) == CoastalMorphology.INLAND_TARGET)
+                datum = Math.Max(datum, c.TargetDatumAt(i));
+            return datum;
+        }
+        private double LowerBoundAt(int i, double original, bool gentle)
+        {
+            var cap = gentle ? Math.Min(MaximumCut, GENTLE_ADJUSTMENT) : MaximumCut;
+            return Math.Max(original - cap, Math.Min(original, DatumAt(i)));
         }
 
         private bool RegionFace(int i, int j, int dir)
@@ -422,7 +543,6 @@ namespace Game.Editor.WorldEditorV2.Data
             var t = Input.Input; var m = t.Morphology; var n = _cut.Length;
             var original = new double[n]; var lower = new double[n]; var envelope = new double[n];
             var gentle = new byte[n]; var candidate = new byte[n];
-            var sea = (double)t.Coast.Coast.Applied.Sea;
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Register surface constraints", .05d);
@@ -438,18 +558,18 @@ namespace Game.Editor.WorldEditorV2.Data
                 var grade = GradeAt(i, false);
                 if (double.IsFinite(grade) && grade <= Input.GradePercent / 100d + EPSILON) gentle[i] = 1;
                 if (b.IsMixed) { _reason[i] = (byte)FitReason.MissingEvidence; continue; }
-                if (Input.ProtectionAt(i) != ValleyExpansionPotential.Protection.None
-                    || t.Coast.GetCell(i).Frontage || float.IsFinite(m.InlandShoreHeightAt(i)))
-                { _reason[i] = (byte)FitReason.Protected; continue; }
-                if (t.WatershedAt(i) == 0) { _reason[i] = (byte)FitReason.MissingEvidence; continue; }
-                if (AtAuthoringDivide(i)) { _reason[i] = (byte)FitReason.Protected; continue; }
-                if (kind != ValleyExpansionPotential.Classification.Interior && kind != ValleyExpansionPotential.Classification.Candidate
-                    && kind != ValleyExpansionPotential.Classification.Priority && kind != ValleyExpansionPotential.Classification.Gentle) continue;
-                _form[i] = (byte)Form.Unchanged; EligibleUnits += b.LandUnits;
-                var datum = sea; var inland = t.Coast.InlandDatumAt(i);
-                if (float.IsFinite(inland)) datum = Math.Max(datum, inland);
-                var cap = gentle[i] != 0 ? Math.Min(MaximumCut, GENTLE_ADJUSTMENT) : MaximumCut;
-                lower[i] = Math.Max(original[i] - cap, Math.Min(original[i], datum));
+                if (!CanEdit(i, b))
+                {
+                    if (Input.ProtectionAt(i) != ValleyExpansionPotential.Protection.None
+                        || IsShore(i) || AtAuthoringDivide(i))
+                        _reason[i] = (byte)FitReason.Protected;
+                    else if (t.WatershedAt(i) == 0 || t.Coast.GentleTargetAt(i))
+                        _reason[i] = (byte)FitReason.MissingEvidence;
+                    continue;
+                }
+                _form[i] = (byte)Form.Unchanged;
+                EligibleUnits += b.LandUnits;
+                lower[i] = LowerBoundAt(i, original[i], gentle[i] != 0);
                 if (gentle[i] != 0) { _reason[i] = (byte)FitReason.AlreadyGentle; continue; }
                 if (lower[i] >= original[i]) { _reason[i] = (byte)FitReason.DatumOrCap; continue; }
                 var faces = 0; var invalid = false;
@@ -480,7 +600,7 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Register surface connectors", .27d);
-                if (candidate[i] != 0) { connector[i] = 1; continue; }
+                if (candidate[i] != 0 && !CoastalReachAt(i)) { connector[i] = 1; continue; }
                 if (gentle[i] == 0 || t.WatershedAt(i) == 0) continue;
                 var kind = Input.ClassAt(i);
                 if (kind == ValleyExpansionPotential.Classification.Other || kind == ValleyExpansionPotential.Classification.Unresolved) continue;
@@ -541,9 +661,14 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 if ((i & 65535) == 0) Progress("Rank surface candidates", .34d);
                 var score = Input.ScoreAt(i);
-                keys[i] = candidate[i] != 0 && distanceOrder[i] >= 0
-                    ? distanceOrder[i] + (1d - (float.IsFinite(score) ? Math.Clamp(score, 0f, 1f) : .5d)) * .5d
-                    : double.PositiveInfinity;
+                if (candidate[i] == 0) keys[i] = double.PositiveInfinity;
+                else if (CoastalReachAt(i))
+                    keys[i] = -1d - (2048d - t.Coast.TargetDistanceAt(i)) / 32d;
+                else
+                    keys[i] = distanceOrder[i] >= 0
+                        ? distanceOrder[i] + (1d - (float.IsFinite(score)
+                            ? Math.Clamp(score, 0f, 1f) : .5d)) * .5d
+                        : double.PositiveInfinity;
             }
             var order = new CutHeap(keys, .35d); var stamp = new int[n]; var queued = new byte[n];
             var changed = new System.Collections.Generic.List<int>(Math.Min(n, MAX_TRIAL_RELAXATIONS));
@@ -588,13 +713,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var i = 0; i < n; i++)
                 {
                     if ((i & 65535) == 0) Progress("Identify narrow surface requests", .67d);
-                    if (_floor[i] != 0 && (!WidthAfterAt(i) || (_width[i] & 4) == 0)) regions.Add(t.WatershedAt(i));
+                    if (_floor[i] == VALLEY_FLOOR && (!WidthAfterAt(i) || (_width[i] & 4) == 0)) regions.Add(t.WatershedAt(i));
                 }
                 if (regions.Count == 0) return false;
                 for (var i = 0; i < n; i++)
                 {
                     if ((i & 65535) == 0) Progress("Remove narrow surface requests", .67d);
-                    if (_floor[i] != 0 && (wholeRegion ? regions.Contains(t.WatershedAt(i)) : !WidthAfterAt(i) || (_width[i] & 4) == 0))
+                    if (_floor[i] == VALLEY_FLOOR && (wholeRegion ? regions.Contains(t.WatershedAt(i)) : !WidthAfterAt(i) || (_width[i] & 4) == 0))
                     { _floor[i] = 0; _reason[i] = (byte)FitReason.Narrow; removed = true; }
                 }
                 return removed;
@@ -609,7 +734,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (Prune(true))
             {
                 FitUnresolved = true;
-                for (var i = 0; i < n; i++) if (_floor[i] != 0)
+                for (var i = 0; i < n; i++) if (_floor[i] == VALLEY_FLOOR)
                 { _floor[i] = 0; _reason[i] = (byte)FitReason.Narrow; }
                 Refit(); MeasureAfter();
             }
@@ -627,9 +752,17 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (gentle[i] != 0 && GradeAt(i, true) > Input.GradePercent / 100d + EPSILON)
                     throw new InvalidOperationException("Original gentle grade was not preserved.");
                 if (FormAt(i) == Form.Held && _cut[i] != 0d) throw new InvalidOperationException("Held terrain changed.");
+                if (_cut[i] > 0d && (!CanEdit(i, b)
+                    || b.MeanHeight - _cut[i] < LowerBoundAt(i, b.MeanHeight, gentle[i] != 0) - EPSILON))
+                    throw new InvalidOperationException("Surface cut exceeds terrain edit bounds.");
                 if (_floor[i] != 0)
                 {
-                    if (!WidthAfterAt(i) || (_width[i] & 4) == 0) throw new InvalidOperationException("Planned floor lacks width support.");
+                    if (_floor[i] == VALLEY_FLOOR && (!WidthAfterAt(i) || (_width[i] & 4) == 0))
+                        throw new InvalidOperationException("Planned valley floor lacks width support.");
+                    if (_floor[i] == COAST_FLOOR
+                        && (!CoastalReachAt(i) || !double.IsFinite(GradeAt(i, true))
+                            || GradeAt(i, true) > Input.GradePercent / 100d + EPSILON))
+                        throw new InvalidOperationException("Planned coastal shelf lacks gentle grade.");
                     PlannedUnits += b.LandUnits;
                 }
                 else if (_cut[i] > .001d) SupportingUnits += b.LandUnits;
@@ -951,6 +1084,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 result[4][p] = ReasonAt(i) switch
                 {
+                    FitReason.Accepted when CoastalPlannedAt(i) && !WidthAfterAt(i) => new Color32(64, 186, 211, 255),
                     FitReason.Accepted when WidthAfterAt(i) => FLOOR,
                     FitReason.AlreadyGentle => EXISTING,
                     FitReason.Protected => HELD,
@@ -976,6 +1110,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var watch = Stopwatch.StartNew();
             var result = new ValleyTerraceProposal(input, maximumCut, transitionPercent, minimumWidth);
             result.FitSurface();
+            result.MeasureCoastal();
             pixels = result.MakePreviews();
             result.Seconds = watch.Elapsed.TotalSeconds;
             return result;

@@ -406,16 +406,16 @@ namespace Game.Editor.WorldEditorV2.UI
                 ResetInspectorScroll();
             }
             DrawInspectorMetric("State", _terraces == null ? "Not built" : TerracesCurrent ? "Current" : "Stale");
-            HydrologyCaption("Fit connected gentle surfaces within the accepted terrain allocation. Drainage references are geographical constraints only; local water flow is not evaluated. Original terrain remains unchanged.");
+            HydrologyCaption("Fit valley floors and gentle sandy/sheltered/lake shoreline belts together. Coastal extent is set in Coastal morphology; the cut and grade settings below apply to both. Mixed shoreline cells remain fixed in this coarse proposal.");
             using (new EditorGUI.DisabledScope(IsBusy))
             {
                 _terraceCut = ExpansionField("Maximum terrain cut (m)", _terraceCut, 0f, 2000f);
                 _terraceTransition = ExpansionField("Transition grade (%)", _terraceTransition,
                     ExpansionCurrent ? _expansion.GradePercent : 0f, 100f);
                 _terraceWidth = 32 * Mathf.Clamp(Mathf.RoundToInt(
-                    EditorGUILayout.IntField("Minimum terrace width (m)", _terraceWidth) / 32f), 1, 32);
+                    EditorGUILayout.IntField("Minimum inland floor width (m)", _terraceWidth) / 32f), 1, 32);
             }
-            HydrologyCaption("Minimum width affects fitting and comparison. Original gentle terrain may be adjusted by up to 5 m. Transition grade is percent: 60% is approximately 31 degrees.");
+            HydrologyCaption("Measured width statistics use this width for all land; coastal requests do not require it. Original gentle terrain may be adjusted by up to 5 m. Transition grade is percent: 60% is approximately 31 degrees.");
             if (ExpansionCurrent) DrawInspectorMetric("Applied gentle grade goal", $"{_expansion.GradePercent:F1}%");
             if (ExpansionCurrent && HydrologyButton("Open expansion settings"))
             {
@@ -820,6 +820,7 @@ namespace Game.Editor.WorldEditorV2.UI
             else if (view == 4)
             {
                 Marker(ValleyTerraceProposal.FLOOR, "Accepted width-supported floor");
+                Marker(new Color32(64, 186, 211, 255), "Coastal gentle shelf — not width-supported");
                 Marker(ValleyTerraceProposal.EXISTING, "Already gentle");
                 Marker(ValleyTerraceProposal.HELD, "Protected");
                 Marker(new Color32(230, 153, 49, 255), "Datum or cut cap");
@@ -846,13 +847,19 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Largest region before / after", $"{Area(t.LargestBeforeUnits)} / {Area(t.LargestAfterUnits)}");
             DrawInspectorMetric("Modified / largest cut", $"{Area(t.ModifiedUnits)} / {t.LargestCut:F2} m");
             DrawInspectorMetric("Candidates newly width-supported", Area(t.CandidateGainedUnits));
-            if (t.FitUnresolved) HydrologyCaption("The fit remained unresolved; the original surface is shown.");
+            DrawInspectorMetric("Coastal gentle before / after", $"{Area(t.CoastalBeforeGentleUnits)} / {Area(t.CoastalAfterGentleUnits)}");
+            DrawInspectorMetric("Coastal target / reached", $"{Area(t.CoastalTargetUnits)} / {Area(t.CoastalReachUnits)}");
+            DrawInspectorMetric("Coastal newly gentle", Area(t.CoastalNewGentleUnits));
+            if (t.FitUnresolved) HydrologyCaption("Valley width pruning unresolved; remaining coastal requests retained.");
             else if (t.ModifiedUnits == 0) HydrologyCaption("No terrain change was produced by these settings.");
             if (diagnostics)
             {
                 DrawInspectorMetric("Eligible terrain", Area(t.EligibleUnits));
                 DrawInspectorMetric("Planned / supporting", $"{Area(t.PlannedUnits)} / {Area(t.SupportingUnits)}");
-                DrawInspectorMetric("Fit state", t.FitUnresolved ? "Unresolved; original surface restored" : "Evaluated");
+                DrawInspectorMetric("Fit state", t.FitUnresolved ? "Valley width pruning unresolved; remaining coastal requests retained." : "Evaluated");
+                DrawInspectorMetric("Coastal protected / modified", $"{Area(t.CoastalProtectedUnits)} / {Area(t.CoastalModifiedUnits)}");
+                DrawInspectorMetric("Coastal requested grade achieved", Area(t.CoastalPlannedUnits));
+                HydrologyCaption("Coastal target area includes mixed land fractions; gentle measurements include connected full-land cells only.");
                 DrawInspectorMetric("Connected regions before / after", $"{t.BeforeRegions:N0} / {t.AfterRegions:N0}");
                 DrawInspectorMetric("Gentle area before / after", $"{Area(t.BeforeGentleUnits)} / {Area(t.AfterGentleUnits)}");
                 DrawInspectorMetric("Cut volume proxy", $"{t.CutVolume:N0} m³");
@@ -861,7 +868,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawInspectorMetric("Elapsed / retained", $"{t.Seconds:F2} s / {t.ResultBytes / (1024d * 1024d):N1} MiB");
                 DrawInspectorMetric("Estimated workspace", $"{ValleyTerraceProposal.EstimatedWorkingBytes(t.Input) / (1024d * 1024d * 1024d):F2} GiB");
                 foreach (ValleyTerraceProposal.FitReason reason in Enum.GetValues(typeof(ValleyTerraceProposal.FitReason)))
-                    DrawInspectorMetric(reason.ToString(), $"{Area(t.ReasonUnits[(int)reason])} (candidates {Area(t.CandidateReasonUnits[(int)reason])})");
+                    DrawInspectorMetric(reason.ToString(), $"{Area(t.ReasonUnits[(int)reason])} (candidates {Area(t.CandidateReasonUnits[(int)reason])}; coastal target {Area(t.CoastalReasonUnits[(int)reason])})");
                 HydrologyCaption("Work limit means the fit was deferred, not that the terrain was physically infeasible.");
             }
             HydrologyCaption("Read-only coarse geometry proposal. Width and grade do not certify native terrain or playable floors.");
@@ -870,6 +877,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawTerraceReview()
         {
             DrawTerraceSummary(false);
+            HydrologyCaption("Coastal grade is measured on 32 m land centroids; exact beach slope requires later native reconstruction.");
             HydrologyCaption("Compare measured floors and expansion outcomes with original terrain. The fit is greedy and may reject a cell that another constraint order could admit.");
             if (HydrologyButton("Edit terrace settings"))
             { _hydrologySetupGroup = SETUP_TERRACES; _hydrologyControlPage = 0; ResetInspectorScroll(); }
@@ -882,6 +890,20 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Allocation", t.Input.ClassAt(i).ToString());
             DrawInspectorMetric("Protection", t.Input.ProtectionAt(i).ToString());
             DrawInspectorMetric("Fit reason", t.ReasonAt(i).ToString());
+            var coast = t.Input.Input.Coast;
+            var targetKind = coast.TargetKindAt(i);
+            var targetName = targetKind switch { 1 => "Sandy ocean", 2 => "Rocky ocean", 4 => "Sheltered ocean", CoastalMorphology.INLAND_TARGET => "Lake shore", _ => "None" };
+            DrawInspectorMetric("Coastal target", targetName);
+            if (coast.TargetSeedAt(i) >= 0)
+            {
+                DrawInspectorMetric("Target distance", $"{coast.TargetDistanceAt(i):F1} m");
+                var datum = coast.TargetDatumAt(i);
+                if (float.IsFinite(datum))
+                    DrawInspectorMetric(targetKind == CoastalMorphology.INLAND_TARGET ? "Local land-side shore reference" : "Applied sea reference", $"{datum:F2} m");
+            }
+            DrawInspectorMetric("Coastal reach", t.CoastalReachAt(i).ToString());
+            DrawInspectorMetric("Floor mode", t.CoastalPlannedAt(i) ? "Coast" : t.PlannedAt(i) ? "Valley" : "None");
+            DrawInspectorMetric("Mixed shoreline anchor", (b.IsMixed && t.CoastalReachAt(i)).ToString());
             if (b.LandUnits == 0 || !float.IsFinite(b.MeanHeight)) { HydrologyCaption("No terrestrial elevation evidence."); return; }
             DrawInspectorMetric("Original / proposed", $"{b.MeanHeight:F2} / {t.HeightAt(i):F2} m");
             DrawInspectorMetric("Actual cut", $"{t.CutAt(i):F2} m");
