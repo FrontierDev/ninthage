@@ -142,9 +142,9 @@ namespace Game.Editor.WorldEditorV2.UI
             var valleyCount = ValleysCurrent && _valleyOverlay != null ? 1 : 0;
             var morphologyIndex = valleyIndex + valleyCount;
             var morphologyCount = MorphologyCurrent && _morphologyViews != null ? 1 : 0;
-            var targetIndex = morphologyIndex + morphologyCount;
-            var targetCount = ElevationTargetsCurrent && _elevationTargetViews != null ? 1 : 0;
-            var options = new string[targetIndex + targetCount];
+            var contourIndex = morphologyIndex + morphologyCount;
+            var contourCount = TerrainContoursCurrent && _contourViews != null ? 1 : 0;
+            var options = new string[contourIndex + contourCount];
 
             Array.Copy(HYDROLOGY_VIEWS, options, baseCount);
             if (treatmentCount != 0) options[baseCount] = "Treatment proposals";
@@ -152,9 +152,9 @@ namespace Game.Editor.WorldEditorV2.UI
             if (runoffCount != 0) Array.Copy(RUNOFF_MAPS, 0, options, runoffStart, runoffCount);
             if (valleyCount != 0) options[valleyIndex] = "Valley hierarchy";
             if (morphologyCount != 0) options[morphologyIndex] = "Terrain morphology";
-            if (targetCount != 0) options[targetIndex] = "Valley form review";
+            if (contourCount != 0) options[contourIndex] = "Terrain contours";
 
-            var current = ShowingElevationTargets ? targetIndex
+            var current = ShowingTerrainContours ? contourIndex
                 : ShowingMorphology ? morphologyIndex
                 : ShowingValleys ? valleyIndex
                 : ShowingRunoffMap ? runoffStart + _runoffView
@@ -163,20 +163,19 @@ namespace Game.Editor.WorldEditorV2.UI
             var next = EditorGUILayout.Popup(current, options, GUILayout.Width(width));
             if (next == current) return;
 
-            var targets = targetCount != 0 && next == targetIndex;
+            var contours = contourCount != 0 && next == contourIndex;
             var morphology = morphologyCount != 0 && next == morphologyIndex;
-            _showMorphology = morphology || targets;
+            _showMorphology = morphology || contours;
             _showValleys = valleyCount != 0 && next == valleyIndex;
             _runoffView = next >= runoffStart && next < valleyIndex ? next - runoffStart : -1;
             _conditioningView = next >= derivedStart && next < runoffStart ? next - derivedStart : -1;
             _showTreatmentMap = treatmentCount != 0 && next == baseCount;
             if (next < baseCount) _hydrologyView = next;
 
-            if (targets)
+            if (contours)
             {
-                _morphologyView = 15;
-                _targetProfileSelection = -1;
-                _hydrologySetupGroup = SETUP_TARGETS;
+                _morphologyView = 8;
+                _hydrologySetupGroup = SETUP_CONTOURS;
                 _inspectorTab = 0;
                 _hydrologyControlPage = 1;
             }

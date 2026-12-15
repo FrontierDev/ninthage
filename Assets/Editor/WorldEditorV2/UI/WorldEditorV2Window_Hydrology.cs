@@ -134,7 +134,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (ShowingMorphology)
             {
                 InspectMorphology(x, z);
-                if (ShowingElevationTargets)
+                if (ShowingTerrainContours)
                 {
                     _hydrologyControlPage = 2;
                     ResetInspectorScroll();
@@ -242,14 +242,14 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private const int SETUP_DRAINAGE = 0, SETUP_TREATMENTS = 1, SETUP_CONDITIONING = 2,
             SETUP_RUNOFF = 3, SETUP_VALLEYS = 4, SETUP_MORPHOLOGY = 5,
-            SETUP_COASTAL = 6, SETUP_TARGETS = 7;
+            SETUP_COASTAL = 6, SETUP_CONTOURS = 7;
 
         private static readonly string[] HYDROLOGY_SETUP_GROUPS =
         {
             "1. Drainage / depression inventory", "2. Depression treatments",
             "3. Local conditioning", "4. Climate-weighted runoff",
             "5. Valley identification", "6. Terrain morphology",
-            "7. Coastal morphology", "8. Target elevations"
+            "7. Coastal morphology", "8. Terrain contours"
         };
 
         private int _hydrologySetupGroup = SETUP_DRAINAGE;
@@ -302,7 +302,7 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (_drainageFields != null) DrawCombinedHydrologyMapSelector(width);
 
-            if (ShowingElevationTargets) DrawTargetViewNavigation(width);
+            if (ShowingTerrainContours) DrawContourViewNavigation(width);
             else if (ShowingMorphology) DrawMorphologyMapNavigation(width);
 
             if (_inspectorTab == 0)
@@ -327,7 +327,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 return;
             }
 
-            if (ShowingElevationTargets) return; // diagnostics directly belongs to target result
+            if (ShowingTerrainContours) return; // diagnostics directly belongs to contour result
             var diagnostic = GUILayout.Toolbar(_hydrologyDiagnosticPage, HYDROLOGY_DIAGNOSTIC_PAGES,
                 GUILayout.Width(width));
             if (diagnostic == _hydrologyDiagnosticPage) return;
@@ -344,8 +344,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     break;
                 case 1:
                     DrawHydrologyLegend();
-                    if (ShowingElevationTargets)
-                        DrawElevationTargetReview();
+                    if (ShowingTerrainContours)
+                        DrawContourReview();
                     else if (ShowingMorphology)
                         DrawMorphologyReview();
                     else if (ShowingValleys || ShowingRunoffMap || ShowingConditionedMap)
@@ -397,7 +397,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 case SETUP_VALLEYS: DrawValleyControls(); break;
                 case SETUP_MORPHOLOGY: DrawMorphologyControls(); break;
                 case SETUP_COASTAL: DrawCoastalMorphologyControls(); break;
-                case SETUP_TARGETS: DrawElevationTargetControls(); break;
+                case SETUP_CONTOURS: DrawContourControls(); break;
             }
         }
 
@@ -532,9 +532,9 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawHydrologyDiagnostics()
         {
-            if (ShowingElevationTargets)
+            if (ShowingTerrainContours)
             {
-                DrawElevationTargetDiagnostics();
+                DrawContourDiagnostics();
                 return;
             }
             if (_hydrologyDiagnosticPage == 0) DrawDrainageDiagnostics();

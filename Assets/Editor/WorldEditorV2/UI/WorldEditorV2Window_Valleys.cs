@@ -33,7 +33,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseValleys()
         {
-            ReleaseElevationTargets();
+            ReleaseTerrainContours();
             ReleaseValleyClimate();
             if (_valleyOverlay != null) DestroyImmediate(_valleyOverlay);
             _valleyOverlay = null; _valleys = null; _selectedValleyID = 0; _selectedValleySample = -1;

@@ -19,7 +19,7 @@ namespace Game.Editor.WorldEditorV2.UI
             && ReferenceEquals(_coastalMorphology.Profiles, _coastProfiles);
         private void ReleaseCoastalMorphology()
         {
-            ReleaseElevationTargets();
+            ReleaseTerrainContours();
             DestroyDrainageViews(_coastalMorphologyViews); _coastalMorphologyViews = null; _coastalMorphology = null;
             _coastalMorphologyError = null; _coastalFreeboard = float.NaN;
             if (_morphologyView >= 6) _morphologyView = 0;
@@ -33,7 +33,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var bytes = checked(CoastalMorphology.EstimatedWorkingBytes(_morphology, _coastProfiles.CrossingCount)
                 + baseBytes + (_coastalMorphology?.ResultBytes ?? 0L)
                 + (_coastalMorphologyViews == null ? 0L : 8L * g.PreviewWidth * g.PreviewDepth)
-                + RetainedElevationTargetBytes());
+                + RetainedContourBytes());
             var physical = (long)SystemInfo.systemMemorySize * 1024L * 1024L;
             return bytes > 4096L * 1024L * 1024L || physical > 0 && bytes > physical / 2
                 ? "Coastal morphology replacement exceeds the working memory limit including retained results."
