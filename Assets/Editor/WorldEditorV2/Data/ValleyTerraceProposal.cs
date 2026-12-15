@@ -510,7 +510,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     break;
                 }
             }
-            var radius = (MinimumWidth + 2 * TerrainMorphology.CELL_SIZE - 1) / (2 * TerrainMorphology.CELL_SIZE);
+            var radius = (int)(((long)MinimumWidth + 2 * TerrainMorphology.CELL_SIZE - 1) / (2 * TerrainMorphology.CELL_SIZE));
             for (var head = 0; head < tail; head++)
             {
                 if ((head & 65535) == 0) Progress("Measure interior support distance", start + .04d);
@@ -752,12 +752,11 @@ namespace Game.Editor.WorldEditorV2.Data
             int maximumReach, float maximumCut, float transitionPercent, int minimumWidth,
             out Color32[][] pixels)
         {
-            if (maximumReach < 128 || maximumReach > 1024
+            if (maximumReach < 0
                 || maximumReach % TerrainMorphology.CELL_SIZE != 0
-                || !float.IsFinite(maximumCut) || maximumCut < 5f || maximumCut > 80f
-                || !float.IsFinite(transitionPercent) || transitionPercent < 10f
-                || transitionPercent > 100f || transitionPercent <= input.GradePercent
-                || minimumWidth < 128 || minimumWidth > 512 || minimumWidth % TerrainMorphology.CELL_SIZE != 0)
+                || !float.IsFinite(maximumCut) || maximumCut < 0f
+                || !float.IsFinite(transitionPercent) || transitionPercent < 0f
+                || minimumWidth < 0 || minimumWidth % TerrainMorphology.CELL_SIZE != 0)
                 throw new ArgumentOutOfRangeException(nameof(maximumReach), "Invalid terrace proposal settings.");
             var watch = Stopwatch.StartNew();
             var result = new ValleyTerraceProposal(input, maximumReach, maximumCut, transitionPercent, minimumWidth);

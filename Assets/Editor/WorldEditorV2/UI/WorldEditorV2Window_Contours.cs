@@ -403,18 +403,24 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawTerraceControls()
         {
+            int DistanceField(string label, int value)
+            {
+                var draft = EditorGUILayout.IntField(label, value);
+                var cells = Math.Clamp((long)Math.Round(draft / (double)TerrainMorphology.CELL_SIZE),
+                    0L, int.MaxValue / TerrainMorphology.CELL_SIZE);
+                return (int)(cells * TerrainMorphology.CELL_SIZE);
+            }
+
             DrawInspectorHeading("Terraced surface proposal");
             DrawInspectorMetric("State", _terraces == null ? "Not built" : TerracesCurrent ? "Current" : "Stale");
             HydrologyCaption("Extend existing gentle valley floors and elevated benches into connected hillsides. Original terrain remains unchanged.");
             using (new EditorGUI.DisabledScope(IsBusy))
             {
-                _terraceReach = 32 * Mathf.Clamp(Mathf.RoundToInt(
-                    EditorGUILayout.IntField("Maximum floor expansion reach (m)", _terraceReach) / 32f), 4, 32);
-                _terraceCut = ExpansionField("Maximum terrain cut (m)", _terraceCut, 5f, 80f);
+                _terraceReach = DistanceField("Maximum floor expansion reach (m)", _terraceReach);
+                _terraceCut = ExpansionField("Maximum terrain cut (m)", _terraceCut, 0f, float.MaxValue);
                 _terraceTransition = ExpansionField("Transition grade (%)", _terraceTransition,
-                    ExpansionCurrent ? Mathf.Max(10f, _expansion.GradePercent + 1f) : 10f, 100f);
-                _terraceWidth = 32 * Mathf.Clamp(Mathf.RoundToInt(
-                    EditorGUILayout.IntField("Minimum gentle width (m)", _terraceWidth) / 32f), 4, 16);
+                    0f, float.MaxValue);
+                _terraceWidth = DistanceField("Minimum gentle width (m)", _terraceWidth);
             }
             HydrologyCaption("Expansion reach limits nominal path distance from existing gentle ground; it is not a fixed terrace width. Maximum cut bounds lowering; supporting transitions may extend farther than the floor front. Existing gentle ground is preserved. Minimum gentle width measures the result only.");
             if (ExpansionCurrent) DrawInspectorMetric("Applied gentle grade goal", $"{_expansion.GradePercent:F1}%");
