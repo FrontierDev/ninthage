@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using UnityEditor;
@@ -11,12 +12,11 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const double DEFAULT_GRADE_PERCENT = 2d;
         internal const double DEFAULT_REVIEW_LIMIT = 10d;
         internal const double DEFAULT_CHANGE_LIMIT = 20d;
-        private const int MAX_SWEEPS = 48;
-        private const double UPDATE_TOLERANCE = 0.005d;
-        private const double TERRAIN_WEIGHT = 8d, BOUNDARY_WEIGHT = 12d, AXIS_WEIGHT = 2d;
-        private const double RELIEF_START = 0.08d, RELIEF_FULL = 0.25d;
-        private const double CORRECTION_GRADE = 0.10d, BOUNDARY_CORRECTION_GRADE = 0.04d;
-        private const double NEW_GRADE_ALLOWANCE = 0.02d;
+        internal const int DEFAULT_WIDTH_CELLS = 4;
+        internal const int DEFAULT_SPAN_CELLS = 16;
+        internal const double DEFAULT_TRANSITION_PERCENT = 25d;
+        private const int TRANSITION_CELLS = 4;
+        private const double GROW_HEIGHT_BAND = 8d;
 
         internal enum Surface : byte
         {
@@ -30,26 +30,34 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal enum Hold : byte
         {
-            None, Shoreline, Terminal
+            None, Shoreline, Terminal, Natural
         }
 
         internal readonly struct Settings : IEquatable<Settings>
         {
-            internal readonly double GradePercent, ReviewLimit, ChangeLimit;
+            internal readonly double GradePercent, ReviewLimit, ChangeLimit, TransitionPercent;
+            internal readonly int WidthCells, SpanCells;
             internal double Grade => GradePercent / 100d;
+            internal double TransitionGrade => TransitionPercent / 100d;
 
-            internal Settings(double gradePercent, double reviewLimit, double changeLimit)
+            internal Settings(double gradePercent, double reviewLimit, double changeLimit,
+                double transitionPercent, int widthCells, int spanCells)
             {
                 GradePercent = gradePercent;
                 ReviewLimit = reviewLimit;
                 ChangeLimit = changeLimit;
+                TransitionPercent = transitionPercent;
+                WidthCells = widthCells;
+                SpanCells = spanCells;
             }
 
             public bool Equals(Settings other)
                 => GradePercent.Equals(other.GradePercent) && ReviewLimit.Equals(other.ReviewLimit)
-                    && ChangeLimit.Equals(other.ChangeLimit);
+                    && ChangeLimit.Equals(other.ChangeLimit) && TransitionPercent.Equals(other.TransitionPercent)
+                    && WidthCells == other.WidthCells && SpanCells == other.SpanCells;
             public override bool Equals(object obj) => obj is Settings other && Equals(other);
-            public override int GetHashCode() => HashCode.Combine(GradePercent, ReviewLimit, ChangeLimit);
+            public override int GetHashCode()
+                => HashCode.Combine(GradePercent, ReviewLimit, ChangeLimit, TransitionPercent, WidthCells, SpanCells);
         }
 
         internal readonly struct Sample
@@ -134,6 +142,56 @@ namespace Game.Editor.WorldEditorV2.Data
         internal double MinTarget { get; private set; }
         internal double MaxTarget { get; private set; }
 
+        internal enum TerraceRole : byte { None, Natural, Floor, Transition, Rejected }
+        internal enum Rejection : byte { None, HeightInterval, UsableGain }
+
+        internal readonly struct Terrace
+        {
+            internal readonly int ID, Seed, MinX, MinZ, MaxX, MaxZ;
+            internal readonly double Height, Cut, Fill;
+            internal readonly long FloorUnits, TransitionUnits, GainUnits;
+
+            internal Terrace(int id, int seed, int minX, int minZ, int maxX, int maxZ,
+                double height, double cut, double fill, long floorUnits, long transitionUnits, long gainUnits)
+            {
+                ID = id;
+                Seed = seed;
+                MinX = minX;
+                MinZ = minZ;
+                MaxX = maxX;
+                MaxZ = maxZ;
+                Height = height;
+                Cut = cut;
+                Fill = fill;
+                FloorUnits = floorUnits;
+                TransitionUnits = transitionUnits;
+                GainUnits = gainUnits;
+            }
+        }
+
+        private readonly int[] _terraceID;
+        private readonly byte[] _terraceRole, _rejection, _usable;
+        private readonly List<Terrace> _terraces = new();
+
+        internal int TerraceCount => _terraces.Count;
+        internal int AttemptedSeeds { get; private set; }
+        internal int RejectedSeeds { get; private set; }
+        internal long NaturalUnits { get; private set; }
+        internal long FloorUnits { get; private set; }
+        internal long TransitionUnits { get; private set; }
+        internal long UsableBeforeUnits { get; private set; }
+        internal long UsableAfterUnits { get; private set; }
+        internal int UsableBeforeComponents { get; private set; }
+        internal int UsableAfterComponents { get; private set; }
+        internal long LargestBeforeUnits { get; private set; }
+        internal long LargestAfterUnits { get; private set; }
+
+        internal TerraceRole RoleAt(int index) => (TerraceRole)_terraceRole[index];
+        internal Rejection RejectionAt(int index) => (Rejection)_rejection[index];
+        internal bool UsableAt(int index) => _usable[index] != 0;
+        internal int TerraceIDAt(int index) => _terraceID[index];
+        internal Terrace GetTerrace(int id) => _terraces[id - 1];
+
         private readonly int[] _canonical, _segment, _axis, _profilePreview;
         private readonly float[] _existing;
         private readonly double[] _distance, _profileTarget, _target;
@@ -150,7 +208,6 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long BelowSeaBeforeUnits { get; private set; }
         internal long BelowSeaAfterUnits { get; private set; }
         internal int AxisEdges { get; private set; }
-        internal int AssistedAxisEdges { get; private set; }
         internal int UphillBefore { get; private set; }
         internal int UphillAfter { get; private set; }
         internal int OverGradeBefore { get; private set; }
@@ -160,16 +217,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal double MinSurface { get; private set; } = double.NaN;
         internal double MinAxis { get; private set; } = double.NaN;
         internal double MaxAbsChange { get; private set; }
-        internal int Sweeps { get; private set; }
-        internal double LastMaxUpdate { get; private set; }
-        internal bool SmallUpdates { get; private set; }
-        internal double InitialEnergy { get; private set; }
-        internal double FinalEnergy { get; private set; }
         private readonly Profile[] _profiles;
         private readonly long[] _areaBySurface = new long[5];
 
-        internal long ResultBytes => 32L * _canonical.Length + 26L * _axis.Length
-            + 48L * _profiles.Length + 4L * _profilePreview.Length + 40L;
+        internal long ResultBytes => 32L * _canonical.Length + 33L * _axis.Length
+            + 48L * _profiles.Length + 4L * _profilePreview.Length
+            + 96L * _terraces.Capacity + 40L;
 
         private TerrainElevationTargets(TerrainMorphology morphology, CoastalMorphology coast,
             ValleyNetwork network, Settings settings)
@@ -193,6 +246,10 @@ namespace Game.Editor.WorldEditorV2.Data
             _beforeGrade = new float[n];
             _afterGrade = new float[n];
             _newExcess = new float[n];
+            _terraceID = new int[n];
+            _terraceRole = new byte[n];
+            _rejection = new byte[n];
+            _usable = new byte[n];
             Array.Fill(_beforeGrade, float.NaN);
             Array.Fill(_afterGrade, float.NaN);
             Array.Fill(_newExcess, float.NaN);
@@ -230,9 +287,9 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static long EstimatedWorkingBytes(TerrainMorphology morphology, ValleyNetwork network)
         {
             var g = morphology.Input.Grid;
-            return checked(160L * morphology.Width * morphology.Depth
+            return checked(176L * morphology.Width * morphology.Depth
                 + 96L * network.SelectedSamples + 128L * network.SegmentCount
-                + 40L * g.PreviewWidth * g.PreviewDepth + 128L * 1024L * 1024L);
+                + 48L * g.PreviewWidth * g.PreviewDepth + 128L * 1024L * 1024L);
         }
 
         internal static string AdmissionError(TerrainMorphology morphology,
@@ -331,11 +388,6 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        private struct Face
-        {
-            internal double Weight, Wanted, Lower, Upper;
-        }
-
         private static Surface CandidateSurface(TerrainMorphology.Landform kind) => kind switch
         {
             TerrainMorphology.Landform.ValleyLowland => Surface.ValleyLowland,
@@ -347,7 +399,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private bool Editable(int i) => _surface[i] != 0 && _hold[i] == 0;
 
-        private void MarkCandidates(float[] weight, double[] lower)
+        private void MarkCandidates(double[] lower)
         {
             var sea = (double)Coast.Coast.Applied.Sea;
             var n = _target.Length;
@@ -355,7 +407,6 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 if ((i & 65535) == 0) Progress("Mark candidate land", 0.24d + 0.05d * i / n);
                 var b = Morphology.GetCell(i);
-                weight[i] = b.LandFraction;
                 var c = Coast.GetCell(i);
                 var kind = CandidateSurface(c.Kind);
                 if (!b.HasConnectedLand || kind == Surface.None) continue;
@@ -390,223 +441,577 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        private double PreferredJump(double jump, double distance)
+        private static void MarkWide(byte[] gentle, byte[] wide, int[] difference,
+            int[] row, int width, int depth, int m, bool reportProgress, double progress)
         {
-            var limited = Math.Clamp(jump, -Applied.Grade * distance, Applied.Grade * distance);
-            var t = Math.Clamp((Math.Abs(jump) / distance - RELIEF_START)
-                / (RELIEF_FULL - RELIEF_START), 0d, 1d);
-            t = t * t * (3d - 2d * t);
-            return limited + t * (jump - limited);
-        }
-
-        private void CollectAxisHints(Face[] east, Face[] north)
-        {
-            var w = Morphology.Width;
-            for (var id = 1; id <= Network.SegmentCount; id++)
+            var stride = width + 1;
+            Array.Clear(difference, 0, checked(stride * (depth + 1)));
+            Array.Clear(row, 0, stride);
+            for (var z = 0; z < depth; z++)
             {
-                var s = Network.GetSegment(id);
-                var end = s.First + s.Count - 1;
-                var junction = s.DownstreamID == 0 ? -1 : Network.GetSegment(s.DownstreamID).First;
-                for (var slot = s.First; slot <= end; slot++)
+                if (reportProgress && (z & 31) == 0) Progress("Find usable width", progress);
+                var diagonal = 0;
+                for (var x = 0; x < width; x++)
                 {
-                    if ((slot & 65535) == 0)
-                        Progress("Collect local valley direction", 0.30d + 0.04d * slot / Math.Max(1, _canonical.Length));
-                    var next = slot < end ? slot + 1 : junction;
-                    if (next < 0) continue;
-                    AxisEdges++;
-                    var a = AnalysisCell(_canonical[slot]);
-                    var b = AnalysisCell(_canonical[next]);
-                    if (a == b || !Editable(a) || !Editable(b)) continue;
-
-                    var lo = Math.Min(a, b);
-                    var hi = Math.Max(a, b);
-                    var horizontal = hi - lo == 1 && lo / w == hi / w;
-                    var vertical = !horizontal && hi - lo == w;
-                    if (!horizontal && !vertical) continue;
-                    if (!Morphology.CanConnect(lo, hi, horizontal ? 0 : 1)) continue;
-
-                    var length = EdgeLength(_canonical[slot], _canonical[next]);
-                    var drop = (double)_existing[slot] - _existing[next];
-                    var preferred = drop < 0d ? 0d : PreferredJump(drop, length);
-                    // d_down - d_up = original drop - preferred drop.
-                    var wanted = (drop - preferred) * (a == lo ? 1d : -1d);
-                    ref var f = ref (horizontal ? ref east[lo] : ref north[lo]);
-                    f.Weight += 1d;
-                    f.Wanted += wanted;
-                    AssistedAxisEdges++;
+                    var above = row[x + 1];
+                    row[x + 1] = gentle[z * width + x] == 0 ? 0
+                        : 1 + Math.Min(diagonal, Math.Min(row[x], above));
+                    diagonal = above;
+                    if (row[x + 1] < m) continue;
+                    var x0 = x - m + 1;
+                    var z0 = z - m + 1;
+                    difference[z0 * stride + x0]++;
+                    difference[z0 * stride + x + 1]--;
+                    difference[(z + 1) * stride + x0]--;
+                    difference[(z + 1) * stride + x + 1]++;
+                }
+            }
+            for (var z = 0; z < depth; z++)
+            {
+                if (reportProgress && (z & 31) == 0) Progress("Resolve usable width", progress);
+                var horizontal = 0;
+                for (var x = 0; x < width; x++)
+                {
+                    var p = z * stride + x;
+                    horizontal += difference[p];
+                    difference[p] = horizontal + (z > 0 ? difference[p - stride] : 0);
+                    wide[z * width + x] = difference[p] > 0 ? (byte)1 : (byte)0;
                 }
             }
         }
 
-        private Face MakeFace(int i, int j, int direction, Face hints, float[] weight)
+        private void FillGentle(byte[] gentle, double progress)
         {
-            var aEditable = Editable(i);
-            var bEditable = Editable(j);
-            if ((!aEditable && !bEditable) || !Morphology.CanConnect(i, j, direction))
-                return default;
-            var a = Morphology.GetCell(i);
-            var b = Morphology.GetCell(j);
-            var dx = b.LandX - a.LandX;
-            var dz = b.LandZ - a.LandZ;
-            var length = Math.Sqrt(dx * dx + dz * dz);
-            if (length <= 0d) return default; // coincident coarse centroids, no resolved edge
-            var jump = (double)b.MeanHeight - a.MeanHeight;
-            var boundary = !aEditable || !bEditable;
-            var fraction = Math.Min(weight[i], weight[j]);
-            var baseWeight = fraction * (boundary ? BOUNDARY_WEIGHT : TERRAIN_WEIGHT);
-            var wanted = boundary ? 0d : PreferredJump(jump, length) - jump;
-            var axisWeight = !boundary && hints.Weight > 0d ? AXIS_WEIGHT * fraction : 0d;
-            if (axisWeight > 0d)
-                wanted = (baseWeight * wanted + axisWeight * (hints.Wanted / hints.Weight))
-                    / (baseWeight + axisWeight);
-
-            var cap = length * (boundary ? BOUNDARY_CORRECTION_GRADE : CORRECTION_GRADE);
-            var maxJump = Math.Max(Math.Abs(jump) + NEW_GRADE_ALLOWANCE * length, Applied.Grade * length);
-            return new Face
+            for (var i = 0; i < _surface.Length; i++)
             {
-                Weight = baseWeight + axisWeight,
-                Wanted = wanted,
-                Lower = Math.Max(-cap, -maxJump - jump),
-                Upper = Math.Min(cap, maxJump - jump)
-            };
+                if ((i & 65535) == 0) Progress("Measure full-land gentle cells", progress);
+                var b = Morphology.GetCell(i);
+                var grade = _surface[i] != 0 && !b.IsMixed ? ReviewEdges(i).After : double.NaN;
+                gentle[i] = double.IsFinite(grade) && grade <= Applied.Grade + 1e-9d ? (byte)1 : (byte)0;
+            }
         }
 
-        private int BuildFaces(Face[] east, Face[] north, float[] weight, int[] active)
+        private void MeasureWide(byte[] wide, int[] queue, double progress,
+            out long units, out int components, out long largest)
         {
+            units = 0;
+            components = 0;
+            largest = 0;
             var w = Morphology.Width;
             var d = Morphology.Depth;
-            var n = _target.Length;
-            var count = 0;
+            var n = w * d;
             for (var i = 0; i < n; i++)
             {
-                if ((i & 65535) == 0) Progress("Build local terrain constraints", 0.34d + 0.10d * i / n);
-                if (Editable(i)) active[count++] = i;
-                var x = i % w;
-                var z = i / w;
-                if (x + 1 < w) east[i] = MakeFace(i, i + 1, 0, east[i], weight);
-                if (z + 1 < d) north[i] = MakeFace(i, i + w, 1, north[i], weight);
-            }
-            return count;
-        }
-
-        private void Relax(Face[] east, Face[] north, float[] weight, double[] lower,
-            double[] shift, int[] active, int count)
-        {
-            var w = Morphology.Width;
-            var d = Morphology.Depth;
-            var stable = 0;
-            for (var sweep = 0; sweep < MAX_SWEEPS; sweep++)
-            {
-                var fraction = 0.44d + 0.34d * sweep / MAX_SWEEPS;
-                Progress("Fit local terrain gradients", fraction);
-                var maxUpdate = 0d;
-                for (var p = 0; p < count; p++)
+                if ((i & 65535) == 0) Progress("Measure usable regions", progress);
+                if (wide[i] != 1) continue;
+                var head = 0;
+                var tail = 0;
+                queue[tail++] = i;
+                wide[i] = 2;
+                long area = 0;
+                while (head < tail)
                 {
-                    if ((p & 65535) == 0)
-                        Progress("Fit local terrain gradients", fraction + 0.34d / MAX_SWEEPS * p / Math.Max(1, count));
-                    var i = active[(sweep & 1) == 0 ? p : count - 1 - p];
-                    var x = i % w;
-                    var z = i / w;
-                    var lo = lower[i];
-                    var hi = Applied.ChangeLimit;
-                    var numerator = 0d;
-                    double denominator = weight[i]; // fidelity to original: desired correction zero
-
-                    void Add(Face face, int j, bool currentIsFirst)
+                    if ((head & 65535) == 0) Progress("Measure usable regions", progress);
+                    var j = queue[head++];
+                    area += Morphology.GetCell(j).LandUnits;
+                    var x = j % w;
+                    var z = j / w;
+                    void Add(int k, int direction)
                     {
-                        if (face.Weight <= 0d) return;
-                        var neighbour = shift[j];
-                        if (currentIsFirst)
-                        {
-                            numerator += face.Weight * (neighbour - face.Wanted);
-                            lo = Math.Max(lo, neighbour - face.Upper);
-                            hi = Math.Min(hi, neighbour - face.Lower);
-                        }
-                        else
-                        {
-                            numerator += face.Weight * (neighbour + face.Wanted);
-                            lo = Math.Max(lo, neighbour + face.Lower);
-                            hi = Math.Min(hi, neighbour + face.Upper);
-                        }
-                        denominator += face.Weight;
+                        if (wide[k] != 1 || !Morphology.CanConnect(j, k, direction)) return;
+                        wide[k] = 2;
+                        queue[tail++] = k;
                     }
-
-                    if (x + 1 < w) Add(east[i], i + 1, true);
-                    if (z + 1 < d) Add(north[i], i + w, true);
-                    if (x > 0) Add(east[i - 1], i - 1, false);
-                    if (z > 0) Add(north[i - w], i - w, false);
-
-                    // Previous shift is feasible. A materially empty interval is a bug,
-                    // not permission to violate the hard geometric constraints.
-                    if (lo > hi)
-                    {
-                        if (lo - hi > 1e-8d)
-                            throw new InvalidDataException("Inconsistent local terrain constraints.");
-                        continue; // floating point roundoff at an active bound
-                    }
-                    var value = Math.Clamp(numerator / denominator, lo, hi);
-                    maxUpdate = Math.Max(maxUpdate, Math.Abs(value - shift[i]));
-                    shift[i] = value;
+                    if (x + 1 < w) Add(j + 1, 0);
+                    if (z + 1 < d) Add(j + w, 1);
+                    if (x > 0) Add(j - 1, 2);
+                    if (z > 0) Add(j - w, 3);
                 }
-                Sweeps = sweep + 1;
-                LastMaxUpdate = maxUpdate;
-                stable = maxUpdate <= UPDATE_TOLERANCE ? stable + 1 : 0;
-                if (stable >= 2)
-                {
-                    SmallUpdates = true;
-                    break;
-                }
+                components++;
+                units += area;
+                largest = Math.Max(largest, area);
             }
-        }
-
-        private void MeasureEnergy(Face[] east, Face[] north, float[] weight, double[] shift)
-        {
-            var w = Morphology.Width;
-            var d = Morphology.Depth;
-            var n = _target.Length;
-            double initial = 0d, final = 0d;
             for (var i = 0; i < n; i++)
-            {
-                if ((i & 65535) == 0) Progress("Measure local objective", 0.78d + 0.01d * i / n);
-                final += weight[i] * shift[i] * shift[i];
-                void Add(Face face, int j)
-                {
-                    if (face.Weight <= 0d) return;
-                    initial += face.Weight * face.Wanted * face.Wanted;
-                    var error = shift[j] - shift[i] - face.Wanted;
-                    final += face.Weight * error * error;
-                }
-                if (i % w + 1 < w) Add(east[i], i + 1);
-                if (i / w + 1 < d) Add(north[i], i + w);
-            }
-            InitialEnergy = initial;
-            FinalEnergy = final;
+                if (wide[i] == 2) wide[i] = 1;
         }
 
-        private void FitSurfaces()
+        private void PlanTerraces()
         {
-            var n = _target.Length;
-            var east = new Face[n];
-            var north = new Face[n];
-            var weight = new float[n];
+            var w = Morphology.Width;
+            var d = Morphology.Depth;
+            var n = checked(w * d);
             var lower = new double[n];
-            var shift = new double[n];
-            var active = new int[n];
-            MarkCandidates(weight, lower);
-            CollectAxisHints(east, north);
-            var count = BuildFaces(east, north, weight, active);
-            Relax(east, north, weight, lower, shift, active, count);
-            MeasureEnergy(east, north, weight, shift);
-
-            for (var p = 0; p < count; p++)
+            MarkCandidates(lower);
+            var gentle = new byte[n];
+            var difference = new int[checked((w + 1) * (d + 1))];
+            var row = new int[w + 1];
+            var queue = new int[n];
+            FillGentle(gentle, 0.31d);
+            MarkWide(gentle, _usable, difference, row, w, d, Applied.WidthCells, true, 0.32d);
+            MeasureWide(_usable, queue, 0.33d, out var before, out var beforeCount, out var beforeLargest);
+            UsableBeforeUnits = before;
+            UsableBeforeComponents = beforeCount;
+            LargestBeforeUnits = beforeLargest;
+            for (var i = 0; i < n; i++)
             {
-                if ((p & 65535) == 0)
-                    Progress("Finalize bounded corrections", 0.79d + 0.01d * p / Math.Max(1, count));
-                var i = active[p];
-                _target[i] += shift[i];
+                if ((i & 65535) == 0) Progress("Preserve usable natural ground", 0.34d);
+                if (_usable[i] == 0) continue;
+                _terraceRole[i] = (byte)TerraceRole.Natural;
+                if (_hold[i] == 0) _hold[i] = (byte)Hold.Natural;
+                NaturalUnits += Morphology.GetCell(i).LandUnits;
             }
-            // Held candidates retain original means; excluded cells retain NaN.
-            // All scratch above is local to this operation, never exposed/persisted.
+            var planner = new TerracePlanner(this, lower, gentle);
+            var seed = Applied.WidthCells + 2;
+            var stride = Applied.WidthCells;
+            for (var pass = 0; pass < 2; pass++)
+            {
+                var offset = pass == 0 ? 0 : stride / 2;
+                for (var z = offset; z + seed <= d; z += stride)
+                {
+                    var progress = 0.35d + 0.43d * (pass + z / (double)d) / 2d;
+                    Progress("Search and fit terraces", progress);
+                    for (var x = offset; x + seed <= w; x += stride)
+                    {
+                        if (((x - offset) / stride & 255) == 0) Progress("Search and fit terraces", progress);
+                        planner.TrySeed(x, z);
+                    }
+                }
+            }
+            FillGentle(gentle, 0.785d);
+            MarkWide(gentle, _usable, difference, row, w, d, Applied.WidthCells, true, 0.79d);
+            MeasureWide(_usable, queue, 0.795d, out var after, out var afterCount, out var afterLargest);
+            UsableAfterUnits = after;
+            UsableAfterComponents = afterCount;
+            LargestAfterUnits = afterLargest;
+        }
+
+        private sealed class TerracePlanner
+        {
+            private readonly TerrainElevationTargets _owner;
+            private readonly TerrainMorphology _morphology;
+            private readonly int _worldWidth, _worldDepth, _m, _seed, _span, _side;
+            private readonly double[] _lower;
+            private readonly byte[] _gentle;
+            private readonly int[] _steps, _queue, _heap, _position, _difference, _row;
+            private readonly double[] _distance, _plan, _breaks;
+            private readonly byte[] _before, _after, _beforeWide, _afterWide;
+            private int _x0, _z0, _width, _depth, _n, _heapCount;
+            private int _floorX0, _floorZ0, _floorX1, _floorZ1;
+            private double _height;
+            private long _gain;
+
+            internal TerracePlanner(TerrainElevationTargets owner, double[] lower, byte[] gentle)
+            {
+                _owner = owner;
+                _morphology = owner.Morphology;
+                _worldWidth = _morphology.Width;
+                _worldDepth = _morphology.Depth;
+                _m = owner.Applied.WidthCells;
+                _seed = _m + 2;
+                _span = owner.Applied.SpanCells;
+                _lower = lower;
+                _gentle = gentle;
+                _side = _span + 2 * (TRANSITION_CELLS + 2 * _m + 2);
+                var count = checked(_side * _side);
+                _steps = new int[count];
+                _queue = new int[count];
+                _heap = new int[count];
+                _position = new int[count];
+                _distance = new double[count];
+                _plan = new double[count];
+                _breaks = new double[2 * count];
+                _before = new byte[count];
+                _after = new byte[count];
+                _beforeWide = new byte[count];
+                _afterWide = new byte[count];
+                _difference = new int[(_side + 1) * (_side + 1)];
+                _row = new int[_side + 1];
+            }
+
+            private bool Free(int i) => _owner.Editable(i) && _owner._terraceID[i] == 0;
+            private int Global(int local)
+                => (_z0 + local / _width) * _worldWidth + _x0 + local % _width;
+
+            private int Local(int global)
+            {
+                var x = global % _worldWidth - _x0;
+                var z = global / _worldWidth - _z0;
+                return (uint)x < (uint)_width && (uint)z < (uint)_depth ? z * _width + x : -1;
+            }
+
+            private int Neighbour(int p, int direction)
+            {
+                var x = p % _width;
+                var z = p / _width;
+                return direction switch
+                {
+                    0 => x + 1 < _width ? p + 1 : -1,
+                    1 => z + 1 < _depth ? p + _width : -1,
+                    2 => x > 0 ? p - 1 : -1,
+                    3 => z > 0 ? p - _width : -1,
+                    _ => -1
+                };
+            }
+
+            private double Original(int i) => _morphology.GetCell(i).MeanHeight;
+            private double Current(int i) => _owner.HeightOrExisting(i, _morphology.GetCell(i).MeanHeight);
+
+            private bool CanSeed(int sx, int sz)
+            {
+                for (var z = sz; z < sz + _seed; z++)
+                for (var x = sx; x < sx + _seed; x++)
+                    if (!Free(z * _worldWidth + x)) return false;
+                return true;
+            }
+
+            private void Setup(int sx, int sz)
+            {
+                var inset = (_span - _seed) / 2;
+                _floorX0 = Math.Max(0, sx - inset);
+                _floorZ0 = Math.Max(0, sz - inset);
+                _floorX1 = Math.Min(_worldWidth, _floorX0 + _span);
+                _floorZ1 = Math.Min(_worldDepth, _floorZ0 + _span);
+                var halo = TRANSITION_CELLS + 2 * _m + 2;
+                _x0 = Math.Max(0, _floorX0 - halo);
+                _z0 = Math.Max(0, _floorZ0 - halo);
+                _width = Math.Min(_worldWidth, _floorX1 + halo) - _x0;
+                _depth = Math.Min(_worldDepth, _floorZ1 + halo) - _z0;
+                _n = checked(_width * _depth);
+                Array.Fill(_steps, -1, 0, _n);
+                Array.Fill(_distance, double.PositiveInfinity, 0, _n);
+                Array.Clear(_position, 0, _n);
+                _heapCount = 0;
+                _gain = 0;
+            }
+
+            private bool Grow(int sx, int sz, bool expand, out int tail)
+            {
+                tail = 0;
+                var low = double.NegativeInfinity;
+                var high = double.PositiveInfinity;
+                for (var z = sz; z < sz + _seed; z++)
+                for (var x = sx; x < sx + _seed; x++)
+                {
+                    var i = z * _worldWidth + x;
+                    var p = Local(i);
+                    var h = Original(i);
+                    low = Math.Max(low, h + _lower[i]);
+                    high = Math.Min(high, h + _owner.Applied.ChangeLimit);
+                    _breaks[tail] = h;
+                    _steps[p] = 0;
+                    _queue[tail++] = p;
+                }
+                if (low > high) return false;
+                Array.Sort(_breaks, 0, tail);
+                var reference = 0.5d * (_breaks[(tail - 1) / 2] + _breaks[tail / 2]);
+                var band = Math.Min(GROW_HEIGHT_BAND, _owner.Applied.ChangeLimit);
+                if (!expand) return true;
+                for (var head = 0; head < tail; head++)
+                {
+                    var p = _queue[head];
+                    var i = Global(p);
+                    for (var dir = 0; dir < 4; dir++)
+                    {
+                        var q = Neighbour(p, dir);
+                        if (q < 0 || _steps[q] >= 0) continue;
+                        var j = Global(q);
+                        var x = j % _worldWidth;
+                        var z = j / _worldWidth;
+                        if (x < _floorX0 || x >= _floorX1 || z < _floorZ0 || z >= _floorZ1
+                            || !Free(j) || !_morphology.CanConnect(i, j, dir)) continue;
+                        var h = Original(j);
+                        if (Math.Abs(h - reference) > band) continue;
+                        var a = Math.Max(low, h + _lower[j]);
+                        var b = Math.Min(high, h + _owner.Applied.ChangeLimit);
+                        if (a > b) continue;
+                        low = a;
+                        high = b;
+                        _steps[q] = 0;
+                        _queue[tail++] = q;
+                    }
+                }
+                return true;
+            }
+
+            private void ReserveTransitions(int floorCount)
+            {
+                var tail = floorCount;
+                for (var head = 0; head < tail; head++)
+                {
+                    var p = _queue[head];
+                    if (_steps[p] >= TRANSITION_CELLS) continue;
+                    var i = Global(p);
+                    for (var dir = 0; dir < 4; dir++)
+                    {
+                        var q = Neighbour(p, dir);
+                        if (q < 0 || _steps[q] >= 0) continue;
+                        var j = Global(q);
+                        if (!Free(j) || !_morphology.CanConnect(i, j, dir)) continue;
+                        _steps[q] = _steps[p] + 1;
+                        _queue[tail++] = q;
+                    }
+                }
+            }
+
+            private double FaceLimit(int i, int j, int direction)
+            {
+                if (!_morphology.CanConnect(i, j, direction)) return double.PositiveInfinity;
+                var a = _morphology.GetCell(i);
+                var b = _morphology.GetCell(j);
+                var dx = b.LandX - a.LandX;
+                var dz = b.LandZ - a.LandZ;
+                var length = Math.Sqrt(dx * dx + dz * dz);
+                if (length <= 0d) return double.PositiveInfinity;
+                var natural = _owner.RoleAt(i) == TerraceRole.Natural || _owner.RoleAt(j) == TerraceRole.Natural;
+                var grade = natural ? _owner.Applied.Grade : _owner.Applied.TransitionGrade;
+                return Math.Max(Math.Abs((double)b.MeanHeight - a.MeanHeight), grade * length);
+            }
+
+            // Indexed heap; zero position means absent. Tie: lower local index.
+            private bool Less(int a, int b)
+                => _distance[a] < _distance[b] || _distance[a] == _distance[b] && a < b;
+
+            private void Put(int pos, int vertex)
+            {
+                _heap[pos] = vertex;
+                _position[vertex] = pos + 1;
+            }
+
+            private void PushOrDecrease(int vertex)
+            {
+                var pos = _position[vertex] - 1;
+                if (pos < 0) pos = _heapCount++;
+                while (pos > 0)
+                {
+                    var parent = (pos - 1) / 2;
+                    if (!Less(vertex, _heap[parent])) break;
+                    Put(pos, _heap[parent]);
+                    pos = parent;
+                }
+                Put(pos, vertex);
+            }
+
+            private int Pop()
+            {
+                var result = _heap[0];
+                var last = _heap[--_heapCount];
+                _position[result] = 0;
+                if (_heapCount == 0) return result;
+                var pos = 0;
+                while (2 * pos + 1 < _heapCount)
+                {
+                    var child = 2 * pos + 1;
+                    if (child + 1 < _heapCount && Less(_heap[child + 1], _heap[child])) child++;
+                    if (!Less(_heap[child], last)) break;
+                    Put(pos, _heap[child]);
+                    pos = child;
+                }
+                Put(pos, last);
+                return result;
+            }
+
+            private bool FitHeight(int floorCount)
+            {
+                for (var p = 0; p < floorCount; p++)
+                {
+                    var j = _queue[p];
+                    _distance[j] = 0d;
+                    PushOrDecrease(j);
+                }
+                while (_heapCount > 0)
+                {
+                    var p = Pop();
+                    if (_steps[p] < 0) continue; // fixed endpoint
+                    var i = Global(p);
+                    for (var dir = 0; dir < 4; dir++)
+                    {
+                        var q = Neighbour(p, dir);
+                        if (q < 0) continue;
+                        var next = _distance[p] + FaceLimit(i, Global(q), dir);
+                        if (next >= _distance[q]) continue;
+                        _distance[q] = next;
+                        PushOrDecrease(q);
+                    }
+                }
+                var low = double.NegativeInfinity;
+                var high = double.PositiveInfinity;
+                var count = 0;
+                for (var p = 0; p < _n; p++)
+                {
+                    var distance = _distance[p];
+                    if (!double.IsFinite(distance)) continue;
+                    var i = Global(p);
+                    var h = Current(i);
+                    var l = h;
+                    var u = h;
+                    if (_steps[p] >= 0)
+                    {
+                        l = h + _lower[i];
+                        u = h + _owner.Applied.ChangeLimit;
+                        _breaks[count++] = h - distance;
+                        _breaks[count++] = h + distance;
+                    }
+                    low = Math.Max(low, l - distance);
+                    high = Math.Min(high, u + distance);
+                }
+                if (low > high) return false;
+                Array.Sort(_breaks, 0, count);
+                var median = _breaks[count / 2 - 1] + 0.5d * (_breaks[count / 2] - _breaks[count / 2 - 1]);
+                _height = Math.Clamp(median, low, high);
+                for (var p = 0; p < _n; p++)
+                {
+                    if (_steps[p] < 0) continue;
+                    var h = Current(Global(p));
+                    var distance = _distance[p];
+                    _plan[p] = Math.Clamp(h, _height - distance, _height + distance);
+                }
+                return true;
+            }
+
+            private double Proposed(int i)
+            {
+                var p = Local(i);
+                return p >= 0 && _steps[p] >= 0 ? _plan[p] : Current(i);
+            }
+
+            private bool Affected(int p)
+            {
+                if (_steps[p] >= 0) return true;
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var q = Neighbour(p, dir);
+                    if (q >= 0 && _steps[q] >= 0) return true;
+                }
+                return false;
+            }
+
+            private bool GentleAfter(int i)
+            {
+                if (_owner._surface[i] == 0) return false;
+                var a = _morphology.GetCell(i);
+                if (a.IsMixed) return false;
+                var height = Proposed(i);
+                var x = i % _worldWidth;
+                var z = i / _worldWidth;
+                var comparable = false;
+                var gentle = true;
+                void Consider(int j, int direction)
+                {
+                    if (!_morphology.CanConnect(i, j, direction)) return;
+                    var b = _morphology.GetCell(j);
+                    var dx = b.LandX - a.LandX;
+                    var dz = b.LandZ - a.LandZ;
+                    var length = Math.Sqrt(dx * dx + dz * dz);
+                    if (length <= 0d) return;
+                    comparable = true;
+                    if (Math.Abs(Proposed(j) - height) / length > _owner.Applied.Grade + 1e-9d) gentle = false;
+                }
+                if (x + 1 < _worldWidth) Consider(i + 1, 0);
+                if (z + 1 < _worldDepth) Consider(i + _worldWidth, 1);
+                if (x > 0) Consider(i - 1, 2);
+                if (z > 0) Consider(i - _worldWidth, 3);
+                return comparable && gentle;
+            }
+
+            private bool ReviewGain(int sx, int sz)
+            {
+                for (var p = 0; p < _n; p++)
+                {
+                    var i = Global(p);
+                    _before[p] = _gentle[i];
+                    _after[p] = Affected(p) ? (GentleAfter(i) ? (byte)1 : (byte)0) : _before[p];
+                }
+                MarkWide(_before, _beforeWide, _difference, _row, _width, _depth, _m, false, 0d);
+                MarkWide(_after, _afterWide, _difference, _row, _width, _depth, _m, false, 0d);
+                for (var z = sz + 1; z < sz + 1 + _m; z++)
+                for (var x = sx + 1; x < sx + 1 + _m; x++)
+                    if (_afterWide[Local(z * _worldWidth + x)] == 0) return false;
+                long gain = 0;
+                for (var p = 0; p < _n; p++)
+                {
+                    if (_beforeWide[p] != 0 && _afterWide[p] == 0) return false;
+                    if (_beforeWide[p] == 0 && _afterWide[p] != 0)
+                        gain += _morphology.GetCell(Global(p)).LandUnits;
+                }
+                _gain = gain;
+                return gain > 0;
+            }
+
+            private void Commit(int sx, int sz)
+            {
+                var id = _owner._terraces.Count + 1;
+                long floor = 0, transition = 0;
+                double cut = 0d, fill = 0d;
+                var minX = _worldWidth;
+                var minZ = _worldDepth;
+                var maxX = -1;
+                var maxZ = -1;
+                for (var p = 0; p < _n; p++)
+                {
+                    var i = Global(p);
+                    _gentle[i] = _after[p];
+                    if (_steps[p] < 0) continue;
+                    var units = _morphology.GetCell(i).LandUnits;
+                    var target = _plan[p];
+                    var delta = target - Original(i);
+                    var area = _morphology.AreaFromUnits(units) * 1000000d;
+                    if (delta < 0d) cut -= delta * area;
+                    else fill += delta * area;
+                    _owner._target[i] = target;
+                    _owner._terraceID[i] = id;
+                    _owner._rejection[i] = 0;
+                    if (_steps[p] == 0)
+                    {
+                        _owner._terraceRole[i] = (byte)TerraceRole.Floor;
+                        floor += units;
+                        var x = i % _worldWidth;
+                        var z = i / _worldWidth;
+                        minX = Math.Min(minX, x);
+                        maxX = Math.Max(maxX, x);
+                        minZ = Math.Min(minZ, z);
+                        maxZ = Math.Max(maxZ, z);
+                    }
+                    else
+                    {
+                        _owner._terraceRole[i] = (byte)TerraceRole.Transition;
+                        transition += units;
+                    }
+                }
+                _owner.FloorUnits += floor;
+                _owner.TransitionUnits += transition;
+                _owner._terraces.Add(new Terrace(id, sz * _worldWidth + sx, minX, minZ, maxX, maxZ,
+                    _height, cut, fill, floor, transition, _gain));
+            }
+
+            private Rejection TryFit(int sx, int sz, bool expand)
+            {
+                Setup(sx, sz);
+                if (!Grow(sx, sz, expand, out var count)) return Rejection.HeightInterval;
+                ReserveTransitions(count);
+                if (!FitHeight(count)) return Rejection.HeightInterval;
+                if (!ReviewGain(sx, sz)) return Rejection.UsableGain;
+                Commit(sx, sz);
+                return Rejection.None;
+            }
+
+            internal void TrySeed(int sx, int sz)
+            {
+                if (!CanSeed(sx, sz)) return;
+                _owner.AttemptedSeeds++;
+                var rejection = TryFit(sx, sz, true);
+                if (rejection == Rejection.None) return;
+                rejection = TryFit(sx, sz, false);
+                if (rejection == Rejection.None) return;
+                _owner.RejectedSeeds++;
+                for (var z = sz; z < sz + _seed; z++)
+                for (var x = sx; x < sx + _seed; x++)
+                {
+                    var i = z * _worldWidth + x;
+                    if (!Free(i)) continue;
+                    _owner._terraceRole[i] = (byte)TerraceRole.Rejected;
+                    _owner._rejection[i] = (byte)rejection;
+                }
+            }
         }
 
         private void ProjectAxes()
@@ -669,7 +1074,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (length <= 0d) return;
                 var original = Math.Abs((double)b.MeanHeight - a.MeanHeight);
                 var proposed = Math.Abs(HeightOrExisting(j, b.MeanHeight) - _target[i]);
-                var allowance = Math.Max(original, Applied.Grade * length);
+                var natural = RoleAt(i) == TerraceRole.Natural || RoleAt(j) == TerraceRole.Natural;
+                var allowance = Math.Max(original, (natural ? Applied.Grade : Applied.TransitionGrade) * length);
                 var excess = Math.Max(0d, proposed - allowance);
                 var before = original / length;
                 var after = proposed / length;
@@ -793,6 +1199,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
                     var next = slot < end ? slot + 1 : junction;
                     if (next < 0) continue;
+                    AxisEdges++;
                     var length = EdgeLength(_canonical[slot], _canonical[next]);
                     var before = (double)_existing[slot] - _existing[next];
                     var after = _profileTarget[slot] - _profileTarget[next];
@@ -821,6 +1228,21 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const double SEAM_TOLERANCE = 0.01d;
         internal const double SEAM_COLOUR_LIMIT = 0.5d;
 
+        internal static readonly Color32 TERRACE_NATURAL = new(104, 151, 81, 255);
+        internal static readonly Color32 TERRACE_FLOOR = new(65, 182, 151, 255);
+        internal static readonly Color32 TERRACE_FLOOR_MARGIN = new(42, 127, 108, 255);
+        internal static readonly Color32 TERRACE_TRANSITION = new(213, 163, 83, 255);
+        internal static readonly Color32 TERRACE_REJECTED = new(175, 83, 88, 220);
+
+        private Color32 TerraceColour(int index) => RoleAt(index) switch
+        {
+            TerraceRole.Natural => TERRACE_NATURAL,
+            TerraceRole.Floor => UsableAt(index) ? TERRACE_FLOOR : TERRACE_FLOOR_MARGIN,
+            TerraceRole.Transition => TERRACE_TRANSITION,
+            TerraceRole.Rejected => TERRACE_REJECTED,
+            _ => default
+        };
+
         private Color32 ElevationColour(double elevation)
         {
             var t = MaxTarget > MinTarget
@@ -833,7 +1255,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private Color32 ChangeColour(double delta)
         {
             return Color32.Lerp(CHANGE_ZERO, delta < 0d ? CHANGE_CUT : CHANGE_FILL,
-                Mathf.Clamp01((float)(Math.Abs(delta) / Applied.ReviewLimit)));
+                Mathf.Clamp01((float)(Math.Abs(delta) / Math.Max(1d, MaxAbsChange))));
         }
 
         private static Color32 SeamColour(double excess)
@@ -865,7 +1287,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var g = Morphology.Input.Grid;
             var pw = g.PreviewWidth;
             var pd = g.PreviewDepth;
-            var pixels = new Color32[6][];
+            var pixels = new Color32[7][];
             for (var v = 0; v < pixels.Length; v++) pixels[v] = new Color32[checked(pw * pd)];
             for (var z = 0; z < pd; z++)
             {
@@ -882,6 +1304,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     pixels[3][p] = Math.Abs(delta) > Applied.ReviewLimit ? REVIEW_EXCEEDED : REVIEW_WITHIN;
                     pixels[4][p] = SeamColour(_newExcess[i]);
                     pixels[5][p] = GradeColour(_afterGrade[i]);
+                    pixels[6][p] = TerraceColour(i);
                 }
             }
 
@@ -934,8 +1357,11 @@ namespace Game.Editor.WorldEditorV2.Data
             if (!double.IsFinite(settings.GradePercent) || settings.GradePercent < 0.5d
                 || settings.GradePercent > 4d || !double.IsFinite(settings.ReviewLimit)
                 || settings.ReviewLimit < 5d || settings.ReviewLimit > 100d
-                || !double.IsFinite(settings.ChangeLimit)
-                || settings.ChangeLimit < 5d || settings.ChangeLimit > 60d)
+                || !double.IsFinite(settings.ChangeLimit) || settings.ChangeLimit < 5d
+                || settings.ChangeLimit > 60d || !double.IsFinite(settings.TransitionPercent)
+                || settings.TransitionPercent < 10d || settings.TransitionPercent > 45d
+                || settings.WidthCells < 2 || settings.WidthCells > 8
+                || settings.SpanCells < Math.Max(8, settings.WidthCells + 2) || settings.SpanCells > 32)
                 throw new ArgumentOutOfRangeException(nameof(settings));
             var error = AdmissionError(morphology, coast, network);
             if (error != null) throw new InvalidOperationException(error);
@@ -943,7 +1369,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var result = new TerrainElevationTargets(morphology, coast, network, settings);
             result.ReadProfiles();
             result.ProjectAxes();
-            result.FitSurfaces();
+            result.PlanTerraces();
             result.MeasureSurfaces();
             result.MeasureProfiles();
             pixels = result.MakePreviews();
