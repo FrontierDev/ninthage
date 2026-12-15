@@ -11,11 +11,13 @@ namespace Game.Editor.WorldEditorV2.UI
         private Texture2D[] _elevationTargetViews;
         private double _targetGradePercent = TerrainElevationTargets.DEFAULT_GRADE_PERCENT;
         private double _targetReviewLimit = TerrainElevationTargets.DEFAULT_REVIEW_LIMIT;
+        private double _targetChangeLimit = TerrainElevationTargets.DEFAULT_CHANGE_LIMIT;
         private string _elevationTargetError;
         private bool _showTargetMorphologyDetails;
         private int _targetProfileSelection = -1;
 
-        private TerrainElevationTargets.Settings TargetDraft => new(_targetGradePercent, _targetReviewLimit);
+        private TerrainElevationTargets.Settings TargetDraft
+            => new(_targetGradePercent, _targetReviewLimit, _targetChangeLimit);
         private bool ElevationTargetsCurrent => CoastalMorphologyCurrent && ValleysCurrent
             && _elevationTargets != null
             && ReferenceEquals(_elevationTargets.Morphology, _morphology)
@@ -55,7 +57,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawTargetViewButton("Profiles", "Click a valley axis to view its existing and proposed longitudinal elevation", 8, half);
                 DrawTargetViewButton("Review limits", "Areas exceeding the earthworks review threshold", 11, half);
             }
-            DrawTargetViewButton("Surface seams", "Adjacent target elevation jumps exceeding the allowed grade", 12, width);
+            using (new EditorGUILayout.HorizontalScope(GUILayout.Width(width)))
+            {
+                DrawTargetViewButton("New steepening", "Extra height jump beyond original relief or the local grade goal", 12, half);
+                DrawTargetViewButton("Local grades", "Maximum proposed connected cardinal slope at 32 m", 13, half);
+            }
         }
 
         private long RetainedElevationTargetBytes()
@@ -170,24 +176,27 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("State", _elevationTargets == null ? "Not built"
                 : ElevationTargetsCurrent ? "Current" : "Stale");
             HydrologyCaption("Read-only terrain proposal. Recalculate to apply these settings.");
-            _targetGradePercent = MorphologyField("Maximum proposed gradient (%)",
-                _targetGradePercent, 0.5d, 4d);
-            HydrologyCaption($"{_targetGradePercent:F2} m vertical change per 100 m; {10d * _targetGradePercent:F0} m per km ({Math.Atan(_targetGradePercent / 100d) * 180d / Math.PI:F2}°). Applies to valley profiles and regional planes, not all surface seams.");
-            _targetReviewLimit = MorphologyField("Flag cut or fill greater than (m)",
-                _targetReviewLimit, 5d, 100d);
-            HydrologyCaption($"Highlights a change exceeding {_targetReviewLimit:F0} m. This is a warning only; it does not cap or change target elevations.");
+            _targetGradePercent = MorphologyField("Preferred local grade (%)", _targetGradePercent, 0.5d, 4d);
+            HydrologyCaption($"{_targetGradePercent:F2} m per 100 m is a local fitting goal, not a requirement to flatten a valley. Existing steep transitions and broad relief are retained where appropriate.");
+            _targetChangeLimit = MorphologyField("Maximum local elevation change (m)", _targetChangeLimit, 5d, 60d);
+            HydrologyCaption($"Hard bound on cut or fill relative to the existing terrain: ±{_targetChangeLimit:F0} m. Shoreline and terminal cells remain fixed.");
+            _targetReviewLimit = MorphologyField("Flag cut or fill greater than (m)", _targetReviewLimit, 5d, 100d);
+            HydrologyCaption($"Warning only: highlights changes exceeding {_targetReviewLimit:F0} m; it does not affect the fitted elevations.");
+            if (_targetReviewLimit >= _targetChangeLimit)
+                HydrologyCaption("Warning is at or above the change cap, so no cell should exceed it. Use Local grades to evaluate terrain improvement.");
 
             if (_elevationTargets != null && !ElevationTargetsCurrent
                 && ReferenceEquals(_elevationTargets.Morphology, _morphology)
                 && ReferenceEquals(_elevationTargets.Coast, _coastalMorphology)
                 && ReferenceEquals(_elevationTargets.Network, _valleys))
             {
-                DrawInspectorMetric("Last applied grade / warning",
-                    $"{_elevationTargets.Applied.GradePercent:F2}% / {_elevationTargets.Applied.ReviewLimit:F0} m");
+                DrawInspectorMetric("Last applied goal / cap / warning",
+                    $"{_elevationTargets.Applied.GradePercent:F2}% / {_elevationTargets.Applied.ChangeLimit:F0} / {_elevationTargets.Applied.ReviewLimit:F0} m");
                 if (HydrologyButton("Use applied target settings"))
                 {
                     _targetGradePercent = _elevationTargets.Applied.GradePercent;
                     _targetReviewLimit = _elevationTargets.Applied.ReviewLimit;
+                    _targetChangeLimit = _elevationTargets.Applied.ChangeLimit;
                 }
             }
 
@@ -234,7 +243,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     else
                         DrawSidebarMarker(TerrainElevationTargets.ELEVATION_MID, $"{t.MinTarget:F1} m (constant range)", _inspectorContentWidth);
                     HydrologyCaption(_morphologyView == 8
-                        ? "Click a coloured valley line to open its existing versus proposed elevation plot."
+                        ? "Click a valley line to compare existing elevation with the local correction applied. Native within-cell relief is retained; not a solved river grade."
                         : "Coloured land has a proposed surface. Other land keeps its existing shaded elevation for reference. Blue water is unchanged.");
                     break;
                 case 10:
@@ -251,23 +260,59 @@ namespace Game.Editor.WorldEditorV2.UI
                     HydrologyCaption("Highlight only: within threshold does not mean approved or playable.");
                     break;
                 case 12:
-                    DrawInspectorHeading("Surface seams");
-                    DrawSidebarMarker(TerrainElevationTargets.SEAM_NONE, "No significant excess (≤ 0.01 m)", _inspectorContentWidth);
-                    DrawSidebarMarker(TerrainElevationTargets.SEAM_SMALL, "Small excess", _inspectorContentWidth);
-                    DrawSidebarMarker(TerrainElevationTargets.SEAM_LARGE, "Excess ≥ 5 m", _inspectorContentWidth);
-                    HydrologyCaption("Largest adjacent target height jump beyond the allowed gradient. Transparent where no connected proposed neighbour exists. Interfaces to unmodified terrain are not assessed.");
+                    DrawInspectorHeading("New steepening");
+                    DrawSidebarMarker(TerrainElevationTargets.SEAM_NONE, "No significant new excess (≤ 0.01 m)", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.SEAM_SMALL, "Small new excess", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.SEAM_LARGE, "New excess ≥ 0.5 m", _inspectorContentWidth);
+                    HydrologyCaption("Extra jump beyond the larger of the original jump or local grade goal. Includes connected interfaces to unchanged land. Existing steep terrain is not an artificial seam. No comparable face is transparent.");
+                    break;
+                case 13:
+                    DrawInspectorHeading("Proposed local grade");
+                    DrawSidebarMarker(TerrainElevationTargets.GRADE_GOAL, $"At or below {t.Applied.GradePercent:F2}% goal", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.GRADE_MODERATE, "10% grade", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.GRADE_STEEP, "25% grade or steeper", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.GRADE_UNKNOWN, "No comparable land face", _inspectorContentWidth);
+                    HydrologyCaption("Maximum connected cardinal centroid gradient at 32 m, including unmodified neighbours. Not a native-resolution slope or final playable-area mask.");
                     break;
             }
             HydrologyCaption("Read-only proposal — no terrain has been modified.");
+        }
+
+        private void DrawReliefFitSummary(TerrainElevationTargets t)
+        {
+            double Area(long units) => t.Morphology.AreaFromUnits(units);
+            string Percent(long units) => t.GradeCompareUnits > 0
+                ? (units / (double)t.GradeCompareUnits).ToString("P1") : "N/A";
+            string Height(double value) => double.IsFinite(value) ? $"{value:F2} m" : "N/A";
+
+            DrawInspectorMetric("Local grade goal / cap",
+                $"{t.Applied.GradePercent:F2}% / ±{t.Applied.ChangeLimit:F0} m");
+            DrawInspectorMetric("Candidate / held area", $"{Area(t.CandidateUnits):N3} / {Area(t.HeldUnits):N3} km²");
+            DrawInspectorMetric("Modified area (> 1 mm)", $"{Area(t.ModifiedUnits):N3} km²");
+            DrawInspectorMetric("Comparable grade area", $"{Area(t.GradeCompareUnits):N3} km²");
+            DrawInspectorMetric("At goal before", $"{Area(t.GentleBeforeUnits):N3} km² ({Percent(t.GentleBeforeUnits)})");
+            DrawInspectorMetric("At goal after", $"{Area(t.GentleAfterUnits):N3} km² ({Percent(t.GentleAfterUnits)})");
+            DrawInspectorMetric("New steepening > 0.01 m", $"{Area(t.NewExcessUnits):N3} km²");
+            DrawInspectorMetric("Largest proposed change", $"{t.MaxAbsChange:F2} m");
+            DrawInspectorMetric("Minimum surface / axis", $"{Height(t.MinSurface)} / {Height(t.MinAxis)}");
+            DrawInspectorMetric("Below sea land before / after", $"{Area(t.BelowSeaBeforeUnits):N3} / {Area(t.BelowSeaAfterUnits):N3} km²");
+            DrawInspectorMetric("Below sea axis before / after", $"{t.AxisBelowSeaBefore:N0} / {t.AxisBelowSeaAfter:N0}");
+            DrawInspectorMetric("Axis edges with directional hint", $"{t.AssistedAxisEdges:N0} / {t.AxisEdges:N0}");
+            DrawInspectorMetric("Axis uphill edges before / after", $"{t.UphillBefore:N0} / {t.UphillAfter:N0}");
+            DrawInspectorMetric("Axis over-goal edges before / after", $"{t.OverGradeBefore:N0} / {t.OverGradeAfter:N0}");
+            DrawInspectorMetric("Relaxation sweeps / last update", $"{t.Sweeps} / {t.LastMaxUpdate:F4} m");
+            DrawInspectorMetric("Local objective before / after", $"{t.InitialEnergy:N1} / {t.FinalEnergy:N1}");
+            HydrologyCaption(t.SmallUpdates
+                ? "Small coordinate updates reached; not a certified global optimum."
+                : "Sweep limit reached; review achieved grades and remaining relief.");
         }
 
         private void DrawElevationTargetReview()
         {
             var t = _elevationTargets;
             DrawInspectorHeading("Proposal summary");
-            DrawInspectorMetric("Applied gradient", $"{t.Applied.GradePercent:F2}% ({10d * t.Applied.GradePercent:F0} m/km)");
+            DrawReliefFitSummary(t);
             DrawInspectorMetric("Applied warning", $"{t.Applied.ReviewLimit:F0} m");
-            DrawInspectorMetric("Proposed land area", $"{t.Morphology.AreaFromUnits(t.CandidateUnits):N3} km²");
             DrawInspectorMetric("Area exceeding warning", t.CandidateUnits > 0
                 ? $"{t.Morphology.AreaFromUnits(t.ReviewUnits):N3} km² ({t.ReviewUnits / (double)t.CandidateUnits:P1})"
                 : "N/A — no proposed land");
@@ -276,10 +321,10 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Fill volume proxy", $"{t.FillVolumeProxy:N0} m³");
             HydrologyCaption("Volume estimates use 32 m land mean differences and actual land fraction; not surveyed or final excavation volumes.");
             DrawInspectorHeading("How to review");
-            HydrologyCaption("1. Cut / fill: inspect the direction and magnitude of changes.");
-            HydrologyCaption("2. Profiles: click a valley line to see the existing and proposed elevation along it.");
-            HydrologyCaption("3. Surface seams: inspect jumps between neighbouring candidate surfaces.");
-            HydrologyCaption("4. Review limits: identify locations that exceed the warning threshold. Click any map to open Sample.");
+            HydrologyCaption("1. Local grades: compare gentle area before and after; residual steep terrain may be intentional.");
+            HydrologyCaption("2. Cut / fill: inspect magnitude and direction of the bounded changes.");
+            HydrologyCaption("3. New steepening: inspect introduced local height jumps, including unchanged boundaries.");
+            HydrologyCaption("4. Profiles: compare original valley relief with the fitted local correction. Click any map to inspect.");
             if (HydrologyButton("Edit target settings"))
             {
                 _hydrologySetupGroup = SETUP_TARGETS;
@@ -302,6 +347,12 @@ namespace Game.Editor.WorldEditorV2.UI
 
             var c = _elevationTargets.GetCell(_morphologySelection);
             DrawInspectorMetric("Candidate surface", c.Kind.ToString());
+            if (c.Kind != TerrainElevationTargets.Surface.None)
+            {
+                DrawInspectorMetric("Held by", c.Held == TerrainElevationTargets.Hold.None ? "Not held" : c.Held.ToString());
+                DrawInspectorMetric("Local grade before / after", float.IsFinite(c.BeforeGrade) && float.IsFinite(c.AfterGrade)
+                    ? $"{100d * c.BeforeGrade:F2}% / {100d * c.AfterGrade:F2}%" : "N/A");
+            }
             if (double.IsFinite(c.Target))
             {
                 DrawInspectorMetric("Existing mean", $"{c.Existing:F2} m");
@@ -319,21 +370,21 @@ namespace Game.Editor.WorldEditorV2.UI
                 var excess = _elevationTargets.MaximumSeamExcess(_morphologySelection, out var neighbour,
                     out var jump, out var allowance);
                 DrawInspectorHeading("Adjacent surface change");
-                if (neighbour < 0) HydrologyCaption("No connected neighbouring proposed surface.");
+                if (neighbour < 0) HydrologyCaption("No connected land face to compare.");
                 else
                 {
                     var next = _elevationTargets.GetCell(neighbour);
                     var b = _morphology.GetCell(neighbour);
                     DrawInspectorMetric("Neighbour centroid", $"{b.LandX:F1}, {b.LandZ:F1} m");
-                    DrawInspectorMetric("Neighbour surface / height", $"{next.Kind} / {next.Target:F2} m");
+                    DrawInspectorMetric("Neighbour surface / height", double.IsFinite(next.Target)
+                        ? $"{next.Kind} / {next.Target:F2} m" : $"Unchanged / {next.Existing:F2} m");
                     DrawInspectorMetric("Absolute height jump", $"{jump:F2} m");
-                    DrawInspectorMetric("Allowed by grade", $"{allowance:F2} m");
+                    DrawInspectorMetric("Reference jump (original or goal)", $"{allowance:F2} m");
                     DrawInspectorMetric("Excess", $"{excess:F2} m");
                 }
             }
 
-            var slot = _morphologyView == 8 ? _targetProfileSelection
-                : c.SourceSlot >= 0 ? c.SourceSlot : c.AxisSlot;
+            var slot = _morphologyView == 8 ? _targetProfileSelection : c.AxisSlot;
             if (slot < 0)
             {
                 if (_morphologyView == 8)
@@ -348,10 +399,11 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Distance from reach start", $"{sample.Distance:F1} m");
             DrawInspectorMetric("Axis existing / target", $"{sample.Existing:F2} / {sample.Target:F2} m");
             DrawInspectorMetric("Axis signed cut / fill", $"{sample.Target - sample.Existing:+0.00;-0.00;0.00} m");
-            DrawInspectorMetric("Downstream / anchor", $"{segment.DownstreamID} / {profile.EndAnchor}");
-            DrawInspectorMetric("Anchor elevation", $"{profile.EndHeight:F2} m");
+            DrawInspectorMetric("Downstream / reference", $"{segment.DownstreamID} / {profile.EndAnchor}");
+            DrawInspectorMetric("Reference elevation", $"{profile.EndHeight:F2} m");
             DrawInspectorMetric("Largest axis change", $"{profile.MaxChange:F2} m");
             DrawElevationProfilePlot(segment, profile, sample.Offset);
+            HydrologyCaption("Canonical original height + fitted 32 m correction; no independent axis flattening or river-grade guarantee.");
         }
 
         private void DrawElevationProfilePlot(ValleyNetwork.Segment segment,
@@ -421,7 +473,8 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             var t = _elevationTargets;
             DrawInspectorMetric("State", ElevationTargetsCurrent ? "Current" : "Stale");
-            DrawInspectorMetric("Grade / review limit", $"{t.Applied.GradePercent:F2}% / {t.Applied.ReviewLimit:F1} m");
+            DrawReliefFitSummary(t);
+            DrawInspectorMetric("Applied warning", $"{t.Applied.ReviewLimit:F1} m");
             for (var i = 1; i <= (int)TerrainElevationTargets.Surface.ElevatedBench; i++)
             {
                 var kind = (TerrainElevationTargets.Surface)i;

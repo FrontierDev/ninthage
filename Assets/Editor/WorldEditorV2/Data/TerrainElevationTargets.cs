@@ -9,34 +9,47 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class TerrainElevationTargets
     {
         internal const double DEFAULT_GRADE_PERCENT = 2d;
-        internal const double DEFAULT_REVIEW_LIMIT = 30d;
-        private const double PROFILE_RADIUS = 256d;
+        internal const double DEFAULT_REVIEW_LIMIT = 10d;
+        internal const double DEFAULT_CHANGE_LIMIT = 20d;
+        private const int MAX_SWEEPS = 48;
+        private const double UPDATE_TOLERANCE = 0.005d;
+        private const double TERRAIN_WEIGHT = 8d, BOUNDARY_WEIGHT = 12d, AXIS_WEIGHT = 2d;
+        private const double RELIEF_START = 0.08d, RELIEF_FULL = 0.25d;
+        private const double CORRECTION_GRADE = 0.10d, BOUNDARY_CORRECTION_GRADE = 0.04d;
+        private const double NEW_GRADE_ALLOWANCE = 0.02d;
 
         internal enum Surface : byte
         {
-            None, ValleyProfile, UnseededLowland, Plain, ElevatedBench
+            None, ValleyLowland, CoastalLowland, Plain, ElevatedBench
         }
 
         internal enum Anchor : byte
         {
-            Junction, ExistingOcean, CoastalFreeboard, ExistingLake, ExistingEdge
+            Junction, ExistingOcean, ExistingLake, ExistingEdge
+        }
+
+        internal enum Hold : byte
+        {
+            None, Shoreline, Terminal
         }
 
         internal readonly struct Settings : IEquatable<Settings>
         {
-            internal readonly double GradePercent, ReviewLimit;
+            internal readonly double GradePercent, ReviewLimit, ChangeLimit;
             internal double Grade => GradePercent / 100d;
 
-            internal Settings(double gradePercent, double reviewLimit)
+            internal Settings(double gradePercent, double reviewLimit, double changeLimit)
             {
                 GradePercent = gradePercent;
                 ReviewLimit = reviewLimit;
+                ChangeLimit = changeLimit;
             }
 
             public bool Equals(Settings other)
-                => GradePercent.Equals(other.GradePercent) && ReviewLimit.Equals(other.ReviewLimit);
+                => GradePercent.Equals(other.GradePercent) && ReviewLimit.Equals(other.ReviewLimit)
+                    && ChangeLimit.Equals(other.ChangeLimit);
             public override bool Equals(object obj) => obj is Settings other && Equals(other);
-            public override int GetHashCode() => HashCode.Combine(GradePercent, ReviewLimit);
+            public override int GetHashCode() => HashCode.Combine(GradePercent, ReviewLimit, ChangeLimit);
         }
 
         internal readonly struct Sample
@@ -76,19 +89,22 @@ namespace Game.Editor.WorldEditorV2.Data
         internal readonly struct Cell
         {
             internal readonly Surface Kind;
-            internal readonly float Existing;
+            internal readonly Hold Held;
+            internal readonly float Existing, BeforeGrade, AfterGrade;
             internal readonly double Target;
-            internal readonly int AxisSlot, SourceSlot;
+            internal readonly int AxisSlot;
             internal readonly bool Review;
 
-            internal Cell(Surface kind, float existing, double target, int axisSlot,
-                int sourceSlot, bool review)
+            internal Cell(Surface kind, Hold held, float existing, double target,
+                int axisSlot, float beforeGrade, float afterGrade, bool review)
             {
                 Kind = kind;
+                Held = held;
                 Existing = existing;
                 Target = target;
                 AxisSlot = axisSlot;
-                SourceSlot = sourceSlot;
+                BeforeGrade = beforeGrade;
+                AfterGrade = afterGrade;
                 Review = review;
             }
         }
@@ -105,67 +121,6 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        private struct RegionFit
-        {
-            internal double W, X, Z, H, XX, ZZ, XZ, XH, ZH;
-
-            internal void Add(double w, double x, double z, double h)
-            {
-                W += w;
-                X += w * x;
-                Z += w * z;
-                H += w * h;
-                XX += w * x * x;
-                ZZ += w * z * z;
-                XZ += w * x * z;
-                XH += w * x * h;
-                ZH += w * z * h;
-            }
-
-            internal Plane Solve(double grade)
-            {
-                var inv = 1d / W;
-                var mx = X * inv;
-                var mz = Z * inv;
-                var mh = H * inv;
-                var xx = Math.Max(0d, XX * inv - mx * mx);
-                var zz = Math.Max(0d, ZZ * inv - mz * mz);
-                var xz = XZ * inv - mx * mz;
-                var xh = XH * inv - mx * mh;
-                var zh = ZH * inv - mz * mh;
-                var trace = xx + zz;
-                var det = xx * zz - xz * xz;
-                if (trace <= 0d || det <= 1e-10d * trace * trace)
-                    return new Plane(mx, mz, mh, 0d, 0d);
-                var dx = (zz * xh - xz * zh) / det;
-                var dz = (xx * zh - xz * xh) / det;
-                var length = Math.Sqrt(dx * dx + dz * dz);
-                var cap = grade * TerrainMorphology.CELL_SIZE;
-                if (length > cap)
-                {
-                    dx *= cap / length;
-                    dz *= cap / length;
-                }
-                return new Plane(mx, mz, mh, dx, dz);
-            }
-        }
-
-        private readonly struct Plane
-        {
-            private readonly double _x, _z, _h, _dx, _dz;
-
-            internal Plane(double x, double z, double h, double dx, double dz)
-            {
-                _x = x;
-                _z = z;
-                _h = h;
-                _dx = dx;
-                _dz = dz;
-            }
-
-            internal double At(double x, double z) => _h + _dx * (x - _x) + _dz * (z - _z);
-        }
-
         internal TerrainMorphology Morphology { get; }
         internal CoastalMorphology Coast { get; }
         internal ValleyNetwork Network { get; }
@@ -179,14 +134,41 @@ namespace Game.Editor.WorldEditorV2.Data
         internal double MinTarget { get; private set; }
         internal double MaxTarget { get; private set; }
 
-        private readonly int[] _canonical, _segment, _axis, _source, _profilePreview;
+        private readonly int[] _canonical, _segment, _axis, _profilePreview;
         private readonly float[] _existing;
         private readonly double[] _distance, _profileTarget, _target;
         private readonly byte[] _surface;
+        private readonly byte[] _hold;
+        private readonly float[] _beforeGrade, _afterGrade, _newExcess;
+
+        internal long HeldUnits { get; private set; }
+        internal long ModifiedUnits { get; private set; }
+        internal long GradeCompareUnits { get; private set; }
+        internal long GentleBeforeUnits { get; private set; }
+        internal long GentleAfterUnits { get; private set; }
+        internal long NewExcessUnits { get; private set; }
+        internal long BelowSeaBeforeUnits { get; private set; }
+        internal long BelowSeaAfterUnits { get; private set; }
+        internal int AxisEdges { get; private set; }
+        internal int AssistedAxisEdges { get; private set; }
+        internal int UphillBefore { get; private set; }
+        internal int UphillAfter { get; private set; }
+        internal int OverGradeBefore { get; private set; }
+        internal int OverGradeAfter { get; private set; }
+        internal int AxisBelowSeaBefore { get; private set; }
+        internal int AxisBelowSeaAfter { get; private set; }
+        internal double MinSurface { get; private set; } = double.NaN;
+        internal double MinAxis { get; private set; } = double.NaN;
+        internal double MaxAbsChange { get; private set; }
+        internal int Sweeps { get; private set; }
+        internal double LastMaxUpdate { get; private set; }
+        internal bool SmallUpdates { get; private set; }
+        internal double InitialEnergy { get; private set; }
+        internal double FinalEnergy { get; private set; }
         private readonly Profile[] _profiles;
         private readonly long[] _areaBySurface = new long[5];
 
-        internal long ResultBytes => 32L * _canonical.Length + 17L * _axis.Length
+        internal long ResultBytes => 32L * _canonical.Length + 26L * _axis.Length
             + 48L * _profiles.Length + 4L * _profilePreview.Length + 40L;
 
         private TerrainElevationTargets(TerrainMorphology morphology, CoastalMorphology coast,
@@ -205,9 +187,15 @@ namespace Game.Editor.WorldEditorV2.Data
             _profiles = new Profile[network.SegmentCount];
             var n = checked(morphology.Width * morphology.Depth);
             _axis = new int[n];
-            _source = new int[n];
             _target = new double[n];
             _surface = new byte[n];
+            _hold = new byte[n];
+            _beforeGrade = new float[n];
+            _afterGrade = new float[n];
+            _newExcess = new float[n];
+            Array.Fill(_beforeGrade, float.NaN);
+            Array.Fill(_afterGrade, float.NaN);
+            Array.Fill(_newExcess, float.NaN);
             var g = morphology.Input.Grid;
             _profilePreview = new int[checked(g.PreviewWidth * g.PreviewDepth)];
             Array.Fill(_target, double.NaN);
@@ -220,8 +208,8 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var b = Morphology.GetCell(index);
             var target = _target[index];
-            return new Cell((Surface)_surface[index], b.MeanHeight, target,
-                _axis[index] - 1, _source[index] - 1,
+            return new Cell((Surface)_surface[index], (Hold)_hold[index], b.MeanHeight,
+                target, _axis[index] - 1, _beforeGrade[index], _afterGrade[index],
                 double.IsFinite(target) && Math.Abs(target - b.MeanHeight) > Applied.ReviewLimit);
         }
 
@@ -242,10 +230,9 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static long EstimatedWorkingBytes(TerrainMorphology morphology, ValleyNetwork network)
         {
             var g = morphology.Input.Grid;
-            return checked(48L * morphology.Width * morphology.Depth
+            return checked(160L * morphology.Width * morphology.Depth
                 + 96L * network.SelectedSamples + 128L * network.SegmentCount
-                + 128L * TerrainMorphology.MAX_REGIONS
-                + 32L * g.PreviewWidth * g.PreviewDepth + 128L * 1024L * 1024L);
+                + 40L * g.PreviewWidth * g.PreviewDepth + 128L * 1024L * 1024L);
         }
 
         internal static string AdmissionError(TerrainMorphology morphology,
@@ -344,135 +331,283 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        private double TerminalHeight(ValleyNetwork.Segment s, out Anchor anchor)
+        private struct Face
         {
-            var slot = s.First + s.Count - 1;
-            var height = (double)_existing[slot];
-            if (s.TerminalDirection == DrainageFields.OCEAN_OUTLET)
-            {
-                anchor = Anchor.ExistingOcean;
-                var c = Coast.GetCell(AnalysisCell(_canonical[slot]));
-                if (c.MouthIndex != _canonical[slot] || c.MouthCrossingIndex < 0
-                    || c.MouthFrontage < 0) return height;
-                Coast.Profiles.GetAppliedCrossing(Coast.Coast.Plan, c.MouthCrossingIndex,
-                    out _, out _, out var kind, out var profile);
-                if (kind != 1 && kind != 4) return height;
-                anchor = Anchor.CoastalFreeboard;
-                return (double)Coast.Coast.Applied.Sea + profile.Freeboard;
-            }
-
-            anchor = s.TerminalDirection == DrainageFields.LAKE_OUTLET
-                ? Anchor.ExistingLake : Anchor.ExistingEdge;
-            return height;
+            internal double Weight, Wanted, Lower, Upper;
         }
 
-        private void SolveReach(int id, double[] smoothed, double progress)
+        private static Surface CandidateSurface(TerrainMorphology.Landform kind) => kind switch
         {
-            var s = Network.GetSegment(id);
-            var first = s.First;
-            var end = first + s.Count - 1;
-            _distance[first] = 0d;
-            for (var i = first + 1; i <= end; i++)
+            TerrainMorphology.Landform.ValleyLowland => Surface.ValleyLowland,
+            TerrainMorphology.Landform.CoastalLowland => Surface.CoastalLowland,
+            TerrainMorphology.Landform.Plain => Surface.Plain,
+            TerrainMorphology.Landform.ElevatedBench => Surface.ElevatedBench,
+            _ => Surface.None
+        };
+
+        private bool Editable(int i) => _surface[i] != 0 && _hold[i] == 0;
+
+        private void MarkCandidates(float[] weight, double[] lower)
+        {
+            var sea = (double)Coast.Coast.Applied.Sea;
+            var n = _target.Length;
+            for (var i = 0; i < n; i++)
             {
-                if ((i & 65535) == 0) Progress("Measure reach", progress);
-                _distance[i] = _distance[i - 1] + EdgeLength(_canonical[i - 1], _canonical[i]);
+                if ((i & 65535) == 0) Progress("Mark candidate land", 0.24d + 0.05d * i / n);
+                var b = Morphology.GetCell(i);
+                weight[i] = b.LandFraction;
+                var c = Coast.GetCell(i);
+                var kind = CandidateSurface(c.Kind);
+                if (!b.HasConnectedLand || kind == Surface.None) continue;
+
+                _surface[i] = (byte)kind;
+                _target[i] = b.MeanHeight;
+                if (b.IsMixed || b.HasOcean || c.Frontage)
+                    _hold[i] = (byte)Hold.Shoreline;
+                // Feasible interval includes zero, including pre-existing below-sea land.
+                lower[i] = Math.Max(-Applied.ChangeLimit, Math.Min(0d, sea - b.MeanHeight));
             }
 
-            var lo = first;
-            var hi = first;
-            double sum = 0d;
-            for (var i = first; i <= end; i++)
+            // All actual terminals (not the downstream-owned confluence samples) retain
+            // the already conditioned native elevation, by holding their analysis cell.
+            for (var id = 1; id <= Network.SegmentCount; id++)
             {
-                if ((i & 65535) == 0) Progress("Smooth reach", progress);
-                while (hi <= end && _distance[hi] <= _distance[i] + PROFILE_RADIUS)
-                    sum += _existing[hi++];
-                while (lo < hi && _distance[lo] < _distance[i] - PROFILE_RADIUS)
-                    sum -= _existing[lo++];
-                smoothed[i] = sum / (hi - lo);
+                if ((id & 1023) == 0) Progress("Hold terminal cells", 0.29d);
+                var s = Network.GetSegment(id);
+                if (s.DownstreamID != 0) continue;
+                var i = AnalysisCell(_canonical[s.First + s.Count - 1]);
+                if (_surface[i] != 0) _hold[i] = (byte)Hold.Terminal;
             }
 
-            Anchor anchor;
-            double endHeight, endExisting;
-            if (s.DownstreamID == 0)
+            // Candidate means alone cannot prove the selected native axis samples
+            // stay above sea. Intersect the lower bound with each actual axis sample.
+            for (var slot = 0; slot < _canonical.Length; slot++)
             {
-                endHeight = TerminalHeight(s, out anchor);
-                endExisting = _existing[end];
-                _profileTarget[end] = endHeight;
+                if ((slot & 65535) == 0) Progress("Bound axis elevation changes", 0.30d);
+                var i = AnalysisCell(_canonical[slot]);
+                if (Editable(i))
+                    lower[i] = Math.Max(lower[i], Math.Min(0d, sea - _existing[slot]));
             }
-            else
-            {
-                anchor = Anchor.Junction;
-                var next = Network.GetSegment(s.DownstreamID).First;
-                endHeight = _profileTarget[next];
-                endExisting = _existing[next];
-                var edge = EdgeLength(_canonical[end], _canonical[next]);
-                _profileTarget[end] = Math.Clamp(smoothed[end], endHeight,
-                    endHeight + Applied.Grade * edge);
-            }
-
-            for (var i = end - 1; i >= first; i--)
-            {
-                if ((i & 65535) == 0) Progress("Constrain longitudinal grades", progress);
-                var downstream = _profileTarget[i + 1];
-                _profileTarget[i] = Math.Clamp(smoothed[i], downstream,
-                    downstream + Applied.Grade * (_distance[i + 1] - _distance[i]));
-            }
-
-            var min = Math.Min(endHeight, endExisting);
-            var max = Math.Max(endHeight, endExisting);
-            var change = 0d;
-            for (var i = first; i <= end; i++)
-            {
-                if ((i & 65535) == 0) Progress("Measure axis changes", progress);
-                min = Math.Min(min, Math.Min(_existing[i], _profileTarget[i]));
-                max = Math.Max(max, Math.Max(_existing[i], _profileTarget[i]));
-                var delta = Math.Abs(_profileTarget[i] - _existing[i]);
-                change = Math.Max(change, delta);
-                if (delta > Applied.ReviewLimit) ReviewAxisSamples++;
-            }
-            _profiles[id - 1] = new Profile(anchor, endHeight, endExisting, min, max, change);
         }
 
-        private void SolveProfiles()
+        private double PreferredJump(double jump, double distance)
         {
-            var count = Network.SegmentCount;
-            var state = new byte[count + 1];
-            var stack = new int[count];
-            var smoothed = new double[_canonical.Length];
-            var solved = 0;
-            for (var id = 1; id <= count; id++)
+            var limited = Math.Clamp(jump, -Applied.Grade * distance, Applied.Grade * distance);
+            var t = Math.Clamp((Math.Abs(jump) / distance - RELIEF_START)
+                / (RELIEF_FULL - RELIEF_START), 0d, 1d);
+            t = t * t * (3d - 2d * t);
+            return limited + t * (jump - limited);
+        }
+
+        private void CollectAxisHints(Face[] east, Face[] north)
+        {
+            var w = Morphology.Width;
+            for (var id = 1; id <= Network.SegmentCount; id++)
             {
-                if (state[id] == 2) continue;
-                var current = id;
-                var length = 0;
-                while (current != 0 && state[current] != 2)
+                var s = Network.GetSegment(id);
+                var end = s.First + s.Count - 1;
+                var junction = s.DownstreamID == 0 ? -1 : Network.GetSegment(s.DownstreamID).First;
+                for (var slot = s.First; slot <= end; slot++)
                 {
-                    if (state[current] == 1) throw new InvalidDataException("Cycle in valley segment graph.");
-                    state[current] = 1;
-                    stack[length++] = current;
-                    current = Network.GetSegment(current).DownstreamID;
-                }
-                while (length > 0)
-                {
-                    var next = stack[--length];
-                    var progress = 0.20d + 0.25d * solved / Math.Max(1, count);
-                    if ((solved & 63) == 0) Progress("Solve connected profiles", progress);
-                    SolveReach(next, smoothed, progress);
-                    state[next] = 2;
-                    solved++;
+                    if ((slot & 65535) == 0)
+                        Progress("Collect local valley direction", 0.30d + 0.04d * slot / Math.Max(1, _canonical.Length));
+                    var next = slot < end ? slot + 1 : junction;
+                    if (next < 0) continue;
+                    AxisEdges++;
+                    var a = AnalysisCell(_canonical[slot]);
+                    var b = AnalysisCell(_canonical[next]);
+                    if (a == b || !Editable(a) || !Editable(b)) continue;
+
+                    var lo = Math.Min(a, b);
+                    var hi = Math.Max(a, b);
+                    var horizontal = hi - lo == 1 && lo / w == hi / w;
+                    var vertical = !horizontal && hi - lo == w;
+                    if (!horizontal && !vertical) continue;
+                    if (!Morphology.CanConnect(lo, hi, horizontal ? 0 : 1)) continue;
+
+                    var length = EdgeLength(_canonical[slot], _canonical[next]);
+                    var drop = (double)_existing[slot] - _existing[next];
+                    var preferred = drop < 0d ? 0d : PreferredJump(drop, length);
+                    // d_down - d_up = original drop - preferred drop.
+                    var wanted = (drop - preferred) * (a == lo ? 1d : -1d);
+                    ref var f = ref (horizontal ? ref east[lo] : ref north[lo]);
+                    f.Weight += 1d;
+                    f.Wanted += wanted;
+                    AssistedAxisEdges++;
                 }
             }
         }
 
-        private static bool Lowland(TerrainMorphology.Landform kind)
-            => kind == TerrainMorphology.Landform.ValleyLowland
-                || kind == TerrainMorphology.Landform.CoastalLowland;
+        private Face MakeFace(int i, int j, int direction, Face hints, float[] weight)
+        {
+            var aEditable = Editable(i);
+            var bEditable = Editable(j);
+            if ((!aEditable && !bEditable) || !Morphology.CanConnect(i, j, direction))
+                return default;
+            var a = Morphology.GetCell(i);
+            var b = Morphology.GetCell(j);
+            var dx = b.LandX - a.LandX;
+            var dz = b.LandZ - a.LandZ;
+            var length = Math.Sqrt(dx * dx + dz * dz);
+            if (length <= 0d) return default; // coincident coarse centroids, no resolved edge
+            var jump = (double)b.MeanHeight - a.MeanHeight;
+            var boundary = !aEditable || !bEditable;
+            var fraction = Math.Min(weight[i], weight[j]);
+            var baseWeight = fraction * (boundary ? BOUNDARY_WEIGHT : TERRAIN_WEIGHT);
+            var wanted = boundary ? 0d : PreferredJump(jump, length) - jump;
+            var axisWeight = !boundary && hints.Weight > 0d ? AXIS_WEIGHT * fraction : 0d;
+            if (axisWeight > 0d)
+                wanted = (baseWeight * wanted + axisWeight * (hints.Wanted / hints.Weight))
+                    / (baseWeight + axisWeight);
 
-        private static Surface RegionalSurface(TerrainMorphology.Landform kind)
-            => Lowland(kind) ? Surface.UnseededLowland
-                : kind == TerrainMorphology.Landform.Plain ? Surface.Plain
-                : kind == TerrainMorphology.Landform.ElevatedBench ? Surface.ElevatedBench
-                : Surface.None;
+            var cap = length * (boundary ? BOUNDARY_CORRECTION_GRADE : CORRECTION_GRADE);
+            var maxJump = Math.Max(Math.Abs(jump) + NEW_GRADE_ALLOWANCE * length, Applied.Grade * length);
+            return new Face
+            {
+                Weight = baseWeight + axisWeight,
+                Wanted = wanted,
+                Lower = Math.Max(-cap, -maxJump - jump),
+                Upper = Math.Min(cap, maxJump - jump)
+            };
+        }
+
+        private int BuildFaces(Face[] east, Face[] north, float[] weight, int[] active)
+        {
+            var w = Morphology.Width;
+            var d = Morphology.Depth;
+            var n = _target.Length;
+            var count = 0;
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Build local terrain constraints", 0.34d + 0.10d * i / n);
+                if (Editable(i)) active[count++] = i;
+                var x = i % w;
+                var z = i / w;
+                if (x + 1 < w) east[i] = MakeFace(i, i + 1, 0, east[i], weight);
+                if (z + 1 < d) north[i] = MakeFace(i, i + w, 1, north[i], weight);
+            }
+            return count;
+        }
+
+        private void Relax(Face[] east, Face[] north, float[] weight, double[] lower,
+            double[] shift, int[] active, int count)
+        {
+            var w = Morphology.Width;
+            var d = Morphology.Depth;
+            var stable = 0;
+            for (var sweep = 0; sweep < MAX_SWEEPS; sweep++)
+            {
+                var fraction = 0.44d + 0.34d * sweep / MAX_SWEEPS;
+                Progress("Fit local terrain gradients", fraction);
+                var maxUpdate = 0d;
+                for (var p = 0; p < count; p++)
+                {
+                    if ((p & 65535) == 0)
+                        Progress("Fit local terrain gradients", fraction + 0.34d / MAX_SWEEPS * p / Math.Max(1, count));
+                    var i = active[(sweep & 1) == 0 ? p : count - 1 - p];
+                    var x = i % w;
+                    var z = i / w;
+                    var lo = lower[i];
+                    var hi = Applied.ChangeLimit;
+                    var numerator = 0d;
+                    double denominator = weight[i]; // fidelity to original: desired correction zero
+
+                    void Add(Face face, int j, bool currentIsFirst)
+                    {
+                        if (face.Weight <= 0d) return;
+                        var neighbour = shift[j];
+                        if (currentIsFirst)
+                        {
+                            numerator += face.Weight * (neighbour - face.Wanted);
+                            lo = Math.Max(lo, neighbour - face.Upper);
+                            hi = Math.Min(hi, neighbour - face.Lower);
+                        }
+                        else
+                        {
+                            numerator += face.Weight * (neighbour + face.Wanted);
+                            lo = Math.Max(lo, neighbour + face.Lower);
+                            hi = Math.Min(hi, neighbour + face.Upper);
+                        }
+                        denominator += face.Weight;
+                    }
+
+                    if (x + 1 < w) Add(east[i], i + 1, true);
+                    if (z + 1 < d) Add(north[i], i + w, true);
+                    if (x > 0) Add(east[i - 1], i - 1, false);
+                    if (z > 0) Add(north[i - w], i - w, false);
+
+                    // Previous shift is feasible. A materially empty interval is a bug,
+                    // not permission to violate the hard geometric constraints.
+                    if (lo > hi)
+                    {
+                        if (lo - hi > 1e-8d)
+                            throw new InvalidDataException("Inconsistent local terrain constraints.");
+                        continue; // floating point roundoff at an active bound
+                    }
+                    var value = Math.Clamp(numerator / denominator, lo, hi);
+                    maxUpdate = Math.Max(maxUpdate, Math.Abs(value - shift[i]));
+                    shift[i] = value;
+                }
+                Sweeps = sweep + 1;
+                LastMaxUpdate = maxUpdate;
+                stable = maxUpdate <= UPDATE_TOLERANCE ? stable + 1 : 0;
+                if (stable >= 2)
+                {
+                    SmallUpdates = true;
+                    break;
+                }
+            }
+        }
+
+        private void MeasureEnergy(Face[] east, Face[] north, float[] weight, double[] shift)
+        {
+            var w = Morphology.Width;
+            var d = Morphology.Depth;
+            var n = _target.Length;
+            double initial = 0d, final = 0d;
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Measure local objective", 0.78d + 0.01d * i / n);
+                final += weight[i] * shift[i] * shift[i];
+                void Add(Face face, int j)
+                {
+                    if (face.Weight <= 0d) return;
+                    initial += face.Weight * face.Wanted * face.Wanted;
+                    var error = shift[j] - shift[i] - face.Wanted;
+                    final += face.Weight * error * error;
+                }
+                if (i % w + 1 < w) Add(east[i], i + 1);
+                if (i / w + 1 < d) Add(north[i], i + w);
+            }
+            InitialEnergy = initial;
+            FinalEnergy = final;
+        }
+
+        private void FitSurfaces()
+        {
+            var n = _target.Length;
+            var east = new Face[n];
+            var north = new Face[n];
+            var weight = new float[n];
+            var lower = new double[n];
+            var shift = new double[n];
+            var active = new int[n];
+            MarkCandidates(weight, lower);
+            CollectAxisHints(east, north);
+            var count = BuildFaces(east, north, weight, active);
+            Relax(east, north, weight, lower, shift, active, count);
+            MeasureEnergy(east, north, weight, shift);
+
+            for (var p = 0; p < count; p++)
+            {
+                if ((p & 65535) == 0)
+                    Progress("Finalize bounded corrections", 0.79d + 0.01d * p / Math.Max(1, count));
+                var i = active[p];
+                _target[i] += shift[i];
+            }
+            // Held candidates retain original means; excluded cells retain NaN.
+            // All scratch above is local to this operation, never exposed/persisted.
+        }
 
         private void ProjectAxes()
         {
@@ -480,7 +615,7 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var slot = 0; slot < _canonical.Length; slot++)
             {
                 if ((slot & 65535) == 0)
-                    Progress("Register valley samples", 0.45d + 0.05d * slot / Math.Max(1, _canonical.Length));
+                    Progress("Register valley samples", 0.20d + 0.04d * slot / Math.Max(1, _canonical.Length));
                 var i = AnalysisCell(_canonical[slot]);
                 var old = _axis[i] - 1;
                 if (old >= 0)
@@ -501,106 +636,174 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        private void AssignLowlandSources()
+        private struct EdgeReview
         {
-            var w = Morphology.Width;
-            var d = Morphology.Depth;
-            var n = checked(w * d);
-            var queue = new int[n];
-            var head = 0;
-            var tail = 0;
-            for (var i = 0; i < n; i++)
-            {
-                if ((i & 65535) == 0) Progress("Seed lowland targets", 0.50d + 0.05d * i / n);
-                if (_axis[i] == 0 || !Lowland(Coast.GetCell(i).Kind)
-                    || !Morphology.GetCell(i).HasConnectedLand) continue;
-                _source[i] = _axis[i];
-                queue[tail++] = i;
-            }
-            while (head < tail)
-            {
-                if ((head & 65535) == 0) Progress("Assign connected lowlands", 0.55d + 0.12d * head / n);
-                var i = queue[head++];
-                var x = i % w;
-                var z = i / w;
-                void Add(int j, int direction)
-                {
-                    if (_source[j] != 0 || !Lowland(Coast.GetCell(j).Kind)
-                        || !Morphology.CanConnect(i, j, direction)) return;
-                    _source[j] = _source[i];
-                    queue[tail++] = j;
-                }
-                if (x + 1 < w) Add(i + 1, 0);
-                if (z + 1 < d) Add(i + w, 1);
-                if (x > 0) Add(i - 1, 2);
-                if (z > 0) Add(i - w, 3);
-            }
+            internal double Before, After, Excess, Jump, Allowance;
+            internal int Neighbour;
         }
 
-        private void MakeSurfaces()
+        private double HeightOrExisting(int i, float existing)
+            => double.IsFinite(_target[i]) ? _target[i] : existing;
+
+        private EdgeReview ReviewEdges(int i)
         {
-            var n = _target.Length;
-            var g = Morphology.Input.Grid;
-            var fits = new RegionFit[Coast.RegionCount + 1];
-            for (var i = 0; i < n; i++)
+            var result = new EdgeReview
             {
-                if ((i & 65535) == 0) Progress("Fit regional trends", 0.67d + 0.10d * i / n);
-                var c = Coast.GetCell(i);
-                if (_source[i] != 0 || RegionalSurface(c.Kind) == Surface.None) continue;
-                var b = Morphology.GetCell(i);
-                if (!b.HasConnectedLand) continue;
-                fits[c.RegionID].Add(b.LandUnits, (b.LandX - g.MinX) / TerrainMorphology.CELL_SIZE,
-                    (b.LandZ - g.MinZ) / TerrainMorphology.CELL_SIZE, b.MeanHeight);
-            }
-            var planes = new Plane[fits.Length];
-            for (var i = 1; i < fits.Length; i++)
+                Before = double.NaN, After = double.NaN, Excess = double.NaN,
+                Jump = double.NaN, Allowance = double.NaN, Neighbour = -1
+            };
+            if (_surface[i] == 0) return result;
+            var a = Morphology.GetCell(i);
+            var w = Morphology.Width;
+            var d = Morphology.Depth;
+            var x = i % w;
+            var z = i / w;
+
+            void Consider(int j, int direction)
             {
-                if ((i & 65535) == 0) Progress("Solve regional trends", 0.77d + 0.01d * i / fits.Length);
-                if (fits[i].W > 0d) planes[i] = fits[i].Solve(Applied.Grade);
+                if (!Morphology.CanConnect(i, j, direction)) return;
+                var b = Morphology.GetCell(j);
+                var dx = b.LandX - a.LandX;
+                var dz = b.LandZ - a.LandZ;
+                var length = Math.Sqrt(dx * dx + dz * dz);
+                if (length <= 0d) return;
+                var original = Math.Abs((double)b.MeanHeight - a.MeanHeight);
+                var proposed = Math.Abs(HeightOrExisting(j, b.MeanHeight) - _target[i]);
+                var allowance = Math.Max(original, Applied.Grade * length);
+                var excess = Math.Max(0d, proposed - allowance);
+                var before = original / length;
+                var after = proposed / length;
+                result.Before = double.IsNaN(result.Before) ? before : Math.Max(result.Before, before);
+                result.After = double.IsNaN(result.After) ? after : Math.Max(result.After, after);
+                if (result.Neighbour >= 0
+                    && (excess < result.Excess || excess == result.Excess && j >= result.Neighbour)) return;
+                result.Neighbour = j;
+                result.Excess = excess;
+                result.Jump = proposed;
+                result.Allowance = allowance;
             }
 
+            if (x + 1 < w) Consider(i + 1, 0);
+            if (z + 1 < d) Consider(i + w, 1);
+            if (x > 0) Consider(i - 1, 2);
+            if (z > 0) Consider(i - w, 3);
+            return result;
+        }
+
+        internal double MaximumSeamExcess(int index, out int neighbour,
+            out double heightJump, out double gradeAllowance)
+        {
+            var r = ReviewEdges(index);
+            neighbour = r.Neighbour;
+            heightJump = r.Jump;
+            gradeAllowance = r.Allowance;
+            return r.Excess;
+        }
+
+        private void MeasureSurfaces()
+        {
+            var sea = (double)Coast.Coast.Applied.Sea;
+            var n = _target.Length;
             MinTarget = double.PositiveInfinity;
             MaxTarget = double.NegativeInfinity;
             for (var i = 0; i < n; i++)
             {
-                if ((i & 65535) == 0) Progress("Calculate candidate surfaces", 0.78d + 0.14d * i / n);
-                var c = Coast.GetCell(i);
+                if ((i & 65535) == 0) Progress("Review proposed surfaces", 0.80d + 0.10d * i / n);
+                if (_surface[i] == 0) continue;
                 var b = Morphology.GetCell(i);
-                if (!b.HasConnectedLand) continue;
-                var kind = RegionalSurface(c.Kind);
-                if (kind == Surface.None) continue;
-                double target;
-                if (_source[i] != 0)
-                {
-                    kind = Surface.ValleyProfile;
-                    target = _profileTarget[_source[i] - 1];
-                }
-                else
-                {
-                    target = planes[c.RegionID].At((b.LandX - g.MinX) / TerrainMorphology.CELL_SIZE,
-                        (b.LandZ - g.MinZ) / TerrainMorphology.CELL_SIZE);
-                }
-
-                _surface[i] = (byte)kind;
-                _target[i] = target;
+                var target = _target[i];
+                var delta = target - b.MeanHeight;
+                var units = b.LandUnits;
+                _areaBySurface[_surface[i]] += units;
+                CandidateUnits += units;
+                if (_hold[i] != 0) HeldUnits += units;
+                if (Math.Abs(delta) > 0.001d) ModifiedUnits += units;
+                if (Math.Abs(delta) > Applied.ReviewLimit) ReviewUnits += units;
+                MaxAbsChange = Math.Max(MaxAbsChange, Math.Abs(delta));
+                if (b.MeanHeight < sea) BelowSeaBeforeUnits += units;
+                if (target < sea) BelowSeaAfterUnits += units;
                 MinTarget = Math.Min(MinTarget, target);
                 MaxTarget = Math.Max(MaxTarget, target);
-                var units = b.LandUnits;
-                _areaBySurface[(int)kind] += units;
-                CandidateUnits += units;
-                var delta = target - b.MeanHeight;
-                if (Math.Abs(delta) > Applied.ReviewLimit) ReviewUnits += units;
                 var area = Morphology.AreaFromUnits(units) * 1000000d;
                 if (delta > 0d) FillVolumeProxy += delta * area;
                 else CutVolumeProxy -= delta * area;
+
+                var r = ReviewEdges(i);
+                _beforeGrade[i] = (float)r.Before;
+                _afterGrade[i] = (float)r.After;
+                _newExcess[i] = (float)r.Excess;
+                if (double.IsFinite(r.Before) && double.IsFinite(r.After))
+                {
+                    GradeCompareUnits += units;
+                    if (r.Before <= Applied.Grade + 1e-9d) GentleBeforeUnits += units;
+                    if (r.After <= Applied.Grade + 1e-9d) GentleAfterUnits += units;
+                    if (r.Excess > SEAM_TOLERANCE) NewExcessUnits += units;
+                }
+            }
+            MinSurface = double.IsFinite(MinTarget) ? MinTarget : double.NaN;
+        }
+
+        private void MeasureProfiles()
+        {
+            var sea = (double)Coast.Coast.Applied.Sea;
+            var minAxis = double.PositiveInfinity;
+            // Transfer only the cell correction; never overwrite actual native relief
+            // with an absolute cell target or the elevation of another axis sample.
+            for (var slot = 0; slot < _canonical.Length; slot++)
+            {
+                if ((slot & 65535) == 0) Progress("Derive valley references", 0.90d);
+                var i = AnalysisCell(_canonical[slot]);
+                var delta = _surface[i] == 0 ? 0d : _target[i] - Morphology.GetCell(i).MeanHeight;
+                var target = _existing[slot] + delta;
+                _profileTarget[slot] = target;
+                minAxis = Math.Min(minAxis, target);
+                MinTarget = Math.Min(MinTarget, target);
+                MaxTarget = Math.Max(MaxTarget, target);
+                if (Math.Abs(delta) > Applied.ReviewLimit) ReviewAxisSamples++;
+                if (_existing[slot] < sea) AxisBelowSeaBefore++;
+                if (target < sea) AxisBelowSeaAfter++;
+            }
+            MinAxis = double.IsFinite(minAxis) ? minAxis : double.NaN;
+
+            for (var id = 1; id <= Network.SegmentCount; id++)
+            {
+                var s = Network.GetSegment(id);
+                var first = s.First;
+                var end = first + s.Count - 1;
+                var junction = s.DownstreamID == 0 ? -1 : Network.GetSegment(s.DownstreamID).First;
+                var anchor = junction >= 0 ? Anchor.Junction
+                    : s.TerminalDirection == DrainageFields.OCEAN_OUTLET ? Anchor.ExistingOcean
+                    : s.TerminalDirection == DrainageFields.LAKE_OUTLET ? Anchor.ExistingLake
+                    : Anchor.ExistingEdge;
+                var endSlot = junction >= 0 ? junction : end;
+                var endHeight = _profileTarget[endSlot];
+                var endExisting = (double)_existing[endSlot];
+                var min = Math.Min(endHeight, endExisting);
+                var max = Math.Max(endHeight, endExisting);
+                var change = 0d;
+                _distance[first] = 0d;
+                for (var slot = first; slot <= end; slot++)
+                {
+                    if ((slot & 65535) == 0) Progress("Review longitudinal profiles", 0.91d + 0.01d * slot / Math.Max(1, _canonical.Length));
+                    if (slot > first)
+                        _distance[slot] = _distance[slot - 1] + EdgeLength(_canonical[slot - 1], _canonical[slot]);
+                    min = Math.Min(min, Math.Min(_existing[slot], _profileTarget[slot]));
+                    max = Math.Max(max, Math.Max(_existing[slot], _profileTarget[slot]));
+                    change = Math.Max(change, Math.Abs(_profileTarget[slot] - _existing[slot]));
+
+                    var next = slot < end ? slot + 1 : junction;
+                    if (next < 0) continue;
+                    var length = EdgeLength(_canonical[slot], _canonical[next]);
+                    var before = (double)_existing[slot] - _existing[next];
+                    var after = _profileTarget[slot] - _profileTarget[next];
+                    if (before < -1e-8d) UphillBefore++;
+                    if (after < -1e-8d) UphillAfter++;
+                    if (Math.Abs(before) > Applied.Grade * length + 1e-8d) OverGradeBefore++;
+                    if (Math.Abs(after) > Applied.Grade * length + 1e-8d) OverGradeAfter++;
+                }
+                _profiles[id - 1] = new Profile(anchor, endHeight, endExisting, min, max, change);
             }
 
-            for (var i = 0; i < _profileTarget.Length; i++)
-            {
-                if ((i & 65535) == 0) Progress("Measure target range", 0.92d);
-                MinTarget = Math.Min(MinTarget, _profileTarget[i]);
-                MaxTarget = Math.Max(MaxTarget, _profileTarget[i]);
-            }
             if (!double.IsFinite(MinTarget)) MinTarget = MaxTarget = 0d;
         }
 
@@ -616,7 +819,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static readonly Color32 SEAM_SMALL = new(239, 177, 52, 255);
         internal static readonly Color32 SEAM_LARGE = new(131, 41, 143, 255);
         internal const double SEAM_TOLERANCE = 0.01d;
-        internal const double SEAM_COLOUR_LIMIT = 5d;
+        internal const double SEAM_COLOUR_LIMIT = 0.5d;
 
         private Color32 ElevationColour(double elevation)
         {
@@ -641,51 +844,20 @@ namespace Game.Editor.WorldEditorV2.Data
                 Mathf.Clamp01((float)(excess / SEAM_COLOUR_LIMIT)));
         }
 
-        internal double MaximumSeamExcess(int index, out int neighbour,
-            out double heightJump, out double gradeAllowance)
+        internal static readonly Color32 GRADE_GOAL = new(83, 163, 91, 255);
+        internal static readonly Color32 GRADE_MODERATE = new(218, 180, 83, 255);
+        internal static readonly Color32 GRADE_STEEP = new(151, 83, 52, 255);
+        internal static readonly Color32 GRADE_UNKNOWN = new(145, 145, 145, 220);
+
+        private Color32 GradeColour(float grade)
         {
-            neighbour = -1;
-            heightJump = gradeAllowance = double.NaN;
-            var target = _target[index];
-            if (!double.IsFinite(target)) return double.NaN;
-
-            var a = Morphology.GetCell(index);
-            var w = Morphology.Width;
-            var d = Morphology.Depth;
-            var x = index % w;
-            var z = index / w;
-            var best = double.NegativeInfinity;
-            var bestIndex = -1;
-            var bestJump = double.NaN;
-            var bestAllowance = double.NaN;
-
-            void Consider(int j, int direction)
-            {
-                if (!double.IsFinite(_target[j]) || !Morphology.CanConnect(index, j, direction))
-                    return;
-                var b = Morphology.GetCell(j);
-                var dx = b.LandX - a.LandX;
-                var dz = b.LandZ - a.LandZ;
-                var allowance = Applied.Grade * Math.Sqrt(dx * dx + dz * dz);
-                var jump = Math.Abs(_target[j] - target);
-                var excess = Math.Max(0d, jump - allowance);
-                if (excess < best || excess == best && j >= bestIndex) return;
-                best = excess;
-                bestIndex = j;
-                bestJump = jump;
-                bestAllowance = allowance;
-            }
-
-            if (x + 1 < w) Consider(index + 1, 0);
-            if (z + 1 < d) Consider(index + w, 1);
-            if (x > 0) Consider(index - 1, 2);
-            if (z > 0) Consider(index - w, 3);
-
-            if (bestIndex < 0) return double.NaN;
-            neighbour = bestIndex;
-            heightJump = bestJump;
-            gradeAllowance = bestAllowance;
-            return best;
+            if (!float.IsFinite(grade)) return GRADE_UNKNOWN;
+            if (grade <= Applied.Grade) return GRADE_GOAL;
+            if (grade <= 0.10f)
+                return Color32.Lerp(GRADE_GOAL, GRADE_MODERATE,
+                    Mathf.Clamp01((float)((grade - Applied.Grade) / (0.10d - Applied.Grade))));
+            return Color32.Lerp(GRADE_MODERATE, GRADE_STEEP,
+                Mathf.Clamp01((grade - 0.10f) / 0.15f));
         }
 
         private Color32[][] MakePreviews()
@@ -693,7 +865,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var g = Morphology.Input.Grid;
             var pw = g.PreviewWidth;
             var pd = g.PreviewDepth;
-            var pixels = new Color32[5][];
+            var pixels = new Color32[6][];
             for (var v = 0; v < pixels.Length; v++) pixels[v] = new Color32[checked(pw * pd)];
             for (var z = 0; z < pd; z++)
             {
@@ -708,7 +880,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     var delta = _target[i] - Morphology.GetCell(i).MeanHeight;
                     pixels[2][p] = ChangeColour(delta);
                     pixels[3][p] = Math.Abs(delta) > Applied.ReviewLimit ? REVIEW_EXCEEDED : REVIEW_WITHIN;
-                    pixels[4][p] = SeamColour(MaximumSeamExcess(i, out _, out _, out _));
+                    pixels[4][p] = SeamColour(_newExcess[i]);
+                    pixels[5][p] = GradeColour(_afterGrade[i]);
                 }
             }
 
@@ -760,17 +933,19 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             if (!double.IsFinite(settings.GradePercent) || settings.GradePercent < 0.5d
                 || settings.GradePercent > 4d || !double.IsFinite(settings.ReviewLimit)
-                || settings.ReviewLimit < 5d || settings.ReviewLimit > 100d)
+                || settings.ReviewLimit < 5d || settings.ReviewLimit > 100d
+                || !double.IsFinite(settings.ChangeLimit)
+                || settings.ChangeLimit < 5d || settings.ChangeLimit > 60d)
                 throw new ArgumentOutOfRangeException(nameof(settings));
             var error = AdmissionError(morphology, coast, network);
             if (error != null) throw new InvalidOperationException(error);
             var watch = Stopwatch.StartNew();
             var result = new TerrainElevationTargets(morphology, coast, network, settings);
             result.ReadProfiles();
-            result.SolveProfiles();
             result.ProjectAxes();
-            result.AssignLowlandSources();
-            result.MakeSurfaces();
+            result.FitSurfaces();
+            result.MeasureSurfaces();
+            result.MeasureProfiles();
             pixels = result.MakePreviews();
             result.Seconds = watch.Elapsed.TotalSeconds;
             return result;
