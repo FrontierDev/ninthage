@@ -9,7 +9,7 @@ namespace Game.Editor.WorldEditorV2.UI
 {
     internal sealed class NativeTerracePreviewWindow : EditorWindow
     {
-        private static readonly int[] EXTENTS = { 512, 1024, 2048 };
+        private static readonly int[] EXTENTS = { 512, 1024, 2048, 4096, 8192 };
         private WorldEditorV2Window _owner;
         private ValleyTerraceProposal _proposal;
         private Func<bool> _isCurrent;
@@ -17,6 +17,9 @@ namespace Game.Editor.WorldEditorV2.UI
         private PreviewRenderUtility _preview;
         private Material[] _materials;
         private Mesh _originalMesh, _proposedMesh;
+        private Mesh _referenceMesh;
+        private Material _referenceMaterial;
+        private float _originalReferenceHeight, _proposedReferenceHeight;
         private int _cell, _extent;
         private bool _showProposed = true;
         private bool _frameOnRepaint;
@@ -76,6 +79,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 _materials[i].SetColor("_BaseColor", colours[i]);
                 _materials[i].SetFloat("_Smoothness", .05f);
             }
+            _referenceMaterial = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            _referenceMaterial.SetColor("_BaseColor", new Color(1f, .18f, .05f));
+            _referenceMaterial.SetFloat("_Smoothness", .05f);
+            _referenceMesh = BuildReferenceMesh();
             _preview = new PreviewRenderUtility();
             _preview.camera.fieldOfView = 40f;
             _preview.camera.orthographic = false;
@@ -93,6 +100,27 @@ namespace Game.Editor.WorldEditorV2.UI
         private static void DestroyMesh(Mesh mesh)
         {
             if (mesh != null) DestroyImmediate(mesh);
+        }
+
+        private static Mesh BuildReferenceMesh()
+        {
+            var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+            try
+            {
+                mesh.vertices = new[]
+                {
+                    new Vector3(-.2f, 0f, -.2f), new Vector3(.2f, 0f, -.2f),
+                    new Vector3(.2f, 0f, .2f), new Vector3(-.2f, 0f, .2f),
+                    new Vector3(-.2f, 2f, -.2f), new Vector3(.2f, 2f, -.2f),
+                    new Vector3(.2f, 2f, .2f), new Vector3(-.2f, 2f, .2f)
+                };
+                mesh.triangles = new[] { 0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6,
+                    0, 5, 1, 0, 4, 5, 1, 6, 2, 1, 5, 6,
+                    2, 7, 3, 2, 6, 7, 3, 4, 0, 3, 7, 4 };
+                mesh.RecalculateNormals(); mesh.RecalculateBounds();
+                return mesh;
+            }
+            catch { DestroyMesh(mesh); throw; }
         }
 
         private void Rebuild(int extent)
@@ -130,9 +158,14 @@ namespace Game.Editor.WorldEditorV2.UI
                 before = BuildMesh(original, width, depth, grid.Spacing, origin, triangles);
                 after = BuildMesh(proposed, width, depth, grid.Spacing, origin, triangles);
                 var bounds = before.bounds; bounds.Encapsulate(after.bounds);
+                var centre = depth / 2 * width + width / 2;
+                var originalHeight = (float)(original[centre] - origin);
+                var proposedHeight = (float)(proposed[centre] - origin);
                 var oldBefore = _originalMesh; var oldAfter = _proposedMesh;
                 _originalMesh = before; _proposedMesh = after; before = after = null;
-                _bounds = bounds; _target = bounds.center; _radius = Mathf.Max(1f, bounds.extents.magnitude);
+                _originalReferenceHeight = originalHeight; _proposedReferenceHeight = proposedHeight;
+                _bounds = bounds; _target = new Vector3(0f, _showProposed ? proposedHeight : originalHeight, 0f);
+                _radius = Mathf.Max(1f, bounds.extents.magnitude + Vector3.Distance(bounds.center, _target));
                 _metrics = metrics; _extent = extent; _error = null;
                 _frameOnRepaint = true;
                 DestroyMesh(oldBefore); DestroyMesh(oldAfter);
@@ -260,6 +293,9 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             _isCurrent = null; _owner = null; _proposal = null; _surface = null;
             DestroyMesh(_originalMesh); DestroyMesh(_proposedMesh);
+            DestroyMesh(_referenceMesh); _referenceMesh = null;
+            if (_referenceMaterial != null) DestroyImmediate(_referenceMaterial);
+            _referenceMaterial = null;
             _originalMesh = _proposedMesh = null;
             if (_materials != null)
                 foreach (var material in _materials) if (material != null) DestroyImmediate(material);
@@ -270,6 +306,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private void ResetCamera(float aspect)
         {
             _yaw = 45f; _pitch = 35f;
+            _target.y = _showProposed ? _proposedReferenceHeight : _originalReferenceHeight;
+            _radius = Mathf.Max(1f, _bounds.extents.magnitude + Vector3.Distance(_bounds.center, _target));
             var vertical = 20f * Mathf.Deg2Rad;
             var horizontal = Mathf.Atan(Mathf.Tan(vertical) * Mathf.Max(.01f, aspect));
             _distance = _radius / Mathf.Sin(Mathf.Min(vertical, horizontal)) * 1.25f;
@@ -308,12 +346,12 @@ namespace Game.Editor.WorldEditorV2.UI
             var e = Event.current;
             if (rect.Contains(e.mousePosition) && e.type == EventType.MouseDrag && e.button == 0)
             {
-                _yaw += e.delta.x * .4f; _pitch = Mathf.Clamp(_pitch - e.delta.y * .4f, 10f, 85f);
+                _yaw += e.delta.x * .4f; _pitch = Mathf.Clamp(_pitch - e.delta.y * .4f, -35f, 85f);
                 e.Use(); Repaint();
             }
             if (rect.Contains(e.mousePosition) && e.type == EventType.ScrollWheel)
             {
-                _distance = Mathf.Clamp(_distance * Mathf.Exp(e.delta.y * .08f), _radius * .25f, _radius * 10f);
+                _distance = Mathf.Clamp(_distance * Mathf.Exp(e.delta.y * .08f), 2f, _radius * 10f);
                 e.Use(); Repaint();
             }
             if (e.type != EventType.Repaint || rect.width <= 0f || rect.height <= 0f) return;
@@ -334,6 +372,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 _preview.BeginPreview(rect, GUIStyle.none); begun = true;
                 var mesh = _showProposed ? _proposedMesh : _originalMesh;
                 for (var i = 0; i < 3; i++) _preview.DrawMesh(mesh, Matrix4x4.identity, _materials[i], i);
+                var referenceHeight = _showProposed ? _proposedReferenceHeight : _originalReferenceHeight;
+                _preview.DrawMesh(_referenceMesh, Matrix4x4.Translate(new Vector3(0f, referenceHeight, 0f)), _referenceMaterial, 0);
                 _preview.Render(true);
             }
             finally { if (begun) _preview.EndAndDrawPreview(rect); }
@@ -347,6 +387,7 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.LabelField($"Cut {_proposal.MaximumCut:F0} m; transition {_proposal.TransitionPercent:F1}%");
             EditorGUILayout.LabelField($"Inland width {_proposal.MinimumWidth} m; grade {_proposal.Input.GradePercent:F1}%");
             EditorGUILayout.LabelField($"Sample spacing: {grid.Spacing} m");
+            EditorGUILayout.LabelField("Orange marker: 2 m tall");
             EditorGUILayout.LabelField($"X: {grid.MinX + m.X * (double)grid.Spacing:N0} to {grid.MinX + (m.X + m.Width - 1) * (double)grid.Spacing:N0} m");
             EditorGUILayout.LabelField($"Z: {grid.MinZ + m.Z * (double)grid.Spacing:N0} to {grid.MinZ + (m.Z + m.Depth - 1) * (double)grid.Spacing:N0} m");
             EditorGUILayout.Space();
