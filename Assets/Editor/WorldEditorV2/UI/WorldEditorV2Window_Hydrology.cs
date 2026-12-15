@@ -242,14 +242,15 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private const int SETUP_DRAINAGE = 0, SETUP_TREATMENTS = 1, SETUP_CONDITIONING = 2,
             SETUP_RUNOFF = 3, SETUP_VALLEYS = 4, SETUP_MORPHOLOGY = 5,
-            SETUP_COASTAL = 6, SETUP_CONTOURS = 7;
+            SETUP_COASTAL = 6, SETUP_CONTOURS = 7, SETUP_EXPANSION = 8, SETUP_TERRACES = 9;
 
         private static readonly string[] HYDROLOGY_SETUP_GROUPS =
         {
             "1. Drainage / depression inventory", "2. Depression treatments",
             "3. Local conditioning", "4. Climate-weighted runoff",
             "5. Valley identification", "6. Terrain morphology",
-            "7. Coastal morphology", "8. Terrain contours"
+            "7. Coastal morphology", "8. Terrain contours",
+            "9. Expansion assessment", "10. Terraced surface"
         };
 
         private int _hydrologySetupGroup = SETUP_DRAINAGE;
@@ -398,6 +399,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 case SETUP_MORPHOLOGY: DrawMorphologyControls(); break;
                 case SETUP_COASTAL: DrawCoastalMorphologyControls(); break;
                 case SETUP_CONTOURS: DrawContourControls(); break;
+                case SETUP_EXPANSION: DrawExpansionControls(); break;
+                case SETUP_TERRACES: DrawTerraceControls(); break;
             }
         }
 

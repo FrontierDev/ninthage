@@ -58,6 +58,75 @@ namespace Game.Editor.WorldEditorV2.Data
             int[] previewIndices, int[] previewSegments, int[] ranks, int[] outlets, int outletCount, double length, double seconds)
         { Input = input; MinimumArea = minimum; _indices = indices; _segments = segments; _previewIndices = previewIndices;
             _previewSegments = previewSegments; _ranks = ranks; _outlets = outlets; OutletCount = outletCount; TotalLengthMetres = length; Seconds = seconds; }
+
+        internal void WriteCheckpoint(BinaryWriter writer, Color32[] pixels)
+        {
+            writer.Write(MinimumArea); writer.Write(OutletCount); writer.Write(TotalLengthMetres); writer.Write(Seconds);
+            WorldPipelineCheckpoints.WritePlane(writer, _indices);
+            writer.Write(_segments.Length);
+            foreach (var segment in _segments)
+            {
+                writer.Write(segment.ID); writer.Write(segment.First); writer.Write(segment.Count); writer.Write(segment.DownstreamID);
+                writer.Write((byte)segment.Kind); writer.Write(segment.MaxAreaUnits); writer.Write(segment.LengthMetres);
+                writer.Write(segment.TerminalDirection);
+            }
+            WorldPipelineCheckpoints.WritePlane(writer, _previewIndices);
+            WorldPipelineCheckpoints.WritePlane(writer, _previewSegments);
+            WorldPipelineCheckpoints.WritePlane(writer, _ranks);
+            WorldPipelineCheckpoints.WritePlane(writer, _outlets);
+            var g = Input.Grid;
+            WorldPipelineCheckpoints.WritePreviews(writer, new[] { pixels }, g.PreviewWidth, g.PreviewDepth);
+        }
+
+        internal static ValleyNetwork ReadCheckpoint(LocalConditionedFields input, BinaryReader reader, out Color32[] pixels)
+        {
+            var minimum = reader.ReadDouble(); var outletCount = reader.ReadInt32();
+            var length = reader.ReadDouble(); var seconds = reader.ReadDouble();
+            if (!double.IsFinite(minimum) || minimum < .1d || minimum > 100d || outletCount < 0
+                || !double.IsFinite(length) || length < 0d || !double.IsFinite(seconds) || seconds < 0d)
+                throw new InvalidDataException("Invalid valley checkpoint metrics.");
+            var position = reader.BaseStream.Position;
+            var count = reader.ReadInt32();
+            if (count < 0 || count > MAX_SELECTED_SAMPLES || count > input.Grid.SampleCount)
+                throw new InvalidDataException("Invalid valley sample count.");
+            reader.BaseStream.Position = position;
+            var indices = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, count);
+            foreach (var index in indices)
+                if (index < 0 || index >= input.Grid.SampleCount) throw new InvalidDataException("Invalid valley sample index.");
+            var segmentCount = reader.ReadInt32();
+            if (segmentCount < 0 || segmentCount > MAX_SEGMENTS || segmentCount > count)
+                throw new InvalidDataException("Invalid valley segment count.");
+            var segments = new Segment[segmentCount];
+            var first = 0;
+            for (var i = 0; i < segmentCount; i++)
+            {
+                var id = reader.ReadInt32(); var start = reader.ReadInt32(); var size = reader.ReadInt32();
+                var downstream = reader.ReadInt32(); var kind = reader.ReadByte(); var maxArea = reader.ReadUInt32();
+                var metres = reader.ReadDouble(); var terminal = reader.ReadByte();
+                if (id != i + 1 || start != first || size <= 0 || size > count - start
+                    || downstream < 0 || downstream > segmentCount || downstream == id
+                    || kind < (byte)Rank.Secondary || kind > (byte)Rank.Principal
+                    || !double.IsFinite(metres) || metres < 0d || terminal != 255 && (terminal < 8 || terminal > 10))
+                    throw new InvalidDataException("Invalid valley segment.");
+                segments[i] = new Segment(id, start, size, downstream, (Rank)kind, maxArea, metres, terminal);
+                first += size;
+            }
+            if (first != count || outletCount > segmentCount) throw new InvalidDataException("Invalid valley coverage.");
+            var g = input.Grid;
+            var previewCount = checked(g.PreviewWidth * g.PreviewDepth);
+            var previewIndices = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, previewCount);
+            var previewSegments = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, previewCount);
+            var ranks = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, 3);
+            var outlets = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, 3);
+            for (var i = 0; i < previewCount; i++)
+                if (previewIndices[i] < -1 || previewIndices[i] >= g.SampleCount
+                    || previewSegments[i] < 0 || previewSegments[i] > segmentCount
+                    || (previewIndices[i] < 0) != (previewSegments[i] == 0))
+                    throw new InvalidDataException("Invalid valley preview reference.");
+            pixels = WorldPipelineCheckpoints.ReadPreviews(reader, g.PreviewWidth, g.PreviewDepth, 1)[0];
+            return new ValleyNetwork(input, minimum, indices, segments, previewIndices, previewSegments,
+                ranks, outlets, outletCount, length, seconds);
+        }
         internal Segment GetSegment(int id)
         {
             if (id < 1 || id > _segments.Length) throw new ArgumentOutOfRangeException(nameof(id));

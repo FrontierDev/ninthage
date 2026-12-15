@@ -10,6 +10,14 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class WorldPipelineCheckpoints : IDisposable
     {
         internal const int ALIGN = 0, COAST = 1, DEQUANT = 2, RECONSTRUCT = 3, RESAMPLE = 4, HYDROLOGY = 5, INVENTORY = 6, TREATMENTS = 7, LOCAL_CONDITIONING = 8, RUNOFF = 9;
+        internal enum DerivedStage { Valleys, Morphology, Coastal, Contours, Expansion, Terraces }
+        private static readonly string[] DERIVED_FILES =
+        {
+            "derived-valleys.bin", "derived-morphology.bin", "derived-coastal.bin",
+            "derived-contours.bin", "derived-expansion.bin", "derived-terraces.bin"
+        };
+        private static readonly int[] DERIVED_VERSIONS = { 1, 1, 1, 1, 1, 1 };
+        private const long MAX_DERIVED_BYTES = 4L * 1024L * 1024L * 1024L;
         private const int FORMAT = 1;
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
@@ -141,6 +149,109 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (File.Exists(temp))
                     try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
+        }
+
+        private static string TransferDerived(Stream source, Stream destination, string message)
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var buffer = new byte[65536];
+            var start = source.Position;
+            var length = source.Length - start;
+            int count;
+            while ((count = source.Read(buffer, 0, buffer.Length)) != 0)
+            {
+                Progress(message, (int)((source.Position - start) * 1000L / Math.Max(1L, length)), 1000);
+                hash.AppendData(buffer, 0, count);
+                destination?.Write(buffer, 0, count);
+            }
+            return BitConverter.ToString(hash.GetHashAndReset()).Replace("-", "").ToLowerInvariant();
+        }
+
+        internal string SaveDerived(DerivedStage stage, string parentKey, long maximumBytes, Action<BinaryWriter> write)
+        {
+            if (_prefix <= LOCAL_CONDITIONING) throw new InvalidOperationException("Conditioning not committed.");
+            if (string.IsNullOrEmpty(parentKey)) throw new ArgumentException("Derived checkpoint parent is required.", nameof(parentKey));
+            var id = Guid.NewGuid().ToString("N");
+            var payload = Path.Combine(_root, id + ".derived.tmp");
+            try
+            {
+                WriteFile(payload, write);
+                var length = new FileInfo(payload).Length;
+                if (length > MAX_DERIVED_BYTES || length > maximumBytes)
+                    throw new InvalidDataException("Derived checkpoint exceeds admitted payload size.");
+                string hash;
+                using (var stream = File.OpenRead(payload)) hash = TransferDerived(stream, null, "Hash derived checkpoint");
+                var slot = (int)stage;
+                ReplaceFile(DERIVED_FILES[slot], writer =>
+                {
+                    writer.Write(DERIVED_VERSIONS[slot]); writer.Write(parentKey); writer.Write(id);
+                    writer.Write(length); writer.Write(hash); writer.Flush();
+                    using var stream = File.OpenRead(payload);
+                    var copiedHash = TransferDerived(stream, writer.BaseStream, "Write derived checkpoint");
+                    if (!string.Equals(hash, copiedHash, StringComparison.Ordinal))
+                        throw new InvalidDataException("Derived checkpoint payload changed during save.");
+                });
+                return id;
+            }
+            finally
+            {
+                try { File.Delete(payload); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        internal string ReadDerived(DerivedStage stage, string parentKey, long maximumBytes, Action<BinaryReader> read)
+        {
+            if (_prefix <= LOCAL_CONDITIONING) return null;
+            if (string.IsNullOrEmpty(parentKey)) throw new ArgumentException("Derived checkpoint parent is required.", nameof(parentKey));
+            var slot = (int)stage;
+            var path = Path.Combine(_root, DERIVED_FILES[slot]);
+            if (!File.Exists(path)) return null;
+            string id = null;
+            ReadFile(path, reader =>
+            {
+                var version = reader.ReadInt32();
+                var parent = ReadDerivedHeaderString(reader, 256);
+                var candidate = ReadDerivedHeaderString(reader, 32);
+                var length = reader.ReadInt64();
+                var expected = ReadDerivedHeaderString(reader, 64);
+                var start = reader.BaseStream.Position;
+                if (version != DERIVED_VERSIONS[slot] || parent != parentKey)
+                {
+                    reader.BaseStream.Position = reader.BaseStream.Length;
+                    return;
+                }
+                if (!Guid.TryParseExact(candidate, "N", out _) || expected.Length != 64
+                    || length < 0 || length > MAX_DERIVED_BYTES || length > maximumBytes
+                    || length != reader.BaseStream.Length - start)
+                    throw new InvalidDataException("Invalid derived checkpoint header.");
+                var hash = TransferDerived(reader.BaseStream, null, "Verify derived checkpoint");
+                if (!string.Equals(expected, hash, StringComparison.Ordinal))
+                    throw new InvalidDataException("Derived checkpoint checksum mismatch.");
+                reader.BaseStream.Position = start;
+                read(reader);
+                id = candidate;
+            });
+            return id;
+        }
+
+        internal static string ReadDerivedHeaderString(BinaryReader reader, int maximumBytes)
+        {
+            uint length = 0;
+            for (var shift = 0; shift < 35; shift += 7)
+            {
+                var value = reader.ReadByte();
+                if (shift == 28 && (value & 0xf0) != 0)
+                    throw new InvalidDataException("Invalid derived checkpoint string length.");
+                length |= (uint)(value & 0x7f) << shift;
+                if ((value & 0x80) != 0) continue;
+                if (length > maximumBytes) throw new InvalidDataException("Derived checkpoint header is too large.");
+                var bytes = reader.ReadBytes((int)length);
+                if (bytes.Length != length) throw new EndOfStreamException();
+                return System.Text.Encoding.UTF8.GetString(bytes);
+            }
+            throw new InvalidDataException("Invalid derived checkpoint string length.");
         }
 
         private void WriteIndex(List<Entry> entries)
@@ -325,6 +436,109 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         public void Dispose() => _lease.Dispose();
+
+        internal static void WritePlane<T>(BinaryWriter writer, T[] values) where T : unmanaged
+        {
+            var length = Buffer.ByteLength(values);
+            writer.Write(values.Length);
+            var buffer = new byte[65536];
+            for (var offset = 0; offset < length;)
+            {
+                Progress("Write derived checkpoint plane", offset, length);
+                var count = Math.Min(buffer.Length, length - offset);
+                Buffer.BlockCopy(values, offset, buffer, 0, count);
+                writer.Write(buffer, 0, count);
+                offset += count;
+            }
+        }
+
+        internal static void ReadPlane<T>(BinaryReader reader, T[] values) where T : unmanaged
+        {
+            if (reader.ReadInt32() != values.Length) throw new InvalidDataException("Invalid derived checkpoint plane length.");
+            ReadPlaneContents(reader, values);
+        }
+
+        private static void ReadPlaneContents<T>(BinaryReader reader, T[] values) where T : unmanaged
+        {
+            var length = Buffer.ByteLength(values);
+            var buffer = new byte[65536];
+            for (var offset = 0; offset < length;)
+            {
+                Progress("Read derived checkpoint plane", offset, length);
+                var count = Math.Min(buffer.Length, length - offset);
+                for (var read = 0; read < count;)
+                {
+                    var step = reader.Read(buffer, read, count - read);
+                    if (step == 0) throw new EndOfStreamException();
+                    read += step;
+                }
+                Buffer.BlockCopy(buffer, 0, values, offset, count);
+                offset += count;
+            }
+        }
+
+        internal static T[] ReadNewPlane<T>(BinaryReader reader, int expected) where T : unmanaged
+        {
+            if (reader.ReadInt32() != expected) throw new InvalidDataException("Invalid derived checkpoint plane length.");
+            var values = new T[expected];
+            ReadPlaneContents(reader, values);
+            return values;
+        }
+
+        internal static void WritePreviews(BinaryWriter writer, Color32[][] pixels, int width, int depth)
+        {
+            var count = checked(width * depth);
+            writer.Write(width); writer.Write(depth); writer.Write(pixels.Length);
+            var buffer = new byte[65536];
+            foreach (var plane in pixels)
+            {
+                if (plane.Length != count) throw new InvalidDataException("Invalid derived preview length.");
+                writer.Write(count);
+                for (var offset = 0; offset < count;)
+                {
+                    Progress("Write derived preview", offset, count);
+                    var batch = Math.Min(buffer.Length / 4, count - offset);
+                    for (var i = 0; i < batch; i++)
+                    {
+                        var colour = plane[offset + i];
+                        buffer[4 * i] = colour.r; buffer[4 * i + 1] = colour.g;
+                        buffer[4 * i + 2] = colour.b; buffer[4 * i + 3] = colour.a;
+                    }
+                    writer.Write(buffer, 0, batch * 4);
+                    offset += batch;
+                }
+            }
+        }
+
+        internal static Color32[][] ReadPreviews(BinaryReader reader, int width, int depth, int views)
+        {
+            if (reader.ReadInt32() != width || reader.ReadInt32() != depth || reader.ReadInt32() != views)
+                throw new InvalidDataException("Invalid derived preview dimensions.");
+            var count = checked(width * depth);
+            var pixels = new Color32[views][];
+            var buffer = new byte[65536];
+            for (var v = 0; v < views; v++)
+            {
+                if (reader.ReadInt32() != count) throw new InvalidDataException("Invalid derived preview length.");
+                var plane = pixels[v] = new Color32[count];
+                for (var offset = 0; offset < count;)
+                {
+                    Progress("Read derived preview", offset, count);
+                    var batch = Math.Min(buffer.Length / 4, count - offset);
+                    var bytes = batch * 4;
+                    for (var read = 0; read < bytes;)
+                    {
+                        var step = reader.Read(buffer, read, bytes - read);
+                        if (step == 0) throw new EndOfStreamException();
+                        read += step;
+                    }
+                    for (var i = 0; i < batch; i++)
+                        plane[offset + i] = new Color32(buffer[4 * i], buffer[4 * i + 1], buffer[4 * i + 2], buffer[4 * i + 3]);
+                    offset += batch;
+                }
+            }
+            return pixels;
+        }
 
         internal static void WriteFloats(BinaryWriter writer, float[] values)
         {

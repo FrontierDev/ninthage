@@ -33,6 +33,8 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseValleys()
         {
+            _derivedIDs[0] = null;
+            _derivedStatus[0] = null;
             ReleaseTerrainContours();
             ReleaseValleyClimate();
             if (_valleyOverlay != null) DestroyImmediate(_valleyOverlay);
@@ -61,7 +63,10 @@ namespace Game.Editor.WorldEditorV2.UI
                     { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
                     overlay.SetPixels32(pixels); overlay.Apply(false, true);
                     features.EnsureUnchangedForTreatment(); overrides.EnsureUnchanged();
+                    var id = SaveDerived(WorldPipelineCheckpoints.DerivedStage.Valleys, result.ResultBytes, 1,
+                        writer => result.WriteCheckpoint(writer, pixels));
                     ReleaseValleys(); _valleys = result; _valleyOverlay = overlay; overlay = null;
+                    _derivedIDs[0] = id; _derivedStatus[0] = "Saved";
                     _showMorphology = false; _showValleys = true; _conditioningView = -1; _showTreatmentMap = false; _runoffView = -1;
                 }
                 catch (Exception e) { _valleyError = e.Message; }
@@ -129,7 +134,9 @@ namespace Game.Editor.WorldEditorV2.UI
             if (HasFeatureDraft) HydrologyCaption("Save or cancel the feature draft first.");
             if (error != null) HydrologyCaption(error);
             if (!string.IsNullOrEmpty(_valleyError)) EditorGUILayout.HelpBox(_valleyError, MessageType.Warning);
-            using (new EditorGUI.DisabledScope(IsBusy || !ConditioningCurrent || HasFeatureDraft || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
+            if (_checkpoints == null) HydrologyCaption("Reopen the world to restore checkpoint storage.");
+            if (_derivedStatus[0] != null) DrawInspectorMetric("Checkpoint", _derivedStatus[0]);
+            using (new EditorGUI.DisabledScope(IsBusy || _checkpoints == null || !ConditioningCurrent || HasFeatureDraft || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
                 if (HydrologyButton(_valleys == null ? "Identify valleys" : "Rebuild valleys")) QueueValleys();
             DrawInspectorMetric("Valley climate", _valleyClimate == null ? "Not applied" : ValleyClimateCurrent ? "Current" : "Stale/unavailable");
             if (!RunoffCurrent) HydrologyCaption("Build current climate-weighted runoff first; valley geometry is unaffected.");

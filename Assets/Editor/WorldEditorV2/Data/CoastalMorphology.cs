@@ -68,6 +68,99 @@ namespace Game.Editor.WorldEditorV2.Data
         { Base = source; Coast = coast; Profiles = profiles; _classes = classes; _frontage = frontage; _kind = kind; _labels = labels;
             _crossing = crossing; _frontageCrossing = frontageCrossing; _mouth = mouth; _mouthArea = mouthArea;
             _mouthFrontage = mouthFrontage; _mouthCrossing = mouthCrossing; _regions = regions; _counts = counts; _classAreaUnits = areaUnits; _largestAreaUnits = largestAreaUnits; _inlandDatum = inlandDatum; _inlandKind = inlandKind; _mouthType = mouthType; }
+        internal void WriteCheckpoint(BinaryWriter writer, Color32[][] pixels)
+        {
+            writer.Write(Base.Width); writer.Write(Base.Depth);
+            WorldPipelineCheckpoints.WritePlane(writer, _classes);
+            WorldPipelineCheckpoints.WritePlane(writer, _frontage);
+            WorldPipelineCheckpoints.WritePlane(writer, _kind);
+            WorldPipelineCheckpoints.WritePlane(writer, _labels);
+            WorldPipelineCheckpoints.WritePlane(writer, _crossing);
+            WorldPipelineCheckpoints.WritePlane(writer, _frontageCrossing);
+            WorldPipelineCheckpoints.WritePlane(writer, _mouth);
+            WorldPipelineCheckpoints.WritePlane(writer, _mouthArea);
+            WorldPipelineCheckpoints.WritePlane(writer, _mouthFrontage);
+            WorldPipelineCheckpoints.WritePlane(writer, _mouthCrossing);
+            WorldPipelineCheckpoints.WritePlane(writer, _inlandDatum);
+            WorldPipelineCheckpoints.WritePlane(writer, _inlandKind);
+            WorldPipelineCheckpoints.WritePlane(writer, _mouthType);
+            TerrainMorphology.WriteRegions(writer, _regions);
+            WorldPipelineCheckpoints.WritePlane(writer, _counts);
+            WorldPipelineCheckpoints.WritePlane(writer, _classAreaUnits);
+            WorldPipelineCheckpoints.WritePlane(writer, _largestAreaUnits);
+            writer.Write(RawInlandOutlets);
+            writer.Write(InlandFrontageCells);
+            writer.Write(InlandMatchedMouthCells);
+            writer.Write(InlandLowlandUnits);
+            writer.Write(SandyAreaUnits);
+            writer.Write(ShelteredAreaUnits);
+            writer.Write(RawOceanOutlets);
+            writer.Write(MouthCells);
+            writer.Write(MatchedMouthCells);
+            writer.Write(UnmatchedFrontageCells);
+            writer.Write(SandyCells);
+            writer.Write(ShelteredCells);
+            writer.Write(FrontageCells);
+            writer.Write(Seconds);
+            var g = Base.Input.Grid;
+            WorldPipelineCheckpoints.WritePreviews(writer, pixels, g.PreviewWidth, g.PreviewDepth);
+        }
+
+        internal static CoastalMorphology ReadCheckpoint(TerrainMorphology source, CoastlineConditionedFields coast,
+            CoastlineProfiles profiles, BinaryReader reader, out Color32[][] pixels)
+        {
+            if (reader.ReadInt32() != source.Width || reader.ReadInt32() != source.Depth)
+                throw new InvalidDataException("Invalid coastal checkpoint dimensions.");
+            var n = checked(source.Width * source.Depth);
+            var classes = WorldPipelineCheckpoints.ReadNewPlane<byte>(reader, n);
+            var frontage = WorldPipelineCheckpoints.ReadNewPlane<byte>(reader, n);
+            var kind = WorldPipelineCheckpoints.ReadNewPlane<byte>(reader, n);
+            var labels = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, n);
+            var crossing = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, n);
+            var frontageCrossing = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, n);
+            var mouth = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, n);
+            var mouthArea = WorldPipelineCheckpoints.ReadNewPlane<uint>(reader, n);
+            var mouthFrontage = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, n);
+            var mouthCrossing = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, n);
+            var inlandDatum = WorldPipelineCheckpoints.ReadNewPlane<float>(reader, n);
+            var inlandKind = WorldPipelineCheckpoints.ReadNewPlane<byte>(reader, n);
+            var mouthType = WorldPipelineCheckpoints.ReadNewPlane<byte>(reader, n);
+            var regions = TerrainMorphology.ReadRegions(reader, source.Width, source.Depth);
+            var kinds = (int)TerrainMorphology.Landform.CoastalLowland + 1;
+            var counts = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, kinds);
+            var area = WorldPipelineCheckpoints.ReadNewPlane<long>(reader, kinds);
+            var largest = WorldPipelineCheckpoints.ReadNewPlane<long>(reader, kinds);
+            var result = new CoastalMorphology(source, coast, profiles, classes, frontage, kind, labels, crossing,
+                frontageCrossing, mouth, mouthArea, mouthFrontage, mouthCrossing, regions, counts, area, largest,
+                inlandDatum, inlandKind, mouthType);
+            result.RawInlandOutlets = reader.ReadInt32();
+            result.InlandFrontageCells = reader.ReadInt32();
+            result.InlandMatchedMouthCells = reader.ReadInt32();
+            result.InlandLowlandUnits = reader.ReadInt64();
+            result.SandyAreaUnits = reader.ReadInt64();
+            result.ShelteredAreaUnits = reader.ReadInt64();
+            result.RawOceanOutlets = reader.ReadInt32();
+            result.MouthCells = reader.ReadInt32();
+            result.MatchedMouthCells = reader.ReadInt32();
+            result.UnmatchedFrontageCells = reader.ReadInt32();
+            result.SandyCells = reader.ReadInt32();
+            result.ShelteredCells = reader.ReadInt32();
+            result.FrontageCells = reader.ReadInt32();
+            result.Seconds = reader.ReadDouble();
+            for (var i = 0; i < n; i++)
+                if (classes[i] >= kinds || labels[i] < 0 || labels[i] > regions.Length || frontage[i] > 1
+                    || crossing[i] < 0 || crossing[i] > profiles.CrossingCount
+                    || frontageCrossing[i] < 0 || frontageCrossing[i] > profiles.CrossingCount
+                    || mouthCrossing[i] < 0 || mouthCrossing[i] > profiles.CrossingCount
+                    || mouth[i] < 0 || mouth[i] > source.Input.Grid.SampleCount
+                    || mouthFrontage[i] < 0 || mouthFrontage[i] > n
+                    || inlandKind[i] > (byte)InlandShoreKind.SteepOrUnresolved)
+                    throw new InvalidDataException("Invalid coastal checkpoint cell.");
+            var g = source.Input.Grid;
+            pixels = WorldPipelineCheckpoints.ReadPreviews(reader, g.PreviewWidth, g.PreviewDepth, 2);
+            return result;
+        }
+
         internal Cell GetCell(int index)
         {
             if ((uint)index >= (uint)_classes.Length) throw new ArgumentOutOfRangeException(nameof(index));

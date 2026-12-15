@@ -28,6 +28,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 : _morphologyViews[_morphologyView];
         private void ReleaseMorphology()
         {
+            _derivedIDs[1] = null;
+            _derivedStatus[1] = null;
             ReleaseCoastalMorphology();
             DestroyDrainageViews(_morphologyViews); _morphologyViews = null; _morphology = null;
             _showMorphology = false; _showMorphologyAxes = false; _morphologyView = 0; _morphologySelection = -1; _morphologyError = null;
@@ -89,7 +91,10 @@ namespace Game.Editor.WorldEditorV2.UI
                         views[i].SetPixels32(pixels[i]); views[i].Apply(false, true);
                     }
                     features.EnsureUnchangedForTreatment(); overrides.EnsureUnchanged();
+                    var id = SaveDerived(WorldPipelineCheckpoints.DerivedStage.Morphology, result.ResultBytes, 6,
+                        writer => result.WriteCheckpoint(writer, pixels));
                     ReleaseMorphology(); _morphology = result; _morphologyViews = views; views = null;
+                    _derivedIDs[1] = id; _derivedStatus[1] = "Saved";
                     _morphologyView = 0; _showMorphology = true; _showValleys = false; _runoffView = -1; _conditioningView = -1; _showTreatmentMap = false;
                 }
                 catch (Exception e) { _morphologyError = e.Message; }
@@ -118,7 +123,9 @@ namespace Game.Editor.WorldEditorV2.UI
             else DrawInspectorMetric("Estimated working set", $"{(TerrainMorphology.EstimatedWorkingBytes(_localConditioning.Grid) + RetainedMorphologyBytes()) / (1024d * 1024d * 1024d):F2} GiB");
             if (!ConditioningCurrent) HydrologyCaption("Apply current local conditioning first.");
             if (!string.IsNullOrEmpty(_morphologyError)) EditorGUILayout.HelpBox(_morphologyError, MessageType.Warning);
-            using (new EditorGUI.DisabledScope(IsBusy || !ConditioningCurrent || HasFeatureDraft || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
+            if (_checkpoints == null) HydrologyCaption("Reopen the world to restore checkpoint storage.");
+            if (_derivedStatus[1] != null) DrawInspectorMetric("Checkpoint", _derivedStatus[1]);
+            using (new EditorGUI.DisabledScope(IsBusy || _checkpoints == null || !ConditioningCurrent || HasFeatureDraft || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
                 if (HydrologyButton(_morphology == null ? "Analyse terrain morphology" : "Reanalyse terrain morphology")) QueueMorphology();
         }
         private void DrawMorphologyMapNavigation(float width)

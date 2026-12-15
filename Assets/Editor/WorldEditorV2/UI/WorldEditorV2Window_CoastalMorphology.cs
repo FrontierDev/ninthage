@@ -19,6 +19,8 @@ namespace Game.Editor.WorldEditorV2.UI
             && ReferenceEquals(_coastalMorphology.Profiles, _coastProfiles);
         private void ReleaseCoastalMorphology()
         {
+            _derivedIDs[2] = null;
+            _derivedStatus[2] = null;
             ReleaseTerrainContours();
             DestroyDrainageViews(_coastalMorphologyViews); _coastalMorphologyViews = null; _coastalMorphology = null;
             _coastalMorphologyError = null; _coastalFreeboard = float.NaN;
@@ -68,7 +70,10 @@ namespace Game.Editor.WorldEditorV2.UI
                         views[i].SetPixels32(pixels[i]); views[i].Apply(false, true);
                     }
                     features.EnsureUnchangedForTreatment(); overrides.EnsureUnchanged();
+                    var id = SaveDerived(WorldPipelineCheckpoints.DerivedStage.Coastal, result.ResultBytes, 2,
+                        writer => result.WriteCheckpoint(writer, pixels));
                     ReleaseCoastalMorphology(); _coastalMorphology = result; _coastalMorphologyViews = views; views = null;
+                    _derivedIDs[2] = id; _derivedStatus[2] = "Saved";
                     _showMorphology = true; _morphologyView = 6; _showValleys = false; _runoffView = -1; _conditioningView = -1;
                     _showTreatmentMap = false; _morphologySelection = -1;
                 }
@@ -86,7 +91,9 @@ namespace Game.Editor.WorldEditorV2.UI
             if (error != null) HydrologyCaption(error);
             else DrawInspectorMetric("Estimated additional work", $"{CoastalMorphology.EstimatedWorkingBytes(_morphology, _coastProfiles.CrossingCount) / (1024d * 1024d * 1024d):F2} GiB");
             if (!string.IsNullOrEmpty(_coastalMorphologyError)) EditorGUILayout.HelpBox(_coastalMorphologyError, MessageType.Warning);
-            using (new EditorGUI.DisabledScope(IsBusy || !MorphologyCurrent || !CoastCurrent || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
+            if (_checkpoints == null) HydrologyCaption("Reopen the world to restore checkpoint storage.");
+            if (_derivedStatus[2] != null) DrawInspectorMetric("Checkpoint", _derivedStatus[2]);
+            using (new EditorGUI.DisabledScope(IsBusy || _checkpoints == null || !MorphologyCurrent || !CoastCurrent || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
                 if (HydrologyButton(_coastalMorphology == null ? "Analyse coastal morphology" : "Reanalyse coastal morphology")) QueueCoastalMorphology();
         }
         private void CaptureCoastalInspection()

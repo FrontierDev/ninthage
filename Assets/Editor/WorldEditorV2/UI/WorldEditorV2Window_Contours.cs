@@ -26,7 +26,6 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private ValleyTerraceProposal _terraces;
         private string _terraceError;
-        private int _terraceReach = ValleyTerraceProposal.DEFAULT_REACH;
         private float _terraceCut = ValleyTerraceProposal.DEFAULT_CUT;
         private float _terraceTransition = ValleyTerraceProposal.DEFAULT_TRANSITION;
         private int _terraceWidth = ValleyTerraceProposal.DEFAULT_WIDTH;
@@ -50,32 +49,31 @@ namespace Game.Editor.WorldEditorV2.UI
             && _contourViews != null && _morphologyView >= 8
             && _morphologyView < 8 + _contourViews.Length;
 
+        private static readonly string[] CONTOUR_MAPS =
+            { "All contours", "Watershed boundaries", "Lower hillside boundary",
+              "Valley floor / river", "Watershed regions", "Upper hillside boundary" };
+        private static readonly string[] EXPANSION_MAPS =
+            { "Terrain allocation", "Expansion suitability", "Terrain protection", "Connected priority areas" };
+        private static readonly string[] TERRACE_MAPS =
+            { "Proposed relief", "Measured floors", "Terrain cut", "Local grade", "Expansion outcome", "Drainage change" };
         private void DrawContourViewNavigation(float width)
         {
-            DrawContourViewButton("All contours", "Watershed, lower and upper hillside boundaries, and valley floor", 8, width);
-            DrawContourViewButton("Watershed regions", "Existing outlet catchments with shoreline micro groups", 12, width);
-            DrawContourViewButton("Watershed boundaries", "Existing catchment interfaces; insignificant shore divisions omitted", 9, width);
-            DrawContourViewButton("Lower hillside boundary", "Existing regional position P=0.25 contour", 10, width);
-            DrawContourViewButton("Upper hillside boundary", "Connected valley-to-upland relative position contour", 13, width);
-            DrawContourViewButton("Valley floor / river", "Unweighted major and minor channel paths", 11, width);
-            if (ExpansionCurrent)
-            {
-                DrawContourViewButton("Terrain allocation", "Existing ground, expansion candidates and preserved land", EXPANSION_FIRST_VIEW, width);
-                DrawContourViewButton("Expansion suitability", "Local favourability of connected candidates, 0 to 1", EXPANSION_FIRST_VIEW + 1, width);
-                DrawContourViewButton("Terrain protection", "Drainage, ridges, shoreline and explicitly protected uplands", EXPANSION_FIRST_VIEW + 2, width);
-                DrawContourViewButton("Connected priority areas", "Priority opportunity and existing gentle ground", EXPANSION_FIRST_VIEW + 3, width);
-            }
-            if (TerracesCurrent)
-            {
-                DrawContourViewButton("Terraced terrain", "Shaded proposed elevations, original terrain unchanged", TERRACE_FIRST_VIEW, width);
-                DrawContourViewButton("Terrace floors / transitions", "Measured width-supported land, transitions and loss", TERRACE_FIRST_VIEW + 1, width);
-                DrawContourViewButton("Proposed terrain cut", "Actual reduction in 32 m land means", TERRACE_FIRST_VIEW + 2, width);
-                DrawContourViewButton("Proposed local grades", "Measured connected-face grade after fit", TERRACE_FIRST_VIEW + 3, width);
-            }
+            var first = ShowingTerraces ? TERRACE_FIRST_VIEW : ShowingExpansion ? EXPANSION_FIRST_VIEW : 8;
+            var maps = ShowingTerraces ? TERRACE_MAPS : ShowingExpansion ? EXPANSION_MAPS : CONTOUR_MAPS;
+            var index = Mathf.Clamp(_morphologyView-first,0,maps.Length-1);
+            var next = EditorGUILayout.Popup(index,maps,GUILayout.Width(width));
+            if (next == index) return;
+            _morphologyView = first+next;
+            _hydrologySetupGroup = first == TERRACE_FIRST_VIEW ? SETUP_TERRACES
+                : first == EXPANSION_FIRST_VIEW ? SETUP_EXPANSION : SETUP_CONTOURS;
+            if (_inspectorTab == 0 && _hydrologyControlPage == 0) _hydrologyControlPage = 1;
+            ResetInspectorScroll(); Repaint();
         }
 
         private void ReleaseTerrainContours()
         {
+            _derivedIDs[3] = null; _derivedIDs[4] = null; _derivedIDs[5] = null;
+            _derivedStatus[3] = null; _derivedStatus[4] = null; _derivedStatus[5] = null;
             DestroyDrainageViews(_contourViews);
             _contourViews = null;
             _terrainContours = null;
@@ -86,21 +84,6 @@ namespace Game.Editor.WorldEditorV2.UI
             _showContourMorphologyDetails = false;
             _contourError = null;
             if (_morphologyView >= 8) _morphologyView = 0;
-        }
-
-        private void DrawContourViewButton(string label, string tooltip, int index, float width)
-        {
-            var selected = _morphologyView == index;
-            if (!GUILayout.Toggle(selected, new GUIContent(label, tooltip),
-                    EditorStyles.miniButton, GUILayout.Width(width), GUILayout.Height(23f))
-                || selected) return;
-            _morphologyView = index;
-            _hydrologySetupGroup = SETUP_CONTOURS;
-            // Keep an inspected cell visible when changing comparison maps.
-            if (_inspectorTab == 0 && _hydrologyControlPage == 0)
-                _hydrologyControlPage = 1;
-            ResetInspectorScroll();
-            Repaint();
         }
 
         private long RetainedContourBytes()
@@ -174,9 +157,12 @@ namespace Game.Editor.WorldEditorV2.UI
                     }
                     features.EnsureUnchangedForTreatment();
                     overrides.EnsureUnchanged();
+                    var id = SaveDerived(WorldPipelineCheckpoints.DerivedStage.Contours, result.ResultBytes, pixels.Length,
+                        writer => result.WriteCheckpoint(writer, pixels));
                     ReleaseTerrainContours();
                     _terrainContours = result;
                     _contourViews = views;
+                    _derivedIDs[3] = id; _derivedStatus[3] = "Saved";
                     views = null;
                     _showMorphology = true;
                     _morphologyView = 8;
@@ -239,11 +225,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 $"{TerrainContours.EstimatedWorkingBytes(_morphology, _valleys) / (1024d * 1024d * 1024d):F2} GiB");
             if (!string.IsNullOrEmpty(_contourError))
                 EditorGUILayout.HelpBox(_contourError, MessageType.Warning);
-            using (new EditorGUI.DisabledScope(IsBusy || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
+            if (_derivedStatus[3] != null) DrawInspectorMetric("Checkpoint", _derivedStatus[3]);
+            using (new EditorGUI.DisabledScope(IsBusy || DerivedParent(WorldPipelineCheckpoints.DerivedStage.Contours) == null
+                || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
                 if (HydrologyButton(_terrainContours == null ? "Analyse terrain contours" : "Reanalyse terrain contours"))
                     QueueTerrainContours();
-            DrawExpansionControls();
-            DrawTerraceControls();
         }
 
         private string ExpansionAdmissionError()
@@ -261,6 +247,11 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawExpansionControls()
         {
             DrawInspectorHeading("Valley expansion potential");
+            if (!TerrainContoursCurrent && HydrologyButton("Open terrain contour setup"))
+            {
+                _hydrologySetupGroup = SETUP_CONTOURS;
+                ResetInspectorScroll();
+            }
             DrawInspectorMetric("State", _expansion == null ? "Not built" : ExpansionCurrent ? "Current" : "Stale");
             HydrologyCaption("Read-only review of connected hillside opportunity. Contours need not be closed. No terraces or target elevations.");
             using (new EditorGUI.DisabledScope(IsBusy))
@@ -293,7 +284,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 $"{ValleyExpansionPotential.EstimatedWorkingBytes(_terrainContours) / (1024d * 1024d * 1024d):F2} GiB");
             if (!string.IsNullOrEmpty(_expansionError))
                 EditorGUILayout.HelpBox(_expansionError, MessageType.Warning);
-            using (new EditorGUI.DisabledScope(IsBusy || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
+            if (_derivedStatus[4] != null) DrawInspectorMetric("Checkpoint", _derivedStatus[4]);
+            using (new EditorGUI.DisabledScope(IsBusy || DerivedParent(WorldPipelineCheckpoints.DerivedStage.Expansion) == null
+                || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
                 if (HydrologyButton(ExpansionCurrent ? "Reanalyse expansion potential" : "Analyse expansion potential"))
                     QueueExpansion();
         }
@@ -357,18 +350,21 @@ namespace Game.Editor.WorldEditorV2.UI
                     var combined = new Texture2D[TerrainContours.VIEW_COUNT + views.Length];
                     Array.Copy(_contourViews, combined, TerrainContours.VIEW_COUNT);
                     Array.Copy(views, 0, combined, TerrainContours.VIEW_COUNT, views.Length);
+                    var id = SaveDerived(WorldPipelineCheckpoints.DerivedStage.Expansion, result.ResultBytes, pixels.Length,
+                        writer => result.WriteCheckpoint(writer, pixels));
                     var old = _contourViews;
                     _contourViews = combined;
                     _expansion = result;
                     _terraces = null;
                     _terraceError = null;
+                    _derivedIDs[4] = id; _derivedIDs[5] = null; _derivedStatus[4] = "Saved";
                     views = null;
                     _expansionError = null;
                     for (var i = TerrainContours.VIEW_COUNT; i < old.Length; i++)
                         if (old[i] != null) DestroyImmediate(old[i]);
                     _showMorphology = true;
                     _morphologyView = EXPANSION_FIRST_VIEW;
-                    _hydrologySetupGroup = SETUP_CONTOURS;
+                    _hydrologySetupGroup = SETUP_EXPANSION;
                     _inspectorTab = 0;
                     _hydrologyControlPage = 1;
                     ResetInspectorScroll();
@@ -403,32 +399,34 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawTerraceControls()
         {
-            int DistanceField(string label, int value)
-            {
-                var draft = EditorGUILayout.IntField(label, value);
-                var cells = Math.Clamp((long)Math.Round(draft / (double)TerrainMorphology.CELL_SIZE),
-                    0L, int.MaxValue / TerrainMorphology.CELL_SIZE);
-                return (int)(cells * TerrainMorphology.CELL_SIZE);
-            }
-
             DrawInspectorHeading("Terraced surface proposal");
+            if (!ExpansionCurrent && HydrologyButton("Open expansion setup"))
+            {
+                _hydrologySetupGroup = SETUP_EXPANSION;
+                ResetInspectorScroll();
+            }
             DrawInspectorMetric("State", _terraces == null ? "Not built" : TerracesCurrent ? "Current" : "Stale");
-            HydrologyCaption("Extend existing gentle valley floors and elevated benches into connected hillsides. Original terrain remains unchanged.");
+            HydrologyCaption("Fit connected gentle surfaces within the accepted terrain allocation. Original terrain remains unchanged.");
             using (new EditorGUI.DisabledScope(IsBusy))
             {
-                _terraceReach = DistanceField("Maximum floor expansion reach (m)", _terraceReach);
-                _terraceCut = ExpansionField("Maximum terrain cut (m)", _terraceCut, 0f, float.MaxValue);
+                _terraceCut = ExpansionField("Maximum terrain cut (m)", _terraceCut, 0f, 2000f);
                 _terraceTransition = ExpansionField("Transition grade (%)", _terraceTransition,
-                    0f, float.MaxValue);
-                _terraceWidth = DistanceField("Minimum gentle width (m)", _terraceWidth);
+                    ExpansionCurrent ? _expansion.GradePercent : 0f, 100f);
+                _terraceWidth = 32 * Mathf.Clamp(Mathf.RoundToInt(
+                    EditorGUILayout.IntField("Minimum terrace width (m)", _terraceWidth) / 32f), 1, 32);
             }
-            HydrologyCaption("Expansion reach limits nominal path distance from existing gentle ground; it is not a fixed terrace width. Maximum cut bounds lowering; supporting transitions may extend farther than the floor front. Existing gentle ground is preserved. Minimum gentle width measures the result only.");
+            HydrologyCaption("Minimum width affects fitting and comparison. Original gentle terrain may be adjusted by up to 5 m. Transition grade is percent: 60% is approximately 31 degrees.");
             if (ExpansionCurrent) DrawInspectorMetric("Applied gentle grade goal", $"{_expansion.GradePercent:F1}%");
+            if (ExpansionCurrent && HydrologyButton("Open expansion settings"))
+            {
+                _hydrologySetupGroup = SETUP_EXPANSION;
+                ResetInspectorScroll();
+            }
             if (TerracesCurrent)
             {
-                DrawInspectorMetric("Applied reach / cut", $"{_terraces.MaximumReach} / {_terraces.MaximumCut:F0} m");
+                DrawInspectorMetric("Applied cut", $"{_terraces.MaximumCut:F0} m");
                 DrawInspectorMetric("Applied transition / width", $"{_terraces.TransitionPercent:F1}% / {_terraces.MinimumWidth} m");
-                if (_terraceReach != _terraces.MaximumReach || !_terraceCut.Equals(_terraces.MaximumCut)
+                if (!_terraceCut.Equals(_terraces.MaximumCut)
                     || !_terraceTransition.Equals(_terraces.TransitionPercent) || _terraceWidth != _terraces.MinimumWidth)
                     HydrologyCaption("Draft differs from applied proposal. Rebuild to apply.");
             }
@@ -437,7 +435,9 @@ namespace Game.Editor.WorldEditorV2.UI
             else DrawInspectorMetric("Estimated additional work",
                 $"{ValleyTerraceProposal.EstimatedWorkingBytes(_expansion) / (1024d * 1024d * 1024d):F2} GiB");
             if (!string.IsNullOrEmpty(_terraceError)) EditorGUILayout.HelpBox(_terraceError, MessageType.Warning);
-            using (new EditorGUI.DisabledScope(IsBusy || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
+            if (_derivedStatus[5] != null) DrawInspectorMetric("Checkpoint", _derivedStatus[5]);
+            using (new EditorGUI.DisabledScope(IsBusy || DerivedParent(WorldPipelineCheckpoints.DerivedStage.Terraces) == null
+                || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
                 if (HydrologyButton(TerracesCurrent ? "Rebuild terraced surface" : "Propose terraced surface"))
                     QueueTerraces();
         }
@@ -446,7 +446,6 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (IsBusy || TerraceAdmissionError() != null || EditorApplication.isPlayingOrWillChangePlaymode) return;
             var input = _expansion;
-            var reach = _terraceReach;
             var cut = _terraceCut;
             var transition = _terraceTransition;
             var width = _terraceWidth;
@@ -463,14 +462,14 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     if (!_morphologyPending || !ExpansionCurrent || !ReferenceEquals(input, _expansion)
                         || !ReferenceEquals(features, _featureDocument) || !ReferenceEquals(overrides, _treatmentOverrides)
-                        || reach != _terraceReach || !cut.Equals(_terraceCut)
+                        || !cut.Equals(_terraceCut)
                         || !transition.Equals(_terraceTransition) || width != _terraceWidth
                         || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     var admission = TerraceAdmissionError();
                     if (admission != null) throw new InvalidOperationException(admission);
                     features.EnsureUnchangedForTreatment();
                     overrides.EnsureUnchanged();
-                    var result = ValleyTerraceProposal.Build(input, reach, cut, transition, width, out var pixels);
+                    var result = ValleyTerraceProposal.Build(input, cut, transition, width, out var pixels);
                     var g = input.Input.Morphology.Input.Grid;
                     views = new Texture2D[pixels.Length];
                     for (var i = 0; i < views.Length; i++)
@@ -488,16 +487,19 @@ namespace Game.Editor.WorldEditorV2.UI
                     var combined = new Texture2D[retained + views.Length];
                     Array.Copy(_contourViews, combined, retained);
                     Array.Copy(views, 0, combined, retained, views.Length);
+                    var id = SaveDerived(WorldPipelineCheckpoints.DerivedStage.Terraces, result.ResultBytes, pixels.Length,
+                        writer => result.WriteCheckpoint(writer, pixels));
                     var old = _contourViews;
                     _contourViews = combined;
                     _terraces = result;
+                    _derivedIDs[5] = id; _derivedStatus[5] = "Saved";
                     views = null;
                     _terraceError = null;
                     for (var i = retained; i < old.Length; i++)
                         if (old[i] != null) DestroyImmediate(old[i]);
                     _showMorphology = true;
                     _morphologyView = TERRACE_FIRST_VIEW;
-                    _hydrologySetupGroup = SETUP_CONTOURS;
+                    _hydrologySetupGroup = SETUP_TERRACES;
                     _inspectorTab = 0;
                     _hydrologyControlPage = 1;
                     ResetInspectorScroll();
@@ -618,7 +620,7 @@ namespace Game.Editor.WorldEditorV2.UI
             HydrologyCaption("Compare Terrain allocation and Terrain protection with All contours. Lower the upland protection position to preserve more upper terrain; reanalyse expansion only. Click land and open Sample to inspect original elevations, actual local grades and a measured terrain profile.");
             if (HydrologyButton("Edit expansion settings"))
             {
-                _hydrologySetupGroup = SETUP_CONTOURS;
+                _hydrologySetupGroup = SETUP_EXPANSION;
                 _hydrologyControlPage = 0;
                 ResetInspectorScroll();
             }
@@ -792,112 +794,117 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawTerraceLegend()
         {
-            var v = _morphologyView - TERRACE_FIRST_VIEW;
-            DrawInspectorHeading(v switch
-            {
-                0 => "Proposed terraced relief",
-                1 => "Measured terrace floors and transitions",
-                2 => "Proposed terrain cut",
-                _ => "Proposed local grade"
-            });
+            var view = _morphologyView - TERRACE_FIRST_VIEW;
+            DrawInspectorHeading(TERRACE_MAPS[view]);
             void Marker(Color32 colour, string label) => DrawSidebarMarker(colour, label, _inspectorContentWidth);
-            switch (v)
+            if (view == 1)
             {
-                case 0:
-                    DrawInspectorMetric("Proposed elevation range", $"{_terraces.MinHeight:F1}–{_terraces.MaxHeight:F1} m");
-                    HydrologyCaption("Shaded 32 m land means. Compare against original relief and local profiles; no detailed mesh generated.");
-                    break;
-                case 1:
-                    Marker(ValleyTerraceProposal.FLOOR, "New width-supported gentle ground");
-                    Marker(ValleyTerraceProposal.EXISTING, "Retained width-supported gentle ground");
-                    Marker(ValleyTerraceProposal.LIMITED, "Planned gentle extension — insufficient width");
-                    Marker(ValleyTerraceProposal.UNACHIEVED, "Planned extension — grade not achieved");
-                    Marker(ValleyTerraceProposal.TRANSITION, "Supporting terrain cut");
-                    Marker(ValleyTerraceProposal.HELD, "Original protected terrain");
-                    HydrologyCaption("Other unchanged land shows original relief. New green is measured after the fit, not a requested footprint.");
-                    break;
-                case 2:
-                    Marker(ValleyTerraceProposal.LOW_CUT, "Small cut");
-                    Marker(ValleyTerraceProposal.HIGH_CUT, $"{_terraces.MaximumCut:F0} m cut");
-                    HydrologyCaption("Actual proposed mean lowering after connected-face fit. Transparent = unchanged (within 1 mm).");
-                    break;
-                default:
-                    Marker(ValleyTerraceProposal.LOW_GRADE, $"At or below {_expansion.GradePercent:F1}%");
-                    Marker(ValleyTerraceProposal.MID_GRADE, "15%");
-                    Marker(ValleyTerraceProposal.HIGH_GRADE, "45% or steeper");
-                    HydrologyCaption("Maximum connected cardinal centroid grade; not native terrain slope.");
-                    break;
+                Marker(ValleyTerraceProposal.FLOOR, "New width-supported land");
+                Marker(ValleyTerraceProposal.EXISTING, "Existing width-supported land");
+                Marker(ValleyTerraceProposal.TRANSITION, "Supporting terrain cut");
             }
-            HydrologyCaption("Read-only coarse surface proposal. No original terrain, water or drainage modified.");
+            else if (view == 2)
+            {
+                Marker(new Color32(245, 193, 80, 255), "5 m cut");
+                Marker(new Color32(210, 92, 39, 255), "30 m cut");
+                Marker(new Color32(113, 28, 30, 255), "120 m or more");
+                HydrologyCaption("Actual mean cut; colours use fixed physical intervals.");
+            }
+            else if (view == 3)
+            {
+                Marker(ValleyTerraceProposal.LOW_GRADE, $"At or below {_expansion.GradePercent:F1}%");
+                Marker(ValleyTerraceProposal.MID_GRADE, "15%");
+                Marker(ValleyTerraceProposal.HIGH_GRADE, "45% or steeper");
+                HydrologyCaption("Maximum connected cardinal centroid grade, shown as percent.");
+            }
+            else if (view == 4)
+            {
+                Marker(ValleyTerraceProposal.FLOOR, "Accepted width-supported floor");
+                Marker(ValleyTerraceProposal.EXISTING, "Already gentle");
+                Marker(ValleyTerraceProposal.HELD, "Protected");
+                Marker(new Color32(230, 153, 49, 255), "Datum or cut cap");
+                Marker(new Color32(202, 74, 55, 255), "Infeasible grade");
+                Marker(new Color32(188, 70, 168, 255), "Work limit");
+                Marker(new Color32(248, 213, 94, 255), "Insufficient width");
+                Marker(new Color32(80, 83, 187, 255), "Drainage rejected");
+                Marker(new Color32(132, 132, 132, 255), "Missing evidence");
+            }
+            else if (view == 5)
+            {
+                Marker(new Color32(202, 74, 55, 255), "Increased spill depth");
+                Marker(new Color32(44, 166, 160, 255), "Decreased spill depth");
+                Marker(new Color32(132, 132, 132, 255), "Neutral or unresolved");
+                Marker(new Color32(80, 83, 187, 255), "Rejected region");
+                HydrologyCaption("Regional minimax spill change, not water depth.");
+            }
+            else
+            {
+                DrawInspectorMetric("Proposed elevation range", $"{_terraces.MinHeight:F1}–{_terraces.MaxHeight:F1} m");
+                HydrologyCaption("Proposed coarse land elevations; compare original and proposed profiles.");
+            }
         }
 
         private void DrawTerraceSummary(bool diagnostics)
         {
-            var t = _terraces;
-            var m = t.Input.Input.Morphology;
+            var t = _terraces; var m = t.Input.Input.Morphology;
             string Area(long units) => $"{m.AreaFromUnits(units):N2} km²";
             DrawInspectorHeading("Terrace proposal review");
+            DrawInspectorMetric("Candidates / modified candidates", $"{Area(t.CandidateUnits)} / {Area(t.CandidateModifiedUnits)}");
             DrawInspectorMetric("Width-supported before / after", $"{Area(t.BeforeWidthUnits)} / {Area(t.AfterWidthUnits)}");
-            DrawInspectorMetric("New / lost width-supported", $"{Area(t.GainedWidthUnits)} / {Area(t.LostWidthUnits)}");
-            DrawInspectorMetric("Net width-supported gain", Area(t.AfterWidthUnits - t.BeforeWidthUnits));
-            DrawInspectorMetric("Net gain / modified land", t.ModifiedUnits > 0
-                ? $"{100d * (t.AfterWidthUnits - t.BeforeWidthUnits) / t.ModifiedUnits:F1}%" : "No cut");
+            DrawInspectorMetric("Net gain / lost", $"{Area(t.AfterWidthUnits - t.BeforeWidthUnits)} / {Area(t.LostWidthUnits)}");
             DrawInspectorMetric("Largest region before / after", $"{Area(t.LargestBeforeUnits)} / {Area(t.LargestAfterUnits)}");
-            DrawInspectorMetric("Modified terrain", Area(t.ModifiedUnits));
-            DrawInspectorMetric("Largest cut", $"{t.LargestCut:F2} m");
-            DrawInspectorMetric("Applied width / gentle grade", $"{t.MinimumWidth} m / {t.Input.GradePercent:F1}%");
+            DrawInspectorMetric("Modified / largest cut", $"{Area(t.ModifiedUnits)} / {t.LargestCut:F2} m");
+            DrawInspectorMetric("Drainage rejected / unresolved", $"{Area(t.DrainageRejectedUnits)} / {Area(t.UnresolvedDrainageUnits)}");
+            if (t.FitUnresolved) HydrologyCaption("The fit remained unresolved; the original surface is shown.");
+            else if (t.ModifiedUnits == 0) HydrologyCaption("No terrain change was produced by these settings.");
             if (diagnostics)
             {
-                DrawInspectorMetric("Eligible area", Area(t.EligibleUnits));
-                DrawInspectorMetric("Gentle before / after", $"{Area(t.BeforeGentleUnits)} / {Area(t.AfterGentleUnits)}");
+                DrawInspectorMetric("Eligible terrain", Area(t.EligibleUnits));
+                DrawInspectorMetric("Candidate gained", Area(t.CandidateGainedUnits));
+                DrawInspectorMetric("Planned / supporting", $"{Area(t.PlannedUnits)} / {Area(t.SupportingUnits)}");
+                DrawInspectorMetric("Rejected regions / offending area", $"{t.DrainageRejectedRegions:N0} / {Area(t.DrainageOffendingUnits)}");
+                DrawInspectorMetric("Maximum added spill", $"{t.MaximumAddedSpill:F2} m");
+                DrawInspectorMetric("Fit state", t.FitUnresolved ? "Unresolved; original surface restored" : "Evaluated");
                 DrawInspectorMetric("Connected regions before / after", $"{t.BeforeRegions:N0} / {t.AfterRegions:N0}");
-                DrawInspectorMetric("Natural anchor regions / area", $"{t.AnchorRegions:N0} / {Area(t.AnchorUnits)}");
-                DrawInspectorMetric("Requested extension / achieved gentle", $"{Area(t.PlannedFloorUnits)} / {Area(t.PlannedGentleUnits)}");
-                DrawInspectorMetric("Modified supporting area", Area(t.SupportModifiedUnits));
-                DrawInspectorMetric("Floor-request / total cut volume proxy", $"{t.RequestedVolume:N0} / {t.CutVolume:N0} m³");
-                DrawInspectorMetric("Applied reach / cap / transition", $"{t.MaximumReach} m / {t.MaximumCut:F0} m / {t.TransitionPercent:F1}%");
-                DrawInspectorMetric("Elapsed / retained", $"{t.Seconds:F2}s / {t.ResultBytes / (1024d * 1024d):N1} MiB");
-                HydrologyCaption("Volume proxy integrates 32 m mean cut using terrestrial area. No native terrain or excavation volumes validated.");
+                DrawInspectorMetric("Gentle area before / after", $"{Area(t.BeforeGentleUnits)} / {Area(t.AfterGentleUnits)}");
+                DrawInspectorMetric("Cut volume proxy", $"{t.CutVolume:N0} m³");
+                DrawInspectorMetric("Proposed elevation range", $"{t.MinHeight:F1}–{t.MaxHeight:F1} m");
+                DrawInspectorMetric("Applied cut / transition / width", $"{t.MaximumCut:F0} m / {t.TransitionPercent:F1}% / {t.MinimumWidth} m");
+                DrawInspectorMetric("Elapsed / retained", $"{t.Seconds:F2} s / {t.ResultBytes / (1024d * 1024d):N1} MiB");
+                DrawInspectorMetric("Estimated workspace", $"{ValleyTerraceProposal.EstimatedWorkingBytes(t.Input) / (1024d * 1024d * 1024d):F2} GiB");
+                foreach (ValleyTerraceProposal.FitReason reason in Enum.GetValues(typeof(ValleyTerraceProposal.FitReason)))
+                    DrawInspectorMetric(reason.ToString(), $"{Area(t.ReasonUnits[(int)reason])} (candidates {Area(t.CandidateReasonUnits[(int)reason])})");
+                HydrologyCaption("Work limit means the fit was deferred, not that the terrain was physically infeasible.");
             }
-            HydrologyCaption("Width is conservative coarse support, not certified playable floor. Counts include held gentle terrain; existing #841 grade definition differs.");
+            HydrologyCaption("Coarse width and drainage checks do not certify native terrain or playable floor.");
         }
 
         private void DrawTerraceReview()
         {
             DrawTerraceSummary(false);
-            HydrologyCaption("Inspect new connected gentle ground beside existing valley floors and benches. Red/amber indicate unachieved extension; brown indicates supporting cut, not new floor. Compare original and proposed elevation profiles at tributaries and hillside boundaries.");
+            HydrologyCaption("Compare measured floors, outcomes and drainage with original terrain. The fit is greedy and may reject a cell that another constraint order could admit.");
             if (HydrologyButton("Edit terrace settings"))
-            {
-                _hydrologySetupGroup = SETUP_CONTOURS;
-                _hydrologyControlPage = 0;
-                ResetInspectorScroll();
-            }
+            { _hydrologySetupGroup = SETUP_TERRACES; _hydrologyControlPage = 0; ResetInspectorScroll(); }
         }
 
         private void DrawTerraceSample(int i)
         {
-            var t = _terraces;
-            var b = t.Input.Input.Morphology.GetCell(i);
+            var t = _terraces; var b = t.Input.Input.Morphology.GetCell(i);
             DrawInspectorHeading("Selected terrace evidence");
             DrawInspectorMetric("Allocation", t.Input.ClassAt(i).ToString());
             DrawInspectorMetric("Protection", t.Input.ProtectionAt(i).ToString());
-            DrawInspectorMetric("Surface form", t.FormAt(i).ToString());
-            if (b.LandUnits == 0 || !float.IsFinite(b.MeanHeight))
-            {
-                HydrologyCaption("No terrestrial elevation evidence.");
-                return;
-            }
+            DrawInspectorMetric("Fit reason", t.ReasonAt(i).ToString());
+            if (b.LandUnits == 0 || !float.IsFinite(b.MeanHeight)) { HydrologyCaption("No terrestrial elevation evidence."); return; }
             DrawInspectorMetric("Original / proposed", $"{b.MeanHeight:F2} / {t.HeightAt(i):F2} m");
             DrawInspectorMetric("Actual cut", $"{t.CutAt(i):F2} m");
-            DrawInspectorMetric("Connected anchor region", t.AnchorAt(i) == 0 ? "None" : t.AnchorAt(i).ToString());
-            if (t.AnchorAt(i) == 0 && t.CutAt(i) > .001d) HydrologyCaption("Supporting transition");
-            var before = t.GradeAt(i, false);
-            var after = t.GradeAt(i, true);
+            var before = t.GradeAt(i, false); var after = t.GradeAt(i, true);
             string Grade(double value) => double.IsFinite(value) ? $"{value * 100d:F2}%" : "Unavailable";
             DrawInspectorMetric("Original / proposed grade", $"{Grade(before)} / {Grade(after)}");
             DrawInspectorMetric("Width-supported before / after", $"{t.WidthBeforeAt(i)} / {t.WidthAfterAt(i)}");
+            var spill = t.SpillChangeAt(i);
+            DrawInspectorMetric("Regional spill change", float.IsFinite(spill) ? $"{spill:F2} m" : "Unresolved");
             DrawExpansionProfile(i);
-            HydrologyCaption("White = original land mean; cyan = proposed. Grid transect, not a true perpendicular section. Existing contour markers remain original. Strip shows original allocation.");
+            HydrologyCaption("White = original land mean; cyan = proposed. Grid transect, not a perpendicular section.");
         }
 
         private void DrawContourLegend()
@@ -1064,6 +1071,8 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawContourDiagnostics()
         {
+            if (ShowingTerraces) { DrawTerraceSummary(true); return; }
+            if (ShowingExpansion) { DrawExpansionDiagnostics(); return; }
             DrawInspectorHeading("Terrain contour diagnostics");
             if (_terrainContours == null)
             {
@@ -1074,8 +1083,6 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawContourSummary(_terrainContours);
             DrawInspectorMetric("Elapsed / retained",
                 $"{_terrainContours.Seconds:F2} s / {_terrainContours.ResultBytes / (1024d * 1024d):N1} MiB");
-            if (ExpansionCurrent) DrawExpansionDiagnostics();
-            if (TerracesCurrent) DrawTerraceSummary(true);
         }
     }
 }

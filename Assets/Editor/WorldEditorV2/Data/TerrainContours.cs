@@ -152,6 +152,143 @@ namespace Game.Editor.WorldEditorV2.Data
             _upperWall = new byte[n];
         }
 
+        internal void WriteCheckpoint(BinaryWriter writer, Color32[][] pixels)
+        {
+            writer.Write(MicroArea); writer.Write(UpperPosition);
+            writer.Write(Morphology.Width); writer.Write(Morphology.Depth);
+            WorldPipelineCheckpoints.WritePlane(writer, _reference);
+            WorldPipelineCheckpoints.WritePlane(writer, _labels);
+            WorldPipelineCheckpoints.WritePlane(writer, _rawLabels);
+            WorldPipelineCheckpoints.WritePlane(writer, _fringe);
+            WorldPipelineCheckpoints.WritePlane(writer, _relative);
+            WorldPipelineCheckpoints.WritePlane(writer, _floor);
+            WorldPipelineCheckpoints.WritePlane(writer, _bottom);
+            WorldPipelineCheckpoints.WritePlane(writer, _upper);
+            WorldPipelineCheckpoints.WritePlane(writer, _position);
+            WorldPipelineCheckpoints.WritePlane(writer, _divide);
+            WorldPipelineCheckpoints.WritePlane(writer, _ridge);
+            WorldPipelineCheckpoints.WritePlane(writer, _wall);
+            WorldPipelineCheckpoints.WritePlane(writer, _upperWall);
+            writer.Write(UpperWallFaces);
+            writer.Write(UpperBelowConnectedUnits);
+            writer.Write(UpperAboveConnectedUnits);
+            writer.Write(UpperNearRidgeFaces);
+            writer.Write(HillsideOverlapPixels);
+            writer.Write(UpperDivideOverlapPixels);
+            writer.Write(Seconds);
+            writer.Write(ThinCandidates);
+            writer.Write(ThinMerged);
+            writer.Write(ThinMergedUnits);
+            writer.Write(SuppressedThinFaces);
+            writer.Write(OceanMicroCatchments);
+            writer.Write(InlandMicroCatchments);
+            writer.Write(RegionalPositionUnits);
+            writer.Write(UnresolvedPositionUnits);
+            writer.Write(UpperSeeds);
+            writer.Write(RawCatchments);
+            writer.Write(RetainedCatchments);
+            writer.Write(MicroCatchments);
+            writer.Write(FringeGroups);
+            writer.Write(NativeLandUnits);
+            writer.Write(NativeFringeUnits);
+            writer.Write(NativeDivideFaces);
+            writer.Write(NativeFringeFaces);
+            writer.Write(NativeCrestFaces);
+            writer.Write(SuppressedMicroFaces);
+            writer.Write(LandUnits);
+            writer.Write(ChannelReferenceUnits);
+            writer.Write(TerminalReferenceUnits);
+            writer.Write(UnresolvedUnits);
+            writer.Write(NegativeRelativeUnits);
+            writer.Write(NativeMinorNodes);
+            writer.Write(NativeMajorNodes);
+            writer.Write(DivideFaces);
+            writer.Write(RidgeFaces);
+            writer.Write(WallFaces);
+            writer.Write(CoincidentFaces);
+            writer.Write(WallNearRidgeFaces);
+            writer.Write(CombinedOverlapPixels);
+            var g = Morphology.Input.Grid;
+            WorldPipelineCheckpoints.WritePreviews(writer, pixels, g.PreviewWidth, g.PreviewDepth);
+        }
+
+        internal static TerrainContours ReadCheckpoint(TerrainMorphology morphology, CoastalMorphology coast,
+            ValleyNetwork network, BinaryReader reader, out Color32[][] pixels)
+        {
+            var microArea = reader.ReadDouble(); var upper = reader.ReadSingle();
+            if (!double.IsFinite(microArea) || microArea < 0d || microArea > 2d || !float.IsFinite(upper)
+                || upper < MIN_UPPER_POSITION || upper > MAX_UPPER_POSITION
+                || reader.ReadInt32() != morphology.Width || reader.ReadInt32() != morphology.Depth)
+                throw new InvalidDataException("Invalid contour checkpoint settings or dimensions.");
+            var result = new TerrainContours(morphology, coast, network, microArea, upper);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._reference);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._labels);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._rawLabels);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._fringe);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._relative);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._floor);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._bottom);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._upper);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._position);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._divide);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._ridge);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._wall);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._upperWall);
+            result.UpperWallFaces = reader.ReadInt64();
+            result.UpperBelowConnectedUnits = reader.ReadInt64();
+            result.UpperAboveConnectedUnits = reader.ReadInt64();
+            result.UpperNearRidgeFaces = reader.ReadInt64();
+            result.HillsideOverlapPixels = reader.ReadInt64();
+            result.UpperDivideOverlapPixels = reader.ReadInt64();
+            result.Seconds = reader.ReadDouble();
+            result.ThinCandidates = reader.ReadInt32();
+            result.ThinMerged = reader.ReadInt32();
+            result.ThinMergedUnits = reader.ReadUInt64();
+            result.SuppressedThinFaces = reader.ReadInt64();
+            result.OceanMicroCatchments = reader.ReadInt32();
+            result.InlandMicroCatchments = reader.ReadInt32();
+            result.RegionalPositionUnits = reader.ReadInt64();
+            result.UnresolvedPositionUnits = reader.ReadInt64();
+            result.UpperSeeds = reader.ReadInt32();
+            result.RawCatchments = reader.ReadInt32();
+            result.RetainedCatchments = reader.ReadInt32();
+            result.MicroCatchments = reader.ReadInt32();
+            result.FringeGroups = reader.ReadInt32();
+            result.NativeLandUnits = reader.ReadUInt64();
+            result.NativeFringeUnits = reader.ReadUInt64();
+            result.NativeDivideFaces = reader.ReadInt64();
+            result.NativeFringeFaces = reader.ReadInt64();
+            result.NativeCrestFaces = reader.ReadInt64();
+            result.SuppressedMicroFaces = reader.ReadInt64();
+            result.LandUnits = reader.ReadInt64();
+            result.ChannelReferenceUnits = reader.ReadInt64();
+            result.TerminalReferenceUnits = reader.ReadInt64();
+            result.UnresolvedUnits = reader.ReadInt64();
+            result.NegativeRelativeUnits = reader.ReadInt64();
+            result.NativeMinorNodes = reader.ReadInt32();
+            result.NativeMajorNodes = reader.ReadInt32();
+            result.DivideFaces = reader.ReadInt64();
+            result.RidgeFaces = reader.ReadInt64();
+            result.WallFaces = reader.ReadInt64();
+            result.CoincidentFaces = reader.ReadInt64();
+            result.WallNearRidgeFaces = reader.ReadInt64();
+            result.CombinedOverlapPixels = reader.ReadInt64();
+            var g = morphology.Input.Grid;
+            for (var i = 0; i < result._labels.Length; i++)
+            {
+                if (result._reference[i] < 0 || result._reference[i] > g.SampleCount
+                    || result._upper[i] < 0 || result._upper[i] > result._labels.Length
+                    || result._labels[i] < 0 || result._rawLabels[i] < 0
+                    || result._fringe[i] > 1 || result._bottom[i] > 1 || result._floor[i] > 3
+                    || (result._divide[i] & 0xf0) != 0 || (result._ridge[i] & 0xf0) != 0
+                    || (result._wall[i] & 0xf0) != 0 || (result._upperWall[i] & 0xf0) != 0
+                    || float.IsInfinity(result._relative[i]) || float.IsInfinity(result._position[i]))
+                    throw new InvalidDataException("Invalid contour checkpoint cell.");
+            }
+            pixels = WorldPipelineCheckpoints.ReadPreviews(reader, g.PreviewWidth, g.PreviewDepth, VIEW_COUNT);
+            return result;
+        }
+
         internal static long EstimatedWorkingBytes(TerrainMorphology morphology, ValleyNetwork network)
         {
             var g = morphology.Input.Grid;

@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using UnityEditor;
 using UnityEngine;
 
@@ -98,6 +99,68 @@ namespace Game.Editor.WorldEditorV2.Data
             _component = new int[n];
             Array.Fill(_rise, float.NaN);
             Array.Fill(_score, float.NaN);
+        }
+
+        internal void WriteCheckpoint(BinaryWriter writer, Color32[][] pixels)
+        {
+            writer.Write(GradePercent); writer.Write(RiseScale); writer.Write(ScoreCutoff); writer.Write(MinimumArea);
+            writer.Write(PreserveUplands); writer.Write(UplandPosition);
+            WorldPipelineCheckpoints.WritePlane(writer, _class);
+            WorldPipelineCheckpoints.WritePlane(writer, _protection);
+            WorldPipelineCheckpoints.WritePlane(writer, _rise);
+            WorldPipelineCheckpoints.WritePlane(writer, _score);
+            WorldPipelineCheckpoints.WritePlane(writer, _component);
+            WorldPipelineCheckpoints.WritePlane(writer, _units);
+            writer.Write(UplandProtectionUnits); writer.Write(AdditionalUplandProtectionUnits);
+            writer.Write(DrainageProtectionUnits); writer.Write(RidgeProtectionUnits); writer.Write(ShorelineProtectionUnits);
+            writer.Write(Seconds); writer.Write(PriorityComponents); writer.Write(SmallComponents);
+            writer.Write(AboveUpperUnits); writer.Write(AboveUpperPriorityUnits); writer.Write(CoastalGentleUnits);
+            writer.Write(GentleWithoutPositionUnits); writer.Write(LargestPriorityUnits); writer.Write(UnreachedEvidenceUnits);
+            var g = Input.Morphology.Input.Grid;
+            WorldPipelineCheckpoints.WritePreviews(writer, pixels, g.PreviewWidth, g.PreviewDepth);
+        }
+
+        internal static ValleyExpansionPotential ReadCheckpoint(TerrainContours input, BinaryReader reader, out Color32[][] pixels)
+        {
+            var grade = reader.ReadSingle(); var rise = reader.ReadSingle(); var score = reader.ReadSingle();
+            var area = reader.ReadSingle(); var preserve = reader.ReadBoolean(); var upland = reader.ReadSingle();
+            if (!float.IsFinite(grade) || grade < 1f || grade > 15f
+                || !float.IsFinite(rise) || rise < 5f || rise > 200f
+                || !float.IsFinite(score) || score < .05f || score > .95f
+                || !float.IsFinite(area) || area < .01f || area > 2f
+                || !float.IsFinite(upland) || upland < MIN_UPLAND_POSITION || upland > MAX_UPLAND_POSITION)
+                throw new InvalidDataException("Invalid expansion checkpoint settings.");
+            var result = new ValleyExpansionPotential(input, grade, rise, score, area, preserve, upland);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._class);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._protection);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._rise);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._score);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._component);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._units);
+            result.UplandProtectionUnits = reader.ReadInt64(); result.AdditionalUplandProtectionUnits = reader.ReadInt64();
+            result.DrainageProtectionUnits = reader.ReadInt64(); result.RidgeProtectionUnits = reader.ReadInt64();
+            result.ShorelineProtectionUnits = reader.ReadInt64(); result.Seconds = reader.ReadDouble();
+            result.PriorityComponents = reader.ReadInt32(); result.SmallComponents = reader.ReadInt32();
+            result.AboveUpperUnits = reader.ReadInt64(); result.AboveUpperPriorityUnits = reader.ReadInt64();
+            result.CoastalGentleUnits = reader.ReadInt64(); result.GentleWithoutPositionUnits = reader.ReadInt64();
+            result.LargestPriorityUnits = reader.ReadInt64(); result.UnreachedEvidenceUnits = reader.ReadInt64();
+            var units = new long[result._units.Length];
+            for (var i = 0; i < result._class.Length; i++)
+            {
+                if (result._class[i] >= units.Length || (result._protection[i] & ~15) != 0
+                    || result._component[i] < 0 || result._component[i] > result._class.Length
+                    || float.IsInfinity(result._rise[i]) || float.IsInfinity(result._score[i])
+                    || float.IsFinite(result._rise[i]) && result._rise[i] < 0f
+                    || float.IsFinite(result._score[i]) && (result._score[i] < 0f || result._score[i] > 1f)
+                    || (result._class[i] == (byte)Classification.Protected) != (result._protection[i] != 0))
+                    throw new InvalidDataException("Invalid expansion checkpoint classification.");
+                units[result._class[i]] += input.Morphology.GetCell(i).LandUnits;
+            }
+            for (var i = 0; i < units.Length; i++)
+                if (units[i] != result._units[i]) throw new InvalidDataException("Invalid expansion checkpoint area accounting.");
+            var g = input.Morphology.Input.Grid;
+            pixels = WorldPipelineCheckpoints.ReadPreviews(reader, g.PreviewWidth, g.PreviewDepth, VIEW_COUNT);
+            return result;
         }
 
         internal static long EstimatedWorkingBytes(TerrainContours input)

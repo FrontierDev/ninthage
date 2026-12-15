@@ -164,6 +164,132 @@ namespace Game.Editor.WorldEditorV2.Data
             Array.Fill(_crestBearing, byte.MaxValue);
         }
 
+        internal static void WriteRegions(BinaryWriter writer, Region[] regions)
+        {
+            writer.Write(regions.Length);
+            foreach (var r in regions)
+            {
+                writer.Write(r.ID); writer.Write((byte)r.Kind); writer.Write(r.Cells);
+                writer.Write(r.MinX); writer.Write(r.MinZ); writer.Write(r.MaxX); writer.Write(r.MaxZ);
+                writer.Write(r.MinHeight); writer.Write(r.MaxHeight); writer.Write(r.LandAreaUnits);
+            }
+        }
+
+        internal static Region[] ReadRegions(BinaryReader reader, int width, int depth)
+        {
+            var count = reader.ReadInt32();
+            if (count < 0 || count > MAX_REGIONS || count > (long)width * depth)
+                throw new InvalidDataException("Invalid morphology region count.");
+            var regions = new Region[count];
+            for (var i = 0; i < count; i++)
+            {
+                var id = reader.ReadInt32(); var kind = reader.ReadByte(); var cells = reader.ReadInt32();
+                var minX = reader.ReadInt32(); var minZ = reader.ReadInt32();
+                var maxX = reader.ReadInt32(); var maxZ = reader.ReadInt32();
+                var min = reader.ReadSingle(); var max = reader.ReadSingle(); var units = reader.ReadInt64();
+                if (id != i + 1 || kind > (byte)Landform.CoastalLowland || cells <= 0
+                    || minX < 0 || minZ < 0 || maxX < minX || maxZ < minZ || maxX >= width || maxZ >= depth || units < 0)
+                    throw new InvalidDataException("Invalid morphology region.");
+                regions[i] = new Region(id, (Landform)kind, cells, minX, minZ, maxX, maxZ, min, max, units);
+            }
+            return regions;
+        }
+
+        internal void WriteCheckpoint(BinaryWriter writer, Color32[][] pixels)
+        {
+            writer.Write(Applied.GentleDegrees); writer.Write(Applied.SteepDegrees);
+            writer.Write(Applied.PositionStrength); writer.Write(Applied.MinimumRelief);
+            writer.Write(Width); writer.Write(Depth);
+            WorldPipelineCheckpoints.WritePlane(writer, _landUnits);
+            WorldPipelineCheckpoints.WritePlane(writer, _inlandShoreHeight);
+            WorldPipelineCheckpoints.WritePlane(writer, _connected);
+            WorldPipelineCheckpoints.WritePlane(writer, _oceanDirection);
+            WorldPipelineCheckpoints.WritePlane(writer, _previewLand);
+            WorldPipelineCheckpoints.WritePlane(writer, _offsetX);
+            WorldPipelineCheckpoints.WritePlane(writer, _offsetZ);
+            WorldPipelineCheckpoints.WritePlane(writer, _edgeE);
+            WorldPipelineCheckpoints.WritePlane(writer, _edgeN);
+            WorldPipelineCheckpoints.WritePlane(writer, _edgeW);
+            WorldPipelineCheckpoints.WritePlane(writer, _edgeS);
+            WorldPipelineCheckpoints.WritePlane(writer, _classes);
+            WorldPipelineCheckpoints.WritePlane(writer, _ocean);
+            WorldPipelineCheckpoints.WritePlane(writer, _height);
+            WorldPipelineCheckpoints.WritePlane(writer, _mean);
+            WorldPipelineCheckpoints.WritePlane(writer, _relief);
+            WorldPipelineCheckpoints.WritePlane(writer, _slope);
+            WorldPipelineCheckpoints.WritePlane(writer, _labels);
+            WorldPipelineCheckpoints.WritePlane(writer, _crestScale);
+            WorldPipelineCheckpoints.WritePlane(writer, _crestBearing);
+            for (var scale = 0; scale < 4; scale++)
+            {
+                WorldPipelineCheckpoints.WritePlane(writer, _relative[scale]); WorldPipelineCheckpoints.WritePlane(writer, _deviation[scale]);
+                WorldPipelineCheckpoints.WritePlane(writer, _position[scale]); WorldPipelineCheckpoints.WritePlane(writer, _support[scale]);
+            }
+            WorldPipelineCheckpoints.WritePlane(writer, _counts);
+            WorldPipelineCheckpoints.WritePlane(writer, _largest);
+            WorldPipelineCheckpoints.WritePlane(writer, _classAreaUnits);
+            WorldPipelineCheckpoints.WritePlane(writer, _largestAreaUnits);
+            WriteRegions(writer, _regions);
+            writer.Write(FullCells); writer.Write(PartialCells); writer.Write(DisconnectedCells);
+            writer.Write(DisconnectedAreaUnits); writer.Write(TotalLandUnits); writer.Write(Seconds);
+            var g = Input.Grid;
+            WorldPipelineCheckpoints.WritePreviews(writer, pixels, g.PreviewWidth, g.PreviewDepth);
+        }
+
+        internal static TerrainMorphology ReadCheckpoint(LocalConditionedFields input, BinaryReader reader, out Color32[][] pixels)
+        {
+            var settings = new Settings(reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble());
+            var g = input.Grid; var k = CELL_SIZE / g.Spacing;
+            var width = reader.ReadInt32(); var depth = reader.ReadInt32();
+            if (!double.IsFinite(settings.GentleDegrees) || settings.GentleDegrees < 3 || settings.GentleDegrees > 15
+                || !double.IsFinite(settings.SteepDegrees) || settings.SteepDegrees < 16 || settings.SteepDegrees > 45
+                || !double.IsFinite(settings.PositionStrength) || settings.PositionStrength < .3 || settings.PositionStrength > 1.2
+                || !double.IsFinite(settings.MinimumRelief) || settings.MinimumRelief < 2 || settings.MinimumRelief > 32
+                || width != (g.Width - 1) / k || depth != (g.Depth - 1) / k)
+                throw new InvalidDataException("Invalid morphology checkpoint settings or dimensions.");
+            var result = new TerrainMorphology(input, settings, width, depth);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._landUnits);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._inlandShoreHeight);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._connected);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._oceanDirection);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._previewLand);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._offsetX);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._offsetZ);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._edgeE);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._edgeN);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._edgeW);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._edgeS);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._classes);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._ocean);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._height);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._mean);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._relief);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._slope);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._labels);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._crestScale);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._crestBearing);
+            for (var scale = 0; scale < 4; scale++)
+            {
+                WorldPipelineCheckpoints.ReadPlane(reader, result._relative[scale]); WorldPipelineCheckpoints.ReadPlane(reader, result._deviation[scale]);
+                WorldPipelineCheckpoints.ReadPlane(reader, result._position[scale]); WorldPipelineCheckpoints.ReadPlane(reader, result._support[scale]);
+            }
+            var kinds = (int)Landform.CoastalLowland + 1;
+            result._counts = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, kinds);
+            result._largest = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, kinds);
+            result._classAreaUnits = WorldPipelineCheckpoints.ReadNewPlane<long>(reader, kinds);
+            result._largestAreaUnits = WorldPipelineCheckpoints.ReadNewPlane<long>(reader, kinds);
+            result._regions = ReadRegions(reader, width, depth);
+            result.FullCells = reader.ReadInt32(); result.PartialCells = reader.ReadInt32();
+            result.DisconnectedCells = reader.ReadInt32(); result.DisconnectedAreaUnits = reader.ReadInt64();
+            result.TotalLandUnits = reader.ReadInt64(); result.Seconds = reader.ReadDouble();
+            for (var i = 0; i < result._classes.Length; i++)
+                if (result._classes[i] >= kinds || result._labels[i] < 0 || result._labels[i] > result._regions.Length
+                    || result._landUnits[i] > result._fullLandUnits)
+                    throw new InvalidDataException("Invalid morphology checkpoint cell.");
+            pixels = WorldPipelineCheckpoints.ReadPreviews(reader, g.PreviewWidth, g.PreviewDepth, 6);
+            return result;
+        }
+
         internal int Count(Landform kind) => _counts[(int)kind];
         internal int Largest(Landform kind) => _largest[(int)kind];
         internal double AreaKm2(int cells) => cells * (CELL_SIZE * (double)CELL_SIZE / 1000000d);

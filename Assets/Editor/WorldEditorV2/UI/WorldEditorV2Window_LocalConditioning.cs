@@ -144,7 +144,11 @@ namespace Game.Editor.WorldEditorV2.UI
             var morphologyCount = MorphologyCurrent && _morphologyViews != null ? 1 : 0;
             var contourIndex = morphologyIndex + morphologyCount;
             var contourCount = TerrainContoursCurrent && _contourViews != null ? 1 : 0;
-            var options = new string[contourIndex + contourCount];
+            var expansionIndex = contourIndex + contourCount;
+            var expansionCount = ExpansionCurrent && _contourViews != null ? 1 : 0;
+            var terraceIndex = expansionIndex + expansionCount;
+            var terraceCount = TerracesCurrent && _contourViews != null ? 1 : 0;
+            var options = new string[terraceIndex + terraceCount];
 
             Array.Copy(HYDROLOGY_VIEWS, options, baseCount);
             if (treatmentCount != 0) options[baseCount] = "Treatment proposals";
@@ -152,9 +156,13 @@ namespace Game.Editor.WorldEditorV2.UI
             if (runoffCount != 0) Array.Copy(RUNOFF_MAPS, 0, options, runoffStart, runoffCount);
             if (valleyCount != 0) options[valleyIndex] = "Valley hierarchy";
             if (morphologyCount != 0) options[morphologyIndex] = "Terrain morphology";
-            if (contourCount != 0) options[contourIndex] = "Terrain contours";
+            if (contourCount != 0) options[contourIndex] = "Watershed & hillsides";
+            if (expansionCount != 0) options[expansionIndex] = "Expansion assessment";
+            if (terraceCount != 0) options[terraceIndex] = "Terraced surface";
 
-            var current = ShowingTerrainContours ? contourIndex
+            var current = ShowingTerraces ? terraceIndex
+                : ShowingExpansion ? expansionIndex
+                : ShowingTerrainContours ? contourIndex
                 : ShowingMorphology ? morphologyIndex
                 : ShowingValleys ? valleyIndex
                 : ShowingRunoffMap ? runoffStart + _runoffView
@@ -164,18 +172,20 @@ namespace Game.Editor.WorldEditorV2.UI
             if (next == current) return;
 
             var contours = contourCount != 0 && next == contourIndex;
+            var expansion = expansionCount != 0 && next == expansionIndex;
+            var terraces = terraceCount != 0 && next == terraceIndex;
             var morphology = morphologyCount != 0 && next == morphologyIndex;
-            _showMorphology = morphology || contours;
+            _showMorphology = morphology || contours || expansion || terraces;
             _showValleys = valleyCount != 0 && next == valleyIndex;
             _runoffView = next >= runoffStart && next < valleyIndex ? next - runoffStart : -1;
             _conditioningView = next >= derivedStart && next < runoffStart ? next - derivedStart : -1;
             _showTreatmentMap = treatmentCount != 0 && next == baseCount;
             if (next < baseCount) _hydrologyView = next;
 
-            if (contours)
+            if (contours || expansion || terraces)
             {
-                _morphologyView = 8;
-                _hydrologySetupGroup = SETUP_CONTOURS;
+                _morphologyView = terraces ? TERRACE_FIRST_VIEW : expansion ? EXPANSION_FIRST_VIEW : 8;
+                _hydrologySetupGroup = terraces ? SETUP_TERRACES : expansion ? SETUP_EXPANSION : SETUP_CONTOURS;
                 _inspectorTab = 0;
                 _hydrologyControlPage = 1;
             }
