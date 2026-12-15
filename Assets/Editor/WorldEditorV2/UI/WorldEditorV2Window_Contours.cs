@@ -15,6 +15,9 @@ namespace Game.Editor.WorldEditorV2.UI
         private float _expansionRise = ValleyExpansionPotential.DEFAULT_RISE;
         private float _expansionScore = ValleyExpansionPotential.DEFAULT_SCORE;
         private float _expansionArea = ValleyExpansionPotential.DEFAULT_MIN_AREA;
+        private bool _preserveExpansionUplands = true;
+        private float _expansionUplandPosition = ValleyExpansionPotential.DEFAULT_UPLAND_POSITION;
+        private int _expansionProfileAxis;
         private const int EXPANSION_FIRST_VIEW = 8 + TerrainContours.VIEW_COUNT;
         private bool ExpansionCurrent => TerrainContoursCurrent && _expansion != null
             && ReferenceEquals(_expansion.Input, _terrainContours);
@@ -45,10 +48,10 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawContourViewButton("Valley floor / river", "Unweighted major and minor channel paths", 11, width);
             if (ExpansionCurrent)
             {
-                DrawContourViewButton("Valley expansion potential", "Connected opportunity, not proposed elevations", EXPANSION_FIRST_VIEW, width);
-                DrawContourViewButton("Relative rise", "Rise above local lower-hillside reference; not cut depth", EXPANSION_FIRST_VIEW + 1, width);
-                DrawContourViewButton("Connected opportunities", "Priority candidate components and existing gentle ground", EXPANSION_FIRST_VIEW + 2, width);
-                DrawContourViewButton("Preserved terrain", "Protected terrain, gentle ground and unresolved evidence", EXPANSION_FIRST_VIEW + 3, width);
+                DrawContourViewButton("Terrain allocation", "Existing ground, expansion candidates and preserved land", EXPANSION_FIRST_VIEW, width);
+                DrawContourViewButton("Expansion suitability", "Local favourability of connected candidates, 0 to 1", EXPANSION_FIRST_VIEW + 1, width);
+                DrawContourViewButton("Terrain protection", "Drainage, ridges, shoreline and explicitly protected uplands", EXPANSION_FIRST_VIEW + 2, width);
+                DrawContourViewButton("Connected priority areas", "Priority opportunity and existing gentle ground", EXPANSION_FIRST_VIEW + 3, width);
             }
         }
 
@@ -239,18 +242,26 @@ namespace Game.Editor.WorldEditorV2.UI
             HydrologyCaption("Read-only review of connected hillside opportunity. Contours need not be closed. No terraces or target elevations.");
             using (new EditorGUI.DisabledScope(IsBusy))
             {
+                _preserveExpansionUplands = EditorGUILayout.Toggle("Protect upper terrain", _preserveExpansionUplands);
+                using (new EditorGUI.DisabledScope(!_preserveExpansionUplands))
+                    _expansionUplandPosition = ExpansionField("Upland protection position", _expansionUplandPosition,
+                        ValleyExpansionPotential.MIN_UPLAND_POSITION, ValleyExpansionPotential.MAX_UPLAND_POSITION);
                 _expansionGrade = ExpansionField("Existing gentle grade (%)", _expansionGrade, 1f, 15f);
-                _expansionRise = ExpansionField("Relative rise scale (m)", _expansionRise, 5f, 200f);
+                _expansionRise = ExpansionField("Height penalty scale (m)", _expansionRise, 5f, 200f);
                 _expansionScore = ExpansionField("Priority score cutoff", _expansionScore, .05f, .95f);
                 _expansionArea = ExpansionField("Minimum connected candidate (km²)", _expansionArea, .01f, 2f);
             }
-            HydrologyCaption("Rise scale normalises the review score, not a cut limit. The upper hillside reduces priority but does not stop growth.");
+            HydrologyCaption("Upland protection is a hard exclusion at or above the selected position (0 = valley bottom, 1 = upland). The upper hillside contour remains a soft scoring penalty. Height penalty scale is not excavation depth or a cut limit.");
             if (ExpansionCurrent)
             {
+                DrawInspectorMetric("Applied upland protection", _expansion.PreserveUplands
+                    ? $"P ≥ {_expansion.UplandPosition:F2}" : "Off");
+                DrawInspectorMetric("Applied soft hillside penalty", $"P > {_expansion.Input.UpperPosition:F2}");
                 DrawInspectorMetric("Applied grade / rise", $"{_expansion.GradePercent:F1}% / {_expansion.RiseScale:F1} m");
                 DrawInspectorMetric("Applied cutoff / area", $"{_expansion.ScoreCutoff:F2} / {_expansion.MinimumArea:F2} km²");
                 if (!_expansionGrade.Equals(_expansion.GradePercent) || !_expansionRise.Equals(_expansion.RiseScale)
-                    || !_expansionScore.Equals(_expansion.ScoreCutoff) || !_expansionArea.Equals(_expansion.MinimumArea))
+                    || !_expansionScore.Equals(_expansion.ScoreCutoff) || !_expansionArea.Equals(_expansion.MinimumArea)
+                    || _preserveExpansionUplands != _expansion.PreserveUplands || !_expansionUplandPosition.Equals(_expansion.UplandPosition))
                     HydrologyCaption("Draft differs from applied expansion review. Reanalyse to apply.");
             }
             var error = ExpansionAdmissionError();
@@ -279,6 +290,8 @@ namespace Game.Editor.WorldEditorV2.UI
             var rise = _expansionRise;
             var score = _expansionScore;
             var area = _expansionArea;
+            var preserveUplands = _preserveExpansionUplands;
+            var uplandPosition = _expansionUplandPosition;
             var features = _featureDocument;
             var overrides = _treatmentOverrides;
             var token = ++_actionToken;
@@ -294,12 +307,14 @@ namespace Game.Editor.WorldEditorV2.UI
                         || !ReferenceEquals(features, _featureDocument) || !ReferenceEquals(overrides, _treatmentOverrides)
                         || !grade.Equals(_expansionGrade) || !rise.Equals(_expansionRise)
                         || !score.Equals(_expansionScore) || !area.Equals(_expansionArea)
+                        || preserveUplands != _preserveExpansionUplands || !uplandPosition.Equals(_expansionUplandPosition)
                         || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     var admission = ExpansionAdmissionError();
                     if (admission != null) throw new InvalidOperationException(admission);
                     features.EnsureUnchangedForTreatment();
                     overrides.EnsureUnchanged();
-                    var result = ValleyExpansionPotential.Build(input, grade, rise, score, area, out var pixels);
+                    var result = ValleyExpansionPotential.Build(input, grade, rise, score, area,
+                        preserveUplands, uplandPosition, out var pixels);
                     var g = input.Morphology.Input.Grid;
                     views = new Texture2D[pixels.Length];
                     for (var i = 0; i < views.Length; i++)
@@ -354,72 +369,99 @@ namespace Game.Editor.WorldEditorV2.UI
             var v = _morphologyView - EXPANSION_FIRST_VIEW;
             DrawInspectorHeading(v switch
             {
-                0 => "Valley expansion potential",
-                1 => "Relative rise — not excavation",
-                2 => "Connected priority opportunities",
-                _ => "Preserved terrain and unresolved evidence"
+                0 => "Terrain allocation",
+                1 => "Expansion suitability",
+                2 => "Terrain protection",
+                _ => "Connected priority areas"
             });
             void Marker(Color32 colour, string label)
                 => DrawSidebarMarker(colour, label, _inspectorContentWidth);
-            if (v == 0 || v == 3)
+            switch (v)
             {
-                Marker(ValleyExpansionPotential.PROTECTED, "Protected drainage, ridge or frontage");
-                Marker(ValleyExpansionPotential.UNRESOLVED, "Unresolved terrain evidence");
+                case 0:
+                    Marker(ValleyExpansionPotential.GENTLE, "Existing gentle ground — retain");
+                    Marker(ValleyExpansionPotential.INTERIOR, "Valley interior — review for improvement");
+                    Marker(ValleyExpansionPotential.PRIORITY, "Priority expansion");
+                    Marker(ValleyExpansionPotential.CANDIDATE, "Other connected expansion candidate");
+                    Marker(ValleyExpansionPotential.PROTECTED, "Protected terrain — retain");
+                    Marker(ValleyExpansionPotential.OTHER, "Other terrain — no proposal");
+                    Marker(ValleyExpansionPotential.UNRESOLVED, "Unresolved terrain — review");
+                    break;
+                case 1:
+                    Marker(ValleyExpansionPotential.LOW_SCORE, "0 — unfavourable");
+                    Marker(ValleyExpansionPotential.MID_SCORE, "0.5 — intermediate");
+                    Marker(ValleyExpansionPotential.HIGH_SCORE, "1 — favourable");
+                    HydrologyCaption($"Only connected expansion candidates are coloured. Applied priority cutoff {_expansion.ScoreCutoff:F2}; connectivity and area also matter.");
+                    break;
+                case 2:
+                    Marker(ValleyExpansionPotential.DRAINAGE, "Protected drainage paths");
+                    Marker(ValleyExpansionPotential.RIDGE, "Protected ridges and summits");
+                    Marker(ValleyExpansionPotential.UPLAND, "Additional upper terrain protection");
+                    Marker(ValleyExpansionPotential.SHORELINE, "Protected steep or unresolved shoreline");
+                    Marker(ValleyExpansionPotential.UNRESOLVED, "Unresolved terrain — not approved");
+                    HydrologyCaption("Overlapping reasons show drainage first, then ridge, shoreline and upland. Sample lists every reason.");
+                    break;
+                default:
+                    Marker(ValleyExpansionPotential.PRIORITY, "Connected priority candidate");
+                    Marker(ValleyExpansionPotential.GENTLE, "Existing gentle ground");
+                    HydrologyCaption("Uniform colours identify the two categories, not individual component IDs. No new area is credited for existing gentle ground.");
+                    break;
             }
-            if (v == 0 || v == 2 || v == 3)
-            {
-                Marker(ValleyExpansionPotential.GENTLE, "Existing gentle ground — retain");
-                Marker(ValleyExpansionPotential.COAST_GENTLE, "Existing gentle coastal lowland — retain");
-            }
-            if (v == 0)
-            {
-                Marker(ValleyExpansionPotential.INTERIOR, "Existing valley interior");
-                Marker(ValleyExpansionPotential.OTHER, "Other land / no connected expansion");
-                Marker(ValleyExpansionPotential.CANDIDATE, "Connected candidate — lower priority");
-                Marker(ValleyExpansionPotential.PRIORITY, "Connected priority candidate");
-            }
-            if (v == 1)
-            {
-                Marker(ValleyExpansionPotential.LOW_RISE, "0 m relative rise");
-                Marker(ValleyExpansionPotential.HIGH_RISE, $"≥ {_expansion.RiseScale:F1} m relative rise");
-            }
-            if (v == 2)
-                HydrologyCaption("Distinct colours identify connected priority components. Existing gentle connectors remain green; they are not counted as new area.");
-            HydrologyCaption("Original terrain remains unchanged. Missing contour lines do not block growth; unresolved terrain remains visible. Candidate area is not certified playable land.");
+            HydrologyCaption("Read-only assessment. Original terrain unchanged; no final playable-area or excavation proposal.");
         }
 
         private void DrawExpansionSummary()
         {
             var e = _expansion;
             var m = e.Input.Morphology;
-            double Area(long units) => m.AreaFromUnits(units);
             long Units(ValleyExpansionPotential.Classification kind) => e.AreaUnits(kind);
-            DrawInspectorHeading("Expansion review");
-            DrawInspectorMetric("All terrestrial area", $"{Area(m.TotalLandUnits):N3} km²");
-            DrawInspectorMetric("Applied gentle grade / score", $"{e.GradePercent:F1}% / {e.ScoreCutoff:F2}");
-            DrawInspectorMetric("Applied rise scale / min area", $"{e.RiseScale:F1} m / {e.MinimumArea:F2} km²");
-            DrawInspectorMetric("Protected area", $"{Area(Units(ValleyExpansionPotential.Classification.Protected)):N3} km²");
-            DrawInspectorMetric("Existing gentle area", $"{Area(Units(ValleyExpansionPotential.Classification.Gentle)):N3} km²");
-            DrawInspectorMetric("Gentle coastal / no regional P", $"{Area(e.CoastalGentleUnits):N3} / {Area(e.GentleWithoutPositionUnits):N3} km²");
-            DrawInspectorMetric("Valley interior (remaining)", $"{Area(Units(ValleyExpansionPotential.Classification.Interior)):N3} km²");
-            DrawInspectorMetric("Other / unresolved", $"{Area(Units(ValleyExpansionPotential.Classification.Other)):N3} / {Area(Units(ValleyExpansionPotential.Classification.Unresolved)):N3} km²");
-            DrawInspectorMetric("Unreached hillside evidence (subset)", $"{Area(e.UnreachedEvidenceUnits):N3} km²");
-            var candidate = Units(ValleyExpansionPotential.Classification.Candidate);
-            var priority = Units(ValleyExpansionPotential.Classification.Priority);
-            DrawInspectorMetric("All connected candidate area", $"{Area(candidate + priority):N3} km²");
-            DrawInspectorMetric("Priority candidate area (subset)", $"{Area(priority):N3} km²");
-            DrawInspectorMetric("Above upper / priority above upper", $"{Area(e.AboveUpperUnits):N3} / {Area(e.AboveUpperPriorityUnits):N3} km²");
+            string Area(long units)
+                => $"{m.AreaFromUnits(units):N1} km² ({(m.TotalLandUnits > 0 ? 100d * units / m.TotalLandUnits : 0d):F1}%)";
+            DrawInspectorHeading("Terrain review");
+            DrawInspectorMetric("Existing gentle terrain", Area(Units(ValleyExpansionPotential.Classification.Gentle)));
+            DrawInspectorMetric("Valley interior", Area(Units(ValleyExpansionPotential.Classification.Interior)));
+            DrawInspectorMetric("Connected expansion", Area(Units(ValleyExpansionPotential.Classification.Candidate)
+                + Units(ValleyExpansionPotential.Classification.Priority)));
+            DrawInspectorMetric("Priority expansion (subset)", Area(Units(ValleyExpansionPotential.Classification.Priority)));
+            DrawInspectorMetric("Protected terrain", Area(Units(ValleyExpansionPotential.Classification.Protected)));
+            DrawInspectorMetric("Additional protected uplands (subset)", Area(e.AdditionalUplandProtectionUnits));
+            DrawInspectorMetric("Unresolved terrain", Area(Units(ValleyExpansionPotential.Classification.Unresolved)));
+            DrawInspectorMetric("Largest priority opportunity", $"{m.AreaFromUnits(e.LargestPriorityUnits):N1} km²");
+            DrawInspectorMetric("Applied upland protection", e.PreserveUplands ? $"P ≥ {e.UplandPosition:F2}" : "Off");
+            HydrologyCaption("Priority and additional uplands are subsets, not extra area. No terrain has been modified.");
+        }
+
+        private void DrawExpansionDiagnostics()
+        {
+            var e = _expansion;
+            var m = e.Input.Morphology;
+            string Area(long units) => $"{m.AreaFromUnits(units):N3} km²";
+            DrawExpansionSummary();
+            DrawInspectorHeading("Expansion diagnostics");
+            DrawInspectorMetric("All terrestrial area", Area(m.TotalLandUnits));
+            DrawInspectorMetric("Other land", Area(e.AreaUnits(ValleyExpansionPotential.Classification.Other)));
+            DrawInspectorMetric("Gentle coastal / no regional P", $"{Area(e.CoastalGentleUnits)} / {Area(e.GentleWithoutPositionUnits)}");
+            DrawInspectorMetric("Unreached hillside evidence", Area(e.UnreachedEvidenceUnits));
+            DrawInspectorMetric("Above upper / priority above upper", $"{Area(e.AboveUpperUnits)} / {Area(e.AboveUpperPriorityUnits)}");
             DrawInspectorMetric("Priority / small components", $"{e.PriorityComponents:N0} / {e.SmallComponents:N0}");
-            DrawInspectorMetric("Largest priority candidate component", $"{Area(e.LargestPriorityUnits):N3} km²");
+            DrawInspectorMetric("Applied grade / score", $"{e.GradePercent:F1}% / {e.ScoreCutoff:F2}");
+            DrawInspectorMetric("Applied height scale / min area", $"{e.RiseScale:F1} m / {e.MinimumArea:F2} km²");
+            DrawInspectorMetric("Applied soft upper position", e.Input.UpperPosition.ToString("F2"));
+            DrawInspectorHeading("Protection reasons — may overlap");
+            DrawInspectorMetric("Drainage", Area(e.DrainageProtectionUnits));
+            DrawInspectorMetric("Ridge / summit", Area(e.RidgeProtectionUnits));
+            DrawInspectorMetric("Shoreline", Area(e.ShorelineProtectionUnits));
+            DrawInspectorMetric("All upland threshold evidence", Area(e.UplandProtectionUnits));
+            DrawInspectorMetric("Upland-only additional protection", Area(e.AdditionalUplandProtectionUnits));
+            HydrologyCaption("Reason areas overlap. Only the exclusive allocation classes sum to total terrestrial area.");
             DrawInspectorMetric("Elapsed / retained", $"{e.Seconds:F2} s / {e.ResultBytes / (1024d * 1024d):N1} MiB");
-            HydrologyCaption("Areas use actual terrestrial fractions. Priority is a screening metric, not net new playable space or a cut/fill proposal.");
         }
 
         private void DrawExpansionReview()
         {
             DrawExpansionSummary();
             DrawInspectorHeading("How to review");
-            HydrologyCaption("Compare expansion with All contours at local zoom. Inspect broad and narrow branching valleys, high benches, ocean and inland shores, and open plains. Relative rise is a local screening proxy, not a target surface. Connected opportunity colours must follow terrain, not square seeds.");
+            HydrologyCaption("Compare Terrain allocation and Terrain protection with All contours. Lower the upland protection position to preserve more upper terrain; reanalyse expansion only. Click land and open Sample to inspect original elevations, actual local grades and a measured terrain profile.");
             if (HydrologyButton("Edit expansion settings"))
             {
                 _hydrologySetupGroup = SETUP_CONTOURS;
@@ -431,16 +473,152 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawExpansionSample(int i)
         {
             var e = _expansion;
-            var rise = e.RiseAt(i);
-            var score = e.ScoreAt(i);
-            DrawInspectorHeading("Expansion evidence");
-            DrawInspectorMetric("Classification", e.ClassAt(i).ToString());
-            DrawInspectorMetric("Relative rise (proxy)", float.IsFinite(rise) ? $"{rise:F2} m" : "Unavailable");
-            DrawInspectorMetric("Local favourability", float.IsFinite(score) ? $"{score:F3}" : "Unavailable");
-            DrawInspectorMetric("Priority component", e.ComponentAt(i) == 0 ? "None" : e.ComponentAt(i).ToString());
+            var b = e.Input.Morphology.GetCell(i);
+            var kind = e.ClassAt(i);
+            DrawInspectorHeading("Selected terrain");
+            DrawSidebarMarker(ValleyExpansionPotential.AllocationColour(kind), kind.ToString(), _inspectorContentWidth);
+            DrawInspectorMetric("Protection reasons", e.ProtectionAt(i).ToString());
+            DrawInspectorMetric("Original elevation", float.IsFinite(b.MeanHeight) ? $"{b.MeanHeight:F2} m" : "Unavailable");
+            var grade = e.GradeAt(i);
+            DrawInspectorMetric("Existing local grade", double.IsFinite(grade) ? $"{100d * grade:F1}%" : "Unavailable");
             var p = e.Input.ValleyPositionAt(i);
-            DrawInspectorMetric("Above upper hillside", float.IsFinite(p) ? (p > e.Input.UpperPosition ? "Yes" : "No") : "Unresolved");
-            HydrologyCaption("A finite local score alone does not establish a connected opportunity. The applied classification is authoritative for this review.");
+            DrawInspectorMetric("Valley to upland position", float.IsFinite(p) ? $"{p:F3}" : "Unavailable");
+            DrawInspectorMetric("Hard upland threshold", e.PreserveUplands ? $"{e.UplandPosition:F2}" : "Off");
+            DrawInspectorMetric("Priority component", e.ComponentAt(i) == 0 ? "None" : e.ComponentAt(i).ToString());
+            var score = e.ScoreAt(i);
+            DrawInspectorMetric("Local suitability", float.IsFinite(score) ? $"{score:F3}" : "Not evaluated");
+            var rise = e.RiseAt(i);
+            if (float.IsFinite(rise))
+            {
+                DrawInspectorMetric("Height above lower reference", $"{rise:F2} m");
+                HydrologyCaption("This is original land height above the local 25%-relief reference, not a proposed excavation depth.");
+            }
+            if (b.LandUnits > 0)
+            {
+                DrawExpansionProfile(i);
+                HydrologyCaption("Grid transect centred on selection; nominal distance in metres. White line is original land mean; gaps indicate missing or disconnected land. Colour strip uses Terrain allocation categories.");
+                DrawSidebarMarker(TerrainContours.FLOOR, "Drainage cell", _inspectorContentWidth);
+                DrawSidebarMarker(TerrainContours.WALL, "Lower hillside crossing", _inspectorContentWidth);
+                DrawSidebarMarker(TerrainContours.UPPER_WALL, "Upper hillside crossing", _inspectorContentWidth);
+                DrawSidebarMarker(TerrainContours.RIDGE, "Coarse watershed crossing", _inspectorContentWidth);
+            }
+            else HydrologyCaption("Select terrestrial ground to inspect a terrain profile.");
+        }
+
+        private void DrawExpansionProfile(int selected)
+        {
+            DrawInspectorHeading("Original terrain profile");
+            _expansionProfileAxis = GUILayout.Toolbar(_expansionProfileAxis,
+                new[] { "West–east", "South–north" });
+            var e = _expansion;
+            var t = e.Input;
+            var m = t.Morphology;
+            var horizontal = _expansionProfileAxis == 0;
+            var coordinate = horizontal ? selected % m.Width : selected / m.Width;
+            var extent = horizontal ? m.Width : m.Depth;
+            var stride = horizontal ? 1 : m.Width;
+            var dir = horizontal ? 0 : 1;
+            const int radius = 64;
+            var first = Math.Max(-radius, -coordinate);
+            var last = Math.Min(radius, extent - 1 - coordinate);
+            var rect = GUILayoutUtility.GetRect(1f, 190f, GUILayout.ExpandWidth(true));
+            if (Event.current.type != EventType.Repaint) return;
+
+            var low = float.PositiveInfinity;
+            var high = float.NegativeInfinity;
+            for (var k = first; k <= last; k++)
+            {
+                var b = m.GetCell(selected + k * stride);
+                if (b.LandUnits == 0 || !float.IsFinite(b.MeanHeight)) continue;
+                low = Mathf.Min(low, b.MeanHeight);
+                high = Mathf.Max(high, b.MeanHeight);
+            }
+            EditorGUI.DrawRect(rect, new Color32(32, 35, 38, 255));
+            if (!float.IsFinite(low))
+            {
+                GUI.Label(rect, "No original land elevation evidence", EditorStyles.centeredGreyMiniLabel);
+                return;
+            }
+            var pad = Mathf.Max(1f, 0.05f * (high - low));
+            var minimum = low - pad;
+            var maximum = high + pad;
+            var plot = new Rect(rect.x + 42f, rect.y + 13f,
+                Mathf.Max(1f, rect.width - 50f), rect.height - 49f);
+            var span = Mathf.Max(1, last - first);
+            float X(float k) => plot.x + (k - first) / span * plot.width;
+            float Y(float h) => plot.yMax - (h - minimum) / (maximum - minimum) * plot.height;
+            void Label(float h)
+                => GUI.Label(new Rect(rect.x + 2f, Y(h) - 8f, 40f, 16f),
+                    $"{h:F0}m", EditorStyles.whiteMiniLabel);
+            Label(minimum);
+            Label(maximum);
+            // allocation strip beneath the profile; adjacent colour bands can be
+            // narrower than a pixel at overview size, not guaranteed measured widths.
+            for (var k = first; k <= last; k++)
+            {
+                var i = selected + k * stride;
+                var b = m.GetCell(i);
+                if (b.LandUnits == 0) continue;
+                var left = X(Mathf.Max(first, k - 0.5f));
+                var right = X(Mathf.Min(last, k + 0.5f));
+                EditorGUI.DrawRect(new Rect(left, plot.yMax + 5f, Mathf.Max(1f, right - left), 8f),
+                    ValleyExpansionPotential.AllocationColour(e.ClassAt(i)));
+            }
+
+            var previous = Handles.color;
+            Handles.BeginGUI();
+            try
+            {
+                Handles.color = new Color(0.65f, 0.65f, 0.65f, 0.55f);
+                Handles.DrawLine(new Vector3(plot.x, plot.yMax), new Vector3(plot.xMax, plot.yMax));
+                for (var k = first; k < last; k++)
+                {
+                    var i = selected + k * stride;
+                    var j = i + stride;
+                    var a = m.GetCell(i);
+                    var b = m.GetCell(j);
+                    if (a.LandUnits == 0 || b.LandUnits == 0
+                        || !float.IsFinite(a.MeanHeight) || !float.IsFinite(b.MeanHeight)
+                        || !m.CanConnect(i, j, dir)) continue;
+                    var start = new Vector3(X(k), Y(a.MeanHeight));
+                    var end = new Vector3(X(k + 1), Y(b.MeanHeight));
+                    Handles.color = new Color32(220, 225, 219, 255);
+                    Handles.DrawAAPolyLine(2f, start, end);
+                    var bit = 1 << dir;
+                    var mid = (start + end) * 0.5f;
+                    // Small vertically separated ticks preserve overlapping evidence.
+                    void Tick(byte faces, Color32 colour, float offset)
+                    {
+                        if ((faces & bit) == 0) return;
+                        Handles.color = colour;
+                        var y = Mathf.Clamp(mid.y + offset, plot.y + 5f, plot.yMax - 5f);
+                        Handles.DrawLine(new Vector3(mid.x, y - 4f), new Vector3(mid.x, y + 4f));
+                    }
+                    Tick(t.DivideAt(i), TerrainContours.RIDGE, -8f);
+                    Tick(t.UpperWallAt(i), TerrainContours.UPPER_WALL, 0f);
+                    Tick(t.WallAt(i), TerrainContours.WALL, 8f);
+                }
+                for (var k = first; k <= last; k++)
+                {
+                    var i = selected + k * stride;
+                    var b = m.GetCell(i);
+                    if (b.LandUnits == 0 || !float.IsFinite(b.MeanHeight)
+                        || (!t.IsPrimaryFloor(i) && !t.IsTributaryFloor(i))) continue;
+                    Handles.color = TerrainContours.FLOOR;
+                    Handles.DrawLine(new Vector3(X(k), Y(b.MeanHeight) - 5f),
+                        new Vector3(X(k), Y(b.MeanHeight) + 5f));
+                }
+                Handles.color = new Color(1f, 1f, 1f, 0.65f);
+                Handles.DrawLine(new Vector3(X(0), plot.y), new Vector3(X(0), plot.yMax));
+            }
+            finally
+            {
+                Handles.color = previous;
+                Handles.EndGUI();
+            }
+            GUI.Label(new Rect(plot.x, plot.yMax + 16f, plot.width, 16f),
+                $"{first * TerrainMorphology.CELL_SIZE} m     |     {last * TerrainMorphology.CELL_SIZE} m",
+                EditorStyles.whiteMiniLabel);
         }
 
         private void DrawContourLegend()
@@ -555,7 +733,11 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             var t = _terrainContours;
             var i = _morphologySelection;
-            if (ShowingExpansion) DrawExpansionSample(i);
+            if (ShowingExpansion)
+            {
+                DrawExpansionSample(i);
+                return;
+            }
             var b = t.Morphology.GetCell(i);
             DrawInspectorMetric("Landform", t.Coast.GetCell(i).Kind.ToString());
             DrawInspectorMetric("Original land mean", float.IsFinite(b.MeanHeight) ? $"{b.MeanHeight:F2} m" : "Unavailable");
@@ -610,7 +792,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawContourSummary(_terrainContours);
             DrawInspectorMetric("Elapsed / retained",
                 $"{_terrainContours.Seconds:F2} s / {_terrainContours.ResultBytes / (1024d * 1024d):N1} MiB");
-            if (ExpansionCurrent) DrawExpansionSummary();
+            if (ExpansionCurrent) DrawExpansionDiagnostics();
         }
     }
 }

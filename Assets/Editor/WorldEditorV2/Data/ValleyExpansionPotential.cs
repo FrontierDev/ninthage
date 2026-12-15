@@ -18,16 +18,40 @@ namespace Game.Editor.WorldEditorV2.Data
             Water, Protected, Gentle, Interior, Unresolved, Other, Candidate, Priority
         }
 
-        internal static readonly Color32 PROTECTED = new(115, 77, 146, 230);
-        internal static readonly Color32 GENTLE = new(70, 165, 112, 220);
-        internal static readonly Color32 COAST_GENTLE = new(66, 174, 182, 230);
-        internal static readonly Color32 INTERIOR = new(112, 150, 128, 185);
-        internal static readonly Color32 UNRESOLVED = new(133, 133, 133, 200);
-        internal static readonly Color32 OTHER = new(150, 145, 127, 105);
-        internal static readonly Color32 CANDIDATE = new(213, 157, 73, 220);
-        internal static readonly Color32 PRIORITY = new(246, 209, 98, 245);
-        internal static readonly Color32 LOW_RISE = new(247, 235, 174, 235);
-        internal static readonly Color32 HIGH_RISE = new(151, 60, 42, 245);
+        internal const float DEFAULT_UPLAND_POSITION = 0.85f;
+        internal const float MIN_UPLAND_POSITION = 0.50f;
+        internal const float MAX_UPLAND_POSITION = 1f;
+
+        [Flags]
+        internal enum Protection : byte
+        {
+            None = 0, Drainage = 1, Ridge = 2, Shoreline = 4, Upland = 8
+        }
+
+        private readonly byte[] _protection;
+        internal bool PreserveUplands { get; }
+        internal float UplandPosition { get; }
+        internal long UplandProtectionUnits { get; private set; }
+        internal long AdditionalUplandProtectionUnits { get; private set; }
+        internal long DrainageProtectionUnits { get; private set; }
+        internal long RidgeProtectionUnits { get; private set; }
+        internal long ShorelineProtectionUnits { get; private set; }
+        internal Protection ProtectionAt(int i) => (Protection)_protection[i];
+
+        internal static readonly Color32 PROTECTED = new(104, 67, 151, 255);
+        internal static readonly Color32 GENTLE = new(47, 133, 69, 255);
+        internal static readonly Color32 INTERIOR = new(173, 206, 132, 255);
+        internal static readonly Color32 UNRESOLVED = new(125, 125, 125, 255);
+        internal static readonly Color32 OTHER = new(194, 187, 171, 255);
+        internal static readonly Color32 CANDIDATE = new(201, 140, 39, 255);
+        internal static readonly Color32 PRIORITY = new(255, 222, 79, 255);
+        internal static readonly Color32 DRAINAGE = new(24, 113, 204, 255);
+        internal static readonly Color32 RIDGE = new(100, 54, 150, 255);
+        internal static readonly Color32 UPLAND = new(67, 45, 99, 255);
+        internal static readonly Color32 SHORELINE = new(150, 83, 44, 255);
+        internal static readonly Color32 LOW_SCORE = new(173, 46, 36, 255);
+        internal static readonly Color32 MID_SCORE = new(233, 174, 44, 255);
+        internal static readonly Color32 HIGH_SCORE = new(34, 128, 65, 255);
 
         private readonly byte[] _class;
         private readonly float[] _rise, _score;
@@ -48,7 +72,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long GentleWithoutPositionUnits { get; private set; }
         internal long LargestPriorityUnits { get; private set; }
         internal long UnreachedEvidenceUnits { get; private set; }
-        internal long ResultBytes => 13L * _class.LongLength;
+        internal long ResultBytes => 14L * _class.LongLength;
 
         internal Classification ClassAt(int i) => (Classification)_class[i];
         internal float RiseAt(int i) => _rise[i];
@@ -57,15 +81,18 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long AreaUnits(Classification kind) => _units[(int)kind];
 
         private ValleyExpansionPotential(TerrainContours input, float gradePercent,
-            float riseScale, float scoreCutoff, float minimumArea)
+            float riseScale, float scoreCutoff, float minimumArea, bool preserveUplands, float uplandPosition)
         {
             Input = input;
             GradePercent = gradePercent;
             RiseScale = riseScale;
             ScoreCutoff = scoreCutoff;
             MinimumArea = minimumArea;
+            PreserveUplands = preserveUplands;
+            UplandPosition = uplandPosition;
             var n = checked(input.Morphology.Width * input.Morphology.Depth);
             _class = new byte[n];
+            _protection = new byte[n];
             _rise = new float[n];
             _score = new float[n];
             _component = new int[n];
@@ -77,9 +104,9 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var m = input.Morphology;
             var g = m.Input.Grid;
-            // 13 retained, 1 evidence, 4 queue; margin for managed allocation and
+            // 14 retained, 1 evidence, 4 queue; margin for managed allocation and
             // four pixel arrays plus four RGBA32 textures at publication.
-            return checked(24L * m.Width * m.Depth
+            return checked(25L * m.Width * m.Depth
                 + 48L * g.PreviewWidth * g.PreviewDepth + 32L * 1024L * 1024L);
         }
 
@@ -115,20 +142,29 @@ namespace Game.Editor.WorldEditorV2.Data
                 || Input.IsCoastalFringe(i) && Input.IsCoastalFringe(j);
         }
 
-        private bool ProtectedBarrier(int i, TerrainMorphology.Cell b)
+        private Protection GetProtection(int i, TerrainMorphology.Cell b)
         {
+            var flags = Protection.None;
+            if (Input.IsPrimaryFloor(i) || Input.IsTributaryFloor(i))
+                flags |= Protection.Drainage;
             if (b.Kind == TerrainMorphology.Landform.RidgeOrSummit || Input.RidgeAt(i) != 0)
-                return true;
+                flags |= Protection.Ridge;
+
             var coast = Input.Coast;
-            // Preserve actual steep/unresolved inland frontage; propagated
-            // datum alone is not a shoreline. For ocean retain applied
-            // non-gentle profiles and unregistered frontage, not sea-level edits.
-            if (float.IsFinite(Input.Morphology.InlandShoreHeightAt(i))
-                && coast.InlandKindAt(i) == CoastalMorphology.InlandShoreKind.SteepOrUnresolved)
-                return true;
             var c = coast.GetCell(i);
-            return c.Frontage && (c.CrossingIndex < 0 || (c.CoastKind != 1 && c.CoastKind != 4));
+            if ((float.IsFinite(Input.Morphology.InlandShoreHeightAt(i))
+                    && coast.InlandKindAt(i) == CoastalMorphology.InlandShoreKind.SteepOrUnresolved)
+                || (c.Frontage && (c.CrossingIndex < 0 || (c.CoastKind != 1 && c.CoastKind != 4))))
+                flags |= Protection.Shoreline;
+
+            var p = Input.ValleyPositionAt(i);
+            if (PreserveUplands && float.IsFinite(p) && p >= UplandPosition)
+                flags |= Protection.Upland;
+
+            return flags;
         }
+
+        internal double GradeAt(int i) => Grade(i, Input.Morphology.GetCell(i));
 
         private double Grade(int i, TerrainMorphology.Cell b)
         {
@@ -163,9 +199,16 @@ namespace Game.Editor.WorldEditorV2.Data
                 if ((i & 65535) == 0) Progress("Register original terrain evidence", 0.24d * i / _class.Length);
                 var b = m.GetCell(i);
                 if (b.LandUnits == 0) continue;
-                if (ProtectedBarrier(i, b) || Input.IsPrimaryFloor(i) || Input.IsTributaryFloor(i))
+                var protection = GetProtection(i, b);
+                _protection[i] = (byte)protection;
+                if (protection != Protection.None)
                 {
                     _class[i] = (byte)Classification.Protected;
+                    if ((protection & Protection.Drainage) != 0) DrainageProtectionUnits += b.LandUnits;
+                    if ((protection & Protection.Ridge) != 0) RidgeProtectionUnits += b.LandUnits;
+                    if ((protection & Protection.Shoreline) != 0) ShorelineProtectionUnits += b.LandUnits;
+                    if ((protection & Protection.Upland) != 0) UplandProtectionUnits += b.LandUnits;
+                    if (protection == Protection.Upland) AdditionalUplandProtectionUnits += b.LandUnits;
                     continue;
                 }
                 var grade = Grade(i, b);
@@ -228,7 +271,8 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 if ((i & 65535) == 0) Progress("Register connected lower hillside starts", start + 0.08d * i / n);
                 if (!Input.IsConnectedBottom(i)
-                    || ProtectedBarrier(i, Input.Morphology.GetCell(i))) continue;
+                    || (ProtectionAt(i) & (Protection.Ridge | Protection.Shoreline | Protection.Upland)) != 0)
+                    continue;
                 for (var dir = 0; dir < 4; dir++)
                 {
                     var j = Neighbour(i, dir);
@@ -329,12 +373,34 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidOperationException("Expansion review does not account for all terrestrial area.");
         }
 
-        private static Color32 RegionColour(int id)
+        internal static Color32 AllocationColour(Classification kind) => kind switch
         {
-            var h = unchecked((uint)id * 2654435761u);
-            h ^= h >> 16;
-            return new Color32((byte)(90 + (h & 127)),
-                (byte)(90 + ((h >> 8) & 127)), (byte)(90 + ((h >> 16) & 127)), 235);
+            Classification.Protected => PROTECTED,
+            Classification.Gentle => GENTLE,
+            Classification.Interior => INTERIOR,
+            Classification.Unresolved => UNRESOLVED,
+            Classification.Other => OTHER,
+            Classification.Candidate => CANDIDATE,
+            Classification.Priority => PRIORITY,
+            _ => default
+        };
+
+        private static Color32 SuitabilityColour(float score)
+        {
+            var s = Mathf.Clamp01(score);
+            return s <= 0.5f
+                ? (Color32)Color.Lerp(LOW_SCORE, MID_SCORE, 2f * s)
+                : (Color32)Color.Lerp(MID_SCORE, HIGH_SCORE, 2f * s - 1f);
+        }
+
+        private static Color32 ProtectionColour(Protection flags)
+        {
+            // One visible colour per cell; full overlapping reasons in Sample.
+            if ((flags & Protection.Drainage) != 0) return DRAINAGE;
+            if ((flags & Protection.Ridge) != 0) return RIDGE;
+            if ((flags & Protection.Shoreline) != 0) return SHORELINE;
+            if ((flags & Protection.Upland) != 0) return UPLAND;
+            return default;
         }
 
         private Color32[][] MakePreviews()
@@ -350,44 +416,33 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (!m.IsPreviewLand(p)) continue;
                 var i = m.PreviewCell(p % g.PreviewWidth, p / g.PreviewWidth);
                 var kind = ClassAt(i);
-                var gentle = Input.Coast.GetCell(i).Kind == TerrainMorphology.Landform.CoastalLowland
-                    ? COAST_GENTLE : GENTLE;
-                result[0][p] = kind switch
-                {
-                    Classification.Protected => PROTECTED,
-                    Classification.Gentle => gentle,
-                    Classification.Interior => INTERIOR,
-                    Classification.Unresolved => UNRESOLVED,
-                    Classification.Other => OTHER,
-                    Classification.Candidate => CANDIDATE,
-                    Classification.Priority => PRIORITY,
-                    _ => default
-                };
+                result[0][p] = AllocationColour(kind);
                 if (kind == Classification.Candidate || kind == Classification.Priority)
-                    result[1][p] = (Color32)Color.Lerp(LOW_RISE, HIGH_RISE, Mathf.Clamp01(_rise[i] / RiseScale));
-                if (kind == Classification.Priority) result[2][p] = RegionColour(_component[i]);
-                if (kind == Classification.Gentle)
-                {
-                    result[2][p] = gentle;
-                    result[3][p] = gentle;
-                }
-                else if (kind == Classification.Protected) result[3][p] = PROTECTED;
-                else if (kind == Classification.Unresolved) result[3][p] = UNRESOLVED;
+                    result[1][p] = SuitabilityColour(_score[i]);
+                if (kind == Classification.Protected)
+                    result[2][p] = ProtectionColour(ProtectionAt(i));
+                else if (kind == Classification.Unresolved)
+                    result[2][p] = UNRESOLVED;
+                if (kind == Classification.Priority) result[3][p] = PRIORITY;
+                else if (kind == Classification.Gentle) result[3][p] = GENTLE;
             }
             return result;
         }
 
         internal static ValleyExpansionPotential Build(TerrainContours input,
             float gradePercent, float riseScale, float scoreCutoff, float minimumArea,
-            out Color32[][] pixels)
+            bool preserveUplands, float uplandPosition, out Color32[][] pixels)
         {
             if (!float.IsFinite(gradePercent) || gradePercent < 1f || gradePercent > 15f
                 || !float.IsFinite(riseScale) || riseScale < 5f || riseScale > 200f
                 || !float.IsFinite(scoreCutoff) || scoreCutoff < .05f || scoreCutoff > .95f
                 || !float.IsFinite(minimumArea) || minimumArea < .01f || minimumArea > 2f)
                 throw new ArgumentOutOfRangeException(nameof(gradePercent), "Invalid expansion review settings.");
+            if (!float.IsFinite(uplandPosition) || uplandPosition < MIN_UPLAND_POSITION
+                || uplandPosition > MAX_UPLAND_POSITION)
+                throw new ArgumentOutOfRangeException(nameof(uplandPosition));
             var watch = Stopwatch.StartNew();
-            var result = new ValleyExpansionPotential(input, gradePercent, riseScale, scoreCutoff, minimumArea);
+            var result = new ValleyExpansionPotential(input, gradePercent, riseScale, scoreCutoff, minimumArea, preserveUplands, uplandPosition);
             var evidence = new byte[result._class.Length];
             var queue = new int[result._class.Length];
             result.RegisterEvidence();
