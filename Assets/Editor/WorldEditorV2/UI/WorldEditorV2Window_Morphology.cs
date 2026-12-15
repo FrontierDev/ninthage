@@ -118,21 +118,39 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!string.IsNullOrEmpty(_morphologyError)) EditorGUILayout.HelpBox(_morphologyError, MessageType.Warning);
             using (new EditorGUI.DisabledScope(IsBusy || !ConditioningCurrent || HasFeatureDraft || error != null || EditorApplication.isPlayingOrWillChangePlaymode))
                 if (HydrologyButton(_morphology == null ? "Analyse terrain morphology" : "Reanalyse terrain morphology")) QueueMorphology();
-            DrawCoastalMorphologyControls();
-            DrawElevationTargetControls();
         }
-        private void DrawMorphologyLegend()
+        private void DrawMorphologyMapNavigation(float width)
         {
-            if (_morphologyView >= 8 && !ElevationTargetsCurrent || _morphologyView >= 6 && !CoastalMorphologyCurrent)
+            if (_morphologyView >= 8 || _morphologyView >= 6 && !CoastalMorphologyCurrent)
                 _morphologyView = 0;
-            var options = new string[ElevationTargetsCurrent ? 12 : CoastalMorphologyCurrent ? 8 : 6];
+            var options = new string[CoastalMorphologyCurrent ? 8 : 6];
             Array.Copy(MORPHOLOGY_VIEWS, options, 6);
             if (CoastalMorphologyCurrent) Array.Copy(COASTAL_MORPHOLOGY_VIEWS, 0, options, 6, 2);
-            if (ElevationTargetsCurrent) Array.Copy(ELEVATION_TARGET_VIEWS, 0, options, 8, 4);
-            var previousView = _morphologyView;
-            _morphologyView = EditorGUILayout.Popup(Math.Clamp(_morphologyView, 0, options.Length - 1),
-                options, GUILayout.Width(_inspectorContentWidth));
-            if (previousView != _morphologyView) _targetProfileSelection = -1;
+            var next = EditorGUILayout.Popup(Math.Clamp(_morphologyView, 0, options.Length - 1),
+                options, GUILayout.Width(width));
+            if (next == _morphologyView) return;
+            _morphologyView = next;
+            _targetProfileSelection = -1;
+            _hydrologySetupGroup = next >= 6 ? SETUP_COASTAL : SETUP_MORPHOLOGY;
+            ResetInspectorScroll();
+            Repaint();
+        }
+
+        private void DrawMorphologyReview()
+        {
+            DrawInspectorHeading("Terrain review");
+            DrawInspectorMetric("Regions", (_morphologyView >= 6 && CoastalMorphologyCurrent
+                ? _coastalMorphology.RegionCount : _morphology.RegionCount).ToString("N0"));
+            HydrologyCaption("Select a map using the pinned selector above. Click a location, then select Sample for terrain evidence.");
+            if (HydrologyButton("Open sample inspector"))
+            {
+                _hydrologyControlPage = 2;
+                ResetInspectorScroll();
+            }
+        }
+
+        private void DrawMorphologyLegend()
+        {
             using (new EditorGUI.DisabledScope(!ValleysCurrent || _valleyOverlay == null))
                 _showMorphologyAxes = EditorGUILayout.ToggleLeft("Show valley axes for comparison", _showMorphologyAxes);
             if (ShowingElevationTargets) { DrawElevationTargetLegend(); return; }
@@ -190,6 +208,17 @@ namespace Game.Editor.WorldEditorV2.UI
         }
         private void DrawMorphologySample()
         {
+            if (ShowingElevationTargets)
+            {
+                DrawElevationTargetSample();
+                _showTargetMorphologyDetails = EditorGUILayout.Foldout(
+                    _showTargetMorphologyDetails, "Underlying landform and coastal details", true);
+                if (!_showTargetMorphologyDetails || _morphologySelection < 0)
+                {
+                    DrawClearTargetSelection();
+                    return;
+                }
+            }
             DrawInspectorHeading("Morphology cell");
             if (_morphologySelection < 0) { HydrologyCaption("Click a cell to inspect it."); return; }
             var cell = _morphology.GetCell(_morphologySelection); var g = _morphology.Input.Grid;
@@ -226,7 +255,6 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawInspectorMetric("Region elevation", $"{region.MinHeight:F1}–{region.MaxHeight:F1} m");
             }
             if (_morphologyView >= 6) DrawCoastalMorphologySample();
-            if (ShowingElevationTargets) DrawElevationTargetSample();
             if (HydrologyButton("Clear morphology selection"))
             {
                 _morphologySelection = -1;
@@ -268,7 +296,6 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Estimated / preview", $"{TerrainMorphology.EstimatedWorkingBytes(m.Input.Grid) / (1024d * 1024d * 1024d):F2} GiB / {24d * m.Input.Grid.PreviewWidth * m.Input.Grid.PreviewDepth / (1024d * 1024d):N1} MiB");
             HydrologyCaption("Ridges require two-sided land crest evidence; position is relative to a local plane. Raw deviation describes neighbourhood relief.");
             DrawCoastalMorphologyDiagnostics();
-            DrawElevationTargetDiagnostics();
         }
     }
 }

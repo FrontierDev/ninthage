@@ -245,7 +245,7 @@ namespace Game.Editor.WorldEditorV2.Data
             return checked(48L * morphology.Width * morphology.Depth
                 + 96L * network.SelectedSamples + 128L * network.SegmentCount
                 + 128L * TerrainMorphology.MAX_REGIONS
-                + 24L * g.PreviewWidth * g.PreviewDepth + 128L * 1024L * 1024L);
+                + 32L * g.PreviewWidth * g.PreviewDepth + 128L * 1024L * 1024L);
         }
 
         internal static string AdmissionError(TerrainMorphology morphology,
@@ -604,22 +604,88 @@ namespace Game.Editor.WorldEditorV2.Data
             if (!double.IsFinite(MinTarget)) MinTarget = MaxTarget = 0d;
         }
 
+        internal static readonly Color32 ELEVATION_LOW = new(111, 58, 25, 255);
+        internal static readonly Color32 ELEVATION_MID = new(205, 137, 43, 255);
+        internal static readonly Color32 ELEVATION_HIGH = new(250, 225, 160, 255);
+        internal static readonly Color32 CHANGE_CUT = new(192, 65, 36, 255);
+        internal static readonly Color32 CHANGE_ZERO = new(211, 209, 195, 220);
+        internal static readonly Color32 CHANGE_FILL = new(112, 62, 165, 255);
+        internal static readonly Color32 REVIEW_EXCEEDED = new(191, 36, 116, 255);
+        internal static readonly Color32 REVIEW_WITHIN = new(101, 157, 90, 180);
+        internal static readonly Color32 SEAM_NONE = new(181, 181, 169, 180);
+        internal static readonly Color32 SEAM_SMALL = new(239, 177, 52, 255);
+        internal static readonly Color32 SEAM_LARGE = new(131, 41, 143, 255);
+        internal const double SEAM_TOLERANCE = 0.01d;
+        internal const double SEAM_COLOUR_LIMIT = 5d;
+
         private Color32 ElevationColour(double elevation)
         {
             var t = MaxTarget > MinTarget
-                ? Mathf.Clamp01((float)((elevation - MinTarget) / (MaxTarget - MinTarget))) : 0.5f;
-            var low = new Color32(62,147,177,235);
-            var middle = new Color32(190,213,144,235);
-            var high = new Color32(171,101,70,235);
-            return t <= 0.5f ? Color32.Lerp(low, middle, t * 2f)
-                : Color32.Lerp(middle, high, (t - 0.5f) * 2f);
+                ? (float)Math.Sqrt(Math.Clamp((elevation - MinTarget) / (MaxTarget - MinTarget), 0d, 1d))
+                : 0.5f;
+            return t <= 0.5f ? Color32.Lerp(ELEVATION_LOW, ELEVATION_MID, t * 2f)
+                : Color32.Lerp(ELEVATION_MID, ELEVATION_HIGH, (t - 0.5f) * 2f);
         }
 
         private Color32 ChangeColour(double delta)
         {
-            var neutral = new Color32(216,216,200,190);
-            var end = delta < 0d ? new Color32(202,80,53,235) : new Color32(50,133,216,235);
-            return Color32.Lerp(neutral, end, Mathf.Clamp01((float)(Math.Abs(delta) / Applied.ReviewLimit)));
+            return Color32.Lerp(CHANGE_ZERO, delta < 0d ? CHANGE_CUT : CHANGE_FILL,
+                Mathf.Clamp01((float)(Math.Abs(delta) / Applied.ReviewLimit)));
+        }
+
+        private static Color32 SeamColour(double excess)
+        {
+            if (!double.IsFinite(excess)) return default;
+            if (excess <= SEAM_TOLERANCE) return SEAM_NONE;
+            return Color32.Lerp(SEAM_SMALL, SEAM_LARGE,
+                Mathf.Clamp01((float)(excess / SEAM_COLOUR_LIMIT)));
+        }
+
+        internal double MaximumSeamExcess(int index, out int neighbour,
+            out double heightJump, out double gradeAllowance)
+        {
+            neighbour = -1;
+            heightJump = gradeAllowance = double.NaN;
+            var target = _target[index];
+            if (!double.IsFinite(target)) return double.NaN;
+
+            var a = Morphology.GetCell(index);
+            var w = Morphology.Width;
+            var d = Morphology.Depth;
+            var x = index % w;
+            var z = index / w;
+            var best = double.NegativeInfinity;
+            var bestIndex = -1;
+            var bestJump = double.NaN;
+            var bestAllowance = double.NaN;
+
+            void Consider(int j, int direction)
+            {
+                if (!double.IsFinite(_target[j]) || !Morphology.CanConnect(index, j, direction))
+                    return;
+                var b = Morphology.GetCell(j);
+                var dx = b.LandX - a.LandX;
+                var dz = b.LandZ - a.LandZ;
+                var allowance = Applied.Grade * Math.Sqrt(dx * dx + dz * dz);
+                var jump = Math.Abs(_target[j] - target);
+                var excess = Math.Max(0d, jump - allowance);
+                if (excess < best || excess == best && j >= bestIndex) return;
+                best = excess;
+                bestIndex = j;
+                bestJump = jump;
+                bestAllowance = allowance;
+            }
+
+            if (x + 1 < w) Consider(index + 1, 0);
+            if (z + 1 < d) Consider(index + w, 1);
+            if (x > 0) Consider(index - 1, 2);
+            if (z > 0) Consider(index - w, 3);
+
+            if (bestIndex < 0) return double.NaN;
+            neighbour = bestIndex;
+            heightJump = bestJump;
+            gradeAllowance = bestAllowance;
+            return best;
         }
 
         private Color32[][] MakePreviews()
@@ -627,7 +693,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var g = Morphology.Input.Grid;
             var pw = g.PreviewWidth;
             var pd = g.PreviewDepth;
-            var pixels = new Color32[4][];
+            var pixels = new Color32[5][];
             for (var v = 0; v < pixels.Length; v++) pixels[v] = new Color32[checked(pw * pd)];
             for (var z = 0; z < pd; z++)
             {
@@ -641,8 +707,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     pixels[1][p] = ElevationColour(_target[i]);
                     var delta = _target[i] - Morphology.GetCell(i).MeanHeight;
                     pixels[2][p] = ChangeColour(delta);
-                    pixels[3][p] = Math.Abs(delta) > Applied.ReviewLimit
-                        ? new Color32(211,57,153,235) : new Color32(89,169,116,165);
+                    pixels[3][p] = Math.Abs(delta) > Applied.ReviewLimit ? REVIEW_EXCEEDED : REVIEW_WITHIN;
+                    pixels[4][p] = SeamColour(MaximumSeamExcess(i, out _, out _, out _));
                 }
             }
 

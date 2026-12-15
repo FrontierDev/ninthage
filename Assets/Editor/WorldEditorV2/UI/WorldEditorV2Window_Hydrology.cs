@@ -131,7 +131,17 @@ namespace Game.Editor.WorldEditorV2.UI
         private void HydrologyClick(double x, double z, double metresPerPoint)
         {
             if (!CanInspectHydrology) return;
-            if (ShowingMorphology) { InspectMorphology(x, z); return; }
+            if (ShowingMorphology)
+            {
+                InspectMorphology(x, z);
+                if (ShowingElevationTargets)
+                {
+                    _hydrologyControlPage = 2;
+                    ResetInspectorScroll();
+                    Repaint();
+                }
+                return;
+            }
             if (ShowingValleys) { InspectValley(x, z, metresPerPoint); return; }
             if (ShowingRunoffMap) { InspectRunoffSample(x, z); return; }
             if (ShowingConditionedMap)
@@ -230,6 +240,20 @@ namespace Game.Editor.WorldEditorV2.UI
             Marker(_drainageSelection, "Sample", Color.white);
         }
 
+        private const int SETUP_DRAINAGE = 0, SETUP_TREATMENTS = 1, SETUP_CONDITIONING = 2,
+            SETUP_RUNOFF = 3, SETUP_VALLEYS = 4, SETUP_MORPHOLOGY = 5,
+            SETUP_COASTAL = 6, SETUP_TARGETS = 7;
+
+        private static readonly string[] HYDROLOGY_SETUP_GROUPS =
+        {
+            "1. Drainage / depression inventory", "2. Depression treatments",
+            "3. Local conditioning", "4. Climate-weighted runoff",
+            "5. Valley identification", "6. Terrain morphology",
+            "7. Coastal morphology", "8. Target elevations"
+        };
+
+        private int _hydrologySetupGroup = SETUP_DRAINAGE;
+
         private static readonly string[] HYDROLOGY_CONTROL_PAGES = { "Setup", "Review", "Sample" };
         private static readonly string[] HYDROLOGY_DIAGNOSTIC_PAGES = { "Drainage", "Treatments" };
         private int _hydrologyControlPage, _hydrologyDiagnosticPage;
@@ -277,28 +301,66 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawHydrologyInspectorNavigation(float width)
         {
             if (_drainageFields != null) DrawCombinedHydrologyMapSelector(width);
-            var control = _inspectorTab == 0;
-            var page = control ? _hydrologyControlPage : _hydrologyDiagnosticPage;
-            var selected = GUILayout.Toolbar(page, control ? HYDROLOGY_CONTROL_PAGES : HYDROLOGY_DIAGNOSTIC_PAGES,
+
+            if (ShowingElevationTargets) DrawTargetViewNavigation(width);
+            else if (ShowingMorphology) DrawMorphologyMapNavigation(width);
+
+            if (_inspectorTab == 0)
+            {
+                var selected = GUILayout.Toolbar(_hydrologyControlPage, HYDROLOGY_CONTROL_PAGES,
+                    GUILayout.Width(width));
+                if (selected != _hydrologyControlPage)
+                {
+                    _hydrologyControlPage = selected;
+                    ResetInspectorScroll();
+                }
+                if (_hydrologyControlPage == 0)
+                {
+                    var next = EditorGUILayout.Popup(_hydrologySetupGroup, HYDROLOGY_SETUP_GROUPS,
+                        GUILayout.Width(width));
+                    if (next != _hydrologySetupGroup)
+                    {
+                        _hydrologySetupGroup = next;
+                        ResetInspectorScroll();
+                    }
+                }
+                return;
+            }
+
+            if (ShowingElevationTargets) return; // diagnostics directly belongs to target result
+            var diagnostic = GUILayout.Toolbar(_hydrologyDiagnosticPage, HYDROLOGY_DIAGNOSTIC_PAGES,
                 GUILayout.Width(width));
-            if (selected == page) return;
-            if (control) _hydrologyControlPage = selected;
-            else _hydrologyDiagnosticPage = selected;
+            if (diagnostic == _hydrologyDiagnosticPage) return;
+            _hydrologyDiagnosticPage = diagnostic;
             ResetInspectorScroll();
         }
 
         private void DrawHydrologyControls()
         {
-            DrawHydrologyLegend();
             switch (_hydrologyControlPage)
             {
-                case 0: DrawHydrologySetup(); break;
-                case 1: DrawDepressionInventoryControls(); break;
-                case 2: DrawHydrologySample(); break;
+                case 0:
+                    DrawHydrologySetup();
+                    break;
+                case 1:
+                    DrawHydrologyLegend();
+                    if (ShowingElevationTargets)
+                        DrawElevationTargetReview();
+                    else if (ShowingMorphology)
+                        DrawMorphologyReview();
+                    else if (ShowingValleys || ShowingRunoffMap || ShowingConditionedMap)
+                        HydrologyCaption("Click the map to inspect a sample, then use Sample.");
+                    else
+                        DrawDepressionInventoryControls();
+                    break;
+                case 2:
+                    DrawHydrologyLegend();
+                    DrawHydrologySample();
+                    break;
             }
         }
 
-        private void DrawHydrologySetup()
+        private void DrawDrainageSetup()
         {
             HydrologyCaption("Analyse drainage, build the inventory, then propose treatments. No elevations or water classes are changed.");
             DrawInspectorHeading("1. Drainage");
@@ -322,11 +384,21 @@ namespace Game.Editor.WorldEditorV2.UI
                 || EditorApplication.isPlayingOrWillChangePlaymode))
                 if (HydrologyButton(_depressionInventory == null ? "Build inventory" : "Rebuild inventory"))
                     QueueDepressionInventory();
-            DrawTreatmentControls();
-            DrawConditioningControls();
-            DrawRunoffControls();
-            DrawValleyControls();
-            DrawMorphologyControls();
+        }
+
+        private void DrawHydrologySetup()
+        {
+            switch (_hydrologySetupGroup)
+            {
+                case SETUP_DRAINAGE: DrawDrainageSetup(); break;
+                case SETUP_TREATMENTS: DrawTreatmentControls(); break;
+                case SETUP_CONDITIONING: DrawConditioningControls(); break;
+                case SETUP_RUNOFF: DrawRunoffControls(); break;
+                case SETUP_VALLEYS: DrawValleyControls(); break;
+                case SETUP_MORPHOLOGY: DrawMorphologyControls(); break;
+                case SETUP_COASTAL: DrawCoastalMorphologyControls(); break;
+                case SETUP_TARGETS: DrawElevationTargetControls(); break;
+            }
         }
 
         private void DrawHydrologyLegend()
@@ -460,6 +532,11 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawHydrologyDiagnostics()
         {
+            if (ShowingElevationTargets)
+            {
+                DrawElevationTargetDiagnostics();
+                return;
+            }
             if (_hydrologyDiagnosticPage == 0) DrawDrainageDiagnostics();
             else
             {
