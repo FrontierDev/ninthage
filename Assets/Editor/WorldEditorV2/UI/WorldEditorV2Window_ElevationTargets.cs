@@ -53,8 +53,13 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawTargetViewNavigation(float width)
         {
-            DrawTargetViewButton("Valley form", "Measured transverse valley morphology and actual band boundaries", 15, width);
+            DrawTargetViewButton("Reconstructed valleys", "Reconciled banks following terrain and drainage association", 15, width);
             var half = Mathf.Max(1f, (width - 4f) * 0.5f);
+            using (new EditorGUILayout.HorizontalScope(GUILayout.Width(width)))
+            {
+                DrawTargetViewButton("Raw transects", "Independent sparse transverse terrain observations", 16, half);
+                DrawTargetViewButton("Relative height", "Signed height above associated selected drainage reference", 17, half);
+            }
             using (new EditorGUILayout.HorizontalScope(GUILayout.Width(width)))
             {
                 DrawTargetViewButton("Original profiles", "Original longitudinal valley elevations; no fit", 8, half);
@@ -181,17 +186,14 @@ namespace Game.Editor.WorldEditorV2.UI
             HydrologyCaption("Measures gentle ground on the original terrain only.");
             _targetWidthCells = Mathf.RoundToInt((float)(MorphologyField("Original usable-width diagnostic (m)",
                 _targetWidthCells * 32d, 64d, 256d) / 32d));
-            _targetSpanCells = Mathf.RoundToInt((float)(MorphologyField("Maximum along-valley band length (m)",
-                _targetSpanCells * 32d, 256d, 1024d) / 32d));
-            _targetSpanCells = Math.Clamp(_targetSpanCells, 8, 32);
-            HydrologyCaption("Usable width measures original terrain only. Band length partitions reaches and does not set lateral valley width.");
+            HydrologyCaption("Usable width measures original terrain only. Stations are 96 m apart, banks use a 384 m reconciliation window and profiles search up to 2 km per side; valley width is not fixed.");
 
             if (_elevationTargets != null && !ElevationTargetsCurrent
                 && ReferenceEquals(_elevationTargets.Morphology, _morphology)
                 && ReferenceEquals(_elevationTargets.Coast, _coastalMorphology)
                 && ReferenceEquals(_elevationTargets.Network, _valleys))
             {
-                DrawInspectorMetric("Applied width / band length", $"{_elevationTargets.Applied.WidthCells * 32} / {_elevationTargets.Applied.SpanCells * 32} m");
+                DrawInspectorMetric("Applied usable-width diagnostic", $"{_elevationTargets.Applied.WidthCells * 32} m");
                 DrawInspectorMetric("Applied gentle-grade diagnostic", $"{_elevationTargets.Applied.GradePercent:F2}%");
                 if (HydrologyButton("Use applied analysis settings"))
                 {
@@ -275,17 +277,32 @@ namespace Game.Editor.WorldEditorV2.UI
                     HydrologyCaption("Only numerical fits; rejected components do not remove the valley form. Click for area, height and gain.");
                     break;
                 case 15:
-                    DrawInspectorHeading("Measured valley form");
+                    DrawInspectorHeading("Reconstructed valley envelope");
                     DrawSidebarMarker(TerrainElevationTargets.FORM_AXIS, "Original valley axis", _inspectorContentWidth);
-                    DrawSidebarMarker(TerrainElevationTargets.FORM_OUTLINE, "Detected enclosing wall / shoulder", _inspectorContentWidth);
-                    DrawSidebarMarker(TerrainElevationTargets.FORM_OPEN, "Open or unresolved extent", _inspectorContentWidth);
-                    DrawSidebarMarker(TerrainElevationTargets.FORM_BAND, "Along-valley band boundary", _inspectorContentWidth);
-                    DrawSidebarMarker(TerrainElevationTargets.FORM_MARGIN, "Internal band margin (reference only)", _inspectorContentWidth);
-                    DrawSidebarMarker(TerrainElevationTargets.FORM_FLOOR, "Measured low floor", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.FORM_OUTLINE, "Observed enclosing wall / shoulder", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.FORM_OPEN, "Open / unresolved boundary", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.FORM_FLOOR, "Low floor", _inspectorContentWidth);
                     DrawSidebarMarker(TerrainElevationTargets.FORM_SHELF, "Raised gentle shelf", _inspectorContentWidth);
                     DrawSidebarMarker(TerrainElevationTargets.FORM_SIDE, "Lower valley side", _inspectorContentWidth);
                     DrawSidebarMarker(TerrainElevationTargets.FORM_COAST, "Matched-mouth coastal continuation", _inspectorContentWidth);
-                    HydrologyCaption("Click a valley or its measured envelope to inspect the actual left/right terrain profile. Blue without coloured land is an unsupported reference. Grey is not a detected wall. No elevation fitting has run.");
+                    HydrologyCaption("Bank widths reconciled along each actual reach, then constrained by terrain and connected drainage. Grey is not a confirmed wall. Internal terrace bands and fitting are suspended.");
+                    break;
+                case 16:
+                    DrawInspectorHeading("Raw transverse observations");
+                    DrawSidebarMarker(TerrainElevationTargets.RAW_LINE, "Observed transect", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.FORM_OUTLINE, "Raw detected wall shoulder", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.FORM_OPEN, "Raw unresolved extent", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.FORM_AXIS, "Original valley axis", _inspectorContentWidth);
+                    HydrologyCaption("Sparse observations before reconciliation; lines are not proposed valley footprints. Click a transect for raw versus reconstructed bank widths.");
+                    break;
+                case 17:
+                    DrawInspectorHeading("Drainage-relative elevation");
+                    DrawSidebarMarker(TerrainElevationTargets.REL_NEGATIVE, "−32 m or lower", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.REL_ZERO, "0 m", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.REL_32, "+32 m", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.REL_128, "+128 m or higher", _inspectorContentWidth);
+                    DrawSidebarMarker(TerrainElevationTargets.REL_UNASSOCIATED, "No selected drainage reference", _inspectorContentWidth);
+                    HydrologyCaption("Signed 32 m land mean minus original height of first selected downstream axis node reached by representative native receiver path. Not water depth or a native HAND raster. Negative values may reveal axis/scale mismatch.");
                     break;
             }
             HydrologyCaption("Read-only proposal — no terrain has been modified.");
@@ -294,23 +311,27 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawTerraceSummary(TerrainElevationTargets t)
         {
             double Area(long units) => t.Morphology.AreaFromUnits(units);
-            DrawInspectorMetric("Measured envelope", $"{Area(t.EnvelopeUnits):N3} km²");
+            DrawInspectorMetric("Reconstructed envelope", $"{Area(t.EnvelopeUnits):N3} km²");
             DrawInspectorMetric("Low floor / shelves", $"{Area(t.EnvelopeFloorUnits):N3} / {Area(t.EnvelopeShelfUnits):N3} km²");
             DrawInspectorMetric("Lower sides / matched coast", $"{Area(t.EnvelopeSideUnits):N3} / {Area(t.EnvelopeCoastalUnits):N3} km²");
             DrawInspectorMetric("Axis-only reference area", $"{Area(t.AxisReferenceUnits):N3} km²");
             DrawInspectorMetric("Disconnected sweep discarded", $"{Area(t.DisconnectedSweepUnits):N3} km²");
-            DrawInspectorMetric("Axis cells measured / unsupported", $"{t.ClaimedAxisCells:N0} / {t.UnclaimedAxisCells:N0}");
-            DrawInspectorMetric("Measured / invalid stations", $"{t.SectionCount:N0} / {t.InvalidSections:N0}");
+            DrawInspectorMetric("Axis cells reconstructed / reference-only", $"{t.ClaimedAxisCells:N0} / {t.UnclaimedAxisCells:N0}");
+            DrawInspectorMetric("Sparse valid / invalid stations", $"{t.SectionCount:N0} / {t.InvalidSections:N0}");
             DrawInspectorMetric("Both / one / no walls", $"{t.TwoWallSections:N0} / {t.OneWallSections:N0} / {t.NoWallSections:N0}");
             DrawInspectorMetric("Search limit / mismatch sides", $"{t.LimitSides:N0} / {t.MismatchSides:N0}");
             DrawInspectorMetric("Matched sandy/sheltered mouth reaches", t.MatchedOceanReaches.ToString("N0"));
-            DrawInspectorMetric("Unresolved profile bridges", t.SkippedBridges.ToString("N0"));
-            DrawInspectorMetric("Longitudinal bands", t.BandCount.ToString("N0"));
-            DrawInspectorMetric("Band margin (reference)", $"{Area(t.MarginUnits):N3} km²");
+            DrawInspectorMetric("Skipped swept spans / edges", t.SkippedBridges.ToString("N0"));
+            DrawInspectorMetric("Drainage-associated / unassociated area",
+                $"{Area(t.AssociatedUnits):N3} / {Area(t.UnassociatedUnits):N3} km²");
+            DrawInspectorMetric("Negative relative-height area", $"{Area(t.NegativeRelativeUnits):N3} km²");
+            DrawInspectorMetric("Reconstructed / clipped stations",
+                $"{t.ReconstructedStations:N0} / {t.ClippedStations:N0}");
+            DrawInspectorMetric("Unresolved junction sweeps", t.UnresolvedJunctions.ToString("N0"));
             DrawInspectorMetric("Original width-supported area", $"{Area(t.UsableBeforeUnits):N3} km²");
             DrawInspectorMetric("Original connected usable regions", t.UsableBeforeComponents.ToString("N0"));
             DrawInspectorMetric("Modified area", $"{Area(t.ModifiedUnits):N3} km²");
-            HydrologyCaption("Wall detection, open profiles and band geometry must be accepted before terrace fitting. The original terrain is unchanged.");
+            HydrologyCaption("Review the reconstructed envelope against raw observations and original terrain. Elevation fitting is suspended.");
         }
 
         private void DrawElevationTargetReview()
@@ -318,9 +339,9 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorHeading("Valley geometry review");
             DrawTerraceSummary(_elevationTargets);
             DrawInspectorHeading("How to review");
-            HydrologyCaption("Zoom into a branching inland valley. Compare the blue axis, red measured wall and grey unresolved extent to the original relief.");
-            HydrologyCaption("Click the axis or measured envelope to see its actual transverse profile and independent bank widths. Inspect a narrow gorge, broad valley, confluence, shelf and matched ocean mouth.");
-            HydrologyCaption("Orange boundaries are longitudinal band divisions, not fitted terrace steps. Elevation fitting is suspended.");
+            HydrologyCaption("Inspect reconstructed valleys at local zoom, including branching reaches and unresolved boundaries.");
+            HydrologyCaption("Compare raw transects and relative height at the same locations. Inspect original contributing area and depression-fill evidence where angular axes remain.");
+            HydrologyCaption("Inspect raw and reconstructed bank widths at narrow, broad, one-sided and coastal sections. Elevation fitting is suspended.");
             if (HydrologyButton("Edit analysis settings"))
             {
                 _hydrologySetupGroup = SETUP_TARGETS;
@@ -346,8 +367,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 HydrologyCaption("No reliable bearing or connected land at this station.");
                 return;
             }
-            DrawInspectorMetric("Left extent / stop", $"{s.LeftWidth:F1} m / {s.LeftStop}");
-            DrawInspectorMetric("Right extent / stop", $"{s.RightWidth:F1} m / {s.RightStop}");
+            DrawInspectorMetric("Raw left extent / stop", $"{s.LeftWidth:F1} m / {s.LeftStop}");
+            DrawInspectorMetric("Raw right extent / stop", $"{s.RightWidth:F1} m / {s.RightStop}");
+            DrawInspectorMetric("Reconstructed left / right",
+                $"{t.LeftBank(slot):F1} / {t.RightBank(slot):F1} m");
             DrawInspectorMetric("Observed left / right", $"{s.LeftObserved:F1} / {s.RightObserved:F1} m");
             DrawInspectorMetric("Full measured extent", $"{s.LeftWidth + s.RightWidth:F1} m");
             HydrologyCaption("Wall/Crest means enclosing-rise evidence. Other stops are open, unresolved or a barrier, not a detected wall. Extent is not a playable width.");
@@ -378,8 +401,8 @@ namespace Game.Editor.WorldEditorV2.UI
             if (Event.current.type == EventType.Repaint)
             {
                 EditorGUI.DrawRect(rect, new Color(0.10f, 0.10f, 0.10f, 0.5f));
-                var left = X(-s.LeftWidth);
-                var right = X(s.RightWidth);
+                var left = X(-t.LeftBank(slot));
+                var right = X(t.RightBank(slot));
                 EditorGUI.DrawRect(new Rect(left, rect.y, right - left, rect.height),
                     new Color(0.45f, 0.62f, 0.36f, 0.20f));
                 Handles.BeginGUI();
@@ -397,12 +420,15 @@ namespace Game.Editor.WorldEditorV2.UI
                         stop == TerrainElevationTargets.SideStop.Wall || stop == TerrainElevationTargets.SideStop.Crest;
                     Marker(-s.LeftWidth, Wall(s.LeftStop) ? Color.red : Color.gray);
                     Marker(s.RightWidth, Wall(s.RightStop) ? Color.red : Color.gray);
+                    var bank = new Color(0.25f, 0.8f, 0.65f);
+                    Marker(-t.LeftBank(slot), bank);
+                    Marker(t.RightBank(slot), bank);
                     Marker(0d, new Color(0.15f, 0.55f, 0.95f));
                 }
                 finally { Handles.EndGUI(); }
             }
             HydrologyCaption($"Left {lo:F0} m — axis 0 — right {hi:F0} m; height {min:F1}–{max:F1} m.");
-            HydrologyCaption("Grey terrain: observed 32 m land means. Green shading: proposed extent. Blue: actual axis. Red: detected wall shoulder. Grey vertical: unresolved/open extent.");
+            HydrologyCaption("Grey terrain: observed 32 m means. Red/grey markers: raw wall/open extent. Turquoise markers and green shading: reconciled, terrain-clipped banks. Blue: geometric reference (at most 16 m from actual axis, same analysis cell).");
         }
 
         private void DrawElevationTargetSample()
@@ -413,11 +439,11 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 HydrologyCaption(_morphologyView == 8
                     ? "Click a coloured valley axis to inspect its longitudinal profile."
-                    : "Click a location on the map to inspect its proposed elevation.");
+                    : "Click a location on the map to inspect its original terrain.");
                 return;
             }
 
-            if (_morphologyView == 15)
+            if (_morphologyView >= 15 && _morphologyView <= 17)
             {
                 var target = _elevationTargets;
                 var index = _morphologySelection;
@@ -425,10 +451,20 @@ namespace Game.Editor.WorldEditorV2.UI
                 var form = target.FormAt(index);
                 DrawInspectorMetric("Valley form", form.ToString());
                 DrawInspectorMetric("Existing mean", $"{cell.Existing:F2} m");
-                var station = cell.AxisSlot >= 0 ? cell.AxisSlot : target.FormAxisSlot(index);
-                if (target.FormBand(index) > 0 && form != TerrainElevationTargets.ValleyForm.AxisReference)
-                    DrawInspectorMetric("Longitudinal band ID", target.FormBand(index).ToString());
-                DrawTransverseProfile(target, station);
+                var relative = target.RelativeHeight(index);
+                DrawInspectorMetric("Drainage-relative height", float.IsFinite(relative) ? $"{relative:F2} m" : "Unassociated");
+                var drainage = target.DrainageAxisSlot(index);
+                if (drainage >= 0)
+                {
+                    var reference = target.GetSample(drainage);
+                    DrawInspectorMetric("Downstream reference reach / station", $"{reference.SegmentID} / {reference.Offset + 1}");
+                    DrawInspectorMetric("Reference original elevation", $"{reference.Existing:F2} m");
+                }
+                var station = _morphologyView == 16 ? target.RawStation(index)
+                    : _morphologyView == 17 ? drainage
+                    : cell.AxisSlot >= 0 ? cell.AxisSlot : target.FormAxisSlot(index);
+                if (station < 0 && cell.AxisSlot >= 0) station = cell.AxisSlot;
+                DrawTransverseProfile(target, target.StationForSlot(station));
                 return;
             }
 
@@ -436,55 +472,24 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Candidate surface", c.Kind.ToString());
             var t = _elevationTargets;
             var selected = _morphologySelection;
-            var role = t.RoleAt(selected);
             DrawInspectorMetric("Valley form", t.FormAt(selected).ToString());
             var sourceSlot = t.FormAxisSlot(selected);
             if (sourceSlot >= 0)
             {
                 var source = t.GetSample(sourceSlot);
-                var band = t.GetSample(t.FormBand(selected) - 1);
                 DrawInspectorMetric("Associated valley / rank", $"{source.SegmentID} / {_valleys.GetSegment(source.SegmentID).Kind}");
-                DrawInspectorMetric("Band anchor / ID", $"{band.Distance:F1} m / {t.FormBand(selected)}");
-                DrawInspectorMetric("Internal transition margin", t.IsBandMargin(selected) ? "Yes" : "No");
                 var coastCell = t.Coast.GetCell(selected);
                 if (t.FormAt(selected) == TerrainElevationTargets.ValleyForm.Coastal)
                     DrawInspectorMetric("Applied coast kind", coastCell.CoastKind == 4 ? "Sheltered" : "Sandy-like");
             }
-            DrawInspectorMetric("Terrace role", role.ToString());
             DrawInspectorMetric("Width-supported gentle cell", t.UsableAt(selected) ? "Yes" : "No");
-            var id = t.TerraceIDAt(selected);
-            if (id > 0)
-            {
-                var terrace = t.GetTerrace(id);
-                DrawInspectorHeading($"Terrace #{id}");
-                DrawInspectorMetric("Floor elevation", $"{terrace.Height:F2} m");
-                DrawInspectorMetric("Fitted band ID", (terrace.BandAnchorSlot + 1).ToString());
-                DrawInspectorMetric("Actual floor extent (X / Z)",
-                    $"{(terrace.MaxX - terrace.MinX + 1) * 32} / {(terrace.MaxZ - terrace.MinZ + 1) * 32} m");
-                DrawInspectorMetric("Floor / transition area",
-                    $"{t.Morphology.AreaFromUnits(terrace.FloorUnits):N4} / {t.Morphology.AreaFromUnits(terrace.TransitionUnits):N4} km²");
-                DrawInspectorMetric("Usable area gained", $"{t.Morphology.AreaFromUnits(terrace.GainUnits):N4} km²");
-                DrawInspectorMetric("Cut / fill proxy", $"{terrace.Cut:N0} / {terrace.Fill:N0} m³");
-            }
-            else if (role == TerrainElevationTargets.TerraceRole.Rejected)
-                DrawInspectorMetric("Band fit disposition", t.RejectionAt(selected).ToString());
             if (c.Kind != TerrainElevationTargets.Surface.None)
             {
                 DrawInspectorMetric("Held by", c.Held == TerrainElevationTargets.Hold.None ? "Not held" : c.Held.ToString());
                 DrawInspectorMetric("Local grade before / after", float.IsFinite(c.BeforeGrade) && float.IsFinite(c.AfterGrade)
                     ? $"{100d * c.BeforeGrade:F2}% / {100d * c.AfterGrade:F2}%" : "N/A");
             }
-            if (double.IsFinite(c.Target))
-            {
-                DrawInspectorMetric("Existing mean", $"{c.Existing:F2} m");
-                DrawInspectorMetric("Proposed height", $"{c.Target:F2} m");
-                var delta = c.Target - c.Existing;
-                DrawInspectorMetric("Required change", delta < 0d ? $"Cut {Math.Abs(delta):F2} m"
-                    : delta > 0d ? $"Fill {delta:F2} m" : "No change");
-                DrawInspectorMetric("Warning", c.Review ? "Exceeds threshold" : "Within threshold");
-            }
-            else
-                HydrologyCaption("This location has no proposed broad surface. Existing land or water is unchanged.");
+            DrawInspectorMetric("Existing mean", $"{c.Existing:F2} m");
 
             if (_morphologyView == 12)
             {
@@ -520,10 +525,8 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Valley / sample", $"{sample.SegmentID} / {sample.Offset + 1} of {segment.Count}");
             DrawInspectorMetric("Distance from reach start", $"{sample.Distance:F1} m");
             DrawInspectorMetric("Axis existing / unchanged reference", $"{sample.Existing:F2} / {sample.Target:F2} m");
-            DrawInspectorMetric("Axis signed cut / fill", $"{sample.Target - sample.Existing:+0.00;-0.00;0.00} m");
             DrawInspectorMetric("Downstream / reference", $"{segment.DownstreamID} / {profile.EndAnchor}");
             DrawInspectorMetric("Reference elevation", $"{profile.EndHeight:F2} m");
-            DrawInspectorMetric("Largest axis change", $"{profile.MaxChange:F2} m");
             DrawElevationProfilePlot(segment, profile, sample.Offset);
             HydrologyCaption("Original canonical heights only; fitting suspended.");
         }
