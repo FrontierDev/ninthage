@@ -9,14 +9,55 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal sealed class TerrainElevationTargets
     {
-        internal const double DEFAULT_GRADE_PERCENT = 2d;
+        internal const double DEFAULT_GRADE_PERCENT = 4d;
         internal const double DEFAULT_REVIEW_LIMIT = 10d;
         internal const double DEFAULT_CHANGE_LIMIT = 20d;
-        internal const int DEFAULT_WIDTH_CELLS = 4;
-        internal const int DEFAULT_SPAN_CELLS = 16;
+        internal const int DEFAULT_WIDTH_CELLS = 8;
+        internal const int DEFAULT_SPAN_CELLS = 32;
         internal const double DEFAULT_TRANSITION_PERCENT = 25d;
         private const int TRANSITION_CELLS = 4;
-        private const double GROW_HEIGHT_BAND = 8d;
+        private const double BAND_RELIEF = 8d, AXIS_SMOOTH_RADIUS = 128d;
+        private const int MAX_FIT_SIDE = 128;
+        private const byte OUTER_EDGE = 1, BAND_EDGE = 2, BAND_MARGIN = 4;
+
+        internal enum ValleyForm : byte
+        {
+            None, MainFloor, Shelf, LowerSide, Coastal
+        }
+
+        private readonly int[] _formAxis, _bandBySlot;
+        private readonly byte[] _form, _formEdges;
+
+        internal long EnvelopeUnits { get; private set; }
+        internal long UnclaimedFormUnits { get; private set; }
+        internal long EnvelopeFloorUnits { get; private set; }
+        internal long EnvelopeShelfUnits { get; private set; }
+        internal long EnvelopeSideUnits { get; private set; }
+        internal long EnvelopeCoastalUnits { get; private set; }
+        internal long MarginUnits { get; private set; }
+        internal int ClaimedAxisCells { get; private set; }
+        internal int UnclaimedAxisCells { get; private set; }
+        internal int BandCount { get; private set; }
+        internal int BandComponents { get; private set; }
+        internal int DeferredSmall { get; private set; }
+        internal int DeferredLarge { get; private set; }
+
+        internal ValleyForm FormAt(int index) => _formAxis[index] != 0
+            ? (ValleyForm)_form[index] : ValleyForm.None;
+        internal int FormAxisSlot(int index) => _formAxis[index] - 1;
+        internal int FormBand(int index) => _formAxis[index] == 0 ? 0
+            : _bandBySlot[_formAxis[index] - 1];
+        internal bool IsBandMargin(int index) => (_formEdges[index] & BAND_MARGIN) != 0;
+
+        private bool SameFormBand(int a, int b)
+            => FormBand(a) == FormBand(b)
+                && (FormAt(a) == ValleyForm.Shelf) == (FormAt(b) == ValleyForm.Shelf);
+
+        private bool FormFloor(int i)
+        {
+            var kind = FormAt(i);
+            return kind != ValleyForm.None && kind != ValleyForm.LowerSide && !IsBandMargin(i);
+        }
 
         internal enum Surface : byte
         {
@@ -143,19 +184,19 @@ namespace Game.Editor.WorldEditorV2.Data
         internal double MaxTarget { get; private set; }
 
         internal enum TerraceRole : byte { None, Natural, Floor, Transition, Rejected }
-        internal enum Rejection : byte { None, HeightInterval, UsableGain }
+        internal enum Rejection : byte { None, HeightInterval, UsableGain, TooSmall, WorkspaceLimit }
 
         internal readonly struct Terrace
         {
-            internal readonly int ID, Seed, MinX, MinZ, MaxX, MaxZ;
+            internal readonly int ID, BandAnchorSlot, MinX, MinZ, MaxX, MaxZ;
             internal readonly double Height, Cut, Fill;
             internal readonly long FloorUnits, TransitionUnits, GainUnits;
 
-            internal Terrace(int id, int seed, int minX, int minZ, int maxX, int maxZ,
+            internal Terrace(int id, int bandAnchorSlot, int minX, int minZ, int maxX, int maxZ,
                 double height, double cut, double fill, long floorUnits, long transitionUnits, long gainUnits)
             {
                 ID = id;
-                Seed = seed;
+                BandAnchorSlot = bandAnchorSlot;
                 MinX = minX;
                 MinZ = minZ;
                 MaxX = maxX;
@@ -174,8 +215,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly List<Terrace> _terraces = new();
 
         internal int TerraceCount => _terraces.Count;
-        internal int AttemptedSeeds { get; private set; }
-        internal int RejectedSeeds { get; private set; }
+        internal int AttemptedBands { get; private set; }
+        internal int RejectedBands { get; private set; }
         internal long NaturalUnits { get; private set; }
         internal long FloorUnits { get; private set; }
         internal long TransitionUnits { get; private set; }
@@ -220,7 +261,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly Profile[] _profiles;
         private readonly long[] _areaBySurface = new long[5];
 
-        internal long ResultBytes => 32L * _canonical.Length + 33L * _axis.Length
+        internal long ResultBytes => 36L * _canonical.Length + 39L * _axis.Length
             + 48L * _profiles.Length + 4L * _profilePreview.Length
             + 96L * _terraces.Capacity + 40L;
 
@@ -250,6 +291,10 @@ namespace Game.Editor.WorldEditorV2.Data
             _terraceRole = new byte[n];
             _rejection = new byte[n];
             _usable = new byte[n];
+            _formAxis = new int[n];
+            _bandBySlot = new int[count];
+            _form = new byte[n];
+            _formEdges = new byte[n];
             Array.Fill(_beforeGrade, float.NaN);
             Array.Fill(_afterGrade, float.NaN);
             Array.Fill(_newExcess, float.NaN);
@@ -287,9 +332,9 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static long EstimatedWorkingBytes(TerrainMorphology morphology, ValleyNetwork network)
         {
             var g = morphology.Input.Grid;
-            return checked(176L * morphology.Width * morphology.Depth
+            return checked(208L * morphology.Width * morphology.Depth
                 + 96L * network.SelectedSamples + 128L * network.SegmentCount
-                + 48L * g.PreviewWidth * g.PreviewDepth + 128L * 1024L * 1024L);
+                + 56L * g.PreviewWidth * g.PreviewDepth + 128L * 1024L * 1024L);
         }
 
         internal static string AdmissionError(TerrainMorphology morphology,
@@ -441,6 +486,372 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        private void BuildBandStations()
+        {
+            var smooth = new float[_canonical.Length];
+            var maximum = Applied.SpanCells * (double)TerrainMorphology.CELL_SIZE;
+            var minimum = Math.Min(512d, maximum * 0.5d);
+            for (var id = 1; id <= Network.SegmentCount; id++)
+            {
+                if ((id & 255) == 0) Progress("Register valley bands", 0.345d);
+                var s = Network.GetSegment(id);
+                var first = s.First;
+                var end = first + s.Count - 1;
+                _distance[first] = 0d;
+                for (var p = first + 1; p <= end; p++)
+                {
+                    if ((p & 65535) == 0) Progress("Measure valley reaches", 0.345d);
+                    _distance[p] = _distance[p - 1] + EdgeLength(_canonical[p - 1], _canonical[p]);
+                }
+
+                var lo = first;
+                var hi = first;
+                double sum = 0d;
+                for (var p = first; p <= end; p++)
+                {
+                    if ((p & 65535) == 0) Progress("Read local valley relief", 0.345d);
+                    while (hi <= end && _distance[hi] <= _distance[p] + AXIS_SMOOTH_RADIUS)
+                        sum += _existing[hi++];
+                    while (lo < hi && _distance[lo] < _distance[p] - AXIS_SMOOTH_RADIUS)
+                        sum -= _existing[lo++];
+                    smooth[p] = (float)(sum / (hi - lo));
+                }
+
+                var anchor = end;
+                for (var p = end; p >= first; p--)
+                {
+                    if ((p & 65535) == 0) Progress("Partition along valley", 0.345d);
+                    var length = _distance[anchor] - _distance[p];
+                    if (length >= maximum
+                        || length >= minimum && Math.Abs((double)smooth[p] - smooth[anchor]) >= BAND_RELIEF)
+                        anchor = p;
+                    _bandBySlot[p] = anchor + 1;
+                }
+            }
+        }
+
+        private bool LowEvidence(int i, int scale)
+        {
+            var v = Morphology.GetScale(i, scale);
+            return v.Valid && v.RelativeHeight <= -Morphology.Applied.MinimumRelief * (1 << scale)
+                && v.Position <= -Morphology.Applied.PositionStrength;
+        }
+
+        private ValleyForm EligibleForm(int i)
+        {
+            var b = Morphology.GetCell(i);
+            if (!b.HasConnectedLand || b.LandUnits == 0) return ValleyForm.None;
+            var c = Coast.GetCell(i);
+            if (c.Kind == TerrainMorphology.Landform.ValleyLowland) return ValleyForm.MainFloor;
+            if (c.Kind == TerrainMorphology.Landform.CoastalLowland)
+                return c.CoastKind == 1 || c.CoastKind == 4 ? ValleyForm.Coastal : ValleyForm.None;
+
+            if (!float.IsFinite(b.SlopeDegrees) || b.SlopeDegrees > Morphology.Applied.GentleDegrees)
+                return ValleyForm.None;
+            if (c.Kind == TerrainMorphology.Landform.Plain && (LowEvidence(i, 1) || LowEvidence(i, 2)))
+                return ValleyForm.MainFloor;
+            if (c.Kind == TerrainMorphology.Landform.ElevatedBench && LowEvidence(i, 2))
+                return ValleyForm.Shelf;
+            if (c.Kind == TerrainMorphology.Landform.ValleySide && (LowEvidence(i, 1) || LowEvidence(i, 2)))
+                return ValleyForm.LowerSide;
+            return ValleyForm.None;
+        }
+
+        private int FormNeighbour(int i, int direction)
+        {
+            var w = Morphology.Width;
+            var x = i % w;
+            var z = i / w;
+            return direction switch
+            {
+                0 => x + 1 < w ? i + 1 : -1,
+                1 => z + 1 < Morphology.Depth ? i + w : -1,
+                2 => x > 0 ? i - 1 : -1,
+                3 => z > 0 ? i - w : -1,
+                _ => -1
+            };
+        }
+
+        private void BuildValleyEnvelope()
+        {
+            BuildBandStations();
+            var n = _form.Length;
+            var cost = new double[n];
+            Array.Fill(cost, double.PositiveInfinity);
+            var heap = new EnvelopeHeap(cost, _formAxis);
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Admit valley landforms", 0.35d + 0.035d * i / n);
+                var form = EligibleForm(i);
+                _form[i] = (byte)form;
+                if (_axis[i] == 0) continue;
+                if (form == ValleyForm.None)
+                {
+                    UnclaimedAxisCells++;
+                    continue;
+                }
+                ClaimedAxisCells++;
+                cost[i] = 0d;
+                _formAxis[i] = _axis[i];
+                heap.PushOrDecrease(i);
+            }
+
+            var maxGrade = Math.Tan(Morphology.Applied.GentleDegrees * Math.PI / 180d);
+            var popped = 0;
+            while (heap.Count > 0)
+            {
+                if ((popped++ & 65535) == 0)
+                    Progress("Trace connected valley envelopes", 0.385d + 0.08d * popped / n);
+                var i = heap.Pop();
+                var a = Morphology.GetCell(i);
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = FormNeighbour(i, dir);
+                    if (j < 0 || _form[j] == 0 || !Morphology.CanConnect(i, j, dir)) continue;
+                    var b = Morphology.GetCell(j);
+                    var dx = b.LandX - a.LandX;
+                    var dz = b.LandZ - a.LandZ;
+                    var length = Math.Sqrt(dx * dx + dz * dz);
+                    var relief = Math.Abs((double)b.MeanHeight - a.MeanHeight);
+                    if (length <= 0d || relief > maxGrade * length) continue;
+                    var side = _form[j] == (byte)ValleyForm.LowerSide || _form[j] == (byte)ValleyForm.Shelf;
+                    var next = cost[i] + length * (side ? 1.5d : 1d) + 4d * relief;
+                    if (next > cost[j] || next == cost[j] && _formAxis[i] >= _formAxis[j]) continue;
+                    cost[j] = next;
+                    _formAxis[j] = _formAxis[i];
+                    heap.PushOrDecrease(j);
+                }
+            }
+            // cost/heap are operation scratch; not retained as a second result.
+        }
+
+        private void MarkValleyBoundaries(int[] queue)
+        {
+            var n = _form.Length;
+            var bands = new byte[_canonical.Length];
+            var tail = 0;
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Trace enclosing slopes and internal bands", 0.47d);
+                if (_form[i] == 0) continue;
+                var units = Morphology.GetCell(i).LandUnits;
+                if (_formAxis[i] == 0)
+                {
+                    UnclaimedFormUnits += units;
+                    continue;
+                }
+                EnvelopeUnits += units;
+                switch (FormAt(i))
+                {
+                    case ValleyForm.MainFloor: EnvelopeFloorUnits += units; break;
+                    case ValleyForm.Shelf: EnvelopeShelfUnits += units; break;
+                    case ValleyForm.LowerSide: EnvelopeSideUnits += units; break;
+                    case ValleyForm.Coastal: EnvelopeCoastalUnits += units; break;
+                }
+                var band = FormBand(i) - 1;
+                if (bands[band] == 0)
+                {
+                    bands[band] = 1;
+                    BandCount++;
+                }
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = FormNeighbour(i, dir);
+                    if (j < 0 || _formAxis[j] == 0 || !Morphology.CanConnect(i, j, dir))
+                    {
+                        _formEdges[i] |= OUTER_EDGE;
+                        continue;
+                    }
+                    // Lower-side class is context; only actual longitudinal or shelf
+                    // boundaries create internal terrace transitions.
+                    if (!SameFormBand(i, j)) _formEdges[i] |= BAND_EDGE;
+                }
+                if ((_formEdges[i] & BAND_EDGE) == 0) continue;
+                _formEdges[i] |= BAND_MARGIN;
+                queue[tail++] = i;
+            }
+            // One inward cardinal layer on each bank of the actual band boundary.
+            // Iterate only original boundary vertices, not newly marked neighbours.
+            for (var p = 0; p < tail; p++)
+            {
+                if ((p & 65535) == 0) Progress("Reserve internal transition margins", 0.48d);
+                var i = queue[p];
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = FormNeighbour(i, dir);
+                    if (j < 0 || _formAxis[j] == 0 || !SameFormBand(i, j)
+                        || !Morphology.CanConnect(i, j, dir)) continue;
+                    _formEdges[j] |= BAND_MARGIN;
+                }
+            }
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Measure internal transition margins", 0.49d);
+                if (IsBandMargin(i)) MarginUnits += Morphology.GetCell(i).LandUnits;
+            }
+        }
+
+        private sealed class EnvelopeHeap
+        {
+            private readonly double[] _cost;
+            private readonly int[] _source, _heap, _position;
+            internal int Count { get; private set; }
+
+            internal EnvelopeHeap(double[] cost, int[] source)
+            {
+                _cost = cost;
+                _source = source;
+                _heap = new int[cost.Length];
+                _position = new int[cost.Length];
+            }
+
+            private bool Less(int a, int b)
+            {
+                if (_cost[a] != _cost[b]) return _cost[a] < _cost[b];
+                if (_source[a] != _source[b]) return _source[a] < _source[b];
+                return a < b;
+            }
+
+            private void Put(int pos, int vertex)
+            {
+                _heap[pos] = vertex;
+                _position[vertex] = pos + 1;
+            }
+
+            internal void PushOrDecrease(int vertex)
+            {
+                var pos = _position[vertex] - 1;
+                if (pos < 0) pos = Count++;
+                while (pos > 0)
+                {
+                    var parent = (pos - 1) / 2;
+                    if (!Less(vertex, _heap[parent])) break;
+                    Put(pos, _heap[parent]);
+                    pos = parent;
+                }
+                Put(pos, vertex);
+            }
+
+            internal int Pop()
+            {
+                var result = _heap[0];
+                var last = _heap[--Count];
+                _position[result] = 0;
+                if (Count == 0) return result;
+                var pos = 0;
+                while (2 * pos + 1 < Count)
+                {
+                    var child = 2 * pos + 1;
+                    if (child + 1 < Count && Less(_heap[child + 1], _heap[child])) child++;
+                    if (!Less(_heap[child], last)) break;
+                    Put(pos, _heap[child]);
+                    pos = child;
+                }
+                Put(pos, last);
+                return result;
+            }
+        }
+
+        private readonly struct BandComponent
+        {
+            internal readonly int First, Count, Start, MinX, MinZ, MaxX, MaxZ, BandAnchorSlot;
+
+            internal BandComponent(int first, int count, int start, int minX, int minZ,
+                int maxX, int maxZ, int bandAnchorSlot)
+            {
+                First = first;
+                Count = count;
+                Start = start;
+                MinX = minX;
+                MinZ = minZ;
+                MaxX = maxX;
+                MaxZ = maxZ;
+                BandAnchorSlot = bandAnchorSlot;
+            }
+        }
+
+        private void MarkFailedBand(int[] members, BandComponent component, Rejection reason)
+        {
+            for (var p = component.First; p < component.First + component.Count; p++)
+            {
+                var i = members[p];
+                _terraceRole[i] = (byte)TerraceRole.Rejected;
+                _rejection[i] = (byte)reason;
+            }
+        }
+
+        private void FitValleyBands(double[] lower, byte[] gentle, int[] members)
+        {
+            var n = _surface.Length;
+            var w = Morphology.Width;
+            var seen = new byte[n];
+            var components = new List<BandComponent>();
+            var tail = 0;
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Collect irregular valley band floors", 0.50d + 0.05d * i / n);
+                if (seen[i] != 0 || !Editable(i) || !FormFloor(i)) continue;
+                var first = tail;
+                var minX = i % w;
+                var maxX = minX;
+                var minZ = i / w;
+                var maxZ = minZ;
+                seen[i] = 1;
+                members[tail++] = i;
+                for (var head = first; head < tail; head++)
+                {
+                    if ((head & 65535) == 0) Progress("Collect irregular valley band floors", 0.50d + 0.05d * i / n);
+                    var j = members[head];
+                    var x = j % w;
+                    var z = j / w;
+                    minX = Math.Min(minX, x);
+                    maxX = Math.Max(maxX, x);
+                    minZ = Math.Min(minZ, z);
+                    maxZ = Math.Max(maxZ, z);
+                    for (var dir = 0; dir < 4; dir++)
+                    {
+                        var k = FormNeighbour(j, dir);
+                        if (k < 0 || seen[k] != 0 || !Editable(k) || !FormFloor(k)
+                            || !SameFormBand(j, k) || !Morphology.CanConnect(j, k, dir)) continue;
+                        seen[k] = 1;
+                        members[tail++] = k;
+                    }
+                }
+
+                BandComponents++;
+                var component = new BandComponent(first, tail - first, i, minX, minZ, maxX, maxZ, FormBand(i) - 1);
+                if (component.Count < Applied.WidthCells * Applied.WidthCells)
+                {
+                    DeferredSmall++;
+                    MarkFailedBand(members, component, Rejection.TooSmall);
+                }
+                else if (maxX - minX + 1 > MAX_FIT_SIDE || maxZ - minZ + 1 > MAX_FIT_SIDE)
+                {
+                    DeferredLarge++;
+                    MarkFailedBand(members, component, Rejection.WorkspaceLimit);
+                }
+                else components.Add(component);
+            }
+
+            components.Sort((a, b) =>
+            {
+                var c = b.Count.CompareTo(a.Count);
+                return c != 0 ? c : a.Start.CompareTo(b.Start);
+            });
+            var planner = new TerracePlanner(this, lower, gentle);
+            for (var p = 0; p < components.Count; p++)
+            {
+                if ((p & 15) == 0)
+                    Progress("Fit connected valley bands", 0.55d + 0.23d * p / Math.Max(1, components.Count));
+                var component = components[p];
+                AttemptedBands++;
+                var reason = planner.TryBand(members, component);
+                if (reason == Rejection.None) continue;
+                RejectedBands++;
+                MarkFailedBand(members, component, reason);
+            }
+        }
+
         private static void MarkWide(byte[] gentle, byte[] wide, int[] difference,
             int[] row, int width, int depth, int m, bool reportProgress, double progress)
         {
@@ -560,23 +971,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (_hold[i] == 0) _hold[i] = (byte)Hold.Natural;
                 NaturalUnits += Morphology.GetCell(i).LandUnits;
             }
-            var planner = new TerracePlanner(this, lower, gentle);
-            var seed = Applied.WidthCells + 2;
-            var stride = Applied.WidthCells;
-            for (var pass = 0; pass < 2; pass++)
-            {
-                var offset = pass == 0 ? 0 : stride / 2;
-                for (var z = offset; z + seed <= d; z += stride)
-                {
-                    var progress = 0.35d + 0.43d * (pass + z / (double)d) / 2d;
-                    Progress("Search and fit terraces", progress);
-                    for (var x = offset; x + seed <= w; x += stride)
-                    {
-                        if (((x - offset) / stride & 255) == 0) Progress("Search and fit terraces", progress);
-                        planner.TrySeed(x, z);
-                    }
-                }
-            }
+            BuildValleyEnvelope();
+            MarkValleyBoundaries(queue);
+            FitValleyBands(lower, gentle, queue);
             FillGentle(gentle, 0.785d);
             MarkWide(gentle, _usable, difference, row, w, d, Applied.WidthCells, true, 0.79d);
             MeasureWide(_usable, queue, 0.795d, out var after, out var afterCount, out var afterLargest);
@@ -589,14 +986,13 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             private readonly TerrainElevationTargets _owner;
             private readonly TerrainMorphology _morphology;
-            private readonly int _worldWidth, _worldDepth, _m, _seed, _span, _side;
+            private readonly int _worldWidth, _worldDepth, _m, _side;
             private readonly double[] _lower;
             private readonly byte[] _gentle;
             private readonly int[] _steps, _queue, _heap, _position, _difference, _row;
             private readonly double[] _distance, _plan, _breaks;
             private readonly byte[] _before, _after, _beforeWide, _afterWide;
             private int _x0, _z0, _width, _depth, _n, _heapCount;
-            private int _floorX0, _floorZ0, _floorX1, _floorZ1;
             private double _height;
             private long _gain;
 
@@ -607,11 +1003,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 _worldWidth = _morphology.Width;
                 _worldDepth = _morphology.Depth;
                 _m = owner.Applied.WidthCells;
-                _seed = _m + 2;
-                _span = owner.Applied.SpanCells;
                 _lower = lower;
                 _gentle = gentle;
-                _side = _span + 2 * (TRANSITION_CELLS + 2 * _m + 2);
+                _side = MAX_FIT_SIDE + 2 * (TRANSITION_CELLS + 2 * _m + 2);
                 var count = checked(_side * _side);
                 _steps = new int[count];
                 _queue = new int[count];
@@ -656,81 +1050,19 @@ namespace Game.Editor.WorldEditorV2.Data
             private double Original(int i) => _morphology.GetCell(i).MeanHeight;
             private double Current(int i) => _owner.HeightOrExisting(i, _morphology.GetCell(i).MeanHeight);
 
-            private bool CanSeed(int sx, int sz)
+            private void Setup(BandComponent component)
             {
-                for (var z = sz; z < sz + _seed; z++)
-                for (var x = sx; x < sx + _seed; x++)
-                    if (!Free(z * _worldWidth + x)) return false;
-                return true;
-            }
-
-            private void Setup(int sx, int sz)
-            {
-                var inset = (_span - _seed) / 2;
-                _floorX0 = Math.Max(0, sx - inset);
-                _floorZ0 = Math.Max(0, sz - inset);
-                _floorX1 = Math.Min(_worldWidth, _floorX0 + _span);
-                _floorZ1 = Math.Min(_worldDepth, _floorZ0 + _span);
                 var halo = TRANSITION_CELLS + 2 * _m + 2;
-                _x0 = Math.Max(0, _floorX0 - halo);
-                _z0 = Math.Max(0, _floorZ0 - halo);
-                _width = Math.Min(_worldWidth, _floorX1 + halo) - _x0;
-                _depth = Math.Min(_worldDepth, _floorZ1 + halo) - _z0;
+                _x0 = Math.Max(0, component.MinX - halo);
+                _z0 = Math.Max(0, component.MinZ - halo);
+                _width = Math.Min(_worldWidth, component.MaxX + 1 + halo) - _x0;
+                _depth = Math.Min(_worldDepth, component.MaxZ + 1 + halo) - _z0;
                 _n = checked(_width * _depth);
                 Array.Fill(_steps, -1, 0, _n);
                 Array.Fill(_distance, double.PositiveInfinity, 0, _n);
                 Array.Clear(_position, 0, _n);
                 _heapCount = 0;
                 _gain = 0;
-            }
-
-            private bool Grow(int sx, int sz, bool expand, out int tail)
-            {
-                tail = 0;
-                var low = double.NegativeInfinity;
-                var high = double.PositiveInfinity;
-                for (var z = sz; z < sz + _seed; z++)
-                for (var x = sx; x < sx + _seed; x++)
-                {
-                    var i = z * _worldWidth + x;
-                    var p = Local(i);
-                    var h = Original(i);
-                    low = Math.Max(low, h + _lower[i]);
-                    high = Math.Min(high, h + _owner.Applied.ChangeLimit);
-                    _breaks[tail] = h;
-                    _steps[p] = 0;
-                    _queue[tail++] = p;
-                }
-                if (low > high) return false;
-                Array.Sort(_breaks, 0, tail);
-                var reference = 0.5d * (_breaks[(tail - 1) / 2] + _breaks[tail / 2]);
-                var band = Math.Min(GROW_HEIGHT_BAND, _owner.Applied.ChangeLimit);
-                if (!expand) return true;
-                for (var head = 0; head < tail; head++)
-                {
-                    var p = _queue[head];
-                    var i = Global(p);
-                    for (var dir = 0; dir < 4; dir++)
-                    {
-                        var q = Neighbour(p, dir);
-                        if (q < 0 || _steps[q] >= 0) continue;
-                        var j = Global(q);
-                        var x = j % _worldWidth;
-                        var z = j / _worldWidth;
-                        if (x < _floorX0 || x >= _floorX1 || z < _floorZ0 || z >= _floorZ1
-                            || !Free(j) || !_morphology.CanConnect(i, j, dir)) continue;
-                        var h = Original(j);
-                        if (Math.Abs(h - reference) > band) continue;
-                        var a = Math.Max(low, h + _lower[j]);
-                        var b = Math.Min(high, h + _owner.Applied.ChangeLimit);
-                        if (a > b) continue;
-                        low = a;
-                        high = b;
-                        _steps[q] = 0;
-                        _queue[tail++] = q;
-                    }
-                }
-                return true;
             }
 
             private void ReserveTransitions(int floorCount)
@@ -746,7 +1078,8 @@ namespace Game.Editor.WorldEditorV2.Data
                         var q = Neighbour(p, dir);
                         if (q < 0 || _steps[q] >= 0) continue;
                         var j = Global(q);
-                        if (!Free(j) || !_morphology.CanConnect(i, j, dir)) continue;
+                        if (!Free(j) || !_owner.IsBandMargin(j) || _owner.FormAt(j) == ValleyForm.None
+                            || !_morphology.CanConnect(i, j, dir)) continue;
                         _steps[q] = _steps[p] + 1;
                         _queue[tail++] = q;
                     }
@@ -913,7 +1246,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 return comparable && gentle;
             }
 
-            private bool ReviewGain(int sx, int sz)
+            private bool ReviewGain()
             {
                 for (var p = 0; p < _n; p++)
                 {
@@ -923,21 +1256,20 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 MarkWide(_before, _beforeWide, _difference, _row, _width, _depth, _m, false, 0d);
                 MarkWide(_after, _afterWide, _difference, _row, _width, _depth, _m, false, 0d);
-                for (var z = sz + 1; z < sz + 1 + _m; z++)
-                for (var x = sx + 1; x < sx + 1 + _m; x++)
-                    if (_afterWide[Local(z * _worldWidth + x)] == 0) return false;
                 long gain = 0;
+                var newFloor = false;
                 for (var p = 0; p < _n; p++)
                 {
                     if (_beforeWide[p] != 0 && _afterWide[p] == 0) return false;
-                    if (_beforeWide[p] == 0 && _afterWide[p] != 0)
-                        gain += _morphology.GetCell(Global(p)).LandUnits;
+                    if (_beforeWide[p] != 0 || _afterWide[p] == 0) continue;
+                    gain += _morphology.GetCell(Global(p)).LandUnits;
+                    if (_steps[p] == 0) newFloor = true;
                 }
                 _gain = gain;
-                return gain > 0;
+                return gain > 0 && newFloor;
             }
 
-            private void Commit(int sx, int sz)
+            private void Commit(BandComponent component)
             {
                 var id = _owner._terraces.Count + 1;
                 long floor = 0, transition = 0;
@@ -954,6 +1286,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var units = _morphology.GetCell(i).LandUnits;
                     var target = _plan[p];
                     var delta = target - Original(i);
+                    if (_steps[p] > 0 && delta == 0d) continue;
                     var area = _morphology.AreaFromUnits(units) * 1000000d;
                     if (delta < 0d) cut -= delta * area;
                     else fill += delta * area;
@@ -979,38 +1312,24 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 _owner.FloorUnits += floor;
                 _owner.TransitionUnits += transition;
-                _owner._terraces.Add(new Terrace(id, sz * _worldWidth + sx, minX, minZ, maxX, maxZ,
+                _owner._terraces.Add(new Terrace(id, component.BandAnchorSlot, minX, minZ, maxX, maxZ,
                     _height, cut, fill, floor, transition, _gain));
             }
 
-            private Rejection TryFit(int sx, int sz, bool expand)
+            internal Rejection TryBand(int[] members, BandComponent component)
             {
-                Setup(sx, sz);
-                if (!Grow(sx, sz, expand, out var count)) return Rejection.HeightInterval;
-                ReserveTransitions(count);
-                if (!FitHeight(count)) return Rejection.HeightInterval;
-                if (!ReviewGain(sx, sz)) return Rejection.UsableGain;
-                Commit(sx, sz);
-                return Rejection.None;
-            }
-
-            internal void TrySeed(int sx, int sz)
-            {
-                if (!CanSeed(sx, sz)) return;
-                _owner.AttemptedSeeds++;
-                var rejection = TryFit(sx, sz, true);
-                if (rejection == Rejection.None) return;
-                rejection = TryFit(sx, sz, false);
-                if (rejection == Rejection.None) return;
-                _owner.RejectedSeeds++;
-                for (var z = sz; z < sz + _seed; z++)
-                for (var x = sx; x < sx + _seed; x++)
+                Setup(component);
+                for (var p = 0; p < component.Count; p++)
                 {
-                    var i = z * _worldWidth + x;
-                    if (!Free(i)) continue;
-                    _owner._terraceRole[i] = (byte)TerraceRole.Rejected;
-                    _owner._rejection[i] = (byte)rejection;
+                    var local = Local(members[component.First + p]);
+                    _steps[local] = 0;
+                    _queue[p] = local;
                 }
+                ReserveTransitions(component.Count);
+                if (!FitHeight(component.Count)) return Rejection.HeightInterval;
+                if (!ReviewGain()) return Rejection.UsableGain;
+                Commit(component);
+                return Rejection.None;
             }
         }
 
@@ -1243,6 +1562,32 @@ namespace Game.Editor.WorldEditorV2.Data
             _ => default
         };
 
+        internal static readonly Color32 FORM_FLOOR = new(203, 208, 155, 190);
+        internal static readonly Color32 FORM_SHELF = new(158, 187, 131, 215);
+        internal static readonly Color32 FORM_SIDE = new(181, 159, 119, 170);
+        internal static readonly Color32 FORM_COAST = new(146, 202, 175, 215);
+        internal static readonly Color32 FORM_OUTLINE = new(193, 65, 50, 255);
+        internal static readonly Color32 FORM_BAND = new(231, 153, 43, 255);
+        internal static readonly Color32 FORM_MARGIN = new(228, 185, 112, 195);
+        internal static readonly Color32 FORM_AXIS = new(35, 136, 218, 255);
+
+        private Color32 FormColour(int i)
+        {
+            var kind = FormAt(i);
+            if (kind == ValleyForm.None) return default;
+            if ((_formEdges[i] & OUTER_EDGE) != 0) return FORM_OUTLINE;
+            if ((_formEdges[i] & BAND_EDGE) != 0) return FORM_BAND;
+            if (IsBandMargin(i)) return FORM_MARGIN;
+            return kind switch
+            {
+                ValleyForm.MainFloor => FORM_FLOOR,
+                ValleyForm.Shelf => FORM_SHELF,
+                ValleyForm.LowerSide => FORM_SIDE,
+                ValleyForm.Coastal => FORM_COAST,
+                _ => default
+            };
+        }
+
         private Color32 ElevationColour(double elevation)
         {
             var t = MaxTarget > MinTarget
@@ -1287,7 +1632,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var g = Morphology.Input.Grid;
             var pw = g.PreviewWidth;
             var pd = g.PreviewDepth;
-            var pixels = new Color32[7][];
+            var pixels = new Color32[8][];
             for (var v = 0; v < pixels.Length; v++) pixels[v] = new Color32[checked(pw * pd)];
             for (var z = 0; z < pd; z++)
             {
@@ -1297,6 +1642,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var p = z * pw + x;
                     if (!Morphology.IsPreviewLand(p)) continue;
                     var i = Morphology.PreviewCell(x, z);
+                    pixels[7][p] = FormColour(i);
                     if (_surface[i] == 0) continue;
                     pixels[1][p] = ElevationColour(_target[i]);
                     var delta = _target[i] - Morphology.GetCell(i).MeanHeight;
@@ -1308,6 +1654,22 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
             }
 
+            for (var i = 0; i < _form.Length; i++)
+            {
+                if ((i & 65535) == 0) Progress("Register valley boundaries", 0.97d);
+                if (_formAxis[i] == 0 || (_formEdges[i] & (OUTER_EDGE | BAND_EDGE)) == 0) continue;
+                var b = Morphology.GetCell(i);
+                var gx = Math.Clamp((int)Math.Round((b.LandX - g.MinX) / g.Spacing), 0, g.Width - 1);
+                var gz = Math.Clamp((int)Math.Round((b.LandZ - g.MinZ) / g.Spacing), 0, g.Depth - 1);
+                var x = DrainageFields.MapIndex(gx, g.Width, pw);
+                var z = DrainageFields.MapIndex(gz, g.Depth, pd);
+                var p = z * pw + x;
+                if (!Morphology.IsPreviewLand(p) || _formAxis[Morphology.PreviewCell(x, z)] == 0) continue;
+                var outer = (_formEdges[i] & OUTER_EDGE) != 0;
+                if (outer || !pixels[7][p].Equals(FORM_OUTLINE))
+                    pixels[7][p] = outer ? FORM_OUTLINE : FORM_BAND;
+            }
+
             for (var slot = 0; slot < _canonical.Length; slot++)
             {
                 if ((slot & 65535) == 0)
@@ -1316,6 +1678,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var x = DrainageFields.MapIndex(index % g.Width, g.Width, pw);
                 var z = DrainageFields.MapIndex(index / g.Width, g.Depth, pd);
                 var p = z * pw + x;
+                if (Morphology.IsPreviewLand(p)) pixels[7][p] = FORM_AXIS;
                 var previous = _profilePreview[p] - 1;
                 if (previous >= 0 && _canonical[previous] <= index) continue;
                 _profilePreview[p] = slot + 1;
@@ -1361,7 +1724,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 || settings.ChangeLimit > 60d || !double.IsFinite(settings.TransitionPercent)
                 || settings.TransitionPercent < 10d || settings.TransitionPercent > 45d
                 || settings.WidthCells < 2 || settings.WidthCells > 8
-                || settings.SpanCells < Math.Max(8, settings.WidthCells + 2) || settings.SpanCells > 32)
+                || settings.SpanCells < 8 || settings.SpanCells > 32)
                 throw new ArgumentOutOfRangeException(nameof(settings));
             var error = AdmissionError(morphology, coast, network);
             if (error != null) throw new InvalidOperationException(error);
