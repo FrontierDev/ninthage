@@ -26,7 +26,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private ValleyTerraceProposal _terraces;
         private string _terraceError;
-        private float _terraceStep = ValleyTerraceProposal.DEFAULT_STEP;
+        private int _terraceReach = ValleyTerraceProposal.DEFAULT_REACH;
         private float _terraceCut = ValleyTerraceProposal.DEFAULT_CUT;
         private float _terraceTransition = ValleyTerraceProposal.DEFAULT_TRANSITION;
         private int _terraceWidth = ValleyTerraceProposal.DEFAULT_WIDTH;
@@ -405,23 +405,24 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             DrawInspectorHeading("Terraced surface proposal");
             DrawInspectorMetric("State", _terraces == null ? "Not built" : TerracesCurrent ? "Current" : "Stale");
-            HydrologyCaption("Propose connected stepped terrain from the accepted valley allocation. Original land and water remain unchanged.");
+            HydrologyCaption("Extend existing gentle valley floors and elevated benches into connected hillsides. Original terrain remains unchanged.");
             using (new EditorGUI.DisabledScope(IsBusy))
             {
-                _terraceStep = ExpansionField("Terrace elevation interval (m)", _terraceStep, 20f, 100f);
+                _terraceReach = 32 * Mathf.Clamp(Mathf.RoundToInt(
+                    EditorGUILayout.IntField("Maximum floor expansion reach (m)", _terraceReach) / 32f), 4, 32);
                 _terraceCut = ExpansionField("Maximum terrain cut (m)", _terraceCut, 5f, 80f);
                 _terraceTransition = ExpansionField("Transition grade (%)", _terraceTransition,
                     ExpansionCurrent ? Mathf.Max(10f, _expansion.GradePercent + 1f) : 10f, 100f);
                 _terraceWidth = 32 * Mathf.Clamp(Mathf.RoundToInt(
                     EditorGUILayout.IntField("Minimum gentle width (m)", _terraceWidth) / 32f), 4, 16);
             }
-            HydrologyCaption("Elevation interval separates successive relative-height levels, not global altitude or fixed horizontal width. Transition grade is the allowed new coarse slope; existing steeper slopes may remain. Width is a measurement, not a fixed terrace footprint.");
+            HydrologyCaption("Expansion reach limits nominal path distance from existing gentle ground; it is not a fixed terrace width. Maximum cut bounds lowering; supporting transitions may extend farther than the floor front. Existing gentle ground is preserved. Minimum gentle width measures the result only.");
             if (ExpansionCurrent) DrawInspectorMetric("Applied gentle grade goal", $"{_expansion.GradePercent:F1}%");
             if (TerracesCurrent)
             {
-                DrawInspectorMetric("Applied step / cut", $"{_terraces.Step:F0} / {_terraces.MaximumCut:F0} m");
+                DrawInspectorMetric("Applied reach / cut", $"{_terraces.MaximumReach} / {_terraces.MaximumCut:F0} m");
                 DrawInspectorMetric("Applied transition / width", $"{_terraces.TransitionPercent:F1}% / {_terraces.MinimumWidth} m");
-                if (!_terraceStep.Equals(_terraces.Step) || !_terraceCut.Equals(_terraces.MaximumCut)
+                if (_terraceReach != _terraces.MaximumReach || !_terraceCut.Equals(_terraces.MaximumCut)
                     || !_terraceTransition.Equals(_terraces.TransitionPercent) || _terraceWidth != _terraces.MinimumWidth)
                     HydrologyCaption("Draft differs from applied proposal. Rebuild to apply.");
             }
@@ -439,7 +440,7 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (IsBusy || TerraceAdmissionError() != null || EditorApplication.isPlayingOrWillChangePlaymode) return;
             var input = _expansion;
-            var step = _terraceStep;
+            var reach = _terraceReach;
             var cut = _terraceCut;
             var transition = _terraceTransition;
             var width = _terraceWidth;
@@ -456,14 +457,14 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     if (!_morphologyPending || !ExpansionCurrent || !ReferenceEquals(input, _expansion)
                         || !ReferenceEquals(features, _featureDocument) || !ReferenceEquals(overrides, _treatmentOverrides)
-                        || !step.Equals(_terraceStep) || !cut.Equals(_terraceCut)
+                        || reach != _terraceReach || !cut.Equals(_terraceCut)
                         || !transition.Equals(_terraceTransition) || width != _terraceWidth
                         || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     var admission = TerraceAdmissionError();
                     if (admission != null) throw new InvalidOperationException(admission);
                     features.EnsureUnchangedForTreatment();
                     overrides.EnsureUnchanged();
-                    var result = ValleyTerraceProposal.Build(input, step, cut, transition, width, out var pixels);
+                    var result = ValleyTerraceProposal.Build(input, reach, cut, transition, width, out var pixels);
                     var g = input.Input.Morphology.Input.Grid;
                     views = new Texture2D[pixels.Length];
                     for (var i = 0; i < views.Length; i++)
@@ -803,10 +804,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 case 1:
                     Marker(ValleyTerraceProposal.FLOOR, "New width-supported gentle ground");
                     Marker(ValleyTerraceProposal.EXISTING, "Retained width-supported gentle ground");
-                    Marker(ValleyTerraceProposal.TRANSITION, "Modified non-gentle slope");
-                    Marker(ValleyTerraceProposal.LIMITED, "Modified gentle but insufficient width");
-                    Marker(ValleyTerraceProposal.LOST, "Former width-supported ground lost");
-                    Marker(ValleyTerraceProposal.HELD, "Held / no eligible fit");
+                    Marker(ValleyTerraceProposal.LIMITED, "Planned gentle extension — insufficient width");
+                    Marker(ValleyTerraceProposal.UNACHIEVED, "Planned extension — grade not achieved");
+                    Marker(ValleyTerraceProposal.TRANSITION, "Supporting terrain cut");
+                    Marker(ValleyTerraceProposal.HELD, "Original protected terrain");
+                    HydrologyCaption("Other unchanged land shows original relief. New green is measured after the fit, not a requested footprint.");
                     break;
                 case 2:
                     Marker(ValleyTerraceProposal.LOW_CUT, "Small cut");
@@ -832,6 +834,8 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Width-supported before / after", $"{Area(t.BeforeWidthUnits)} / {Area(t.AfterWidthUnits)}");
             DrawInspectorMetric("New / lost width-supported", $"{Area(t.GainedWidthUnits)} / {Area(t.LostWidthUnits)}");
             DrawInspectorMetric("Net width-supported gain", Area(t.AfterWidthUnits - t.BeforeWidthUnits));
+            DrawInspectorMetric("Net gain / modified land", t.ModifiedUnits > 0
+                ? $"{100d * (t.AfterWidthUnits - t.BeforeWidthUnits) / t.ModifiedUnits:F1}%" : "No cut");
             DrawInspectorMetric("Largest region before / after", $"{Area(t.LargestBeforeUnits)} / {Area(t.LargestAfterUnits)}");
             DrawInspectorMetric("Modified terrain", Area(t.ModifiedUnits));
             DrawInspectorMetric("Largest cut", $"{t.LargestCut:F2} m");
@@ -841,8 +845,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawInspectorMetric("Eligible area", Area(t.EligibleUnits));
                 DrawInspectorMetric("Gentle before / after", $"{Area(t.BeforeGentleUnits)} / {Area(t.AfterGentleUnits)}");
                 DrawInspectorMetric("Connected regions before / after", $"{t.BeforeRegions:N0} / {t.AfterRegions:N0}");
-                DrawInspectorMetric("Requested / fitted cut volume proxy", $"{t.RequestedVolume:N0} / {t.CutVolume:N0} m³");
-                DrawInspectorMetric("Applied step / cap / transition", $"{t.Step:F0} m / {t.MaximumCut:F0} m / {t.TransitionPercent:F1}%");
+                DrawInspectorMetric("Natural anchor regions / area", $"{t.AnchorRegions:N0} / {Area(t.AnchorUnits)}");
+                DrawInspectorMetric("Requested extension / achieved gentle", $"{Area(t.PlannedFloorUnits)} / {Area(t.PlannedGentleUnits)}");
+                DrawInspectorMetric("Modified supporting area", Area(t.SupportModifiedUnits));
+                DrawInspectorMetric("Floor-request / total cut volume proxy", $"{t.RequestedVolume:N0} / {t.CutVolume:N0} m³");
+                DrawInspectorMetric("Applied reach / cap / transition", $"{t.MaximumReach} m / {t.MaximumCut:F0} m / {t.TransitionPercent:F1}%");
                 DrawInspectorMetric("Elapsed / retained", $"{t.Seconds:F2}s / {t.ResultBytes / (1024d * 1024d):N1} MiB");
                 HydrologyCaption("Volume proxy integrates 32 m mean cut using terrestrial area. No native terrain or excavation volumes validated.");
             }
@@ -852,7 +859,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawTerraceReview()
         {
             DrawTerraceSummary(false);
-            HydrologyCaption("Compare terraced relief, floors and transitions against the original contour maps. Click land and inspect original versus proposed profile. Verify broad connected bands around tributaries, distinct levels and preserved uplands. If little area gained, inspect cut and grade maps; do not infer success from the nominal bands.");
+            HydrologyCaption("Inspect new connected gentle ground beside existing valley floors and benches. Red/amber indicate unachieved extension; brown indicates supporting cut, not new floor. Compare original and proposed elevation profiles at tributaries and hillside boundaries.");
             if (HydrologyButton("Edit terrace settings"))
             {
                 _hydrologySetupGroup = SETUP_CONTOURS;
@@ -876,7 +883,8 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             DrawInspectorMetric("Original / proposed", $"{b.MeanHeight:F2} / {t.HeightAt(i):F2} m");
             DrawInspectorMetric("Actual cut", $"{t.CutAt(i):F2} m");
-            DrawInspectorMetric("Relative level index", t.BandAt(i) < 0 ? "Not fitted" : t.BandAt(i).ToString());
+            DrawInspectorMetric("Connected anchor region", t.AnchorAt(i) == 0 ? "None" : t.AnchorAt(i).ToString());
+            if (t.AnchorAt(i) == 0 && t.CutAt(i) > .001d) HydrologyCaption("Supporting transition");
             var before = t.GradeAt(i, false);
             var after = t.GradeAt(i, true);
             string Grade(double value) => double.IsFinite(value) ? $"{value * 100d:F2}%" : "Unavailable";

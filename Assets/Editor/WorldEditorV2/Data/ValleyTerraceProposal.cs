@@ -8,28 +8,36 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class ValleyTerraceProposal
     {
         internal const int VIEW_COUNT = 4;
-        internal const float DEFAULT_STEP = 40f, DEFAULT_CUT = 30f, DEFAULT_TRANSITION = 45f;
-        internal const int DEFAULT_WIDTH = 256;
-        private const double FLOOR_FRACTION = 0.70d, RESIDUAL = 0.10d;
+        internal const float DEFAULT_CUT = 30f, DEFAULT_TRANSITION = 45f;
+        internal const int DEFAULT_REACH = 512, DEFAULT_WIDTH = 256;
+        private const double MIN_ANCHOR_AREA = 0.05d, GROWTH_GRADE_FRACTION = 0.75d;
+        private const byte ORIGINAL_GENTLE = 1, ANCHOR_ELIGIBLE = 2;
+        private readonly int[] _anchor;
+        internal int MaximumReach { get; }
+        internal int AnchorAt(int i) => _anchor[i];
+        internal int AnchorRegions { get; private set; }
+        internal long AnchorUnits { get; private set; }
+        internal long PlannedFloorUnits { get; private set; }
+        internal long PlannedGentleUnits { get; private set; }
+        internal long SupportModifiedUnits { get; private set; }
         private const double EPSILON = 0.000001d;
-        internal static readonly Color32 FLOOR = new(53, 161, 98, 255);
-        internal static readonly Color32 EXISTING = new(36, 105, 66, 255);
-        internal static readonly Color32 TRANSITION = new(202, 139, 43, 255);
-        internal static readonly Color32 LIMITED = new(170, 90, 68, 255);
-        internal static readonly Color32 HELD = new(100, 79, 133, 255);
+        internal static readonly Color32 FLOOR = new(38, 180, 118, 255);
+        internal static readonly Color32 EXISTING = new(41, 103, 70, 255);
+        internal static readonly Color32 TRANSITION = new(151, 105, 63, 255);
+        internal static readonly Color32 LIMITED = new(214, 142, 58, 255);
+        internal static readonly Color32 HELD = new(104, 79, 133, 255);
         internal static readonly Color32 LOW_CUT = new(250, 229, 164, 255);
         internal static readonly Color32 HIGH_CUT = new(159, 44, 29, 255);
         internal static readonly Color32 LOW_GRADE = new(52, 152, 86, 255);
         internal static readonly Color32 MID_GRADE = new(229, 174, 54, 255);
         internal static readonly Color32 HIGH_GRADE = new(150, 73, 51, 255);
         internal static readonly Color32 LOST = new(183, 56, 122, 255);
+        internal static readonly Color32 UNACHIEVED = new(204, 76, 62, 255);
 
         internal enum Form : byte { Water, Held, Unchanged, ExistingFloor, NewFloor, Transition, Limited }
         private readonly double[] _cut;
-        private readonly int[] _band;
         private readonly byte[] _form, _width;
         internal ValleyExpansionPotential Input { get; }
-        internal float Step { get; }
         internal float MaximumCut { get; }
         internal float TransitionPercent { get; }
         internal int MinimumWidth { get; }
@@ -54,24 +62,22 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long ResultBytes => 14L * _cut.LongLength;
         internal double CutAt(int i) => _cut[i];
         internal double HeightAt(int i) => Input.Input.Morphology.GetCell(i).MeanHeight - _cut[i];
-        internal int BandAt(int i) => _band[i];
         internal Form FormAt(int i) => (Form)_form[i];
         internal bool WidthBeforeAt(int i) => (_width[i] & 1) != 0;
         internal bool WidthAfterAt(int i) => (_width[i] & 2) != 0;
 
-        private ValleyTerraceProposal(ValleyExpansionPotential input, float step,
+        private ValleyTerraceProposal(ValleyExpansionPotential input, int maximumReach,
             float maximumCut, float transitionPercent, int minimumWidth)
         {
             Input = input;
-            Step = step;
+            MaximumReach = maximumReach;
             MaximumCut = maximumCut;
             TransitionPercent = transitionPercent;
             MinimumWidth = minimumWidth;
             var m = input.Input.Morphology;
             var n = checked(m.Width * m.Depth);
             _cut = new double[n];
-            _band = new int[n];
-            Array.Fill(_band, -1);
+            _anchor = new int[n];
             _form = new byte[n];
             _width = new byte[n];
         }
@@ -80,9 +86,9 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var m = input.Input.Morphology;
             var g = m.Input.Grid;
-            // Retained 14/cell, temporary reference buffers 24/cell,
-            // heap/positions 8/cell, grade/width work and queues, plus margin.
-            return checked(72L * m.Width * m.Depth
+            // Retained proposal, flags, requests, queues, heaps, width work,
+            // coarse previews and allocation margin.
+            return checked(88L * m.Width * m.Depth
                 + 48L * g.PreviewWidth * g.PreviewDepth + 64L * 1024L * 1024L);
         }
 
@@ -116,17 +122,27 @@ namespace Game.Editor.WorldEditorV2.Data
             return Math.Sqrt(dx * dx + dz * dz);
         }
 
-        private bool DatumFace(int i, int j, int dir)
+        private bool GrowthFace(int i, int j, int dir)
         {
             var t = Input.Input;
             return Face(i, j, dir) && t.WatershedAt(i) != 0
                 && t.WatershedAt(i) == t.WatershedAt(j)
-                && t.RawCatchmentAt(i) == t.RawCatchmentAt(j)
-                && (t.RidgeAt(i) & (1 << dir)) == 0;
+                && (t.RidgeAt(i) & (1 << dir)) == 0
+                && (t.RawCatchmentAt(i) == t.RawCatchmentAt(j)
+                    || t.IsCoastalFringe(i) && t.IsCoastalFringe(j));
         }
 
-        private bool IsFloor(int i)
-            => Input.Input.IsPrimaryFloor(i) || Input.Input.IsTributaryFloor(i);
+        private bool AtAuthoringDivide(int i)
+        {
+            var t = Input.Input;
+            for (var dir = 0; dir < 4; dir++)
+            {
+                var j = Neighbour(i, dir);
+                if (Face(i, j, dir) && t.WatershedAt(i) != t.WatershedAt(j))
+                    return true;
+            }
+            return false;
+        }
 
         private bool Editable(int i, TerrainMorphology.Cell b)
         {
@@ -139,85 +155,135 @@ namespace Game.Editor.WorldEditorV2.Data
                 && !float.IsFinite(Input.Input.Morphology.InlandShoreHeightAt(i));
         }
 
-        private void RequestCuts()
+        private byte[] PrepareCapacity()
         {
             var t = Input.Input;
             var m = t.Morphology;
             var n = _cut.Length;
-            var source = new double[n];
-            var datum = new double[n];
-            var next = new double[n];
-            Array.Fill(source, double.NaN);
-            for (var i = 0; i < n; i++)
-            {
-                if ((i & 65535) == 0) Progress("Register original drainage-relative datum", 0.05d * i / n);
-                var b = m.GetCell(i);
-                if (!b.HasConnectedLand || !float.IsFinite(b.MeanHeight)
-                    || t.WatershedAt(i) == 0) continue;
-                if (IsFloor(i)) source[i] = b.MeanHeight;
-                else if (float.IsFinite(t.RelativeAt(i)) && float.IsFinite(t.ValleyPositionAt(i))
-                    && t.RelativeAt(i) >= 0f)
-                    source[i] = (double)b.MeanHeight - t.RelativeAt(i);
-            }
-            Array.Copy(source, datum, n);
-            // Bound reference reconciliation to one quarter step from original.
-            // Fixed seeds and raw catchment identity preserve local descent;
-            // the actual final face fit below guarantees coarse edge order.
-            for (var pass = 0; pass < 8; pass++)
-            {
-                for (var i = 0; i < n; i++)
-                {
-                    if ((i & 65535) == 0) Progress("Reconcile local terrace datum", .05d + .12d * (pass + i / (double)n) / 8d);
-                    var b = source[i];
-                    next[i] = b;
-                    if (!double.IsFinite(b) || IsFloor(i)) continue;
-                    var sum = 2d * b;
-                    var weight = 2d;
-                    for (var dir = 0; dir < 4; dir++)
-                    {
-                        var j = Neighbour(i, dir);
-                        if (!DatumFace(i, j, dir) || !double.IsFinite(datum[j])) continue;
-                        sum += datum[j];
-                        weight++;
-                    }
-                    next[i] = Math.Min(m.GetCell(i).MeanHeight,
-                        Math.Clamp(sum / weight, b - Step * .25d, b + Step * .25d));
-                }
-                (datum, next) = (next, datum);
-            }
-
+            var flags = new byte[n];
+            var goal = Input.GradePercent / 100d;
             var sea = (double)t.Coast.Coast.Applied.Sea;
             for (var i = 0; i < n; i++)
             {
-                if ((i & 65535) == 0) Progress("Lay continuous relative-elevation terraces", .17d + .07d * i / n);
+                if ((i & 65535) == 0) Progress("Register gentle ground and feasible cut bounds", .10d * i / n);
                 var b = m.GetCell(i);
                 if (b.LandUnits == 0) continue;
                 _form[i] = (byte)Form.Held;
-                if (!Editable(i, b) || !double.IsFinite(datum[i])) continue;
+                if (!b.HasConnectedLand || !float.IsFinite(b.MeanHeight)) continue;
+
+                var grade = GradeAt(i, false);
+                if (double.IsFinite(grade) && grade <= goal + EPSILON)
+                {
+                    flags[i] |= ORIGINAL_GENTLE;
+                    var protection = Input.ProtectionAt(i);
+                    if (!b.IsMixed && t.WatershedAt(i) != 0
+                        && (protection & ~ValleyExpansionPotential.Protection.Drainage) == 0
+                        && Input.ClassAt(i) != ValleyExpansionPotential.Classification.Unresolved
+                        && Input.ClassAt(i) != ValleyExpansionPotential.Classification.Other)
+                        flags[i] |= ANCHOR_ELIGIBLE;
+                    continue;
+                }
+
+                if (!Editable(i, b) || t.WatershedAt(i) == 0 || AtAuthoringDivide(i)) continue;
                 _form[i] = (byte)Form.Unchanged;
                 EligibleUnits += b.LandUnits;
-                var r = Math.Max(0d, b.MeanHeight - datum[i]);
-                var band = checked((int)Math.Floor(r / Step));
-                var q = r - band * (double)Step;
-                _band[i] = band;
-                var a = FLOOR_FRACTION * Step;
-                var cut = (1d - RESIDUAL) * q;
-                if (q > a)
-                {
-                    var x = (q - a) / (Step - a);
-                    // Continuous at the two interval endpoints; no upward
-                    // overshoot. Floor is gently rising, transition steeper.
-                    cut *= 1d - x * x * (3d - 2d * x);
-                }
                 var score = Input.ScoreAt(i);
                 var cap = MaximumCut * (float.IsFinite(score) ? .5d + .5d * score : 1d);
                 var datumLimit = sea;
                 var inland = t.Coast.InlandDatumAt(i);
                 if (float.IsFinite(inland)) datumLimit = Math.Max(datumLimit, inland);
-                _cut[i] = Math.Min(cut, Math.Min(cap, Math.Max(0d, b.MeanHeight - datumLimit)));
-                // Actual terrestrial area, not full-cell area.
-                RequestedVolume += _cut[i] * m.AreaFromUnits(b.LandUnits) * 1000000d;
+                _cut[i] = Math.Min(cap, Math.Max(0d, b.MeanHeight - datumLimit));
             }
+            return flags;
+        }
+
+        private double[] GrowFloors(byte[] flags)
+        {
+            var m = Input.Input.Morphology;
+            var n = _cut.Length;
+            var queue = new int[n];
+            var reach = new int[n];
+            var requested = new double[n];
+
+            // Label original connected gentle components. Queue is reused for each
+            // component and later for the global multi-source march.
+            for (var seed = 0; seed < n; seed++)
+            {
+                if ((seed & 65535) == 0) Progress("Locate natural gentle anchor regions", .30d);
+                if ((flags[seed] & ANCHOR_ELIGIBLE) == 0 || _anchor[seed] != 0) continue;
+                var label = seed + 1;
+                var tail = 1;
+                queue[0] = seed;
+                _anchor[seed] = label;
+                long units = 0;
+                for (var head = 0; head < tail; head++)
+                {
+                    if ((head & 65535) == 0) Progress("Label natural gentle anchor regions", .30d);
+                    var i = queue[head];
+                    units += m.GetCell(i).LandUnits;
+                    for (var dir = 0; dir < 4; dir++)
+                    {
+                        var j = Neighbour(i, dir);
+                        if (!GrowthFace(i, j, dir) || (flags[j] & ANCHOR_ELIGIBLE) == 0
+                            || _anchor[j] != 0) continue;
+                        _anchor[j] = label;
+                        queue[tail++] = j;
+                    }
+                }
+                if (m.AreaFromUnits(units) >= MIN_ANCHOR_AREA)
+                {
+                    AnchorRegions++;
+                    AnchorUnits += units;
+                }
+                else
+                {
+                    for (var k = 0; k < tail; k++)
+                    {
+                        if ((k & 65535) == 0) Progress("Exclude small anchor regions", .30d);
+                        _anchor[queue[k]] = -1;
+                    }
+                }
+            }
+
+            var count = 0;
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Register expansion fronts", .32d);
+                if (_anchor[i] < 0) _anchor[i] = 0;
+                else if (_anchor[i] > 0) queue[count++] = i;
+            }
+
+            var maximumSteps = MaximumReach / TerrainMorphology.CELL_SIZE;
+            var grade = Input.GradePercent / 100d * GROWTH_GRADE_FRACTION;
+            for (var head = 0; head < count; head++)
+            {
+                if ((head & 65535) == 0) Progress("Widen connected valley and bench floors", .32d + .10d * head / n);
+                var i = queue[head];
+                if (reach[i] >= maximumSteps) continue;
+                var a = m.GetCell(i);
+                var h = (double)a.MeanHeight - requested[i];
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    if (!GrowthFace(i, j, dir) || _anchor[j] != 0 || FormAt(j) != Form.Unchanged) continue;
+                    var b = m.GetCell(j);
+                    var distance = Distance(a, b);
+                    if (!double.IsFinite(distance) || distance <= 0d) continue;
+                    var allowance = grade * distance;
+                    // Cut to the highest admissible neighbour elevation, avoiding
+                    // gratuitous lowering and refusing a connection needing fill.
+                    if (b.MeanHeight < h - allowance) continue;
+                    var cut = Math.Max(0d, (double)b.MeanHeight - (h + allowance));
+                    if (cut > _cut[j]) continue;
+                    requested[j] = cut;
+                    _anchor[j] = _anchor[i];
+                    reach[j] = reach[i] + 1;
+                    PlannedFloorUnits += b.LandUnits;
+                    RequestedVolume += cut * m.AreaFromUnits(b.LandUnits) * 1000000d;
+                    queue[count++] = j;
+                }
+            }
+            return requested;
         }
 
         // Indexed minimum heap with stable index tie break. Each cell appears
@@ -228,7 +294,7 @@ namespace Game.Editor.WorldEditorV2.Data
             private readonly int[] _heap, _position;
             internal int Count { get; private set; }
 
-            internal CutHeap(double[] value)
+            internal CutHeap(double[] value, double progressFraction)
             {
                 _value = value;
                 _heap = new int[value.Length];
@@ -236,12 +302,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 Count = value.Length;
                 for (var i = 0; i < Count; i++)
                 {
-                    if ((i & 65535) == 0) Progress("Prepare connected-face fit", .24d);
+                    if ((i & 65535) == 0) Progress("Prepare connected-face fit", progressFraction);
                     _heap[i] = _position[i] = i;
                 }
                 for (var i = Count / 2 - 1; i >= 0; i--)
                 {
-                    if ((i & 65535) == 0) Progress("Prepare connected-face fit", .24d);
+                    if ((i & 65535) == 0) Progress("Prepare connected-face fit", progressFraction);
                     Down(i);
                 }
             }
@@ -294,14 +360,33 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        private void FitConnectedFaces()
+        private double FaceLimit(int i, int j, double difference, double distance, byte[] flags)
+        {
+            var limit = Math.Abs(difference);
+            if (difference == 0d || !double.IsFinite(distance) || distance <= 0d) return limit;
+            var gentle = ((flags[i] | flags[j]) & ORIGINAL_GENTLE) != 0;
+            var grade = (gentle ? Input.GradePercent : TransitionPercent) / 100d;
+            return Math.Max(limit, grade * distance);
+        }
+
+        private double EdgeCost(int i, int j, TerrainMorphology.Cell a,
+            TerrainMorphology.Cell b, byte[] flags)
+        {
+            var d = (double)b.MeanHeight - a.MeanHeight;
+            if (d > 0d) return .95d * d;
+            if (d == 0d) return 0d;
+            return Math.Max(0d, FaceLimit(i, j, d, Distance(a, b), flags) + d);
+        }
+
+        private void FitCapacity(byte[] flags)
         {
             var m = Input.Input.Morphology;
-            var heap = new CutHeap(_cut);
+            var heap = new CutHeap(_cut, .24d);
             var n = _cut.Length;
             while (heap.Count > 0)
             {
-                if ((heap.Count & 65535) == 0) Progress("Fit cuts to connected original terrain", .24d + .34d * (n - heap.Count) / n);
+                if ((heap.Count & 65535) == 0)
+                    Progress("Resolve maximum feasible cuts", .24d + .06d * (n - heap.Count) / n);
                 var i = heap.Pop();
                 var a = m.GetCell(i);
                 if (!a.HasConnectedLand || !float.IsFinite(a.MeanHeight)) continue;
@@ -311,15 +396,48 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (!Face(i, j, dir)) continue;
                     var b = m.GetCell(j);
                     if (!float.IsFinite(b.MeanHeight)) continue;
-                    var d = (double)b.MeanHeight - a.MeanHeight;
-                    var distance = Distance(a, b);
-                    // Invalid centroid distance cannot justify any additional
-                    // height difference. Equal original height also held equal.
-                    var cost = d > 0d ? .95d * d
-                        : d < 0d && double.IsFinite(distance) && distance > 0d
-                            ? Math.Max(0d, TransitionPercent * .01d * distance + d) : 0d;
-                    heap.Decrease(j, _cut[i] + cost);
+                    heap.Decrease(j, _cut[i] + EdgeCost(i, j, a, b, flags));
                 }
+            }
+        }
+
+        private void FitSupportingCuts(double[] requested, byte[] flags)
+        {
+            var m = Input.Input.Morphology;
+            var n = _cut.Length;
+            // Negative of cut transforms maximum lower-bound propagation into
+            // minimum-distance relaxation. Reverse each directed inequality.
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Register requested floor cuts", .43d);
+                requested[i] = -requested[i];
+            }
+            var heap = new CutHeap(requested, .43d);
+            while (heap.Count > 0)
+            {
+                if ((heap.Count & 65535) == 0)
+                    Progress("Fit minimum supporting transition cuts", .43d + .14d * (n - heap.Count) / n);
+                var i = heap.Pop();
+                if (requested[i] >= 0d) break;
+                var a = m.GetCell(i);
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    if (!Face(i, j, dir)) continue;
+                    var b = m.GetCell(j);
+                    if (!float.IsFinite(b.MeanHeight)) continue;
+                    heap.Decrease(j, requested[i] + EdgeCost(j, i, b, a, flags));
+                }
+            }
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0) Progress("Publish fitted cut field", .57d);
+                var cut = Math.Max(0d, -requested[i]);
+                // Mathematical closure is bounded by the feasible envelope. Check
+                // once before replacing capacity; reject genuine inconsistencies.
+                if (cut > _cut[i] + EPSILON)
+                    throw new InvalidOperationException("Terrace transition exceeded feasible cut capacity.");
+                _cut[i] = Math.Min(cut, _cut[i]);
             }
         }
 
@@ -342,7 +460,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (!double.IsFinite(d) || d <= 0d) continue;
                 var delta = (double)b.MeanHeight - a.MeanHeight;
                 if (proposed) delta += _cut[i] - _cut[j];
-                grade = Math.Max(grade, Math.Abs(delta) / d);
+                var magnitude = Math.Abs(delta);
+                var original = Math.Abs((double)b.MeanHeight - a.MeanHeight);
+                if (proposed && Math.Abs(magnitude - original) <= 1e-10d * d)
+                    magnitude = original;
+                grade = Math.Max(grade, magnitude / d);
                 count++;
             }
             return count > 0 ? grade : double.NaN;
@@ -474,7 +596,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        private void Finish()
+        private void Finish(byte[] flags)
         {
             var m = Input.Input.Morphology;
             var n = _cut.Length;
@@ -496,12 +618,33 @@ namespace Game.Editor.WorldEditorV2.Data
                 var after = WidthAfterAt(i);
                 if (after && !before) GainedWidthUnits += b.LandUnits;
                 if (before && !after) LostWidthUnits += b.LandUnits;
+                if ((flags[i] & ORIGINAL_GENTLE) != 0)
+                {
+                    var grade = GradeAt(i, true);
+                    if (_cut[i] != 0d || !double.IsFinite(grade)
+                        || grade > Input.GradePercent / 100d + EPSILON)
+                        throw new InvalidOperationException("Original gentle ground was not preserved.");
+                }
+                if (_anchor[i] > 0 && FormAt(i) != Form.Held)
+                {
+                    var grade = GradeAt(i, true);
+                    if (double.IsFinite(grade) && grade <= Input.GradePercent / 100d + EPSILON)
+                        PlannedGentleUnits += b.LandUnits;
+                }
+                if (_anchor[i] == 0 && _cut[i] > .001d)
+                    SupportModifiedUnits += b.LandUnits;
                 if (FormAt(i) == Form.Held)
                 {
                     if (_cut[i] != 0d) throw new InvalidOperationException("Held land changed.");
                     continue;
                 }
                 if (after) _form[i] = (byte)(before ? Form.ExistingFloor : Form.NewFloor);
+                else if (_anchor[i] > 0)
+                {
+                    var grade = GradeAt(i, true);
+                    _form[i] = (byte)(double.IsFinite(grade)
+                        && grade <= Input.GradePercent / 100d + EPSILON ? Form.Limited : Form.Transition);
+                }
                 else if (_cut[i] > .001d)
                 {
                     var grade = GradeAt(i, true);
@@ -527,9 +670,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var d = (double)b.MeanHeight - a.MeanHeight;
                     var after = d + _cut[i] - _cut[j];
                     var length = Distance(a, b);
-                    var limit = Math.Abs(d);
-                    if (d != 0d && double.IsFinite(length) && length > 0d)
-                        limit = Math.Max(limit, TransitionPercent * .01d * length);
+                    var limit = FaceLimit(i, j, d, length, flags);
                     var signed = d < 0d ? -after : after;
                     if (Math.Abs(after) > limit + EPSILON
                         || d != 0d && signed + EPSILON < .05d * Math.Abs(d))
@@ -538,17 +679,9 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             if (AfterWidthUnits - BeforeWidthUnits != GainedWidthUnits - LostWidthUnits)
                 throw new InvalidOperationException("Terrace width-area accounting differs.");
+            if (LostWidthUnits != 0)
+                throw new InvalidOperationException("Previously width-supported gentle terrain was lost.");
         }
-
-        internal Color32 FormColour(int i) => FormAt(i) switch
-        {
-            Form.Held => HELD,
-            Form.ExistingFloor => EXISTING,
-            Form.NewFloor => FLOOR,
-            Form.Transition => TRANSITION,
-            Form.Limited => LIMITED,
-            _ => default
-        };
 
         private Color32[][] MakePreviews()
         {
@@ -601,7 +734,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 // map, including unchanged adjacent land newly made gentle.
                 result[1][p] = WidthBeforeAt(i) && !WidthAfterAt(i) ? LOST
                     : WidthAfterAt(i) && !WidthBeforeAt(i) ? FLOOR
-                    : WidthAfterAt(i) ? EXISTING : FormColour(i);
+                    : WidthAfterAt(i) ? EXISTING
+                    : _anchor[i] > 0 && FormAt(i) != Form.Held
+                        && !WidthAfterAt(i)
+                        ? (FormAt(i) == Form.Limited ? LIMITED : UNACHIEVED)
+                    : _cut[i] > .001d ? TRANSITION
+                    : Input.ClassAt(i) == ValleyExpansionPotential.Classification.Protected ? HELD
+                    : default;
                 if (_cut[i] > .001d)
                     result[2][p] = (Color32)Color.Lerp(LOW_CUT, HIGH_CUT, Mathf.Clamp01((float)(_cut[i] / MaximumCut)));
                 result[3][p] = grades[i];
@@ -610,21 +749,25 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         internal static ValleyTerraceProposal Build(ValleyExpansionPotential input,
-            float step, float maximumCut, float transitionPercent, int minimumWidth, out Color32[][] pixels)
+            int maximumReach, float maximumCut, float transitionPercent, int minimumWidth,
+            out Color32[][] pixels)
         {
-            if (!float.IsFinite(step) || step < 20f || step > 100f
+            if (maximumReach < 128 || maximumReach > 1024
+                || maximumReach % TerrainMorphology.CELL_SIZE != 0
                 || !float.IsFinite(maximumCut) || maximumCut < 5f || maximumCut > 80f
                 || !float.IsFinite(transitionPercent) || transitionPercent < 10f
                 || transitionPercent > 100f || transitionPercent <= input.GradePercent
                 || minimumWidth < 128 || minimumWidth > 512 || minimumWidth % TerrainMorphology.CELL_SIZE != 0)
-                throw new ArgumentOutOfRangeException(nameof(step), "Invalid terrace proposal settings.");
+                throw new ArgumentOutOfRangeException(nameof(maximumReach), "Invalid terrace proposal settings.");
             var watch = Stopwatch.StartNew();
-            var result = new ValleyTerraceProposal(input, step, maximumCut, transitionPercent, minimumWidth);
-            result.RequestCuts();
-            result.FitConnectedFaces();
+            var result = new ValleyTerraceProposal(input, maximumReach, maximumCut, transitionPercent, minimumWidth);
+            var flags = result.PrepareCapacity();
+            result.FitCapacity(flags);
+            var requested = result.GrowFloors(flags);
+            result.FitSupportingCuts(requested, flags);
             result.MeasureWidth(false, 1);
             result.MeasureWidth(true, 2);
-            result.Finish();
+            result.Finish(flags);
             pixels = result.MakePreviews();
             result.Seconds = watch.Elapsed.TotalSeconds;
             return result;
