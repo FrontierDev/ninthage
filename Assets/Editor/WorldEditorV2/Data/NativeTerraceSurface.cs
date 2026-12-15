@@ -1,9 +1,16 @@
 using System;
+using UnityEditor;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
     internal sealed class NativeTerraceSurface
     {
+        private const int FIT_ITERATIONS = 64, SOLVER_HALO = 2 * FIT_ITERATIONS, CORE_SIZE = 513;
+        private const double TRANSITION_TAPER = TerrainMorphology.CELL_SIZE;
+        private const double FLOOR_SLOPE_WEIGHT = 32d, EXISTING_GENTLE_WEIGHT = 8d, TRANSITION_SLOPE_WEIGHT = 4d;
+        private const double BEND_WEIGHT = 4d;
+        private const double FIT_STEP = 1d / (1d + 18d * FLOOR_SLOPE_WEIGHT + 32d * BEND_WEIGHT);
+
         internal ValleyTerraceProposal Input { get; }
         internal ResampledHeightfields Grid => Input.Input.Input.Morphology.Input.Grid;
         private TerrainMorphology Morphology => Input.Input.Input.Morphology;
@@ -13,60 +20,255 @@ namespace Game.Editor.WorldEditorV2.Data
             Input = input ?? throw new ArgumentNullException(nameof(input));
         }
 
-        private readonly struct Control
+        internal bool IsNativeFloorAt(int i)
+            => Input.CutAt(i) > 0d && (Input.PlannedAt(i) || Input.WidthAfterAt(i));
+
+        private readonly struct FitCell
         {
-            internal readonly double Cut, Datum;
-            internal Control(double cut, double datum) { Cut = cut; Datum = datum; }
+            internal readonly double Original, Proposed, Cut, Cap, Datum;
+            internal readonly bool Valid, Floor;
+            internal FitCell(double original, double cut, double cap, double datum, bool valid, bool floor)
+            { Original = original; Proposed = original - cut; Cut = cut; Cap = cap; Datum = datum; Valid = valid; Floor = floor; }
         }
 
-        private Control ControlAt(int hx, int hz)
+        private sealed class CellWindow
         {
-            var m = Morphology;
-            var x0 = Math.Max(0, (hx - 1) / 2); var x1 = Math.Min(m.Width - 1, hx / 2);
-            var z0 = Math.Max(0, (hz - 1) / 2); var z1 = Math.Min(m.Depth - 1, hz / 2);
-            var cut = double.PositiveInfinity; var datum = double.NegativeInfinity;
-            for (var z = z0; z <= z1; z++)
-                for (var x = x0; x <= x1; x++)
+            private readonly int _x, _z, _width;
+            private readonly FitCell[] _cells;
+            internal CellWindow(NativeTerraceSurface surface, int x, int z, int width, int depth, Action<float> progress)
+            {
+                var m = surface.Morphology; var k = TerrainMorphology.CELL_SIZE / surface.Grid.Spacing;
+                _x = Math.Max(0, x / k - 3); _z = Math.Max(0, z / k - 3);
+                var x1 = Math.Min(m.Width - 1, (x + width - 1) / k + 3);
+                var z1 = Math.Min(m.Depth - 1, (z + depth - 1) / k + 3);
+                _width = x1 - _x + 1; _cells = new FitCell[checked(_width * (z1 - _z + 1))];
+                for (var cz = _z; cz <= z1; cz++)
                 {
-                    var i = z * m.Width + x;
-                    cut = Math.Min(cut, Input.CutAt(i));
-                    datum = Math.Max(datum, Input.DatumAt(i));
+                    if (((cz - _z) & 31) == 0) progress?.Invoke(0f);
+                    for (var cx = _x; cx <= x1; cx++)
+                    {
+                        var i = cz * m.Width + cx; var b = m.GetCell(i);
+                        var valid = b.HasConnectedLand && !b.IsMixed && b.LandUnits > 0 && float.IsFinite(b.MeanHeight);
+                        _cells[(cz - _z) * _width + cx - _x] = new FitCell(b.MeanHeight, surface.Input.CutAt(i),
+                            surface.Input.NativeCutCapAt(i), surface.Input.DatumAt(i), valid, surface.IsNativeFloorAt(i));
+                    }
                 }
-            return new Control(cut, datum);
+            }
+            internal FitCell At(int x, int z) => _cells[(z - _z) * _width + x - _x];
         }
 
+        private static double Smooth01(double t)
+        {
+            t = Math.Clamp(t, 0d, 1d);
+            return t * t * (3d - 2d * t);
+        }
         private static double Lerp(double a, double b, double t) => a + (b - a) * t;
-        private static double Bilinear(double a, double b, double c, double d, double tx, double tz)
-            => Lerp(Lerp(a, b, tx), Lerp(c, d, tx), tz);
+        private static void CubicWeights(double t, Span<double> w)
+        {
+            var t2 = t * t; var t3 = t2 * t; var u = 1d - t;
+            w[0] = u * u * u / 6d; w[1] = (3d * t3 - 6d * t2 + 4d) / 6d;
+            w[2] = (-3d * t3 + 3d * t2 + 3d * t + 1d) / 6d; w[3] = t3 / 6d;
+        }
+
+        private void Prepare(int gx, int gz, float height, byte type, CellWindow cells,
+            out double preferred, out double lower, out double floorBlend)
+        {
+            var h = (double)height; preferred = lower = h; floorBlend = 0d;
+            if (type != CoastlineConditionedFields.LAND) return;
+            var m = Morphology; var spacing = Grid.Spacing; var k = TerrainMorphology.CELL_SIZE / spacing;
+            var ownerX = Math.Min(gx / k, m.Width - 1); var ownerZ = Math.Min(gz / k, m.Depth - 1);
+            var x0 = gx % k == 0 && gx > 0 ? Math.Min(gx / k - 1, ownerX) : ownerX;
+            var z0 = gz % k == 0 && gz > 0 ? Math.Min(gz / k - 1, ownerZ) : ownerZ;
+            var datum = double.NegativeInfinity;
+            for (var z = z0; z <= ownerZ; z++)
+            for (var x = x0; x <= ownerX; x++)
+            {
+                var cell = cells.At(x, z);
+                if (cell.Cap == 0d) return;
+                datum = Math.Max(datum, cell.Datum);
+            }
+            var worldX = gx * (double)spacing; var worldZ = gz * (double)spacing;
+            var cap = (double)Input.MaximumCut; var taper = 1d; var size = TerrainMorphology.CELL_SIZE;
+            for (var z = Math.Max(0, ownerZ - 2); z <= Math.Min(m.Depth - 1, ownerZ + 2); z++)
+            for (var x = Math.Max(0, ownerX - 2); x <= Math.Min(m.Width - 1, ownerX + 2); x++)
+            {
+                var dx = Math.Max(Math.Max(x * (double)size - worldX, 0d), worldX - (x + 1d) * size);
+                var dz = Math.Max(Math.Max(z * (double)size - worldZ, 0d), worldZ - (z + 1d) * size);
+                var distance = Math.Sqrt(dx * dx + dz * dz);
+                if (distance > TRANSITION_TAPER) continue;
+                var cell = cells.At(x, z); var s = Smooth01(distance / TRANSITION_TAPER);
+                cap = Math.Min(cap, Lerp(cell.Cap, Input.MaximumCut, s));
+                if (cell.Cap == 0d) taper = Math.Min(taper, s);
+            }
+            lower = h - Math.Min(cap, Math.Max(0d, h - datum));
+            if (lower == h) return;
+            var qx = worldX / size - .5d; var qz = worldZ / size - .5d;
+            var bx = (int)Math.Floor(qx); var bz = (int)Math.Floor(qz);
+            Span<double> wx = stackalloc double[4]; Span<double> wz = stackalloc double[4];
+            CubicWeights(qx - bx, wx); CubicWeights(qz - bz, wz);
+            double sum = 0d, mean = 0d, cut = 0d, floor = 0d;
+            for (var iz = 0; iz < 4; iz++)
+            for (var ix = 0; ix < 4; ix++)
+            {
+                var cell = cells.At(Math.Clamp(bx - 1 + ix, 0, m.Width - 1), Math.Clamp(bz - 1 + iz, 0, m.Depth - 1));
+                if (!cell.Valid) continue;
+                var weight = wx[ix] * wz[iz]; sum += weight;
+                mean += weight * cell.Proposed; cut += weight * cell.Cut;
+                if (cell.Floor) floor += weight;
+            }
+            if (sum <= 0d) throw new InvalidOperationException("Native terrace fit has no valid coarse elevation evidence.");
+            var f = Smooth01(floor / sum); var target = Lerp(h - cut / sum, mean / sum, f);
+            preferred = Math.Clamp(h + taper * (target - h), lower, h);
+            floorBlend = taper * f;
+        }
+
+        private static void AccumulateSlope(double[] h, double[] gradient, int right, int leg1, int leg2, double limit, double weight)
+        {
+            var dx = h[leg1] - h[right]; var dz = h[leg2] - h[right];
+            var norm = Math.Sqrt(dx * dx + dz * dz);
+            if (norm <= limit || norm == 0d) return;
+            var f = weight * (norm - limit) / norm; var gx = f * dx; var gz = f * dz;
+            gradient[leg1] += gx; gradient[leg2] += gz; gradient[right] -= gx + gz;
+        }
+
+        private static void AccumulateBend(double[] h, float[] original, double[] floorBlend, double[] gradient, int left, int centre, int right)
+        {
+            var f = Math.Min(floorBlend[left], Math.Min(floorBlend[centre], floorBlend[right]));
+            var r = (h[left] - 2d * h[centre] + h[right])
+                - (1d - f) * ((double)original[left] - 2d * original[centre] + original[right]);
+            var d = BEND_WEIGHT * r;
+            gradient[left] += d; gradient[centre] -= 2d * d; gradient[right] += d;
+        }
+
+        private void FitPatch(int x, int z, int width, int depth, float[] original, float[] proposed, byte[] types, Action<float> progress)
+        {
+            var grid = Grid;
+            var px = Math.Max(0, x - SOLVER_HALO); var pz = Math.Max(0, z - SOLVER_HALO);
+            var endX = (int)Math.Min(grid.Width, (long)x + width + SOLVER_HALO);
+            var endZ = (int)Math.Min(grid.Depth, (long)z + depth + SOLVER_HALO);
+            var w = endX - px; var d = endZ - pz; var count = checked(w * d);
+            var source = new float[count]; var classes = new byte[count];
+            grid.ReadRegion(px, pz, w, d, source, classes);
+            var cells = new CellWindow(this, px, pz, w, d, progress);
+            var lower = new double[count]; var preferred = new double[count]; var blend = new double[count];
+            var current = new double[count]; var next = new double[count]; var gradient = new double[count];
+            var movable = false;
+            for (var j = 0; j < d; j++)
+            {
+                if ((j & 31) == 0) progress?.Invoke(0f);
+                for (var i = 0; i < w; i++)
+                {
+                    var p = j * w + i;
+                    Prepare(px + i, pz + j, source[p], classes[p], cells, out preferred[p], out lower[p], out blend[p]);
+                    current[p] = preferred[p];
+                    if (lower[p] != source[p]) movable = true;
+                }
+            }
+            if (movable)
+            {
+                var quadWidth = w - 1; var triangleCount = checked(2 * quadWidth * (d - 1));
+                var limits = new double[triangleCount]; var weights = new byte[triangleCount];
+                var land = CoastlineConditionedFields.LAND; var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
+                var goal = Input.Input.GradePercent / 100d * grid.Spacing;
+                var transition = Input.TransitionPercent / 100d * grid.Spacing;
+                void RegisterTriangle(int t, int right, int leg1, int leg2, bool floor)
+                {
+                    if (classes[right] != land || classes[leg1] != land || classes[leg2] != land
+                        || lower[right] == source[right] && lower[leg1] == source[leg1] && lower[leg2] == source[leg2]) return;
+                    var dx = (double)source[leg1] - source[right]; var dz = (double)source[leg2] - source[right];
+                    var norm = Math.Sqrt(dx * dx + dz * dz);
+                    if (floor) { limits[t] = goal; weights[t] = 1; }
+                    else if (norm <= goal) { limits[t] = goal; weights[t] = 2; }
+                    else { limits[t] = Math.Max(norm, transition); weights[t] = 3; }
+                }
+                for (var j = 0; j < d - 1; j++)
+                {
+                    if ((j & 31) == 0) progress?.Invoke(0f);
+                    for (var i = 0; i < w - 1; i++)
+                    {
+                        var a = j * w + i; var b = a + 1; var c = a + w; var e = c + 1;
+                        var floor = cells.At((px + i) / k, (pz + j) / k).Floor;
+                        var t = 2 * (j * quadWidth + i);
+                        RegisterTriangle(t, a, b, c, floor); RegisterTriangle(t + 1, e, c, b, floor);
+                    }
+                }
+                for (var iteration = 0; iteration < FIT_ITERATIONS; iteration++)
+                {
+                    for (var p = 0; p < count; p++) gradient[p] = current[p] - preferred[p];
+                    for (var j = 0; j < d - 1; j++)
+                    for (var i = 0; i < w - 1; i++)
+                    {
+                        var a = j * w + i; var b = a + 1; var c = a + w; var e = c + 1;
+                        var t = 2 * (j * quadWidth + i);
+                        if (weights[t] != 0)
+                            AccumulateSlope(current, gradient, a, b, c, limits[t], weights[t] == 1 ? FLOOR_SLOPE_WEIGHT : weights[t] == 2 ? EXISTING_GENTLE_WEIGHT : TRANSITION_SLOPE_WEIGHT);
+                        if (weights[t + 1] != 0)
+                            AccumulateSlope(current, gradient, e, c, b, limits[t + 1], weights[t + 1] == 1 ? FLOOR_SLOPE_WEIGHT : weights[t + 1] == 2 ? EXISTING_GENTLE_WEIGHT : TRANSITION_SLOPE_WEIGHT);
+                    }
+                    for (var j = 0; j < d; j++)
+                    for (var i = 1; i < w - 1; i++)
+                    {
+                        var c = j * w + i; var a = c - 1; var b = c + 1;
+                        if (classes[a] == land && classes[c] == land && classes[b] == land
+                            && (lower[a] != source[a] || lower[c] != source[c] || lower[b] != source[b]))
+                            AccumulateBend(current, source, blend, gradient, a, c, b);
+                    }
+                    for (var j = 1; j < d - 1; j++)
+                    for (var i = 0; i < w; i++)
+                    {
+                        var c = j * w + i; var a = c - w; var b = c + w;
+                        if (classes[a] == land && classes[c] == land && classes[b] == land
+                            && (lower[a] != source[a] || lower[c] != source[c] || lower[b] != source[b]))
+                            AccumulateBend(current, source, blend, gradient, a, c, b);
+                    }
+                    for (var p = 0; p < count; p++)
+                        next[p] = lower[p] == source[p] ? source[p] : Math.Clamp(current[p] - FIT_STEP * gradient[p], lower[p], source[p]);
+                    (current, next) = (next, current);
+                    progress?.Invoke((iteration + 1f) / FIT_ITERATIONS);
+                }
+            }
+            var offsetX = x - px; var offsetZ = z - pz;
+            for (var j = 0; j < depth; j++)
+            {
+                var src = (offsetZ + j) * w + offsetX; var dst = j * width;
+                Array.Copy(source, src, original, dst, width); Array.Copy(classes, src, types, dst, width);
+                for (var i = 0; i < width; i++) proposed[dst + i] = movable ? (float)current[src + i] : source[src + i];
+            }
+        }
 
         internal void ReadRegion(int x, int z, int width, int depth, float[] original, float[] proposed, byte[] types)
         {
-            if (proposed == null || proposed.Length != (long)width * depth || ReferenceEquals(original, proposed))
-                throw new ArgumentException("Distinct proposed buffer must match region.", nameof(proposed));
-            Grid.ReadRegion(x, z, width, depth, original, types);
-            var m = Morphology; var half = TerrainMorphology.CELL_SIZE / (2 * Grid.Spacing);
-            var hx0 = Math.Min(2 * m.Width - 1, x / half); var hz0 = Math.Min(2 * m.Depth - 1, z / half);
-            var hx1 = Math.Min(2 * m.Width - 1, (x + width - 1) / half) + 1;
-            var hz1 = Math.Min(2 * m.Depth - 1, (z + depth - 1) / half) + 1;
-            var cw = hx1 - hx0 + 1; var cd = hz1 - hz0 + 1;
-            var controls = new Control[checked(cw * cd)];
-            for (var j = 0; j < cd; j++)
-                for (var i = 0; i < cw; i++) controls[j * cw + i] = ControlAt(hx0 + i, hz0 + j);
-            for (var j = 0; j < depth; j++)
-                for (var i = 0; i < width; i++)
+            var grid = Grid;
+            if (x < 0 || z < 0 || width <= 0 || depth <= 0 || (long)x + width > grid.Width
+                || (long)z + depth > grid.Depth || (long)width * depth > ResampledHeightfields.MAX_READ_SAMPLES)
+                throw new ArgumentOutOfRangeException(nameof(width), "Invalid or oversized resampling read.");
+            var count = width * depth;
+            if (original == null || proposed == null || types == null || original.Length != count
+                || proposed.Length != count || types.Length != count || ReferenceEquals(original, proposed))
+                throw new ArgumentException("Distinct read buffers must match the requested rectangle.");
+            var columns = (width + CORE_SIZE - 1) / CORE_SIZE; var rows = (depth + CORE_SIZE - 1) / CORE_SIZE;
+            var total = columns * rows; var patch = 0;
+            try
+            {
+                for (var dz = 0; dz < depth; dz += CORE_SIZE)
+                for (var dx = 0; dx < width; dx += CORE_SIZE)
                 {
-                    var p = j * width + i; var h = original[p]; proposed[p] = h;
-                    if (types[p] != CoastlineConditionedFields.LAND) continue;
-                    var gx = x + i; var gz = z + j;
-                    var hx = Math.Min(2 * m.Width - 1, gx / half); var hz = Math.Min(2 * m.Depth - 1, gz / half);
-                    var tx = (gx - hx * half) / (double)half; var tz = (gz - hz * half) / (double)half;
-                    var a = (hz - hz0) * cw + hx - hx0; var b = a + 1; var c = a + cw; var d = c + 1;
-                    var cut = Bilinear(controls[a].Cut, controls[b].Cut, controls[c].Cut, controls[d].Cut, tx, tz);
-                    if (cut <= 0d) continue;
-                    var datum = Bilinear(controls[a].Datum, controls[b].Datum, controls[c].Datum, controls[d].Datum, tx, tz);
-                    var lowering = Math.Min(cut, Math.Max(0d, h - datum));
-                    proposed[p] = (float)(h - lowering);
+                    var cw = Math.Min(CORE_SIZE, width - dx); var cd = Math.Min(CORE_SIZE, depth - dz);
+                    var n = cw * cd; var before = new float[n]; var after = new float[n]; var kinds = new byte[n];
+                    FitPatch(x + dx, z + dz, cw, cd, before, after, kinds, fraction =>
+                    {
+                        if (EditorUtility.DisplayCancelableProgressBar("Native terrace reconstruction", "Fitting conditioned elevation", (patch + fraction) / total))
+                            throw new OperationCanceledException("Native terrace reconstruction canceled.");
+                    });
+                    for (var j = 0; j < cd; j++)
+                    {
+                        var dst = (dz + j) * width + dx; var src = j * cw;
+                        Array.Copy(before, src, original, dst, cw); Array.Copy(after, src, proposed, dst, cw); Array.Copy(kinds, src, types, dst, cw);
+                    }
+                    patch++;
                 }
+            }
+            finally { EditorUtility.ClearProgressBar(); }
         }
     }
 }

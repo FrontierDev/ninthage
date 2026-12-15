@@ -37,6 +37,8 @@ namespace Game.Editor.WorldEditorV2.UI
             internal double ProposedMin = double.PositiveInfinity, ProposedMax = double.NegativeInfinity;
             internal double MaxCut, AllArea, BeforeArea, AfterArea, GainedArea, LostArea;
             internal double TargetMean, RealizedMean, MaxMeanError;
+            internal double IntendedArea, IntendedGentleBefore, IntendedGentleAfter;
+            internal double IntendedExcessBefore, IntendedExcessAfter, MeanAbsCutError;
         }
 
         internal static NativeTerracePreviewWindow Open(WorldEditorV2Window owner,
@@ -183,7 +185,8 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             var triangleArea = spacing * (double)spacing / 2000000d;
             var goal = _proposal.Input.GradePercent;
-            void Triangle(int a, int b, int c, int right)
+            var m = _proposal.Input.Input.Morphology;
+            void Triangle(int a, int b, int c, int right, bool intended)
             {
                 if (types[a] != land || types[b] != land || types[c] != land) return;
                 double Slope(float[] heights)
@@ -192,21 +195,36 @@ namespace Game.Editor.WorldEditorV2.UI
                     var dz = ((double)heights[b] - heights[right]) / spacing;
                     return 100d * Math.Sqrt(dx * dx + dz * dz);
                 }
-                var before = Slope(original) <= goal; var after = Slope(proposed) <= goal;
+                var beforeSlope = Slope(original); var afterSlope = Slope(proposed);
+                var before = beforeSlope <= goal; var after = afterSlope <= goal;
                 result.AllArea += triangleArea;
                 if (before) result.BeforeArea += triangleArea;
                 if (after) result.AfterArea += triangleArea;
                 if (after && !before) result.GainedArea += triangleArea;
                 if (before && !after) result.LostArea += triangleArea;
+                if (intended)
+                {
+                    result.IntendedArea += triangleArea;
+                    if (before) result.IntendedGentleBefore += triangleArea;
+                    if (after) result.IntendedGentleAfter += triangleArea;
+                    result.IntendedExcessBefore += triangleArea * Math.Max(0d, beforeSlope - goal);
+                    result.IntendedExcessAfter += triangleArea * Math.Max(0d, afterSlope - goal);
+                }
             }
             for (var j = 0; j < depth - 1; j++)
             for (var i = 0; i < width - 1; i++)
             {
                 var a = j * width + i; var b = a + 1; var c = a + width; var d = c + 1;
-                Triangle(b, c, a, a); Triangle(c, b, d, d);
+                var coarse = ((z + j) / k) * m.Width + (x + i) / k;
+                var intended = _surface.IsNativeFloorAt(coarse);
+                Triangle(b, c, a, a, intended); Triangle(c, b, d, d, intended);
             }
-            var m = _proposal.Input.Input.Morphology;
-            double targetSum = 0d, realizedSum = 0d, totalUnits = 0d;
+            if (result.IntendedArea > 0d)
+            {
+                result.IntendedExcessBefore /= result.IntendedArea;
+                result.IntendedExcessAfter /= result.IntendedArea;
+            }
+            double targetSum = 0d, realizedSum = 0d, totalUnits = 0d, absErrorSum = 0d;
             for (var cz = 0; cz < cellsZ; cz++)
             for (var cx = 0; cx < cellsX; cx++)
             {
@@ -225,9 +243,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (units == 0) continue;
                 var mean = sum / units;
                 result.Cells++; totalUnits += units; targetSum += target * units; realizedSum += sum;
+                absErrorSum += units * Math.Abs(target - mean);
                 result.MaxMeanError = Math.Max(result.MaxMeanError, Math.Abs(target - mean));
             }
-            if (totalUnits > 0d) { result.TargetMean = targetSum / totalUnits; result.RealizedMean = realizedSum / totalUnits; }
+            if (totalUnits > 0d)
+            { result.TargetMean = targetSum / totalUnits; result.RealizedMean = realizedSum / totalUnits; result.MeanAbsCutError = absErrorSum / totalUnits; }
             return result;
         }
 
@@ -343,12 +363,16 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.LabelField($"Gentle before / after: {m.BeforeArea:F3} / {m.AfterArea:F3} km²");
             EditorGUILayout.LabelField($"Gentle gained / lost: {m.GainedArea:F3} / {m.LostArea:F3} km²");
             EditorGUILayout.LabelField($"Native triangle slope goal: {_proposal.Input.GradePercent:F1}%");
+            EditorGUILayout.LabelField(m.IntendedArea == 0d ? "Intended floor area: N/A" : $"Intended floor area: {m.IntendedArea:F3} km²");
+            EditorGUILayout.LabelField(m.IntendedArea == 0d ? "Intended gentle before / after: N/A" : $"Intended gentle: {m.IntendedGentleBefore:F3} / {m.IntendedGentleAfter:F3} km²");
+            EditorGUILayout.LabelField(m.IntendedArea == 0d ? "Mean floor slope excess: N/A" : $"Floor slope excess: {m.IntendedExcessBefore:F2} / {m.IntendedExcessAfter:F2} pp");
             EditorGUILayout.Space();
             EditorGUILayout.LabelField($"Assessed modified cells: {m.Cells:N0}");
             EditorGUILayout.LabelField(m.Cells == 0 ? "Mean cut transfer: N/A" : $"Mean target / realized: {m.TargetMean:F2} / {m.RealizedMean:F2} m");
+            EditorGUILayout.LabelField(m.Cells == 0 ? "Weighted mean absolute cut error: N/A" : $"Weighted mean absolute cut error: {m.MeanAbsCutError:F2} m");
             EditorGUILayout.LabelField(m.Cells == 0 ? "Maximum mean error: N/A" : $"Maximum mean error: {m.MaxMeanError:F2} m");
             EditorGUILayout.Space();
-            EditorGUILayout.HelpBox("Conservative cut transfer; original fine relief retained. Native grade and mean lowering may differ from the 32 m proposal.", MessageType.None);
+            EditorGUILayout.HelpBox("Constrained elevation fitting. Protected and zero-cut cells and water are fixed; intended floors are fitted to continuous elevation and native slope targets. Native grade and mean cuts are measured, not guaranteed.", MessageType.None);
             EditorGUILayout.LabelField("Green-grey: land; blue: water-class terrain; tan: mixed", EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.LabelField("Blue shows terrain geometry, not a water surface.", EditorStyles.wordWrappedMiniLabel);
         }

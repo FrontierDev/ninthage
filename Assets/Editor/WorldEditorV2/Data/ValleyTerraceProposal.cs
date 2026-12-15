@@ -77,6 +77,13 @@ namespace Game.Editor.WorldEditorV2.Data
         internal double Seconds { get; private set; }
         internal long ResultBytes => 13L * _cut.LongLength;
         internal double CutAt(int i) => _cut[i];
+        internal double NativeCutCapAt(int i)
+        {
+            if (_cut[i] <= 0d) return 0d;
+            var grade = GradeAt(i, false);
+            return double.IsFinite(grade) && grade <= Input.GradePercent / 100d + EPSILON
+                ? Math.Min(MaximumCut, GENTLE_ADJUSTMENT) : MaximumCut;
+        }
         internal double HeightAt(int i) => Input.Input.Morphology.GetCell(i).MeanHeight - _cut[i];
         internal Form FormAt(int i) => (Form)_form[i];
         internal bool WidthBeforeAt(int i) => (_width[i] & 1) != 0;
