@@ -14,6 +14,9 @@ namespace Game.Editor.WorldEditorV2.UI
         private float _refinementStrength = NativeTerrainRefinement.Settings.Default.Strength;
         private float _refinementRadius = NativeTerrainRefinement.Settings.Default.Radius;
         private float _refinementDisplacement = NativeTerrainRefinement.Settings.Default.MaximumDisplacement;
+        private float _cliffStrength = NativeTerrainRefinement.Settings.Default.CliffStrength;
+        private float _cliffPeriod = NativeTerrainRefinement.Settings.Default.CliffPeriod;
+        private float _cliffSlope = NativeTerrainRefinement.Settings.Default.CliffSlope;
         private ResampledHeightfields _refinementAdmissionGrid;
         private long _refinementRequiredBytes, _refinementAvailableBytes;
         private string _refinementAdmissionError;
@@ -23,7 +26,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool RefinementCurrent => _worldRefinement != null && RefinementParentKey != null
             && ReferenceEquals(_worldRefinement.Input, _terraces) && _worldRefinement.ParentKey == RefinementParentKey;
         private Texture2D RefinementMapPreview => RefinementCurrent ? _refinementPreview : null;
-        private NativeTerrainRefinement.Settings RefinementDraft => new(_refinementStrength, _refinementRadius, _refinementDisplacement);
+        private NativeTerrainRefinement.Settings RefinementDraft => new(_refinementStrength, _refinementRadius, _refinementDisplacement,
+            _cliffStrength, _cliffPeriod, _cliffSlope);
 
         private void ReleaseWorldRefinement()
         {
@@ -69,6 +73,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 _worldRefinement = result; _refinementPreview = preview; result = null; preview = null;
                 var applied = _worldRefinement.Applied;
                 _refinementStrength = applied.Strength; _refinementRadius = applied.Radius; _refinementDisplacement = applied.MaximumDisplacement;
+                _cliffStrength = applied.CliffStrength; _cliffPeriod = applied.CliffPeriod; _cliffSlope = applied.CliffSlope;
                 _refinementStatus = "Restored";
             }
             catch (OperationCanceledException) { _refinementStatus = "Refinement restore canceled"; }
@@ -145,12 +150,17 @@ namespace Game.Editor.WorldEditorV2.UI
                 _refinementStrength = EditorGUILayout.Slider("Refinement strength", _refinementStrength, 0f, 1f);
                 _refinementRadius = EditorGUILayout.Slider("Refinement radius (m)", _refinementRadius, 8f, 32f);
                 _refinementDisplacement = EditorGUILayout.Slider("Maximum refinement displacement (m)", _refinementDisplacement, 0f, 8f);
+                _cliffStrength = EditorGUILayout.Slider("Cliff terrace strength", _cliffStrength, 0f, 1f);
+                _cliffPeriod = EditorGUILayout.Slider("Vertical terrace spacing (m)", _cliffPeriod, 96f, 192f);
+                _cliffSlope = EditorGUILayout.Slider("Minimum cliff slope (°)", _cliffSlope, 30f, 55f);
             }
-            HydrologyCaption("Processes the whole native grid. Transition terrain only; gentle terrain, intended floors, coasts and protected relief remain fixed.");
+            HydrologyCaption("Smooth valley transitions and shape broad natural cliff terraces. Protected floors, coasts and relief remain fixed.");
+            HydrologyCaption("Terracing is disabled when the vertical spacing is below 12 native grid spacings.");
             if (RefinementCurrent)
             {
                 var a = _worldRefinement.Applied;
-                DrawInspectorMetric("Applied strength / radius / displacement", $"{a.Strength:F2} / {a.Radius:F1} m / {a.MaximumDisplacement:F1} m");
+                DrawInspectorMetric("Applied smoothing strength / radius / displacement", $"{a.Strength:F2} / {a.Radius:F1} m / {a.MaximumDisplacement:F1} m");
+                DrawInspectorMetric("Applied cliff strength / spacing / slope", $"{a.CliffStrength:F2} / {a.CliffPeriod:F1} m / {a.CliffSlope:F1}°");
                 if (!a.Equals(RefinementDraft)) HydrologyCaption("Draft differs from applied refinement. Rebuild to apply.");
             }
             if (RefinementParentKey != null)
@@ -161,7 +171,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawInspectorMetric("Cores", $"{((grid.Width + 511L) / 512) * ((grid.Depth + 511L) / 512):N0}");
                 DrawInspectorMetric("Required / available disk", $"{_refinementRequiredBytes / 1073741824d:F2} / {_refinementAvailableBytes / 1073741824d:F2} GiB");
                 if (_refinementAdmissionError != null) EditorGUILayout.HelpBox(_refinementAdmissionError, MessageType.Warning);
-                var requiresGPU = _refinementStrength > 0f && _refinementDisplacement > 0f && _refinementRadius >= grid.Spacing;
+                var requiresGPU = RefinementDraft.SmoothActive(grid.Spacing) || RefinementDraft.CliffActive(grid.Spacing);
                 if (requiresGPU && !SystemInfo.supportsComputeShaders)
                     EditorGUILayout.HelpBox("The selected refinement settings require compute shader support.", MessageType.Warning);
                 using (new EditorGUI.DisabledScope(IsBusy || _refinementAdmissionError != null
@@ -180,7 +190,8 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!RefinementCurrent) { HydrologyCaption("No current committed refinement."); return; }
             var r = _worldRefinement; var g = r.Grid; var a = r.Applied;
             DrawInspectorMetric("Generation", r.GenerationID);
-            DrawInspectorMetric("Applied strength / radius / displacement", $"{a.Strength:F2} / {a.Radius:F1} m / {a.MaximumDisplacement:F1} m");
+            DrawInspectorMetric("Applied smoothing strength / radius / displacement", $"{a.Strength:F2} / {a.Radius:F1} m / {a.MaximumDisplacement:F1} m");
+            DrawInspectorMetric("Applied cliff strength / spacing / slope", $"{a.CliffStrength:F2} / {a.CliffPeriod:F1} m / {a.CliffSlope:F1}°");
             DrawInspectorMetric("Dimensions / spacing", $"{g.Width:N0} × {g.Depth:N0} / {g.Spacing} m");
             DrawInspectorMetric("Elevation range", $"{g.MinElevation:F2}–{g.MaxElevation:F2} m");
             DrawInspectorMetric("Changed land samples", r.ChangedLandSamples.ToString("N0"));

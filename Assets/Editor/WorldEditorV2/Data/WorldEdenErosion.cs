@@ -13,8 +13,8 @@ namespace Game.Editor.WorldEditorV2.Data
             internal Settings(NativeEdenErosion.Settings solver)
             {
                 Solver = new NativeEdenErosion.Settings(solver.Seed, solver.ParticlePercent, solver.MaximumLowering, solver.MaximumRaising,
-                    solver.HydraulicStrength, solver.WindStrength, solver.StrataStrength, solver.CreepStrength,
-                    solver.SmoothStrength, solver.SharpenStrength);
+                    solver.HydraulicStrength, solver.WindStrength, solver.CreepStrength,
+                    solver.SmoothStrength, solver.SharpenStrength, solver.DetailStrength);
             }
             internal static Settings Default => new(NativeEdenErosion.Settings.Default);
         }
@@ -82,8 +82,9 @@ namespace Game.Editor.WorldEditorV2.Data
             writer.Write(Applied.Solver.Seed); writer.Write(Applied.Solver.ParticlePercent);
             writer.Write(Applied.Solver.MaximumLowering); writer.Write(Applied.Solver.MaximumRaising);
             writer.Write(Applied.Solver.HydraulicStrength); writer.Write(Applied.Solver.WindStrength);
-            writer.Write(Applied.Solver.StrataStrength); writer.Write(Applied.Solver.CreepStrength);
+            writer.Write(Applied.Solver.CreepStrength);
             writer.Write(Applied.Solver.SmoothStrength); writer.Write(Applied.Solver.SharpenStrength);
+            writer.Write(Applied.Solver.DetailStrength);
             writer.Write(ChangedLandSamples); writer.Write(ProcessedWindows);
             writer.Write(MeanAbsoluteDisplacement); writer.Write(MaximumLowering); writer.Write(MaximumRaising); writer.Write(Seconds);
             Grid.WriteCheckpoint(writer, previewElevation, previewTypes);

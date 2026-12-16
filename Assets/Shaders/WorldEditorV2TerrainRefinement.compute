@@ -1,6 +1,7 @@
 #pragma kernel BlurX
 #pragma kernel BlurZ
 #pragma kernel Combine
+#pragma kernel CliffTerrace
 
 StructuredBuffer<float> _Base;
 StructuredBuffer<float4> _Constraints;
@@ -16,6 +17,9 @@ int _RadiusSamples;
 float _Spacing;
 float _RadiusMetres;
 float _Strength;
+int _CliffRadiusNear, _CliffRadiusFar;
+float _CliffStrength, _CliffPeriod, _CliffSlope;
+float2 _CliffOrigin;
 
 uint Index(int2 p)
 {
@@ -92,4 +96,56 @@ void Combine(uint3 id : SV_DispatchThreadID)
     }
     float delta = 0.5 * ((_XZ[i] - b) + (_ZX[i] - b));
     _Result[i] = clamp(b + (_Strength * c.z) * delta, c.x, c.y);
+}
+
+bool CliffGradient(int2 p, int radius, out float2 gradient)
+{
+    gradient = 0.0;
+    int2 left = p - int2(radius, 0), right = p + int2(radius, 0);
+    int2 down = p - int2(0, radius), up = p + int2(0, radius);
+    if (!Inside(left) || !Inside(right) || !Inside(down) || !Inside(up)) return false;
+    if (_Constraints[Index(left)].w == 0.0 || _Constraints[Index(right)].w == 0.0
+        || _Constraints[Index(down)].w == 0.0 || _Constraints[Index(up)].w == 0.0) return false;
+    gradient = float2(_Input[Index(right)] - _Input[Index(left)],
+        _Input[Index(up)] - _Input[Index(down)]) / (2.0 * radius * _Spacing);
+    return true;
+}
+
+[numthreads(8, 8, 1)]
+void CliffTerrace(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
+    int2 p = int2(id.xy);
+    uint i = Index(p);
+    float h = _Input[i];
+    float4 c = _Constraints[i];
+    if (c.z <= 0.0 || c.w == 0.0 || _CliffStrength == 0.0)
+    {
+        _Output[i] = h;
+        return;
+    }
+    float2 local, nearSlope, farSlope;
+    if (!CliffGradient(p, 1, local)
+        || !CliffGradient(p, _CliffRadiusNear, nearSlope)
+        || !CliffGradient(p, _CliffRadiusFar, farSlope))
+    {
+        _Output[i] = h;
+        return;
+    }
+    float localAngle = degrees(atan(length(local)));
+    float nearAngle = degrees(atan(length(nearSlope)));
+    float farRelief = 2.0 * _CliffRadiusFar * _Spacing * length(farSlope);
+    // Require steep local geometry AND sustained relief; isolated noise
+    // and ordinary low hills cannot trigger a terrace.
+    float weight = smoothstep(_CliffSlope, _CliffSlope + 15.0, localAngle)
+        * smoothstep(_CliffSlope - 10.0, _CliffSlope + 5.0, nearAngle)
+        * smoothstep(0.5 * _CliffPeriod, _CliffPeriod, farRelief);
+    float2 world = _CliffOrigin + float2(p) * _Spacing;
+    // Broad deterministic phase drift, not per-window or per-vertex noise.
+    float phase = 0.12 * sin(world.x * 0.0017 + world.y * 0.0009)
+        + 0.08 * sin(world.y * 0.0013 - world.x * 0.0007);
+    float t = frac(h / _CliffPeriod + phase);
+    float rounded = sin(3.14159265359 * t);
+    float cut = 0.28 * _CliffPeriod * rounded * rounded;
+    _Output[i] = clamp(h - cut * weight * c.z * _CliffStrength, c.x, c.y);
 }

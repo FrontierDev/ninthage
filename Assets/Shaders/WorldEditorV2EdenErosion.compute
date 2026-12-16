@@ -1,7 +1,7 @@
 #pragma kernel Clear
 #pragma kernel Particles
 #pragma kernel Apply
-#pragma kernel StrataCarving
+#pragma kernel StrataDetail
 #pragma kernel Creep
 #pragma kernel Smooth
 #pragma kernel Sharpen
@@ -176,12 +176,12 @@ void Apply(uint3 id : SV_DispatchThreadID)
 }
 
 [numthreads(8, 8, 1)]
-void StrataCarving(uint3 id : SV_DispatchThreadID)
+void StrataDetail(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
     int2 p = int2(id.xy);
     uint i = Index(p);
-    float h = H(p);
+    float h = _Height[i];
     float4 rule = _Rules[i];
     if (rule.z <= 0.0) { _Next[i] = rule.w; return; }
     float strength = saturate(_Response[i].x);
@@ -196,9 +196,9 @@ void StrataCarving(uint3 id : SV_DispatchThreadID)
     float gz = (H(up) - H(down)) * _HeightScale
         / (max(1, up.y - down.y) * _Spacing);
     float slope = degrees(atan(length(float2(gx, gz))));
-    float exposure = smoothstep(12.0, 40.0, slope);
-    float cut = (8.0 / _HeightScale) * strength * exposure * rule.z;
-    _Next[i] = Limit(i, h - cut);
+    float exposure = smoothstep(25.0, 50.0, slope);
+    float relief = min(4.0, 0.5 * _Spacing) / _HeightScale;
+    _Next[i] = Limit(i, h - relief * strength * exposure * rule.z);
 }
 
 bool InDomain(int2 p)
