@@ -15,7 +15,9 @@ namespace Game.Editor.WorldEditorV2.UI
         private Func<bool> _isCurrent;
         private NativeTerraceSurface _surface;
         private WorldEdenErosion _eden;
-        internal bool IsEden => _eden != null;
+        private RegionalEdenErosion _edenTest;
+        internal bool IsEden => _eden != null || _edenTest != null;
+        internal bool IsEdenTest => _edenTest != null;
         private NativeTerrainRefinement _refinement;
         private NativeTerrainRefinement.Settings? _appliedRefinement;
         private float _refinementStrength = NativeTerrainRefinement.Settings.Default.Strength;
@@ -100,6 +102,22 @@ namespace Game.Editor.WorldEditorV2.UI
             catch { window.Close(); if (window != null) DestroyImmediate(window); throw; }
         }
 
+        internal static NativeTerracePreviewWindow OpenEdenTest(WorldEditorV2Window owner,
+            RegionalEdenErosion result, Func<bool> isCurrent)
+        {
+            var window = CreateInstance<NativeTerracePreviewWindow>();
+            try
+            {
+                window._owner = owner; window._edenTest = result; window._proposal = result.Input.Input;
+                window._surface = new NativeTerraceSurface(window._proposal); window._cell = result.Cell;
+                window._generation = "Temporary regional test"; window._isCurrent = isCurrent;
+                window.titleContent = new GUIContent($"EDEN test cell {result.Cell}");
+                window.minSize = new Vector2(720f, 480f);
+                window.Initialize(); window.Show(); return window;
+            }
+            catch { window.Close(); if (window != null) DestroyImmediate(window); throw; }
+        }
+
         private void Initialize()
         {
             var shader = Shader.Find("Universal Render Pipeline/Lit");
@@ -127,7 +145,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var spacing = _surface.Grid.Spacing;
             var extent = 512;
             if (1024 / spacing + 1 <= 513) extent = 1024;
-            Rebuild(extent);
+            Rebuild(_edenTest != null ? _edenTest.Extent : extent);
         }
 
         private static void DestroyMesh(Mesh mesh)
@@ -164,10 +182,18 @@ namespace Game.Editor.WorldEditorV2.UI
             var cx0 = Math.Clamp(_cell % m.Width - cellsX / 2, 0, m.Width - cellsX);
             var cz0 = Math.Clamp(_cell / m.Width - cellsZ / 2, 0, m.Depth - cellsZ);
             var x = cx0 * k; var z = cz0 * k; var width = cellsX * k + 1; var depth = cellsZ * k + 1;
+            if (_edenTest != null)
+            {
+                x = _edenTest.X; z = _edenTest.Z;
+                width = depth = _edenTest.Side;
+                cx0 = x / k; cz0 = z / k;
+                cellsX = cellsZ = (width - 1) / k;
+            }
             var count = checked(width * depth);
             var original = new float[count]; var proposed = new float[count]; var types = new byte[count];
             var refined = refinement.HasValue ? new float[count] : null;
-            if (IsEden)
+            if (_edenTest != null) _edenTest.CopyTo(original, proposed, types);
+            else if (_eden != null)
             {
                 var otherTypes = new byte[count];
                 _eden.Input.ReadRegion(x, z, width, depth, original, types);
@@ -412,7 +438,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OnDisable()
         {
             _isCurrent = null; _owner = null; _proposal = null; _surface = null; _refinement = null;
-            _eden = null;
+            _eden = null; _edenTest = null;
             DestroyMesh(_refinedMesh); _refinedMesh = null; _appliedRefinement = null; _refinementMetrics = null;
             DestroyMesh(_originalMesh); DestroyMesh(_proposedMesh);
             DestroyMesh(_referenceMesh); _referenceMesh = null;
@@ -443,13 +469,17 @@ namespace Game.Editor.WorldEditorV2.UI
             foreach (var extent in EXTENTS)
                 if (extent / spacing + 1 <= 513) { extents.Add(extent); labels.Add($"{extent} m"); }
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            var selected = extents.IndexOf(_extent);
-            var choice = EditorGUILayout.Popup(selected, labels.ToArray(), EditorStyles.toolbarPopup, GUILayout.Width(100f));
-            if (choice != selected && choice >= 0)
+            if (_edenTest == null)
             {
-                try { Rebuild(extents[choice], _appliedRefinement); }
-                catch (Exception e) { _error = e.Message; }
+                var selected = extents.IndexOf(_extent);
+                var choice = EditorGUILayout.Popup(selected, labels.ToArray(), EditorStyles.toolbarPopup, GUILayout.Width(100f));
+                if (choice != selected && choice >= 0)
+                {
+                    try { Rebuild(extents[choice], _appliedRefinement); }
+                    catch (Exception e) { _error = e.Message; }
+                }
             }
+            else GUILayout.Label($"{_edenTest.Extent} m (test)", GUILayout.Width(120f));
             _view = (PreviewSurface)GUILayout.Toolbar((int)_view, IsEden ? new[] { "Refined input", "EDEN result" }
                 : _refinedMesh == null ? new[] { "Original", "Reconstructed" } : new[] { "Original", "Reconstructed", "Refined" }, EditorStyles.toolbarButton);
             if (GUILayout.Button("Reset view", EditorStyles.toolbarButton, GUILayout.Width(85f))) ResetCamera(_previewAspect);
@@ -509,15 +539,16 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 var r = _refinementMetrics;
                 EditorGUILayout.LabelField($"Selected cell {_cell}", EditorStyles.boldLabel);
-                EditorGUILayout.LabelField("Refinement generation", _eden.Input.GenerationID);
+                EditorGUILayout.LabelField("Refinement generation", (_edenTest != null ? _edenTest.Input : _eden.Input).GenerationID);
                 EditorGUILayout.LabelField("EDEN generation", _generation);
-                var s = _eden.Applied;
+                var s = _edenTest != null ? _edenTest.Applied : _eden.Applied;
                 EditorGUILayout.LabelField($"Seed {s.Solver.Seed}; {s.Solver.ParticlePercent}% particles; spacing {grid.Spacing} m; extent {_extent} m", EditorStyles.wordWrappedLabel);
                 EditorGUILayout.LabelField($"Changed land vertices: {r.Changed:N0}");
                 EditorGUILayout.LabelField($"Mean / max lower / raise: {r.MeanAbsChange:F3} / {r.MaxLowering:F3} / {r.MaxRaising:F3} m", EditorStyles.wordWrappedLabel);
                 EditorGUILayout.LabelField($"Gentle before / after: {r.AllGentleBefore:F3} / {r.AllGentleAfter:F3} km²", EditorStyles.wordWrappedLabel);
                 EditorGUILayout.LabelField(r.BendSamples == 0 ? "Mean curvature: N/A" : $"Mean curvature: {r.MeanBendBefore:F5} / {r.MeanBendAfter:F5} 1/m");
-                EditorGUILayout.HelpBox("Saved heightfields; no GPU dispatch in preview.", MessageType.None);
+                EditorGUILayout.HelpBox(_edenTest != null ? "Temporary regional result; no world checkpoint written."
+                    : "Saved heightfields; no GPU dispatch in preview.", MessageType.None);
                 return;
             }
             EditorGUILayout.LabelField($"Selected cell {_cell}", EditorStyles.boldLabel);
