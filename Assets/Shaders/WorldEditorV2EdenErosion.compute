@@ -4,6 +4,7 @@
 #pragma kernel Terrace
 #pragma kernel Smooth
 #pragma kernel Sharpen
+#pragma kernel TerraceSoften
 
 StructuredBuffer<float> _Height;
 StructuredBuffer<float4> _Rules;
@@ -245,4 +246,49 @@ void Sharpen(uint3 id : SV_DispatchThreadID)
     float gain = saturate(_SharpenStrength) * saturate(_PeakMix);
     float delta = clamp((h - mean) * gain, -1.5 / _HeightScale, 1.5 / _HeightScale);
     _Next[i] = Limit(i, h + delta * rule.z * strength);
+}
+
+[numthreads(8, 8, 1)]
+void TerraceSoften(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
+    int2 p = int2(id.xy);
+    uint i = Index(p);
+    float h = _Height[i];
+    float4 rule = _Rules[i];
+    if (rule.z <= 0.0) { _Next[i] = rule.w; return; }
+
+    // _Response.x is a mask derived from actual terrace displacement.
+    // Permit a single native-sample collar, never an expanding mask.
+    float influence = saturate(_Response[i].x);
+    float sum = 0.0;
+    float weights = 0.0;
+    [unroll]
+    for (int k = 0; k < 4; k++)
+    {
+        int2 axis = k == 0 ? int2(1, 0)
+            : k == 1 ? int2(0, 1)
+            : k == 2 ? int2(1, 1) : int2(1, -1);
+        int2 a = p - axis;
+        int2 b = p + axis;
+        // Symmetric pairs avoid introducing a slope bias on planar terrain.
+        // Never sample outside the window or across a protected/water node.
+        if (any(a < 0) || a.x >= _Width || a.y >= _Depth
+            || any(b < 0) || b.x >= _Width || b.y >= _Depth) continue;
+        uint ia = Index(a), ib = Index(b);
+        if (_Rules[ia].z <= 0.0 || _Rules[ib].z <= 0.0) continue;
+        influence = max(influence, 0.5 * max(saturate(_Response[ia].x),
+            saturate(_Response[ib].x)));
+        float weight = k < 2 ? 1.0 : 0.5;
+        sum += weight * (0.5 * (_Height[ia] + _Height[ib]) - h);
+        weights += weight;
+    }
+    if (influence == 0.0 || weights == 0.0)
+    {
+        _Next[i] = h;
+        return;
+    }
+    float cap = min(2.0, 0.25 * _Spacing) / _HeightScale;
+    float delta = clamp(0.4 * (sum / weights), -cap, cap);
+    _Next[i] = Limit(i, h + delta * influence * rule.z);
 }

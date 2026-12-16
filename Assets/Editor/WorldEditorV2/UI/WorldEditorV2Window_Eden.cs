@@ -415,7 +415,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         if (GUILayout.Button("Retry disk admission")) CheckEdenAdmission(_worldRefinement, layout);
                     EdenErosionSequence.Workload(_edenDraft.Solver.ParticlePercent, out var particles, out var dispatches);
                     DrawInspectorMetric("Upper-bound workload", $"{checked(particles * layout.Count):N0} particles; {checked(dispatches * layout.Count):N0} dispatches");
-                    DrawInspectorMetric("Sequence", "Terrace ×2, wind, hydraulic 257/513/1025, terrace ×3, sharpen ×2, edge-preserving weathering ×2.");
+                    DrawInspectorMetric("Sequence", "Terrace ×2, wind, hydraulic 257/513/1025, terrace ×3, sharpen ×2, edge-preserving weathering ×2, local terrace softening.");
                 }
                 catch (Exception e) { EditorGUILayout.HelpBox(e.Message, MessageType.Warning); }
             }

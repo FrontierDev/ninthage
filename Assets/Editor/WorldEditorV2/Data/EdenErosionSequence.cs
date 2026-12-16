@@ -4,7 +4,7 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal static class EdenErosionSequence
     {
-        internal enum Kernel { Hydraulic, Wind, Terrace, Smooth, Sharpen }
+        internal enum Kernel { Hydraulic, Wind, Terrace, Smooth, Sharpen, TerraceSoften }
 
         internal readonly struct Pass
         {
@@ -29,7 +29,8 @@ namespace Game.Editor.WorldEditorV2.Data
             new(Kernel.Hydraulic, resolution: 1025, count: 400000),
             new(Kernel.Terrace, repetitions: 3),
             new(Kernel.Sharpen, repetitions: 2, a: .85f, b: .7f),
-            new(Kernel.Smooth, width: 1, repetitions: 2)
+            new(Kernel.Smooth, width: 1, repetitions: 2),
+            new(Kernel.TerraceSoften)
         };
 
         internal static ReadOnlySpan<Pass> Passes => PASSES;
