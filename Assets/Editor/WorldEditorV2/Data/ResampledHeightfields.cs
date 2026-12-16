@@ -148,6 +148,46 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        internal void ReadRegionInto(int x, int z, int width, int depth,
+            float[] elevation, byte[] types, byte[] scratch)
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(ResampledHeightfields));
+            if (x < 0 || z < 0 || width <= 0 || depth <= 0
+                || (long)x + width > Width || (long)z + depth > Depth
+                || (long)width * depth > MAX_READ_SAMPLES)
+                throw new ArgumentOutOfRangeException(nameof(width));
+            var count = width * depth;
+            if (elevation == null || elevation.Length < count
+                || types == null || types.Length < count
+                || scratch == null || scratch.Length < BLOCK_SIZE * 4)
+                throw new ArgumentException("Insufficient read workspace.");
+            for (var bz = z / BLOCK_SIZE; bz <= (z + depth - 1) / BLOCK_SIZE; bz++)
+            for (var bx = x / BLOCK_SIZE; bx <= (x + width - 1) / BLOCK_SIZE; bx++)
+            {
+                var sx = bx * BLOCK_SIZE; var sz = bz * BLOCK_SIZE;
+                var bw = Math.Min(BLOCK_SIZE, Width - sx);
+                var bd = Math.Min(BLOCK_SIZE, Depth - sz);
+                var left = Math.Max(x, sx); var right = Math.Min(x + width, sx + bw);
+                var bottom = Math.Max(z, sz); var top = Math.Min(z + depth, sz + bd);
+                var run = right - left;
+                using var stream = new FileStream(BlockPath(_directory, bx, bz),
+                    FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.RandomAccess);
+                if (stream.Length != (long)bw * bd * 5)
+                    throw new InvalidDataException("Unexpected resampling block length.");
+                for (var row = bottom; row < top; row++)
+                {
+                    var local = (row - sz) * bw + left - sx;
+                    var dst = (row - z) * width + left - x;
+                    stream.Position = local * 4L;
+                    ReadExactly(stream, scratch, run * 4);
+                    Buffer.BlockCopy(scratch, 0, elevation, dst * 4, run * 4);
+                    stream.Position = (long)bw * bd * 4 + local;
+                    ReadExactly(stream, scratch, run);
+                    Buffer.BlockCopy(scratch, 0, types, dst, run);
+                }
+            }
+        }
+
         /// <summary>Reads an exact global rectangle, including any explicitly requested halo.</summary>
         public void ReadRegion(int x, int z, int width, int depth, float[] elevation, byte[] types)
         {
@@ -273,6 +313,76 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // A derived grid uses the same canonical geometry and block format.
         // Its transaction, not this grid object, owns the generation folder.
+        internal sealed class DerivedBlockWriter : IDisposable
+        {
+            private readonly ResampledHeightfields _source;
+            private readonly string _directory;
+            private int _bx, _bz;
+            private int[] _px, _pz;
+            private byte[] _bytes, _previewTypes;
+            private float[] _previewElevation;
+            private float _min = float.PositiveInfinity, _max = float.NegativeInfinity;
+            private long _land, _ocean, _low;
+            private bool _finished;
+            internal float[] Heights { get; private set; }
+            internal byte[] Types { get; private set; }
+            internal int X => _bx * BLOCK_SIZE;
+            internal int Z => _bz * BLOCK_SIZE;
+            internal int Width => Math.Min(BLOCK_SIZE, _source.Width - X);
+            internal int Depth => Math.Min(BLOCK_SIZE, _source.Depth - Z);
+            internal bool Complete => _bz == _source.BlocksZ;
+
+            internal DerivedBlockWriter(ResampledHeightfields source, string directory)
+            {
+                _source = source; _directory = directory;
+                Heights = new float[BLOCK_SIZE * BLOCK_SIZE];
+                Types = new byte[BLOCK_SIZE * BLOCK_SIZE];
+                _bytes = new byte[BLOCK_SIZE * BLOCK_SIZE * 4];
+                _px = PreviewIndices(source.Width, source.PreviewWidth);
+                _pz = PreviewIndices(source.Depth, source.PreviewDepth);
+                _previewElevation = new float[_px.Length * _pz.Length];
+                _previewTypes = new byte[_previewElevation.Length];
+            }
+
+            internal void WriteCurrentBlock()
+            {
+                if (Complete || Heights == null) throw new InvalidOperationException();
+                var count = Width * Depth;
+                var sea = _source.Input.Input.Input.Applied.Sea;
+                for (var i = 0; i < count; i++)
+                {
+                    var h = Heights[i];
+                    _min = Math.Min(_min, h); _max = Math.Max(_max, h);
+                    if (Types[i] == LAND) { _land++; if (h <= sea) _low++; }
+                    else if (Types[i] == OCEAN) _ocean++;
+                }
+                WriteBlock(_directory, _bx, _bz, Heights, Types, _bytes, count);
+                CopyPreviewBlock(Heights, Types, X, Z, Width, Depth,
+                    _px, _pz, _previewElevation, _previewTypes);
+                if (++_bx == _source.BlocksX) { _bx = 0; _bz++; }
+            }
+
+            internal ResampledHeightfields Finish(out float[] heights, out byte[] types)
+            {
+                if (!Complete || _finished || Heights == null) throw new InvalidOperationException();
+                if (_land != _source.LandSamples || _ocean != _source.OceanSamples)
+                    throw new InvalidDataException("Derived grid changed canonical water classes.");
+                var result = new ResampledHeightfields(_source.Input, _source.Definition,
+                    _source.Spacing, _source.Cubic, _source.Width, _source.Depth, _directory,
+                    _source.PreviewWidth, _source.PreviewDepth, _land, _ocean, _low,
+                    _source.MixedSamples, _min, _max) { _retainedCheckpoint = true };
+                heights = _previewElevation; types = _previewTypes;
+                _previewElevation = null; _previewTypes = null; _finished = true;
+                return result;
+            }
+
+            public void Dispose()
+            {
+                Heights = null; Types = _bytes = _previewTypes = null;
+                _previewElevation = null; _px = _pz = null;
+            }
+        }
+
         internal static ResampledHeightfields BuildDerived(ResampledHeightfields source, string directory,
             Action<int, int, int, int, float[], byte[]> produceBlock,
             out float[] previewElevation, out byte[] previewTypes)

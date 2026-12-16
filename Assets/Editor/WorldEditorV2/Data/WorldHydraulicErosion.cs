@@ -39,48 +39,113 @@ namespace Game.Editor.WorldEditorV2.Data
             Seconds = seconds;
         }
 
-        internal static WorldHydraulicErosion Build(WorldTerrainRefinement input, AzgaarEnvironmentalFields environment,
-            NativeHydraulicErosion.Settings settings, string parentKey, string generationID, string directory,
-            out float[] previewElevation, out byte[] previewTypes)
+        internal sealed class BuildOperation : IDisposable
         {
-            var regional = new NativeHydraulicErosion(input, environment, settings); var grid = input.Grid;
-            var total = ((grid.Width + 511L) / 512) * ((grid.Depth + 511L) / 512); long completed = 0;
-            var sums = new NativeHydraulicErosion.CoreMetrics(); var watch = Stopwatch.StartNew();
-            void Progress()
+            private enum Phase { Prepare, Advance, Crop, Write, Complete }
+            private readonly WorldTerrainRefinement _input;
+            private readonly NativeHydraulicErosion.Settings _settings;
+            private readonly string _key, _id;
+            private readonly Stopwatch _watch;
+            private readonly HydraulicMemoryGuard _guard;
+            private NativeHydraulicErosion _regional;
+            private ResampledHeightfields.DerivedBlockWriter _writer;
+            private float[] _baseline, _eroded;
+            private byte[] _types;
+            private int _dx, _dz, _cw, _cd;
+            private NativeHydraulicErosion.CoreMetrics _sums;
+            private Phase _phase;
+            private bool _finished;
+            internal long CompletedCores { get; private set; }
+            internal long TotalCores { get; }
+            internal string PhaseText => _phase.ToString();
+            internal int CreatedBuffers => _regional?.CreatedBuffers ?? 0;
+            internal long GpuBytes => _regional?.GpuBytes ?? 0;
+            internal bool SynchronizationFailed => _regional?.SynchronizationFailed ?? false;
+
+            internal BuildOperation(WorldTerrainRefinement input, AzgaarEnvironmentalFields environment,
+                NativeHydraulicErosion.Settings settings, string key, string id, string directory, HydraulicMemoryGuard guard)
             {
-                if (EditorUtility.DisplayCancelableProgressBar("World hydraulic erosion", $"Core {Math.Min(completed + 1, total):N0} / {total:N0}", completed / (float)total))
-                    throw new OperationCanceledException("World hydraulic erosion canceled.");
-            }
-            void Produce(int x, int z, int w, int d, float[] heights, byte[] types)
-            {
-                for (var dz = 0; dz < d; dz += 512) for (var dx = 0; dx < w; dx += 512)
-                {
-                    Progress(); var cw = Math.Min(512, w - dx); var cd = Math.Min(512, d - dz); var n = cw * cd;
-                    var baseline = new float[n]; var eroded = new float[n]; var classes = new byte[n];
-                    regional.ReadRegion(x + dx, z + dz, cw, cd, baseline, eroded, classes, out var s);
-                    sums.Land += s.Land; sums.Changed += s.Changed; sums.Movable += s.Movable; sums.MissingClimate += s.MissingClimate;
-                    sums.AbsoluteChange += s.AbsoluteChange; sums.MaxLowering = Math.Max(sums.MaxLowering, s.MaxLowering); sums.MaxRaising = Math.Max(sums.MaxRaising, s.MaxRaising);
-                    sums.BedRemoved += s.BedRemoved; sums.BedAdded += s.BedAdded; sums.Suspended += s.Suspended; sums.Exported += s.Exported; sums.Water += s.Water;
-                    for (var j = 0; j < cd; j++)
-                    { Array.Copy(eroded, j * cw, heights, (dz + j) * w + dx, cw); Array.Copy(classes, j * cw, types, (dz + j) * w + dx, cw); }
-                    completed++;
-                }
-            }
-            try
-            {
-                var result = ResampledHeightfields.BuildDerived(grid, directory, Produce, out previewElevation, out previewTypes);
+                _input = input; _settings = settings; _key = key; _id = id; _guard = guard;
+                _watch = Stopwatch.StartNew();
+                var grid = input.Grid;
+                TotalCores = ((grid.Width + 511L) / 512) * ((grid.Depth + 511L) / 512);
                 try
                 {
-                    Progress(); watch.Stop();
-                    var residual = sums.BedAdded - sums.BedRemoved + sums.Suspended + sums.Exported;
-                    var tolerance = Math.Max(.01d, 1e-4d * (sums.BedAdded + sums.BedRemoved + sums.Suspended + sums.Exported));
-                    if (sums.Land != grid.LandSamples || !double.IsFinite(residual) || Math.Abs(residual) > tolerance)
-                        throw new InvalidOperationException($"Hydraulic sediment balance failed: {residual:G9} m equivalent-depth sum.");
-                    return new WorldHydraulicErosion(input, parentKey, generationID, settings, result, sums, watch.Elapsed.TotalSeconds);
+                    _regional = new NativeHydraulicErosion(input, environment, settings, guard);
+                    _writer = new ResampledHeightfields.DerivedBlockWriter(grid, directory);
+                    _baseline = new float[512 * 512]; _eroded = new float[512 * 512]; _types = new byte[512 * 512];
                 }
+                catch
+                {
+                    Dispose();
+                    if (SynchronizationFailed) SessionState.SetBool("NinthAge.WorldEditorV2.HydraulicSafetyFault", true);
+                    throw;
+                }
+            }
+
+            internal bool Step()
+            {
+                _guard.Check("before " + _phase);
+                switch (_phase)
+                {
+                    case Phase.Prepare:
+                        _cw = Math.Min(512, _writer.Width - _dx);
+                        _cd = Math.Min(512, _writer.Depth - _dz);
+                        _regional.BeginRegion(_writer.X + _dx, _writer.Z + _dz, _cw, _cd);
+                        _phase = Phase.Advance;
+                        break;
+                    case Phase.Advance:
+                        if (_regional.AdvanceBatch()) _phase = Phase.Crop;
+                        break;
+                    case Phase.Crop:
+                        var s = _regional.FinishRegion(_baseline, _eroded, _types);
+                        Accumulate(s);
+                        for (var j = 0; j < _cd; j++)
+                        {
+                            var dst = (_dz + j) * _writer.Width + _dx;
+                            Array.Copy(_eroded, j * _cw, _writer.Heights, dst, _cw);
+                            Array.Copy(_types, j * _cw, _writer.Types, dst, _cw);
+                        }
+                        CompletedCores++;
+                        _dx += _cw;
+                        if (_dx == _writer.Width) { _dx = 0; _dz += _cd; }
+                        _phase = _dz == _writer.Depth ? Phase.Write : Phase.Prepare;
+                        break;
+                    case Phase.Write:
+                        _writer.WriteCurrentBlock();
+                        _dx = _dz = 0;
+                        _phase = _writer.Complete ? Phase.Complete : Phase.Prepare;
+                        break;
+                }
+                _guard.Check("after " + _phase);
+                return _phase == Phase.Complete;
+            }
+
+            private void Accumulate(NativeHydraulicErosion.CoreMetrics s)
+            {
+                _sums.Land += s.Land; _sums.Changed += s.Changed; _sums.Movable += s.Movable; _sums.MissingClimate += s.MissingClimate;
+                _sums.AbsoluteChange += s.AbsoluteChange; _sums.MaxLowering = Math.Max(_sums.MaxLowering, s.MaxLowering); _sums.MaxRaising = Math.Max(_sums.MaxRaising, s.MaxRaising);
+                _sums.BedRemoved += s.BedRemoved; _sums.BedAdded += s.BedAdded; _sums.Suspended += s.Suspended; _sums.Exported += s.Exported; _sums.Water += s.Water;
+            }
+
+            internal WorldHydraulicErosion Finish(out float[] previewElevation, out byte[] previewTypes)
+            {
+                if (_phase != Phase.Complete || _finished) throw new InvalidOperationException();
+                var residual = _sums.BedAdded - _sums.BedRemoved + _sums.Suspended + _sums.Exported;
+                var tolerance = Math.Max(.01d, 1e-4d * (_sums.BedAdded + _sums.BedRemoved + _sums.Suspended + _sums.Exported));
+                if (_sums.Land != _input.Grid.LandSamples || !double.IsFinite(residual) || Math.Abs(residual) > tolerance)
+                    throw new InvalidOperationException($"Hydraulic sediment balance failed: {residual:G9} m equivalent-depth sum.");
+                _watch.Stop(); _finished = true;
+                var result = _writer.Finish(out previewElevation, out previewTypes);
+                try { return new WorldHydraulicErosion(_input, _key, _id, _settings, result, _sums, _watch.Elapsed.TotalSeconds); }
                 catch { result.Dispose(); throw; }
             }
-            finally { EditorUtility.ClearProgressBar(); }
+
+            public void Dispose()
+            {
+                try { _regional?.Dispose(); }
+                finally { _writer?.Dispose(); _baseline = _eroded = null; _types = null; }
+            }
         }
 
         internal void WriteCheckpoint(BinaryWriter writer, float[] previewElevation, byte[] previewTypes)

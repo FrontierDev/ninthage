@@ -39,6 +39,15 @@ float SedimentFlux(uint sender, float waterFlux)
     return wet > 1e-6 ? _State[sender].z * (waterFlux / wet) : 0.0;
 }
 
+float NeighbourFlux(int2 q, uint i, float bed, float wet)
+{
+    if (!Inside(q)) return 0.0;
+    uint j = Index(q);
+    float drop = _Rules[j].w < 0.0 ? 0.05 :
+        (_Base[i] - _Base[j]) + (bed - _State[j].x) + (wet - Wet(j));
+    return max(0.0, drop);
+}
+
 [numthreads(8, 8, 1)]
 void Flux(uint3 id : SV_DispatchThreadID)
 {
@@ -55,18 +64,12 @@ void Flux(uint3 id : SV_DispatchThreadID)
 
     float4 s = _State[i];
     float wet = s.y + rule.w;
+    f.x = NeighbourFlux(p + DIR[0], i, s.x, wet);
+    f.y = NeighbourFlux(p + DIR[1], i, s.x, wet);
+    f.z = NeighbourFlux(p + DIR[2], i, s.x, wet);
+    f.w = NeighbourFlux(p + DIR[3], i, s.x, wet);
     float total = 0.0;
-    [unroll]
-    for (int d = 0; d < 4; d++)
-    {
-        int2 q = p + DIR[d];
-        if (!Inside(q)) continue;
-        uint j = Index(q);
-        float drop = _Rules[j].w < 0.0 ? 0.05 :
-            (_Base[i] - _Base[j]) + (s.x - _State[j].x) + (wet - Wet(j));
-        f[d] = max(0.0, drop);
-        total += f[d];
-    }
+    total += f.x; total += f.y; total += f.z; total += f.w;
     _FluxWrite[i] = total > 0.0 && wet > 1e-6
         ? (f / total) * (0.5 * wet) : float4(0, 0, 0, 0);
 }

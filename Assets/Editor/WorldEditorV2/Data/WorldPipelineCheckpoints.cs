@@ -403,7 +403,7 @@ namespace Game.Editor.WorldEditorV2.Data
             _entries = next; _prefix = next.Count; _indexValid = true; Warning = null; RetiredFeatureKey = null;
         }
 
-        private static string SealDirectory(string directory)
+        private static string SealDirectory(string directory, Action checkMemory = null)
         {
             var files = Directory.GetFiles(directory);
             Array.Sort(files, StringComparer.Ordinal);
@@ -416,9 +416,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var i = 0; i < files.Length; i++)
                 {
                     var path = files[i];
-                    if ((i & 15) == 0) Progress("Seal " + Path.GetFileName(path), i, files.Length);
+                    if ((i & 15) == 0)
+                    {
+                        checkMemory?.Invoke();
+                        if (checkMemory == null) Progress("Seal " + Path.GetFileName(path), i, files.Length);
+                    }
                     writer.Write(Path.GetFileName(path)); writer.Write(new FileInfo(path).Length); writer.Write(HashFile(path));
                 }
+                checkMemory?.Invoke();
             });
             return HashFile(catalog);
         }
@@ -541,12 +546,16 @@ namespace Game.Editor.WorldEditorV2.Data
                 _owner = owner; _parent = parent; ID = Guid.NewGuid().ToString("N");
                 DirectoryPath = owner.HydraulicPath(ID); Directory.CreateDirectory(DirectoryPath);
             }
-            internal void Commit(Action<BinaryWriter> write)
+            internal void Commit(Action<BinaryWriter> write, Action checkMemory = null)
             {
                 if (_disposed || _committed) throw new InvalidOperationException("Hydraulic transaction is no longer writable.");
                 try
                 {
-                    WriteFile(Path.Combine(DirectoryPath, "state.bin"), write); var digest = SealDirectory(DirectoryPath);
+                    checkMemory?.Invoke();
+                    WriteFile(Path.Combine(DirectoryPath, "state.bin"), write);
+                    checkMemory?.Invoke();
+                    var digest = SealDirectory(DirectoryPath, checkMemory);
+                    checkMemory?.Invoke();
                     _owner.ReplaceFile(HYDRAULIC_POINTER, writer =>
                     { writer.Write(HYDRAULIC_VERSION); writer.Write(_parent); writer.Write(ID); writer.Write(digest); });
                     _committed = true;

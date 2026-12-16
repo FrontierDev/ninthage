@@ -164,6 +164,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void OnEnable()
         {
+            EditorApplication.playModeStateChanged += HydraulicPlayModeChanged;
             if ((int)_selectedStage < 0 || (int)_selectedStage >= STAGE_NAMES.Length) _selectedStage = PipelineStage.Import;
             wantsMouseMove = true;
             minSize = new Vector2(1000f, 540f);
@@ -176,6 +177,9 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void OnDisable()
         {
+            CancelHydraulicOperation("Window closed");
+            EditorApplication.playModeStateChanged -= HydraulicPlayModeChanged;
+            ClearHydraulicDiagnosticGate();
             _hydraulicPending = false;
             _refinementPending = false;
             _importPending = false;
@@ -637,7 +641,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay : null,
                         CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
                             ? (Action<double, double>)PaintCoastalPreference : null, _preferenceRadius,
-                        ErosionStage && HydraulicCurrent && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode && _inspectorTab == 0
+                        ErosionStage && RefinementCurrent && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode && _inspectorTab == 0
                             ? (Action<double, double, double>)HydraulicClick
                             : EnvironmentStage && _environmentDraft != null && _environmentViews != null && !IsBusy && _inspectorTab == 0
                             ? (Action<double, double, double>)EnvironmentClick
