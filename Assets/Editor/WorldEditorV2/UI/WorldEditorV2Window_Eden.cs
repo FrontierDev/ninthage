@@ -39,7 +39,7 @@ namespace Game.Editor.WorldEditorV2.UI
             : _edenTestBuild != null ? _edenTestBuild.ProgressText : _edenBuild.ProgressText;
         private string EdenParentKey => RefinementCurrent && !_geologyBlocked && !_environmentBlocked
             && _geologyApplied != null && _geologyApplied.HasRegions && _geologyHash != null
-            && AppliedEnvironment != null && AppliedEnvironmentKey != null
+            && AppliedEnvironment != null && AppliedEnvironment.HasPrevailingWind && AppliedEnvironmentKey != null
             && _geologyApplied.SourceKey == AppliedEnvironment.SourceKey
             ? _worldRefinement.GenerationID + ":" + _geologyHash + ":" + AppliedEnvironmentKey : null;
         private void EnsureEdenDocumentsUnchanged()
@@ -361,12 +361,17 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Refinement", RefinementCurrent ? _worldRefinement.GenerationID : "Required");
             DrawInspectorMetric("Geology", !_geologyBlocked && _geologyApplied != null && _geologyApplied.HasRegions && _geologyHash != null ? "Saved" : "Required");
             DrawInspectorMetric("Climate", !_environmentBlocked && AppliedEnvironment != null && AppliedEnvironmentKey != null ? "Saved" : "Required");
+            DrawInspectorMetric("Prevailing wind", !_environmentBlocked
+                && AppliedEnvironment != null && AppliedEnvironment.HasPrevailingWind
+                && AppliedEnvironmentKey != null ? "Saved Azgaar bands" : "Import required");
             DrawInspectorMetric("EDEN generation", EdenCurrent ? _worldEden.GenerationID : "Not saved");
             EditorGUILayout.LabelField("Uses SAVED geology and climate; save edits before rebuilding. Precipitation is relative; unknown local climate uses neutral multipliers.", EditorStyles.wordWrappedLabel);
             if (EdenParentKey == null)
                 EditorGUILayout.HelpBox(!RefinementCurrent ? "Complete geometric refinement first."
                     : _geologyBlocked || _geologyApplied == null || !_geologyApplied.HasRegions || _geologyHash == null ? "Save valid terrain-constrained geology first."
                     : _environmentBlocked || AppliedEnvironment == null || AppliedEnvironmentKey == null ? "Save environmental registration first."
+                    : !AppliedEnvironment.HasPrevailingWind
+                        ? "Reimport the Azgaar Full JSON and save environmental registration to include prevailing winds."
                     : "Saved geology and climate source identities differ.", MessageType.Warning);
             if (_edenStatus != null) DrawInspectorMetric("Checkpoint", _edenStatus);
             using (new EditorGUI.DisabledScope(IsBusy))

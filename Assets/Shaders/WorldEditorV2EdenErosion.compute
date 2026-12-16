@@ -16,7 +16,6 @@ int _Width, _Depth, _Count, _ParticleCount, _Wind;
 int _SmoothWidth;
 float _Spacing, _HeightScale, _HeightOrigin;
 float2 _WorldOrigin;
-float2 _WindDirection;
 float _SharpenStrength, _PeakMix;
 static const float QUANT = 65536.0;
 static const int2 WIND_OFFSETS[9] = { int2(-1, -1), int2(0, -1), int2(1, -1), int2(-1, 0), int2(0, 0), int2(1, 0), int2(-1, 1), int2(0, 1), int2(1, 1) };
@@ -118,9 +117,16 @@ void Particles(uint3 id : SV_DispatchThreadID)
         float2 force = hg.xy;
         if (_Wind != 0)
         {
+            float heading = _Response[Index(p)].y;
+            float east, north;
+            sincos(heading, east, north);
+            float2 travel = float2(east, north);
+            float2 across = float2(travel.y, -travel.x);
             float2 wp = pos + _WorldOrigin / _Spacing;
-            force = _WindDirection * float2(Perlin(wp * 8.0),
-                2.0 * Perlin(float2(wp.x * 4.0 + 5000.0, wp.y * 4.0)));
+            float along = max(0.05, Perlin(wp * 8.0));
+            float lateral = 0.4 * (saturate(Perlin(
+                float2(wp.x * 4.0 + 5000.0, wp.y * 4.0))) - 0.5);
+            force = -along * (travel + lateral * across);
         }
         dir = dir * 0.05 - force * 0.95;
         dir /= max(0.01, length(dir));

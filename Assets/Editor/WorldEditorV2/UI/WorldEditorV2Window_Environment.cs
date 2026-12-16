@@ -175,6 +175,10 @@ namespace Game.Editor.WorldEditorV2.UI
             QueueEnvironment(() =>
             {
                 var fields = AzgaarEnvironmentalFields.Import(path, _provider.Definition, _environmentKey);
+                var saved = _environmentApplied;
+                if (saved != null && saved.JsonDigest == fields.JsonDigest
+                    && saved.MapWidth == fields.MapWidth && saved.MapHeight == fields.MapHeight)
+                    fields = fields.WithRegistration(saved.Mapping);
                 BuildEnvironmentViews(fields);
                 _environmentDraft = fields; _environmentRegistration = fields.Mapping; _environmentView = 3;
             });
@@ -195,6 +199,11 @@ namespace Game.Editor.WorldEditorV2.UI
         private void SaveEnvironment()
         {
             if (!EnvironmentPreviewCurrent || _environmentBlocked) return;
+            if (!_environmentDraft.HasPrevailingWind)
+            {
+                _environmentError = "Reimport Azgaar JSON with prevailing winds before saving.";
+                return;
+            }
             if (!EditorUtility.DisplayDialog("Save environmental registration",
                 "Confirm the source alignment after inspecting recognisable regions. Only the environmental input is replaced.",
                 "Save registration", "Cancel")) return;
@@ -262,6 +271,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (EnvironmentButton("Import Azgaar full JSON…")) ChooseEnvironmentJson();
                 if (_environmentDraft == null) return;
                 var f = _environmentDraft;
+                if (!f.HasPrevailingWind)
+                    EnvironmentCaption("Reimport the original Azgaar Full JSON to add prevailing wind data; saved registration is retained for identical source.");
                 DrawInspectorMetric("Preview source", f.MapName);
                 DrawInspectorMetric("Source map", $"{f.MapWidth:N0} × {f.MapHeight:N0}");
                 DrawInspectorMetric("State", EnvironmentSaved ? "Saved" : "Unsaved preview");
@@ -320,6 +331,12 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Azgaar X, Y", $"{s.MapX:F2}, {s.MapY:F2}");
             DrawInspectorMetric("Temperature", s.HasClimate ? $"{s.TemperatureC:F2} °C" : "Unknown");
             DrawInspectorMetric("Precipitation index", s.HasClimate ? $"{s.PrecipitationIndex:F3}" : "Unknown");
+            if (_environmentDraft.HasPrevailingWind && s.HasClimate)
+            {
+                DrawInspectorMetric("Latitude", $"{_environmentDraft.LatitudeAt(_environmentZ):F2}°");
+                DrawInspectorMetric("Prevailing wind (toward)", $"{_environmentDraft.WindBearingAt(_environmentZ):F1}°");
+            }
+            else DrawInspectorMetric("Prevailing wind", "Unknown");
             DrawInspectorMetric("Source biome", _environmentDraft.BiomeName(s.BiomeID));
             DrawInspectorMetric("Biome ID", s.BiomeID == AzgaarEnvironmentalFields.UNKNOWN ? "Unknown" : s.BiomeID.ToString());
             if (TryEnvironmentLand(_environmentX, _environmentZ, out var land))
@@ -356,6 +373,11 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Active biome definitions", f.BiomeCount.ToString("N0"));
             DrawInspectorMetric("Raw temperature", $"{f.MinTemperature:F0} to {f.MaxTemperature:F0} °C");
             DrawInspectorMetric("Raw precipitation index", $"{f.MinPrecipitation:F0} to {f.MaxPrecipitation:F0}");
+            if (f.HasPrevailingWind)
+                DrawInspectorMetric("Source latitude (north / south)", $"{f.NorthLatitude:F2}° / {f.SouthLatitude:F2}°");
+            DrawInspectorMetric("Prevailing winds (north to south)", f.HasPrevailingWind
+                ? $"{f.WindBearing(0):F1}°, {f.WindBearing(1):F1}°, {f.WindBearing(2):F1}°, {f.WindBearing(3):F1}°, {f.WindBearing(4):F1}°, {f.WindBearing(5):F1}°"
+                : "Not imported");
             DrawInspectorMetric("Uncovered biome pixels", $"{f.UnknownPixels:N0} / {(long)f.MapWidth * f.MapHeight:N0}");
             DrawInspectorMetric("Overlap references", f.OverlapReferences.ToString("N0"));
             EnvironmentCaption("Unknown is distinct from Marine. Climate values are interpolated, not monthly records or rainfall in mm/year.");

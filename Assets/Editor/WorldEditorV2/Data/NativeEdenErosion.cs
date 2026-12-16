@@ -116,10 +116,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 settings.HydraulicStrength, settings.WindStrength, settings.TerraceStrength, settings.SmoothStrength, settings.SharpenStrength);
             _guard = guard ?? throw new ArgumentNullException(nameof(guard));
             var grid = input.Grid;
-            if (geology == null || !geology.HasRegions || climate == null || geology.SourceKey != climate.SourceKey
+            if (geology == null || !geology.HasRegions || climate == null || !climate.HasPrevailingWind || geology.SourceKey != climate.SourceKey
                 || geology.MinX != grid.Definition.MinX || geology.MinZ != grid.Definition.MinZ
                 || geology.Width != grid.Definition.Width || geology.Depth != grid.Definition.Depth)
-                throw new ArgumentException("Saved geology, climate or EDEN footprint differs.");
+                throw new ArgumentException("Saved geology, climate, prevailing winds or EDEN footprint differs.");
             _geology = new GeologyField(geology); _climate = climate;
             var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
             if (side < 2 || side > 513 || side > grid.Width || side > grid.Depth || (side - 1) % k != 0)
@@ -151,7 +151,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Terrace),
                 new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Smooth, width: 1),
                 new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Sharpen, a: .85f, b: .7f),
-                new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Wind, resolution: 1025, count: 256, a: 1f, b: 2f)
+                new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Wind, resolution: 1025, count: 256)
             };
             try
             {
@@ -401,32 +401,52 @@ namespace Game.Editor.WorldEditorV2.Data
             if (pass.Operation == EdenErosionSequence.Kernel.Terrace && _res != Side)
                 throw new InvalidOperationException("Geological terracing requires native resolution.");
             Array.Copy(_native, _previousPass, _native.Length);
-            for (var j = 0; j < _res; j++) for (var i = 0; i < _res; i++)
+            var wind = pass.Operation == EdenErosionSequence.Kernel.Wind;
+            var terrace = pass.Operation == EdenErosionSequence.Kernel.Terrace;
+            for (var j = 0; j < _res; j++)
             {
-                var p = j * _res + i; var u = i * factor; var v = j * factor;
-                var h = Bilinear(_native, Side, u, v);
-                var initial = (float)((h - _heightOrigin) / _heightScale);
-                var lo = (float)((Bilinear(_lower, Side, u, v) - _heightOrigin) / _heightScale);
-                var hi = (float)((Bilinear(_upper, Side, u, v) - _heightOrigin) / _heightScale);
-                float mobility;
-                if (_res == Side) mobility = _mobility[p];
-                else
-                {
-                    mobility = 1f;
-                    var x0 = Math.Max(0, (int)Math.Floor(u - factor)); var x1 = Math.Min(Side - 1, (int)Math.Ceiling(u + factor));
-                    var z0 = Math.Max(0, (int)Math.Floor(v - factor)); var z1 = Math.Min(Side - 1, (int)Math.Ceiling(v + factor));
-                    for (var z = z0; z <= z1; z++) for (var x = x0; x <= x1; x++) mobility = Math.Min(mobility, _mobility[z * Side + x]);
-                }
-                if (!float.IsFinite(initial) || !float.IsFinite(lo) || !float.IsFinite(hi) || lo > initial || initial > hi || lo < -1f || hi > 2f)
-                    throw new InvalidOperationException("Invalid normalized EDEN input or bounds.");
-                _initial[p] = initial;
-                _rules[p] = mobility == 0f ? new Vector4(initial, initial, 0f, initial) : new Vector4(lo, hi, mobility, initial);
-                var strength = mobility == 0f ? 0f : _res == Side ? response[p]
-                    : (float)Math.Clamp(Bilinear(response, Side, u, v), 0d, 1d);
-                var target = pass.Operation == EdenErosionSequence.Kernel.Terrace
-                    ? (float)((Math.Clamp((double)_terraceTargets[p], _lower[p], _upper[p]) - _heightOrigin) / _heightScale)
+                var v = j * factor;
+                // Absolute position in the same source-registered native grid.
+                // Latitude-only winds require one query per row, not per vertex.
+                var heading = wind
+                    ? _climate.WindHeadingAt(Input.Grid.MinZ
+                        + (Z + v) * Input.Grid.Spacing)
                     : 0f;
-                _response[p] = new Vector2(strength, target);
+                for (var i = 0; i < _res; i++)
+                {
+                    var p = j * _res + i;
+                    var u = i * factor;
+                    var h = Bilinear(_native, Side, u, v);
+                    var initial = (float)((h - _heightOrigin) / _heightScale);
+                    var lo = (float)((Bilinear(_lower, Side, u, v) - _heightOrigin) / _heightScale);
+                    var hi = (float)((Bilinear(_upper, Side, u, v) - _heightOrigin) / _heightScale);
+                    float mobility;
+                    if (_res == Side) mobility = _mobility[p];
+                    else
+                    {
+                        mobility = 1f;
+                        var x0 = Math.Max(0, (int)Math.Floor(u - factor));
+                        var x1 = Math.Min(Side - 1, (int)Math.Ceiling(u + factor));
+                        var z0 = Math.Max(0, (int)Math.Floor(v - factor));
+                        var z1 = Math.Min(Side - 1, (int)Math.Ceiling(v + factor));
+                        for (var z = z0; z <= z1; z++)
+                        for (var x = x0; x <= x1; x++)
+                            mobility = Math.Min(mobility, _mobility[z * Side + x]);
+                    }
+                    if (!float.IsFinite(initial) || !float.IsFinite(lo) || !float.IsFinite(hi)
+                        || lo > initial || initial > hi || lo < -1f || hi > 2f)
+                        throw new InvalidOperationException("Invalid normalized EDEN input or bounds.");
+                    _initial[p] = initial;
+                    _rules[p] = mobility == 0f ? new Vector4(initial, initial, 0f, initial)
+                        : new Vector4(lo, hi, mobility, initial);
+                    var strength = mobility == 0f ? 0f : _res == Side ? response[p]
+                        : (float)Math.Clamp(Bilinear(response, Side, u, v), 0d, 1d);
+                    var secondary = terrace
+                        ? (float)((Math.Clamp((double)_terraceTargets[p], _lower[p], _upper[p])
+                            - _heightOrigin) / _heightScale)
+                        : heading;
+                    _response[p] = new Vector2(strength, secondary);
+                }
             }
             _guard.Check("before EDEN upload");
             _heightA.SetData(_initial, 0, 0, n); _ruleBuffer.SetData(_rules, 0, 0, n);
@@ -440,11 +460,6 @@ namespace Game.Editor.WorldEditorV2.Data
             if (!float.IsFinite(wx) || !float.IsFinite(wz)) throw new InvalidOperationException("Invalid EDEN world origin.");
             _shader.SetVector("_WorldOrigin", new Vector4(wx, wz, 0f, 0f));
             _shader.SetInt("_SmoothWidth", pass.Width); _shader.SetFloat("_SharpenStrength", pass.A); _shader.SetFloat("_PeakMix", pass.B);
-            if (pass.Operation == EdenErosionSequence.Kernel.Wind)
-            {
-                var direction = new Vector2(pass.A, pass.B).normalized;
-                _shader.SetVector("_WindDirection", new Vector4(direction.x, direction.y, 0f, 0f));
-            }
             _done = 0;
             _work = pass.Operation == EdenErosionSequence.Kernel.Hydraulic || pass.Operation == EdenErosionSequence.Kernel.Wind
                 ? (_diagnostic ? pass.Count : Math.Max(1, (pass.Count * Applied.ParticlePercent + 99) / 100)) : pass.Repetitions;

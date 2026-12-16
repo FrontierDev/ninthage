@@ -14,7 +14,9 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class AzgaarEnvironmentalFields
     {
         internal const ushort UNKNOWN = ushort.MaxValue;
-        private const int FORMAT = 1, MAX_BYTES = 64 * 1024 * 1024;
+        private const int FORMAT = 2, MAX_BYTES = 64 * 1024 * 1024;
+        private const int WIND_BANDS = 6;
+        private const double WIND_TRANSITION = 2d;
         private const int MAX_AXIS = 8192, MAX_PIXELS = 8388608, MAX_GRID = 262144;
         private const long RASTER_BUDGET = 150000000L;
 
@@ -56,6 +58,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         private readonly WorldAuthoringDefinition _world;
+        private readonly double[] _winds;
         private readonly float[] _temperature, _precipitation;
         private readonly ushort[] _biome;
         private readonly Biome[] _definitions;
@@ -77,12 +80,30 @@ namespace Game.Editor.WorldEditorV2.Data
         internal float MinPrecipitation { get; }
         internal float MaxPrecipitation { get; }
         internal Registration Mapping { get; }
+        internal bool HasPrevailingWind => _winds != null;
+        internal double NorthLatitude { get; }
+        internal double SouthLatitude { get; }
+        internal double WindBearing(int band) => _winds[band];
+
+        private static void ValidateWinds(double north, double south, double[] winds)
+        {
+            if (!double.IsFinite(north) || !double.IsFinite(south)
+                || north > 90d || south < -90d || north <= south
+                || winds == null || winds.Length != WIND_BANDS)
+                throw new InvalidDataException("Invalid Azgaar latitude bounds or wind bands.");
+            foreach (var angle in winds)
+                if (!double.IsFinite(angle) || angle < 0d || angle >= 360d)
+                    throw new InvalidDataException("Invalid Azgaar wind bearing.");
+        }
 
         private AzgaarEnvironmentalFields(WorldAuthoringDefinition world, string sourceKey, string json,
             string map, string version, int width, int height, int cx, int cy, int packed,
             float minT, float maxT, float minP, float maxP, long overlaps, Registration mapping,
-            float[] temperature, float[] precipitation, ushort[] biome, Biome[] definitions)
+            float[] temperature, float[] precipitation, ushort[] biome, Biome[] definitions,
+            double north, double south, double[] winds)
         {
+            if (winds != null) ValidateWinds(north, south, winds);
+            NorthLatitude = north; SouthLatitude = south; _winds = winds;
             _world = world; SourceKey = sourceKey; JsonDigest = json; MapName = map; Version = version;
             MapWidth = width; MapHeight = height; ClimateX = cx; ClimateY = cy; PackedCells = packed;
             MinTemperature = minT; MaxTemperature = maxT; MinPrecipitation = minP; MaxPrecipitation = maxP;
@@ -105,7 +126,7 @@ namespace Game.Editor.WorldEditorV2.Data
             return new AzgaarEnvironmentalFields(_world, SourceKey, JsonDigest, MapName, Version,
                 MapWidth, MapHeight, ClimateX, ClimateY, PackedCells, MinTemperature, MaxTemperature,
                 MinPrecipitation, MaxPrecipitation, OverlapReferences, mapping,
-                _temperature, _precipitation, _biome, _definitions);
+                _temperature, _precipitation, _biome, _definitions, NorthLatitude, SouthLatitude, _winds);
         }
 
         internal static string TerrainKey(string heightmap)
@@ -140,9 +161,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (!reader.Read()) throw new EndOfStreamException();
                 var wanted = section switch
                 {
-                    "" => key == "info" || key == "settings" || key == "grid" || key == "pack",
+                    "" => key == "info" || key == "settings" || key == "grid" || key == "pack" || key == "mapCoordinates",
                     "info" => key == "version" || key == "mapName" || key == "width" || key == "height",
-                    "settings" => key == "temperatureScale",
+                    "settings" => key == "temperatureScale" || key == "options",
+                    "settings.options" => key == "map",
+                    "settings.options.map" => key == "climate",
+                    "settings.options.map.climate" => key == "winds",
+                    "mapCoordinates" => key == "latN" || key == "latS",
                     "grid" => key == "cells" || key == "points" || key == "sampling"
                         || key == "spacing" || key == "cellsX" || key == "cellsY",
                     "pack" => key == "cells" || key == "vertices" || key == "biomes",
@@ -150,8 +175,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 };
                 if (!wanted) { reader.Skip(); continue; }
                 if (result.Property(key) != null) throw new InvalidDataException("Duplicate environmental property: " + key);
-                result.Add(key, section.Length == 0 ? ReadSelected(reader, key)
-                    : JToken.ReadFrom(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error }));
+                var child = section.Length == 0 ? key : section + "." + key;
+                var descend = section.Length == 0 || child == "settings.options"
+                    || child == "settings.options.map" || child == "settings.options.map.climate";
+                result.Add(key, descend ? ReadSelected(reader, child)
+                    : JToken.ReadFrom(reader, new JsonLoadSettings
+                        { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error }));
             }
             if (reader.TokenType != JsonToken.EndObject) throw new EndOfStreamException();
             return result;
@@ -226,6 +255,16 @@ namespace Game.Editor.WorldEditorV2.Data
             if (root["settings"]?["temperatureScale"]?.Value<string>() != "°C"
                 || grid["sampling"]?.Value<string>() != "square")
                 throw new InvalidDataException("Importer requires Celsius and a square jittered climate grid.");
+            var coordinates = root["mapCoordinates"];
+            var north = Number(coordinates?["latN"], "mapCoordinates.latN");
+            var south = Number(coordinates?["latS"], "mapCoordinates.latS");
+            var rawWinds = ArrayValue(root["settings"]?["options"]?["map"]?["climate"]?["winds"],
+                "settings.options.map.climate.winds", WIND_BANDS);
+            if (rawWinds.Count != WIND_BANDS) throw new InvalidDataException("Expected six Azgaar wind bands.");
+            var winds = new double[WIND_BANDS];
+            for (var i = 0; i < winds.Length; i++)
+                winds[i] = Number(rawWinds[i], "wind bearing");
+            ValidateWinds(north, south, winds);
             var w = Integer(info["width"], "width", 2, MAX_AXIS);
             var h = Integer(info["height"], "height", 2, MAX_AXIS);
             var cx = Integer(grid["cellsX"], "cellsX", 2, MAX_GRID);
@@ -368,7 +407,43 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             return new AzgaarEnvironmentalFields(world, key, digest, map, version, w, h, cx, cy, packed.Count,
                 minT, maxT, minP, maxP, overlaps, new Registration(0d, 0d, w, h, true),
-                temperature, precipitation, biome, defs.ToArray());
+                temperature, precipitation, biome, defs.ToArray(), north, south, winds);
+        }
+
+        internal double LatitudeAt(double worldZ)
+        {
+            if (!HasPrevailingWind) throw new InvalidOperationException("Import Azgaar prevailing wind data first.");
+            var v = Math.Clamp((worldZ - _world.MinZ) / _world.Depth, 0d, 1d);
+            var y = Mapping.Top + (Mapping.NorthAtMaxZ ? 1d - v : v) * (Mapping.Bottom - Mapping.Top);
+            return NorthLatitude + (SouthLatitude - NorthLatitude) * Math.Clamp(y / MapHeight, 0d, 1d);
+        }
+
+        internal double WindBearingAt(double worldZ)
+        {
+            var distance = 90d - LatitudeAt(worldZ);
+            // Blend only within ±2 degrees of a band boundary. This is a
+            // continuous 2D unit-vector rotation, not linear averaging of angles.
+            for (var boundary = 1; boundary < WIND_BANDS; boundary++)
+            {
+                var offset = distance - 30d * boundary;
+                if (Math.Abs(offset) > WIND_TRANSITION) continue;
+                var a = _winds[boundary - 1];
+                var b = _winds[boundary];
+                var t = (offset + WIND_TRANSITION) / (2d * WIND_TRANSITION);
+                t = t * t * (3d - 2d * t);
+                var delta = (b - a + 540d) % 360d - 180d;
+                // Antiparallel bands are common in this actual export.
+                // Choose clockwise rotation deterministically at the exact tie.
+                if (delta == -180d) delta = 180d;
+                return (a + delta * t + 360d) % 360d;
+            }
+            return _winds[Math.Clamp((int)Math.Floor(distance / 30d), 0, WIND_BANDS - 1)];
+        }
+
+        internal float WindHeadingAt(double worldZ)
+        {
+            var radians = WindBearingAt(worldZ) * Math.PI / 180d;
+            return (float)(Mapping.NorthAtMaxZ ? radians : Math.PI - radians);
         }
 
         internal Sample SampleAt(double worldX, double worldZ)
@@ -394,6 +469,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal string Save(string path, string expectedHash)
         {
+            if (!HasPrevailingWind)
+                throw new InvalidOperationException("Reimport Azgaar JSON with prevailing winds before saving.");
             using var payload = new MemoryStream();
             using (var w = new BinaryWriter(payload, Encoding.UTF8, true))
             {
@@ -401,6 +478,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 w.Write(MapWidth); w.Write(MapHeight); w.Write(ClimateX); w.Write(ClimateY); w.Write(PackedCells);
                 w.Write(MinTemperature); w.Write(MaxTemperature); w.Write(MinPrecipitation); w.Write(MaxPrecipitation);
                 w.Write(OverlapReferences); Mapping.Write(w);
+                w.Write(NorthLatitude); w.Write(SouthLatitude);
+                foreach (var wind in _winds) w.Write(wind);
                 w.Write(_definitions.Length);
                 foreach (var b in _definitions)
                 { w.Write(b.ID); w.Write(b.Name); w.Write(b.Colour.r); w.Write(b.Colour.g); w.Write(b.Colour.b); w.Write(b.Colour.a); }
@@ -453,7 +532,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (digest[i] != bytes[bytes.Length - 32 + i]) throw new InvalidDataException("Environmental checksum mismatch.");
             using var stream = new MemoryStream(bytes, 0, bytes.Length - 32, false);
             using var r = new BinaryReader(stream, Encoding.UTF8);
-            if (r.ReadInt32() != FORMAT || r.ReadString() != sourceKey)
+            var format = r.ReadInt32();
+            if ((format != 1 && format != FORMAT) || r.ReadString() != sourceKey)
                 throw new InvalidDataException("Environmental source or format differs.");
             var json = r.ReadString(); var map = r.ReadString(); var version = r.ReadString();
             if (!IsDigest(json) || string.IsNullOrWhiteSpace(map) || map.Length > 256
@@ -463,7 +543,17 @@ namespace Game.Editor.WorldEditorV2.Data
             Dimensions(w, h, cx, cy);
             var packed = r.ReadInt32();
             var minT = r.ReadSingle(); var maxT = r.ReadSingle(); var minP = r.ReadSingle(); var maxP = r.ReadSingle();
-            var overlaps = r.ReadInt64(); var mapping = Registration.Read(r); var count = r.ReadInt32();
+            var overlaps = r.ReadInt64(); var mapping = Registration.Read(r);
+            double north = double.NaN, south = double.NaN;
+            double[] winds = null;
+            if (format == FORMAT)
+            {
+                north = r.ReadDouble(); south = r.ReadDouble();
+                winds = new double[WIND_BANDS];
+                for (var i = 0; i < winds.Length; i++) winds[i] = r.ReadDouble();
+                ValidateWinds(north, south, winds);
+            }
+            var count = r.ReadInt32();
             if (packed < 1 || packed > MAX_GRID || !float.IsFinite(minT) || !float.IsFinite(maxT)
                 || minT < -150f || maxT > 100f || maxT < minT
                 || !float.IsFinite(minP) || !float.IsFinite(maxP) || minP < 0f || maxP < minP || maxP > 1000000f
@@ -501,7 +591,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             if (stream.Position != stream.Length) throw new InvalidDataException("Unexpected environmental store suffix.");
             return new AzgaarEnvironmentalFields(world, sourceKey, json, map, version, w, h, cx, cy, packed,
-                minT, maxT, minP, maxP, overlaps, mapping, temperature, precipitation, biome, defs);
+                minT, maxT, minP, maxP, overlaps, mapping, temperature, precipitation, biome, defs, north, south, winds);
         }
     }
 }
