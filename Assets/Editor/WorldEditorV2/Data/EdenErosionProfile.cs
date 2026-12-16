@@ -1,4 +1,5 @@
 using System;
+using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
@@ -6,6 +7,21 @@ namespace Game.Editor.WorldEditorV2.Data
     {
         internal enum Kind { MountainPeak, MountainSlope, BasinSlope }
         internal enum Kernel { Hydraulic, Wind, Terrace, Smooth, Sharpen }
+
+        internal static Vector3 Weights(double height, double slope, WorldEdenErosion.Settings settings)
+        {
+            static double S(double a, double b, double x)
+            {
+                var t = Math.Clamp((x - a) / (b - a), 0d, 1d);
+                return t * t * (3d - 2d * t);
+            }
+            var peak = S(settings.PeakHeight - 100d, settings.PeakHeight + 100d, height)
+                * S(settings.PeakSlope - 5d, settings.PeakSlope + 5d, slope);
+            var mountain = (1d - peak) * Math.Max(
+                S(settings.MountainHeight - 100d, settings.MountainHeight + 100d, height),
+                S(settings.MountainSlope - 5d, settings.MountainSlope + 5d, slope));
+            return new Vector3((float)peak, (float)mountain, (float)Math.Max(0d, 1d - peak - mountain));
+        }
 
         internal readonly struct Pass
         {

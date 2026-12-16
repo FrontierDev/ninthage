@@ -21,6 +21,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int FORMAT = 1;
         private const int REFINEMENT_VERSION = 1;
         private const string REFINEMENT_POINTER = "refinement.bin";
+        private const int EDEN_VERSION = 1;
+        private const string EDEN_POINTER = "eden.bin";
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
         // Slot 5 versions 1–3 were retired summit records; 4 is drainage.
@@ -32,6 +34,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private int _prefix;
         private bool _indexValid = true;
         private bool _refinementTransactionActive;
+        private bool _edenTransactionActive;
         internal long RefinementAvailableBytes => new DriveInfo(Path.GetPathRoot(_root)).AvailableFreeSpace;
         internal static long RefinementMaxFiles => MAX_FILES;
         internal string Warning { get; private set; }
@@ -479,7 +482,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal RefinementTransaction BeginRefinement(string parentKey)
         {
             ValidateRefinementParent(parentKey);
-            if (_refinementTransactionActive) throw new InvalidOperationException("A terrain generation transaction is already active.");
+            if (_refinementTransactionActive || _edenTransactionActive) throw new InvalidOperationException("A terrain generation transaction is already active.");
             var transaction = new RefinementTransaction(this, parentKey);
             _refinementTransactionActive = true;
             return transaction;
@@ -511,6 +514,67 @@ namespace Game.Editor.WorldEditorV2.Data
             var path = RefinementPath(id); VerifyDirectory(path, digest); generationID = id; return path;
         }
 
+        private void ValidateEdenParent(string parent)
+        {
+            if (!ValidID(parent)) throw new ArgumentException("Invalid EDEN parent identity.", nameof(parent));
+            if (_prefix <= LOCAL_CONDITIONING || !ReadRefinementPointer(out var version, out _, out var id, out _)
+                || version != REFINEMENT_VERSION || id != parent)
+                throw new InvalidOperationException("Saved refinement parent is unavailable.");
+        }
+        private string EdenPath(string id) => Path.Combine(_root, "e_" + id);
+        internal sealed class EdenTransaction : IDisposable
+        {
+            private readonly WorldPipelineCheckpoints _owner;
+            private readonly string _parent;
+            internal readonly string ID;
+            internal string DirectoryPath { get; }
+            private bool _committed, _disposed;
+            internal EdenTransaction(WorldPipelineCheckpoints owner, string parent)
+            {
+                _owner = owner; _parent = parent; ID = Guid.NewGuid().ToString("N");
+                DirectoryPath = owner.EdenPath(ID); Directory.CreateDirectory(DirectoryPath);
+            }
+            internal void Commit(Action<BinaryWriter> write, Action checkMemory = null)
+            {
+                if (_disposed || _committed) throw new InvalidOperationException("EDEN transaction is no longer writable.");
+                try
+                {
+                    checkMemory?.Invoke(); WriteFile(Path.Combine(DirectoryPath, "state.bin"), write); checkMemory?.Invoke();
+                    var digest = SealDirectory(DirectoryPath, checkMemory); checkMemory?.Invoke();
+                    _owner.ReplaceFile(EDEN_POINTER, writer => { writer.Write(EDEN_VERSION); writer.Write(_parent); writer.Write(ID); writer.Write(digest); });
+                    _committed = true;
+                }
+                finally { EditorUtility.ClearProgressBar(); }
+            }
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true; _owner._edenTransactionActive = false;
+                if (!_committed) DeleteOwnedDirectory(DirectoryPath);
+            }
+        }
+        internal EdenTransaction BeginEden(string parentKey)
+        {
+            ValidateEdenParent(parentKey);
+            if (_edenTransactionActive || _refinementTransactionActive) throw new InvalidOperationException("A terrain generation transaction is already active.");
+            var transaction = new EdenTransaction(this, parentKey); _edenTransactionActive = true; return transaction;
+        }
+        private bool ReadEdenPointer(out int version, out string parent, out string id, out string digest)
+        {
+            var path = Path.Combine(_root, EDEN_POINTER); var v = 0; string p = null, i = null, h = null;
+            if (!File.Exists(path)) { version = 0; parent = id = digest = null; return false; }
+            ReadFile(path, reader => { v = reader.ReadInt32(); p = ReadDerivedHeaderString(reader, 32); i = ReadDerivedHeaderString(reader, 32); h = ReadDerivedHeaderString(reader, 64); });
+            if (!ValidID(p) || !ValidID(i) || h == null || h.Length != 64) throw new InvalidDataException("Invalid EDEN checkpoint pointer.");
+            foreach (var c in h) if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')) throw new InvalidDataException("Invalid EDEN checkpoint digest.");
+            version = v; parent = p; id = i; digest = h; return true;
+        }
+        internal string OpenEden(string parentKey, out string generationID)
+        {
+            ValidateEdenParent(parentKey); generationID = null;
+            if (!ReadEdenPointer(out var version, out var parent, out var id, out var digest) || version != EDEN_VERSION || parent != parentKey) return null;
+            var path = EdenPath(id); VerifyDirectory(path, digest); generationID = id; return path;
+        }
+
         internal void SaveView(Action<BinaryWriter> write) => ReplaceFile("view.bin", write);
         internal void ReadView(Action<BinaryReader> read)
         {
@@ -532,6 +596,19 @@ namespace Game.Editor.WorldEditorV2.Data
                 var keep = new HashSet<string>(StringComparer.Ordinal);
                 for (var i = 0; i < _entries.Count; i++) keep.Add(StagePath(i, _entries[i].ID));
                 var keepRefinement = (string)null; var pruneRefinement = !_refinementTransactionActive;
+                var keepEden = (string)null; var pruneEden = !_edenTransactionActive;
+                if (pruneEden)
+                {
+                    try
+                    {
+                        if (ReadEdenPointer(out var version, out _, out var id, out _))
+                        {
+                            if (version != EDEN_VERSION) throw new InvalidDataException("Unsupported EDEN pointer version.");
+                            keepEden = EdenPath(id);
+                        }
+                    }
+                    catch (Exception e) { pruneEden = false; Debug.LogWarning("EDEN checkpoint cleanup skipped: " + e.Message); }
+                }
                 if (pruneRefinement)
                 {
                     try
@@ -547,6 +624,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 foreach (var path in Directory.GetDirectories(_root))
                 {
                     var name = Path.GetFileName(path);
+                    if (pruneEden && name.Length == 34 && name.StartsWith("e_", StringComparison.Ordinal)
+                        && ValidID(name.Substring(2)) && path != keepEden && (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0)
+                    { DeleteOwnedDirectory(path); continue; }
                     if (pruneRefinement && name.Length == 34 && name.StartsWith("r_", StringComparison.Ordinal)
                         && ValidID(name.Substring(2)) && path != keepRefinement
                         && (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0)
