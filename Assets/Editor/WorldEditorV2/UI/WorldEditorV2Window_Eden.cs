@@ -363,7 +363,6 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Climate", !_environmentBlocked && AppliedEnvironment != null && AppliedEnvironmentKey != null ? "Saved" : "Required");
             DrawInspectorMetric("EDEN generation", EdenCurrent ? _worldEden.GenerationID : "Not saved");
             EditorGUILayout.LabelField("Uses SAVED geology and climate; save edits before rebuilding. Precipitation is relative; unknown local climate uses neutral multipliers.", EditorStyles.wordWrappedLabel);
-            EditorGUILayout.LabelField("Cliff terraces are shaped in Geometric refinement. Decorative strata add shallow bedding relief after erosion; thin strata are averaged at native resolution.", EditorStyles.wordWrappedLabel);
             if (EdenParentKey == null)
                 EditorGUILayout.HelpBox(!RefinementCurrent ? "Complete geometric refinement first."
                     : _geologyBlocked || _geologyApplied == null || !_geologyApplied.HasRegions || _geologyHash == null ? "Save valid terrain-constrained geology first."
@@ -379,12 +378,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 var raise = EditorGUILayout.Slider("Maximum raising (m)", s.MaximumRaising, 0f, 64f);
                 var hydraulic = EditorGUILayout.Slider("Hydraulic strength", s.HydraulicStrength, 0f, 1f);
                 var wind = EditorGUILayout.Slider("Wind strength", s.WindStrength, 0f, 1f);
-                var creep = EditorGUILayout.Slider("Hillslope creep", s.CreepStrength, 0f, 1f);
+                var terrace = EditorGUILayout.Slider("Terrace strength", s.TerraceStrength, 0f, 1f);
                 var smooth = EditorGUILayout.Slider("Weathering / smooth", s.SmoothStrength, 0f, 1f);
                 var sharpen = EditorGUILayout.Slider("Sharpen strength", s.SharpenStrength, 0f, 1f);
-                var detail = EditorGUILayout.Slider("Decorative strata relief", s.DetailStrength, 0f, 1f);
-                _edenDraft = new WorldEdenErosion.Settings(new NativeEdenErosion.Settings(
-                    seed, percent, lower, raise, hydraulic, wind, creep, smooth, sharpen, detail));
+                _edenDraft = new WorldEdenErosion.Settings(new NativeEdenErosion.Settings(seed, percent, lower, raise, hydraulic, wind, terrace, smooth, sharpen));
                 if (GUILayout.Button("Check memory availability"))
                 {
                     try { var m = ErosionMemoryGuard.Inspect(); _edenMemory = $"Commit headroom {m.Headroom / ErosionMemoryGuard.MIB:N0} MiB; available RAM {m.Available / ErosionMemoryGuard.MIB:N0} MiB."; }
@@ -412,7 +409,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         if (GUILayout.Button("Retry disk admission")) CheckEdenAdmission(_worldRefinement, layout);
                     EdenErosionSequence.Workload(_edenDraft.Solver.ParticlePercent, out var particles, out var dispatches);
                     DrawInspectorMetric("Upper-bound workload", $"{checked(particles * layout.Count):N0} particles; {checked(dispatches * layout.Count):N0} dispatches");
-                    DrawInspectorMetric("Sequence", "Wind, hydraulic 257/513/1025, creep ×4, edge-preserving weathering, sharpen; final strata detail.");
+                    DrawInspectorMetric("Sequence", "Terrace ×2, wind, hydraulic 257/513/1025, terrace ×3, edge-preserving weathering, sharpen ×3.");
                 }
                 catch (Exception e) { EditorGUILayout.HelpBox(e.Message, MessageType.Warning); }
             }
@@ -477,7 +474,7 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 var applied = _worldEden.Applied;
                 var s = applied.Solver;
-                DrawInspectorMetric("Applied settings", $"Seed {s.Seed}; {s.ParticlePercent}%; lower / raise {s.MaximumLowering:F1} / {s.MaximumRaising:F1} m; hydraulic / wind / creep / smooth / sharpen / detail {s.HydraulicStrength:F2} / {s.WindStrength:F2} / {s.CreepStrength:F2} / {s.SmoothStrength:F2} / {s.SharpenStrength:F2} / {s.DetailStrength:F2}");
+                DrawInspectorMetric("Applied settings", $"Seed {s.Seed}; {s.ParticlePercent}%; lower / raise {s.MaximumLowering:F1} / {s.MaximumRaising:F1} m; hydraulic / wind / terrace / smooth / sharpen {s.HydraulicStrength:F2} / {s.WindStrength:F2} / {s.TerraceStrength:F2} / {s.SmoothStrength:F2} / {s.SharpenStrength:F2}");
                 _showEdenResult = GUILayout.Toolbar(_showEdenResult ? 1 : 0, new[] { "Refined input", "EDEN result" }) == 1;
                 using (new EditorGUI.DisabledScope(IsBusy || _edenSelection < 0))
                     if (GUILayout.Button("Inspect selected area in 3D"))

@@ -23,9 +23,6 @@ namespace Game.Editor.WorldEditorV2.UI
         private float _refinementStrength = NativeTerrainRefinement.Settings.Default.Strength;
         private float _refinementRadius = NativeTerrainRefinement.Settings.Default.Radius;
         private float _refinementDisplacement = NativeTerrainRefinement.Settings.Default.MaximumDisplacement;
-        private float _cliffStrength = NativeTerrainRefinement.Settings.Default.CliffStrength;
-        private float _cliffPeriod = NativeTerrainRefinement.Settings.Default.CliffPeriod;
-        private float _cliffSlope = NativeTerrainRefinement.Settings.Default.CliffSlope;
         private RefinementMetrics _refinementMetrics;
         private enum PreviewSurface { Original, Reconstructed, Refined }
         private PreviewSurface _view = PreviewSurface.Reconstructed;
@@ -593,26 +590,20 @@ namespace Game.Editor.WorldEditorV2.UI
             _refinementStrength = EditorGUILayout.Slider("Refinement strength", _refinementStrength, 0f, 1f);
             _refinementRadius = EditorGUILayout.Slider("Refinement radius (m)", _refinementRadius, 8f, 32f);
             _refinementDisplacement = EditorGUILayout.Slider("Maximum refinement displacement (m)", _refinementDisplacement, 0f, 8f);
-            _cliffStrength = EditorGUILayout.Slider("Cliff terrace strength", _cliffStrength, 0f, 1f);
-            _cliffPeriod = EditorGUILayout.Slider("Vertical terrace spacing (m)", _cliffPeriod, 96f, 192f);
-            _cliffSlope = EditorGUILayout.Slider("Minimum cliff slope (°)", _cliffSlope, 30f, 55f);
-            EditorGUILayout.LabelField("Smooth valley transitions and shape broad natural cliff terraces. Protected floors, coasts and relief remain fixed.", EditorStyles.wordWrappedMiniLabel);
-            EditorGUILayout.LabelField("Terracing is disabled when the vertical spacing is below 12 native grid spacings.", EditorStyles.wordWrappedMiniLabel);
-            var draft = new NativeTerrainRefinement.Settings(_refinementStrength, _refinementRadius, _refinementDisplacement,
-                _cliffStrength, _cliffPeriod, _cliffSlope);
+            EditorGUILayout.LabelField("Transitions only; gentle terrain, intended floors, coastlines and protected relief are fixed. Refinement is not erosion.", EditorStyles.wordWrappedMiniLabel);
             if (_appliedRefinement.HasValue)
             {
                 var applied = _appliedRefinement.Value;
-                EditorGUILayout.LabelField($"Applied smoothing: {applied.Strength:F2}, {applied.Radius:F1} m, {applied.MaximumDisplacement:F1} m");
-                EditorGUILayout.LabelField($"Applied cliff: {applied.CliffStrength:F2}, {applied.CliffPeriod:F1} m, {applied.CliffSlope:F1}°");
-                if (!applied.Equals(draft))
+                EditorGUILayout.LabelField($"Applied: {applied.Strength:F2}, {applied.Radius:F1} m, {applied.MaximumDisplacement:F1} m");
+                if (applied.Strength != _refinementStrength || applied.Radius != _refinementRadius || applied.MaximumDisplacement != _refinementDisplacement)
                     EditorGUILayout.LabelField("Draft differs from applied refinement.", EditorStyles.wordWrappedMiniLabel);
             }
             if (GUILayout.Button(_appliedRefinement.HasValue ? "Rebuild refinement" : "Apply refinement"))
             {
                 try
                 {
-                    Rebuild(_extent, draft); _view = PreviewSurface.Refined;
+                    var settings = new NativeTerrainRefinement.Settings(_refinementStrength, _refinementRadius, _refinementDisplacement);
+                    Rebuild(_extent, settings); _view = PreviewSurface.Refined;
                 }
                 catch (Exception e) { _error = e.Message; }
             }

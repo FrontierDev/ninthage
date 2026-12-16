@@ -32,10 +32,9 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static WorldTerrainRefinement Build(ValleyTerraceProposal parent, NativeTerrainRefinement.Settings settings,
             string parentKey, string generationID, string directory, out float[] previewElevation, out byte[] previewTypes)
         {
-            settings = new NativeTerrainRefinement.Settings(settings.Strength, settings.Radius, settings.MaximumDisplacement,
-                settings.CliffStrength, settings.CliffPeriod, settings.CliffSlope);
+            settings = new NativeTerrainRefinement.Settings(settings.Strength, settings.Radius, settings.MaximumDisplacement);
             var native = new NativeTerraceSurface(parent); var regional = new NativeTerrainRefinement(native); var grid = native.Grid;
-            if ((settings.SmoothActive(grid.Spacing) || settings.CliffActive(grid.Spacing))
+            if (settings.Strength != 0f && settings.MaximumDisplacement != 0f && settings.Radius >= grid.Spacing
                 && !SystemInfo.supportsComputeShaders)
                 throw new InvalidOperationException("World terrain refinement requires compute shader support.");
             var total = ((grid.Width + 511L) / CORE_SIZE) * ((grid.Depth + 511L) / CORE_SIZE);
@@ -87,7 +86,6 @@ namespace Game.Editor.WorldEditorV2.Data
         internal void WriteCheckpoint(BinaryWriter writer, float[] previewElevation, byte[] previewTypes)
         {
             writer.Write(Applied.Strength); writer.Write(Applied.Radius); writer.Write(Applied.MaximumDisplacement);
-            writer.Write(Applied.CliffStrength); writer.Write(Applied.CliffPeriod); writer.Write(Applied.CliffSlope);
             writer.Write(ChangedLandSamples); writer.Write(MeanAbsoluteDisplacement);
             writer.Write(MaximumLowering); writer.Write(MaximumRaising); writer.Write(Seconds);
             Grid.WriteCheckpoint(writer, previewElevation, previewTypes);
@@ -97,8 +95,7 @@ namespace Game.Editor.WorldEditorV2.Data
             string generationID, string directory, BinaryReader reader, out float[] previewElevation, out byte[] previewTypes)
         {
             NativeTerrainRefinement.Settings settings;
-            try { settings = new NativeTerrainRefinement.Settings(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(),
-                reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()); }
+            try { settings = new NativeTerrainRefinement.Settings(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()); }
             catch (ArgumentOutOfRangeException e) { throw new InvalidDataException("Invalid refinement settings.", e); }
             var changed = reader.ReadInt64(); var mean = reader.ReadDouble(); var lower = reader.ReadSingle();
             var raise = reader.ReadSingle(); var seconds = reader.ReadDouble();
@@ -111,17 +108,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 var v = (float)magnitude; var bits = BitConverter.SingleToInt32Bits(v);
                 var next = BitConverter.Int32BitsToSingle(bits + 1);
                 var tolerance = 2d * ((double)next - v);
-                var smoothActive = settings.SmoothActive(grid.Spacing);
-                var cliffActive = settings.CliffActive(grid.Spacing);
-                var identity = !smoothActive && !cliffActive;
+                var identity = settings.Strength == 0f || settings.MaximumDisplacement == 0f || settings.Radius < grid.Spacing;
                 if (grid.Width != native.Width || grid.Depth != native.Depth || grid.Spacing != native.Spacing || grid.Cubic != native.Cubic
                     || grid.PreviewWidth != native.PreviewWidth || grid.PreviewDepth != native.PreviewDepth
                     || grid.LandSamples != native.LandSamples || grid.OceanSamples != native.OceanSamples || grid.MixedSamples != native.MixedSamples
                     || !float.IsFinite(grid.MinElevation) || !float.IsFinite(grid.MaxElevation) || grid.MinElevation > grid.MaxElevation
                     || changed < 0 || changed > grid.LandSamples || !double.IsFinite(mean) || mean < 0d
                     || !float.IsFinite(lower) || lower < 0f || !float.IsFinite(raise) || raise < 0f
-                    || lower > (smoothActive ? settings.MaximumDisplacement : 0f) + (cliffActive ? settings.CliffMaximumCut : 0f) + tolerance
-                    || raise > (smoothActive ? settings.MaximumDisplacement : 0f) + tolerance
+                    || lower > settings.MaximumDisplacement + tolerance || raise > settings.MaximumDisplacement + tolerance
                     || !double.IsFinite(seconds) || seconds < 0d || identity && (changed != 0 || mean != 0d || lower != 0f || raise != 0f))
                     throw new InvalidDataException("Invalid world refinement checkpoint metadata.");
                 return new WorldTerrainRefinement(parent, parentKey, generationID, settings, grid, changed, mean, lower, raise, seconds);

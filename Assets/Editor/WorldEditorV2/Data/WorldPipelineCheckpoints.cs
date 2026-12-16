@@ -19,9 +19,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private static readonly int[] DERIVED_VERSIONS = { 1, 1, 2, 1, 2, 4 };
         private const long MAX_DERIVED_BYTES = 4L * 1024L * 1024L * 1024L;
         private const int FORMAT = 1;
-        private const int REFINEMENT_VERSION = 2;
+        private const int REFINEMENT_VERSION = 1;
         private const string REFINEMENT_POINTER = "refinement.bin";
-        private const int EDEN_VERSION = 6;
+        private const int EDEN_VERSION = 3;
         private const string EDEN_POINTER = "eden.bin";
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
@@ -579,7 +579,7 @@ namespace Game.Editor.WorldEditorV2.Data
             ReadFile(path, reader =>
             {
                 v = reader.ReadInt32();
-                if (v != 1 && v != 2 && v != 3 && v != 4 && v != 5 && v != EDEN_VERSION) throw new InvalidDataException("Unsupported EDEN pointer version.");
+                if (v != 1 && v != 2 && v != EDEN_VERSION) throw new InvalidDataException("Unsupported EDEN pointer version.");
                 p = ReadDerivedHeaderString(reader, v == 1 ? 32 : 162);
                 i = ReadDerivedHeaderString(reader, 32); h = ReadDerivedHeaderString(reader, 64);
             });
@@ -634,7 +634,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         if (ReadRefinementPointer(out var version, out _, out var id, out _))
                         {
-                            if (version != 1 && version != REFINEMENT_VERSION) throw new InvalidDataException("Unsupported refinement pointer version.");
+                            if (version != REFINEMENT_VERSION) throw new InvalidDataException("Unsupported refinement pointer version.");
                             keepRefinement = RefinementPath(id);
                         }
                     }
