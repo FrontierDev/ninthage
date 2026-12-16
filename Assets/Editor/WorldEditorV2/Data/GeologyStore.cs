@@ -1,0 +1,164 @@
+using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using UnityEngine;
+
+namespace Game.Editor.WorldEditorV2.Data
+{
+    internal static class GeologyStore
+    {
+        private const int FORMAT = 1;
+        private const int MAX_BYTES = 1024 * 1024;
+
+        internal static string StorePath(string sourceKey)
+        {
+            if (!GeologyDocument.ValidSourceKey(sourceKey))
+                throw new ArgumentException("Invalid geology source identity.", nameof(sourceKey));
+            return Path.GetFullPath(Path.Combine("WorldAuthoring", "Geology", sourceKey + ".bin"));
+        }
+
+        internal static string Save(GeologyDocument document, string expectedHash)
+        {
+            var path = StorePath(document.SourceKey);
+            using var payload = new MemoryStream();
+            using (var w = new BinaryWriter(payload, Encoding.UTF8, true))
+                Write(w, document);
+            var bytes = payload.ToArray();
+            if (bytes.Length + 32 > MAX_BYTES)
+                throw new InvalidDataException("Geology document exceeds size limit.");
+            using var sha = SHA256.Create();
+            var digest = sha.ComputeHash(bytes);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Write(digest, 0, digest.Length);
+                    stream.Flush(true);
+                }
+                var next = WorldPipelineCheckpoints.HashFile(temp);
+                var actual = File.Exists(path) ? WorldPipelineCheckpoints.HashFile(path) : null;
+                if (actual != expectedHash)
+                    throw new IOException("Geology document changed on disk. Reload before saving.");
+                if (actual == null) File.Move(temp, path);
+                else File.Replace(temp, path, null);
+                return next;
+            }
+            finally
+            {
+                if (File.Exists(temp))
+                    try { File.Delete(temp); }
+                    catch (IOException e) { Debug.LogWarning(e.Message); }
+                    catch (UnauthorizedAccessException e) { Debug.LogWarning(e.Message); }
+            }
+        }
+
+        internal static GeologyDocument Open(WorldAuthoringDefinition world, string sourceKey,
+            out string fileHash)
+        {
+            fileHash = null;
+            var path = StorePath(sourceKey);
+            if (!File.Exists(path)) return null;
+            var length = new FileInfo(path).Length;
+            if (length <= 32 || length > MAX_BYTES)
+                throw new InvalidDataException("Invalid geology document size.");
+            var bytes = File.ReadAllBytes(path);
+            if (bytes.LongLength != length)
+                throw new IOException("Geology document changed while opening.");
+            using var sha = SHA256.Create();
+            var digest = sha.ComputeHash(bytes, 0, bytes.Length - 32);
+            for (var i = 0; i < 32; i++)
+                if (digest[i] != bytes[bytes.Length - 32 + i])
+                    throw new InvalidDataException("Geology checksum mismatch.");
+            using var stream = new MemoryStream(bytes, 0, bytes.Length - 32, false);
+            using var r = new BinaryReader(stream, Encoding.UTF8);
+            try
+            {
+                var result = Read(r, world, sourceKey);
+                if (stream.Position != stream.Length)
+                    throw new InvalidDataException("Unexpected geology document suffix.");
+                fileHash = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+                return result;
+            }
+            catch (ArgumentException e)
+            {
+                throw new InvalidDataException("Invalid saved geology document.", e);
+            }
+        }
+
+        private static void Write(BinaryWriter w, GeologyDocument d)
+        {
+            w.Write(FORMAT); w.Write(d.SourceKey);
+            w.Write(d.MinX); w.Write(d.MinZ); w.Write(d.Width); w.Write(d.Depth);
+            var s = d.Applied;
+            w.Write(s.Seed); w.Write(s.ProvinceSpacing); w.Write(s.Elongation); w.Write(s.Azimuth);
+            w.Write(s.WarpAmplitude); w.Write(s.WarpWavelength); w.Write(s.TransitionWidth);
+            w.Write(d.RockCount);
+            for (var i = 0; i < d.RockCount; i++)
+            {
+                var rock = d.GetRock(i);
+                w.Write(rock.Name); w.Write(rock.Colour); w.Write(rock.Hydraulic);
+                w.Write(rock.Wind); w.Write(rock.Weathering); w.Write(rock.Competence); w.Write(rock.Fracture);
+            }
+            w.Write(d.FormationCount);
+            for (var i = 0; i < d.FormationCount; i++)
+            {
+                var f = d.GetFormation(i);
+                w.Write(f.Name); w.Write(f.BeddingIntensity); w.Write(f.LayerCount);
+                for (var j = 0; j < f.LayerCount; j++)
+                {
+                    var layer = f.GetLayer(j);
+                    w.Write(layer.RockID); w.Write(layer.Thickness);
+                }
+            }
+            w.Write(d.ProvinceCount);
+            for (var i = 0; i < d.ProvinceCount; i++)
+            {
+                var p = d.GetProvince(i);
+                w.Write(p.FormationID); w.Write(p.X); w.Write(p.Y); w.Write(p.Z);
+                w.Write(p.DipAzimuth); w.Write(p.Dip); w.Write(p.FoldAmplitude);
+                w.Write(p.FoldWavelength); w.Write(p.Phase);
+            }
+        }
+
+        private static int Count(BinaryReader r, int maximum)
+        {
+            var count = r.ReadInt32();
+            if (count < 1 || count > maximum)
+                throw new InvalidDataException("Invalid geology element count.");
+            return count;
+        }
+
+        private static GeologyDocument Read(BinaryReader r, WorldAuthoringDefinition world, string sourceKey)
+        {
+            if (r.ReadInt32() != FORMAT || r.ReadString() != sourceKey
+                || r.ReadDouble() != world.MinX || r.ReadDouble() != world.MinZ
+                || r.ReadDouble() != world.Width || r.ReadDouble() != world.Depth)
+                throw new InvalidDataException("Geology source, footprint or format differs.");
+            var settings = new GeologyDocument.Settings(r.ReadInt32(), r.ReadSingle(), r.ReadSingle(),
+                r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+            var rocks = new GeologyDocument.Rock[Count(r, GeologyDocument.MAX_ROCKS)];
+            for (var i = 0; i < rocks.Length; i++)
+                rocks[i] = new GeologyDocument.Rock(r.ReadString(), r.ReadUInt32(), r.ReadSingle(),
+                    r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+            var formations = new GeologyDocument.Formation[Count(r, GeologyDocument.MAX_FORMATIONS)];
+            for (var i = 0; i < formations.Length; i++)
+            {
+                var name = r.ReadString();
+                var bedding = r.ReadSingle();
+                var layers = new GeologyDocument.Layer[Count(r, GeologyDocument.MAX_LAYERS)];
+                for (var j = 0; j < layers.Length; j++)
+                    layers[j] = new GeologyDocument.Layer(r.ReadInt32(), r.ReadSingle());
+                formations[i] = new GeologyDocument.Formation(name, bedding, layers);
+            }
+            var provinces = new GeologyDocument.Province[Count(r, GeologyDocument.MAX_PROVINCES)];
+            for (var i = 0; i < provinces.Length; i++)
+                provinces[i] = new GeologyDocument.Province(r.ReadInt32(), r.ReadDouble(), r.ReadDouble(),
+                    r.ReadDouble(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+            return new GeologyDocument(world, sourceKey, settings, rocks, formations, provinces);
+        }
+    }
+}
