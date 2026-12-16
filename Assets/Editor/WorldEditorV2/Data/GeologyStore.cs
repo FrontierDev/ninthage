@@ -8,7 +8,7 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal static class GeologyStore
     {
-        private const int FORMAT = 2;
+        private const int FORMAT = 3;
         private const int MAX_BYTES = 1024 * 1024;
 
         internal static string StorePath(string sourceKey)
@@ -20,6 +20,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal static string Save(GeologyDocument document, string expectedHash)
         {
+            if (!document.HasRegions)
+                throw new InvalidOperationException("Regenerate terrain-constrained geological regions before saving.");
             var path = StorePath(document.SourceKey);
             using var payload = new MemoryStream();
             using (var w = new BinaryWriter(payload, Encoding.UTF8, true))
@@ -97,8 +99,7 @@ namespace Game.Editor.WorldEditorV2.Data
             w.Write(d.MinX); w.Write(d.MinZ); w.Write(d.Width); w.Write(d.Depth);
             var s = d.Applied;
             w.Write(s.Seed); w.Write(s.ProvinceSpacing); w.Write(s.Elongation); w.Write(s.Azimuth);
-            w.Write(s.WarpAmplitude); w.Write(s.WarpWavelength); w.Write(s.TransitionWidth);
-            w.Write(d.BoundaryDetail);
+            w.Write(s.TransitionWidth);
             w.Write(d.RockCount);
             for (var i = 0; i < d.RockCount; i++)
             {
@@ -124,8 +125,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 w.Write(p.FormationID); w.Write(p.X); w.Write(p.Y); w.Write(p.Z);
                 w.Write(p.DipAzimuth); w.Write(p.Dip); w.Write(p.FoldAmplitude);
                 w.Write(p.FoldWavelength); w.Write(p.Phase);
-                w.Write(p.StructuralAzimuth); w.Write(p.Elongation);
             }
+            w.Write(d.Regions.Width); w.Write(d.Regions.Depth);
+            for (var z=0;z<d.Regions.Depth;z++)
+            for (var x=0;x<d.Regions.Width;x++)
+                w.Write(d.Regions.IDAt(x,z));
         }
 
         private static int Count(BinaryReader r, int maximum)
@@ -139,13 +143,15 @@ namespace Game.Editor.WorldEditorV2.Data
         private static GeologyDocument Read(BinaryReader r, WorldAuthoringDefinition world, string sourceKey)
         {
             var version = r.ReadInt32();
-            if ((version != 1 && version != FORMAT) || r.ReadString() != sourceKey
+            if ((version != 1 && version != 2 && version != FORMAT) || r.ReadString() != sourceKey
                 || r.ReadDouble() != world.MinX || r.ReadDouble() != world.MinZ
                 || r.ReadDouble() != world.Width || r.ReadDouble() != world.Depth)
                 throw new InvalidDataException("Geology source, footprint or format differs.");
-            var settings = new GeologyDocument.Settings(r.ReadInt32(), r.ReadSingle(), r.ReadSingle(),
-                r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
-            var boundaryDetail = version == 1 ? 0f : r.ReadSingle();
+            var seed = r.ReadInt32();
+            var spacing = r.ReadSingle(); var elongation = r.ReadSingle(); var azimuth = r.ReadSingle();
+            if (version < 3) { _ = r.ReadSingle(); _ = r.ReadSingle(); }
+            var settings = new GeologyDocument.Settings(seed, spacing, elongation, azimuth, r.ReadSingle());
+            if (version == 2) _ = r.ReadSingle();
             var rocks = new GeologyDocument.Rock[Count(r, GeologyDocument.MAX_ROCKS)];
             for (var i = 0; i < rocks.Length; i++)
                 rocks[i] = new GeologyDocument.Rock(r.ReadString(), r.ReadUInt32(), r.ReadSingle(),
@@ -167,12 +173,22 @@ namespace Game.Editor.WorldEditorV2.Data
                 var x = r.ReadDouble(); var y = r.ReadDouble(); var z = r.ReadDouble();
                 var dipAzimuth = r.ReadSingle(); var dip = r.ReadSingle();
                 var amplitude = r.ReadSingle(); var wavelength = r.ReadSingle(); var phase = r.ReadSingle();
-                var azimuth = version == 1 ? settings.Azimuth : r.ReadSingle();
-                var elongation = version == 1 ? settings.Elongation : r.ReadSingle();
+                if (version == 2) { _ = r.ReadSingle(); _ = r.ReadSingle(); }
                 provinces[i] = new GeologyDocument.Province(formation, x, y, z, dipAzimuth, dip,
-                    amplitude, wavelength, phase, azimuth, elongation);
+                    amplitude, wavelength, phase);
             }
-            return new GeologyDocument(world, sourceKey, settings, rocks, formations, provinces, boundaryDetail);
+            GeologyRegionGrid regions = null;
+            if (version == 3)
+            {
+                var width = r.ReadInt32(); var depth = r.ReadInt32();
+                if (width < 2 || width > GeologyStructuralField.MAX_AXIS
+                    || depth < 2 || depth > GeologyStructuralField.MAX_AXIS)
+                    throw new InvalidDataException("Invalid geological region dimensions.");
+                var labels = r.ReadBytes(checked(width * depth));
+                if (labels.Length != width * depth) throw new InvalidDataException("Incomplete geological region lattice.");
+                regions = new GeologyRegionGrid(width, depth, labels);
+            }
+            return new GeologyDocument(world, sourceKey, settings, rocks, formations, provinces, regions);
         }
     }
 }

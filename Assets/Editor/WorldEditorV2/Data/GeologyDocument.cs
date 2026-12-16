@@ -80,11 +80,9 @@ namespace Game.Editor.WorldEditorV2.Data
             internal readonly int FormationID;
             internal readonly double X, Y, Z;
             internal readonly float DipAzimuth, Dip, FoldAmplitude, FoldWavelength, Phase;
-            internal readonly float StructuralAzimuth, Elongation;
 
             internal Province(int formationID, double x, double y, double z, float dipAzimuth,
-                float dip, float foldAmplitude, float foldWavelength, float phase,
-                float structuralAzimuth, float elongation)
+                float dip, float foldAmplitude, float foldWavelength, float phase)
             {
                 if (formationID < 0 || !double.IsFinite(x) || !double.IsFinite(y)
                     || !double.IsFinite(z) || Math.Abs(y) > 100000d
@@ -93,40 +91,33 @@ namespace Game.Editor.WorldEditorV2.Data
                     || !float.IsFinite(foldAmplitude) || foldAmplitude < 0f || foldAmplitude > 500f
                     || !float.IsFinite(foldWavelength) || foldWavelength < 250f || foldWavelength > 20000f
                     || !float.IsFinite(phase) || phase < 0f || phase >= 1f
-                    || !float.IsFinite(structuralAzimuth) || structuralAzimuth < 0f || structuralAzimuth >= 360f
-                    || !float.IsFinite(elongation) || elongation < 1f || elongation > 4f
                     || 2d * Math.PI * foldAmplitude / foldWavelength > 0.8d)
                     throw new ArgumentException("Invalid province structure.");
                 FormationID = formationID;
                 X = x; Y = y; Z = z;
                 DipAzimuth = dipAzimuth; Dip = dip;
                 FoldAmplitude = foldAmplitude; FoldWavelength = foldWavelength; Phase = phase;
-                StructuralAzimuth = structuralAzimuth; Elongation = elongation;
             }
         }
 
         internal readonly struct Settings
         {
             internal readonly int Seed;
-            internal readonly float ProvinceSpacing, Elongation, Azimuth, WarpAmplitude,
-                WarpWavelength, TransitionWidth;
+            internal readonly float ProvinceSpacing, Elongation, Azimuth, TransitionWidth;
 
             internal Settings(int seed, float spacing, float elongation, float azimuth,
-                float warpAmplitude, float warpWavelength, float transitionWidth)
+                float transitionWidth)
             {
                 if (!In(spacing, 5000f, 20000f) || !In(elongation, 1f, 4f)
                     || !float.IsFinite(azimuth) || azimuth < 0f || azimuth >= 360f
-                    || !In(warpAmplitude, 0f, 2000f) || !In(warpWavelength, 2000f, 20000f)
-                    || warpAmplitude > warpWavelength * .2f
                     || !In(transitionWidth, 128f, 512f))
                     throw new ArgumentException("Invalid geology generation settings.");
                 Seed = seed;
                 ProvinceSpacing = spacing; Elongation = elongation; Azimuth = azimuth;
-                WarpAmplitude = warpAmplitude; WarpWavelength = warpWavelength;
                 TransitionWidth = transitionWidth;
             }
 
-            internal static Settings Default => new(42, 16000f, 2f, 35f, 1000f, 8000f, 256f);
+            internal static Settings Default => new(42, 10000f, 3.5f, 35f, 512f);
         }
 
         private readonly Rock[] _rocks;
@@ -139,13 +130,14 @@ namespace Game.Editor.WorldEditorV2.Data
         internal double Width { get; }
         internal double Depth { get; }
         internal Settings Applied { get; }
-        internal float BoundaryDetail { get; }
+        internal GeologyRegionGrid Regions { get; }
+        internal bool HasRegions => Regions != null;
         internal int RockCount => _rocks.Length;
         internal int FormationCount => _formations.Length;
         internal int ProvinceCount => _provinces.Length;
 
         internal GeologyDocument(WorldAuthoringDefinition world, string sourceKey, Settings settings,
-            Rock[] rocks, Formation[] formations, Province[] provinces, float boundaryDetail)
+            Rock[] rocks, Formation[] formations, Province[] provinces, GeologyRegionGrid regions)
         {
             if (world == null || !ValidSourceKey(sourceKey)
                 || !double.IsFinite(world.MinX) || !double.IsFinite(world.MinZ)
@@ -158,13 +150,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 || formations == null || formations.Length < 1 || formations.Length > MAX_FORMATIONS
                 || provinces == null || provinces.Length < 1 || provinces.Length > MAX_PROVINCES)
                 throw new ArgumentException("Invalid geology document counts.");
-            if (!In(boundaryDetail, 0f, .5f))
-                throw new ArgumentException("Invalid geological boundary detail.");
             SourceKey = sourceKey;
             MinX = world.MinX; MinZ = world.MinZ; Width = world.Width; Depth = world.Depth;
             Applied = new Settings(settings.Seed, settings.ProvinceSpacing, settings.Elongation,
-                settings.Azimuth, settings.WarpAmplitude, settings.WarpWavelength, settings.TransitionWidth);
-            BoundaryDetail = boundaryDetail;
+                settings.Azimuth, settings.TransitionWidth);
+            Regions = regions;
             _rocks = (Rock[])rocks.Clone();
             _formations = (Formation[])formations.Clone();
             _provinces = (Province[])provinces.Clone();
@@ -182,13 +172,22 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 var p = _provinces[i];
                 _ = new Province(p.FormationID, p.X, p.Y, p.Z, p.DipAzimuth, p.Dip,
-                    p.FoldAmplitude, p.FoldWavelength, p.Phase, p.StructuralAzimuth, p.Elongation);
+                    p.FoldAmplitude, p.FoldWavelength, p.Phase);
                 if (p.FormationID >= _formations.Length || !Contains(p.X, p.Z))
                     throw new ArgumentException("Invalid province reference or anchor.");
                 for (var j = 0; j < i; j++)
                     if (p.X == _provinces[j].X && p.Z == _provinces[j].Z)
                         throw new ArgumentException("Duplicate province anchors.");
             }
+            regions?.Validate(_provinces.Length);
+            if (regions != null)
+                for (var i = 0; i < _provinces.Length; i++)
+                {
+                    var p = _provinces[i];
+                    var x = (int)Math.Clamp(Math.Round((p.X-MinX)/Width*(regions.Width-1)), 0d, regions.Width-1d);
+                    var z = (int)Math.Clamp(Math.Round((p.Z-MinZ)/Depth*(regions.Depth-1)), 0d, regions.Depth-1d);
+                    if (regions.IDAt(x,z) != i) throw new ArgumentException("Province reference is outside its region.");
+                }
         }
 
         internal GeologyDocument WithProvince(WorldAuthoringDefinition world, int provinceID, Province province)
@@ -198,10 +197,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new ArgumentException("Geology world footprint differs.", nameof(world));
             if ((uint)provinceID >= (uint)_provinces.Length)
                 throw new ArgumentOutOfRangeException(nameof(provinceID));
+            if (!HasRegions || province.X != _provinces[provinceID].X || province.Z != _provinces[provinceID].Z)
+                throw new ArgumentException("Geological region reference positions cannot be changed.");
             if (_provinces[provinceID].Equals(province)) return this;
             var provinces = (Province[])_provinces.Clone();
             provinces[provinceID] = province;
-            return new GeologyDocument(world, SourceKey, Applied, _rocks, _formations, provinces, BoundaryDetail);
+            return new GeologyDocument(world, SourceKey, Applied, _rocks, _formations, provinces, Regions);
         }
 
         internal Rock GetRock(int index) => _rocks[index];
@@ -255,10 +256,9 @@ namespace Game.Editor.WorldEditorV2.Data
             Province[] provinces =
             {
                 new(0, world.MinX + world.Width*.5d, 0d,
-                    world.MinZ + world.Depth*.5d, settings.Azimuth, 0f, 0f, 4000f, 0f,
-                    settings.Azimuth, settings.Elongation)
+                    world.MinZ + world.Depth*.5d, settings.Azimuth, 0f, 0f, 4000f, 0f)
             };
-            return new GeologyDocument(world, sourceKey, settings, rocks, formations, provinces, 0f);
+            return new GeologyDocument(world, sourceKey, settings, rocks, formations, provinces, null);
         }
     }
 }

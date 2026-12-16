@@ -42,6 +42,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         private readonly Sample[] _samples;
+        private readonly double[] _fineElevation;
         internal string SourceKey { get; }
         internal double MinX { get; }
         internal double MinZ { get; }
@@ -53,12 +54,16 @@ namespace Game.Editor.WorldEditorV2.Data
         internal double SpacingZ => ExtentZ/(Depth-1d);
 
         private GeologyStructuralField(WorldAuthoringDefinition world,string key,
-            int width,int depth,Sample[] samples)
+            int width,int depth,Sample[] samples,double[] fineElevation)
         {
             SourceKey=key; MinX=world.MinX; MinZ=world.MinZ;
             ExtentX=world.Width; ExtentZ=world.Depth;
             Width=width; Depth=depth; _samples=samples;
+            _fineElevation=fineElevation;
         }
+
+        internal Sample SampleAt(int x,int z) => _samples[z*Width+x];
+        internal double ElevationAt(int x,int z) => _fineElevation[z*Width+x];
 
         internal bool TrySampleAt(double x,double z,out Sample sample)
         {
@@ -212,7 +217,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 samples[p]=new Sample(ax[p],ay[p],relief,position,belt,massif,basin);
             }
             progress?.Invoke("Structural analysis complete",1f);
-            return new GeologyStructuralField(world,sourceKey,w,d,samples);
+            return new GeologyStructuralField(world,sourceKey,w,d,samples,fine);
         }
     }
 }

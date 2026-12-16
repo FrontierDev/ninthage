@@ -4,115 +4,54 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal sealed class GeologyProvinceField
     {
-        private readonly struct Metric
-        {
-            internal readonly double Sin, Cos, InverseElongation, AnchorU, AnchorV;
-            internal Metric(GeologyDocument.Province p, double x, double z)
-            {
-                var a = p.StructuralAzimuth * Math.PI / 180d;
-                Sin = Math.Sin(a); Cos = Math.Cos(a); InverseElongation = 1d / p.Elongation;
-                AnchorU = (x * Sin + z * Cos) * InverseElongation;
-                AnchorV = x * Cos - z * Sin;
-            }
-            internal double DistanceSquared(double x, double z)
-            {
-                var u = (x * Sin + z * Cos) * InverseElongation - AnchorU;
-                var v = x * Cos - z * Sin - AnchorV;
-                return u * u + v * v;
-            }
-        }
-        private readonly Metric[] _metrics;
         internal GeologyDocument Document { get; }
+        private readonly GeologyRegionGrid _regions;
+        private readonly double _dx, _dz, _bandX, _bandZ;
 
         internal GeologyProvinceField(GeologyDocument document)
         {
-            Document = document ?? throw new ArgumentNullException(nameof(document));
-            _metrics = new Metric[document.ProvinceCount];
-            for (var i = 0; i < _metrics.Length; i++)
-            {
-                var p = document.GetProvince(i);
-                Transform(p.X, p.Z, out var x, out var z);
-                _metrics[i] = new Metric(p, x, z);
-            }
+            Document=document ?? throw new ArgumentNullException(nameof(document));
+            _regions=document.Regions ?? throw new InvalidOperationException(
+                "Regenerate terrain-constrained geological regions first.");
+            _dx=document.Width/(_regions.Width-1d);
+            _dz=document.Depth/(_regions.Depth-1d);
+            _bandX=Math.Min(1d,document.Applied.TransitionWidth/_dx);
+            _bandZ=Math.Min(1d,document.Applied.TransitionWidth/_dz);
         }
 
-        private static double Smooth(double t) => t * t * (3d - 2d * t);
-
-        private double Noise(double value, int channel)
+        private static double Blend(double fraction,double band)
         {
-            var i = (long)Math.Floor(value);
-            var t = Smooth(value - i);
-            var a = GeologyProvinceGenerator.Unit(
-                GeologyProvinceGenerator.Hash(Document.Applied.Seed, i, channel)) * 2d - 1d;
-            var b = GeologyProvinceGenerator.Unit(
-                GeologyProvinceGenerator.Hash(Document.Applied.Seed, i + 1, channel)) * 2d - 1d;
-            return a + (b - a) * t;
+            var t=Math.Clamp((fraction-.5d+.5d*band)/band,0d,1d);
+            return t*t*(3d-2d*t);
         }
 
-        private void Transform(double worldX, double worldZ, out double x, out double z)
+        internal bool TryGetWeights(double worldX,double worldZ,Span<double> weights,out int dominantID)
         {
-            var s = Document.Applied;
-            x = worldX - Document.MinX;
-            z = worldZ - Document.MinZ;
-            x += s.WarpAmplitude * Noise(z / s.WarpWavelength, 101);
-            z += s.WarpAmplitude * Noise(x / s.WarpWavelength, 102);
-            if (Document.BoundaryDetail == 0f || s.WarpAmplitude == 0f) return;
-            // Secondary rotated shears add smaller-scale curvature without folding.
-            const double invSqrt2 = .7071067811865475244d;
-            var u = (x + z) * invSqrt2;
-            var v = (z - x) * invSqrt2;
-            var amplitude = s.WarpAmplitude * Document.BoundaryDetail;
-            var wavelength = s.WarpWavelength * .5d;
-            u += amplitude * Noise(v / wavelength, 103);
-            v += amplitude * Noise(u / wavelength, 104);
-            x = (u - v) * invSqrt2;
-            z = (u + v) * invSqrt2;
-        }
-
-        internal bool TryGetWeights(double worldX, double worldZ, Span<double> weights,
-            out int dominantID)
-        {
-            dominantID = -1;
-            var count = Document.ProvinceCount;
-            if (weights.Length < count)
-                throw new ArgumentException("Insufficient province weight storage.", nameof(weights));
-            if (!Document.Contains(worldX, worldZ))
-            {
-                weights.Slice(0, count).Clear();
-                return false;
-            }
-            Transform(worldX, worldZ, out var x, out var z);
-            var nearest = double.PositiveInfinity;
-            for (var i = 0; i < count; i++)
-            {
-                var distance = _metrics[i].DistanceSquared(x, z);
-                weights[i] = distance;
-                if (distance < nearest)
-                {
-                    nearest = distance;
-                    dominantID = i;
-                }
-            }
-            nearest = Math.Sqrt(nearest);
-            double sum = 0d;
-            var transition = Document.Applied.TransitionWidth;
-            for (var i = 0; i < count; i++)
-            {
-                var gap = Math.Sqrt(weights[i]) - nearest;
-                var t = Math.Clamp(gap / transition, 0d, 1d);
-                var weight = 1d - Smooth(t);
-                weights[i] = weight;
-                sum += weight;
-            }
-            for (var i = 0; i < count; i++)
-                weights[i] /= sum;
+            dominantID=-1;
+            var count=Document.ProvinceCount;
+            if (weights.Length<count)
+                throw new ArgumentException("Insufficient province weight storage.",nameof(weights));
+            weights.Slice(0,count).Clear();
+            if (!Document.Contains(worldX,worldZ)) return false;
+            var u=Math.Clamp((worldX-Document.MinX)/_dx,0d,_regions.Width-1d);
+            var v=Math.Clamp((worldZ-Document.MinZ)/_dz,0d,_regions.Depth-1d);
+            var x=(int)Math.Floor(u); var z=(int)Math.Floor(v);
+            var nx=Math.Min(x+1,_regions.Width-1); var nz=Math.Min(z+1,_regions.Depth-1);
+            var a=Blend(u-x,_bandX); var b=Blend(v-z,_bandZ);
+            weights[_regions.IDAt(x,z)]+=(1d-a)*(1d-b);
+            weights[_regions.IDAt(nx,z)]+=a*(1d-b);
+            weights[_regions.IDAt(x,nz)]+=(1d-a)*b;
+            weights[_regions.IDAt(nx,nz)]+=a*b;
+            var best=-1d;
+            for (var i=0;i<count;i++)
+                if (weights[i]>best) { best=weights[i]; dominantID=i; }
             return true;
         }
 
-        internal int DominantAt(double worldX, double worldZ)
+        internal int DominantAt(double worldX,double worldZ)
         {
-            Span<double> weights = stackalloc double[GeologyDocument.MAX_PROVINCES];
-            return TryGetWeights(worldX, worldZ, weights, out var id) ? id : -1;
+            Span<double> weights=stackalloc double[GeologyDocument.MAX_PROVINCES];
+            return TryGetWeights(worldX,worldZ,weights,out var id)?id:-1;
         }
     }
 }
