@@ -54,7 +54,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OpenPipelineCheckpoints()
         {
             ClosePipelineCheckpoints();
-            ResetHydraulicDraft();
+            _edenDraft = NativeEdenErosion.Settings.Default; _edenSelection = -1;
             var refinementDefaults = NativeTerrainRefinement.Settings.Default;
             _refinementStrength = refinementDefaults.Strength; _refinementRadius = refinementDefaults.Radius;
             _refinementDisplacement = refinementDefaults.MaximumDisplacement;
@@ -200,7 +200,6 @@ namespace Game.Editor.WorldEditorV2.UI
                     }, ReleaseRunoff);
                 RestoreDerivedPipeline();
                 RestoreWorldRefinement();
-                RestoreWorldHydraulicErosion();
             }
             finally
             {

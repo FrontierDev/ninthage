@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending || _refinementPending || _hydraulicPending || _edenPending;
+            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending || _refinementPending || _edenPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -72,7 +72,7 @@ namespace Game.Editor.WorldEditorV2.UI
             "Condition coastlines, remove source artefacts and reconstruct elevation at appropriate scales.",
             "Author persistent geographical feature geometry without modifying terrain.",
             "Establish drainage directions, accumulated flow and major valleys.",
-            "Develop landforms through successive hydraulic erosion, thermal weathering and deposition.",
+            "Preview EDEN erosion profiles on the refined terrain.",
             "Apply bounded geometric refinement to the complete native terrace reconstruction.",
             "Inspect and approve the resulting heightfield, including eventual player-scale 3D preview."
         };
@@ -94,7 +94,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Hydrology: return !ResamplingCurrent ? StageState.Locked
                     : HydrologyCurrent ? StageState.Complete : StageState.Ready;
                 case PipelineStage.Refinement: return RefinementCurrent ? StageState.Complete : RefinementParentKey != null ? StageState.Ready : StageState.Locked;
-                case PipelineStage.Erosion: return HydraulicCurrent ? StageState.Complete : HydraulicParentKey != null ? StageState.Ready : StageState.Locked;
+                case PipelineStage.Erosion: return RefinementCurrent ? StageState.Ready : StageState.Locked;
                 default: return StageState.Locked;
             }
         }
@@ -164,7 +164,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void OnEnable()
         {
-            EditorApplication.playModeStateChanged += HydraulicPlayModeChanged;
+            EditorApplication.playModeStateChanged += ErosionPlayModeChanged;
             if ((int)_selectedStage < 0 || (int)_selectedStage >= STAGE_NAMES.Length) _selectedStage = PipelineStage.Import;
             wantsMouseMove = true;
             minSize = new Vector2(1000f, 540f);
@@ -178,10 +178,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OnDisable()
         {
             CancelEden("Window closed"); ClearEdenGate();
-            CancelHydraulicOperation("Window closed");
-            EditorApplication.playModeStateChanged -= HydraulicPlayModeChanged;
-            ClearHydraulicDiagnosticGate();
-            _hydraulicPending = false;
+            EditorApplication.playModeStateChanged -= ErosionPlayModeChanged;
             _refinementPending = false;
             _importPending = false;
             _maskImportPending = false;
@@ -629,7 +626,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         HydrologyStage && ShowingMorphology ? MorphologyOverlay
                             : HydrologyStage && ShowingValleys ? ValleyOverlay
                             : _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
-                        EdenStage ? RefinementMapPreview : ErosionStage ? HydraulicMapPreview
+                        ErosionStage ? RefinementMapPreview
                             : RefinementStage ? RefinementMapPreview
                             : EnvironmentStage ? EnvironmentMapPreview
                             : HydrologyStage ? HydrologyMapPreview
@@ -643,7 +640,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
                             ? (Action<double, double>)PaintCoastalPreference : null, _preferenceRadius,
                         ErosionStage && RefinementCurrent && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode && _inspectorTab == 0
-                            ? (Action<double, double, double>)HydraulicClick
+                            ? (Action<double, double, double>)EdenClick
                             : EnvironmentStage && _environmentDraft != null && _environmentViews != null && !IsBusy && _inspectorTab == 0
                             ? (Action<double, double, double>)EnvironmentClick
                             : CanInspectHydrology && _inspectorTab == 0

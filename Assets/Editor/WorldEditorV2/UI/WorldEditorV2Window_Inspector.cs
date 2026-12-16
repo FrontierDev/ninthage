@@ -165,11 +165,6 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawInspectorBody()
         {
             if (!string.IsNullOrEmpty(_error)) EditorGUILayout.HelpBox(_error, MessageType.Error);
-            if (ErosionStage)
-            {
-                using (new EditorGUI.DisabledScope(IsBusy))
-                    _erosionOperation = GUILayout.Toolbar(_erosionOperation, new[] { "Hydraulic erosion", "EDEN preview" });
-            }
             var stageError = _selectedStage switch
             {
                 PipelineStage.Import => EnvironmentStage ? null : _maskError,
@@ -180,7 +175,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 PipelineStage.TerrainFeatures => _featureError,
                 PipelineStage.Hydrology => _hydrologyError,
                 PipelineStage.Refinement => _refinementError,
-                PipelineStage.Erosion => EdenStage ? _edenError : _hydraulicError,
+                PipelineStage.Erosion => _edenError,
                 _ => null
             };
             if (!string.IsNullOrEmpty(stageError)) EditorGUILayout.HelpBox(stageError, MessageType.Error);
@@ -216,7 +211,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     case PipelineStage.TerrainFeatures: DrawTerrainFeatureControls(); break;
                     case PipelineStage.Hydrology: DrawHydrologyControls(); break;
                     case PipelineStage.Refinement: DrawRefinementControls(); break;
-                    case PipelineStage.Erosion: if (EdenStage) DrawEdenControls(); else DrawErosionControls(); break;
+                    case PipelineStage.Erosion: DrawEdenControls(); break;
                     default:
                         EditorGUILayout.HelpBox(GetStageState(_selectedStage) == StageState.Locked
                             ? "Complete the preceding stages first." : "This stage has not been implemented.", MessageType.Info);
@@ -236,7 +231,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.TerrainFeatures: DrawTerrainFeatureDiagnostics(); break;
                 case PipelineStage.Hydrology: DrawHydrologyDiagnostics(); return;
                 case PipelineStage.Refinement: DrawRefinementDiagnostics(); return;
-                case PipelineStage.Erosion: if (EdenStage) DrawEdenDiagnostics(); else DrawErosionDiagnostics(); return;
+                case PipelineStage.Erosion: DrawEdenDiagnostics(); return;
                 default:
                     EditorGUILayout.HelpBox("No result for this stage.", MessageType.Info);
                     break;

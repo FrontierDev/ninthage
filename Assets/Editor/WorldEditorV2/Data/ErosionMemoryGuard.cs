@@ -5,8 +5,9 @@ using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
-    internal sealed class HydraulicMemoryGuard : IDisposable
+    internal sealed class ErosionMemoryGuard : IDisposable
     {
+        internal const string SAFETY_FAULT = "NinthAge.WorldEditorV2.ErosionSafetyFault";
         internal const long MIB = 1024L * 1024L;
         internal const long GIB = 1024L * MIB;
         internal const long MIN_COMMIT = 4 * GIB;
@@ -106,7 +107,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 GC.GetTotalMemory(false), checked((int)handles));
 #else
             throw new PlatformNotSupportedException(
-                "Hydraulic memory safety currently requires Windows.");
+                "Erosion memory safety currently requires Windows.");
 #endif
         }
 
@@ -116,7 +117,7 @@ namespace Game.Editor.WorldEditorV2.Data
             return Read(process);
         }
 
-        internal HydraulicMemoryGuard(long workspaceBytes, long gpuBytes)
+        internal ErosionMemoryGuard(long workspaceBytes, long gpuBytes)
         {
             _process = Process.GetCurrentProcess();
             try
@@ -132,7 +133,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     || (gpuBytes > 0 && !SystemInfo.supportsComputeShaders)
                     || Last.Headroom < MIN_COMMIT + RESERVE)
                     throw new InvalidOperationException(
-                        "Hydraulic memory admission refused. " + Report());
+                        "Erosion memory admission refused. " + Report());
             }
             catch { _process.Dispose(); throw; }
         }
@@ -150,7 +151,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 MinAvailable = Math.Min(MinAvailable, Last.Available);
                 if (Last.Headroom < MIN_COMMIT || Growth > MAX_GROWTH)
                     throw new InvalidOperationException(
-                        $"Hydraulic memory limit reached during {phase}. " + Report());
+                        $"Erosion memory limit reached during {phase}. " + Report());
             }
             catch { RuntimeFault = true; throw; }
         }

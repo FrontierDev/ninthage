@@ -29,7 +29,7 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             CancelEden("Refinement released"); ClearEdenGate();
             if (_nativeTerracePreview != null && _nativeTerracePreview.IsEden) CloseNativeTerracePreview();
-            ReleaseWorldHydraulicErosion();
+            _edenSelection = -1;
             _worldRefinement?.Dispose(); _worldRefinement = null;
             if (_refinementPreview != null) DestroyImmediate(_refinementPreview);
             _refinementPreview = null; _refinementError = _refinementStatus = null;
@@ -113,7 +113,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         transaction.Commit(writer => result.WriteCheckpoint(writer, heights, types));
                         CancelEden("Refinement replaced"); ClearEdenGate();
                         if (_nativeTerracePreview != null && _nativeTerracePreview.IsEden) CloseNativeTerracePreview();
-                        ReleaseWorldHydraulicErosion();
+                        _edenSelection = -1;
                         var old = _worldRefinement; var oldPreview = _refinementPreview;
                         _worldRefinement = result; _refinementPreview = preview; result = null; preview = null;
                         _refinementError = null; _refinementStatus = "Saved";
@@ -173,7 +173,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!RefinementCurrent) HydrologyCaption("The map shows the source overview until a refinement is committed.");
             HydrologyCaption("The result is a saved native-grid heightfield, not erosion or Unity Terrain assets.");
             if (_refinementStatus != null) DrawInspectorMetric("Checkpoint", _refinementStatus);
-            if (RefinementCurrent) HydrologyCaption("Geometric refinement complete. Open Multiscale erosion to apply hydraulic erosion.");
+            if (RefinementCurrent) HydrologyCaption("Geometric refinement complete. Open Multiscale erosion to preview EDEN profiles.");
         }
 
         private void DrawRefinementDiagnostics()

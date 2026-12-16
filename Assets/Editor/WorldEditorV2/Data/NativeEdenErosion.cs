@@ -38,7 +38,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal string DiagnosticReport { get; private set; }
         private enum Phase { PreparePass, Dispatch, ProjectPass, Complete }
         private Phase _phase;
-        private readonly HydraulicMemoryGuard _guard;
+        private readonly ErosionMemoryGuard _guard;
         private readonly ComputeShader _shader;
         private readonly int _clear, _particles, _apply, _terrace, _smooth, _sharpen;
         private readonly EdenErosionProfile.Pass[] _passes;
@@ -55,7 +55,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private uint _rng;
         private bool _disposed, _transferred;
         private byte[] _firstHash;
-        private HydraulicMemoryGuard.Sample _midpoint;
+        private ErosionMemoryGuard.Sample _midpoint;
         private double _absoluteChange, _maxLowering, _maxRaising;
         private int _fixedCount, _lowerSaturated, _upperSaturated;
         internal string ResultReport => $"Elapsed {_watch.Elapsed.TotalSeconds:F1}s; mean absolute displacement {_absoluteChange / (Side * (double)Side):F3} m; maximum lower / raise {_maxLowering:F3} / {_maxRaising:F3} m; fixed {_fixedCount:N0}; lower / upper bound reached {_lowerSaturated:N0} / {_upperSaturated:N0}.";
@@ -79,10 +79,10 @@ namespace Game.Editor.WorldEditorV2.Data
             long capacity = (long)MAX_RESOLUTION * MAX_RESOLUTION;
             gpu = checked(28L * capacity + 8L * BATCH);
             total = checked(gpu + 24L * capacity + 8L * BATCH + 26L * side * side
-                + 12L * (side + 4) * (side + 4) + 192L * side * side + 2 * HydraulicMemoryGuard.MIB);
+                + 12L * (side + 4) * (side + 4) + 192L * side * side + 2 * ErosionMemoryGuard.MIB);
         }
 
-        internal NativeEdenErosion(WorldTerrainRefinement input, int cell, Settings settings, HydraulicMemoryGuard guard, bool diagnostic)
+        internal NativeEdenErosion(WorldTerrainRefinement input, int cell, Settings settings, ErosionMemoryGuard guard, bool diagnostic)
         {
             Input = input ?? throw new ArgumentNullException(nameof(input));
             Applied = new Settings(settings.Profile, settings.Seed, settings.Extent, settings.ParticlePercent, settings.MaximumLowering, settings.MaximumRaising);
@@ -135,7 +135,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 _accum = Allocate(capacity, 4); _startsBuffer = Allocate(BATCH, 8);
                 _guard.Check("EDEN GPU workspace");
             }
-            catch { Dispose(); if (SynchronizationFailed) SessionState.SetBool("NinthAge.WorldEditorV2.HydraulicSafetyFault", true); throw; }
+            catch { Dispose(); if (SynchronizationFailed) SessionState.SetBool(ErosionMemoryGuard.SAFETY_FAULT, true); throw; }
         }
 
         private static double Smooth01(double t) { t = Math.Clamp(t, 0d, 1d); return t * t * (3d - 2d * t); }
@@ -343,7 +343,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 else
                 {
                     if (!System.Linq.Enumerable.SequenceEqual(_firstHash, hash.Hash)) throw new InvalidOperationException("Repeated EDEN hash differs.");
-                    if (_guard.Last.Private - _midpoint.Private > 128 * HydraulicMemoryGuard.MIB || _guard.Last.Handles - _midpoint.Handles > 256)
+                    if (_guard.Last.Private - _midpoint.Private > 128 * ErosionMemoryGuard.MIB || _guard.Last.Handles - _midpoint.Handles > 256)
                         throw new InvalidOperationException("EDEN second-half memory or handle growth exceeded its limit.");
                     DiagnosticReport = "Repeated 32-batch SHA256: " + BitConverter.ToString(_firstHash).Replace("-", "");
                 }
@@ -380,7 +380,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 case Phase.ProjectPass: Project(); break;
             }
             if (_diagnostic && _passIndex == 1 && _firstHash != null
-                && (_guard.Last.Private - _midpoint.Private > 128 * HydraulicMemoryGuard.MIB
+                && (_guard.Last.Private - _midpoint.Private > 128 * ErosionMemoryGuard.MIB
                     || _guard.Last.Handles - _midpoint.Handles > 256))
                 throw new InvalidOperationException("EDEN second-half memory or handle growth exceeded its limit.");
             return _phase == Phase.Complete;
