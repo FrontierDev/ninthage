@@ -10,62 +10,68 @@ namespace Game.Editor.WorldEditorV2.Data
     {
         internal readonly struct Settings
         {
-            internal readonly EdenErosionProfile.Kind Profile;
-            internal readonly int Seed, Extent, ParticlePercent;
+            internal readonly int Seed, ParticlePercent;
             internal readonly float MaximumLowering, MaximumRaising;
-            internal Settings(EdenErosionProfile.Kind profile, int seed, int extent, int particlePercent, float maximumLowering, float maximumRaising)
+            internal Settings(int seed, int particlePercent, float maximumLowering, float maximumRaising)
             {
-                if (!Enum.IsDefined(typeof(EdenErosionProfile.Kind), profile)
-                    || (extent != 512 && extent != 1024 && extent != 2048 && extent != 4096)
-                    || particlePercent < 1 || particlePercent > 100 || !float.IsFinite(maximumLowering)
+                if (particlePercent < 1 || particlePercent > 100 || !float.IsFinite(maximumLowering)
                     || maximumLowering < 0f || maximumLowering > 64f || !float.IsFinite(maximumRaising)
-                    || maximumRaising < 0f || maximumRaising > 64f) throw new ArgumentOutOfRangeException(nameof(profile));
-                Profile = profile; Seed = seed; Extent = extent; ParticlePercent = particlePercent;
+                    || maximumRaising < 0f || maximumRaising > 64f) throw new ArgumentOutOfRangeException(nameof(particlePercent));
+                Seed = seed; ParticlePercent = particlePercent;
                 MaximumLowering = maximumLowering; MaximumRaising = maximumRaising;
             }
-            internal static Settings Default => new(EdenErosionProfile.Kind.MountainSlope, 1, 2048, 10, 32f, 16f);
+            internal static Settings Default => new(1, 10, 32f, 16f);
         }
 
         internal const int MAX_RESOLUTION = 1025, BATCH = 256;
-        internal readonly int X, Z, Side;
+        internal int X { get; private set; }
+        internal int Z { get; private set; }
+        internal readonly int Side;
         internal readonly Settings Applied;
         internal readonly WorldTerrainRefinement Input;
         internal float HeightScale => _heightScale;
         internal int CreatedBuffers { get; private set; }
         internal long GpuBytes { get; private set; }
         internal bool SynchronizationFailed { get; private set; }
-        internal string ProgressText => $"Pass {_passIndex + 1}/{_passes.Length}: {_passes[Math.Min(_passIndex, _passes.Length - 1)].Operation}, {_res} samples, {_done}/{_work}; {_watch.Elapsed.TotalSeconds:F1}s";
+        internal string ProgressText => _phase == Phase.Idle || _phase == Phase.Ready ? _phase.ToString()
+            : $"Pass {_passIndex + 1}/{_passes.Length}: {_passes[Math.Min(_passIndex, _passes.Length - 1)].Operation}, {_res} samples, {_done}/{_work}; {_watch.Elapsed.TotalSeconds:F1}s";
         internal string DiagnosticReport { get; private set; }
-        private enum Phase { PreparePass, Dispatch, ProjectPass, Complete }
-        private Phase _phase;
+        private enum Phase { Idle, Ready, PreparePass, Dispatch, ProjectPass, Complete }
+        private Phase _phase = Phase.Idle;
         private readonly ErosionMemoryGuard _guard;
         private readonly ComputeShader _shader;
         private readonly int _clear, _particles, _apply, _terrace, _smooth, _sharpen;
-        private readonly EdenErosionProfile.Pass[] _passes;
-        private readonly bool _diagnostic;
-        private readonly Stopwatch _watch = Stopwatch.StartNew();
+        private EdenErosionProfile.Pass[] _passes;
+        private readonly EdenErosionProfile.Pass[][] _profilePasses;
+        private readonly EdenErosionProfile.Pass[] _diagnosticPasses;
+        private bool _diagnostic;
+        private readonly Stopwatch _watch = new();
+        private readonly NativeTerraceSurface _surface;
         private readonly float _heightOrigin, _heightScale;
         private float[] _baseline, _native, _previousPass, _lower, _upper, _mobility, _initial, _values, _sync;
-        private byte[] _types, _frozen, _hashScratch;
+        private byte[] _types, _frozen, _hashScratch, _readScratch;
+        private float[] _cellMobility;
+        private double[] _datums;
         private Vector4[] _rules;
         private Vector2Int[] _starts;
         private int[] _intSync;
         private ComputeBuffer _heightA, _heightB, _ruleBuffer, _accum, _startsBuffer, _current, _next, _outstanding;
         private int _passIndex, _res, _work, _done;
         private uint _rng;
-        private bool _disposed, _transferred;
+        private bool _disposed;
         private byte[] _firstHash;
         private ErosionMemoryGuard.Sample _midpoint;
         private double _absoluteChange, _maxLowering, _maxRaising;
         private int _fixedCount, _lowerSaturated, _upperSaturated;
         internal string ResultReport => $"Elapsed {_watch.Elapsed.TotalSeconds:F1}s; mean absolute displacement {_absoluteChange / (Side * (double)Side):F3} m; maximum lower / raise {_maxLowering:F3} / {_maxRaising:F3} m; fixed {_fixedCount:N0}; lower / upper bound reached {_lowerSaturated:N0} / {_upperSaturated:N0}.";
 
-        internal static void Region(WorldTerrainRefinement input, int cell, Settings settings, out int x, out int z, out int side)
+        internal static void Region(WorldTerrainRefinement input, int cell, int extent, out int x, out int z, out int side)
         {
+            if (extent != 512 && extent != 1024 && extent != 2048 && extent != 4096) throw new ArgumentOutOfRangeException(nameof(extent));
             var grid = input.Grid; var m = input.Input.Input.Input.Morphology;
             if (cell < 0 || cell >= (long)m.Width * m.Depth) throw new ArgumentOutOfRangeException(nameof(cell));
             var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
-            var cells = Math.Min(settings.Extent / TerrainMorphology.CELL_SIZE, Math.Min(m.Width, m.Depth));
+            var cells = Math.Min(extent / TerrainMorphology.CELL_SIZE, Math.Min(m.Width, m.Depth));
             x = Math.Clamp(cell % m.Width - cells / 2, 0, m.Width - cells) * k;
             z = Math.Clamp(cell / m.Width - cells / 2, 0, m.Depth - cells) * k;
             side = checked(cells * k + 1);
@@ -79,16 +85,19 @@ namespace Game.Editor.WorldEditorV2.Data
             long capacity = (long)MAX_RESOLUTION * MAX_RESOLUTION;
             gpu = checked(28L * capacity + 8L * BATCH);
             total = checked(gpu + 24L * capacity + 8L * BATCH + 26L * side * side
-                + 12L * (side + 4) * (side + 4) + 192L * side * side + 2 * ErosionMemoryGuard.MIB);
+                + 12L * (side + 4) * (side + 4) + 192L * side * side + 9L * side * side + 4096L + 2 * ErosionMemoryGuard.MIB);
         }
 
-        internal NativeEdenErosion(WorldTerrainRefinement input, int cell, Settings settings, ErosionMemoryGuard guard, bool diagnostic)
+        internal NativeEdenErosion(WorldTerrainRefinement input, Settings settings, int side, ErosionMemoryGuard guard)
         {
             Input = input ?? throw new ArgumentNullException(nameof(input));
-            Applied = new Settings(settings.Profile, settings.Seed, settings.Extent, settings.ParticlePercent, settings.MaximumLowering, settings.MaximumRaising);
-            _guard = guard ?? throw new ArgumentNullException(nameof(guard)); _diagnostic = diagnostic;
-            Region(input, cell, Applied, out X, out Z, out Side);
+            Applied = new Settings(settings.Seed, settings.ParticlePercent, settings.MaximumLowering, settings.MaximumRaising);
+            _guard = guard ?? throw new ArgumentNullException(nameof(guard));
             var grid = input.Grid;
+            var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
+            if (side < 2 || side > 513 || side > grid.Width || side > grid.Depth || (side - 1) % k != 0)
+                throw new ArgumentOutOfRangeException(nameof(side));
+            Side = side; _surface = new NativeTerraceSurface(input.Input);
             var origin = (double)grid.MinElevation;
             var scale = Math.Max(1d, Math.Max((double)grid.MaxElevation - origin, Math.Max(settings.MaximumLowering, settings.MaximumRaising)));
             _heightOrigin = (float)origin; _heightScale = (float)scale;
@@ -108,14 +117,16 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var message in ShaderUtil.GetComputeShaderMessages(_shader))
                 if (message.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)
                     throw new InvalidOperationException("EDEN shader compilation failed: " + message.message);
-            _passes = diagnostic ? new[] {
+            _profilePasses = new[] { EdenErosionProfile.Create(EdenErosionProfile.Kind.MountainPeak),
+                EdenErosionProfile.Create(EdenErosionProfile.Kind.MountainSlope), EdenErosionProfile.Create(EdenErosionProfile.Kind.BasinSlope) };
+            _diagnosticPasses = new[] {
                 new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Hydraulic, resolution: 1025, count: 8192),
                 new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Hydraulic, resolution: 1025, count: 8192),
                 new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Terrace, a: 15f, b: 5f),
                 new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Smooth, width: 1),
                 new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Sharpen, a: 5f, b: .7f),
                 new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Wind, resolution: 1025, count: 256, a: 1f, b: 2f)
-            } : EdenErosionProfile.Create(settings.Profile);
+            };
             try
             {
                 var n = checked(Side * Side); var capacity = MAX_RESOLUTION * MAX_RESOLUTION;
@@ -123,9 +134,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 _lower = new float[n]; _upper = new float[n]; _mobility = new float[n];
                 _types = new byte[n]; _frozen = new byte[n]; _initial = new float[capacity]; _values = new float[capacity];
                 _rules = new Vector4[capacity]; _starts = new Vector2Int[BATCH]; _sync = new float[1]; _intSync = new int[1];
-                if (diagnostic) _hashScratch = new byte[MAX_RESOLUTION * sizeof(float)];
-                input.ReadRegion(X, Z, Side, Side, _baseline, _types); Array.Copy(_baseline, _native, n);
-                BuildProtection(); _guard.Check("EDEN CPU workspace");
+                _hashScratch = new byte[MAX_RESOLUTION * sizeof(float)];
+                _readScratch = new byte[ResampledHeightfields.BLOCK_SIZE * sizeof(float)];
+                _cellMobility = new float[(side + 4) * (side + 4)]; _datums = new double[_cellMobility.Length];
+                _guard.Check("EDEN CPU workspace");
                 ComputeBuffer Allocate(int count, int stride)
                 {
                     var buffer = new ComputeBuffer(count, stride, ComputeBufferType.Structured);
@@ -138,15 +150,71 @@ namespace Game.Editor.WorldEditorV2.Data
             catch { Dispose(); if (SynchronizationFailed) SessionState.SetBool(ErosionMemoryGuard.SAFETY_FAULT, true); throw; }
         }
 
+        internal void BeginRegion(int x, int z)
+        {
+            if (_disposed || (_phase != Phase.Idle && _phase != Phase.Ready))
+                throw new InvalidOperationException("EDEN workspace is busy.");
+            var grid = Input.Grid;
+            var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
+            if (x < 0 || z < 0 || (long)x + Side > grid.Width || (long)z + Side > grid.Depth || x % k != 0 || z % k != 0)
+                throw new ArgumentOutOfRangeException(nameof(x));
+            X = x; Z = z;
+            _guard.Check("EDEN region");
+            grid.ReadRegionInto(X, Z, Side, Side, _baseline, _types, _readScratch);
+            Array.Copy(_baseline, _native, _baseline.Length);
+            Array.Clear(_frozen, 0, _frozen.Length);
+            BuildProtection();
+            _phase = Phase.Ready;
+            _guard.Check("EDEN region prepared");
+        }
+
+        internal bool HasMovableSamples
+        {
+            get
+            {
+                for (var p = 0; p < _mobility.Length; p++)
+                    if (_lower[p] < _baseline[p] || _upper[p] > _baseline[p]) return true;
+                return false;
+            }
+        }
+        internal float MobilityAt(int index) => _mobility[index];
+
+        internal void CopyBaseline(float[] baseline, byte[] types)
+        {
+            if (_phase == Phase.Idle || _disposed) throw new InvalidOperationException();
+            Array.Copy(_baseline, baseline, _baseline.Length);
+            Array.Copy(_types, types, _types.Length);
+        }
+
+        internal void BeginProfile(EdenErosionProfile.Kind kind)
+        {
+            if (!Enum.IsDefined(typeof(EdenErosionProfile.Kind), kind)) throw new ArgumentOutOfRangeException(nameof(kind));
+            BeginPasses(_profilePasses[(int)kind], false);
+        }
+        internal void BeginDiagnostic() => BeginPasses(_diagnosticPasses, true);
+
+        private void BeginPasses(EdenErosionProfile.Pass[] passes, bool diagnostic)
+        {
+            if (_disposed || _phase != Phase.Ready) throw new InvalidOperationException();
+            Array.Copy(_baseline, _native, _baseline.Length);
+            _passes = passes; _diagnostic = diagnostic;
+            _passIndex = _res = _work = _done = 0;
+            _firstHash = null; _midpoint = default; DiagnosticReport = null;
+            _absoluteChange = _maxLowering = _maxRaising = 0d;
+            _fixedCount = _lowerSaturated = _upperSaturated = 0;
+            _watch.Restart();
+            _phase = Phase.PreparePass;
+        }
+
         private static double Smooth01(double t) { t = Math.Clamp(t, 0d, 1d); return t * t * (3d - 2d * t); }
         private void BuildProtection()
         {
             var grid = Input.Grid; var proposal = Input.Input; var expansion = proposal.Input;
-            var contours = expansion.Input; var m = contours.Morphology; var surface = new NativeTerraceSurface(proposal);
+            var contours = expansion.Input; var m = contours.Morphology; var surface = _surface;
             var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
             var minX = Math.Max(0, X / k - 2); var minZ = Math.Max(0, Z / k - 2);
             var maxX = Math.Min(m.Width - 1, (X + Side - 1) / k + 2); var maxZ = Math.Min(m.Depth - 1, (Z + Side - 1) / k + 2);
-            var cw = maxX - minX + 1; var mobility = new float[cw * (maxZ - minZ + 1)]; var datums = new double[mobility.Length];
+            var cw = maxX - minX + 1; var mobility = _cellMobility; var datums = _datums;
             int Cell(int x, int z) => (z - minZ) * cw + x - minX;
             for (var z = minZ; z <= maxZ; z++) for (var x = minX; x <= maxX; x++)
             {
@@ -373,6 +441,9 @@ namespace Game.Editor.WorldEditorV2.Data
         internal bool Step()
         {
             if (_disposed) throw new ObjectDisposedException(nameof(NativeEdenErosion));
+            if (_phase == Phase.Complete) return true;
+            if (_phase != Phase.PreparePass && _phase != Phase.Dispatch && _phase != Phase.ProjectPass)
+                throw new InvalidOperationException("EDEN workspace has no active pass.");
             switch (_phase)
             {
                 case Phase.PreparePass: Prepare(); break;
@@ -385,9 +456,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidOperationException("EDEN second-half memory or handle growth exceeded its limit.");
             return _phase == Phase.Complete;
         }
-        internal void Finish(out float[] before, out float[] after, out byte[] types)
+        internal void CopyResult(float[] destination)
         {
-            if (_disposed || _transferred || _phase != Phase.Complete || _diagnostic) throw new InvalidOperationException("EDEN result is unavailable.");
+            if (_disposed || _phase != Phase.Complete || _diagnostic) throw new InvalidOperationException("EDEN result is unavailable.");
+            if (destination == null || destination.Length < _native.Length)
+                throw new ArgumentException("Insufficient EDEN result storage.", nameof(destination));
             for (var i = 0; i < _native.Length; i++)
             {
                 var delta = (double)_native[i] - _baseline[i];
@@ -404,8 +477,15 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 _absoluteChange += Math.Abs(delta); _maxLowering = Math.Max(_maxLowering, -delta); _maxRaising = Math.Max(_maxRaising, delta);
             }
-            before = _baseline; after = _native; types = _types;
-            _baseline = _native = null; _types = null; _transferred = true;
+            Array.Copy(_native, destination, _native.Length);
+            _watch.Stop(); _phase = Phase.Ready;
+        }
+        internal string CompleteDiagnostic()
+        {
+            if (_disposed || _phase != Phase.Complete || !_diagnostic || DiagnosticReport == null)
+                throw new InvalidOperationException("EDEN diagnostic is unavailable.");
+            _watch.Stop(); _phase = Phase.Ready;
+            return DiagnosticReport;
         }
         public void Dispose()
         {
@@ -417,7 +497,8 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             Release(ref _startsBuffer); Release(ref _accum); Release(ref _ruleBuffer); Release(ref _heightB); Release(ref _heightA);
             _outstanding = _current = _next = null; _baseline = _native = _previousPass = _lower = _upper = _mobility = _initial = _values = _sync = null;
-            _types = _frozen = _hashScratch = _firstHash = null; _rules = null; _starts = null; _intSync = null;
+            _types = _frozen = _hashScratch = _readScratch = _firstHash = null; _cellMobility = null; _datums = null;
+            _rules = null; _starts = null; _intSync = null;
         }
         private void Release(ref ComputeBuffer buffer)
         {

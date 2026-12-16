@@ -11,6 +11,11 @@ namespace Game.Editor.WorldEditorV2.UI
         private int _edenSelection = -1;
         private bool _edenPending, _edenDiagnostic;
         private NativeEdenErosion.Settings _edenDraft = NativeEdenErosion.Settings.Default;
+        private EdenErosionProfile.Kind _edenProfile = EdenErosionProfile.Kind.MountainSlope, _edenRunProfile, _edenGateProfile;
+        private int _edenExtent = 2048, _edenRunExtent, _edenGateExtent;
+        private bool _edenDiagnosticRepeated;
+        private string _edenFirstDiagnosticReport;
+        private ErosionMemoryGuard.Sample _edenFirstDiagnosticSample;
         private NativeEdenErosion _edenRun;
         private ErosionMemoryGuard _edenGuard;
         private WorldTerrainRefinement _edenInput, _edenGateInput;
@@ -23,6 +28,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private bool EdenGateMatches => _edenGateInput != null && ReferenceEquals(_edenGateInput, _worldRefinement)
             && _edenGateCell == _edenSelection && _edenGateSettings.Equals(_edenDraft)
+            && _edenGateProfile == _edenProfile && _edenGateExtent == _edenExtent
             && _edenGateDevice == SystemInfo.graphicsDeviceType && _edenGateDeviceName == SystemInfo.graphicsDeviceName;
         private void ClearEdenGate() { _edenGateInput = null; _edenGateDeviceName = null; }
 
@@ -33,16 +39,20 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!diagnostic && !EdenGateMatches) return;
             if (diagnostic) ClearEdenGate();
             _edenInput = _worldRefinement; _edenCell = _edenSelection; _edenSettings = _edenDraft;
+            _edenRunProfile = _edenProfile; _edenRunExtent = _edenExtent;
+            _edenDiagnosticRepeated = false; _edenFirstDiagnosticReport = null;
             _edenFeatures = _featureDocument; _edenOverrides = _treatmentOverrides; _edenDiagnostic = diagnostic;
             try
             {
                 _edenFeatures.EnsureUnchangedForTreatment(); _edenOverrides.EnsureUnchanged();
-                NativeEdenErosion.Region(_edenInput, _edenCell, _edenSettings, out _, out _, out var side);
+                NativeEdenErosion.Region(_edenInput, _edenCell, _edenRunExtent, out var x, out var z, out var side);
                 NativeEdenErosion.EstimateWorkspace(side, out var total, out var gpu);
                 _edenToken = ++_actionToken; _viewport?.CancelInteraction(); CloseNativeTerracePreview();
                 _edenGuard = new ErosionMemoryGuard(total, gpu);
                 _edenReport = "Before: " + _edenGuard.Report();
-                _edenRun = new NativeEdenErosion(_edenInput, _edenCell, _edenSettings, _edenGuard, diagnostic);
+                _edenRun = new NativeEdenErosion(_edenInput, _edenSettings, side, _edenGuard);
+                _edenRun.BeginRegion(x, z);
+                if (diagnostic) _edenRun.BeginDiagnostic(); else _edenRun.BeginProfile(_edenRunProfile);
                 _edenPending = true; _edenError = null;
                 EditorApplication.update += TickEden; AssemblyReloadEvents.beforeAssemblyReload += StopEdenForReload;
             }
@@ -52,7 +62,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool EdenRunCurrent => this != null && _edenPending && _edenToken == _actionToken && RefinementCurrent
             && ReferenceEquals(_edenInput, _worldRefinement) && ReferenceEquals(_edenFeatures, _featureDocument)
             && ReferenceEquals(_edenOverrides, _treatmentOverrides) && _edenCell == _edenSelection
-            && _edenSettings.Equals(_edenDraft) && !EditorApplication.isPlayingOrWillChangePlaymode;
+            && _edenSettings.Equals(_edenDraft) && _edenRunProfile == _edenProfile && _edenRunExtent == _edenExtent
+            && !EditorApplication.isPlayingOrWillChangePlaymode;
 
         private void TickEden()
         {
@@ -71,9 +82,30 @@ namespace Game.Editor.WorldEditorV2.UI
             float[] before = null, after = null; byte[] types = null;
             var run = _edenRun; var input = _edenInput; var cell = _edenCell; var settings = _edenSettings;
             var x = run.X; var z = run.Z; var side = run.Side; var scale = run.HeightScale;
-            if (!_edenDiagnostic) run.Finish(out before, out after, out types);
-            if (!_edenDiagnostic) _edenReport += "\n" + run.ResultReport;
-            var diagnosticReport = run.DiagnosticReport;
+            string diagnosticReport = null;
+            if (_edenDiagnostic)
+            {
+                diagnosticReport = run.CompleteDiagnostic();
+                if (!_edenDiagnosticRepeated)
+                {
+                    _edenFirstDiagnosticReport = diagnosticReport; _edenFirstDiagnosticSample = _edenGuard.Last;
+                    _edenDiagnosticRepeated = true;
+                    run.BeginRegion(x, z); run.BeginDiagnostic();
+                    return;
+                }
+                if (diagnosticReport != _edenFirstDiagnosticReport)
+                    throw new InvalidOperationException("Repeated EDEN workspace diagnostic differs.");
+                if (_edenGuard.Last.Private - _edenFirstDiagnosticSample.Private > 128 * ErosionMemoryGuard.MIB
+                    || _edenGuard.Last.Handles - _edenFirstDiagnosticSample.Handles > 256)
+                    throw new InvalidOperationException("Repeated EDEN workspace diagnostic exceeded memory or handle growth limits.");
+            }
+            else
+            {
+                var count = checked(side * side);
+                before = new float[count]; after = new float[count]; types = new byte[count];
+                run.CopyBaseline(before, types); run.CopyResult(after);
+                _edenReport += "\n" + run.ResultReport;
+            }
             run.Dispose();
             if (run.SynchronizationFailed) throw new InvalidOperationException("EDEN GPU synchronization or release failed.");
             _edenGuard.Check("EDEN workspace disposed");
@@ -82,13 +114,14 @@ namespace Game.Editor.WorldEditorV2.UI
             if (_edenDiagnostic)
             {
                 _edenGateInput = input; _edenGateCell = cell; _edenGateSettings = settings;
+                _edenGateProfile = _edenRunProfile; _edenGateExtent = _edenRunExtent;
                 _edenGateDevice = SystemInfo.graphicsDeviceType; _edenGateDeviceName = SystemInfo.graphicsDeviceName;
                 _edenReport += "\n" + diagnosticReport;
             }
             else
             {
                 _edenGuard.Check("before EDEN preview mesh");
-                _nativeTerracePreview = NativeTerracePreviewWindow.OpenEden(this, input, cell, x, z, side, settings, scale, before, after, types,
+                _nativeTerracePreview = NativeTerracePreviewWindow.OpenEden(this, input, cell, x, z, side, settings, _edenRunProfile, scale, before, after, types,
                     () => this != null && RefinementCurrent && ReferenceEquals(input, _worldRefinement) && !EditorApplication.isPlayingOrWillChangePlaymode);
                 _edenGuard.Check("after EDEN preview mesh");
                 if (!EdenRunCurrent) throw new OperationCanceledException("EDEN preview input changed.");
@@ -148,15 +181,16 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.HelpBox("Experimental regional preview; does not change saved world terrain. Select a map cell.", MessageType.Info);
             using (new EditorGUI.DisabledScope(IsBusy))
             {
-                var profile = (EdenErosionProfile.Kind)EditorGUILayout.EnumPopup("Profile", _edenDraft.Profile);
+                _edenProfile = (EdenErosionProfile.Kind)EditorGUILayout.EnumPopup("Profile", _edenProfile);
                 var seed = EditorGUILayout.IntField("Seed", _edenDraft.Seed);
                 var extents = new[] { 512, 1024, 2048, 4096 };
-                var extentIndex = Array.IndexOf(extents, _edenDraft.Extent);
+                var extentIndex = Array.IndexOf(extents, _edenExtent);
                 extentIndex = EditorGUILayout.Popup("Extent", extentIndex, new[] { "512 m", "1024 m", "2048 m", "4096 m" });
                 var percent = EditorGUILayout.IntSlider("Particles (%)", _edenDraft.ParticlePercent, 1, 100);
                 var lower = EditorGUILayout.Slider("Maximum lowering (m)", _edenDraft.MaximumLowering, 0f, 64f);
                 var raise = EditorGUILayout.Slider("Maximum raising (m)", _edenDraft.MaximumRaising, 0f, 64f);
-                _edenDraft = new NativeEdenErosion.Settings(profile, seed, extents[extentIndex], percent, lower, raise);
+                _edenExtent = extents[extentIndex];
+                _edenDraft = new NativeEdenErosion.Settings(seed, percent, lower, raise);
                 if (GUILayout.Button("Check memory availability"))
                 {
                     try { var s = ErosionMemoryGuard.Inspect(); _edenMemory = $"Commit headroom {s.Headroom / ErosionMemoryGuard.MIB:N0} MiB; available RAM {s.Available / ErosionMemoryGuard.MIB:N0} MiB."; }
@@ -169,14 +203,14 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 try
                 {
-                    NativeEdenErosion.Region(_worldRefinement, _edenSelection, _edenDraft, out _, out _, out var side);
+                    NativeEdenErosion.Region(_worldRefinement, _edenSelection, _edenExtent, out _, out _, out var side);
                     NativeEdenErosion.EstimateWorkspace(side, out var total, out var gpu); valid = true;
                     var grid = _worldRefinement.Grid;
                     DrawInspectorMetric("Native samples", $"{side} x {side}; {(side - 1) * grid.Spacing} m");
                     DrawInspectorMetric("Normalization", $"origin {grid.MinElevation:F1} m, scale {Math.Max(1d, Math.Max((double)grid.MaxElevation - grid.MinElevation, Math.Max(_edenDraft.MaximumLowering, _edenDraft.MaximumRaising))):F1} m");
                     DrawInspectorMetric("Workspace estimate", $"{total / (double)ErosionMemoryGuard.MIB:F1} MiB; GPU {gpu / (double)ErosionMemoryGuard.MIB:F1} MiB");
                     DrawInspectorMetric("Simulation", "257 / 513 / 1025 samples; 100,000 / 200,000 / 400,000 hydraulic particles at 100%");
-                    foreach (var pass in EdenErosionProfile.Create(_edenDraft.Profile))
+                    foreach (var pass in EdenErosionProfile.Create(_edenProfile))
                         if (pass.Count > 0) EditorGUILayout.LabelField($"{pass.Operation} {pass.Resolution}: {pass.Count:N0} nominal, {(pass.Count * _edenDraft.ParticlePercent + 99) / 100:N0} scaled", EditorStyles.wordWrappedMiniLabel);
                 }
                 catch (Exception e) { EditorGUILayout.HelpBox(e.Message, MessageType.Warning); }

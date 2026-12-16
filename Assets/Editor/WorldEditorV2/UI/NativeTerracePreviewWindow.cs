@@ -20,6 +20,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private int _edenX, _edenZ, _edenSide;
         private float _edenScale;
         private NativeEdenErosion.Settings _edenSettings;
+        private EdenErosionProfile.Kind _edenProfile;
         internal bool IsEden => _edenInput != null;
         private NativeTerrainRefinement _refinement;
         private NativeTerrainRefinement.Settings? _appliedRefinement;
@@ -92,7 +93,7 @@ namespace Game.Editor.WorldEditorV2.UI
         }
 
         internal static NativeTerracePreviewWindow OpenEden(WorldEditorV2Window owner, WorldTerrainRefinement input,
-            int cell, int x, int z, int side, NativeEdenErosion.Settings settings, float scale,
+            int cell, int x, int z, int side, NativeEdenErosion.Settings settings, EdenErosionProfile.Kind profile, float scale,
             float[] before, float[] after, byte[] types, Func<bool> isCurrent)
         {
             var window = CreateInstance<NativeTerracePreviewWindow>();
@@ -100,7 +101,7 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 window._owner = owner; window._edenInput = input; window._proposal = input.Input;
                 window._surface = new NativeTerraceSurface(window._proposal); window._cell = cell;
-                window._edenX = x; window._edenZ = z; window._edenSide = side; window._edenSettings = settings;
+                window._edenX = x; window._edenZ = z; window._edenSide = side; window._edenSettings = settings; window._edenProfile = profile;
                 window._edenScale = scale; window._edenBefore = before; window._edenAfter = after; window._edenTypes = types;
                 window._generation = input.GenerationID; window._isCurrent = isCurrent;
                 window.titleContent = new GUIContent("EDEN profile preview"); window.minSize = new Vector2(720f, 480f);
@@ -519,7 +520,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 var r = _refinementMetrics;
                 EditorGUILayout.LabelField($"Selected cell {_cell}", EditorStyles.boldLabel);
                 EditorGUILayout.LabelField("Refinement generation", _generation);
-                EditorGUILayout.LabelField($"Profile: {_edenSettings.Profile}; seed {_edenSettings.Seed}; {_edenSettings.ParticlePercent}% particles", EditorStyles.wordWrappedLabel);
+                EditorGUILayout.LabelField($"Profile: {_edenProfile}; seed {_edenSettings.Seed}; {_edenSettings.ParticlePercent}% particles", EditorStyles.wordWrappedLabel);
                 EditorGUILayout.LabelField($"Spacing {grid.Spacing} m; extent {_extent} m; normalization {_edenScale:F1} m", EditorStyles.wordWrappedLabel);
                 EditorGUILayout.LabelField($"Changed land vertices: {r.Changed:N0}");
                 EditorGUILayout.LabelField($"Mean / max lower / raise: {r.MeanAbsChange:F3} / {r.MaxLowering:F3} / {r.MaxRaising:F3} m", EditorStyles.wordWrappedLabel);
