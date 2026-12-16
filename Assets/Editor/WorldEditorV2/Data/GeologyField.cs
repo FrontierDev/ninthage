@@ -76,14 +76,44 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private readonly GeologyProvinceField _provinces;
         private readonly Structure[] _structures;
+        private readonly GeologyDocument.Rock[] _erosionRocks;
         internal GeologyDocument Document => _provinces.Document;
 
-        internal GeologyField(GeologyDocument document)
+        private static GeologyDocument.Rock CalibrateErosionRock(GeologyDocument.Rock rock)
+        {
+            var hydraulic = rock.Hydraulic;
+            var wind = rock.Wind;
+            var weathering = rock.Weathering;
+
+            if (rock.Name == "Limestone" && hydraulic == .55f)
+                hydraulic = .70f;
+            if (rock.Name == "Sandstone" && wind == .65f)
+                wind = .75f;
+            if (rock.Name == "Shale" && weathering == .85f)
+                weathering = .90f;
+
+            return new GeologyDocument.Rock(rock.Name, rock.Colour, hydraulic,
+                wind, weathering, rock.Competence, rock.Fracture);
+        }
+
+        private Response MaterialResponse(int rockID, float bedding)
+            => Response.FromRock(_erosionRocks == null
+                ? Document.GetRock(rockID)
+                : _erosionRocks[rockID], bedding);
+
+        internal GeologyField(GeologyDocument document, bool calibrateErosion = false)
         {
             _provinces = new GeologyProvinceField(document);
             _structures = new Structure[document.ProvinceCount];
             for (var i = 0; i < _structures.Length; i++)
                 _structures[i] = new Structure(document.GetProvince(i));
+
+            if (calibrateErosion)
+            {
+                _erosionRocks = new GeologyDocument.Rock[document.RockCount];
+                for (var i = 0; i < _erosionRocks.Length; i++)
+                    _erosionRocks[i] = CalibrateErosionRock(document.GetRock(i));
+            }
         }
 
         internal int ProvinceAt(double worldX, double worldZ)
@@ -133,7 +163,7 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 return new Sample(provinceID, p.FormationID, 0, first.RockID,
                     0d, 0d, 0d, 0d, 0d, 0d, false,
-                    Response.FromRock(Document.GetRock(first.RockID), 0f));
+                    MaterialResponse(first.RockID, 0f));
             }
 
             var q = (x - p.X) * structure.DirectionX + (z - p.Z) * structure.DirectionZ;
@@ -152,7 +182,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
 
             var offset = h - start;
-            var material = Response.FromRock(Document.GetRock(layer.RockID), formation.BeddingIntensity);
+            var material = MaterialResponse(layer.RockID, formation.BeddingIntensity);
             var previous = formation.GetLayer((layerID + formation.LayerCount - 1) % formation.LayerCount);
             var next = formation.GetLayer((layerID + 1) % formation.LayerCount);
             var leftWidth = Math.Min(CONTACT_HALF_WIDTH,
@@ -162,13 +192,13 @@ namespace Game.Editor.WorldEditorV2.Data
             if (offset < leftWidth)
             {
                 var weight = Smooth(.5d + .5d * offset / leftWidth);
-                var other = Response.FromRock(Document.GetRock(previous.RockID), formation.BeddingIntensity);
+                var other = MaterialResponse(previous.RockID, formation.BeddingIntensity);
                 material = default(Response).AddScaled(other, 1d - weight).AddScaled(material, weight);
             }
             else if (layer.Thickness - offset < rightWidth)
             {
                 var weight = Smooth(.5d + .5d * (layer.Thickness - offset) / rightWidth);
-                var other = Response.FromRock(Document.GetRock(next.RockID), formation.BeddingIntensity);
+                var other = MaterialResponse(next.RockID, formation.BeddingIntensity);
                 material = default(Response).AddScaled(material, weight).AddScaled(other, 1d - weight);
             }
 

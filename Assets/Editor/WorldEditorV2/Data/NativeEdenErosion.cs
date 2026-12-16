@@ -105,7 +105,7 @@ namespace Game.Editor.WorldEditorV2.Data
             long capacity = (long)MAX_RESOLUTION * MAX_RESOLUTION;
             gpu = checked(36L * capacity + 8L * BATCH * DISPATCH_GROUP);
             total = checked(gpu + 32L * capacity + 8L * BATCH + 100L * side * side
-                + 12L * (side + 4) * (side + 4) + 192L * side * side + 9L * side * side + 4096L + 2 * ErosionMemoryGuard.MIB);
+                + 12L * (side + 4) * (side + 4) + 192L * side * side + 9L * side * side + 4096L + 2 * ErosionMemoryGuard.MIB + 4096L);
         }
 
         internal NativeEdenErosion(WorldTerrainRefinement input, Settings settings, int side, ErosionMemoryGuard guard,
@@ -120,7 +120,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 || geology.MinX != grid.Definition.MinX || geology.MinZ != grid.Definition.MinZ
                 || geology.Width != grid.Definition.Width || geology.Depth != grid.Definition.Depth)
                 throw new ArgumentException("Saved geology, climate, prevailing winds or EDEN footprint differs.");
-            _geology = new GeologyField(geology); _climate = climate;
+            _geology = new GeologyField(geology, calibrateErosion: true);
+            _climate = climate;
             var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
             if (side < 2 || side > 513 || side > grid.Width || side > grid.Depth || (side - 1) % k != 0)
                 throw new ArgumentOutOfRangeException(nameof(side));

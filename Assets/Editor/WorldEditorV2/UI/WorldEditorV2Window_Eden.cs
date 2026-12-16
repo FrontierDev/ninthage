@@ -365,7 +365,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 && AppliedEnvironment != null && AppliedEnvironment.HasPrevailingWind
                 && AppliedEnvironmentKey != null ? "Saved Azgaar bands" : "Import required");
             DrawInspectorMetric("EDEN generation", EdenCurrent ? _worldEden.GenerationID : "Not saved");
-            EditorGUILayout.LabelField("Uses SAVED geology and climate; save edits before rebuilding. Precipitation is relative; unknown local climate uses neutral multipliers.", EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField("Uses SAVED geology, climate and prevailing winds. Local erosion and weathering vary continuously with material and climate; geological terracing retains its contact response. Save environmental or geological edits before rebuilding.", EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField("EDEN calibrates built-in limestone hydraulic, sandstone wind and shale weathering responses; saved geology is unchanged.", EditorStyles.wordWrappedLabel);
             if (EdenParentKey == null)
                 EditorGUILayout.HelpBox(!RefinementCurrent ? "Complete geometric refinement first."
                     : _geologyBlocked || _geologyApplied == null || !_geologyApplied.HasRegions || _geologyHash == null ? "Save valid terrain-constrained geology first."
@@ -414,7 +415,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         if (GUILayout.Button("Retry disk admission")) CheckEdenAdmission(_worldRefinement, layout);
                     EdenErosionSequence.Workload(_edenDraft.Solver.ParticlePercent, out var particles, out var dispatches);
                     DrawInspectorMetric("Upper-bound workload", $"{checked(particles * layout.Count):N0} particles; {checked(dispatches * layout.Count):N0} dispatches");
-                    DrawInspectorMetric("Sequence", "Terrace ×2, wind, hydraulic 257/513/1025, terrace ×3, edge-preserving weathering, sharpen ×3.");
+                    DrawInspectorMetric("Sequence", "Terrace ×2, wind, hydraulic 257/513/1025, terrace ×3, sharpen ×2, edge-preserving weathering ×2.");
                 }
                 catch (Exception e) { EditorGUILayout.HelpBox(e.Message, MessageType.Warning); }
             }

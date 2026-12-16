@@ -28,8 +28,8 @@ namespace Game.Editor.WorldEditorV2.Data
             new(Kernel.Hydraulic, resolution: 513, count: 200000),
             new(Kernel.Hydraulic, resolution: 1025, count: 400000),
             new(Kernel.Terrace, repetitions: 3),
-            new(Kernel.Smooth, width: 1),
-            new(Kernel.Sharpen, repetitions: 3, a: .85f, b: .7f)
+            new(Kernel.Sharpen, repetitions: 2, a: .85f, b: .7f),
+            new(Kernel.Smooth, width: 1, repetitions: 2)
         };
 
         internal static ReadOnlySpan<Pass> Passes => PASSES;
