@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending || _refinementPending;
+            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending || _refinementPending || _hydraulicPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -94,7 +94,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Hydrology: return !ResamplingCurrent ? StageState.Locked
                     : HydrologyCurrent ? StageState.Complete : StageState.Ready;
                 case PipelineStage.Refinement: return RefinementCurrent ? StageState.Complete : RefinementParentKey != null ? StageState.Ready : StageState.Locked;
-                case PipelineStage.Erosion: return RefinementCurrent ? StageState.NotImplemented : StageState.Locked;
+                case PipelineStage.Erosion: return HydraulicCurrent ? StageState.Complete : HydraulicParentKey != null ? StageState.Ready : StageState.Locked;
                 default: return StageState.Locked;
             }
         }
@@ -176,6 +176,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void OnDisable()
         {
+            _hydraulicPending = false;
             _refinementPending = false;
             _importPending = false;
             _maskImportPending = false;
@@ -571,7 +572,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var collapsed = width < 760f;
             var stacked = width < 560f;
             var inspectorWidth = stacked ? Mathf.Max(1f, width - 8f)
-                : (TerrainFeatureStage || HydrologyStage || EnvironmentStage || RefinementStage) ? (compact ? 300f : 380f)
+                : (TerrainFeatureStage || HydrologyStage || EnvironmentStage || RefinementStage || ErosionStage) ? (compact ? 300f : 380f)
                 : compact ? 280f : 320f;
             if (collapsed)
             {
@@ -623,7 +624,8 @@ namespace Game.Editor.WorldEditorV2.UI
                         HydrologyStage && ShowingMorphology ? MorphologyOverlay
                             : HydrologyStage && ShowingValleys ? ValleyOverlay
                             : _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
-                        RefinementStage ? RefinementMapPreview
+                        ErosionStage ? HydraulicMapPreview
+                            : RefinementStage ? RefinementMapPreview
                             : EnvironmentStage ? EnvironmentMapPreview
                             : HydrologyStage ? HydrologyMapPreview
                             : TerrainFeatureStage ? TerrainFeatureMapPreview
@@ -635,7 +637,9 @@ namespace Game.Editor.WorldEditorV2.UI
                         CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay : null,
                         CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
                             ? (Action<double, double>)PaintCoastalPreference : null, _preferenceRadius,
-                        EnvironmentStage && _environmentDraft != null && _environmentViews != null && !IsBusy && _inspectorTab == 0
+                        ErosionStage && HydraulicCurrent && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode && _inspectorTab == 0
+                            ? (Action<double, double, double>)HydraulicClick
+                            : EnvironmentStage && _environmentDraft != null && _environmentViews != null && !IsBusy && _inspectorTab == 0
                             ? (Action<double, double, double>)EnvironmentClick
                             : CanInspectHydrology && _inspectorTab == 0
                             ? (Action<double, double, double>)HydrologyClick

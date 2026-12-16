@@ -21,6 +21,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int FORMAT = 1;
         private const int REFINEMENT_VERSION = 1;
         private const string REFINEMENT_POINTER = "refinement.bin";
+        private const int HYDRAULIC_VERSION = 1;
+        private const string HYDRAULIC_POINTER = "hydraulic.bin";
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
         // Slot 5 versions 1–3 were retired summit records; 4 is drainage.
@@ -32,6 +34,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private int _prefix;
         private bool _indexValid = true;
         private bool _refinementTransactionActive;
+        private bool _hydraulicTransactionActive;
         internal long RefinementAvailableBytes => new DriveInfo(Path.GetPathRoot(_root)).AvailableFreeSpace;
         internal static long RefinementMaxFiles => MAX_FILES;
         internal string Warning { get; private set; }
@@ -474,7 +477,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal RefinementTransaction BeginRefinement(string parentKey)
         {
             ValidateRefinementParent(parentKey);
-            if (_refinementTransactionActive) throw new InvalidOperationException("A refinement transaction is already active.");
+            if (_refinementTransactionActive || _hydraulicTransactionActive) throw new InvalidOperationException("A terrain generation transaction is already active.");
             var transaction = new RefinementTransaction(this, parentKey);
             _refinementTransactionActive = true;
             return transaction;
@@ -506,6 +509,85 @@ namespace Game.Editor.WorldEditorV2.Data
             var path = RefinementPath(id); VerifyDirectory(path, digest); generationID = id; return path;
         }
 
+        private static bool ValidHydraulicParent(string parent)
+        {
+            if (parent == null || parent.Length != 37 && parent.Length != 97 || parent[32] != ':' || !ValidID(parent.Substring(0, 32))) return false;
+            var climate = parent.Substring(33);
+            if (climate == "none") return true;
+            if (climate.Length != 64) return false;
+            foreach (var c in climate) if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')) return false;
+            return true;
+        }
+
+        private void ValidateHydraulicParent(string parent)
+        {
+            if (!ValidHydraulicParent(parent)) throw new ArgumentException("Invalid hydraulic parent identity.", nameof(parent));
+            if (_prefix <= LOCAL_CONDITIONING || !ReadRefinementPointer(out var version, out _, out var id, out _)
+                || version != REFINEMENT_VERSION || id != parent.Substring(0, 32))
+                throw new InvalidOperationException("Saved refinement parent is unavailable.");
+        }
+
+        private string HydraulicPath(string id) => Path.Combine(_root, "h_" + id);
+
+        internal sealed class HydraulicTransaction : IDisposable
+        {
+            private readonly WorldPipelineCheckpoints _owner;
+            private readonly string _parent;
+            internal readonly string ID;
+            internal string DirectoryPath { get; }
+            private bool _committed, _disposed;
+            internal HydraulicTransaction(WorldPipelineCheckpoints owner, string parent)
+            {
+                _owner = owner; _parent = parent; ID = Guid.NewGuid().ToString("N");
+                DirectoryPath = owner.HydraulicPath(ID); Directory.CreateDirectory(DirectoryPath);
+            }
+            internal void Commit(Action<BinaryWriter> write)
+            {
+                if (_disposed || _committed) throw new InvalidOperationException("Hydraulic transaction is no longer writable.");
+                try
+                {
+                    WriteFile(Path.Combine(DirectoryPath, "state.bin"), write); var digest = SealDirectory(DirectoryPath);
+                    _owner.ReplaceFile(HYDRAULIC_POINTER, writer =>
+                    { writer.Write(HYDRAULIC_VERSION); writer.Write(_parent); writer.Write(ID); writer.Write(digest); });
+                    _committed = true;
+                }
+                finally { EditorUtility.ClearProgressBar(); }
+            }
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true; _owner._hydraulicTransactionActive = false;
+                if (!_committed) DeleteOwnedDirectory(DirectoryPath);
+            }
+        }
+
+        internal HydraulicTransaction BeginHydraulic(string parentKey)
+        {
+            ValidateHydraulicParent(parentKey);
+            if (_hydraulicTransactionActive || _refinementTransactionActive) throw new InvalidOperationException("A terrain generation transaction is already active.");
+            var transaction = new HydraulicTransaction(this, parentKey); _hydraulicTransactionActive = true; return transaction;
+        }
+
+        private bool ReadHydraulicPointer(out int version, out string parent, out string id, out string digest)
+        {
+            var path = Path.Combine(_root, HYDRAULIC_POINTER); var v = 0; string p = null, i = null, h = null;
+            if (!File.Exists(path)) { version = 0; parent = id = digest = null; return false; }
+            ReadFile(path, reader => { v = reader.ReadInt32(); p = ReadDerivedHeaderString(reader, 97); i = ReadDerivedHeaderString(reader, 32); h = ReadDerivedHeaderString(reader, 64); });
+            if (!ValidHydraulicParent(p) || !ValidID(i) || h == null || h.Length != 64)
+                throw new InvalidDataException("Invalid hydraulic checkpoint pointer.");
+            foreach (var c in h) if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f'))
+                throw new InvalidDataException("Invalid hydraulic checkpoint digest.");
+            version = v; parent = p; id = i; digest = h; return true;
+        }
+
+        internal string OpenHydraulic(string parentKey, out string generationID)
+        {
+            ValidateHydraulicParent(parentKey); generationID = null;
+            if (!ReadHydraulicPointer(out var version, out var parent, out var id, out var digest)
+                || version != HYDRAULIC_VERSION || parent != parentKey) return null;
+            var path = HydraulicPath(id); VerifyDirectory(path, digest); generationID = id; return path;
+        }
+
         internal void SaveView(Action<BinaryWriter> write) => ReplaceFile("view.bin", write);
         internal void ReadView(Action<BinaryReader> read)
         {
@@ -527,6 +609,19 @@ namespace Game.Editor.WorldEditorV2.Data
                 var keep = new HashSet<string>(StringComparer.Ordinal);
                 for (var i = 0; i < _entries.Count; i++) keep.Add(StagePath(i, _entries[i].ID));
                 var keepRefinement = (string)null; var pruneRefinement = !_refinementTransactionActive;
+                var keepHydraulic = (string)null; var pruneHydraulic = !_hydraulicTransactionActive;
+                if (pruneHydraulic)
+                {
+                    try
+                    {
+                        if (ReadHydraulicPointer(out var version, out _, out var id, out _))
+                        {
+                            if (version != HYDRAULIC_VERSION) throw new InvalidDataException("Unsupported hydraulic pointer version.");
+                            keepHydraulic = HydraulicPath(id);
+                        }
+                    }
+                    catch (Exception e) { pruneHydraulic = false; Debug.LogWarning("Hydraulic checkpoint cleanup skipped: " + e.Message); }
+                }
                 if (pruneRefinement)
                 {
                     try
@@ -542,6 +637,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 foreach (var path in Directory.GetDirectories(_root))
                 {
                     var name = Path.GetFileName(path);
+                    if (pruneHydraulic && name.Length == 34 && name.StartsWith("h_", StringComparison.Ordinal)
+                        && ValidID(name.Substring(2)) && path != keepHydraulic && (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0)
+                    { DeleteOwnedDirectory(path); continue; }
                     if (pruneRefinement && name.Length == 34 && name.StartsWith("r_", StringComparison.Ordinal)
                         && ValidID(name.Substring(2)) && path != keepRefinement
                         && (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0)

@@ -14,6 +14,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private ValleyTerraceProposal _proposal;
         private Func<bool> _isCurrent;
         private NativeTerraceSurface _surface;
+        private WorldHydraulicErosion _hydraulic;
+        internal bool IsHydraulic => _hydraulic != null;
         private NativeTerrainRefinement _refinement;
         private NativeTerrainRefinement.Settings? _appliedRefinement;
         private float _refinementStrength = NativeTerrainRefinement.Settings.Default.Strength;
@@ -82,6 +84,21 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (window != null) DestroyImmediate(window);
                 throw;
             }
+        }
+
+        internal static NativeTerracePreviewWindow OpenHydraulic(WorldEditorV2Window owner,
+            WorldHydraulicErosion result, int cell, Func<bool> isCurrent)
+        {
+            var window = CreateInstance<NativeTerracePreviewWindow>();
+            try
+            {
+                window._owner = owner; window._hydraulic = result; window._proposal = result.Input.Input;
+                window._surface = new NativeTerraceSurface(window._proposal); window._cell = cell;
+                window._generation = result.GenerationID; window._isCurrent = isCurrent;
+                window.titleContent = new GUIContent($"Hydraulic cell {cell}"); window.minSize = new Vector2(720f, 480f);
+                window.Initialize(); window.Show(); return window;
+            }
+            catch { window.Close(); if (window != null) DestroyImmediate(window); throw; }
         }
 
         private void Initialize()
@@ -153,10 +170,20 @@ namespace Game.Editor.WorldEditorV2.UI
             var count = checked(width * depth);
             var original = new float[count]; var proposed = new float[count]; var types = new byte[count];
             var refined = refinement.HasValue ? new float[count] : null;
-            if (refinement.HasValue) _refinement.ReadRegion(x, z, width, depth, refinement.Value, original, proposed, refined, types);
+            if (IsHydraulic)
+            {
+                var otherTypes = new byte[count];
+                _hydraulic.Input.ReadRegion(x, z, width, depth, original, types);
+                _hydraulic.ReadRegion(x, z, width, depth, proposed, otherTypes);
+                for (var p = 0; p < count; p++)
+                    if (types[p] != otherTypes[p]) throw new InvalidOperationException("Hydraulic preview classes differ from refinement.");
+            }
+            else if (refinement.HasValue) _refinement.ReadRegion(x, z, width, depth, refinement.Value, original, proposed, refined, types);
             else _surface.ReadRegion(x, z, width, depth, original, proposed, types);
-            var metrics = Measure(original, proposed, types, x, z, width, depth, cellsX, cellsZ, cx0, cz0, k);
-            var refinementMetrics = refined == null ? null : MeasureRefinement(proposed, refined, types, x, z, width, depth, k);
+            var metrics = IsHydraulic ? new Metrics { X = x, Z = z, Width = width, Depth = depth }
+                : Measure(original, proposed, types, x, z, width, depth, cellsX, cellsZ, cx0, cz0, k);
+            var refinementMetrics = IsHydraulic ? MeasureRefinement(original, proposed, types, x, z, width, depth, k)
+                : refined == null ? null : MeasureRefinement(proposed, refined, types, x, z, width, depth, k);
             double min = double.PositiveInfinity, max = double.NegativeInfinity;
             for (var i = 0; i < count; i++)
             {
@@ -349,7 +376,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 Triangle(a, b, c, intended); Triangle(d, c, b, intended);
             }
             if (result.GentleLost != 0d || result.IntendedGentleBefore != result.IntendedGentleAfter)
-                throw new InvalidOperationException("Refinement changed protected gentle terrain or intended floors.");
+                throw new InvalidOperationException(IsHydraulic ? "Hydraulic erosion changed protected gentle terrain or intended floors."
+                    : "Refinement changed protected gentle terrain or intended floors.");
             void Bend(int a, int b, int c)
             {
                 if (types[a] != land || types[b] != land || types[c] != land
@@ -387,7 +415,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void OnDisable()
         {
-            _isCurrent = null; _owner = null; _proposal = null; _surface = null; _refinement = null;
+            _isCurrent = null; _owner = null; _proposal = null; _surface = null; _refinement = null; _hydraulic = null;
             DestroyMesh(_refinedMesh); _refinedMesh = null; _appliedRefinement = null; _refinementMetrics = null;
             DestroyMesh(_originalMesh); DestroyMesh(_proposedMesh);
             DestroyMesh(_referenceMesh); _referenceMesh = null;
@@ -425,8 +453,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 try { Rebuild(extents[choice], _appliedRefinement); }
                 catch (Exception e) { _error = e.Message; }
             }
-            _view = (PreviewSurface)GUILayout.Toolbar((int)_view, _refinedMesh == null
-                ? new[] { "Original", "Reconstructed" } : new[] { "Original", "Reconstructed", "Refined" }, EditorStyles.toolbarButton);
+            _view = (PreviewSurface)GUILayout.Toolbar((int)_view, IsHydraulic ? new[] { "Refined input", "Hydraulic result" }
+                : _refinedMesh == null ? new[] { "Original", "Reconstructed" } : new[] { "Original", "Reconstructed", "Refined" }, EditorStyles.toolbarButton);
             if (GUILayout.Button("Reset view", EditorStyles.toolbarButton, GUILayout.Width(85f))) ResetCamera(_previewAspect);
             EditorGUILayout.EndHorizontal();
             if (!string.IsNullOrEmpty(_error)) EditorGUILayout.HelpBox(_error, MessageType.Error);
@@ -480,6 +508,24 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawMetrics()
         {
             var m = _metrics; var grid = _surface.Grid;
+            if (IsHydraulic)
+            {
+                var r = _refinementMetrics;
+                EditorGUILayout.LabelField($"Selected cell {_cell}", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("Refinement generation", _hydraulic.Input.GenerationID);
+                EditorGUILayout.LabelField("Hydraulic generation", _generation);
+                EditorGUILayout.LabelField($"Sample spacing: {grid.Spacing} m; marker: 2 m");
+                EditorGUILayout.LabelField($"X: {grid.MinX + m.X * (double)grid.Spacing:N0} to {grid.MinX + (m.X + m.Width - 1) * (double)grid.Spacing:N0} m");
+                EditorGUILayout.LabelField($"Z: {grid.MinZ + m.Z * (double)grid.Spacing:N0} to {grid.MinZ + (m.Z + m.Depth - 1) * (double)grid.Spacing:N0} m");
+                EditorGUILayout.LabelField($"Changed land vertices: {r.Changed:N0}");
+                EditorGUILayout.LabelField($"Mean / max lower / raise: {r.MeanAbsChange:F3} / {r.MaxLowering:F3} / {r.MaxRaising:F3} m");
+                EditorGUILayout.LabelField($"Gentle before / after: {r.AllGentleBefore:F3} / {r.AllGentleAfter:F3} km²");
+                EditorGUILayout.LabelField($"Gentle gained / lost: {r.GentleGained:F3} / {r.GentleLost:F3} km²");
+                EditorGUILayout.LabelField($"Intended gentle before / after: {r.IntendedGentleBefore:F3} / {r.IntendedGentleAfter:F3} km²");
+                EditorGUILayout.LabelField(r.BendSamples == 0 ? "Mean curvature: N/A" : $"Mean curvature: {r.MeanBendBefore:F5} / {r.MeanBendAfter:F5} 1/m");
+                EditorGUILayout.HelpBox("Saved heightfields only; no GPU dispatch.", MessageType.None);
+                return;
+            }
             EditorGUILayout.LabelField($"Selected cell {_cell}", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("Applied generation", _generation);
             EditorGUILayout.LabelField($"Cut {_proposal.MaximumCut:F0} m; transition {_proposal.TransitionPercent:F1}%");
