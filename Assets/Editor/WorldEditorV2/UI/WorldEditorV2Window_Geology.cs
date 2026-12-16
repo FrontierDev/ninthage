@@ -89,6 +89,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OpenGeology()
         {
             if (_provider == null) return;
+            var previousHash = _geologyHash;
             try
             {
                 var key = AzgaarEnvironmentalFields.TerrainKey(_provider.SourcePath);
@@ -108,6 +109,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 _geologyBlocked = true;
                 _geologyError = e.Message;
             }
+            finally { if (_geologyBlocked || previousHash != _geologyHash) ReleaseWorldEden(); }
         }
 
         private void QueueGeology(Action work)
@@ -206,9 +208,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (!GeologyPreviewCurrent || !ReferenceEquals(document,_geologyDraft) || GeologyProvinceEditDirty || _checkpoints == null) return;
                 if (AzgaarEnvironmentalFields.TerrainKey(_provider.SourcePath) != document.SourceKey)
                     throw new InvalidOperationException("World source changed. Reload the world.");
+                var previousHash = _geologyHash;
                 var hash = GeologyStore.Save(document,_geologyHash);
                 _geologyApplied = document;
                 _geologyHash = hash;
+                if (previousHash != hash) ReleaseWorldEden();
             });
         }
         

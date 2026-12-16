@@ -72,7 +72,7 @@ namespace Game.Editor.WorldEditorV2.UI
             "Condition coastlines, remove source artefacts and reconstruct elevation at appropriate scales.",
             "Author persistent geographical feature geometry without modifying terrain.",
             "Establish drainage directions, accumulated flow and major valleys.",
-            "Apply geographically weighted EDEN erosion profiles to the refined world.",
+            "Apply geology- and climate-dependent multiscale EDEN erosion to the refined world.",
             "Apply bounded geometric refinement to the complete native terrace reconstruction.",
             "Inspect and approve the resulting heightfield, including eventual player-scale 3D preview.",
             "Generate and author coherent subsurface geological formations."
@@ -240,8 +240,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 OpenTerrainFeatures();
                 _needsFrame = true;
                 OpenEnvironment();
-                OpenPipelineCheckpoints();
                 OpenGeology();
+                OpenPipelineCheckpoints();
             }
             catch (Exception exception) { _error = exception.Message; }
         }

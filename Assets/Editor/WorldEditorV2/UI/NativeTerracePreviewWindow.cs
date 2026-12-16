@@ -513,7 +513,6 @@ namespace Game.Editor.WorldEditorV2.UI
                 EditorGUILayout.LabelField("EDEN generation", _generation);
                 var s = _eden.Applied;
                 EditorGUILayout.LabelField($"Seed {s.Solver.Seed}; {s.Solver.ParticlePercent}% particles; spacing {grid.Spacing} m; extent {_extent} m", EditorStyles.wordWrappedLabel);
-                EditorGUILayout.LabelField($"Mountain / peak: {s.MountainHeight:F0} / {s.PeakHeight:F0} m; {s.MountainSlope:F1} / {s.PeakSlope:F1}°", EditorStyles.wordWrappedLabel);
                 EditorGUILayout.LabelField($"Changed land vertices: {r.Changed:N0}");
                 EditorGUILayout.LabelField($"Mean / max lower / raise: {r.MeanAbsChange:F3} / {r.MaxLowering:F3} / {r.MaxRaising:F3} m", EditorStyles.wordWrappedLabel);
                 EditorGUILayout.LabelField($"Gentle before / after: {r.AllGentleBefore:F3} / {r.AllGentleAfter:F3} km²", EditorStyles.wordWrappedLabel);

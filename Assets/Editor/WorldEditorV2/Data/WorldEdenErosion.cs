@@ -10,18 +10,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal readonly struct Settings
         {
             internal readonly NativeEdenErosion.Settings Solver;
-            internal readonly float MountainHeight, PeakHeight, MountainSlope, PeakSlope;
-            internal Settings(NativeEdenErosion.Settings solver, float mountainHeight, float peakHeight, float mountainSlope, float peakSlope)
+            internal Settings(NativeEdenErosion.Settings solver)
             {
-                Solver = new NativeEdenErosion.Settings(solver.Seed, solver.ParticlePercent, solver.MaximumLowering, solver.MaximumRaising);
-                if (!float.IsFinite(mountainHeight) || mountainHeight < 0f || mountainHeight > 8000f
-                    || !float.IsFinite(peakHeight) || peakHeight < mountainHeight + 50f || peakHeight > 10000f
-                    || !float.IsFinite(mountainSlope) || mountainSlope < 0f || mountainSlope > 60f
-                    || !float.IsFinite(peakSlope) || peakSlope < mountainSlope + 5f || peakSlope > 85f)
-                    throw new ArgumentOutOfRangeException(nameof(mountainHeight));
-                MountainHeight = mountainHeight; PeakHeight = peakHeight; MountainSlope = mountainSlope; PeakSlope = peakSlope;
+                Solver = new NativeEdenErosion.Settings(solver.Seed, solver.ParticlePercent, solver.MaximumLowering, solver.MaximumRaising,
+                    solver.HydraulicStrength, solver.WindStrength, solver.TerraceStrength, solver.SmoothStrength, solver.SharpenStrength);
             }
-            internal static Settings Default => new(NativeEdenErosion.Settings.Default, 300f, 700f, 12f, 30f);
+            internal static Settings Default => new(NativeEdenErosion.Settings.Default);
         }
 
         internal readonly struct WindowLayout
@@ -67,18 +61,16 @@ namespace Game.Editor.WorldEditorV2.Data
         internal Settings Applied { get; }
         internal ResampledHeightfields Grid { get; }
         internal long ChangedLandSamples { get; }
-        internal long PeakWindows { get; }
-        internal long MountainWindows { get; }
-        internal long BasinWindows { get; }
+        internal long ProcessedWindows { get; }
         internal double MeanAbsoluteDisplacement { get; }
         internal float MaximumLowering { get; }
         internal float MaximumRaising { get; }
         internal double Seconds { get; }
         private WorldEdenErosion(WorldTerrainRefinement input, string parent, string id, Settings settings, ResampledHeightfields grid,
-            long changed, long peak, long mountain, long basin, double mean, float lower, float raise, double seconds)
+            long changed, long processed, double mean, float lower, float raise, double seconds)
         {
             Input = input; ParentKey = parent; GenerationID = id; Applied = settings; Grid = grid;
-            ChangedLandSamples = changed; PeakWindows = peak; MountainWindows = mountain; BasinWindows = basin;
+            ChangedLandSamples = changed; ProcessedWindows = processed;
             MeanAbsoluteDisplacement = mean; MaximumLowering = lower; MaximumRaising = raise; Seconds = seconds;
         }
         internal void ReadRegion(int x, int z, int width, int depth, float[] elevation, byte[] types) => Grid.ReadRegion(x, z, width, depth, elevation, types);
@@ -88,8 +80,9 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             writer.Write(Applied.Solver.Seed); writer.Write(Applied.Solver.ParticlePercent);
             writer.Write(Applied.Solver.MaximumLowering); writer.Write(Applied.Solver.MaximumRaising);
-            writer.Write(Applied.MountainHeight); writer.Write(Applied.PeakHeight); writer.Write(Applied.MountainSlope); writer.Write(Applied.PeakSlope);
-            writer.Write(ChangedLandSamples); writer.Write(PeakWindows); writer.Write(MountainWindows); writer.Write(BasinWindows);
+            writer.Write(Applied.Solver.HydraulicStrength); writer.Write(Applied.Solver.WindStrength); writer.Write(Applied.Solver.TerraceStrength);
+            writer.Write(Applied.Solver.SmoothStrength); writer.Write(Applied.Solver.SharpenStrength);
+            writer.Write(ChangedLandSamples); writer.Write(ProcessedWindows);
             writer.Write(MeanAbsoluteDisplacement); writer.Write(MaximumLowering); writer.Write(MaximumRaising); writer.Write(Seconds);
             Grid.WriteCheckpoint(writer, previewElevation, previewTypes);
         }
@@ -100,11 +93,12 @@ namespace Game.Editor.WorldEditorV2.Data
             Settings settings;
             try
             {
-                var solver = new NativeEdenErosion.Settings(reader.ReadInt32(), reader.ReadInt32(), reader.ReadSingle(), reader.ReadSingle());
-                settings = new Settings(solver, reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                var solver = new NativeEdenErosion.Settings(reader.ReadInt32(), reader.ReadInt32(), reader.ReadSingle(), reader.ReadSingle(),
+                    reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                settings = new Settings(solver);
             }
             catch (ArgumentOutOfRangeException e) { throw new InvalidDataException("Invalid EDEN settings.", e); }
-            var changed = reader.ReadInt64(); var peak = reader.ReadInt64(); var mountain = reader.ReadInt64(); var basin = reader.ReadInt64();
+            var changed = reader.ReadInt64(); var processed = reader.ReadInt64();
             var mean = reader.ReadDouble(); var lower = reader.ReadSingle(); var raise = reader.ReadSingle(); var seconds = reader.ReadDouble();
             var source = input.Grid; ResampledHeightfields grid = null;
             try
@@ -119,13 +113,13 @@ namespace Game.Editor.WorldEditorV2.Data
                     || grid.PreviewWidth != source.PreviewWidth || grid.PreviewDepth != source.PreviewDepth || grid.LandSamples != source.LandSamples
                     || grid.OceanSamples != source.OceanSamples || grid.MixedSamples != source.MixedSamples || !float.IsFinite(grid.MinElevation)
                     || !float.IsFinite(grid.MaxElevation) || grid.MinElevation > grid.MaxElevation || changed < 0 || changed > grid.LandSamples
-                    || peak < 0 || peak > count || mountain < 0 || mountain > count || basin < 0 || basin > count
+                    || processed < 0 || processed > count
                     || !Valid(mean) || !Valid(lower) || !Valid(raise) || !Valid(seconds)
                     || lower > settings.Solver.MaximumLowering + tolerance || raise > settings.Solver.MaximumRaising + tolerance
                     || mean > Math.Max(lower, raise) + tolerance || settings.Solver.MaximumLowering == 0f && settings.Solver.MaximumRaising == 0f
-                        && (changed != 0 || peak != 0 || mountain != 0 || basin != 0 || mean != 0d || lower != 0f || raise != 0f))
+                        && (changed != 0 || processed != 0 || mean != 0d || lower != 0f || raise != 0f))
                     throw new InvalidDataException("Invalid EDEN checkpoint metadata.");
-                return new WorldEdenErosion(input, parentKey, generationID, settings, grid, changed, peak, mountain, basin, mean, lower, raise, seconds);
+                return new WorldEdenErosion(input, parentKey, generationID, settings, grid, changed, processed, mean, lower, raise, seconds);
             }
             catch { grid?.Dispose(); throw; }
         }
@@ -134,13 +128,13 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             NativeEdenErosion.EstimateWorkspace(layout.Side, out var native, out gpu);
             long n = (long)layout.Side * layout.Side;
-            total = checked(native + 37L * n + 5L * (layout.Side + 2) * (layout.Side + 2) + 4L * layout.Side + 4096L
+            total = checked(native + 12L * n + 4L * layout.Side + 4096L
                 + 25L * 1024 * 1024 + 13L * grid.PreviewWidth * grid.PreviewDepth + 4L * (grid.PreviewWidth + (long)grid.PreviewDepth));
         }
 
         internal sealed class BuildOperation : IDisposable
         {
-            private enum Phase { PrepareWindow, BeginProfile, AdvanceProfile, CollectProfile, WriteWindow, PrepareBlock, AccumulateWindow, WriteBlock, Complete }
+            private enum Phase { PrepareWindow, AdvanceSequence, CollectSequence, WriteWindow, PrepareBlock, AccumulateWindow, WriteBlock, Complete }
             private readonly WorldTerrainRefinement _input;
             private readonly Settings _settings;
             private readonly string _parent, _id, _directory, _work;
@@ -149,15 +143,12 @@ namespace Game.Editor.WorldEditorV2.Data
             private readonly Stopwatch _watch = Stopwatch.StartNew();
             private NativeEdenErosion _regional;
             private ResampledHeightfields.DerivedBlockWriter _writer;
-            private float[] _baseline, _profile, _output, _halo, _row;
-            private byte[] _classes, _haloTypes, _windowBytes, _io;
-            private Vector3[] _weights;
-            private double[] _delta, _blockDelta, _blockWeight;
-            private readonly bool[] _supported = new bool[3];
-            private readonly long[] _profileWindowCounts = new long[3];
+            private float[] _baseline, _output, _row;
+            private byte[] _windowBytes, _io;
+            private double[] _blockDelta, _blockWeight;
             private Phase _phase;
-            private int _kindIndex, _x, _z, _firstX, _lastX, _lastZ, _wx, _wz;
-            private long _changed, _land;
+            private int _x, _z, _firstX, _lastX, _lastZ, _wx, _wz;
+            private long _changed, _land, _processedWindows;
             private double _absolute, _lower, _raise;
             private int _createdBuffers;
             private long _gpuBytes;
@@ -165,7 +156,7 @@ namespace Game.Editor.WorldEditorV2.Data
             internal long CompletedWindows { get; private set; }
             internal long TotalWindows => _layout.Count;
             internal string ProgressText => $"{_phase}: windows {CompletedWindows:N0}/{TotalWindows:N0}; "
-                + (_phase == Phase.AdvanceProfile ? _regional.ProgressText
+                + (_phase == Phase.AdvanceSequence ? _regional.ProgressText
                     : _writer != null && !_writer.Complete ? $"block ({_writer.X:N0}, {_writer.Z:N0}); {_watch.Elapsed.TotalSeconds:F1}s"
                     : $"{_watch.Elapsed.TotalSeconds:F1}s");
             internal int CreatedBuffers => _regional?.CreatedBuffers ?? _createdBuffers;
@@ -173,20 +164,19 @@ namespace Game.Editor.WorldEditorV2.Data
             internal bool SynchronizationFailed => _syncFailed || (_regional?.SynchronizationFailed ?? false);
 
             internal BuildOperation(WorldTerrainRefinement input, Settings settings, string parentKey, string generationID,
-                string directory, ErosionMemoryGuard guard)
+                string directory, ErosionMemoryGuard guard, GeologyDocument geology, AzgaarEnvironmentalFields climate)
             {
                 _input = input; _settings = settings; _parent = parentKey; _id = generationID;
                 _directory = directory; _work = Path.Combine(directory, "work"); _guard = guard;
                 _layout = new WindowLayout(input.Grid);
                 try
                 {
-                    var n = checked(_layout.Side * _layout.Side); var halo = (_layout.Side + 2) * (_layout.Side + 2);
-                    _baseline = new float[n]; _profile = new float[n]; _output = new float[n]; _classes = new byte[n];
-                    _weights = new Vector3[n]; _delta = new double[n]; _halo = new float[halo]; _haloTypes = new byte[halo];
+                    var n = checked(_layout.Side * _layout.Side);
+                    _baseline = new float[n]; _output = new float[n];
                     _windowBytes = new byte[4 * n]; _io = new byte[4096]; _row = new float[_layout.Side];
                     _blockDelta = new double[1024 * 1024]; _blockWeight = new double[1024 * 1024];
                     _guard.Check("EDEN world CPU workspace");
-                    _regional = new NativeEdenErosion(input, settings.Solver, _layout.Side, guard);
+                    _regional = new NativeEdenErosion(input, settings.Solver, _layout.Side, guard, geology, climate);
                     Directory.CreateDirectory(_work);
                 }
                 catch
@@ -203,16 +193,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 switch (_phase)
                 {
                     case Phase.PrepareWindow: PrepareWindow(); break;
-                    case Phase.BeginProfile:
-                        if (_kindIndex == 3) _phase = Phase.WriteWindow;
-                        else if (!_supported[_kindIndex]) _kindIndex++;
-                        else { _regional.BeginProfile((EdenErosionProfile.Kind)_kindIndex); _phase = Phase.AdvanceProfile; }
-                        break;
-                    case Phase.AdvanceProfile: if (_regional.Step()) _phase = Phase.CollectProfile; break;
-                    case Phase.CollectProfile:
-                        _regional.CopyResult(_profile);
-                        for (var p = 0; p < _profile.Length; p++) _delta[p] += (double)_weights[p][_kindIndex] * ((double)_profile[p] - _baseline[p]);
-                        _profileWindowCounts[_kindIndex]++; _kindIndex++; _phase = Phase.BeginProfile; break;
+                    case Phase.AdvanceSequence: if (_regional.Step()) _phase = Phase.CollectSequence; break;
+                    case Phase.CollectSequence:
+                        _regional.CopyResult(_output); _processedWindows++; _phase = Phase.WriteWindow; break;
                     case Phase.WriteWindow: WriteWindow(); break;
                     case Phase.PrepareBlock: PrepareBlock(); break;
                     case Phase.AccumulateWindow: AccumulateWindow(); break;
@@ -224,42 +207,24 @@ namespace Game.Editor.WorldEditorV2.Data
 
             private void PrepareWindow()
             {
-                var grid = _input.Grid; var side = _layout.Side;
                 _layout.GetOrigin(CompletedWindows, out _x, out _z);
-                _regional.BeginRegion(_x, _z); _regional.CopyBaseline(_baseline, _classes);
-                Array.Clear(_delta, 0, _delta.Length); Array.Clear(_weights, 0, _weights.Length); Array.Clear(_supported, 0, _supported.Length);
-                if (!_regional.HasMovableSamples) { _phase = Phase.WriteWindow; return; }
-                var hx = Math.Max(0, _x - 1); var hz = Math.Max(0, _z - 1);
-                var hw = Math.Min(grid.Width, _x + side + 1) - hx; var hd = Math.Min(grid.Depth, _z + side + 1) - hz;
-                grid.ReadRegionInto(hx, hz, hw, hd, _halo, _haloTypes, _io);
-                var sea = grid.Input.Input.Input.Applied.Sea; var land = CoastlineConditionedFields.LAND;
-                for (var j = 0; j < side; j++) for (var i = 0; i < side; i++)
+                _regional.BeginRegion(_x, _z);
+                _regional.CopyBaseline(_baseline);
+                if (!_regional.HasMovableSamples)
                 {
-                    var p = j * side + i; if (_classes[p] != land || _regional.MobilityAt(p) == 0f) continue;
-                    var gx = _x + i; var gz = _z + j; var left = Math.Max(0, gx - 1); var right = Math.Min(grid.Width - 1, gx + 1);
-                    var down = Math.Max(0, gz - 1); var up = Math.Min(grid.Depth - 1, gz + 1); var h = _baseline[p];
-                    var li = (gz - hz) * hw + left - hx; var ri = (gz - hz) * hw + right - hx;
-                    var di = (down - hz) * hw + gx - hx; var ui = (up - hz) * hw + gx - hx;
-                    var lh = _haloTypes[li] == land ? _halo[li] : h; var rh = _haloTypes[ri] == land ? _halo[ri] : h;
-                    var dh = _haloTypes[di] == land ? _halo[di] : h; var uh = _haloTypes[ui] == land ? _halo[ui] : h;
-                    var dx = ((double)rh - lh) / ((right - left) * (double)grid.Spacing);
-                    var dz = ((double)uh - dh) / ((up - down) * (double)grid.Spacing);
-                    var slope = Math.Atan(Math.Sqrt(dx * dx + dz * dz)) * 180d / Math.PI;
-                    var w = _weights[p] = EdenErosionProfile.Weights((double)h - sea, slope, _settings);
-                    if (w.x > 0f) _supported[0] = true; if (w.y > 0f) _supported[1] = true; if (w.z > 0f) _supported[2] = true;
+                    Array.Copy(_baseline, _output, _baseline.Length);
+                    _phase = Phase.WriteWindow;
+                    return;
                 }
-                _kindIndex = 0; _phase = Phase.BeginProfile;
+                _regional.BeginSequence();
+                _phase = Phase.AdvanceSequence;
             }
 
             private string WindowPath(long index) => Path.Combine(_work, $"w{index:D12}.bin");
             private void WriteWindow()
             {
                 for (var p = 0; p < _output.Length; p++)
-                {
-                    var w = _weights[p]; var sum = (double)w.x + w.y + w.z;
-                    var value = sum == 0d || _delta[p] == 0d ? _baseline[p] : (float)(_baseline[p] + _delta[p] / sum);
-                    Validate(value, _baseline[p]); _output[p] = value;
-                }
+                    Validate(_output[p], _baseline[p]);
                 Buffer.BlockCopy(_output, 0, _windowBytes, 0, _windowBytes.Length);
                 using (var stream = new FileStream(WindowPath(CompletedWindows), FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 { stream.Write(_windowBytes, 0, _windowBytes.Length); stream.Flush(true); }
@@ -361,8 +326,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 try
                 {
                     _watch.Stop(); _finished = true;
-                    return new WorldEdenErosion(_input, _parent, _id, _settings, grid, _changed, _profileWindowCounts[0],
-                        _profileWindowCounts[1], _profileWindowCounts[2], _land == 0 ? 0d : _absolute / _land, (float)_lower, (float)_raise, _watch.Elapsed.TotalSeconds);
+                    return new WorldEdenErosion(_input, _parent, _id, _settings, grid, _changed, _processedWindows,
+                        _land == 0 ? 0d : _absolute / _land, (float)_lower, (float)_raise, _watch.Elapsed.TotalSeconds);
                 }
                 catch { grid.Dispose(); throw; }
             }
@@ -372,8 +337,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 finally
                 {
                     _regional = null; _writer?.Dispose(); _writer = null;
-                    _baseline = _profile = _output = _halo = _row = null; _classes = _haloTypes = _windowBytes = _io = null;
-                    _weights = null; _delta = _blockDelta = _blockWeight = null;
+                    _baseline = _output = _row = null; _windowBytes = _io = null;
+                    _blockDelta = _blockWeight = null;
                 }
             }
         }

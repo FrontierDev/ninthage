@@ -21,7 +21,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int FORMAT = 1;
         private const int REFINEMENT_VERSION = 1;
         private const string REFINEMENT_POINTER = "refinement.bin";
-        private const int EDEN_VERSION = 1;
+        private const int EDEN_VERSION = 2;
         private const string EDEN_POINTER = "eden.bin";
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
@@ -514,11 +514,23 @@ namespace Game.Editor.WorldEditorV2.Data
             var path = RefinementPath(id); VerifyDirectory(path, digest); generationID = id; return path;
         }
 
+        private static bool ValidEdenParent(string parent)
+        {
+            if (parent == null || parent.Length != 162 || parent[32] != ':' || parent[97] != ':'
+                || !ValidID(parent.Substring(0, 32))) return false;
+            for (var i = 33; i < parent.Length; i++)
+            {
+                if (i == 97) continue;
+                var c = parent[i];
+                if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')) return false;
+            }
+            return true;
+        }
         private void ValidateEdenParent(string parent)
         {
-            if (!ValidID(parent)) throw new ArgumentException("Invalid EDEN parent identity.", nameof(parent));
+            if (!ValidEdenParent(parent)) throw new ArgumentException("Invalid EDEN parent identity.", nameof(parent));
             if (_prefix <= LOCAL_CONDITIONING || !ReadRefinementPointer(out var version, out _, out var id, out _)
-                || version != REFINEMENT_VERSION || id != parent)
+                || version != REFINEMENT_VERSION || id != parent.Substring(0, 32))
                 throw new InvalidOperationException("Saved refinement parent is unavailable.");
         }
         private string EdenPath(string id) => Path.Combine(_root, "e_" + id);
@@ -534,13 +546,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 _owner = owner; _parent = parent; ID = Guid.NewGuid().ToString("N");
                 DirectoryPath = owner.EdenPath(ID); Directory.CreateDirectory(DirectoryPath);
             }
-            internal void Commit(Action<BinaryWriter> write, Action checkMemory = null)
+            internal void Commit(Action<BinaryWriter> write, Action checkMemory = null, Action validateInputs = null)
             {
                 if (_disposed || _committed) throw new InvalidOperationException("EDEN transaction is no longer writable.");
                 try
                 {
                     checkMemory?.Invoke(); WriteFile(Path.Combine(DirectoryPath, "state.bin"), write); checkMemory?.Invoke();
                     var digest = SealDirectory(DirectoryPath, checkMemory); checkMemory?.Invoke();
+                    _owner.ValidateEdenParent(_parent); validateInputs?.Invoke(); checkMemory?.Invoke();
                     _owner.ReplaceFile(EDEN_POINTER, writer => { writer.Write(EDEN_VERSION); writer.Write(_parent); writer.Write(ID); writer.Write(digest); });
                     _committed = true;
                 }
@@ -563,8 +576,15 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var path = Path.Combine(_root, EDEN_POINTER); var v = 0; string p = null, i = null, h = null;
             if (!File.Exists(path)) { version = 0; parent = id = digest = null; return false; }
-            ReadFile(path, reader => { v = reader.ReadInt32(); p = ReadDerivedHeaderString(reader, 32); i = ReadDerivedHeaderString(reader, 32); h = ReadDerivedHeaderString(reader, 64); });
-            if (!ValidID(p) || !ValidID(i) || h == null || h.Length != 64) throw new InvalidDataException("Invalid EDEN checkpoint pointer.");
+            ReadFile(path, reader =>
+            {
+                v = reader.ReadInt32();
+                if (v != 1 && v != EDEN_VERSION) throw new InvalidDataException("Unsupported EDEN pointer version.");
+                p = ReadDerivedHeaderString(reader, v == 1 ? 32 : 162);
+                i = ReadDerivedHeaderString(reader, 32); h = ReadDerivedHeaderString(reader, 64);
+            });
+            if (!(v == 1 ? ValidID(p) : ValidEdenParent(p)) || !ValidID(i) || h == null || h.Length != 64)
+                throw new InvalidDataException("Invalid EDEN checkpoint pointer.");
             foreach (var c in h) if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')) throw new InvalidDataException("Invalid EDEN checkpoint digest.");
             version = v; parent = p; id = i; digest = h; return true;
         }
@@ -601,9 +621,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     try
                     {
-                        if (ReadEdenPointer(out var version, out _, out var id, out _))
+                        if (ReadEdenPointer(out _, out _, out var id, out _))
                         {
-                            if (version != EDEN_VERSION) throw new InvalidDataException("Unsupported EDEN pointer version.");
                             keepEden = EdenPath(id);
                         }
                     }

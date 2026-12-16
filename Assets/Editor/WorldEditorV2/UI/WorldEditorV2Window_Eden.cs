@@ -27,14 +27,27 @@ namespace Game.Editor.WorldEditorV2.UI
         private WorldEdenErosion.Settings _edenAdmissionSettings;
         private long _edenRequiredBytes, _edenAvailableBytes;
         private string _edenAdmissionError;
-        private string EdenParentKey => RefinementCurrent ? _worldRefinement.GenerationID : null;
+        private string _edenRunParent, _edenGateParent;
+        private string EdenParentKey => RefinementCurrent && !_geologyBlocked && !_environmentBlocked
+            && _geologyApplied != null && _geologyApplied.HasRegions && _geologyHash != null
+            && AppliedEnvironment != null && AppliedEnvironmentKey != null
+            && _geologyApplied.SourceKey == AppliedEnvironment.SourceKey
+            ? _worldRefinement.GenerationID + ":" + _geologyHash + ":" + AppliedEnvironmentKey : null;
+        private void EnsureEdenDocumentsUnchanged()
+        {
+            if (EdenParentKey == null || _geologyKey == null || _environmentPath == null)
+                throw new InvalidOperationException("Save valid geology and environmental registration first.");
+            if (WorldPipelineCheckpoints.HashFile(GeologyStore.StorePath(_geologyKey)) != _geologyHash
+                || WorldPipelineCheckpoints.HashFile(_environmentPath) != AppliedEnvironmentKey)
+                throw new InvalidOperationException("Saved geology or climate changed on disk. Reload its document.");
+        }
         private bool EdenCurrent => _worldEden != null && EdenParentKey != null
             && ReferenceEquals(_worldEden.Input, _worldRefinement) && _worldEden.ParentKey == EdenParentKey;
         private Texture2D EdenMapPreview => EdenCurrent && _showEdenResult ? _edenPreview : RefinementMapPreview;
         private bool EdenGateMatches => _edenGateInput != null && ReferenceEquals(_edenGateInput, _worldRefinement)
             && _edenGateSettings.Equals(_edenDraft) && _edenGateDevice == SystemInfo.graphicsDeviceType
-            && _edenGateDeviceName == SystemInfo.graphicsDeviceName;
-        private void ClearEdenGate() { _edenGateInput = null; _edenGateDeviceName = null; }
+            && _edenGateDeviceName == SystemInfo.graphicsDeviceName && _edenGateParent != null && _edenGateParent == EdenParentKey;
+        private void ClearEdenGate() { _edenGateInput = null; _edenGateDeviceName = null; _edenGateParent = null; }
 
         private void CheckEdenDisk(ResampledHeightfields grid, WorldEdenErosion.WindowLayout layout, out long required, out long available)
         {
@@ -59,10 +72,13 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!diagnostic && !EdenGateMatches) return;
             if (diagnostic) ClearEdenGate();
             _edenInput = _worldRefinement; _edenSettings = _edenDraft; _edenFeatures = _featureDocument; _edenOverrides = _treatmentOverrides;
+            _edenRunParent = EdenParentKey;
             _edenDiagnostic = diagnostic; _edenDiagnosticRepeated = _edenPublished = false; _edenFirstDiagnosticReport = null;
             try
             {
                 _edenFeatures.EnsureUnchangedForTreatment(); _edenOverrides.EnsureUnchanged();
+                EnsureEdenDocumentsUnchanged();
+                var geology = _geologyApplied; var climate = AppliedEnvironment;
                 var grid = _edenInput.Grid; var layout = new WorldEdenErosion.WindowLayout(grid);
                 WorldEdenErosion.EstimateWorkspace(grid, layout, out var total, out var gpu);
                 if (!diagnostic) CheckEdenDisk(grid, layout, out _, out _);
@@ -70,15 +86,15 @@ namespace Game.Editor.WorldEditorV2.UI
                 _edenGuard = new ErosionMemoryGuard(total, gpu); _edenReport = "Before: " + _edenGuard.Report();
                 if (diagnostic)
                 {
-                    _edenRun = new NativeEdenErosion(_edenInput, _edenSettings.Solver, layout.Side, _edenGuard);
+                    _edenRun = new NativeEdenErosion(_edenInput, _edenSettings.Solver, layout.Side, _edenGuard, geology, climate);
                     layout.GetOrigin((long)(layout.CountZ / 2) * layout.CountX + layout.CountX / 2, out var x, out var z);
                     _edenRun.BeginRegion(x, z); _edenRun.BeginDiagnostic();
                 }
                 else
                 {
-                    _edenTransaction = Checkpoints.BeginEden(EdenParentKey);
-                    _edenBuild = new WorldEdenErosion.BuildOperation(_edenInput, _edenSettings, EdenParentKey,
-                        _edenTransaction.ID, _edenTransaction.DirectoryPath, _edenGuard);
+                    _edenTransaction = Checkpoints.BeginEden(_edenRunParent);
+                    _edenBuild = new WorldEdenErosion.BuildOperation(_edenInput, _edenSettings, _edenRunParent,
+                        _edenTransaction.ID, _edenTransaction.DirectoryPath, _edenGuard, geology, climate);
                 }
                 _edenPending = true; _edenError = null;
                 EditorApplication.update += TickEden; AssemblyReloadEvents.beforeAssemblyReload += StopEdenForReload;
@@ -89,6 +105,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool EdenRunCurrent => this != null && _edenPending && _edenToken == _actionToken && RefinementCurrent
             && ReferenceEquals(_edenInput, _worldRefinement) && ReferenceEquals(_edenFeatures, _featureDocument)
             && ReferenceEquals(_edenOverrides, _treatmentOverrides) && _edenSettings.Equals(_edenDraft)
+            && _edenRunParent != null && _edenRunParent == EdenParentKey
             && !EditorApplication.isPlayingOrWillChangePlaymode;
         private void TickEden()
         {
@@ -112,6 +129,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     _edenGuard.Check("EDEN diagnostic disposed");
                     if (!EdenRunCurrent) throw new OperationCanceledException("EDEN input changed.");
                     _edenFeatures.EnsureUnchangedForTreatment(); _edenOverrides.EnsureUnchanged();
+                    EnsureEdenDocumentsUnchanged(); _edenGateParent = _edenRunParent;
                     _edenGateInput = _edenInput; _edenGateSettings = _edenSettings; _edenGateDevice = SystemInfo.graphicsDeviceType;
                     _edenGateDeviceName = SystemInfo.graphicsDeviceName; _edenReport += "\n" + report;
                 }
@@ -136,7 +154,12 @@ namespace Game.Editor.WorldEditorV2.UI
                 _edenGuard.Check("after EDEN preview texture");
                 if (!EdenRunCurrent) throw new OperationCanceledException("EDEN input changed.");
                 _edenFeatures.EnsureUnchangedForTreatment(); _edenOverrides.EnsureUnchanged();
-                _edenTransaction.Commit(writer => result.WriteCheckpoint(writer, heights, types), () => _edenGuard.Check("EDEN catalog"));
+                EnsureEdenDocumentsUnchanged();
+                _edenTransaction.Commit(writer => result.WriteCheckpoint(writer, heights, types), () => _edenGuard.Check("EDEN catalog"), () =>
+                {
+                    if (!EdenRunCurrent) throw new OperationCanceledException("EDEN input changed.");
+                    _edenFeatures.EnsureUnchangedForTreatment(); _edenOverrides.EnsureUnchanged(); EnsureEdenDocumentsUnchanged();
+                });
                 _edenPublished = true;
                 var old = _worldEden; var oldPreview = _edenPreview;
                 _worldEden = result; _edenPreview = preview; result = null; preview = null;
@@ -171,7 +194,7 @@ namespace Game.Editor.WorldEditorV2.UI
             finally
             {
                 try { _edenGuard?.Dispose(); }
-                finally { _edenGuard = null; _edenRun = null; _edenBuild = null; _edenTransaction = null; _edenPending = false; _edenInput = null; _edenFeatures = null; _edenOverrides = null; Repaint(); }
+                finally { _edenGuard = null; _edenRun = null; _edenBuild = null; _edenTransaction = null; _edenPending = false; _edenInput = null; _edenFeatures = null; _edenOverrides = null; _edenRunParent = null; Repaint(); }
             }
         }
         private void CancelEden(string reason) { if (_edenPending || _edenRun != null || _edenBuild != null || _edenGuard != null) EndEden(reason, true); }
@@ -181,7 +204,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseWorldEden()
         {
-            CancelEden("Refinement released"); ClearEdenGate();
+            CancelEden("EDEN input released"); ClearEdenGate();
             if (_nativeTerracePreview != null && _nativeTerracePreview.IsEden) CloseNativeTerracePreview();
             _worldEden?.Dispose(); _worldEden = null; if (_edenPreview != null) DestroyImmediate(_edenPreview);
             _edenPreview = null; _edenSelection = -1; _edenStatus = _edenError = null; _showEdenResult = true;
@@ -194,6 +217,7 @@ namespace Game.Editor.WorldEditorV2.UI
             try
             {
                 _featureDocument.EnsureUnchangedForTreatment(); _treatmentOverrides.EnsureUnchanged();
+                EnsureEdenDocumentsUnchanged();
                 var directory = Checkpoints.OpenEden(parent, out var id); if (directory == null) { _edenStatus = "Not saved or stale"; return; }
                 float[] heights = null; byte[] types = null;
                 ReadState(directory, reader => result = WorldEdenErosion.ReadCheckpoint(_worldRefinement, parent, id, directory, reader, out heights, out types));
@@ -217,8 +241,16 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawEdenControls()
         {
             DrawInspectorHeading("World EDEN erosion");
-            DrawInspectorMetric("Refinement", EdenParentKey ?? "Not available");
+            DrawInspectorMetric("Refinement", RefinementCurrent ? _worldRefinement.GenerationID : "Required");
+            DrawInspectorMetric("Geology", !_geologyBlocked && _geologyApplied != null && _geologyApplied.HasRegions && _geologyHash != null ? "Saved" : "Required");
+            DrawInspectorMetric("Climate", !_environmentBlocked && AppliedEnvironment != null && AppliedEnvironmentKey != null ? "Saved" : "Required");
             DrawInspectorMetric("EDEN generation", EdenCurrent ? _worldEden.GenerationID : "Not saved");
+            EditorGUILayout.LabelField("Uses SAVED geology and climate; save edits before rebuilding. Precipitation is relative; unknown local climate uses neutral multipliers.", EditorStyles.wordWrappedLabel);
+            if (EdenParentKey == null)
+                EditorGUILayout.HelpBox(!RefinementCurrent ? "Complete geometric refinement first."
+                    : _geologyBlocked || _geologyApplied == null || !_geologyApplied.HasRegions || _geologyHash == null ? "Save valid terrain-constrained geology first."
+                    : _environmentBlocked || AppliedEnvironment == null || AppliedEnvironmentKey == null ? "Save environmental registration first."
+                    : "Saved geology and climate source identities differ.", MessageType.Warning);
             if (_edenStatus != null) DrawInspectorMetric("Checkpoint", _edenStatus);
             using (new EditorGUI.DisabledScope(IsBusy))
             {
@@ -227,11 +259,12 @@ namespace Game.Editor.WorldEditorV2.UI
                 var percent = EditorGUILayout.IntSlider("Particles (%)", s.ParticlePercent, 1, 100);
                 var lower = EditorGUILayout.Slider("Maximum lowering (m)", s.MaximumLowering, 0f, 64f);
                 var raise = EditorGUILayout.Slider("Maximum raising (m)", s.MaximumRaising, 0f, 64f);
-                var mountain = EditorGUILayout.Slider("Mountain height (m)", _edenDraft.MountainHeight, 0f, 8000f);
-                var peak = EditorGUILayout.Slider("Peak height (m)", Mathf.Max(_edenDraft.PeakHeight, mountain + 50f), mountain + 50f, 10000f);
-                var slope = EditorGUILayout.Slider("Mountain slope (°)", _edenDraft.MountainSlope, 0f, 60f);
-                var peakSlope = EditorGUILayout.Slider("Peak slope (°)", Mathf.Max(_edenDraft.PeakSlope, slope + 5f), slope + 5f, 85f);
-                _edenDraft = new WorldEdenErosion.Settings(new NativeEdenErosion.Settings(seed, percent, lower, raise), mountain, peak, slope, peakSlope);
+                var hydraulic = EditorGUILayout.Slider("Hydraulic strength", s.HydraulicStrength, 0f, 1f);
+                var wind = EditorGUILayout.Slider("Wind strength", s.WindStrength, 0f, 1f);
+                var terrace = EditorGUILayout.Slider("Terrace strength", s.TerraceStrength, 0f, 1f);
+                var smooth = EditorGUILayout.Slider("Weathering / smooth", s.SmoothStrength, 0f, 1f);
+                var sharpen = EditorGUILayout.Slider("Sharpen strength", s.SharpenStrength, 0f, 1f);
+                _edenDraft = new WorldEdenErosion.Settings(new NativeEdenErosion.Settings(seed, percent, lower, raise, hydraulic, wind, terrace, smooth, sharpen));
                 if (GUILayout.Button("Check memory availability"))
                 {
                     try { var m = ErosionMemoryGuard.Inspect(); _edenMemory = $"Commit headroom {m.Headroom / ErosionMemoryGuard.MIB:N0} MiB; available RAM {m.Available / ErosionMemoryGuard.MIB:N0} MiB."; }
@@ -246,7 +279,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     var grid = _worldRefinement.Grid; var layout = new WorldEdenErosion.WindowLayout(grid);
                     WorldEdenErosion.EstimateWorkspace(grid, layout, out var total, out var gpu);
-                    valid = true;
+                    valid = EdenParentKey != null;
                     DrawInspectorMetric("Native grid", $"{grid.Width:N0} × {grid.Depth:N0}; {grid.Spacing} m spacing");
                     DrawInspectorMetric("Windows", $"{layout.Count:N0}; {(layout.Side - 1) * grid.Spacing:N0} m extent; {layout.Stride * grid.Spacing:N0} m stride");
                     DrawInspectorMetric("Workspace", $"{total / (double)ErosionMemoryGuard.MIB:F1} MiB; GPU {gpu / (double)ErosionMemoryGuard.MIB:F1} MiB");
@@ -257,14 +290,9 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (!diskValid) EditorGUILayout.HelpBox(_edenAdmissionError, MessageType.Warning);
                     using (new EditorGUI.DisabledScope(IsBusy))
                         if (GUILayout.Button("Retry disk admission")) CheckEdenAdmission(_worldRefinement, layout);
-                    long particles = 0, dispatches = 0;
-                    for (var kind = 0; kind < 3; kind++) foreach (var pass in EdenErosionProfile.Create((EdenErosionProfile.Kind)kind))
-                    {
-                        if (pass.Count > 0) { var count = (pass.Count * _edenDraft.Solver.ParticlePercent + 99L) / 100; particles += count; dispatches += 3 * ((count + 255) / 256); }
-                        else dispatches += pass.Repetitions;
-                    }
+                    EdenErosionSequence.Workload(_edenDraft.Solver.ParticlePercent, out var particles, out var dispatches);
                     DrawInspectorMetric("Upper-bound workload", $"{checked(particles * layout.Count):N0} particles; {checked(dispatches * layout.Count):N0} dispatches");
-                    DrawInspectorMetric("Profiles", "Peak, mountain slope and basin slope; 257 / 513 / 1025 hydraulic levels, original terrace, wind, smoothing and sharpening.");
+                    DrawInspectorMetric("Sequence", "Terrace, wind, hydraulic 257/513/1025, smooth, sharpen.");
                 }
                 catch (Exception e) { EditorGUILayout.HelpBox(e.Message, MessageType.Warning); }
             }
@@ -281,7 +309,8 @@ namespace Game.Editor.WorldEditorV2.UI
             if (EdenCurrent)
             {
                 var applied = _worldEden.Applied;
-                DrawInspectorMetric("Applied settings", $"Seed {applied.Solver.Seed}; {applied.Solver.ParticlePercent}%; lower / raise {applied.Solver.MaximumLowering:F1} / {applied.Solver.MaximumRaising:F1} m; mountain / peak {applied.MountainHeight:F0} / {applied.PeakHeight:F0} m, {applied.MountainSlope:F1} / {applied.PeakSlope:F1}°");
+                var s = applied.Solver;
+                DrawInspectorMetric("Applied settings", $"Seed {s.Seed}; {s.ParticlePercent}%; lower / raise {s.MaximumLowering:F1} / {s.MaximumRaising:F1} m; hydraulic / wind / terrace / smooth / sharpen {s.HydraulicStrength:F2} / {s.WindStrength:F2} / {s.TerraceStrength:F2} / {s.SmoothStrength:F2} / {s.SharpenStrength:F2}");
                 _showEdenResult = GUILayout.Toolbar(_showEdenResult ? 1 : 0, new[] { "Refined input", "EDEN result" }) == 1;
                 using (new EditorGUI.DisabledScope(IsBusy || _edenSelection < 0))
                     if (GUILayout.Button("Inspect selected area in 3D"))
@@ -302,7 +331,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 var r = _worldEden;
                 DrawInspectorMetric("Generation", r.GenerationID);
                 DrawInspectorMetric("Changed land samples", $"{r.ChangedLandSamples:N0}");
-                DrawInspectorMetric("Peak / mountain / basin windows", $"{r.PeakWindows:N0} / {r.MountainWindows:N0} / {r.BasinWindows:N0}");
+                DrawInspectorMetric("Processed windows", $"{r.ProcessedWindows:N0} / {new WorldEdenErosion.WindowLayout(r.Input.Grid).Count:N0}");
                 DrawInspectorMetric("Mean / max lower / raise", $"{r.MeanAbsoluteDisplacement:F3} / {r.MaximumLowering:F3} / {r.MaximumRaising:F3} m");
                 DrawInspectorMetric("Build time / payload", $"{r.Seconds:F1}s / {r.Grid.PayloadBytes / (double)ErosionMemoryGuard.MIB:F1} MiB");
             }

@@ -12,15 +12,22 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             internal readonly int Seed, ParticlePercent;
             internal readonly float MaximumLowering, MaximumRaising;
-            internal Settings(int seed, int particlePercent, float maximumLowering, float maximumRaising)
+            internal readonly float HydraulicStrength, WindStrength, TerraceStrength, SmoothStrength, SharpenStrength;
+            internal Settings(int seed, int particlePercent, float maximumLowering, float maximumRaising,
+                float hydraulicStrength, float windStrength, float terraceStrength, float smoothStrength, float sharpenStrength)
             {
                 if (particlePercent < 1 || particlePercent > 100 || !float.IsFinite(maximumLowering)
                     || maximumLowering < 0f || maximumLowering > 64f || !float.IsFinite(maximumRaising)
-                    || maximumRaising < 0f || maximumRaising > 64f) throw new ArgumentOutOfRangeException(nameof(particlePercent));
+                    || maximumRaising < 0f || maximumRaising > 64f
+                    || !Unit(hydraulicStrength) || !Unit(windStrength) || !Unit(terraceStrength)
+                    || !Unit(smoothStrength) || !Unit(sharpenStrength)) throw new ArgumentOutOfRangeException(nameof(particlePercent));
                 Seed = seed; ParticlePercent = particlePercent;
                 MaximumLowering = maximumLowering; MaximumRaising = maximumRaising;
+                HydraulicStrength = hydraulicStrength; WindStrength = windStrength;
+                TerraceStrength = terraceStrength; SmoothStrength = smoothStrength; SharpenStrength = sharpenStrength;
             }
-            internal static Settings Default => new(1, 10, 32f, 16f);
+            private static bool Unit(float value) => float.IsFinite(value) && value >= 0f && value <= 1f;
+            internal static Settings Default => new(1, 10, 32f, 16f, 1f, 1f, 1f, 1f, 1f);
         }
 
         internal const int MAX_RESOLUTION = 1025, BATCH = 256;
@@ -41,9 +48,13 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly ErosionMemoryGuard _guard;
         private readonly ComputeShader _shader;
         private readonly int _clear, _particles, _apply, _terrace, _smooth, _sharpen;
-        private EdenErosionProfile.Pass[] _passes;
-        private readonly EdenErosionProfile.Pass[][] _profilePasses;
-        private readonly EdenErosionProfile.Pass[] _diagnosticPasses;
+        private EdenErosionSequence.Pass[] _passes;
+        private readonly EdenErosionSequence.Pass[] _sequence, _diagnosticPasses;
+        private readonly GeologyField _geology;
+        private readonly AzgaarEnvironmentalFields _climate;
+        private float[] _hydraulicResponse, _windResponse, _terraceResponse, _smoothResponse, _sharpenResponse, _terraceTargets;
+        private Vector2[] _response;
+        private ComputeBuffer _responseBuffer;
         private bool _diagnostic;
         private readonly Stopwatch _watch = new();
         private readonly NativeTerraceSurface _surface;
@@ -83,17 +94,24 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             if (side < 2 || side > 513) throw new ArgumentOutOfRangeException(nameof(side));
             long capacity = (long)MAX_RESOLUTION * MAX_RESOLUTION;
-            gpu = checked(28L * capacity + 8L * BATCH);
-            total = checked(gpu + 24L * capacity + 8L * BATCH + 26L * side * side
+            gpu = checked(36L * capacity + 8L * BATCH);
+            total = checked(gpu + 32L * capacity + 8L * BATCH + 50L * side * side
                 + 12L * (side + 4) * (side + 4) + 192L * side * side + 9L * side * side + 4096L + 2 * ErosionMemoryGuard.MIB);
         }
 
-        internal NativeEdenErosion(WorldTerrainRefinement input, Settings settings, int side, ErosionMemoryGuard guard)
+        internal NativeEdenErosion(WorldTerrainRefinement input, Settings settings, int side, ErosionMemoryGuard guard,
+            GeologyDocument geology, AzgaarEnvironmentalFields climate)
         {
             Input = input ?? throw new ArgumentNullException(nameof(input));
-            Applied = new Settings(settings.Seed, settings.ParticlePercent, settings.MaximumLowering, settings.MaximumRaising);
+            Applied = new Settings(settings.Seed, settings.ParticlePercent, settings.MaximumLowering, settings.MaximumRaising,
+                settings.HydraulicStrength, settings.WindStrength, settings.TerraceStrength, settings.SmoothStrength, settings.SharpenStrength);
             _guard = guard ?? throw new ArgumentNullException(nameof(guard));
             var grid = input.Grid;
+            if (geology == null || !geology.HasRegions || climate == null || geology.SourceKey != climate.SourceKey
+                || geology.MinX != grid.Definition.MinX || geology.MinZ != grid.Definition.MinZ
+                || geology.Width != grid.Definition.Width || geology.Depth != grid.Definition.Depth)
+                throw new ArgumentException("Saved geology, climate or EDEN footprint differs.");
+            _geology = new GeologyField(geology); _climate = climate;
             var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
             if (side < 2 || side > 513 || side > grid.Width || side > grid.Depth || (side - 1) % k != 0)
                 throw new ArgumentOutOfRangeException(nameof(side));
@@ -117,21 +135,23 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var message in ShaderUtil.GetComputeShaderMessages(_shader))
                 if (message.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)
                     throw new InvalidOperationException("EDEN shader compilation failed: " + message.message);
-            _profilePasses = new[] { EdenErosionProfile.Create(EdenErosionProfile.Kind.MountainPeak),
-                EdenErosionProfile.Create(EdenErosionProfile.Kind.MountainSlope), EdenErosionProfile.Create(EdenErosionProfile.Kind.BasinSlope) };
+            _sequence = EdenErosionSequence.Create();
             _diagnosticPasses = new[] {
-                new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Hydraulic, resolution: 1025, count: 8192),
-                new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Hydraulic, resolution: 1025, count: 8192),
-                new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Terrace, a: 15f, b: 5f),
-                new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Smooth, width: 1),
-                new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Sharpen, a: 5f, b: .7f),
-                new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Wind, resolution: 1025, count: 256, a: 1f, b: 2f)
+                new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Hydraulic, resolution: 1025, count: 8192),
+                new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Hydraulic, resolution: 1025, count: 8192),
+                new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Terrace),
+                new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Smooth, width: 1),
+                new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Sharpen, a: 5f, b: .7f),
+                new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Wind, resolution: 1025, count: 256, a: 1f, b: 2f)
             };
             try
             {
                 var n = checked(Side * Side); var capacity = MAX_RESOLUTION * MAX_RESOLUTION;
                 _baseline = new float[n]; _native = new float[n]; _previousPass = new float[n];
                 _lower = new float[n]; _upper = new float[n]; _mobility = new float[n];
+                _hydraulicResponse = new float[n]; _windResponse = new float[n]; _terraceResponse = new float[n];
+                _smoothResponse = new float[n]; _sharpenResponse = new float[n]; _terraceTargets = new float[n];
+                _response = new Vector2[capacity];
                 _types = new byte[n]; _frozen = new byte[n]; _initial = new float[capacity]; _values = new float[capacity];
                 _rules = new Vector4[capacity]; _starts = new Vector2Int[BATCH]; _sync = new float[1]; _intSync = new int[1];
                 _hashScratch = new byte[MAX_RESOLUTION * sizeof(float)];
@@ -145,6 +165,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 _heightA = Allocate(capacity, 4); _heightB = Allocate(capacity, 4); _ruleBuffer = Allocate(capacity, 16);
                 _accum = Allocate(capacity, 4); _startsBuffer = Allocate(BATCH, 8);
+                _responseBuffer = Allocate(capacity, 8);
                 _guard.Check("EDEN GPU workspace");
             }
             catch { Dispose(); if (SynchronizationFailed) SessionState.SetBool(ErosionMemoryGuard.SAFETY_FAULT, true); throw; }
@@ -164,6 +185,7 @@ namespace Game.Editor.WorldEditorV2.Data
             Array.Copy(_baseline, _native, _baseline.Length);
             Array.Clear(_frozen, 0, _frozen.Length);
             BuildProtection();
+            BuildMaterialResponses();
             _phase = Phase.Ready;
             _guard.Check("EDEN region prepared");
         }
@@ -177,23 +199,16 @@ namespace Game.Editor.WorldEditorV2.Data
                 return false;
             }
         }
-        internal float MobilityAt(int index) => _mobility[index];
-
-        internal void CopyBaseline(float[] baseline, byte[] types)
+        internal void CopyBaseline(float[] baseline)
         {
             if (_phase == Phase.Idle || _disposed) throw new InvalidOperationException();
             Array.Copy(_baseline, baseline, _baseline.Length);
-            Array.Copy(_types, types, _types.Length);
         }
 
-        internal void BeginProfile(EdenErosionProfile.Kind kind)
-        {
-            if (!Enum.IsDefined(typeof(EdenErosionProfile.Kind), kind)) throw new ArgumentOutOfRangeException(nameof(kind));
-            BeginPasses(_profilePasses[(int)kind], false);
-        }
+        internal void BeginSequence() => BeginPasses(_sequence, false);
         internal void BeginDiagnostic() => BeginPasses(_diagnosticPasses, true);
 
-        private void BeginPasses(EdenErosionProfile.Pass[] passes, bool diagnostic)
+        private void BeginPasses(EdenErosionSequence.Pass[] passes, bool diagnostic)
         {
             if (_disposed || _phase != Phase.Ready) throw new InvalidOperationException();
             Array.Copy(_baseline, _native, _baseline.Length);
@@ -276,6 +291,36 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        private void BuildMaterialResponses()
+        {
+            var grid = Input.Grid;
+            for (var j = 0; j < Side; j++)
+            {
+                if ((j & 31) == 0) _guard.Check("EDEN material sampling");
+                for (var i = 0; i < Side; i++)
+                {
+                    var p = j * Side + i;
+                    if (_mobility[p] == 0f)
+                    {
+                        _hydraulicResponse[p] = _windResponse[p] = _terraceResponse[p] =
+                            _smoothResponse[p] = _sharpenResponse[p] = 0f;
+                        _terraceTargets[p] = _baseline[p];
+                        continue;
+                    }
+
+                    var x = grid.MinX + (X + i) * (double)grid.Spacing;
+                    var z = grid.MinZ + (Z + j) * (double)grid.Spacing;
+                    var s = EdenMaterialResponse.At(_geology, _climate, Applied, x, _baseline[p], z);
+                    _hydraulicResponse[p] = s.Hydraulic;
+                    _windResponse[p] = s.Wind;
+                    _terraceResponse[p] = s.Terrace;
+                    _smoothResponse[p] = s.Smooth;
+                    _sharpenResponse[p] = s.Sharpen;
+                    _terraceTargets[p] = s.TerraceTarget;
+                }
+            }
+        }
+
         private static double Bilinear(float[] values, int width, double x, double z)
         {
             var x0 = Math.Min((int)x, width - 1); var z0 = Math.Min((int)z, width - 1);
@@ -291,6 +336,17 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var pass = _passes[_passIndex]; _res = pass.Resolution > 0 ? pass.Resolution : Side;
             var n = checked(_res * _res); var factor = (Side - 1d) / (_res - 1d);
+            var response = pass.Operation switch
+            {
+                EdenErosionSequence.Kernel.Hydraulic => _hydraulicResponse,
+                EdenErosionSequence.Kernel.Wind => _windResponse,
+                EdenErosionSequence.Kernel.Terrace => _terraceResponse,
+                EdenErosionSequence.Kernel.Smooth => _smoothResponse,
+                EdenErosionSequence.Kernel.Sharpen => _sharpenResponse,
+                _ => throw new InvalidOperationException("Unknown EDEN operation.")
+            };
+            if (pass.Operation == EdenErosionSequence.Kernel.Terrace && _res != Side)
+                throw new InvalidOperationException("Geological terracing requires native resolution.");
             Array.Copy(_native, _previousPass, _native.Length);
             for (var j = 0; j < _res; j++) for (var i = 0; i < _res; i++)
             {
@@ -312,9 +368,16 @@ namespace Game.Editor.WorldEditorV2.Data
                     throw new InvalidOperationException("Invalid normalized EDEN input or bounds.");
                 _initial[p] = initial;
                 _rules[p] = mobility == 0f ? new Vector4(initial, initial, 0f, initial) : new Vector4(lo, hi, mobility, initial);
+                var strength = mobility == 0f ? 0f : _res == Side ? response[p]
+                    : (float)Math.Clamp(Bilinear(response, Side, u, v), 0d, 1d);
+                var target = pass.Operation == EdenErosionSequence.Kernel.Terrace
+                    ? (float)((Math.Clamp((double)_terraceTargets[p], _lower[p], _upper[p]) - _heightOrigin) / _heightScale)
+                    : 0f;
+                _response[p] = new Vector2(strength, target);
             }
             _guard.Check("before EDEN upload");
             _heightA.SetData(_initial, 0, 0, n); _ruleBuffer.SetData(_rules, 0, 0, n);
+            _responseBuffer.SetData(_response, 0, 0, n);
             _current = _heightA; _next = _heightB;
             _shader.SetInt("_Width", _res); _shader.SetInt("_Depth", _res); _shader.SetInt("_Count", n);
             _shader.SetFloat("_Spacing", (float)((Side - 1d) * Input.Grid.Spacing / (_res - 1)));
@@ -323,15 +386,14 @@ namespace Game.Editor.WorldEditorV2.Data
             var wz = (float)(Input.Grid.MinZ + Z * (double)Input.Grid.Spacing);
             if (!float.IsFinite(wx) || !float.IsFinite(wz)) throw new InvalidOperationException("Invalid EDEN world origin.");
             _shader.SetVector("_WorldOrigin", new Vector4(wx, wz, 0f, 0f));
-            _shader.SetFloat("_TerraceSpacing", pass.A); _shader.SetFloat("_TerraceAngle", pass.B);
             _shader.SetInt("_SmoothWidth", pass.Width); _shader.SetFloat("_SharpenStrength", pass.A); _shader.SetFloat("_PeakMix", pass.B);
-            if (pass.Operation == EdenErosionProfile.Kernel.Wind)
+            if (pass.Operation == EdenErosionSequence.Kernel.Wind)
             {
                 var direction = new Vector2(pass.A, pass.B).normalized;
                 _shader.SetVector("_WindDirection", new Vector4(direction.x, direction.y, 0f, 0f));
             }
             _done = 0;
-            _work = pass.Operation == EdenErosionProfile.Kernel.Hydraulic || pass.Operation == EdenErosionProfile.Kernel.Wind
+            _work = pass.Operation == EdenErosionSequence.Kernel.Hydraulic || pass.Operation == EdenErosionSequence.Kernel.Wind
                 ? (_diagnostic ? pass.Count : Math.Max(1, (pass.Count * Applied.ParticlePercent + 99) / 100)) : pass.Repetitions;
             Seed(Applied.Seed, _diagnostic && _passIndex == 1 ? 0 : _passIndex);
             _guard.Check("after EDEN upload"); _phase = Phase.Dispatch;
@@ -355,9 +417,9 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             _guard.Check("before EDEN dispatch");
             var pass = _passes[_passIndex]; var n = _res * _res;
-            if (pass.Operation == EdenErosionProfile.Kernel.Hydraulic || pass.Operation == EdenErosionProfile.Kernel.Wind)
+            if (pass.Operation == EdenErosionSequence.Kernel.Hydraulic || pass.Operation == EdenErosionSequence.Kernel.Wind)
             {
-                var radius = pass.Operation == EdenErosionProfile.Kernel.Wind ? 2 : 3;
+                var radius = pass.Operation == EdenErosionSequence.Kernel.Wind ? 2 : 3;
                 if (_res <= 2 * radius + 1) throw new InvalidOperationException("EDEN particle domain is too small.");
                 var batch = Math.Min(BATCH, _work - _done); var range = (uint)(_res - 2 * radius - 1);
                 for (var i = 0; i < batch; i++) _starts[i] = new Vector2Int(radius + (int)(NextRandom() % range), radius + (int)(NextRandom() % range));
@@ -365,6 +427,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 _shader.SetInt("_ParticleCount", batch); _shader.SetInt("_Wind", radius == 2 ? 1 : 0);
                 _shader.SetBuffer(_clear, "_Accum", _accum); _outstanding = _accum; _shader.Dispatch(_clear, (n + 255) / 256, 1, 1);
                 _shader.SetBuffer(_particles, "_Height", _current); _shader.SetBuffer(_particles, "_Rules", _ruleBuffer);
+                _shader.SetBuffer(_particles, "_Response", _responseBuffer);
                 _shader.SetBuffer(_particles, "_Starts", _startsBuffer); _shader.SetBuffer(_particles, "_Accum", _accum);
                 _shader.Dispatch(_particles, (batch + 63) / 64, 1, 1);
                 _shader.SetBuffer(_apply, "_Height", _current); _shader.SetBuffer(_apply, "_Rules", _ruleBuffer);
@@ -373,8 +436,9 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             else
             {
-                var kernel = pass.Operation == EdenErosionProfile.Kernel.Terrace ? _terrace : pass.Operation == EdenErosionProfile.Kernel.Smooth ? _smooth : _sharpen;
+                var kernel = pass.Operation == EdenErosionSequence.Kernel.Terrace ? _terrace : pass.Operation == EdenErosionSequence.Kernel.Smooth ? _smooth : _sharpen;
                 _shader.SetBuffer(kernel, "_Height", _current); _shader.SetBuffer(kernel, "_Rules", _ruleBuffer); _shader.SetBuffer(kernel, "_Next", _next);
+                _shader.SetBuffer(kernel, "_Response", _responseBuffer);
                 _outstanding = _next; _shader.Dispatch(kernel, (_res + 7) / 8, (_res + 7) / 8, 1); _done++;
             }
             (_current, _next) = (_next, _current);
@@ -496,9 +560,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 catch (Exception e) { SynchronizationFailed = true; UnityEngine.Debug.LogError("EDEN GPU drain failed: " + e.Message); }
             }
             Release(ref _startsBuffer); Release(ref _accum); Release(ref _ruleBuffer); Release(ref _heightB); Release(ref _heightA);
+            Release(ref _responseBuffer);
             _outstanding = _current = _next = null; _baseline = _native = _previousPass = _lower = _upper = _mobility = _initial = _values = _sync = null;
             _types = _frozen = _hashScratch = _readScratch = _firstHash = null; _cellMobility = null; _datums = null;
             _rules = null; _starts = null; _intSync = null;
+            _response = null; _hydraulicResponse = _windResponse = _terraceResponse = _smoothResponse = _sharpenResponse = _terraceTargets = null;
         }
         private void Release(ref ComputeBuffer buffer)
         {

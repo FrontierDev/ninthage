@@ -7,6 +7,7 @@
 
 StructuredBuffer<float> _Height;
 StructuredBuffer<float4> _Rules;
+StructuredBuffer<float2> _Response;
 RWStructuredBuffer<float> _Next;
 RWStructuredBuffer<int> _Accum;
 StructuredBuffer<int2> _Starts;
@@ -16,7 +17,7 @@ int _SmoothWidth;
 float _Spacing, _HeightScale, _HeightOrigin;
 float2 _WorldOrigin;
 float2 _WindDirection;
-float _TerraceSpacing, _TerraceAngle, _SharpenStrength, _PeakMix;
+float _SharpenStrength, _PeakMix;
 static const float QUANT = 65536.0;
 
 uint Index(int2 p) { return (uint)(p.y * _Width + p.x); }
@@ -27,12 +28,6 @@ float Limit(uint i, float target)
 {
     float4 r = _Rules[i];
     return r.z <= 0.0 ? r.w : clamp(target, r.x, r.y);
-}
-
-float random(float2 uv)
-{
-    float noise = frac(sin(dot(uv, float2(12.9898, 78.233))) * 43758.5453);
-    return noise;
 }
 
 float2 PerlinDirection(float2 p)
@@ -87,7 +82,10 @@ float Request(uint i, float requested)
 {
     float4 r = _Rules[i];
     if (r.z <= 0.0) return 0.0;
-    float d = clamp(requested * r.z, r.x - _Height[i], r.y - _Height[i]);
+    // Material/climate modifies entrainment at the actual receiving node,
+    // not the particle start. Deposition remains transport-dependent.
+    float response = requested < 0.0 ? saturate(_Response[i].x) : 1.0;
+    float d = clamp(requested * response * r.z, r.x - _Height[i], r.y - _Height[i]);
     int q = (int)round(clamp(d, -1.0, 1.0) * QUANT);
     InterlockedAdd(_Accum[i], q);
     return (float)q / QUANT;
@@ -174,20 +172,25 @@ void Apply(uint3 id : SV_DispatchThreadID)
 void Terrace(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
-    int2 p = int2(id.xy); uint i = Index(p);
+    int2 p = int2(id.xy);
+    uint i = Index(p);
     float h = H(p);
-    float2 v = float2(-(H(p + int2(1, 0)) - h), H(p + int2(0, 1)) - h)
-        * (_HeightScale / _Spacing);
-    float ny = normalize(float3(v.x, sqrt(1 - saturate(dot(v, v))), v.y)).y;
-    float metres = _HeightOrigin + h * _HeightScale;
-    float band = (floor(metres / 25.0) + 0.5) * 25.0;
-    float spacing = (random(float2(band, band)) * 1.9 + 0.05) * _TerraceSpacing;
-    float target = (floor(metres / spacing) + 0.5) * spacing;
-    target += Perlin((_WorldOrigin + float2(p) * _Spacing) * 0.01 / spacing) * spacing;
-    float angle = 90.0 - _TerraceAngle;
-    float blend = 1.0 - smoothstep(angle - 20.0, angle + 20.0, ny * 90.0);
-    float proposed = lerp(h, (target - _HeightOrigin) / _HeightScale, blend * _Rules[i].z);
-    _Next[i] = Limit(i, proposed);
+    float4 r = _Rules[i];
+    if (r.z <= 0.0) { _Next[i] = r.w; return; }
+    float strength = saturate(_Response[i].x);
+    if (strength == 0.0) { _Next[i] = h; return; }
+    int2 left = Bound(p + int2(-1, 0));
+    int2 right = Bound(p + int2(1, 0));
+    int2 down = Bound(p + int2(0, -1));
+    int2 up = Bound(p + int2(0, 1));
+    float gx = (H(right) - H(left)) * _HeightScale
+        / (max(1, right.x - left.x) * _Spacing);
+    float gz = (H(up) - H(down)) * _HeightScale
+        / (max(1, up.y - down.y) * _Spacing);
+    float slope = degrees(atan(length(float2(gx, gz))));
+    float slopeBlend = smoothstep(5.0, 25.0, slope);
+    float target = clamp(_Response[i].y, r.x, r.y);
+    _Next[i] = Limit(i, lerp(h, target, strength * slopeBlend * r.z));
 }
 
 [numthreads(8, 8, 1)]
@@ -199,7 +202,8 @@ void Smooth(uint3 id : SV_DispatchThreadID)
     for (int a = -_SmoothWidth; a <= _SmoothWidth; a++)
     for (int b = -_SmoothWidth; b <= _SmoothWidth; b++) total += H(p + int2(a, b));
     float size = 2 * _SmoothWidth + 1;
-    _Next[i] = Limit(i, lerp(H(p), total / (size * size), _Rules[i].z));
+    _Next[i] = Limit(i, lerp(H(p), total / (size * size),
+        _Rules[i].z * saturate(_Response[i].x)));
 }
 
 [numthreads(8, 8, 1)]
@@ -214,5 +218,5 @@ void Sharpen(uint3 id : SV_DispatchThreadID)
     if (height > b && height < t) height = pow((height - b) / (t - b), _SharpenStrength) * (t - b) + b;
     if (height > l && height < r) height = pow((height - l) / (r - l), _SharpenStrength) * (r - l) + l;
     height = lerp(0.25 * (hl + hr + ht + hb), height, _PeakMix);
-    _Next[i] = Limit(i, lerp(hc, height, _Rules[i].z));
+    _Next[i] = Limit(i, lerp(hc, height, _Rules[i].z * saturate(_Response[i].x)));
 }

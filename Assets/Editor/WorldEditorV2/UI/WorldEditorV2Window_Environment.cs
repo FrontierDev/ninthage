@@ -67,7 +67,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 _environmentRegistration = fields.Mapping;
             }
             catch (Exception e) { _environmentBlocked = true; _environmentError = e.Message; }
-            finally { if (_environmentBlocked || previousKey != AppliedEnvironmentKey) { ReleaseRunoff(); } }
+            finally { if (_environmentBlocked || previousKey != AppliedEnvironmentKey) { ReleaseRunoff(); ReleaseWorldEden(); } }
         }
 
         private bool TryEnvironmentLand(double x, double z, out bool land)
@@ -204,7 +204,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 var previousKey = AppliedEnvironmentKey;
                 var hash = fields.Save(_environmentPath, _environmentFileHash);
                 _environmentApplied = fields; _environmentFileHash = hash;
-                if (previousKey != hash) { ReleaseRunoff(); }
+                if (previousKey != hash) { ReleaseRunoff(); ReleaseWorldEden(); }
             });
         }
 
