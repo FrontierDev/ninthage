@@ -31,6 +31,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         internal const int MAX_RESOLUTION = 1025, BATCH = 256;
+        private const int DISPATCH_GROUP = 4;
         internal int X { get; private set; }
         internal int Z { get; private set; }
         internal readonly int Side;
@@ -55,6 +56,13 @@ namespace Game.Editor.WorldEditorV2.Data
         private float[] _hydraulicResponse, _windResponse, _terraceResponse, _smoothResponse, _sharpenResponse, _terraceTargets;
         private Vector2[] _response;
         private ComputeBuffer _responseBuffer;
+        private EdenMaterialResponse.Sample[] _cachedResponses, _nextResponses;
+        private byte[] _cachedValid, _nextValid;
+        private int _cachedX, _cachedZ;
+        private bool _hasResponseCache;
+        private int _activeResponses;
+        private const int HYDRAULIC_ACTIVE = 1, WIND_ACTIVE = 2, TERRACE_ACTIVE = 4,
+            SMOOTH_ACTIVE = 8, SHARPEN_ACTIVE = 16;
         private bool _diagnostic;
         private readonly Stopwatch _watch = new();
         private readonly NativeTerraceSurface _surface;
@@ -66,7 +74,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private Vector4[] _rules;
         private Vector2Int[] _starts;
         private int[] _intSync;
-        private ComputeBuffer _heightA, _heightB, _ruleBuffer, _accum, _startsBuffer, _current, _next, _outstanding;
+        private ComputeBuffer _heightA, _heightB, _ruleBuffer, _accum, _current, _next, _outstanding;
+        private ComputeBuffer[] _startsBuffers;
         private int _passIndex, _res, _work, _done;
         private uint _rng;
         private bool _disposed;
@@ -94,8 +103,8 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             if (side < 2 || side > 513) throw new ArgumentOutOfRangeException(nameof(side));
             long capacity = (long)MAX_RESOLUTION * MAX_RESOLUTION;
-            gpu = checked(36L * capacity + 8L * BATCH);
-            total = checked(gpu + 32L * capacity + 8L * BATCH + 50L * side * side
+            gpu = checked(36L * capacity + 8L * BATCH * DISPATCH_GROUP);
+            total = checked(gpu + 32L * capacity + 8L * BATCH + 100L * side * side
                 + 12L * (side + 4) * (side + 4) + 192L * side * side + 9L * side * side + 4096L + 2 * ErosionMemoryGuard.MIB);
         }
 
@@ -151,6 +160,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 _lower = new float[n]; _upper = new float[n]; _mobility = new float[n];
                 _hydraulicResponse = new float[n]; _windResponse = new float[n]; _terraceResponse = new float[n];
                 _smoothResponse = new float[n]; _sharpenResponse = new float[n]; _terraceTargets = new float[n];
+                _cachedResponses = new EdenMaterialResponse.Sample[n]; _nextResponses = new EdenMaterialResponse.Sample[n];
+                _cachedValid = new byte[n]; _nextValid = new byte[n];
                 _response = new Vector2[capacity];
                 _types = new byte[n]; _frozen = new byte[n]; _initial = new float[capacity]; _values = new float[capacity];
                 _rules = new Vector4[capacity]; _starts = new Vector2Int[BATCH]; _sync = new float[1]; _intSync = new int[1];
@@ -164,7 +175,9 @@ namespace Game.Editor.WorldEditorV2.Data
                     CreatedBuffers++; GpuBytes += (long)count * stride; return buffer;
                 }
                 _heightA = Allocate(capacity, 4); _heightB = Allocate(capacity, 4); _ruleBuffer = Allocate(capacity, 16);
-                _accum = Allocate(capacity, 4); _startsBuffer = Allocate(BATCH, 8);
+                _accum = Allocate(capacity, 4);
+                _startsBuffers = new ComputeBuffer[DISPATCH_GROUP];
+                for (var i = 0; i < DISPATCH_GROUP; i++) _startsBuffers[i] = Allocate(BATCH, 8);
                 _responseBuffer = Allocate(capacity, 8);
                 _guard.Check("EDEN GPU workspace");
             }
@@ -293,32 +306,55 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private void BuildMaterialResponses()
         {
-            var grid = Input.Grid;
-            for (var j = 0; j < Side; j++)
+            var grid=Input.Grid;
+            _activeResponses=0;
+            Array.Clear(_nextValid,0,_nextValid.Length);
+            for (var j=0;j<Side;j++)
             {
-                if ((j & 31) == 0) _guard.Check("EDEN material sampling");
-                for (var i = 0; i < Side; i++)
+                if ((j&31)==0) _guard.Check("EDEN material sampling");
+                for (var i=0;i<Side;i++)
                 {
-                    var p = j * Side + i;
-                    if (_mobility[p] == 0f)
+                    var p=j*Side+i;
+                    if (_mobility[p]==0f)
                     {
-                        _hydraulicResponse[p] = _windResponse[p] = _terraceResponse[p] =
-                            _smoothResponse[p] = _sharpenResponse[p] = 0f;
-                        _terraceTargets[p] = _baseline[p];
+                        _hydraulicResponse[p]=_windResponse[p]=_terraceResponse[p]=
+                            _smoothResponse[p]=_sharpenResponse[p]=0f;
+                        _terraceTargets[p]=_baseline[p];
                         continue;
                     }
 
-                    var x = grid.MinX + (X + i) * (double)grid.Spacing;
-                    var z = grid.MinZ + (Z + j) * (double)grid.Spacing;
-                    var s = EdenMaterialResponse.At(_geology, _climate, Applied, x, _baseline[p], z);
-                    _hydraulicResponse[p] = s.Hydraulic;
-                    _windResponse[p] = s.Wind;
-                    _terraceResponse[p] = s.Terrace;
-                    _smoothResponse[p] = s.Smooth;
-                    _sharpenResponse[p] = s.Sharpen;
-                    _terraceTargets[p] = s.TerraceTarget;
+                    var gx=X+i; var gz=Z+j;
+                    var ox=gx-_cachedX; var oz=gz-_cachedZ;
+                    EdenMaterialResponse.Sample s;
+                    if (_hasResponseCache && (uint)ox<(uint)Side && (uint)oz<(uint)Side
+                        && _cachedValid[oz*Side+ox]!=0)
+                    {
+                        s=_cachedResponses[oz*Side+ox];
+                    }
+                    else
+                    {
+                        s=EdenMaterialResponse.At(_geology,_climate,Applied,
+                            grid.MinX+gx*(double)grid.Spacing,_baseline[p],
+                            grid.MinZ+gz*(double)grid.Spacing);
+                    }
+                    _nextResponses[p]=s;
+                    _nextValid[p]=1;
+                    _hydraulicResponse[p]=s.Hydraulic;
+                    _windResponse[p]=s.Wind;
+                    _terraceResponse[p]=s.Terrace;
+                    _smoothResponse[p]=s.Smooth;
+                    _sharpenResponse[p]=s.Sharpen;
+                    _terraceTargets[p]=s.TerraceTarget;
+                    if (s.Hydraulic>0f) _activeResponses|=HYDRAULIC_ACTIVE;
+                    if (s.Wind>0f) _activeResponses|=WIND_ACTIVE;
+                    if (s.Terrace>0f) _activeResponses|=TERRACE_ACTIVE;
+                    if (s.Smooth>0f) _activeResponses|=SMOOTH_ACTIVE;
+                    if (s.Sharpen>0f) _activeResponses|=SHARPEN_ACTIVE;
                 }
             }
+            (_cachedResponses,_nextResponses)=(_nextResponses,_cachedResponses);
+            (_cachedValid,_nextValid)=(_nextValid,_cachedValid);
+            _cachedX=X; _cachedZ=Z; _hasResponseCache=true;
         }
 
         private static double Bilinear(float[] values, int width, double x, double z)
@@ -334,7 +370,24 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private void Prepare()
         {
-            var pass = _passes[_passIndex]; _res = pass.Resolution > 0 ? pass.Resolution : Side;
+            var pass = _passes[_passIndex];
+            var flag = pass.Operation switch
+            {
+                EdenErosionSequence.Kernel.Hydraulic => HYDRAULIC_ACTIVE,
+                EdenErosionSequence.Kernel.Wind => WIND_ACTIVE,
+                EdenErosionSequence.Kernel.Terrace => TERRACE_ACTIVE,
+                EdenErosionSequence.Kernel.Smooth => SMOOTH_ACTIVE,
+                EdenErosionSequence.Kernel.Sharpen => SHARPEN_ACTIVE,
+                _ => throw new InvalidOperationException("Unknown EDEN operation.")
+            };
+            if (!_diagnostic && (_activeResponses & flag) == 0)
+            {
+                _passIndex++;
+                _res = _work = _done = 0;
+                _phase = _passIndex == _passes.Length ? Phase.Complete : Phase.PreparePass;
+                return;
+            }
+            _res = pass.Resolution > 0 ? pass.Resolution : Side;
             var n = checked(_res * _res); var factor = (Side - 1d) / (_res - 1d);
             var response = pass.Operation switch
             {
@@ -415,41 +468,70 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private void Dispatch()
         {
-            _guard.Check("before EDEN dispatch");
-            var pass = _passes[_passIndex]; var n = _res * _res;
-            if (pass.Operation == EdenErosionSequence.Kernel.Hydraulic || pass.Operation == EdenErosionSequence.Kernel.Wind)
+            _guard.Check("before EDEN dispatch group");
+            var pass = _passes[_passIndex];
+            var n = _res * _res;
+            var particle = pass.Operation == EdenErosionSequence.Kernel.Hydraulic
+                || pass.Operation == EdenErosionSequence.Kernel.Wind;
+            var radius = pass.Operation == EdenErosionSequence.Kernel.Wind ? 2 : 3;
+            if (particle && _res <= 2 * radius + 1)
+                throw new InvalidOperationException("EDEN particle domain is too small.");
+
+            for (var slot=0;slot<DISPATCH_GROUP && _done<_work;slot++)
             {
-                var radius = pass.Operation == EdenErosionSequence.Kernel.Wind ? 2 : 3;
-                if (_res <= 2 * radius + 1) throw new InvalidOperationException("EDEN particle domain is too small.");
-                var batch = Math.Min(BATCH, _work - _done); var range = (uint)(_res - 2 * radius - 1);
-                for (var i = 0; i < batch; i++) _starts[i] = new Vector2Int(radius + (int)(NextRandom() % range), radius + (int)(NextRandom() % range));
-                _startsBuffer.SetData(_starts, 0, 0, batch);
-                _shader.SetInt("_ParticleCount", batch); _shader.SetInt("_Wind", radius == 2 ? 1 : 0);
-                _shader.SetBuffer(_clear, "_Accum", _accum); _outstanding = _accum; _shader.Dispatch(_clear, (n + 255) / 256, 1, 1);
-                _shader.SetBuffer(_particles, "_Height", _current); _shader.SetBuffer(_particles, "_Rules", _ruleBuffer);
-                _shader.SetBuffer(_particles, "_Response", _responseBuffer);
-                _shader.SetBuffer(_particles, "_Starts", _startsBuffer); _shader.SetBuffer(_particles, "_Accum", _accum);
-                _shader.Dispatch(_particles, (batch + 63) / 64, 1, 1);
-                _shader.SetBuffer(_apply, "_Height", _current); _shader.SetBuffer(_apply, "_Rules", _ruleBuffer);
-                _shader.SetBuffer(_apply, "_Accum", _accum); _shader.SetBuffer(_apply, "_Next", _next);
-                _outstanding = _next; _shader.Dispatch(_apply, (n + 255) / 256, 1, 1); _done += batch;
+                if (particle)
+                {
+                    var batch=Math.Min(BATCH,_work-_done);
+                    var range=(uint)(_res-2*radius-1);
+                    for (var i=0;i<batch;i++)
+                        _starts[i]=new Vector2Int(radius+(int)(NextRandom()%range),
+                            radius+(int)(NextRandom()%range));
+                    var starts=_startsBuffers[slot];
+                    starts.SetData(_starts,0,0,batch);
+                    _shader.SetInt("_ParticleCount",batch);
+                    _shader.SetInt("_Wind",radius==2?1:0);
+                    _shader.SetBuffer(_clear,"_Accum",_accum);
+                    _outstanding=_accum;
+                    _shader.Dispatch(_clear,(n+255)/256,1,1);
+                    _shader.SetBuffer(_particles,"_Height",_current);
+                    _shader.SetBuffer(_particles,"_Rules",_ruleBuffer);
+                    _shader.SetBuffer(_particles,"_Response",_responseBuffer);
+                    _shader.SetBuffer(_particles,"_Starts",starts);
+                    _shader.SetBuffer(_particles,"_Accum",_accum);
+                    _outstanding=_accum;
+                    _shader.Dispatch(_particles,(batch+63)/64,1,1);
+                    _shader.SetBuffer(_apply,"_Height",_current);
+                    _shader.SetBuffer(_apply,"_Rules",_ruleBuffer);
+                    _shader.SetBuffer(_apply,"_Accum",_accum);
+                    _shader.SetBuffer(_apply,"_Next",_next);
+                    _outstanding=_next;
+                    _shader.Dispatch(_apply,(n+255)/256,1,1);
+                    _done+=batch;
+                }
+                else
+                {
+                    var kernel=pass.Operation==EdenErosionSequence.Kernel.Terrace?_terrace
+                        :pass.Operation==EdenErosionSequence.Kernel.Smooth?_smooth:_sharpen;
+                    _shader.SetBuffer(kernel,"_Height",_current);
+                    _shader.SetBuffer(kernel,"_Rules",_ruleBuffer);
+                    _shader.SetBuffer(kernel,"_Next",_next);
+                    _shader.SetBuffer(kernel,"_Response",_responseBuffer);
+                    _outstanding=_next;
+                    _shader.Dispatch(kernel,(_res+7)/8,(_res+7)/8,1);
+                    _done++;
+                }
+                (_current,_next)=(_next,_current);
             }
-            else
-            {
-                var kernel = pass.Operation == EdenErosionSequence.Kernel.Terrace ? _terrace : pass.Operation == EdenErosionSequence.Kernel.Smooth ? _smooth : _sharpen;
-                _shader.SetBuffer(kernel, "_Height", _current); _shader.SetBuffer(kernel, "_Rules", _ruleBuffer); _shader.SetBuffer(kernel, "_Next", _next);
-                _shader.SetBuffer(kernel, "_Response", _responseBuffer);
-                _outstanding = _next; _shader.Dispatch(kernel, (_res + 7) / 8, (_res + 7) / 8, 1); _done++;
-            }
-            (_current, _next) = (_next, _current);
+
             try
             {
-                if (_done == _work) _current.GetData(_values, 0, 0, n); else _current.GetData(_sync, 0, 0, 1);
-                _outstanding = null;
+                if (_done==_work) _current.GetData(_values,0,0,n);
+                else _current.GetData(_sync,0,0,1);
+                _outstanding=null;
             }
-            catch { SynchronizationFailed = true; throw; }
-            _guard.Check("after EDEN dispatch");
-            if (_done == _work) _phase = Phase.ProjectPass;
+            catch { SynchronizationFailed=true; throw; }
+            _guard.Check("after EDEN dispatch group");
+            if (_done==_work) _phase=Phase.ProjectPass;
         }
 
         private void Project()
@@ -559,12 +641,18 @@ namespace Game.Editor.WorldEditorV2.Data
                 try { if (ReferenceEquals(_outstanding, _accum)) _outstanding.GetData(_intSync, 0, 0, 1); else _outstanding.GetData(_sync, 0, 0, 1); }
                 catch (Exception e) { SynchronizationFailed = true; UnityEngine.Debug.LogError("EDEN GPU drain failed: " + e.Message); }
             }
-            Release(ref _startsBuffer); Release(ref _accum); Release(ref _ruleBuffer); Release(ref _heightB); Release(ref _heightA);
+            if (_startsBuffers != null)
+            {
+                for (var i = 0; i < _startsBuffers.Length; i++) Release(ref _startsBuffers[i]);
+                _startsBuffers = null;
+            }
+            Release(ref _accum); Release(ref _ruleBuffer); Release(ref _heightB); Release(ref _heightA);
             Release(ref _responseBuffer);
             _outstanding = _current = _next = null; _baseline = _native = _previousPass = _lower = _upper = _mobility = _initial = _values = _sync = null;
             _types = _frozen = _hashScratch = _readScratch = _firstHash = null; _cellMobility = null; _datums = null;
             _rules = null; _starts = null; _intSync = null;
             _response = null; _hydraulicResponse = _windResponse = _terraceResponse = _smoothResponse = _sharpenResponse = _terraceTargets = null;
+            _cachedResponses = _nextResponses = null; _cachedValid = _nextValid = null;
         }
         private void Release(ref ComputeBuffer buffer)
         {

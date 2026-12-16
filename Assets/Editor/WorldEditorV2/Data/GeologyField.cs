@@ -94,18 +94,17 @@ namespace Game.Editor.WorldEditorV2.Data
             sample = default;
             if (!double.IsFinite(worldY) || Math.Abs(worldY) > 1000000d)
                 return false;
-            Span<double> weights = stackalloc double[GeologyDocument.MAX_PROVINCES];
-            if (!_provinces.TryGetWeights(worldX, worldZ, weights, out var dominantID))
+            Span<GeologyProvinceField.Contribution> entries = stackalloc GeologyProvinceField.Contribution[4];
+            if (!_provinces.TryGetContributions(worldX, worldZ, entries, out var count, out var dominantID))
                 return false;
             Response material = default;
-            for (var i = 0; i < _structures.Length; i++)
+            for (var i = 0; i < count; i++)
             {
-                var weight = weights[i];
-                if (weight == 0d) continue;
-                var local = SampleProvince(i, worldX, worldY, worldZ);
-                if (i == dominantID)
+                var entry = entries[i];
+                var local = SampleProvince(entry.ID, worldX, worldY, worldZ);
+                if (entry.ID == dominantID)
                     sample = local;
-                material = material.AddScaled(local.Material, weight);
+                material = material.AddScaled(local.Material, entry.Weight);
             }
             sample = sample.WithMaterial(material);
             return true;
