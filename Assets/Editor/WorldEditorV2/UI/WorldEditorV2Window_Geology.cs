@@ -37,7 +37,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool GeologyPreviewCurrent => !_geologyBlocked && RefinementCurrent
             && _geologyField != null && ReferenceEquals(_geologyField.Document,_geologyDraft)
             && ReferenceEquals(_geologyPreviewInput,_worldRefinement) && _geologyViews != null;
-        private Texture2D GeologyMapPreview => GeologyPreviewCurrent && _geologyView > 0
+        private Texture2D GeologyMapPreview => _showGeologyStructure ? StructureMapPreview : GeologyPreviewCurrent && _geologyView > 0
             ? _geologyViews[_geologyView-1] : RefinementMapPreview;
 
         private bool GeologyProvinceSelected => GeologyPreviewCurrent
@@ -78,6 +78,7 @@ namespace Game.Editor.WorldEditorV2.UI
         
         private void ReleaseGeology()
         {
+            ReleaseGeologyStructure();
             ClearGeologyViews();
             _geologyApplied = _geologyDraft = null;
             _geologyKey = _geologyHash = _geologyError = null;
@@ -94,6 +95,7 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 var key = AzgaarEnvironmentalFields.TerrainKey(_provider.SourcePath);
                 var document = GeologyStore.Open(_provider.Definition,key,out var hash);
+                if (_geologyKey != key) ReleaseGeologyStructure();
                 ClearGeologyViews();
                 _geologyKey = key;
                 _geologyHash = hash;
@@ -170,19 +172,23 @@ namespace Game.Editor.WorldEditorV2.UI
         
         private void GenerateGeology()
         {
-            if (_geologyBlocked || !RefinementCurrent || _geologyKey == null) return;
+            if (_geologyBlocked || !RefinementCurrent || _geologyKey == null || !StructureCurrent) return;
             if (_geologyDraft != null && !EditorUtility.DisplayDialog("Regenerate geology",
                 "Replace the draft province geometry and any staged province edit? The saved document is unchanged until Save.",
                 "Regenerate","Cancel")) return;
             var input = _worldRefinement;
             var settings = _geologySettings;
             var library = _geologyDraft;
+            var guide = _geologyStructure;
             QueueGeology(() =>
             {
+                if (!ReferenceEquals(guide,_geologyStructure) || !StructureCurrent
+                    || AzgaarEnvironmentalFields.TerrainKey(_provider.SourcePath) != _geologyKey)
+                    throw new InvalidOperationException("Structural guide or world source changed. Reopen the world and rebuild the guide.");
                 if (!RefinementCurrent || !ReferenceEquals(input,_worldRefinement)) return;
                 var document = library == null
-                    ? GeologyProvinceGenerator.Generate(_provider.Definition,_geologyKey,settings)
-                    : GeologyProvinceGenerator.Generate(_provider.Definition,library,settings);
+                    ? GeologyProvinceGenerator.Generate(_provider.Definition,_geologyKey,settings,guide)
+                    : GeologyProvinceGenerator.Generate(_provider.Definition,library,settings,guide);
                 BuildGeologyViews(document);
             });
         }
@@ -224,13 +230,19 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void GeologyClick(double x,double z,double metresPerPoint)
         {
+            if (_showGeologyStructure)
+            {
+                StructureClick(x,z,metresPerPoint);
+                return;
+            }
             if (!GeologyStage || !GeologyPreviewCurrent || IsBusy
                 || EditorApplication.isPlayingOrWillChangePlaymode || !_geologyDraft.Contains(x,z)) return;
             if (_geologyMoveAnchor && GeologyProvinceSelected)
             {
                 var p = _geologyProvinceEdit;
                 _geologyProvinceEdit = new GeologyDocument.Province(p.FormationID, x, p.Y, z,
-                    p.DipAzimuth, p.Dip, p.FoldAmplitude, p.FoldWavelength, p.Phase);
+                    p.DipAzimuth, p.Dip, p.FoldAmplitude, p.FoldWavelength, p.Phase,
+                    p.StructuralAzimuth, p.Elongation);
                 _geologyMoveAnchor = false;
                 Repaint();
                 return;
@@ -254,6 +266,11 @@ namespace Game.Editor.WorldEditorV2.UI
         
         private void DrawGeologyOverlay(Func<double,double,Vector2> project)
         {
+            if (_showGeologyStructure)
+            {
+                DrawStructureOverlay(project);
+                return;
+            }
             if (!GeologyPreviewCurrent || Event.current.type != EventType.Repaint) return;
             if (_geologyHasSample)
             {
@@ -288,8 +305,20 @@ namespace Game.Editor.WorldEditorV2.UI
         
         private void DrawGeologyHeader(float width)
         {
-            using (new EditorGUI.DisabledScope(!GeologyPreviewCurrent))
-                _geologyView = EditorGUILayout.Popup(_geologyView,GEOLOGY_VIEWS,GUILayout.Width(width));
+            var mode = GUILayout.Toolbar(_showGeologyStructure ? 1 : 0,
+                new[] { "Geological model", "Structural guide" },GUILayout.Width(width));
+            if (mode == 1 && !_showGeologyStructure) _geologyMoveAnchor = false;
+            _showGeologyStructure = mode == 1;
+            if (_showGeologyStructure)
+            {
+                using (new EditorGUI.DisabledScope(!StructureCurrent))
+                    _structureView = EditorGUILayout.Popup(_structureView,STRUCTURE_VIEWS,GUILayout.Width(width));
+            }
+            else
+            {
+                using (new EditorGUI.DisabledScope(!GeologyPreviewCurrent))
+                    _geologyView = EditorGUILayout.Popup(_geologyView,GEOLOGY_VIEWS,GUILayout.Width(width));
+            }
         }
         
         private bool GeologyButton(string label)
@@ -301,6 +330,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawGeologyControls()
         {
+            if (_showGeologyStructure) { DrawStructureControls(); return; }
             DrawInspectorHeading("Geological model");
             DrawInspectorMetric("Saved document",_geologyApplied == null ? "Not saved" : "Saved");
             if (_geologyBlocked)
@@ -323,14 +353,24 @@ namespace Game.Editor.WorldEditorV2.UI
                 var s = _geologySettings;
                 var seed = EditorGUILayout.IntField("Seed",s.Seed);
                 var spacing = EditorGUILayout.Slider("Province spacing (m)",s.ProvinceSpacing,5000f,20000f);
-                var elongation = EditorGUILayout.Slider("Elongation",s.Elongation,1f,4f);
-                var azimuth = EditorGUILayout.Slider("Structural azimuth",s.Azimuth,0f,359.99f);
+                var elongation = EditorGUILayout.Slider("Maximum elongation",s.Elongation,1f,4f);
+                var azimuth = EditorGUILayout.Slider("Fallback structural azimuth (°)",s.Azimuth,0f,359.99f);
                 var wavelength = EditorGUILayout.Slider("Warp wavelength (m)",s.WarpWavelength,2000f,20000f);
                 var limit = Mathf.Min(2000f,wavelength*.2f);
                 var warp = EditorGUILayout.Slider("Warp amplitude (m)",Mathf.Min(s.WarpAmplitude,limit),0f,limit);
                 var transition = EditorGUILayout.Slider("Transition width (m)",s.TransitionWidth,128f,512f);
                 _geologySettings = new GeologyDocument.Settings(seed,spacing,elongation,azimuth,warp,wavelength,transition);
-                if (GeologyButton("Generate geology")) GenerateGeology();
+                if (!StructureCurrent)
+                {
+                    GeologyCaption("Analyse the original heightmap in Structural guide before generating new provinces.");
+                    if (GeologyButton("Open structural guide"))
+                    {
+                        _showGeologyStructure = true;
+                        _geologyMoveAnchor = false;
+                    }
+                }
+                using (new EditorGUI.DisabledScope(!StructureCurrent))
+                    if (GeologyButton("Generate geology")) GenerateGeology();
                 if (_geologyDraft != null)
                 {
                     if (!_geologySettings.Equals(_geologyDraft.Applied))
@@ -400,6 +440,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 x = double.IsFinite(x) ? Math.Clamp(x, _geologyDraft.MinX, _geologyDraft.MinX + _geologyDraft.Width) : edit.X;
                 y = double.IsFinite(y) ? Math.Clamp(y, -100000d, 100000d) : edit.Y;
                 z = double.IsFinite(z) ? Math.Clamp(z, _geologyDraft.MinZ, _geologyDraft.MinZ + _geologyDraft.Depth) : edit.Z;
+                var structuralAzimuth = EditorGUILayout.Slider("Province axis (°)", edit.StructuralAzimuth,
+                    0f, Mathf.Max(359.99f, edit.StructuralAzimuth));
+                var elongation = EditorGUILayout.Slider("Province elongation", edit.Elongation, 1f, 4f);
                 var azimuth = EditorGUILayout.Slider("Dip azimuth (°)", edit.DipAzimuth, 0f, Mathf.Max(359.99f, edit.DipAzimuth));
                 var dip = EditorGUILayout.Slider("Dip (°)", edit.Dip, 0f, 80f);
                 var wavelength = EditorGUILayout.Slider("Fold wavelength (m)", edit.FoldWavelength, 250f, 20000f);
@@ -409,7 +452,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 amplitude = EditorGUILayout.Slider("Fold amplitude (m)", amplitude, 0f,
                     Mathf.Max(maxAmplitude, wavelength == edit.FoldWavelength ? edit.FoldAmplitude : 0f));
                 var phase = EditorGUILayout.Slider("Fold phase (cycles)", edit.Phase, 0f, .99999994f);
-                _geologyProvinceEdit = new GeologyDocument.Province(formationID, x, y, z, azimuth, dip, amplitude, wavelength, phase);
+                _geologyProvinceEdit = new GeologyDocument.Province(formationID, x, y, z, azimuth, dip, amplitude, wavelength, phase,
+                    structuralAzimuth, elongation);
 
                 var formation = _geologyDraft.GetFormation(formationID);
                 DrawInspectorMetric("Bedding intensity", $"{formation.BeddingIntensity:F2}");
@@ -507,6 +551,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawGeologyDiagnostics()
         {
+            if (_showGeologyStructure) { DrawStructureControls(); return; }
             DrawInspectorHeading("Geology diagnostics");
             GeologyCaption("Conceptual geology, not inferred actual rock. The approximately 128 m map can alias thin layers.");
             DrawInspectorMetric("Source key", _geologyKey ?? "Unavailable");
@@ -518,6 +563,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 var province = _geologyDraft.GetProvince(_geologySelectedProvince);
                 DrawInspectorMetric("Selected province", $"{_geologySelectedProvince + 1}: {_geologyDraft.GetFormation(province.FormationID).Name}");
                 DrawInspectorMetric("Province candidate", GeologyProvinceEditDirty ? "Unapplied" : "No pending edit");
+                DrawInspectorMetric("Province axis / elongation", $"{province.StructuralAzimuth:F1}° / {province.Elongation:F2}");
             }
             if (_geologyDraft != null)
             {
@@ -525,6 +571,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 var s = _geologyDraft.Applied;
                 DrawInspectorMetric("Generation", $"Seed {s.Seed}; spacing {s.ProvinceSpacing:F0} m; elongation {s.Elongation:F2}; azimuth {s.Azimuth:F1}°");
                 DrawInspectorMetric("Warp / wavelength / transition", $"{s.WarpAmplitude:F0} / {s.WarpWavelength:F0} / {s.TransitionWidth:F0} m");
+                DrawInspectorMetric("Boundary detail", $"{_geologyDraft.BoundaryDetail:F2}");
             }
             if (GeologyPreviewCurrent)
             {

@@ -4,23 +4,35 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal sealed class GeologyProvinceField
     {
-        private readonly double[] _anchorU, _anchorV;
-        private readonly double _sin, _cos, _inverseElongation;
+        private readonly struct Metric
+        {
+            internal readonly double Sin, Cos, InverseElongation, AnchorU, AnchorV;
+            internal Metric(GeologyDocument.Province p, double x, double z)
+            {
+                var a = p.StructuralAzimuth * Math.PI / 180d;
+                Sin = Math.Sin(a); Cos = Math.Cos(a); InverseElongation = 1d / p.Elongation;
+                AnchorU = (x * Sin + z * Cos) * InverseElongation;
+                AnchorV = x * Cos - z * Sin;
+            }
+            internal double DistanceSquared(double x, double z)
+            {
+                var u = (x * Sin + z * Cos) * InverseElongation - AnchorU;
+                var v = x * Cos - z * Sin - AnchorV;
+                return u * u + v * v;
+            }
+        }
+        private readonly Metric[] _metrics;
         internal GeologyDocument Document { get; }
 
         internal GeologyProvinceField(GeologyDocument document)
         {
             Document = document ?? throw new ArgumentNullException(nameof(document));
-            var radians = document.Applied.Azimuth * Math.PI / 180d;
-            _sin = Math.Sin(radians);
-            _cos = Math.Cos(radians);
-            _inverseElongation = 1d / document.Applied.Elongation;
-            _anchorU = new double[document.ProvinceCount];
-            _anchorV = new double[document.ProvinceCount];
-            for (var i = 0; i < document.ProvinceCount; i++)
+            _metrics = new Metric[document.ProvinceCount];
+            for (var i = 0; i < _metrics.Length; i++)
             {
                 var p = document.GetProvince(i);
-                Transform(p.X, p.Z, out _anchorU[i], out _anchorV[i]);
+                Transform(p.X, p.Z, out var x, out var z);
+                _metrics[i] = new Metric(p, x, z);
             }
         }
 
@@ -37,15 +49,24 @@ namespace Game.Editor.WorldEditorV2.Data
             return a + (b - a) * t;
         }
 
-        private void Transform(double worldX, double worldZ, out double u, out double v)
+        private void Transform(double worldX, double worldZ, out double x, out double z)
         {
             var s = Document.Applied;
-            var x = worldX - Document.MinX;
-            var z = worldZ - Document.MinZ;
+            x = worldX - Document.MinX;
+            z = worldZ - Document.MinZ;
             x += s.WarpAmplitude * Noise(z / s.WarpWavelength, 101);
             z += s.WarpAmplitude * Noise(x / s.WarpWavelength, 102);
-            u = (x * _sin + z * _cos) * _inverseElongation;
-            v = x * _cos - z * _sin;
+            if (Document.BoundaryDetail == 0f || s.WarpAmplitude == 0f) return;
+            // Secondary rotated shears add smaller-scale curvature without folding.
+            const double invSqrt2 = .7071067811865475244d;
+            var u = (x + z) * invSqrt2;
+            var v = (z - x) * invSqrt2;
+            var amplitude = s.WarpAmplitude * Document.BoundaryDetail;
+            var wavelength = s.WarpWavelength * .5d;
+            u += amplitude * Noise(v / wavelength, 103);
+            v += amplitude * Noise(u / wavelength, 104);
+            x = (u - v) * invSqrt2;
+            z = (u + v) * invSqrt2;
         }
 
         internal bool TryGetWeights(double worldX, double worldZ, Span<double> weights,
@@ -60,13 +81,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 weights.Slice(0, count).Clear();
                 return false;
             }
-            Transform(worldX, worldZ, out var u, out var v);
+            Transform(worldX, worldZ, out var x, out var z);
             var nearest = double.PositiveInfinity;
             for (var i = 0; i < count; i++)
             {
-                var du = u - _anchorU[i];
-                var dv = v - _anchorV[i];
-                var distance = du * du + dv * dv;
+                var distance = _metrics[i].DistanceSquared(x, z);
                 weights[i] = distance;
                 if (distance < nearest)
                 {
