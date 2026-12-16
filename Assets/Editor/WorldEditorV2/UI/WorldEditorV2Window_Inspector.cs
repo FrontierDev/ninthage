@@ -63,7 +63,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawInspectorHeader(float width)
         {
-            EditorGUILayout.LabelField($"{(int)_selectedStage + 1}. {STAGE_NAMES[(int)_selectedStage]}",
+            EditorGUILayout.LabelField($"{System.Array.IndexOf(STAGE_ORDER, _selectedStage) + 1}. {STAGE_NAMES[(int)_selectedStage]}",
                 EditorStyles.boldLabel, GUILayout.Width(width));
             EditorGUILayout.LabelField(StageStateText(GetStageState(_selectedStage)), EditorStyles.miniLabel);
             using (new EditorGUI.DisabledScope(IsBusy))
@@ -174,6 +174,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     : DequantisationStage ? _dequantisationError : _coastError,
                 PipelineStage.TerrainFeatures => _featureError,
                 PipelineStage.Hydrology => _hydrologyError,
+                PipelineStage.Refinement => _refinementError,
                 _ => null
             };
             if (!string.IsNullOrEmpty(stageError)) EditorGUILayout.HelpBox(stageError, MessageType.Error);
@@ -208,6 +209,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     case PipelineStage.Reconstruct: DrawReconstructionControls(); break;
                     case PipelineStage.TerrainFeatures: DrawTerrainFeatureControls(); break;
                     case PipelineStage.Hydrology: DrawHydrologyControls(); break;
+                    case PipelineStage.Refinement: DrawRefinementControls(); break;
                     default:
                         EditorGUILayout.HelpBox(GetStageState(_selectedStage) == StageState.Locked
                             ? "Complete the preceding stages first." : "This stage has not been implemented.", MessageType.Info);
@@ -226,6 +228,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Reconstruct: DrawReconstructionDiagnostics(); break;
                 case PipelineStage.TerrainFeatures: DrawTerrainFeatureDiagnostics(); break;
                 case PipelineStage.Hydrology: DrawHydrologyDiagnostics(); return;
+                case PipelineStage.Refinement: DrawRefinementDiagnostics(); return;
                 default:
                     EditorGUILayout.HelpBox("No result for this stage.", MessageType.Info);
                     break;

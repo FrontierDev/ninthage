@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending;
+            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending || _refinementPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -56,12 +56,14 @@ namespace Game.Editor.WorldEditorV2.UI
         private float _minHeight, _maxHeight = 100f, _seaLevel, _contourInterval;
         private Rect _viewportRect;
 
-        private enum PipelineStage { Import, Align, Reconstruct, TerrainFeatures, Hydrology, Erosion, Refinement, Final }
+        private enum PipelineStage { Import = 0, Align = 1, Reconstruct = 2, TerrainFeatures = 3, Hydrology = 4, Erosion = 5, Refinement = 6, Final = 7 }
         private enum StageState { Required, Ready, Complete, Locked, NotImplemented }
+        private static readonly PipelineStage[] STAGE_ORDER = { PipelineStage.Import, PipelineStage.Align, PipelineStage.Reconstruct,
+            PipelineStage.TerrainFeatures, PipelineStage.Hydrology, PipelineStage.Refinement, PipelineStage.Erosion, PipelineStage.Final };
 
         private static readonly string[] STAGE_NAMES =
         {
-            "Import", "Align fields", "Reconstruct", "Terrain features", "Hydrology", "Multiscale erosion", "Refinement", "Final heightfield"
+            "Import", "Align fields", "Reconstruct", "Terrain features", "Hydrology", "Multiscale erosion", "Geometric refinement", "Final heightfield"
         };
         private static readonly string[] STAGE_DESCRIPTIONS =
         {
@@ -71,7 +73,7 @@ namespace Game.Editor.WorldEditorV2.UI
             "Author persistent geographical feature geometry without modifying terrain.",
             "Establish drainage directions, accumulated flow and major valleys.",
             "Develop landforms through successive hydraulic erosion, thermal weathering and deposition.",
-            "Introduce finer-scale terrain morphology without losing the underlying geography.",
+            "Apply bounded geometric refinement to the complete native terrace reconstruction.",
             "Inspect and approve the resulting heightfield, including eventual player-scale 3D preview."
         };
         [SerializeField] private PipelineStage _selectedStage;
@@ -91,6 +93,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     : _featureDocument != null ? StageState.Complete : StageState.Ready;
                 case PipelineStage.Hydrology: return !ResamplingCurrent ? StageState.Locked
                     : HydrologyCurrent ? StageState.Complete : StageState.Ready;
+                case PipelineStage.Refinement: return RefinementCurrent ? StageState.Complete : RefinementParentKey != null ? StageState.Ready : StageState.Locked;
+                case PipelineStage.Erosion: return RefinementCurrent ? StageState.NotImplemented : StageState.Locked;
                 default: return StageState.Locked;
             }
         }
@@ -130,14 +134,14 @@ namespace Game.Editor.WorldEditorV2.UI
                         GUILayout.Space(8f);
                         for (var i = start; i < Mathf.Min(start + columns, STAGE_NAMES.Length); i++)
                         {
-                            var stage = (PipelineStage)i;
+                            var stage = STAGE_ORDER[i];
                             var state = GetStageState(stage);
                             var style = new GUIStyle(GUI.skin.button)
                             {
                                 wordWrap = true, alignment = TextAnchor.MiddleCenter, fontSize = 11
                             };
                             var selected = _selectedStage == stage;
-                            var label = new GUIContent($"{i + 1}. {STAGE_NAMES[i]}\n{StageStateText(state)}", STAGE_DESCRIPTIONS[i]);
+                            var label = new GUIContent($"{i + 1}. {STAGE_NAMES[(int)stage]}\n{StageStateText(state)}", STAGE_DESCRIPTIONS[(int)stage]);
                             if (GUILayout.Toggle(selected, label, style, GUILayout.Width(width), GUILayout.Height(44f)) && !selected)
                                 SelectStage(stage);
                             if (i + 1 < Mathf.Min(start + columns, STAGE_NAMES.Length)) GUILayout.Space(4f);
@@ -172,6 +176,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void OnDisable()
         {
+            _refinementPending = false;
             _importPending = false;
             _maskImportPending = false;
             _alignmentPending = false;
@@ -566,7 +571,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var collapsed = width < 760f;
             var stacked = width < 560f;
             var inspectorWidth = stacked ? Mathf.Max(1f, width - 8f)
-                : (TerrainFeatureStage || HydrologyStage || EnvironmentStage) ? (compact ? 300f : 380f)
+                : (TerrainFeatureStage || HydrologyStage || EnvironmentStage || RefinementStage) ? (compact ? 300f : 380f)
                 : compact ? 280f : 320f;
             if (collapsed)
             {
@@ -618,7 +623,8 @@ namespace Game.Editor.WorldEditorV2.UI
                         HydrologyStage && ShowingMorphology ? MorphologyOverlay
                             : HydrologyStage && ShowingValleys ? ValleyOverlay
                             : _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
-                        EnvironmentStage ? EnvironmentMapPreview
+                        RefinementStage ? RefinementMapPreview
+                            : EnvironmentStage ? EnvironmentMapPreview
                             : HydrologyStage ? HydrologyMapPreview
                             : TerrainFeatureStage ? TerrainFeatureMapPreview
                             : ResamplingStage ? ResamplingMapPreview

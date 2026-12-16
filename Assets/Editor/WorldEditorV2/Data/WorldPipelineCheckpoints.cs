@@ -19,6 +19,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private static readonly int[] DERIVED_VERSIONS = { 1, 1, 2, 1, 2, 4 };
         private const long MAX_DERIVED_BYTES = 4L * 1024L * 1024L * 1024L;
         private const int FORMAT = 1;
+        private const int REFINEMENT_VERSION = 1;
+        private const string REFINEMENT_POINTER = "refinement.bin";
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
         // Slot 5 versions 1–3 were retired summit records; 4 is drainage.
@@ -29,6 +31,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private List<Entry> _entries = new();
         private int _prefix;
         private bool _indexValid = true;
+        private bool _refinementTransactionActive;
+        internal long RefinementAvailableBytes => new DriveInfo(Path.GetPathRoot(_root)).AvailableFreeSpace;
+        internal static long RefinementMaxFiles => MAX_FILES;
         internal string Warning { get; private set; }
         internal string AlignmentKey => _prefix > 0 ? _entries[0].ID : "";
         internal string LastTerrainKey => _prefix > 0 ? _entries[Math.Min(_prefix - 1, LOCAL_CONDITIONING)].ID : "";
@@ -279,8 +284,14 @@ namespace Game.Editor.WorldEditorV2.Data
             if (entry.Version != VERSIONS[stage])
                 throw new InvalidDataException("Checkpoint algorithm or format version changed.");
             var directory = StagePath(stage, entry.ID);
+            VerifyDirectory(directory, entry.Digest);
+            return directory;
+        }
+
+        private static void VerifyDirectory(string directory, string digest)
+        {
             var catalog = Path.Combine(directory, "catalog.bin");
-            if (HashFile(catalog) != entry.Digest) throw new InvalidDataException("Checkpoint catalog checksum mismatch.");
+            if (HashFile(catalog) != digest) throw new InvalidDataException("Checkpoint catalog checksum mismatch.");
             ReadFile(catalog, reader =>
             {
                 var count = reader.ReadInt32();
@@ -301,7 +312,6 @@ namespace Game.Editor.WorldEditorV2.Data
                     || Directory.GetDirectories(directory).Length != 0)
                     throw new InvalidDataException("Checkpoint directory does not match catalog.");
             });
-            return directory;
         }
 
         private string DataKey(int stage)
@@ -383,10 +393,20 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private void Commit(Transaction transaction)
         {
-            var files = Directory.GetFiles(transaction.DirectoryPath);
+            var digest = SealDirectory(transaction.DirectoryPath);
+            var next = _entries.GetRange(0, transaction.Stage);
+            next.Add(new Entry { ID = transaction.ID, Version = VERSIONS[transaction.Stage], Digest = digest });
+            WriteIndex(next);
+            _entries = next; _prefix = next.Count; _indexValid = true; Warning = null; RetiredFeatureKey = null;
+        }
+
+        private static string SealDirectory(string directory)
+        {
+            var files = Directory.GetFiles(directory);
             Array.Sort(files, StringComparer.Ordinal);
-            if (files.Length == 0 || files.Length > MAX_FILES) throw new IOException("Invalid checkpoint file count.");
-            var catalog = Path.Combine(transaction.DirectoryPath, "catalog.bin");
+            if (files.Length == 0 || files.Length > MAX_FILES || !File.Exists(Path.Combine(directory, "state.bin"))
+                || Directory.GetDirectories(directory).Length != 0) throw new IOException("Invalid checkpoint directory contents.");
+            var catalog = Path.Combine(directory, "catalog.bin");
             WriteFile(catalog, writer =>
             {
                 writer.Write(files.Length);
@@ -397,10 +417,93 @@ namespace Game.Editor.WorldEditorV2.Data
                     writer.Write(Path.GetFileName(path)); writer.Write(new FileInfo(path).Length); writer.Write(HashFile(path));
                 }
             });
-            var next = _entries.GetRange(0, transaction.Stage);
-            next.Add(new Entry { ID = transaction.ID, Version = VERSIONS[transaction.Stage], Digest = HashFile(catalog) });
-            WriteIndex(next);
-            _entries = next; _prefix = next.Count; _indexValid = true; Warning = null; RetiredFeatureKey = null;
+            return HashFile(catalog);
+        }
+
+        private static bool ValidID(string id) => id != null && id.Length == 32
+            && Guid.TryParseExact(id, "N", out var value) && value.ToString("N") == id;
+
+        private void ValidateRefinementParent(string parent)
+        {
+            if (parent == null || parent.Length != 65 || parent[32] != ':'
+                || !ValidID(parent.Substring(0, 32)) || !ValidID(parent.Substring(33)))
+                throw new ArgumentException("Invalid refinement parent identity.", nameof(parent));
+            if (_prefix <= LOCAL_CONDITIONING || parent.Substring(0, 32) != LastTerrainKey)
+                throw new InvalidOperationException("Refinement parent is not available.");
+        }
+
+        private string RefinementPath(string id) => Path.Combine(_root, "r_" + id);
+
+        internal sealed class RefinementTransaction : IDisposable
+        {
+            private readonly WorldPipelineCheckpoints _owner;
+            private readonly string _parent;
+            internal readonly string ID;
+            internal string DirectoryPath { get; }
+            private bool _committed, _disposed;
+
+            internal RefinementTransaction(WorldPipelineCheckpoints owner, string parent)
+            {
+                _owner = owner; _parent = parent; ID = Guid.NewGuid().ToString("N");
+                DirectoryPath = owner.RefinementPath(ID);
+                Directory.CreateDirectory(DirectoryPath);
+            }
+
+            internal void Commit(Action<BinaryWriter> write)
+            {
+                if (_disposed || _committed) throw new InvalidOperationException("Refinement transaction is no longer writable.");
+                try
+                {
+                    WriteFile(Path.Combine(DirectoryPath, "state.bin"), write);
+                    var digest = SealDirectory(DirectoryPath);
+                    _owner.ReplaceFile(REFINEMENT_POINTER, writer =>
+                    { writer.Write(REFINEMENT_VERSION); writer.Write(_parent); writer.Write(ID); writer.Write(digest); });
+                    _committed = true;
+                }
+                finally { EditorUtility.ClearProgressBar(); }
+            }
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true; _owner._refinementTransactionActive = false;
+                if (!_committed) DeleteOwnedDirectory(DirectoryPath);
+            }
+        }
+
+        internal RefinementTransaction BeginRefinement(string parentKey)
+        {
+            ValidateRefinementParent(parentKey);
+            if (_refinementTransactionActive) throw new InvalidOperationException("A refinement transaction is already active.");
+            var transaction = new RefinementTransaction(this, parentKey);
+            _refinementTransactionActive = true;
+            return transaction;
+        }
+
+        private bool ReadRefinementPointer(out int version, out string parent, out string id, out string digest)
+        {
+            var path = Path.Combine(_root, REFINEMENT_POINTER);
+            var v = 0; string p = null, i = null, h = null;
+            if (!File.Exists(path)) { version = 0; parent = id = digest = null; return false; }
+            ReadFile(path, reader =>
+            {
+                v = reader.ReadInt32(); p = ReadDerivedHeaderString(reader, 65);
+                i = ReadDerivedHeaderString(reader, 32); h = ReadDerivedHeaderString(reader, 64);
+            });
+            if (p == null || p.Length != 65 || p[32] != ':' || !ValidID(p.Substring(0, 32))
+                || !ValidID(p.Substring(33)) || !ValidID(i) || h == null || h.Length != 64)
+                throw new InvalidDataException("Invalid refinement checkpoint pointer.");
+            foreach (var c in h) if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f'))
+                throw new InvalidDataException("Invalid refinement checkpoint digest.");
+            version = v; parent = p; id = i; digest = h; return true;
+        }
+
+        internal string OpenRefinement(string parentKey, out string generationID)
+        {
+            ValidateRefinementParent(parentKey); generationID = null;
+            if (!ReadRefinementPointer(out var version, out var parent, out var id, out var digest)
+                || version != REFINEMENT_VERSION || parent != parentKey) return null;
+            var path = RefinementPath(id); VerifyDirectory(path, digest); generationID = id; return path;
         }
 
         internal void SaveView(Action<BinaryWriter> write) => ReplaceFile("view.bin", write);
@@ -423,9 +526,26 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 var keep = new HashSet<string>(StringComparer.Ordinal);
                 for (var i = 0; i < _entries.Count; i++) keep.Add(StagePath(i, _entries[i].ID));
+                var keepRefinement = (string)null; var pruneRefinement = !_refinementTransactionActive;
+                if (pruneRefinement)
+                {
+                    try
+                    {
+                        if (ReadRefinementPointer(out var version, out _, out var id, out _))
+                        {
+                            if (version != REFINEMENT_VERSION) throw new InvalidDataException("Unsupported refinement pointer version.");
+                            keepRefinement = RefinementPath(id);
+                        }
+                    }
+                    catch (Exception exception) { pruneRefinement = false; Debug.LogWarning("Refinement checkpoint cleanup skipped: " + exception.Message); }
+                }
                 foreach (var path in Directory.GetDirectories(_root))
                 {
                     var name = Path.GetFileName(path);
+                    if (pruneRefinement && name.Length == 34 && name.StartsWith("r_", StringComparison.Ordinal)
+                        && ValidID(name.Substring(2)) && path != keepRefinement
+                        && (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0)
+                    { DeleteOwnedDirectory(path); continue; }
                     if (name.Length != 35 || name[0] != 's' || name[1] < '0' || name[1] > '9'
                         || name[2] != '_' || !Guid.TryParseExact(name.Substring(3), "N", out _)
                         || keep.Contains(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;

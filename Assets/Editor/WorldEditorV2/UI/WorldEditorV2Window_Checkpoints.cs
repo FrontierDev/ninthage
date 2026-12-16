@@ -54,6 +54,9 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OpenPipelineCheckpoints()
         {
             ClosePipelineCheckpoints();
+            var refinementDefaults = NativeTerrainRefinement.Settings.Default;
+            _refinementStrength = refinementDefaults.Strength; _refinementRadius = refinementDefaults.Radius;
+            _refinementDisplacement = refinementDefaults.MaximumDisplacement;
             var coastalDefaults = CoastalMorphology.DEFAULT_SETTINGS;
             _coastalSandy = coastalDefaults.Sandy; _coastalSheltered = coastalDefaults.Sheltered;
             _coastalRocky = coastalDefaults.Rocky; _coastalInland = coastalDefaults.Inland;
@@ -70,6 +73,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ClosePipelineCheckpoints()
         {
+            ReleaseWorldRefinement();
             ReleaseRunoff();
             Array.Clear(_derivedIDs, 0, _derivedIDs.Length);
             Array.Clear(_derivedStatus, 0, _derivedStatus.Length);
@@ -194,6 +198,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         _runoffFields = result; _runoffViews = views;
                     }, ReleaseRunoff);
                 RestoreDerivedPipeline();
+                RestoreWorldRefinement();
             }
             finally
             {

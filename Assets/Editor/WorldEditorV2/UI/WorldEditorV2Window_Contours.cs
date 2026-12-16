@@ -74,6 +74,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseTerrainContours()
         {
+            ReleaseWorldRefinement();
             CloseNativeTerracePreview();
             _derivedIDs[3] = null; _derivedIDs[4] = null; _derivedIDs[5] = null;
             _derivedStatus[3] = null; _derivedStatus[4] = null; _derivedStatus[5] = null;
@@ -355,6 +356,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     Array.Copy(views, 0, combined, TerrainContours.VIEW_COUNT, views.Length);
                     var id = SaveDerived(WorldPipelineCheckpoints.DerivedStage.Expansion, result.ResultBytes, pixels.Length,
                         writer => result.WriteCheckpoint(writer, pixels));
+                    ReleaseWorldRefinement();
                     CloseNativeTerracePreview();
                     var old = _contourViews;
                     _contourViews = combined;
@@ -493,6 +495,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     Array.Copy(views, 0, combined, retained, views.Length);
                     var id = SaveDerived(WorldPipelineCheckpoints.DerivedStage.Terraces, result.ResultBytes, pixels.Length,
                         writer => result.WriteCheckpoint(writer, pixels));
+                    ReleaseWorldRefinement();
                     CloseNativeTerracePreview();
                     var old = _contourViews;
                     _contourViews = combined;
