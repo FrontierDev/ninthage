@@ -16,6 +16,13 @@ namespace Game.Editor.WorldEditorV2.UI
         private NativeTerraceSurface _surface;
         private WorldHydraulicErosion _hydraulic;
         internal bool IsHydraulic => _hydraulic != null;
+        private WorldTerrainRefinement _edenInput;
+        private float[] _edenBefore, _edenAfter;
+        private byte[] _edenTypes;
+        private int _edenX, _edenZ, _edenSide;
+        private float _edenScale;
+        private NativeEdenErosion.Settings _edenSettings;
+        internal bool IsEden => _edenInput != null;
         private NativeTerrainRefinement _refinement;
         private NativeTerrainRefinement.Settings? _appliedRefinement;
         private float _refinementStrength = NativeTerrainRefinement.Settings.Default.Strength;
@@ -101,6 +108,24 @@ namespace Game.Editor.WorldEditorV2.UI
             catch { window.Close(); if (window != null) DestroyImmediate(window); throw; }
         }
 
+        internal static NativeTerracePreviewWindow OpenEden(WorldEditorV2Window owner, WorldTerrainRefinement input,
+            int cell, int x, int z, int side, NativeEdenErosion.Settings settings, float scale,
+            float[] before, float[] after, byte[] types, Func<bool> isCurrent)
+        {
+            var window = CreateInstance<NativeTerracePreviewWindow>();
+            try
+            {
+                window._owner = owner; window._edenInput = input; window._proposal = input.Input;
+                window._surface = new NativeTerraceSurface(window._proposal); window._cell = cell;
+                window._edenX = x; window._edenZ = z; window._edenSide = side; window._edenSettings = settings;
+                window._edenScale = scale; window._edenBefore = before; window._edenAfter = after; window._edenTypes = types;
+                window._generation = input.GenerationID; window._isCurrent = isCurrent;
+                window.titleContent = new GUIContent("EDEN profile preview"); window.minSize = new Vector2(720f, 480f);
+                window.Initialize(); window.Show(); return window;
+            }
+            catch { window.Close(); if (window != null) DestroyImmediate(window); throw; }
+        }
+
         private void Initialize()
         {
             var shader = Shader.Find("Universal Render Pipeline/Lit");
@@ -128,7 +153,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var spacing = _surface.Grid.Spacing;
             var extent = 512;
             if (1024 / spacing + 1 <= 513) extent = 1024;
-            Rebuild(extent);
+            Rebuild(IsEden ? (_edenSide - 1) * spacing : extent);
         }
 
         private static void DestroyMesh(Mesh mesh)
@@ -160,15 +185,20 @@ namespace Game.Editor.WorldEditorV2.UI
         private void Rebuild(int extent, NativeTerrainRefinement.Settings? refinement = null)
         {
             var m = _proposal.Input.Input.Morphology; var grid = _surface.Grid;
-            var cellsX = Math.Min(m.Width, extent / TerrainMorphology.CELL_SIZE);
-            var cellsZ = Math.Min(m.Depth, extent / TerrainMorphology.CELL_SIZE);
-            var cx0 = Math.Clamp(_cell % m.Width - cellsX / 2, 0, m.Width - cellsX);
-            var cz0 = Math.Clamp(_cell / m.Width - cellsZ / 2, 0, m.Depth - cellsZ);
             var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
-            var x = cx0 * k; var z = cz0 * k;
-            var width = cellsX * k + 1; var depth = cellsZ * k + 1;
+            var cellsX = 0; var cellsZ = 0; var cx0 = 0; var cz0 = 0;
+            var x = _edenX; var z = _edenZ; var width = _edenSide; var depth = _edenSide;
+            if (!IsEden)
+            {
+                cellsX = Math.Min(m.Width, extent / TerrainMorphology.CELL_SIZE);
+                cellsZ = Math.Min(m.Depth, extent / TerrainMorphology.CELL_SIZE);
+                cx0 = Math.Clamp(_cell % m.Width - cellsX / 2, 0, m.Width - cellsX);
+                cz0 = Math.Clamp(_cell / m.Width - cellsZ / 2, 0, m.Depth - cellsZ);
+                x = cx0 * k; z = cz0 * k; width = cellsX * k + 1; depth = cellsZ * k + 1;
+            }
             var count = checked(width * depth);
-            var original = new float[count]; var proposed = new float[count]; var types = new byte[count];
+            var original = IsEden ? _edenBefore : new float[count]; var proposed = IsEden ? _edenAfter : new float[count];
+            var types = IsEden ? _edenTypes : new byte[count];
             var refined = refinement.HasValue ? new float[count] : null;
             if (IsHydraulic)
             {
@@ -178,11 +208,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 for (var p = 0; p < count; p++)
                     if (types[p] != otherTypes[p]) throw new InvalidOperationException("Hydraulic preview classes differ from refinement.");
             }
-            else if (refinement.HasValue) _refinement.ReadRegion(x, z, width, depth, refinement.Value, original, proposed, refined, types);
-            else _surface.ReadRegion(x, z, width, depth, original, proposed, types);
-            var metrics = IsHydraulic ? new Metrics { X = x, Z = z, Width = width, Depth = depth }
+            else if (!IsEden && refinement.HasValue) _refinement.ReadRegion(x, z, width, depth, refinement.Value, original, proposed, refined, types);
+            else if (!IsEden) _surface.ReadRegion(x, z, width, depth, original, proposed, types);
+            var metrics = IsHydraulic || IsEden ? new Metrics { X = x, Z = z, Width = width, Depth = depth }
                 : Measure(original, proposed, types, x, z, width, depth, cellsX, cellsZ, cx0, cz0, k);
-            var refinementMetrics = IsHydraulic ? MeasureRefinement(original, proposed, types, x, z, width, depth, k)
+            var refinementMetrics = IsHydraulic || IsEden ? MeasureRefinement(original, proposed, types, x, z, width, depth, k)
                 : refined == null ? null : MeasureRefinement(proposed, refined, types, x, z, width, depth, k);
             double min = double.PositiveInfinity, max = double.NegativeInfinity;
             for (var i = 0; i < count; i++)
@@ -416,6 +446,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OnDisable()
         {
             _isCurrent = null; _owner = null; _proposal = null; _surface = null; _refinement = null; _hydraulic = null;
+            _edenInput = null; _edenBefore = _edenAfter = null; _edenTypes = null;
             DestroyMesh(_refinedMesh); _refinedMesh = null; _appliedRefinement = null; _refinementMetrics = null;
             DestroyMesh(_originalMesh); DestroyMesh(_proposedMesh);
             DestroyMesh(_referenceMesh); _referenceMesh = null;
@@ -447,13 +478,13 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (extent / spacing + 1 <= 513) { extents.Add(extent); labels.Add($"{extent} m"); }
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             var selected = extents.IndexOf(_extent);
-            var choice = EditorGUILayout.Popup(selected, labels.ToArray(), EditorStyles.toolbarPopup, GUILayout.Width(100f));
-            if (choice != selected && choice >= 0)
+            var choice = IsEden ? selected : EditorGUILayout.Popup(selected, labels.ToArray(), EditorStyles.toolbarPopup, GUILayout.Width(100f));
+            if (!IsEden && choice != selected && choice >= 0)
             {
                 try { Rebuild(extents[choice], _appliedRefinement); }
                 catch (Exception e) { _error = e.Message; }
             }
-            _view = (PreviewSurface)GUILayout.Toolbar((int)_view, IsHydraulic ? new[] { "Refined input", "Hydraulic result" }
+            _view = (PreviewSurface)GUILayout.Toolbar((int)_view, IsEden ? new[] { "Refined input", "EDEN result" } : IsHydraulic ? new[] { "Refined input", "Hydraulic result" }
                 : _refinedMesh == null ? new[] { "Original", "Reconstructed" } : new[] { "Original", "Reconstructed", "Refined" }, EditorStyles.toolbarButton);
             if (GUILayout.Button("Reset view", EditorStyles.toolbarButton, GUILayout.Width(85f))) ResetCamera(_previewAspect);
             EditorGUILayout.EndHorizontal();
@@ -508,6 +539,19 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawMetrics()
         {
             var m = _metrics; var grid = _surface.Grid;
+            if (IsEden)
+            {
+                var r = _refinementMetrics;
+                EditorGUILayout.LabelField($"Selected cell {_cell}", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("Refinement generation", _generation);
+                EditorGUILayout.LabelField($"Profile: {_edenSettings.Profile}; seed {_edenSettings.Seed}; {_edenSettings.ParticlePercent}% particles", EditorStyles.wordWrappedLabel);
+                EditorGUILayout.LabelField($"Spacing {grid.Spacing} m; extent {_extent} m; normalization {_edenScale:F1} m", EditorStyles.wordWrappedLabel);
+                EditorGUILayout.LabelField($"Changed land vertices: {r.Changed:N0}");
+                EditorGUILayout.LabelField($"Mean / max lower / raise: {r.MeanAbsChange:F3} / {r.MaxLowering:F3} / {r.MaxRaising:F3} m", EditorStyles.wordWrappedLabel);
+                EditorGUILayout.LabelField($"Gentle before / after: {r.AllGentleBefore:F3} / {r.AllGentleAfter:F3} km²", EditorStyles.wordWrappedLabel);
+                EditorGUILayout.HelpBox("Unsaved regional experiment; no GPU dispatch in preview.", MessageType.None);
+                return;
+            }
             if (IsHydraulic)
             {
                 var r = _refinementMetrics;

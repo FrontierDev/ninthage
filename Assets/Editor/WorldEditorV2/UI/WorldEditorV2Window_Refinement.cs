@@ -27,6 +27,8 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseWorldRefinement()
         {
+            CancelEden("Refinement released"); ClearEdenGate();
+            if (_nativeTerracePreview != null && _nativeTerracePreview.IsEden) CloseNativeTerracePreview();
             ReleaseWorldHydraulicErosion();
             _worldRefinement?.Dispose(); _worldRefinement = null;
             if (_refinementPreview != null) DestroyImmediate(_refinementPreview);
@@ -81,7 +83,8 @@ namespace Game.Editor.WorldEditorV2.UI
             if (IsBusy || parentKey == null || EditorApplication.isPlayingOrWillChangePlaymode) return;
             var parent = _terraces; var settings = RefinementDraft;
             var features = _featureDocument; var overrides = _treatmentOverrides; var token = ++_actionToken;
-            _refinementPending = true; _viewport?.CancelInteraction(); CloseNativeTerracePreview();
+            _refinementPending = true; _viewport?.CancelInteraction();
+            if (_nativeTerracePreview != null && !_nativeTerracePreview.IsEden) CloseNativeTerracePreview();
             EditorApplication.delayCall += () =>
             {
                 if (this == null || token != _actionToken) return;
@@ -108,6 +111,8 @@ namespace Game.Editor.WorldEditorV2.UI
                             throw new InvalidOperationException("Refinement parent changed during the build.");
                         features.EnsureUnchangedForTreatment(); overrides.EnsureUnchanged();
                         transaction.Commit(writer => result.WriteCheckpoint(writer, heights, types));
+                        CancelEden("Refinement replaced"); ClearEdenGate();
+                        if (_nativeTerracePreview != null && _nativeTerracePreview.IsEden) CloseNativeTerracePreview();
                         ReleaseWorldHydraulicErosion();
                         var old = _worldRefinement; var oldPreview = _refinementPreview;
                         _worldRefinement = result; _refinementPreview = preview; result = null; preview = null;

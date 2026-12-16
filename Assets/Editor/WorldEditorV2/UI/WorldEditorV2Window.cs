@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending || _refinementPending || _hydraulicPending;
+            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending || _refinementPending || _hydraulicPending || _edenPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -177,6 +177,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void OnDisable()
         {
+            CancelEden("Window closed"); ClearEdenGate();
             CancelHydraulicOperation("Window closed");
             EditorApplication.playModeStateChanged -= HydraulicPlayModeChanged;
             ClearHydraulicDiagnosticGate();
@@ -628,7 +629,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         HydrologyStage && ShowingMorphology ? MorphologyOverlay
                             : HydrologyStage && ShowingValleys ? ValleyOverlay
                             : _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
-                        ErosionStage ? HydraulicMapPreview
+                        EdenStage ? RefinementMapPreview : ErosionStage ? HydraulicMapPreview
                             : RefinementStage ? RefinementMapPreview
                             : EnvironmentStage ? EnvironmentMapPreview
                             : HydrologyStage ? HydrologyMapPreview

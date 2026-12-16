@@ -1,0 +1,429 @@
+using System;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using UnityEditor;
+using UnityEngine;
+
+namespace Game.Editor.WorldEditorV2.Data
+{
+    internal sealed class NativeEdenErosion : IDisposable
+    {
+        internal readonly struct Settings
+        {
+            internal readonly EdenErosionProfile.Kind Profile;
+            internal readonly int Seed, Extent, ParticlePercent;
+            internal readonly float MaximumLowering, MaximumRaising;
+            internal Settings(EdenErosionProfile.Kind profile, int seed, int extent, int particlePercent, float maximumLowering, float maximumRaising)
+            {
+                if (!Enum.IsDefined(typeof(EdenErosionProfile.Kind), profile)
+                    || (extent != 512 && extent != 1024 && extent != 2048 && extent != 4096)
+                    || particlePercent < 1 || particlePercent > 100 || !float.IsFinite(maximumLowering)
+                    || maximumLowering < 0f || maximumLowering > 64f || !float.IsFinite(maximumRaising)
+                    || maximumRaising < 0f || maximumRaising > 64f) throw new ArgumentOutOfRangeException(nameof(profile));
+                Profile = profile; Seed = seed; Extent = extent; ParticlePercent = particlePercent;
+                MaximumLowering = maximumLowering; MaximumRaising = maximumRaising;
+            }
+            internal static Settings Default => new(EdenErosionProfile.Kind.MountainSlope, 1, 2048, 10, 32f, 16f);
+        }
+
+        internal const int MAX_RESOLUTION = 1025, BATCH = 256;
+        internal readonly int X, Z, Side;
+        internal readonly Settings Applied;
+        internal readonly WorldTerrainRefinement Input;
+        internal float HeightScale => _heightScale;
+        internal int CreatedBuffers { get; private set; }
+        internal long GpuBytes { get; private set; }
+        internal bool SynchronizationFailed { get; private set; }
+        internal string ProgressText => $"Pass {_passIndex + 1}/{_passes.Length}: {_passes[Math.Min(_passIndex, _passes.Length - 1)].Operation}, {_res} samples, {_done}/{_work}; {_watch.Elapsed.TotalSeconds:F1}s";
+        internal string DiagnosticReport { get; private set; }
+        private enum Phase { PreparePass, Dispatch, ProjectPass, Complete }
+        private Phase _phase;
+        private readonly HydraulicMemoryGuard _guard;
+        private readonly ComputeShader _shader;
+        private readonly int _clear, _particles, _apply, _terrace, _smooth, _sharpen;
+        private readonly EdenErosionProfile.Pass[] _passes;
+        private readonly bool _diagnostic;
+        private readonly Stopwatch _watch = Stopwatch.StartNew();
+        private readonly float _heightOrigin, _heightScale;
+        private float[] _baseline, _native, _previousPass, _lower, _upper, _mobility, _initial, _values, _sync;
+        private byte[] _types, _frozen, _hashScratch;
+        private Vector4[] _rules;
+        private Vector2Int[] _starts;
+        private int[] _intSync;
+        private ComputeBuffer _heightA, _heightB, _ruleBuffer, _accum, _startsBuffer, _current, _next, _outstanding;
+        private int _passIndex, _res, _work, _done;
+        private uint _rng;
+        private bool _disposed, _transferred;
+        private byte[] _firstHash;
+        private HydraulicMemoryGuard.Sample _midpoint;
+        private double _absoluteChange, _maxLowering, _maxRaising;
+        private int _fixedCount, _lowerSaturated, _upperSaturated;
+        internal string ResultReport => $"Elapsed {_watch.Elapsed.TotalSeconds:F1}s; mean absolute displacement {_absoluteChange / (Side * (double)Side):F3} m; maximum lower / raise {_maxLowering:F3} / {_maxRaising:F3} m; fixed {_fixedCount:N0}; lower / upper bound reached {_lowerSaturated:N0} / {_upperSaturated:N0}.";
+
+        internal static void Region(WorldTerrainRefinement input, int cell, Settings settings, out int x, out int z, out int side)
+        {
+            var grid = input.Grid; var m = input.Input.Input.Input.Morphology;
+            if (cell < 0 || cell >= (long)m.Width * m.Depth) throw new ArgumentOutOfRangeException(nameof(cell));
+            var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
+            var cells = Math.Min(settings.Extent / TerrainMorphology.CELL_SIZE, Math.Min(m.Width, m.Depth));
+            x = Math.Clamp(cell % m.Width - cells / 2, 0, m.Width - cells) * k;
+            z = Math.Clamp(cell / m.Width - cells / 2, 0, m.Depth - cells) * k;
+            side = checked(cells * k + 1);
+            if (side < 2 || side > 513 || x + side > grid.Width || z + side > grid.Depth)
+                throw new InvalidOperationException("Selected EDEN extent exceeds the native preview domain or 513 samples.");
+        }
+
+        internal static void EstimateWorkspace(int side, out long total, out long gpu)
+        {
+            if (side < 2 || side > 513) throw new ArgumentOutOfRangeException(nameof(side));
+            long capacity = (long)MAX_RESOLUTION * MAX_RESOLUTION;
+            gpu = checked(28L * capacity + 8L * BATCH);
+            total = checked(gpu + 24L * capacity + 8L * BATCH + 26L * side * side
+                + 12L * (side + 4) * (side + 4) + 192L * side * side + 2 * HydraulicMemoryGuard.MIB);
+        }
+
+        internal NativeEdenErosion(WorldTerrainRefinement input, int cell, Settings settings, HydraulicMemoryGuard guard, bool diagnostic)
+        {
+            Input = input ?? throw new ArgumentNullException(nameof(input));
+            Applied = new Settings(settings.Profile, settings.Seed, settings.Extent, settings.ParticlePercent, settings.MaximumLowering, settings.MaximumRaising);
+            _guard = guard ?? throw new ArgumentNullException(nameof(guard)); _diagnostic = diagnostic;
+            Region(input, cell, Applied, out X, out Z, out Side);
+            var grid = input.Grid;
+            var origin = (double)grid.MinElevation;
+            var scale = Math.Max(1d, Math.Max((double)grid.MaxElevation - origin, Math.Max(settings.MaximumLowering, settings.MaximumRaising)));
+            _heightOrigin = (float)origin; _heightScale = (float)scale;
+            if (!float.IsFinite(_heightOrigin) || !float.IsFinite(_heightScale) || _heightScale <= 0f) throw new InvalidOperationException("Invalid EDEN normalization.");
+            if (!SystemInfo.supportsComputeShaders) throw new InvalidOperationException("EDEN requires compute shader support.");
+            _shader = AssetDatabase.LoadAssetAtPath<ComputeShader>("Assets/Shaders/WorldEditorV2EdenErosion.compute");
+            if (_shader == null) throw new InvalidOperationException("EDEN shader is unavailable.");
+            int Kernel(string name)
+            {
+                if (!_shader.HasKernel(name)) throw new InvalidOperationException("Missing EDEN kernel: " + name);
+                var kernel = _shader.FindKernel(name);
+                if (!_shader.IsSupported(kernel)) throw new InvalidOperationException("Unsupported EDEN kernel: " + name);
+                return kernel;
+            }
+            _clear = Kernel("Clear"); _particles = Kernel("Particles"); _apply = Kernel("Apply");
+            _terrace = Kernel("Terrace"); _smooth = Kernel("Smooth"); _sharpen = Kernel("Sharpen");
+            foreach (var message in ShaderUtil.GetComputeShaderMessages(_shader))
+                if (message.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)
+                    throw new InvalidOperationException("EDEN shader compilation failed: " + message.message);
+            _passes = diagnostic ? new[] {
+                new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Hydraulic, resolution: 1025, count: 8192),
+                new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Hydraulic, resolution: 1025, count: 8192),
+                new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Terrace, a: 15f, b: 5f),
+                new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Smooth, width: 1),
+                new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Sharpen, a: 5f, b: .7f),
+                new EdenErosionProfile.Pass(EdenErosionProfile.Kernel.Wind, resolution: 1025, count: 256, a: 1f, b: 2f)
+            } : EdenErosionProfile.Create(settings.Profile);
+            try
+            {
+                var n = checked(Side * Side); var capacity = MAX_RESOLUTION * MAX_RESOLUTION;
+                _baseline = new float[n]; _native = new float[n]; _previousPass = new float[n];
+                _lower = new float[n]; _upper = new float[n]; _mobility = new float[n];
+                _types = new byte[n]; _frozen = new byte[n]; _initial = new float[capacity]; _values = new float[capacity];
+                _rules = new Vector4[capacity]; _starts = new Vector2Int[BATCH]; _sync = new float[1]; _intSync = new int[1];
+                if (diagnostic) _hashScratch = new byte[MAX_RESOLUTION * sizeof(float)];
+                input.ReadRegion(X, Z, Side, Side, _baseline, _types); Array.Copy(_baseline, _native, n);
+                BuildProtection(); _guard.Check("EDEN CPU workspace");
+                ComputeBuffer Allocate(int count, int stride)
+                {
+                    var buffer = new ComputeBuffer(count, stride, ComputeBufferType.Structured);
+                    CreatedBuffers++; GpuBytes += (long)count * stride; return buffer;
+                }
+                _heightA = Allocate(capacity, 4); _heightB = Allocate(capacity, 4); _ruleBuffer = Allocate(capacity, 16);
+                _accum = Allocate(capacity, 4); _startsBuffer = Allocate(BATCH, 8);
+                _guard.Check("EDEN GPU workspace");
+            }
+            catch { Dispose(); if (SynchronizationFailed) SessionState.SetBool("NinthAge.WorldEditorV2.HydraulicSafetyFault", true); throw; }
+        }
+
+        private static double Smooth01(double t) { t = Math.Clamp(t, 0d, 1d); return t * t * (3d - 2d * t); }
+        private void BuildProtection()
+        {
+            var grid = Input.Grid; var proposal = Input.Input; var expansion = proposal.Input;
+            var contours = expansion.Input; var m = contours.Morphology; var surface = new NativeTerraceSurface(proposal);
+            var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
+            var minX = Math.Max(0, X / k - 2); var minZ = Math.Max(0, Z / k - 2);
+            var maxX = Math.Min(m.Width - 1, (X + Side - 1) / k + 2); var maxZ = Math.Min(m.Depth - 1, (Z + Side - 1) / k + 2);
+            var cw = maxX - minX + 1; var mobility = new float[cw * (maxZ - minZ + 1)]; var datums = new double[mobility.Length];
+            int Cell(int x, int z) => (z - minZ) * cw + x - minX;
+            for (var z = minZ; z <= maxZ; z++) for (var x = minX; x <= maxX; x++)
+            {
+                var i = z * m.Width + x; var b = m.GetCell(i); var protection = expansion.ProtectionAt(i);
+                var flags = ValleyExpansionPotential.Protection.Drainage | ValleyExpansionPotential.Protection.Ridge | ValleyExpansionPotential.Protection.Shoreline;
+                var fixedBed = !b.HasConnectedLand || b.IsMixed || b.LandUnits == 0 || !float.IsFinite(b.MeanHeight)
+                    || b.Kind == TerrainMorphology.Landform.Uncertain || b.Kind == TerrainMorphology.Landform.CoastalLowland
+                    || (protection & flags) != 0 || proposal.PlannedAt(i) || proposal.WidthBeforeAt(i) || proposal.WidthAfterAt(i)
+                    || proposal.CoastalReachAt(i) || contours.Coast.GentleTargetAt(i) || surface.IsNativeFloorAt(i);
+                mobility[Cell(x, z)] = fixedBed ? 0f : b.Kind switch {
+                    TerrainMorphology.Landform.SteepSlope => 1f, TerrainMorphology.Landform.ValleySide => .8f,
+                    TerrainMorphology.Landform.RollingSlope => .5f, TerrainMorphology.Landform.ElevatedBench => .25f,
+                    TerrainMorphology.Landform.ValleyLowland => .1f, TerrainMorphology.Landform.Plain => .1f,
+                    TerrainMorphology.Landform.RidgeOrSummit => .35f, _ => 0f };
+                datums[Cell(x, z)] = proposal.DatumAt(i);
+            }
+            var land = CoastlineConditionedFields.LAND;
+            void Triangle(int r, int a, int b)
+            {
+                var fixedTriangle = _types[r] != land || _types[a] != land || _types[b] != land;
+                if (!fixedTriangle)
+                {
+                    var dx = ((double)_baseline[a] - _baseline[r]) / grid.Spacing;
+                    var dz = ((double)_baseline[b] - _baseline[r]) / grid.Spacing;
+                    fixedTriangle = 100d * Math.Sqrt(dx * dx + dz * dz) <= expansion.GradePercent;
+                }
+                if (fixedTriangle) _frozen[r] = _frozen[a] = _frozen[b] = 1;
+            }
+            for (var j = 0; j < Side - 1; j++) for (var i = 0; i < Side - 1; i++)
+            { var a = j * Side + i; var b = a + 1; var c = a + Side; Triangle(a, b, c); Triangle(c + 1, c, b); }
+            for (var j = 0; j < Side; j++) for (var i = 0; i < Side; i++)
+            {
+                var p = j * Side + i; var h = _baseline[p];
+                if (!float.IsFinite(h)) throw new InvalidOperationException("Nonfinite EDEN input height.");
+                var gx = X + i; var gz = Z + j; var ox = Math.Min(gx / k, m.Width - 1); var oz = Math.Min(gz / k, m.Depth - 1);
+                var x0 = gx > 0 && gx % k == 0 ? Math.Min(gx / k - 1, ox) : ox;
+                var z0 = gz > 0 && gz % k == 0 ? Math.Min(gz / k - 1, oz) : oz;
+                double amount = _frozen[p] == 0 && _types[p] == land ? 1d : 0d; var datum = double.NegativeInfinity;
+                for (var cz = z0; cz <= oz; cz++) for (var cx = x0; cx <= ox; cx++)
+                { var c = Cell(cx, cz); amount = Math.Min(amount, mobility[c]); datum = Math.Max(datum, datums[c]); }
+                if (amount > 0d)
+                {
+                    var wx = gx * (double)grid.Spacing; var wz = gz * (double)grid.Spacing;
+                    for (var cz = Math.Max(0, oz - 2); cz <= Math.Min(m.Depth - 1, oz + 2); cz++)
+                    for (var cx = Math.Max(0, ox - 2); cx <= Math.Min(m.Width - 1, ox + 2); cx++)
+                    {
+                        if (mobility[Cell(cx, cz)] != 0f) continue;
+                        var dx = Math.Max(Math.Max(cx * 32d - wx, 0d), wx - (cx + 1d) * 32d);
+                        var dz = Math.Max(Math.Max(cz * 32d - wz, 0d), wz - (cz + 1d) * 32d);
+                        var distance = Math.Sqrt(dx * dx + dz * dz);
+                        if (distance <= 32d) amount = Math.Min(amount, Smooth01(distance / 32d));
+                    }
+                }
+                amount *= Smooth01(Math.Min(Math.Min(i, j), Math.Min(Side - 1 - i, Side - 1 - j)) * (double)grid.Spacing / Math.Max(32, 4 * grid.Spacing));
+                _mobility[p] = (float)amount;
+                _lower[p] = amount == 0d ? h : (float)Math.Max(h - Applied.MaximumLowering * amount, Math.Min(h, datum));
+                _upper[p] = amount == 0d ? h : (float)(h + Applied.MaximumRaising * amount);
+                if (!float.IsFinite(_lower[p]) || !float.IsFinite(_upper[p])) throw new InvalidOperationException("Invalid EDEN bounds.");
+            }
+        }
+
+        private static double Bilinear(float[] values, int width, double x, double z)
+        {
+            var x0 = Math.Min((int)x, width - 1); var z0 = Math.Min((int)z, width - 1);
+            var fx = x - x0; var fz = z - z0;
+            if (fx == 0d && fz == 0d) return values[z0 * width + x0];
+            var x1 = Math.Min(x0 + 1, width - 1); var z1 = Math.Min(z0 + 1, width - 1);
+            var a = values[z0 * width + x0] * (1d - fx) + values[z0 * width + x1] * fx;
+            var b = values[z1 * width + x0] * (1d - fx) + values[z1 * width + x1] * fx;
+            return a * (1d - fz) + b * fz;
+        }
+
+        private void Prepare()
+        {
+            var pass = _passes[_passIndex]; _res = pass.Resolution > 0 ? pass.Resolution : Side;
+            var n = checked(_res * _res); var factor = (Side - 1d) / (_res - 1d);
+            Array.Copy(_native, _previousPass, _native.Length);
+            for (var j = 0; j < _res; j++) for (var i = 0; i < _res; i++)
+            {
+                var p = j * _res + i; var u = i * factor; var v = j * factor;
+                var h = Bilinear(_native, Side, u, v);
+                var initial = (float)((h - _heightOrigin) / _heightScale);
+                var lo = (float)((Bilinear(_lower, Side, u, v) - _heightOrigin) / _heightScale);
+                var hi = (float)((Bilinear(_upper, Side, u, v) - _heightOrigin) / _heightScale);
+                float mobility;
+                if (_res == Side) mobility = _mobility[p];
+                else
+                {
+                    mobility = 1f;
+                    var x0 = Math.Max(0, (int)Math.Floor(u - factor)); var x1 = Math.Min(Side - 1, (int)Math.Ceiling(u + factor));
+                    var z0 = Math.Max(0, (int)Math.Floor(v - factor)); var z1 = Math.Min(Side - 1, (int)Math.Ceiling(v + factor));
+                    for (var z = z0; z <= z1; z++) for (var x = x0; x <= x1; x++) mobility = Math.Min(mobility, _mobility[z * Side + x]);
+                }
+                if (!float.IsFinite(initial) || !float.IsFinite(lo) || !float.IsFinite(hi) || lo > initial || initial > hi || lo < -1f || hi > 2f)
+                    throw new InvalidOperationException("Invalid normalized EDEN input or bounds.");
+                _initial[p] = initial;
+                _rules[p] = mobility == 0f ? new Vector4(initial, initial, 0f, initial) : new Vector4(lo, hi, mobility, initial);
+            }
+            _guard.Check("before EDEN upload");
+            _heightA.SetData(_initial, 0, 0, n); _ruleBuffer.SetData(_rules, 0, 0, n);
+            _current = _heightA; _next = _heightB;
+            _shader.SetInt("_Width", _res); _shader.SetInt("_Depth", _res); _shader.SetInt("_Count", n);
+            _shader.SetFloat("_Spacing", (float)((Side - 1d) * Input.Grid.Spacing / (_res - 1)));
+            _shader.SetFloat("_HeightScale", _heightScale); _shader.SetFloat("_HeightOrigin", _heightOrigin);
+            var wx = (float)(Input.Grid.MinX + X * (double)Input.Grid.Spacing);
+            var wz = (float)(Input.Grid.MinZ + Z * (double)Input.Grid.Spacing);
+            if (!float.IsFinite(wx) || !float.IsFinite(wz)) throw new InvalidOperationException("Invalid EDEN world origin.");
+            _shader.SetVector("_WorldOrigin", new Vector4(wx, wz, 0f, 0f));
+            _shader.SetFloat("_TerraceSpacing", pass.A); _shader.SetFloat("_TerraceAngle", pass.B);
+            _shader.SetInt("_SmoothWidth", pass.Width); _shader.SetFloat("_SharpenStrength", pass.A); _shader.SetFloat("_PeakMix", pass.B);
+            if (pass.Operation == EdenErosionProfile.Kernel.Wind)
+            {
+                var direction = new Vector2(pass.A, pass.B).normalized;
+                _shader.SetVector("_WindDirection", new Vector4(direction.x, direction.y, 0f, 0f));
+            }
+            _done = 0;
+            _work = pass.Operation == EdenErosionProfile.Kernel.Hydraulic || pass.Operation == EdenErosionProfile.Kernel.Wind
+                ? (_diagnostic ? pass.Count : Math.Max(1, (pass.Count * Applied.ParticlePercent + 99) / 100)) : pass.Repetitions;
+            Seed(Applied.Seed, _diagnostic && _passIndex == 1 ? 0 : _passIndex);
+            _guard.Check("after EDEN upload"); _phase = Phase.Dispatch;
+        }
+
+        private uint NextRandom()
+        {
+            unchecked { _rng ^= _rng << 13; _rng ^= _rng >> 17; _rng ^= _rng << 5; }
+            return _rng;
+        }
+        private void Seed(int seed, int pass)
+        {
+            unchecked
+            {
+                _rng = (uint)seed ^ (uint)X * 0x9E3779B9u ^ (uint)Z * 0x85EBCA6Bu ^ (uint)(pass + 1) * 0xC2B2AE35u;
+                if (_rng == 0) _rng = 0xA341316Cu;
+            }
+        }
+
+        private void Dispatch()
+        {
+            _guard.Check("before EDEN dispatch");
+            var pass = _passes[_passIndex]; var n = _res * _res;
+            if (pass.Operation == EdenErosionProfile.Kernel.Hydraulic || pass.Operation == EdenErosionProfile.Kernel.Wind)
+            {
+                var radius = pass.Operation == EdenErosionProfile.Kernel.Wind ? 2 : 3;
+                if (_res <= 2 * radius + 1) throw new InvalidOperationException("EDEN particle domain is too small.");
+                var batch = Math.Min(BATCH, _work - _done); var range = (uint)(_res - 2 * radius - 1);
+                for (var i = 0; i < batch; i++) _starts[i] = new Vector2Int(radius + (int)(NextRandom() % range), radius + (int)(NextRandom() % range));
+                _startsBuffer.SetData(_starts, 0, 0, batch);
+                _shader.SetInt("_ParticleCount", batch); _shader.SetInt("_Wind", radius == 2 ? 1 : 0);
+                _shader.SetBuffer(_clear, "_Accum", _accum); _outstanding = _accum; _shader.Dispatch(_clear, (n + 255) / 256, 1, 1);
+                _shader.SetBuffer(_particles, "_Height", _current); _shader.SetBuffer(_particles, "_Rules", _ruleBuffer);
+                _shader.SetBuffer(_particles, "_Starts", _startsBuffer); _shader.SetBuffer(_particles, "_Accum", _accum);
+                _shader.Dispatch(_particles, (batch + 63) / 64, 1, 1);
+                _shader.SetBuffer(_apply, "_Height", _current); _shader.SetBuffer(_apply, "_Rules", _ruleBuffer);
+                _shader.SetBuffer(_apply, "_Accum", _accum); _shader.SetBuffer(_apply, "_Next", _next);
+                _outstanding = _next; _shader.Dispatch(_apply, (n + 255) / 256, 1, 1); _done += batch;
+            }
+            else
+            {
+                var kernel = pass.Operation == EdenErosionProfile.Kernel.Terrace ? _terrace : pass.Operation == EdenErosionProfile.Kernel.Smooth ? _smooth : _sharpen;
+                _shader.SetBuffer(kernel, "_Height", _current); _shader.SetBuffer(kernel, "_Rules", _ruleBuffer); _shader.SetBuffer(kernel, "_Next", _next);
+                _outstanding = _next; _shader.Dispatch(kernel, (_res + 7) / 8, (_res + 7) / 8, 1); _done++;
+            }
+            (_current, _next) = (_next, _current);
+            try
+            {
+                if (_done == _work) _current.GetData(_values, 0, 0, n); else _current.GetData(_sync, 0, 0, 1);
+                _outstanding = null;
+            }
+            catch { SynchronizationFailed = true; throw; }
+            _guard.Check("after EDEN dispatch");
+            if (_done == _work) _phase = Phase.ProjectPass;
+        }
+
+        private void Project()
+        {
+            _guard.Check("before EDEN projection");
+            var n = _res * _res;
+            for (var i = 0; i < n; i++)
+            {
+                var h = _values[i]; var r = _rules[i];
+                if (!float.IsFinite(h) || h < r.x || h > r.y || r.z == 0f && BitConverter.SingleToInt32Bits(h) != BitConverter.SingleToInt32Bits(_initial[i]))
+                    throw new InvalidOperationException($"Invalid EDEN GPU value at {i}.");
+            }
+            if (_diagnostic && _passIndex < 2)
+            {
+                using var hash = SHA256.Create();
+                for (var j = 0; j < _res; j++)
+                {
+                    Buffer.BlockCopy(_values, j * _res * sizeof(float), _hashScratch, 0, _res * sizeof(float));
+                    hash.TransformBlock(_hashScratch, 0, _res * sizeof(float), _hashScratch, 0);
+                }
+                hash.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                if (_passIndex == 0) { _firstHash = hash.Hash; _midpoint = _guard.Last; }
+                else
+                {
+                    if (!System.Linq.Enumerable.SequenceEqual(_firstHash, hash.Hash)) throw new InvalidOperationException("Repeated EDEN hash differs.");
+                    if (_guard.Last.Private - _midpoint.Private > 128 * HydraulicMemoryGuard.MIB || _guard.Last.Handles - _midpoint.Handles > 256)
+                        throw new InvalidOperationException("EDEN second-half memory or handle growth exceeded its limit.");
+                    DiagnosticReport = "Repeated 32-batch SHA256: " + BitConverter.ToString(_firstHash).Replace("-", "");
+                }
+                Array.Copy(_baseline, _native, _native.Length);
+            }
+            else
+            {
+                for (var j = 0; j < Side; j++) for (var i = 0; i < Side; i++)
+                {
+                    var p = j * Side + i;
+                    if (_mobility[p] == 0f) { _native[p] = _baseline[p]; continue; }
+                    var u = i * (double)(_res - 1) / (Side - 1); var v = j * (double)(_res - 1) / (Side - 1);
+                    var delta = (Bilinear(_values, _res, u, v) - Bilinear(_initial, _res, u, v)) * _heightScale;
+                    if (!double.IsFinite(delta)) throw new InvalidOperationException("Nonfinite EDEN change.");
+                    _native[p] = (float)Math.Clamp((double)_previousPass[p] + delta, _lower[p], _upper[p]);
+                    var value = _native[p];
+                    var magnitude = (float)Math.Max(Math.Abs((double)_lower[p]), Math.Abs((double)_upper[p]));
+                    var ulp = Math.Max(float.Epsilon, (double)BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(magnitude) + 1) - magnitude);
+                    if (!float.IsFinite(value) || value < _lower[p] - ulp || value > _upper[p] + ulp)
+                        throw new InvalidOperationException("EDEN native output exceeds its bounds.");
+                }
+            }
+            _guard.Check("after EDEN projection");
+            _passIndex++; _phase = _passIndex == _passes.Length ? Phase.Complete : Phase.PreparePass;
+        }
+
+        internal bool Step()
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(NativeEdenErosion));
+            switch (_phase)
+            {
+                case Phase.PreparePass: Prepare(); break;
+                case Phase.Dispatch: Dispatch(); break;
+                case Phase.ProjectPass: Project(); break;
+            }
+            if (_diagnostic && _passIndex == 1 && _firstHash != null
+                && (_guard.Last.Private - _midpoint.Private > 128 * HydraulicMemoryGuard.MIB
+                    || _guard.Last.Handles - _midpoint.Handles > 256))
+                throw new InvalidOperationException("EDEN second-half memory or handle growth exceeded its limit.");
+            return _phase == Phase.Complete;
+        }
+        internal void Finish(out float[] before, out float[] after, out byte[] types)
+        {
+            if (_disposed || _transferred || _phase != Phase.Complete || _diagnostic) throw new InvalidOperationException("EDEN result is unavailable.");
+            for (var i = 0; i < _native.Length; i++)
+            {
+                var delta = (double)_native[i] - _baseline[i];
+                if (_mobility[i] == 0f)
+                {
+                    _fixedCount++;
+                    if (BitConverter.SingleToInt32Bits(_native[i]) != BitConverter.SingleToInt32Bits(_baseline[i]))
+                        throw new InvalidOperationException("EDEN changed a fixed native sample.");
+                }
+                else
+                {
+                    if (_lower[i] < _baseline[i] && _native[i] == _lower[i]) _lowerSaturated++;
+                    if (_upper[i] > _baseline[i] && _native[i] == _upper[i]) _upperSaturated++;
+                }
+                _absoluteChange += Math.Abs(delta); _maxLowering = Math.Max(_maxLowering, -delta); _maxRaising = Math.Max(_maxRaising, delta);
+            }
+            before = _baseline; after = _native; types = _types;
+            _baseline = _native = null; _types = null; _transferred = true;
+        }
+        public void Dispose()
+        {
+            if (_disposed) return; _disposed = true;
+            if (_outstanding != null && !SynchronizationFailed)
+            {
+                try { if (ReferenceEquals(_outstanding, _accum)) _outstanding.GetData(_intSync, 0, 0, 1); else _outstanding.GetData(_sync, 0, 0, 1); }
+                catch (Exception e) { SynchronizationFailed = true; UnityEngine.Debug.LogError("EDEN GPU drain failed: " + e.Message); }
+            }
+            Release(ref _startsBuffer); Release(ref _accum); Release(ref _ruleBuffer); Release(ref _heightB); Release(ref _heightA);
+            _outstanding = _current = _next = null; _baseline = _native = _previousPass = _lower = _upper = _mobility = _initial = _values = _sync = null;
+            _types = _frozen = _hashScratch = _firstHash = null; _rules = null; _starts = null; _intSync = null;
+        }
+        private void Release(ref ComputeBuffer buffer)
+        {
+            var owned = buffer; buffer = null;
+            try { owned?.Release(); }
+            catch (Exception e) { SynchronizationFailed = true; UnityEngine.Debug.LogError("EDEN buffer release failed: " + e.Message); }
+        }
+    }
+}

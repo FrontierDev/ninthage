@@ -367,6 +367,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void HydraulicPlayModeChanged(PlayModeStateChange state)
         {
             if (state != PlayModeStateChange.ExitingEditMode) return;
+            CancelEden("Leaving edit mode"); ClearEdenGate();
             CancelHydraulicOperation("Leaving edit mode"); ClearHydraulicDiagnosticGate();
         }
 
