@@ -145,9 +145,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 if ((z&15)==0) progress?.Invoke("Sample original heightmap",z/(float)d);
                 for (var x=0;x<w;x++)
                 {
-                    var h=provider.Sample(world.MinX+x*dx,world.MinZ+z*dz);
-                    if (!float.IsFinite(h)) throw new InvalidOperationException("Nonfinite source elevation.");
-                    raw[z*w+x]=h;
+                    var normalized=provider.Sample(world.MinX+x*dx,world.MinZ+z*dz);
+                    if (!float.IsFinite(normalized) || normalized<0f || normalized>1f)
+                        throw new InvalidOperationException("Invalid source elevation.");
+                    raw[z*w+x]=world.MinHeight+normalized*((double)world.MaxHeight-world.MinHeight);
                 }
             }
             var scratch=new double[n]; var smooth=new double[n];
