@@ -8,6 +8,11 @@ namespace Game.Editor.WorldEditorV2.Data
         private static readonly int[] DX = { -1, 1, 0, 0, -1, 1, -1, 1 };
         private static readonly int[] DZ = { 0, 0, -1, 1, -1, -1, 1, 1 };
 
+        private const double MIN_SADDLE_RELIEF = 100d;
+        private const double MIN_SECONDARY_CORE_AREA = 3000000d;
+        private const int MIN_PRIMARY_CORE_NODES = 4;
+        private const double MAX_FOOTHILL_COST = 2500d;
+
         internal readonly struct Seed
         {
             internal readonly int Node;
@@ -32,80 +37,251 @@ namespace Game.Editor.WorldEditorV2.Data
             return mask[z * w + x + DX[dir]] || mask[(z + DZ[dir]) * w + x];
         }
 
+        private static double EdgeCost(int p, int q, int direction, double dx, double dz,
+            double[] heights, GeologyStructuralField.Sample[] samples, double elongation)
+        {
+            var stepX = DX[direction] * dx;
+            var stepZ = DZ[direction] * dz;
+            var length = Math.Sqrt(stepX * stepX + stepZ * stepZ);
+            var cos2 = (stepZ * stepZ - stepX * stepX) / (length * length);
+            var sin2 = 2d * stepX * stepZ / (length * length);
+            var ax = .5d * (samples[p].AxisX + samples[q].AxisX);
+            var ay = .5d * (samples[p].AxisY + samples[q].AxisY);
+            var coherence = Math.Sqrt(ax * ax + ay * ay);
+            var transverse = Math.Max(0d, .5d * (coherence - ax * cos2 - ay * sin2));
+            var factor = 1d + .012d * Math.Abs(heights[p] - heights[q])
+                + .02d * Math.Abs(samples[p].Relief - samples[q].Relief)
+                + 2d * Math.Abs(samples[p].Basin - samples[q].Basin)
+                + (elongation - 1d) * transverse;
+            return length * factor;
+        }
+
+        private static int FindRoot(int[] parent, int node)
+        {
+            var root = node;
+            while (parent[root] != root)
+                root = parent[root];
+            while (parent[node] != node)
+            {
+                var next = parent[node];
+                parent[node] = root;
+                node = next;
+            }
+            return root;
+        }
+
+        private static bool OlderPeak(int a, int b, double[] heights)
+            => heights[a] > heights[b] || heights[a] == heights[b] && a < b;
+
+        private static List<Seed> FindMountainSeeds(int w, int d, double dx, double dz,
+            double[] heights, bool[] core, Action<string, float> progress)
+        {
+            var n = heights.Length;
+            var order = new List<int>();
+            for (var p = 0; p < n; p++)
+                if (core[p]) order.Add(p);
+            order.Sort((a, b) =>
+            {
+                var comparison = heights[b].CompareTo(heights[a]);
+                return comparison != 0 ? comparison : a.CompareTo(b);
+            });
+
+            var parent = new int[n];
+            var size = new int[n];
+            var peak = new int[n];
+            Array.Fill(parent, -1);
+            var seeds = new List<Seed>();
+            var minSecondary = (int)Math.Clamp(
+                Math.Ceiling(MIN_SECONDARY_CORE_AREA / (dx * dz)),
+                MIN_PRIMARY_CORE_NODES, (double)n + 1d);
+
+            void AddSeed(int node)
+            {
+                if (seeds.Count >= GeologyDocument.MAX_PROVINCES)
+                    throw new InvalidOperationException("Too many distinct mountain regions.");
+                seeds.Add(new Seed(node, true));
+            }
+
+            // Descending superlevel-set merge tree. A losing summit's
+            // prominence is measured at its first connection to an older peak.
+            for (var i = 0; i < order.Count; i++)
+            {
+                if ((i & 1023) == 0)
+                    progress?.Invoke("Separate mountain ranges at saddles", i / (float)order.Count);
+                var p = order[i];
+                parent[p] = p;
+                size[p] = 1;
+                peak[p] = p;
+                for (var k = 0; k < 4; k++)
+                {
+                    var q = Neighbour(p, k, w, d);
+                    if (q < 0 || parent[q] < 0) continue;
+                    var a = FindRoot(parent, p);
+                    var b = FindRoot(parent, q);
+                    if (a == b) continue;
+
+                    var older = OlderPeak(peak[a], peak[b], heights) ? a : b;
+                    var younger = older == a ? b : a;
+                    var summit = peak[younger];
+                    var saddleRelief = heights[summit] - heights[p];
+                    if (saddleRelief >= MIN_SADDLE_RELIEF && size[younger] >= minSecondary)
+                        AddSeed(summit);
+
+                    // Union by size, independent of which peak survives.
+                    var survivor = peak[older];
+                    var root = size[a] >= size[b] ? a : b;
+                    var child = root == a ? b : a;
+                    parent[child] = root;
+                    size[root] += size[child];
+                    peak[root] = survivor;
+                }
+            }
+
+            // Every significant disconnected core component gets its highest
+            // summit, even if it never joins another component in the core mask.
+            foreach (var p in order)
+                if (parent[p] == p && size[p] >= MIN_PRIMARY_CORE_NODES)
+                    AddSeed(peak[p]);
+
+            // Stable IDs independent of merge order and queue internals.
+            seeds.Sort((a, b) => a.Node.CompareTo(b.Node));
+            return seeds;
+        }
+
+        private static void AssignMountainCores(int w, int d, double dx, double dz,
+            double[] heights, GeologyStructuralField.Sample[] samples, bool[] core,
+            List<Seed> seeds, int[] owners, double elongation, Action<string, float> progress)
+        {
+            var n = heights.Length;
+            var level = new double[n];
+            var distance = new double[n];
+            var settled = new bool[n];
+            Array.Fill(level, double.NegativeInfinity);
+            Array.Fill(distance, double.PositiveInfinity);
+            var pending = new SortedSet<(double NegativeLevel, double Cost, int ID, int Node)>();
+            for (var id = 0; id < seeds.Count; id++)
+            {
+                var p = seeds[id].Node;
+                owners[p] = id;
+                level[p] = heights[p];
+                distance[p] = 0d;
+                pending.Add((-level[p], 0d, id, p));
+            }
+
+            var completed = 0;
+            while (pending.Count > 0)
+            {
+                if ((completed & 1023) == 0)
+                    progress?.Invoke("Assign individual mountain cores", completed / (float)n);
+                var current = pending.Min;
+                pending.Remove(current);
+                var p = current.Node;
+                settled[p] = true;
+                completed++;
+
+                for (var k = 0; k < 4; k++)
+                {
+                    var q = Neighbour(p, k, w, d);
+                    if (q < 0 || !core[q] || settled[q] || distance[q] == 0d) continue;
+                    var candidateLevel = Math.Min(level[p], heights[q]);
+                    var cost = current.Cost + EdgeCost(p, q, k, dx, dz, heights, samples, elongation);
+                    if (candidateLevel < level[q]
+                        || candidateLevel == level[q] && (cost > distance[q]
+                            || cost == distance[q] && current.ID >= owners[q])) continue;
+
+                    if (double.IsFinite(distance[q]))
+                        pending.Remove((-level[q], distance[q], owners[q], q));
+                    owners[q] = current.ID;
+                    level[q] = candidateLevel;
+                    distance[q] = cost;
+                    pending.Add((-candidateLevel, cost, current.ID, q));
+                }
+            }
+        }
+
+        private static void ExpandMountainFoothills(int w, int d, double dx, double dz,
+            double[] heights, GeologyStructuralField.Sample[] samples, bool[] weak,
+            int[] owners, double elongation, Action<string, float> progress)
+        {
+            var n = heights.Length;
+            var distance = new double[n];
+            var pending = new SortedSet<(double Cost, int ID, int Node)>();
+            for (var p = 0; p < n; p++)
+            {
+                distance[p] = owners[p] >= 0 ? 0d : double.PositiveInfinity;
+                if (owners[p] >= 0)
+                    pending.Add((0d, owners[p], p));
+            }
+
+            var completed = 0;
+            while (pending.Count > 0)
+            {
+                if ((completed & 1023) == 0)
+                    progress?.Invoke("Grow separate mountain foothills", completed / (float)n);
+                var current = pending.Min;
+                pending.Remove(current);
+                completed++;
+                var p = current.Node;
+                for (var k = 0; k < 8; k++)
+                {
+                    var q = Neighbour(p, k, w, d);
+                    if (q < 0 || !weak[q] || distance[q] == 0d
+                        || !CornerAllowed(p, k, w, weak)) continue;
+                    if (k >= 4)
+                    {
+                        var x = p % w;
+                        var z = p / w;
+                        var a = z * w + x + DX[k];
+                        var b = (z + DZ[k]) * w + x;
+                        // At least one orthogonal corner must be traversable:
+                        // weak terrain and not a foreign immutable core.
+                        var passA = weak[a] && (distance[a] != 0d || owners[a] == current.ID);
+                        var passB = weak[b] && (distance[b] != 0d || owners[b] == current.ID);
+                        if (!passA && !passB) continue;
+                    }
+
+                    var cost = current.Cost + EdgeCost(p, q, k, dx, dz, heights, samples, elongation);
+                    if (cost > MAX_FOOTHILL_COST || cost > distance[q]
+                        || cost == distance[q] && current.ID >= owners[q]) continue;
+                    if (double.IsFinite(distance[q]))
+                        pending.Remove((distance[q], owners[q], q));
+                    distance[q] = cost;
+                    owners[q] = current.ID;
+                    pending.Add((cost, current.ID, q));
+                }
+            }
+        }
+
         internal static GeologyRegionGrid Build(GeologyStructuralField field,
             GeologyDocument.Settings settings, Action<string,float> progress, out Seed[] seeds)
         {
-            var w = field.Width; var d = field.Depth; var n = checked(w * d);
-            var dx = field.SpacingX; var dz = field.SpacingZ;
+            var w = field.Width;
+            var d = field.Depth;
+            var n = checked(w * d);
+            var dx = field.SpacingX;
+            var dz = field.SpacingZ;
             var heights = new double[n];
             var samples = new GeologyStructuralField.Sample[n];
-            var weak = new bool[n]; var core = new bool[n]; var mountain = new bool[n];
-            var seen = new bool[n];
-            var hops = new int[n]; var queue = new int[n]; var owners = new int[n];
-            var list = new List<Seed>();
-            var head = 0; var tail = 0;
+            var weak = new bool[n];
+            var core = new bool[n];
+            var owners = new int[n];
             for (var p = 0; p < n; p++)
             {
-                if ((p & 1023) == 0) progress?.Invoke("Identify existing mountain terrain", p / (float)n);
+                if ((p & 1023) == 0)
+                    progress?.Invoke("Identify existing mountain terrain", p / (float)n);
                 var h = heights[p] = field.ElevationAt(p % w, p / w);
                 var s = samples[p] = field.SampleAt(p % w, p / w);
                 weak[p] = h >= 80d && (s.Relief >= 20d || h >= 220d)
                     && s.Position >= -100d;
                 core[p] = weak[p] && (h >= 200d && s.Relief >= 40d || h >= 350d);
-                hops[p] = -1; owners[p] = -1;
-                if (!core[p]) continue;
-                mountain[p] = true; hops[p] = 0; queue[tail++] = p;
+                owners[p] = -1;
             }
 
-            // Expand strong cores only through supported highland/foothill
-            // cells. Maximum fringe path <= 2500m using largest edge.
-            var maxHops = (int)Math.Clamp(Math.Floor(2500d / Math.Sqrt(dx * dx + dz * dz)), 0d, n);
-            while (head < tail)
-            {
-                if ((head & 1023) == 0) progress?.Invoke("Connect supported mountain flanks", head / (float)n);
-                var p = queue[head++];
-                if (hops[p] >= maxHops) continue;
-                for (var k = 0; k < 8; k++)
-                {
-                    var q = Neighbour(p,k,w,d);
-                    if (q < 0 || !weak[q] || hops[q] >= 0 || !CornerAllowed(p,k,w,weak)) continue;
-                    hops[q] = hops[p] + 1;
-                    mountain[q] = true; queue[tail++] = q;
-                }
-            }
-
-            // One region seed and fixed ownership for each meaningful
-            // connected mountain system. Small fragments remain growable.
-            for (var start = 0; start < n; start++)
-            {
-                if ((start & 1023) == 0) progress?.Invoke("Assign coherent mountain systems", start / (float)n);
-                if (!mountain[start] || seen[start]) continue;
-                head = 0; tail = 0; queue[tail++] = start; seen[start] = true;
-                var strong = 0; var anchor = -1; var best = double.NegativeInfinity;
-                while (head < tail)
-                {
-                    var p = queue[head++];
-                    if ((head & 1023) == 0) progress?.Invoke("Trace mountain system", start / (float)n);
-                    if (core[p])
-                    {
-                        strong++;
-                        var score = heights[p] + samples[p].Relief;
-                        if (score > best || score == best && p < anchor) { anchor = p; best = score; }
-                    }
-                    for (var k = 0; k < 8; k++)
-                    {
-                        var q = Neighbour(p,k,w,d);
-                        if (q < 0 || !mountain[q] || seen[q] || !CornerAllowed(p,k,w,mountain)) continue;
-                        seen[q] = true; queue[tail++] = q;
-                    }
-                }
-                if (strong < 4) continue;
-                if (list.Count == GeologyDocument.MAX_PROVINCES)
-                    throw new InvalidOperationException("Too many connected mountain systems.");
-                var id = list.Count;
-                list.Add(new Seed(anchor,true));
-                for (var i = 0; i < tail; i++) owners[queue[i]] = id;
-            }
+            var list = FindMountainSeeds(w, d, dx, dz, heights, core, progress);
+            AssignMountainCores(w, d, dx, dz, heights, samples, core,
+                list, owners, settings.Elongation, progress);
+            ExpandMountainFoothills(w, d, dx, dz, heights, samples, weak,
+                owners, settings.Elongation, progress);
 
             // Distribute non-mountain seeds. Select one eligible source
             // vertex in each nonempty macro cell, not a seed in a mountain.
@@ -171,20 +347,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         if (distance[a] == 0d && owners[a] != current.ID
                             && distance[b] == 0d && owners[b] != current.ID) continue;
                     }
-                    var stepX = DX[k]*dx; var stepZ = DZ[k]*dz;
-                    var length = Math.Sqrt(stepX*stepX+stepZ*stepZ);
-                    // Doubled-angle edge direction: azimuth from +Z.
-                    var cos2 = (stepZ*stepZ-stepX*stepX)/(length*length);
-                    var sin2 = 2d*stepX*stepZ/(length*length);
-                    var ax = .5d*(samples[p].AxisX+samples[q].AxisX);
-                    var ay = .5d*(samples[p].AxisY+samples[q].AxisY);
-                    var coherence = Math.Sqrt(ax*ax+ay*ay);
-                    var transverse = Math.Max(0d,.5d*(coherence-ax*cos2-ay*sin2));
-                    var factor = 1d + .012d*Math.Abs(heights[p]-heights[q])
-                        + .02d*Math.Abs(samples[p].Relief-samples[q].Relief)
-                        + 2d*Math.Abs(samples[p].Basin-samples[q].Basin)
-                        + (settings.Elongation-1d)*transverse;
-                    var cost = current.Cost + length*factor;
+                    var cost = current.Cost + EdgeCost(p, q, k, dx, dz, heights, samples, settings.Elongation);
                     if (cost > distance[q] || cost == distance[q] && current.ID >= owners[q]) continue;
                     if (double.IsFinite(distance[q]))
                         pending.Remove((distance[q],owners[q],q));
