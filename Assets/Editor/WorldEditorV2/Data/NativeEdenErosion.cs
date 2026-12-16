@@ -27,7 +27,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 TerraceStrength = terraceStrength; SmoothStrength = smoothStrength; SharpenStrength = sharpenStrength;
             }
             private static bool Unit(float value) => float.IsFinite(value) && value >= 0f && value <= 1f;
-            internal static Settings Default => new(1, 10, 32f, 16f, 1f, 1f, 1f, 1f, 1f);
+            internal static Settings Default => new(1, 10, 48f, 16f, 1f, 1f, 1f, 1f, 1f);
         }
 
         internal const int MAX_RESOLUTION = 1025, BATCH = 256;
@@ -150,7 +150,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Hydraulic, resolution: 1025, count: 8192),
                 new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Terrace),
                 new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Smooth, width: 1),
-                new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Sharpen, a: 5f, b: .7f),
+                new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Sharpen, a: .85f, b: .7f),
                 new EdenErosionSequence.Pass(EdenErosionSequence.Kernel.Wind, resolution: 1025, count: 256, a: 1f, b: 2f)
             };
             try

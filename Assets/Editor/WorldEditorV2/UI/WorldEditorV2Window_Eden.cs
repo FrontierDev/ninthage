@@ -274,7 +274,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void EdenClick(double x, double z, double metresPerPixel)
         {
-            if (!EdenCurrent) return;
+            if (EdenParentKey == null) return;
             var g = _worldRefinement.Grid; var m = _worldRefinement.Input.Input.Input.Morphology;
             if (x < g.MinX || z < g.MinZ || x > g.MinX + (g.Width - 1d) * g.Spacing || z > g.MinZ + (g.Depth - 1d) * g.Spacing) return;
             var cx = Math.Min(m.Width - 1, (int)Math.Floor((x - g.MinX) / TerrainMorphology.CELL_SIZE));
@@ -336,7 +336,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         if (GUILayout.Button("Retry disk admission")) CheckEdenAdmission(_worldRefinement, layout);
                     EdenErosionSequence.Workload(_edenDraft.Solver.ParticlePercent, out var particles, out var dispatches);
                     DrawInspectorMetric("Upper-bound workload", $"{checked(particles * layout.Count):N0} particles; {checked(dispatches * layout.Count):N0} dispatches");
-                    DrawInspectorMetric("Sequence", "Terrace, wind, hydraulic 257/513/1025, smooth, sharpen.");
+                    DrawInspectorMetric("Sequence", "Terrace ×2, wind, hydraulic 257/513/1025, terrace ×3, edge-preserving weathering, sharpen ×3.");
                 }
                 catch (Exception e) { EditorGUILayout.HelpBox(e.Message, MessageType.Warning); }
             }

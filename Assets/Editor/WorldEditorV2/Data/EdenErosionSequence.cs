@@ -22,13 +22,14 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private static readonly Pass[] PASSES =
         {
-            new(Kernel.Terrace),
+            new(Kernel.Terrace, repetitions: 2),
             new(Kernel.Wind, resolution: 257, count: 60000, a: 1f, b: 2f),
             new(Kernel.Hydraulic, resolution: 257, count: 100000),
             new(Kernel.Hydraulic, resolution: 513, count: 200000),
             new(Kernel.Hydraulic, resolution: 1025, count: 400000),
-            new(Kernel.Smooth, width: 4),
-            new(Kernel.Sharpen, repetitions: 10, a: 5f, b: .7f)
+            new(Kernel.Terrace, repetitions: 3),
+            new(Kernel.Smooth, width: 1),
+            new(Kernel.Sharpen, repetitions: 3, a: .85f, b: .7f)
         };
 
         internal static ReadOnlySpan<Pass> Passes => PASSES;

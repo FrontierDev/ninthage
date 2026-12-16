@@ -181,48 +181,62 @@ void Terrace(uint3 id : SV_DispatchThreadID)
     int2 p = int2(id.xy);
     uint i = Index(p);
     float h = H(p);
-    float4 r = _Rules[i];
-    if (r.z <= 0.0) { _Next[i] = r.w; return; }
+    float4 rule = _Rules[i];
+    if (rule.z <= 0.0) { _Next[i] = rule.w; return; }
     float strength = saturate(_Response[i].x);
     if (strength == 0.0) { _Next[i] = h; return; }
-    int2 left = Bound(p + int2(-1, 0));
-    int2 right = Bound(p + int2(1, 0));
-    int2 down = Bound(p + int2(0, -1));
-    int2 up = Bound(p + int2(0, 1));
-    float gx = (H(right) - H(left)) * _HeightScale
-        / (max(1, right.x - left.x) * _Spacing);
-    float gz = (H(up) - H(down)) * _HeightScale
-        / (max(1, up.y - down.y) * _Spacing);
-    float slope = degrees(atan(length(float2(gx, gz))));
-    float slopeBlend = smoothstep(5.0, 25.0, slope);
-    float target = clamp(_Response[i].y, r.x, r.y);
-    _Next[i] = Limit(i, lerp(h, target, strength * slopeBlend * r.z));
+
+    float gx = max(abs(h - H(p + int2(-1, 0))), abs(H(p + int2(1, 0)) - h));
+    float gz = max(abs(h - H(p + int2(0, -1))), abs(H(p + int2(0, 1)) - h));
+    float slope = degrees(atan(length(float2(gx, gz)) * _HeightScale / _Spacing));
+    float slopeBlend = smoothstep(12.0, 40.0, slope);
+    float target = clamp(_Response[i].y, rule.x, rule.y);
+    float delta = clamp(target - h, -12.0 / _HeightScale, 3.0 / _HeightScale);
+    _Next[i] = Limit(i, h + delta * strength * slopeBlend * rule.z);
 }
 
 [numthreads(8, 8, 1)]
 void Smooth(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
-    int2 p = int2(id.xy); uint i = Index(p);
-    float total = 0.0;
-    for (int a = -_SmoothWidth; a <= _SmoothWidth; a++)
-    for (int b = -_SmoothWidth; b <= _SmoothWidth; b++) total += H(p + int2(a, b));
-    float size = 2 * _SmoothWidth + 1;
-    _Next[i] = Limit(i, lerp(H(p), total / (size * size),
-        _Rules[i].z * saturate(_Response[i].x)));
+    int2 p = int2(id.xy);
+    uint i = Index(p);
+    float h = H(p);
+    float4 rule = _Rules[i];
+    if (rule.z <= 0.0) { _Next[i] = rule.w; return; }
+    float strength = saturate(_Response[i].x);
+    if (strength == 0.0) { _Next[i] = h; return; }
+
+    float range = max(3.0, 0.35 * _Spacing);
+    float total = 0.0, weightSum = 0.0;
+    for (int z = -_SmoothWidth; z <= _SmoothWidth; z++)
+    for (int x = -_SmoothWidth; x <= _SmoothWidth; x++)
+    {
+        float neighbour = H(p + int2(x, z));
+        float relative = (neighbour - h) * _HeightScale / range;
+        float weight = exp2(-relative * relative) / (1.0 + x * x + z * z);
+        total += weight * neighbour;
+        weightSum += weight;
+    }
+    // Center contributes weight 1, so weightSum is strictly positive.
+    _Next[i] = Limit(i, lerp(h, total / weightSum, 0.35 * rule.z * strength));
 }
 
 [numthreads(8, 8, 1)]
 void Sharpen(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
-    int2 p = int2(id.xy); uint i = Index(p);
-    float hl = H(p + int2(-1, 0)), hr = H(p + int2(1, 0));
-    float ht = H(p + int2(0, 1)), hb = H(p + int2(0, -1)), hc = H(p);
-    float l = min(hl, hr), r = max(hl, hr), b = min(hb, ht), t = max(hb, ht);
-    float height = hc;
-    if (height > b && height < t) height = pow((height - b) / (t - b), _SharpenStrength) * (t - b) + b;
-    if (height > l && height < r) height = pow((height - l) / (r - l), _SharpenStrength) * (r - l) + l;
-    height = lerp(0.25 * (hl + hr + ht + hb), height, _PeakMix);
-    _Next[i] = Limit(i, lerp(hc, height, _Rules[i].z * saturate(_Response[i].x)));
+    int2 p = int2(id.xy);
+    uint i = Index(p);
+    float h = H(p);
+    float4 rule = _Rules[i];
+    if (rule.z <= 0.0) { _Next[i] = rule.w; return; }
+    float strength = saturate(_Response[i].x);
+    if (strength == 0.0) { _Next[i] = h; return; }
+
+    float mean = 0.25 * (H(p + int2(-1, 0)) + H(p + int2(1, 0))
+        + H(p + int2(0, -1)) + H(p + int2(0, 1)));
+    float gain = saturate(_SharpenStrength) * saturate(_PeakMix);
+    float delta = clamp((h - mean) * gain, -1.5 / _HeightScale, 1.5 / _HeightScale);
+    _Next[i] = Limit(i, h + delta * rule.z * strength);
 }

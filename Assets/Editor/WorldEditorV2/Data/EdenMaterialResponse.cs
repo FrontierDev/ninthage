@@ -43,25 +43,55 @@ namespace Game.Editor.WorldEditorV2.Data
             }
 
             var material = g.Material;
-            var hydraulic = Unit(settings.HydraulicStrength * material.Hydraulic
-                * (.75d + .25d * material.Fracture) * hydraulicClimate);
-            var wind = Unit(settings.WindStrength * material.Wind * windClimate);
+
+            // Monotone gain preserves variation, zero, and upper bound.
+            // Global controls remain linear multipliers, including exact zero.
+            static double Enhanced(double v)
+            {
+                v = Math.Clamp(v, 0d, 1d);
+                return v * (2d - v);
+            }
+            var hydraulic = Unit(settings.HydraulicStrength * Enhanced(material.Hydraulic
+                * (.75d + .25d * material.Fracture) * hydraulicClimate));
+            var wind = Unit(settings.WindStrength * Enhanced(material.Wind * windClimate));
             var smooth = Unit(settings.SmoothStrength * material.Weathering * weatherClimate);
             var sharpen = Unit(settings.SharpenStrength * material.Competence);
             double terrace = 0d;
             double target = height;
             if (g.HasBedding)
             {
-                // GeologyField's s has vertical derivative cos(original province dip).
-                // Local folded dip and effective thickness are NOT the derivative of
-                // s with respect to Y. Use stored province dip and nominal coordinate.
                 var p = geology.Document.GetProvince(g.ProvinceID);
-                var cosDip = Math.Cos(p.Dip * Math.PI / 180d);
-                var offset = g.LayerCoordinate <= .5d * g.NominalThickness
-                    ? -g.LayerCoordinate : g.NominalThickness - g.LayerCoordinate;
-                target = height + offset / cosDip;
-                terrace = Unit(settings.TerraceStrength * material.BeddingIntensity
-                    * (.5d + .5d * material.Competence));
+                var formation = geology.Document.GetFormation(g.FormationID);
+                var rock = geology.Document.GetRock(g.RockID);
+                var below = formation.GetLayer((g.LayerID + formation.LayerCount - 1) % formation.LayerCount);
+                var above = formation.GetLayer((g.LayerID + 1) % formation.LayerCount);
+
+                double Contrast(GeologyDocument.Layer other)
+                {
+                    if (other.RockID == g.RockID) return 0d;
+                    var adjacent = geology.Document.GetRock(other.RockID);
+                    return Unit(.6d * Math.Abs((double)rock.Competence - adjacent.Competence)
+                        + .4d * Math.Abs((double)rock.Hydraulic - adjacent.Hydraulic));
+                }
+
+                var lowerContrast = Contrast(below);
+                var upperContrast = Contrast(above);
+                if (lowerContrast > 0d || upperContrast > 0d)
+                {
+                    var down = g.LayerCoordinate;
+                    var up = g.NominalThickness - g.LayerCoordinate;
+                    // Select nearest mechanically distinct boundary. Identical
+                    // repeated layers (e.g. basalt/basalt) do not create ledges.
+                    var lower = lowerContrast > 0d && (upperContrast == 0d || down <= up);
+                    var contrast = lower ? lowerContrast : upperContrast;
+                    var offset = lower ? -down : up;
+                    var cosDip = Math.Cos(p.Dip * Math.PI / 180d);
+                    target = height + offset / cosDip;
+
+                    var local = Math.Min(1d, 1.5d * material.BeddingIntensity
+                        * (.45d + .55d * contrast));
+                    terrace = Unit(settings.TerraceStrength * local);
+                }
             }
             if (!double.IsFinite(hydraulic) || !double.IsFinite(wind)
                 || !double.IsFinite(smooth) || !double.IsFinite(sharpen)
