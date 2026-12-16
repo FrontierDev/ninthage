@@ -43,7 +43,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var count = Math.Max(1L, (pass.Count * (long)particlePercent + 99L) / 100L);
                     particles += count;
-                    dispatches += 3L * ((count + NativeEdenErosion.BATCH - 1) / NativeEdenErosion.BATCH);
+                    var batches = (count + NativeEdenErosion.BATCH - 1) / NativeEdenErosion.BATCH;
+                    dispatches += 1L + 2L * batches;
                 }
                 else dispatches += pass.Repetitions;
             }

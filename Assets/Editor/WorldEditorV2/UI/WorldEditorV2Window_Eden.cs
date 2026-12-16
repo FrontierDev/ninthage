@@ -65,41 +65,79 @@ namespace Game.Editor.WorldEditorV2.UI
             catch (Exception e) { _edenAdmissionError = e.Message; }
         }
 
-        private void StartEden(bool diagnostic)
+        private void StartEden()
         {
-            if (IsBusy || EdenParentKey == null || EditorApplication.isPlayingOrWillChangePlaymode) return;
-            if (SessionState.GetBool(ErosionMemoryGuard.SAFETY_FAULT, false)) { _edenError = "Erosion safety fault: restart the editor before retrying."; return; }
-            if (!diagnostic && !EdenGateMatches) return;
-            if (diagnostic) ClearEdenGate();
-            _edenInput = _worldRefinement; _edenSettings = _edenDraft; _edenFeatures = _featureDocument; _edenOverrides = _treatmentOverrides;
-            _edenRunParent = EdenParentKey;
-            _edenDiagnostic = diagnostic; _edenDiagnosticRepeated = _edenPublished = false; _edenFirstDiagnosticReport = null;
+            if (IsBusy || EdenParentKey==null || EditorApplication.isPlayingOrWillChangePlaymode)
+                return;
+            if (SessionState.GetBool(ErosionMemoryGuard.SAFETY_FAULT,false))
+            {
+                _edenError="Erosion safety fault: restart the editor before retrying.";
+                return;
+            }
+
+            var needsPreflight=!EdenGateMatches;
+            if (needsPreflight) ClearEdenGate();
+            _edenInput=_worldRefinement;
+            _edenSettings=_edenDraft;
+            _edenFeatures=_featureDocument;
+            _edenOverrides=_treatmentOverrides;
+            _edenRunParent=EdenParentKey;
+            _edenDiagnostic=needsPreflight;
+            _edenDiagnosticRepeated=_edenPublished=false;
+            _edenFirstDiagnosticReport=null;
             try
             {
-                _edenFeatures.EnsureUnchangedForTreatment(); _edenOverrides.EnsureUnchanged();
+                _edenFeatures.EnsureUnchangedForTreatment();
+                _edenOverrides.EnsureUnchanged();
                 EnsureEdenDocumentsUnchanged();
-                var geology = _geologyApplied; var climate = AppliedEnvironment;
-                var grid = _edenInput.Grid; var layout = new WorldEdenErosion.WindowLayout(grid);
-                WorldEdenErosion.EstimateWorkspace(grid, layout, out var total, out var gpu);
-                if (!diagnostic) CheckEdenDisk(grid, layout, out _, out _);
-                _edenToken = ++_actionToken; _viewport?.CancelInteraction();
-                _edenGuard = new ErosionMemoryGuard(total, gpu); _edenReport = "Before: " + _edenGuard.Report();
-                if (diagnostic)
+                var geology=_geologyApplied;
+                var climate=AppliedEnvironment;
+                var grid=_edenInput.Grid;
+                var layout=new WorldEdenErosion.WindowLayout(grid);
+                WorldEdenErosion.EstimateWorkspace(grid,layout,out var total,out var gpu);
+                CheckEdenDisk(grid,layout,out _,out _);
+                _edenToken=++_actionToken;
+                _viewport?.CancelInteraction();
+                _edenGuard=new ErosionMemoryGuard(total,gpu);
+                _edenReport="Before: "+_edenGuard.Report();
+
+                if (needsPreflight)
                 {
-                    _edenRun = new NativeEdenErosion(_edenInput, _edenSettings.Solver, layout.Side, _edenGuard, geology, climate);
-                    layout.GetOrigin((long)(layout.CountZ / 2) * layout.CountX + layout.CountX / 2, out var x, out var z);
-                    _edenRun.BeginRegion(x, z); _edenRun.BeginDiagnostic();
+                    _edenRun=new NativeEdenErosion(_edenInput,_edenSettings.Solver,
+                        layout.Side,_edenGuard,geology,climate);
+                    layout.GetOrigin((long)(layout.CountZ/2)*layout.CountX+layout.CountX/2,
+                        out var x,out var z);
+                    _edenRun.BeginRegion(x,z);
+                    _edenRun.BeginDiagnostic();
                 }
-                else
-                {
-                    _edenTransaction = Checkpoints.BeginEden(_edenRunParent);
-                    _edenBuild = new WorldEdenErosion.BuildOperation(_edenInput, _edenSettings, _edenRunParent,
-                        _edenTransaction.ID, _edenTransaction.DirectoryPath, _edenGuard, geology, climate);
-                }
-                _edenPending = true; _edenError = null;
-                EditorApplication.update += TickEden; AssemblyReloadEvents.beforeAssemblyReload += StopEdenForReload;
+                else BeginEdenWorldBuild();
+
+                _edenPending=true;
+                _edenError=null;
+                EditorApplication.update+=TickEden;
+                AssemblyReloadEvents.beforeAssemblyReload+=StopEdenForReload;
             }
-            catch (Exception e) { EndEden(e.Message, true); }
+            catch (Exception e) { EndEden(e.Message,true); }
+        }
+
+        private void BeginEdenWorldBuild()
+        {
+            // Called at start after admission, or after successful preflight.
+            // Exactly one workspace may be live at a time.
+            var grid=_edenInput.Grid;
+            var layout=new WorldEdenErosion.WindowLayout(grid);
+            CheckEdenDisk(grid,layout,out _,out _);
+            _edenFeatures.EnsureUnchangedForTreatment();
+            _edenOverrides.EnsureUnchanged();
+            EnsureEdenDocumentsUnchanged();
+            if (_edenRunParent!=EdenParentKey)
+                throw new OperationCanceledException("EDEN input changed.");
+            _edenGuard.Check("before EDEN world build");
+            _edenTransaction=Checkpoints.BeginEden(_edenRunParent);
+            _edenBuild=new WorldEdenErosion.BuildOperation(_edenInput,_edenSettings,
+                _edenRunParent,_edenTransaction.ID,_edenTransaction.DirectoryPath,
+                _edenGuard,_geologyApplied,AppliedEnvironment);
+            _edenDiagnostic=false;
         }
 
         private bool EdenRunCurrent => this != null && _edenPending && _edenToken == _actionToken && RefinementCurrent
@@ -131,7 +169,13 @@ namespace Game.Editor.WorldEditorV2.UI
                     _edenFeatures.EnsureUnchangedForTreatment(); _edenOverrides.EnsureUnchanged();
                     EnsureEdenDocumentsUnchanged(); _edenGateParent = _edenRunParent;
                     _edenGateInput = _edenInput; _edenGateSettings = _edenSettings; _edenGateDevice = SystemInfo.graphicsDeviceType;
-                    _edenGateDeviceName = SystemInfo.graphicsDeviceName; _edenReport += "\n" + report;
+                    _edenGateDeviceName = SystemInfo.graphicsDeviceName;
+                    _edenReport += "\nAutomatic preflight passed: " + report
+                        + $"\nPreflight GPU {_edenRun.GpuBytes / (double)ErosionMemoryGuard.MIB:F1} MiB, buffers {_edenRun.CreatedBuffers}.";
+                    _edenRun = null;
+                    BeginEdenWorldBuild();
+                    Repaint();
+                    return;
                 }
                 else
                 {
@@ -296,14 +340,13 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
                 catch (Exception e) { EditorGUILayout.HelpBox(e.Message, MessageType.Warning); }
             }
-            using (new EditorGUI.DisabledScope(IsBusy || !valid || SessionState.GetBool(ErosionMemoryGuard.SAFETY_FAULT, false)))
+            using (new EditorGUI.DisabledScope(IsBusy || !valid || !diskValid || SessionState.GetBool(ErosionMemoryGuard.SAFETY_FAULT, false)))
             {
-                if (GUILayout.Button("Test EDEN workspace")) StartEden(true);
-                using (new EditorGUI.DisabledScope(!EdenGateMatches || !diskValid)) if (GUILayout.Button("Apply / Rebuild world EDEN erosion")) StartEden(false);
+                if (GUILayout.Button("Apply / Rebuild world EDEN erosion")) StartEden();
             }
             if (_edenPending)
             {
-                EditorGUILayout.LabelField(_edenDiagnostic ? _edenRun.ProgressText : _edenBuild.ProgressText, EditorStyles.wordWrappedLabel);
+                EditorGUILayout.LabelField(_edenDiagnostic ? "Automatic safety preflight: " + _edenRun.ProgressText : _edenBuild.ProgressText, EditorStyles.wordWrappedLabel);
                 if (GUILayout.Button("Cancel EDEN operation")) CancelEden("EDEN operation canceled.");
             }
             if (EdenCurrent)
@@ -325,7 +368,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawEdenDiagnostics()
         {
             DrawInspectorHeading("EDEN diagnostics");
-            EditorGUILayout.LabelField(EdenGateMatches ? "Workspace diagnostic passed for current settings." : "Workspace diagnostic required for current settings.", EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField(EdenGateMatches ? "Safety preflight passed for current inputs/settings." : "Safety preflight will run automatically when erosion starts.", EditorStyles.wordWrappedLabel);
             if (EdenCurrent)
             {
                 var r = _worldEden;
@@ -336,7 +379,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawInspectorMetric("Build time / payload", $"{r.Seconds:F1}s / {r.Grid.PayloadBytes / (double)ErosionMemoryGuard.MIB:F1} MiB");
             }
             if (!string.IsNullOrEmpty(_edenReport)) EditorGUILayout.LabelField(_edenReport, EditorStyles.wordWrappedLabel);
-            if (_edenPending) EditorGUILayout.LabelField(_edenDiagnostic ? _edenRun.ProgressText : _edenBuild.ProgressText, EditorStyles.wordWrappedLabel);
+            if (_edenPending) EditorGUILayout.LabelField(_edenDiagnostic ? "Automatic safety preflight: " + _edenRun.ProgressText : _edenBuild.ProgressText, EditorStyles.wordWrappedLabel);
         }
     }
 }

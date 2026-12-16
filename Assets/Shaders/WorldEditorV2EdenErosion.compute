@@ -19,6 +19,10 @@ float2 _WorldOrigin;
 float2 _WindDirection;
 float _SharpenStrength, _PeakMix;
 static const float QUANT = 65536.0;
+static const int2 WIND_OFFSETS[9] = { int2(-1, -1), int2(0, -1), int2(1, -1), int2(-1, 0), int2(0, 0), int2(1, 0), int2(-1, 1), int2(0, 1), int2(1, 1) };
+static const float WIND_WEIGHTS[9] = { 0.07021170855, 0.1198588759, 0.07021170855, 0.1198588759, 0.2397177517, 0.1198588759, 0.07021170855, 0.1198588759, 0.07021170855 };
+static const int2 HYDRAULIC_OFFSETS[25] = { int2(-2, -2), int2(-1, -2), int2(0, -2), int2(1, -2), int2(2, -2), int2(-2, -1), int2(-1, -1), int2(0, -1), int2(1, -1), int2(2, -1), int2(-2, 0), int2(-1, 0), int2(0, 0), int2(1, 0), int2(2, 0), int2(-2, 1), int2(-1, 1), int2(0, 1), int2(1, 1), int2(2, 1), int2(-2, 2), int2(-1, 2), int2(0, 2), int2(1, 2), int2(2, 2) };
+static const float HYDRAULIC_WEIGHTS[25] = { 0.006096923258, 0.02714668401, 0.03553547338, 0.02714668401, 0.006096923258, 0.02714668401, 0.05635166913, 0.07107094675, 0.05635166913, 0.02714668401, 0.03553547338, 0.07107094675, 0.1066064239, 0.07107094675, 0.03553547338, 0.02714668401, 0.05635166913, 0.07107094675, 0.05635166913, 0.02714668401, 0.006096923258, 0.02714668401, 0.03553547338, 0.02714668401, 0.006096923258 };
 
 uint Index(int2 p) { return (uint)(p.y * _Width + p.x); }
 int2 Bound(int2 p) { return clamp(p, int2(0, 0), int2(_Width - 1, _Depth - 1)); }
@@ -87,7 +91,7 @@ float Request(uint i, float requested)
     float response = requested < 0.0 ? saturate(_Response[i].x) : 1.0;
     float d = clamp(requested * response * r.z, r.x - _Height[i], r.y - _Height[i]);
     int q = (int)round(clamp(d, -1.0, 1.0) * QUANT);
-    InterlockedAdd(_Accum[i], q);
+    if (q != 0) InterlockedAdd(_Accum[i], q);
     return (float)q / QUANT;
 }
 
@@ -106,13 +110,6 @@ void Particles(uint3 id : SV_DispatchThreadID)
     if (!Safe(pos, radius)) return;
     float2 dir = 0.0;
     float speed = 1.0, fluid = 1.0, sediment = 0.0;
-    float weightSum = 0.0;
-    for (int z = -radius; z <= radius; z++)
-    for (int x = -radius; x <= radius; x++)
-    {
-        float d = length(float2(x, z));
-        if (d < radius) weightSum += 1.0 - d / radius;
-    }
     for (int life = 0; life < 30; life++)
     {
         int2 p = (int2)floor(pos);
@@ -145,13 +142,20 @@ void Particles(uint3 id : SV_DispatchThreadID)
         else
         {
             float amount = clamp(min((capacity - sediment) * 0.3, -dh), 0.0, 1.0);
-            for (int z = -radius; z <= radius; z++)
-            for (int x = -radius; x <= radius; x++)
+            if (amount > 0.0)
             {
-                float d = length(float2(x, z));
-                if (d >= radius) continue;
-                float weight = (1.0 - d / radius) / weightSum;
-                sediment += -Request(Index(p + int2(x, z)), -amount * weight);
+                if (_Wind != 0)
+                {
+                    [unroll]
+                    for (int k = 0; k < 9; k++)
+                        sediment += -Request(Index(p + WIND_OFFSETS[k]), -amount * WIND_WEIGHTS[k]);
+                }
+                else
+                {
+                    [unroll]
+                    for (int k = 0; k < 25; k++)
+                        sediment += -Request(Index(p + HYDRAULIC_OFFSETS[k]), -amount * HYDRAULIC_WEIGHTS[k]);
+                }
             }
         }
         speed = sqrt(max(0.0, speed * speed + dh * 4.0));
@@ -165,7 +169,9 @@ void Apply(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= (uint)_Count) return;
     uint i = id.x;
-    _Next[i] = Limit(i, _Height[i] + (float)_Accum[i] / QUANT);
+    int q = _Accum[i];
+    _Next[i] = Limit(i, _Height[i] + (float)q / QUANT);
+    _Accum[i] = 0;
 }
 
 [numthreads(8, 8, 1)]

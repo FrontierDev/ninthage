@@ -490,9 +490,12 @@ namespace Game.Editor.WorldEditorV2.Data
                     starts.SetData(_starts,0,0,batch);
                     _shader.SetInt("_ParticleCount",batch);
                     _shader.SetInt("_Wind",radius==2?1:0);
-                    _shader.SetBuffer(_clear,"_Accum",_accum);
-                    _outstanding=_accum;
-                    _shader.Dispatch(_clear,(n+255)/256,1,1);
+                    if (_done==0)
+                    {
+                        _shader.SetBuffer(_clear,"_Accum",_accum);
+                        _outstanding=_accum;
+                        _shader.Dispatch(_clear,(n+255)/256,1,1);
+                    }
                     _shader.SetBuffer(_particles,"_Height",_current);
                     _shader.SetBuffer(_particles,"_Rules",_ruleBuffer);
                     _shader.SetBuffer(_particles,"_Response",_responseBuffer);
