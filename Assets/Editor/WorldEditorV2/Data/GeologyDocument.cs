@@ -182,6 +182,19 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        internal GeologyDocument WithProvince(WorldAuthoringDefinition world, int provinceID, Province province)
+        {
+            if (world == null || world.MinX != MinX || world.MinZ != MinZ
+                || world.Width != Width || world.Depth != Depth)
+                throw new ArgumentException("Geology world footprint differs.", nameof(world));
+            if ((uint)provinceID >= (uint)_provinces.Length)
+                throw new ArgumentOutOfRangeException(nameof(provinceID));
+            if (_provinces[provinceID].Equals(province)) return this;
+            var provinces = (Province[])_provinces.Clone();
+            provinces[provinceID] = province;
+            return new GeologyDocument(world, SourceKey, Applied, _rocks, _formations, provinces);
+        }
+
         internal Rock GetRock(int index) => _rocks[index];
         internal Formation GetFormation(int index) => _formations[index];
         internal Province GetProvince(int index) => _provinces[index];

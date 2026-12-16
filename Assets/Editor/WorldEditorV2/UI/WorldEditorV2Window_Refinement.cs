@@ -27,6 +27,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseWorldRefinement()
         {
+            ClearGeologyViews();
             ReleaseWorldEden();
             _worldRefinement?.Dispose(); _worldRefinement = null;
             if (_refinementPreview != null) DestroyImmediate(_refinementPreview);
@@ -109,6 +110,7 @@ namespace Game.Editor.WorldEditorV2.UI
                             throw new InvalidOperationException("Refinement parent changed during the build.");
                         features.EnsureUnchangedForTreatment(); overrides.EnsureUnchanged();
                         transaction.Commit(writer => result.WriteCheckpoint(writer, heights, types));
+                        ClearGeologyViews();
                         ReleaseWorldEden();
                         var old = _worldRefinement; var oldPreview = _refinementPreview;
                         _worldRefinement = result; _refinementPreview = preview; result = null; preview = null;
@@ -169,7 +171,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!RefinementCurrent) HydrologyCaption("The map shows the source overview until a refinement is committed.");
             HydrologyCaption("The result is a saved native-grid heightfield, not erosion or Unity Terrain assets.");
             if (_refinementStatus != null) DrawInspectorMetric("Checkpoint", _refinementStatus);
-            if (RefinementCurrent) HydrologyCaption("Geometric refinement complete. Open Multiscale erosion to apply EDEN profiles.");
+            if (RefinementCurrent) HydrologyCaption("Geometric refinement complete. Open Geology or Multiscale erosion to continue.");
         }
 
         private void DrawRefinementDiagnostics()

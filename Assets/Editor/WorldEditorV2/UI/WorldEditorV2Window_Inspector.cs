@@ -99,6 +99,11 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (_inspectorTab != previousTab) ResetInspectorScroll();
                     DrawEnvironmentHeader(width);
                 }
+                else if (GeologyStage)
+                {
+                    if (_inspectorTab != previousTab) ResetInspectorScroll();
+                    DrawGeologyHeader(width);
+                }
             }
         }
 
@@ -176,6 +181,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 PipelineStage.Hydrology => _hydrologyError,
                 PipelineStage.Refinement => _refinementError,
                 PipelineStage.Erosion => _edenError,
+                PipelineStage.Geology => _geologyError,
                 _ => null
             };
             if (!string.IsNullOrEmpty(stageError)) EditorGUILayout.HelpBox(stageError, MessageType.Error);
@@ -212,6 +218,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     case PipelineStage.Hydrology: DrawHydrologyControls(); break;
                     case PipelineStage.Refinement: DrawRefinementControls(); break;
                     case PipelineStage.Erosion: DrawEdenControls(); break;
+                    case PipelineStage.Geology: DrawGeologyControls(); break;
                     default:
                         EditorGUILayout.HelpBox(GetStageState(_selectedStage) == StageState.Locked
                             ? "Complete the preceding stages first." : "This stage has not been implemented.", MessageType.Info);
@@ -232,6 +239,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Hydrology: DrawHydrologyDiagnostics(); return;
                 case PipelineStage.Refinement: DrawRefinementDiagnostics(); return;
                 case PipelineStage.Erosion: DrawEdenDiagnostics(); return;
+                case PipelineStage.Geology: DrawGeologyDiagnostics(); return;
                 default:
                     EditorGUILayout.HelpBox("No result for this stage.", MessageType.Info);
                     break;

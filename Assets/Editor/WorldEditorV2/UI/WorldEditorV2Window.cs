@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending || _refinementPending || _edenPending;
+            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending || _refinementPending || _edenPending || _geologyPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -56,14 +56,14 @@ namespace Game.Editor.WorldEditorV2.UI
         private float _minHeight, _maxHeight = 100f, _seaLevel, _contourInterval;
         private Rect _viewportRect;
 
-        private enum PipelineStage { Import = 0, Align = 1, Reconstruct = 2, TerrainFeatures = 3, Hydrology = 4, Erosion = 5, Refinement = 6, Final = 7 }
+        private enum PipelineStage { Import = 0, Align = 1, Reconstruct = 2, TerrainFeatures = 3, Hydrology = 4, Erosion = 5, Refinement = 6, Final = 7, Geology = 8 }
         private enum StageState { Required, Ready, Complete, Locked, NotImplemented }
         private static readonly PipelineStage[] STAGE_ORDER = { PipelineStage.Import, PipelineStage.Align, PipelineStage.Reconstruct,
-            PipelineStage.TerrainFeatures, PipelineStage.Hydrology, PipelineStage.Refinement, PipelineStage.Erosion, PipelineStage.Final };
+            PipelineStage.TerrainFeatures, PipelineStage.Hydrology, PipelineStage.Refinement, PipelineStage.Geology, PipelineStage.Erosion, PipelineStage.Final };
 
         private static readonly string[] STAGE_NAMES =
         {
-            "Import", "Align fields", "Reconstruct", "Terrain features", "Hydrology", "Multiscale erosion", "Geometric refinement", "Final heightfield"
+            "Import", "Align fields", "Reconstruct", "Terrain features", "Hydrology", "Multiscale erosion", "Geometric refinement", "Final heightfield", "Geology"
         };
         private static readonly string[] STAGE_DESCRIPTIONS =
         {
@@ -74,7 +74,8 @@ namespace Game.Editor.WorldEditorV2.UI
             "Establish drainage directions, accumulated flow and major valleys.",
             "Apply geographically weighted EDEN erosion profiles to the refined world.",
             "Apply bounded geometric refinement to the complete native terrace reconstruction.",
-            "Inspect and approve the resulting heightfield, including eventual player-scale 3D preview."
+            "Inspect and approve the resulting heightfield, including eventual player-scale 3D preview.",
+            "Generate and author coherent subsurface geological formations."
         };
         [SerializeField] private PipelineStage _selectedStage;
         private bool ImportComplete => _provider != null && _mask != null;
@@ -94,6 +95,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Hydrology: return !ResamplingCurrent ? StageState.Locked
                     : HydrologyCurrent ? StageState.Complete : StageState.Ready;
                 case PipelineStage.Refinement: return RefinementCurrent ? StageState.Complete : RefinementParentKey != null ? StageState.Ready : StageState.Locked;
+                case PipelineStage.Geology: return !RefinementCurrent ? StageState.Locked : GeologySaved ? StageState.Complete : StageState.Ready;
                 case PipelineStage.Erosion: return EdenCurrent ? StageState.Complete : EdenParentKey != null ? StageState.Ready : StageState.Locked;
                 default: return StageState.Locked;
             }
@@ -178,6 +180,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OnDisable()
         {
             CancelEden("Window closed"); ClearEdenGate();
+            _geologyPending = false;
             EditorApplication.playModeStateChanged -= ErosionPlayModeChanged;
             _refinementPending = false;
             _importPending = false;
@@ -205,6 +208,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void ReleaseWorld()
         {
             SaveCheckpointView();
+            ReleaseGeology();
             ReleaseEnvironment();
             ReleaseTerrainFeatures();
             ReleaseMask();
@@ -237,6 +241,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 _needsFrame = true;
                 OpenEnvironment();
                 OpenPipelineCheckpoints();
+                OpenGeology();
             }
             catch (Exception exception) { _error = exception.Message; }
         }
@@ -574,7 +579,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var collapsed = width < 760f;
             var stacked = width < 560f;
             var inspectorWidth = stacked ? Mathf.Max(1f, width - 8f)
-                : (TerrainFeatureStage || HydrologyStage || EnvironmentStage || RefinementStage || ErosionStage) ? (compact ? 300f : 380f)
+                : (TerrainFeatureStage || HydrologyStage || EnvironmentStage || RefinementStage || ErosionStage || GeologyStage) ? (compact ? 300f : 380f)
                 : compact ? 280f : 320f;
             if (collapsed)
             {
@@ -626,7 +631,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         HydrologyStage && ShowingMorphology ? MorphologyOverlay
                             : HydrologyStage && ShowingValleys ? ValleyOverlay
                             : _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
-                        ErosionStage ? EdenMapPreview
+                        GeologyStage ? GeologyMapPreview : ErosionStage ? EdenMapPreview
                             : RefinementStage ? RefinementMapPreview
                             : EnvironmentStage ? EnvironmentMapPreview
                             : HydrologyStage ? HydrologyMapPreview
@@ -639,7 +644,9 @@ namespace Game.Editor.WorldEditorV2.UI
                         CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay : null,
                         CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
                             ? (Action<double, double>)PaintCoastalPreference : null, _preferenceRadius,
-                        ErosionStage && EdenCurrent && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode && _inspectorTab == 0
+                        GeologyStage && GeologyPreviewCurrent && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode && _inspectorTab == 0
+                            ? (Action<double, double, double>)GeologyClick
+                            : ErosionStage && EdenCurrent && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode && _inspectorTab == 0
                             ? (Action<double, double, double>)EdenClick
                             : EnvironmentStage && _environmentDraft != null && _environmentViews != null && !IsBusy && _inspectorTab == 0
                             ? (Action<double, double, double>)EnvironmentClick
@@ -649,11 +656,12 @@ namespace Game.Editor.WorldEditorV2.UI
                                 ? (Action<double, double, double>)FeatureProfileClick
                                 : CanEditTerrainFeatures && _showTerrainFeatures && _inspectorTab == 0
                                     ? (Action<double, double, double>)FeatureMapClick : null,
-                        EnvironmentStage ? (Action<Func<double, double, Vector2>>)DrawEnvironmentOverlay
+                        GeologyStage ? (Action<Func<double, double, Vector2>>)DrawGeologyOverlay
+                            : EnvironmentStage ? (Action<Func<double, double, Vector2>>)DrawEnvironmentOverlay
                             : HydrologyStage ? (Action<Func<double, double, Vector2>>)DrawHydrologyOverlay
                             : TerrainFeatureStage
                                 ? (Action<Func<double, double, Vector2>>)DrawFeatureInspectionOverlay : null,
-                        ShowingRunoffMap || ShowingValleys || ShowingMorphology ? null : InventoryRegionalPreview, _inventoryRegionBounds)) Repaint();
+                        ShowingRunoffMap || ShowingValleys || ShowingMorphology || GeologyStage ? null : InventoryRegionalPreview, _inventoryRegionBounds)) Repaint();
                 }
                 catch (Exception exception) { _error = exception.Message; }
             }

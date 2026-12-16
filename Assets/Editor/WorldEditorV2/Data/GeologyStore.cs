@@ -30,6 +30,8 @@ namespace Game.Editor.WorldEditorV2.Data
             using var sha = SHA256.Create();
             var digest = sha.ComputeHash(bytes);
             Directory.CreateDirectory(Path.GetDirectoryName(path));
+            using var lease = new FileStream(path + ".lock", FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None);
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
