@@ -74,6 +74,62 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        private sealed class DifferentialProfile
+        {
+            private readonly double[] _ends, _rates, _integral;
+            private readonly double _period;
+
+            internal DifferentialProfile(GeologyDocument document, GeologyDocument.Formation formation)
+            {
+                var count = formation.LayerCount;
+                _period = formation.Period;
+                _ends = new double[count + 1];
+                _rates = new double[count];
+                _integral = new double[count + 1];
+                double mean = 0d;
+                for (var i = 0; i < count; i++)
+                {
+                    var layer = formation.GetLayer(i);
+                    var rock = document.GetRock(layer.RockID);
+                    var resistance = .6d * rock.Competence + .4d * (1d - rock.Hydraulic);
+                    _rates[i] = resistance;
+                    _ends[i + 1] = _ends[i] + layer.Thickness;
+                    mean += resistance * layer.Thickness;
+                }
+                mean /= _period;
+                // Exact zero for mechanically uniform formations, including
+                // repeated layers of the same rock.
+                var uniform = true;
+                for (var i = 1; i < count; i++)
+                    if (_rates[i] != _rates[0]) { uniform = false; break; }
+                for (var i = 0; i < count; i++)
+                {
+                    _rates[i] = uniform ? 0d : formation.BeddingIntensity
+                        * Math.Clamp(2.5d * (mean - _rates[i]), 0d, 1d);
+                    _integral[i + 1] = _integral[i] + _rates[i] * (_ends[i + 1] - _ends[i]);
+                }
+            }
+
+            private double IntegralTo(double coordinate)
+            {
+                var cycles = Math.Floor(coordinate / _period);
+                var phase = Math.Clamp(coordinate - cycles * _period, 0d, _period);
+                var value = cycles * _integral[_rates.Length];
+                for (var i = 0; i < _rates.Length; i++)
+                    if (phase <= _ends[i + 1])
+                        return value + _integral[i] + (phase - _ends[i]) * _rates[i];
+                return value + _integral[_rates.Length];
+            }
+
+            internal double Average(double coordinate, double halfWidth)
+            {
+                if (_integral[_rates.Length] == 0d) return 0d;
+                return Math.Clamp((IntegralTo(coordinate + halfWidth)
+                    - IntegralTo(coordinate - halfWidth)) / (2d * halfWidth), 0d, 1d);
+            }
+        }
+
+        private readonly DifferentialProfile[] _differentialProfiles;
         private readonly GeologyProvinceField _provinces;
         private readonly Structure[] _structures;
         internal GeologyDocument Document => _provinces.Document;
@@ -84,6 +140,9 @@ namespace Game.Editor.WorldEditorV2.Data
             _structures = new Structure[document.ProvinceCount];
             for (var i = 0; i < _structures.Length; i++)
                 _structures[i] = new Structure(document.GetProvince(i));
+            _differentialProfiles = new DifferentialProfile[document.FormationCount];
+            for (var i = 0; i < _differentialProfiles.Length; i++)
+                _differentialProfiles[i] = new DifferentialProfile(document, document.GetFormation(i));
         }
 
         internal int ProvinceAt(double worldX, double worldZ)
@@ -108,6 +167,35 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             sample = sample.WithMaterial(material);
             return true;
+        }
+
+        internal bool TrySampleDifferentialWeakness(double worldX, double worldY, double worldZ,
+            double slopeX, double slopeZ, double spacing, out double weakness)
+        {
+            weakness = 0d;
+            if (!double.IsFinite(worldY) || Math.Abs(worldY) > 1000000d
+                || !double.IsFinite(slopeX) || !double.IsFinite(slopeZ)
+                || !double.IsFinite(spacing) || spacing <= 0d) return false;
+            Span<GeologyProvinceField.Contribution> entries = stackalloc GeologyProvinceField.Contribution[4];
+            if (!_provinces.TryGetContributions(worldX, worldZ, entries, out var count, out _))
+                return false;
+            for (var i = 0; i < count; i++)
+            {
+                var entry = entries[i];
+                var structure = _structures[entry.ID];
+                var p = structure.Province;
+                var q = (worldX - p.X) * structure.DirectionX + (worldZ - p.Z) * structure.DirectionZ;
+                var angle = structure.Frequency * q + TAU * p.Phase;
+                var coordinate = (worldY - p.Y) * structure.CosDip
+                    + q * structure.SinDip + p.FoldAmplitude * Math.Sin(angle);
+                var horizontal = structure.SinDip + p.FoldAmplitude * structure.Frequency * Math.Cos(angle);
+                var sx = structure.CosDip * slopeX + horizontal * structure.DirectionX;
+                var sz = structure.CosDip * slopeZ + horizontal * structure.DirectionZ;
+                var halfWidth = .5d * spacing * Math.Max(1d, Math.Abs(sx) + Math.Abs(sz));
+                weakness += entry.Weight * _differentialProfiles[p.FormationID].Average(coordinate, halfWidth);
+            }
+            weakness = Math.Clamp(weakness, 0d, 1d);
+            return double.IsFinite(weakness);
         }
 
         private static double PositiveModulo(double value, double period)

@@ -6,12 +6,11 @@ namespace Game.Editor.WorldEditorV2.Data
     {
         internal readonly struct Sample
         {
-            internal readonly float Hydraulic, Wind, Terrace, Smooth, Sharpen, TerraceTarget;
-            internal Sample(float hydraulic, float wind, float terrace, float smooth,
-                float sharpen, float terraceTarget)
+            internal readonly float Hydraulic, Wind, Creep, Smooth, Sharpen;
+            internal Sample(float hydraulic, float wind, float creep, float smooth, float sharpen)
             {
-                Hydraulic = hydraulic; Wind = wind; Terrace = terrace;
-                Smooth = smooth; Sharpen = sharpen; TerraceTarget = terraceTarget;
+                Hydraulic = hydraulic; Wind = wind; Creep = creep;
+                Smooth = smooth; Sharpen = sharpen;
             }
         }
 
@@ -28,7 +27,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (!geology.TrySampleAt(x, height, z, out var g))
                 throw new InvalidOperationException("Saved geology does not cover movable EDEN terrain.");
             var c = climate.SampleAt(x, z);
-            double hydraulicClimate = 1d, windClimate = 1d, weatherClimate = 1d;
+            double hydraulicClimate = 1d, windClimate = 1d, weatherClimate = 1d, creepClimate = 1d;
             if (c.HasClimate)
             {
                 if (!float.IsFinite(c.PrecipitationIndex) || !float.IsFinite(c.TemperatureC))
@@ -40,6 +39,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 hydraulicClimate = (.25d + .75d * wet) * liquid;
                 windClimate = .2d + .8d * (1d - wet);
                 weatherClimate = (.35d + .65d * wet) * warm;
+                creepClimate = .3d + .7d * wet;
             }
 
             var material = g.Material;
@@ -56,49 +56,12 @@ namespace Game.Editor.WorldEditorV2.Data
             var wind = Unit(settings.WindStrength * Enhanced(material.Wind * windClimate));
             var smooth = Unit(settings.SmoothStrength * material.Weathering * weatherClimate);
             var sharpen = Unit(settings.SharpenStrength * material.Competence);
-            double terrace = 0d;
-            double target = height;
-            if (g.HasBedding)
-            {
-                var p = geology.Document.GetProvince(g.ProvinceID);
-                var formation = geology.Document.GetFormation(g.FormationID);
-                var rock = geology.Document.GetRock(g.RockID);
-                var below = formation.GetLayer((g.LayerID + formation.LayerCount - 1) % formation.LayerCount);
-                var above = formation.GetLayer((g.LayerID + 1) % formation.LayerCount);
-
-                double Contrast(GeologyDocument.Layer other)
-                {
-                    if (other.RockID == g.RockID) return 0d;
-                    var adjacent = geology.Document.GetRock(other.RockID);
-                    return Unit(.6d * Math.Abs((double)rock.Competence - adjacent.Competence)
-                        + .4d * Math.Abs((double)rock.Hydraulic - adjacent.Hydraulic));
-                }
-
-                var lowerContrast = Contrast(below);
-                var upperContrast = Contrast(above);
-                if (lowerContrast > 0d || upperContrast > 0d)
-                {
-                    var down = g.LayerCoordinate;
-                    var up = g.NominalThickness - g.LayerCoordinate;
-                    // Select nearest mechanically distinct boundary. Identical
-                    // repeated layers (e.g. basalt/basalt) do not create ledges.
-                    var lower = lowerContrast > 0d && (upperContrast == 0d || down <= up);
-                    var contrast = lower ? lowerContrast : upperContrast;
-                    var offset = lower ? -down : up;
-                    var cosDip = Math.Cos(p.Dip * Math.PI / 180d);
-                    target = height + offset / cosDip;
-
-                    var local = Math.Min(1d, 1.5d * material.BeddingIntensity
-                        * (.45d + .55d * contrast));
-                    terrace = Unit(settings.TerraceStrength * local);
-                }
-            }
+            var creep = Unit(settings.CreepStrength * Enhanced(material.Weathering
+                * (1d - material.Competence) * creepClimate));
             if (!double.IsFinite(hydraulic) || !double.IsFinite(wind)
-                || !double.IsFinite(smooth) || !double.IsFinite(sharpen)
-                || !double.IsFinite(terrace) || !double.IsFinite(target))
+                || !double.IsFinite(smooth) || !double.IsFinite(sharpen) || !double.IsFinite(creep))
                 throw new InvalidOperationException("Invalid geological erosion response.");
-            return new Sample((float)hydraulic, (float)wind, (float)terrace,
-                (float)smooth, (float)sharpen, (float)target);
+            return new Sample((float)hydraulic, (float)wind, (float)creep, (float)smooth, (float)sharpen);
         }
     }
 }

@@ -13,7 +13,8 @@ namespace Game.Editor.WorldEditorV2.Data
             internal Settings(NativeEdenErosion.Settings solver)
             {
                 Solver = new NativeEdenErosion.Settings(solver.Seed, solver.ParticlePercent, solver.MaximumLowering, solver.MaximumRaising,
-                    solver.HydraulicStrength, solver.WindStrength, solver.TerraceStrength, solver.SmoothStrength, solver.SharpenStrength);
+                    solver.HydraulicStrength, solver.WindStrength, solver.StrataStrength, solver.CreepStrength,
+                    solver.SmoothStrength, solver.SharpenStrength);
             }
             internal static Settings Default => new(NativeEdenErosion.Settings.Default);
         }
@@ -80,7 +81,8 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             writer.Write(Applied.Solver.Seed); writer.Write(Applied.Solver.ParticlePercent);
             writer.Write(Applied.Solver.MaximumLowering); writer.Write(Applied.Solver.MaximumRaising);
-            writer.Write(Applied.Solver.HydraulicStrength); writer.Write(Applied.Solver.WindStrength); writer.Write(Applied.Solver.TerraceStrength);
+            writer.Write(Applied.Solver.HydraulicStrength); writer.Write(Applied.Solver.WindStrength);
+            writer.Write(Applied.Solver.StrataStrength); writer.Write(Applied.Solver.CreepStrength);
             writer.Write(Applied.Solver.SmoothStrength); writer.Write(Applied.Solver.SharpenStrength);
             writer.Write(ChangedLandSamples); writer.Write(ProcessedWindows);
             writer.Write(MeanAbsoluteDisplacement); writer.Write(MaximumLowering); writer.Write(MaximumRaising); writer.Write(Seconds);
@@ -93,8 +95,9 @@ namespace Game.Editor.WorldEditorV2.Data
             Settings settings;
             try
             {
-                var solver = new NativeEdenErosion.Settings(reader.ReadInt32(), reader.ReadInt32(), reader.ReadSingle(), reader.ReadSingle(),
-                    reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                var solver = new NativeEdenErosion.Settings(reader.ReadInt32(), reader.ReadInt32(),
+                    reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(),
+                    reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
                 settings = new Settings(solver);
             }
             catch (ArgumentOutOfRangeException e) { throw new InvalidDataException("Invalid EDEN settings.", e); }

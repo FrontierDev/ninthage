@@ -1,7 +1,8 @@
 #pragma kernel Clear
 #pragma kernel Particles
 #pragma kernel Apply
-#pragma kernel Terrace
+#pragma kernel StrataCarving
+#pragma kernel Creep
 #pragma kernel Smooth
 #pragma kernel Sharpen
 
@@ -175,7 +176,7 @@ void Apply(uint3 id : SV_DispatchThreadID)
 }
 
 [numthreads(8, 8, 1)]
-void Terrace(uint3 id : SV_DispatchThreadID)
+void StrataCarving(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
     int2 p = int2(id.xy);
@@ -186,13 +187,74 @@ void Terrace(uint3 id : SV_DispatchThreadID)
     float strength = saturate(_Response[i].x);
     if (strength == 0.0) { _Next[i] = h; return; }
 
-    float gx = max(abs(h - H(p + int2(-1, 0))), abs(H(p + int2(1, 0)) - h));
-    float gz = max(abs(h - H(p + int2(0, -1))), abs(H(p + int2(0, 1)) - h));
-    float slope = degrees(atan(length(float2(gx, gz)) * _HeightScale / _Spacing));
-    float slopeBlend = smoothstep(12.0, 40.0, slope);
-    float target = clamp(_Response[i].y, rule.x, rule.y);
-    float delta = clamp(target - h, -12.0 / _HeightScale, 3.0 / _HeightScale);
-    _Next[i] = Limit(i, h + delta * strength * slopeBlend * rule.z);
+    int2 left = Bound(p + int2(-1, 0));
+    int2 right = Bound(p + int2(1, 0));
+    int2 down = Bound(p + int2(0, -1));
+    int2 up = Bound(p + int2(0, 1));
+    float gx = (H(right) - H(left)) * _HeightScale
+        / (max(1, right.x - left.x) * _Spacing);
+    float gz = (H(up) - H(down)) * _HeightScale
+        / (max(1, up.y - down.y) * _Spacing);
+    float slope = degrees(atan(length(float2(gx, gz))));
+    float exposure = smoothstep(12.0, 40.0, slope);
+    float cut = (8.0 / _HeightScale) * strength * exposure * rule.z;
+    _Next[i] = Limit(i, h - cut);
+}
+
+bool InDomain(int2 p)
+{
+    return all(p >= int2(0, 0)) && p.x < _Width && p.y < _Depth;
+}
+
+// Positive magnitude transferred from high to low. Both endpoint
+// invocations evaluate the exact same oriented expression.
+float CreepFlux(uint high, uint low)
+{
+    float4 a = _Rules[high], b = _Rules[low];
+    if (a.z <= 0.0 || b.z <= 0.0) return 0.0;
+
+    float hi = _Height[high], lo = _Height[low];
+    float relief = max(0.0, hi - lo);
+    float gradient = relief * _HeightScale / _Spacing;
+    float slope = degrees(atan(gradient));
+    // Soil/regolith proxy: suppress transport on exposed cliff-like slopes.
+    float slopeWeight = 1.0 - smoothstep(30.0, 50.0, slope);
+    float mobility = min(a.z, b.z);
+    float creep = saturate(_Response[high].x);
+    float desired = min(0.125 * relief, 0.5 / _HeightScale)
+        * creep * slopeWeight * mobility;
+
+    // Share each endpoint's available displacement among at most
+    // four incident transfers. No overshoot even when all are active.
+    float donor = 0.25 * max(0.0, hi - a.x);
+    float receiver = 0.25 * max(0.0, b.y - lo);
+    return min(desired, min(donor, receiver));
+}
+
+float CreepContribution(uint i, int2 q)
+{
+    if (!InDomain(q)) return 0.0;
+    uint j = Index(q);
+    float h = _Height[i], neighbour = _Height[j];
+    if (h > neighbour) return -CreepFlux(i, j);
+    if (h < neighbour) return CreepFlux(j, i);
+    return 0.0;
+}
+
+[numthreads(8, 8, 1)]
+void Creep(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
+    int2 p = int2(id.xy);
+    uint i = Index(p);
+    float4 rule = _Rules[i];
+    if (rule.z <= 0.0) { _Next[i] = rule.w; return; }
+
+    float delta = CreepContribution(i, p + int2(-1, 0))
+        + CreepContribution(i, p + int2(1, 0))
+        + CreepContribution(i, p + int2(0, -1))
+        + CreepContribution(i, p + int2(0, 1));
+    _Next[i] = Limit(i, _Height[i] + delta);
 }
 
 [numthreads(8, 8, 1)]
