@@ -75,12 +75,12 @@ namespace Game.Editor.WorldEditorV2.Data
             internal Region(int id, Landform kind, int cells, int minX, int minZ, int maxX, int maxZ, float min, float max, long landAreaUnits)
             { ID = id; Kind = kind; Cells = cells; MinX = minX; MinZ = minZ; MaxX = maxX; MaxZ = maxZ; MinHeight = min; MaxHeight = max; LandAreaUnits = landAreaUnits; }
         }
-        private readonly int _fullLandUnits;
+        private readonly int _nativePerCell, _fullLandUnits;
         private readonly ushort[] _landUnits;
         private readonly float[] _inlandShoreHeight;
         internal float InlandShoreHeightAt(int i) => _inlandShoreHeight[i];
         private readonly byte[] _connected, _oceanDirection, _previewLand;
-        private readonly float[] _offsetX, _offsetZ;
+        private readonly short[] _centroidMomentX, _centroidMomentZ;
         private readonly byte[] _faceConnections;
         private long[] _classAreaUnits, _largestAreaUnits;
 
@@ -141,7 +141,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal int CellSize { get; }
         internal int RegionCount => _regions.Length;
         internal double Seconds { get; private set; }
-        internal long ResultBytes => 81L * _classes.Length + _previewLand.LongLength + 48L * _regions.Length;
+        internal long ResultBytes => 77L * _classes.Length + _previewLand.LongLength + 48L * _regions.Length;
         private TerrainMorphology(LocalConditionedFields input, Settings settings, int width, int depth)
         {
             Input = input; Applied = settings; Width = width; Depth = depth;
@@ -158,14 +158,15 @@ namespace Game.Editor.WorldEditorV2.Data
                 _support[s] = new ushort[n];
             }
             var k = CellSize / input.Grid.Spacing;
+            _nativePerCell = k;
             _fullLandUnits = 4 * k * k;
             _landUnits = new ushort[n];
             _connected = new byte[n];
             _oceanDirection = new byte[n];
             _inlandShoreHeight = new float[n];
             Array.Fill(_inlandShoreHeight, float.NaN);
-            _offsetX = new float[n];
-            _offsetZ = new float[n];
+            _centroidMomentX = new short[n];
+            _centroidMomentZ = new short[n];
             _faceConnections = new byte[n];
             _previewLand = new byte[checked(input.Grid.PreviewWidth * input.Grid.PreviewDepth)];
             _crestScale = new byte[n];
@@ -215,8 +216,8 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.WritePlane(writer, _connected);
             WorldPipelineCheckpoints.WritePlane(writer, _oceanDirection);
             WorldPipelineCheckpoints.WritePlane(writer, _previewLand);
-            WorldPipelineCheckpoints.WritePlane(writer, _offsetX);
-            WorldPipelineCheckpoints.WritePlane(writer, _offsetZ);
+            WorldPipelineCheckpoints.WritePlane(writer, _centroidMomentX);
+            WorldPipelineCheckpoints.WritePlane(writer, _centroidMomentZ);
             WorldPipelineCheckpoints.WritePlane(writer, _faceConnections);
             WorldPipelineCheckpoints.WritePlane(writer, _classes);
             WorldPipelineCheckpoints.WritePlane(writer, _ocean);
@@ -261,8 +262,8 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.ReadPlane(reader, result._connected);
             WorldPipelineCheckpoints.ReadPlane(reader, result._oceanDirection);
             WorldPipelineCheckpoints.ReadPlane(reader, result._previewLand);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._offsetX);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._offsetZ);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._centroidMomentX);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._centroidMomentZ);
             WorldPipelineCheckpoints.ReadPlane(reader, result._faceConnections);
             WorldPipelineCheckpoints.ReadPlane(reader, result._classes);
             WorldPipelineCheckpoints.ReadPlane(reader, result._ocean);
@@ -381,7 +382,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var n = (long)width * ((grid.Depth - 1) / k);
             // Previous estimate includes 80 bytes per cell for Moment[n].
             // The new Moment[width] requires 80 bytes per column.
-            return checked(189L * n + 80L * width + 64L * MAX_REGIONS
+            return checked(185L * n + 80L * width + 64L * MAX_REGIONS
                 + 32L * grid.PreviewWidth * grid.PreviewDepth
                 + 128L * 1024L * 1024L);
         }
@@ -413,8 +414,16 @@ namespace Game.Editor.WorldEditorV2.Data
         private bool Land(int i) => _landUnits[i] != 0;
         private double FitWeight(int i)
             => _connected[i] != 0 ? _landUnits[i] / (double)_fullLandUnits : 0d;
-        private double FitX(int i) => i % Width + 0.5d + _offsetX[i];
-        private double FitZ(int i) => i / Width + 0.5d + _offsetZ[i];
+        private float CentroidOffsetAt(int i, short[] moments)
+        {
+            var units = _landUnits[i];
+            if (units == 0 || units == _fullLandUnits) return 0f;
+            var sum = (double)moments[i] + units * (double)(_nativePerCell / 2);
+            return (float)(sum / (units * (double)_nativePerCell) - 0.5d);
+        }
+
+        private double FitX(int i) => i % Width + 0.5d + CentroidOffsetAt(i, _centroidMomentX);
+        private double FitZ(int i) => i / Width + 0.5d + CentroidOffsetAt(i, _centroidMomentZ);
 
         private static bool TryPlane(Moment m, double x, double z,
             out double fitted, out double dx, out double dz, out double deviation)
@@ -697,8 +706,11 @@ namespace Game.Editor.WorldEditorV2.Data
             _height[at] = full ? centre : _mean[at];
             _relief[at] = (float)((double)max - min);
             _classes[at] = (byte)Landform.Uncertain;
-            _offsetX[at] = full ? 0f : (float)(sumX / (landUnits * (double)k) - 0.5d);
-            _offsetZ[at] = full ? 0f : (float)(sumZ / (landUnits * (double)k) - 0.5d);
+            if (!full)
+            {
+                _centroidMomentX[at] = checked((short)(sumX - landUnits * (double)(k / 2)));
+                _centroidMomentZ[at] = checked((short)(sumZ - landUnits * (double)(k / 2)));
+            }
             if (oceanUnits > 0)
             {
                 var dx = oceanX / oceanUnits - sumX / landUnits;
