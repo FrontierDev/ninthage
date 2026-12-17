@@ -248,7 +248,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 try
                 {
                     var required = checked(limit + cells + RetainedMorphologyBytes() + (_valleys?.ResultBytes ?? 0L)
-                        + 7L * previewBytes + 1048576L);
+                        + 7L * previewBytes + 1048576L
+                        + (stage == WorldPipelineCheckpoints.DerivedStage.Morphology ? WorldDerivedPlaneStore.MAX_CACHE_BYTES : 0L));
                     var physical = (long)SystemInfo.systemMemorySize * 1024L * 1024L;
                     if (required > 4096L * 1024L * 1024L || physical > 0 && required > physical / 2)
                         throw new InvalidOperationException("Derived checkpoint exceeds restore memory limit.");
@@ -284,21 +285,25 @@ namespace Game.Editor.WorldEditorV2.UI
                 () => DestroyDrainageViews(valleyViews));
 
             TerrainMorphology morphology = null; Texture2D[] morphologyViews = null;
+            WorldPipelineCheckpoints.DerivedScratch morphologyScratch = null;
             Restore(WorldPipelineCheckpoints.DerivedStage.Morphology,
                 136L * cells + 48L * TerrainMorphology.MAX_REGIONS + 7L * previewBytes + 1048576L,
                 reader =>
                 {
                     morphology = TerrainMorphology.ReadCheckpoint(_localConditioning, reader, out var pixels);
+                    morphologyScratch = Checkpoints.BeginDerivedScratch();
+                    morphology.StoreScales(morphologyScratch); morphologyScratch = null;
                     morphologyViews = CreateDerivedViews(pixels, grid.PreviewWidth, grid.PreviewDepth);
                 },
                 () =>
                 {
-                    _morphology = morphology; _morphologyViews = morphologyViews; morphologyViews = null;
                     var a = morphology.Applied;
+                    ReleaseMorphology();
+                    _morphology = morphology; morphology = null; _morphologyViews = morphologyViews; morphologyViews = null;
                     _morphologyGentle = a.GentleDegrees; _morphologySteep = a.SteepDegrees;
                     _morphologyPosition = a.PositionStrength; _morphologyRelief = a.MinimumRelief;
                 },
-                () => DestroyDrainageViews(morphologyViews));
+                () => { try { morphology?.Dispose(); } finally { morphologyScratch?.Dispose(); DestroyDrainageViews(morphologyViews); } });
 
             if (MorphologyCurrent)
             {

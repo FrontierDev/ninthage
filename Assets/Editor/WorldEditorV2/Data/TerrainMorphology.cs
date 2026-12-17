@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
-    internal sealed class TerrainMorphology
+    internal sealed class TerrainMorphology : IDisposable
     {
         internal const int CELL_SIZE = 32, MAX_CELLS = 12000000, MAX_REGIONS = 500000;
         private const byte CONNECTED_LAND = 0x10, HAS_OCEAN = 0x01;
@@ -94,8 +94,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long TotalLandUnits { get; private set; }
         private readonly byte[] _classes;
         private readonly float[] _height, _mean, _relief, _slope;
-        private readonly float[][] _relative, _deviation;
-        private readonly ushort[][] _support;
+        private float[][] _relative, _deviation;
+        private ushort[][] _support;
+        private WorldDerivedPlaneStore _scaleStore;
+        private WorldPipelineCheckpoints.DerivedScratch _scaleScratch;
+        private WorldDerivedPlaneStore.Plane<float>[] _relativePlanes, _deviationPlanes;
+        private WorldDerivedPlaneStore.Plane<ushort>[] _supportPlanes;
         private readonly int[] _labels;
         private int[] _counts, _largest;
         private static readonly int[] CREST_DX = { 1, 0, 1, -1 };
@@ -187,6 +191,42 @@ namespace Game.Editor.WorldEditorV2.Data
             _landConnectivity[i] = (byte)(_landConnectivity[i] & ~CREST_HIGH_MASK);
         }
 
+        internal void StoreScales(WorldPipelineCheckpoints.DerivedScratch scratch)
+        {
+            if (scratch == null) throw new ArgumentNullException(nameof(scratch));
+            if (_scaleStore != null || _relative == null) throw new InvalidOperationException("Morphology scales are not available for storage.");
+            var n = checked(Width * Depth);
+            var relative = new WorldDerivedPlaneStore.Plane<float>[4];
+            var deviation = new WorldDerivedPlaneStore.Plane<float>[4];
+            var support = new WorldDerivedPlaneStore.Plane<ushort>[4];
+            var store = new WorldDerivedPlaneStore(scratch.DirectoryPath);
+            try
+            {
+                for (var s = 0; s < 4; s++)
+                {
+                    relative[s] = store.CreatePlane<float>($"relative-{s}", n);
+                    deviation[s] = store.CreatePlane<float>($"deviation-{s}", n);
+                    support[s] = store.CreatePlane<ushort>($"support-{s}", n);
+                    relative[s].WriteFrom(0, _relative[s], 0, n);
+                    deviation[s].WriteFrom(0, _deviation[s], 0, n);
+                    support[s].WriteFrom(0, _support[s], 0, n);
+                }
+                store.Flush();
+            }
+            catch { store.Dispose(); throw; }
+            _relativePlanes = relative; _deviationPlanes = deviation; _supportPlanes = support;
+            _scaleStore = store; _scaleScratch = scratch;
+            _relative = null; _deviation = null; _support = null;
+        }
+
+        public void Dispose()
+        {
+            var store = _scaleStore; var scratch = _scaleScratch;
+            _scaleStore = null; _scaleScratch = null;
+            try { store?.Dispose(); }
+            finally { scratch?.Dispose(); }
+        }
+
         internal static void WriteRegions(BinaryWriter writer, Region[] regions)
         {
             writer.Write(regions.Length);
@@ -238,9 +278,18 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.WritePlane(writer, _labels);
             for (var scale = 0; scale < 4; scale++)
             {
-                WorldPipelineCheckpoints.WritePlane(writer, _relative[scale]);
-                WorldPipelineCheckpoints.WritePlane(writer, _deviation[scale]);
-                WorldPipelineCheckpoints.WritePlane(writer, _support[scale]);
+                if (_scaleStore == null)
+                {
+                    WorldPipelineCheckpoints.WritePlane(writer, _relative[scale]);
+                    WorldPipelineCheckpoints.WritePlane(writer, _deviation[scale]);
+                    WorldPipelineCheckpoints.WritePlane(writer, _support[scale]);
+                }
+                else
+                {
+                    WorldPipelineCheckpoints.WritePlane(writer, _relativePlanes[scale]);
+                    WorldPipelineCheckpoints.WritePlane(writer, _deviationPlanes[scale]);
+                    WorldPipelineCheckpoints.WritePlane(writer, _supportPlanes[scale]);
+                }
             }
             WorldPipelineCheckpoints.WritePlane(writer, _counts);
             WorldPipelineCheckpoints.WritePlane(writer, _largest);
@@ -353,22 +402,26 @@ namespace Game.Editor.WorldEditorV2.Data
         private static float DecodeSupport(ushort support)
             => support == INVALID_SUPPORT ? float.NaN : support / (float)MAX_SUPPORT;
 
+        private float RelativeAt(int index, int scale) => _scaleStore == null ? _relative[scale][index] : _relativePlanes[scale].At(index);
+        private float DeviationAt(int index, int scale) => _scaleStore == null ? _deviation[scale][index] : _deviationPlanes[scale].At(index);
+        private ushort SupportAt(int index, int scale) => _scaleStore == null ? _support[scale][index] : _supportPlanes[scale].At(index);
+
         private float PositionAt(int index, int scale)
         {
-            var relative = _relative[scale][index];
-            var deviation = _deviation[scale][index];
+            var relative = RelativeAt(index, scale);
+            var deviation = DeviationAt(index, scale);
             return (float)((double)relative / Math.Max(1d, (double)deviation));
         }
 
         internal ScaleSample GetScale(int index, int scale)
         {
-            if ((uint)index >= (uint)_classes.Length)
+            if ((uint)index >= (uint)(Width * Depth))
                 throw new ArgumentOutOfRangeException(nameof(index));
             if ((uint)scale >= 4)
                 throw new ArgumentOutOfRangeException(nameof(scale));
-            return new ScaleSample(_relative[scale][index],
-                _deviation[scale][index], PositionAt(index, scale),
-                DecodeSupport(_support[scale][index]));
+            return new ScaleSample(RelativeAt(index, scale),
+                DeviationAt(index, scale), PositionAt(index, scale),
+                DecodeSupport(SupportAt(index, scale)));
         }
         internal Region GetRegion(int id)
         {
@@ -570,10 +623,10 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private bool ScaleValid(int index, int scale)
         {
-            var support = _support[scale][index];
+            var support = SupportAt(index, scale);
             return support != INVALID_SUPPORT && support >= MIN_VALID_SUPPORT
-                && float.IsFinite(_relative[scale][index])
-                && float.IsFinite(_deviation[scale][index]);
+                && float.IsFinite(RelativeAt(index, scale))
+                && float.IsFinite(DeviationAt(index, scale));
         }
 
         private bool Evidence(int index, int scale, bool high)
@@ -582,9 +635,9 @@ namespace Game.Editor.WorldEditorV2.Data
             var limit = Applied.MinimumRelief * (1 << scale);
             var position = PositionAt(index, scale);
             return high
-                ? _relative[scale][index] >= limit
+                ? RelativeAt(index, scale) >= limit
                     && position >= Applied.PositionStrength
-                : _relative[scale][index] <= -limit
+                : RelativeAt(index, scale) <= -limit
                     && position <= -Applied.PositionStrength;
         }
 

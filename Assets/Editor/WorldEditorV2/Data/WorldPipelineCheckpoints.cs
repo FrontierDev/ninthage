@@ -75,6 +75,7 @@ namespace Game.Editor.WorldEditorV2.Data
             Directory.CreateDirectory(_root);
             _lease = new FileStream(Path.Combine(_root, "writer.lock"), FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None);
+            CleanupDerivedScratch();
             try
             {
                 var index = Path.Combine(_root, "index.bin");
@@ -127,6 +128,66 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         private string StagePath(int stage, string id) => Path.Combine(_root, $"s{stage}_{id}");
+
+        internal sealed class DerivedScratch : IDisposable
+        {
+            private bool _disposed;
+            internal string DirectoryPath { get; }
+
+            private DerivedScratch(WorldPipelineCheckpoints owner)
+            {
+                var parent = Path.Combine(owner._root, "derived-scratch");
+                Directory.CreateDirectory(parent);
+                if ((File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Derived scratch directory cannot be a reparse point.");
+                string path;
+                do { path = Path.Combine(parent, "d_" + Guid.NewGuid().ToString("N")); }
+                while (Directory.Exists(path) || File.Exists(path));
+                Directory.CreateDirectory(path);
+                DirectoryPath = path;
+            }
+
+            internal static DerivedScratch Create(WorldPipelineCheckpoints owner) => new(owner);
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                DeleteDerivedScratch(DirectoryPath);
+            }
+        }
+
+        internal DerivedScratch BeginDerivedScratch() => DerivedScratch.Create(this);
+
+        private static void DeleteDerivedScratch(string path)
+        {
+            try
+            {
+                var parent = Path.GetDirectoryName(path);
+                if (!Directory.Exists(parent) || !Directory.Exists(path)) return;
+                if ((File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0
+                    || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return;
+                DeleteOwnedDirectory(path);
+            }
+            catch (Exception exception) { Debug.LogWarning("Terrain checkpoint cleanup: " + exception.Message); }
+        }
+
+        private void CleanupDerivedScratch()
+        {
+            var parent = Path.Combine(_root, "derived-scratch");
+            try
+            {
+                if (!Directory.Exists(parent) || (File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0) return;
+                foreach (var path in Directory.GetDirectories(parent))
+                {
+                    var name = Path.GetFileName(path);
+                    if (name.Length != 34 || !name.StartsWith("d_", StringComparison.Ordinal)
+                        || !Guid.TryParseExact(name.Substring(2), "N", out _)) continue;
+                    DeleteDerivedScratch(path);
+                }
+            }
+            catch (Exception exception) { Debug.LogWarning("Terrain checkpoint cleanup: " + exception.Message); }
+        }
 
         internal static void ReadFile(string path, Action<BinaryReader> read)
         {

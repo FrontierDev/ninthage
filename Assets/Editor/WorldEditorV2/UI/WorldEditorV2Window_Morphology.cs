@@ -33,7 +33,9 @@ namespace Game.Editor.WorldEditorV2.UI
             _derivedIDs[1] = null;
             _derivedStatus[1] = null;
             ReleaseCoastalMorphology();
+            var previous = _morphology;
             DestroyDrainageViews(_morphologyViews); _morphologyViews = null; _morphology = null;
+            previous?.Dispose();
             _showMorphology = false; _showMorphologyAxes = false; _morphologyView = 0; _morphologySelection = -1; _morphologyError = null;
         }
         private static readonly string[] MORPHOLOGY_CREST_BEARINGS =
@@ -58,7 +60,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var error = TerrainMorphology.AdmissionError(grid);
             if (error != null) return error;
             var bytes = checked(TerrainMorphology.EstimatedWorkingBytes(grid)
-                + RetainedMorphologyBytes());
+                + RetainedMorphologyBytes() + WorldDerivedPlaneStore.MAX_CACHE_BYTES);
             var physical = (long)SystemInfo.systemMemorySize * 1024L * 1024L;
             return bytes > 4096L * 1024L * 1024L
                 || physical > 0 && bytes > physical / 2
@@ -76,6 +78,8 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 if (this == null || token != _actionToken) return;
                 Texture2D[] views = null;
+                TerrainMorphology result = null;
+                WorldPipelineCheckpoints.DerivedScratch scratch = null;
                 try
                 {
                     if (!_morphologyPending || !ConditioningCurrent || HasFeatureDraft || !ReferenceEquals(input, _localConditioning)
@@ -84,7 +88,9 @@ namespace Game.Editor.WorldEditorV2.UI
                     var admission = MorphologyAdmissionError();
                     if (admission != null) throw new InvalidOperationException(admission);
                     features.EnsureUnchangedForTreatment(); overrides.EnsureUnchanged();
-                    var result = TerrainMorphology.Build(input, settings, out var pixels); var g = input.Grid;
+                    result = TerrainMorphology.Build(input, settings, out var pixels); var g = input.Grid;
+                    scratch = Checkpoints.BeginDerivedScratch();
+                    result.StoreScales(scratch); scratch = null;
                     views = new Texture2D[6];
                     for (var i = 0; i < views.Length; i++)
                     {
@@ -95,12 +101,12 @@ namespace Game.Editor.WorldEditorV2.UI
                     features.EnsureUnchangedForTreatment(); overrides.EnsureUnchanged();
                     var id = SaveDerived(WorldPipelineCheckpoints.DerivedStage.Morphology, result.ResultBytes, 6,
                         writer => result.WriteCheckpoint(writer, pixels));
-                    ReleaseMorphology(); _morphology = result; _morphologyViews = views; views = null;
+                    ReleaseMorphology(); _morphology = result; result = null; _morphologyViews = views; views = null;
                     _derivedIDs[1] = id; _derivedStatus[1] = "Saved";
                     _morphologyView = 0; _showMorphology = true; _showValleys = false; _runoffView = -1; _conditioningView = -1; _showTreatmentMap = false;
                 }
                 catch (Exception e) { _morphologyError = e.Message; }
-                finally { DestroyDrainageViews(views); EditorUtility.ClearProgressBar(); _morphologyPending = false; Repaint(); }
+                finally { try { result?.Dispose(); } finally { scratch?.Dispose(); DestroyDrainageViews(views); EditorUtility.ClearProgressBar(); _morphologyPending = false; Repaint(); } }
             };
         }
         private double MorphologyField(string label, double value, double min, double max)
@@ -125,7 +131,7 @@ namespace Game.Editor.WorldEditorV2.UI
             { var a = _morphology.Applied; _morphologyGentle = a.GentleDegrees; _morphologySteep = a.SteepDegrees; _morphologyPosition = a.PositionStrength; _morphologyRelief = a.MinimumRelief; }
             var error = MorphologyAdmissionError();
             if (error != null) HydrologyCaption(error);
-            else DrawInspectorMetric("Estimated working set", $"{(TerrainMorphology.EstimatedWorkingBytes(_localConditioning.Grid) + RetainedMorphologyBytes()) / (1024d * 1024d * 1024d):F2} GiB");
+            else DrawInspectorMetric("Estimated working set", $"{(TerrainMorphology.EstimatedWorkingBytes(_localConditioning.Grid) + RetainedMorphologyBytes() + WorldDerivedPlaneStore.MAX_CACHE_BYTES) / (1024d * 1024d * 1024d):F2} GiB");
             if (!ConditioningCurrent) HydrologyCaption("Apply current local conditioning first.");
             if (!string.IsNullOrEmpty(_morphologyError)) EditorGUILayout.HelpBox(_morphologyError, MessageType.Warning);
             if (_checkpoints == null) HydrologyCaption("Reopen the world to restore checkpoint storage.");
