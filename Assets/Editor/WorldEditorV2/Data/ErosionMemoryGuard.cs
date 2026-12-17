@@ -13,7 +13,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const long MIN_COMMIT = 4 * GIB;
         internal const long MAX_GROWTH = GIB;
         internal const long RESERVE = 512 * MIB;
-        internal const long MAX_WORKSPACE = 256 * MIB;
+        internal const long MAX_WORKSPACE = 320 * MIB;
         private const long MAX_GPU = 64 * MIB;
 
         internal readonly struct Sample

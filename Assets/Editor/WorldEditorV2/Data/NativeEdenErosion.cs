@@ -752,10 +752,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 Array.Clear(_summitDelta, 0, n);
                 return;
             }
+
             var donorScale = transfer / donorTotal;
             var receiverScale = transfer / receiverTotal;
-            double cutTotal = 0d;
-            double fillTotal = 0d;
+            double cutTotal = 0d, fillTotal = 0d;
             for (var p = 0; p < n; p++)
             {
                 var requested = _summitDelta[p] < 0f
@@ -769,10 +769,90 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (!float.IsFinite(value))
                     throw new InvalidOperationException("Nonfinite EDEN summit reconstruction.");
                 _summitHeights[p] = value;
-                var delta = value - h;
-                _summitDelta[p] = delta;
-                if (delta < 0f) cutTotal -= delta;
-                else fillTotal += delta;
+                var actual = (double)value - h;
+                _summitDelta[p] = (float)actual;
+                if (actual < 0d) cutTotal -= actual;
+                else fillTotal += actual;
+            }
+
+            // Requested metres are not conserved after independent float projection.
+            // Reconcile only the larger ACTUAL side, toward the unchanged baseline.
+            if (cutTotal == 0d || fillTotal == 0d)
+            {
+                Array.Copy(_baseline, _summitHeights, n);
+                Array.Clear(_summitDelta, 0, n);
+                return;
+            }
+
+            var tolerance = Math.Max(.5d, 1e-5d * Math.Max(cutTotal, fillTotal));
+            if (Math.Abs(cutTotal - fillTotal) > tolerance)
+            {
+                var reduceCuts = cutTotal > fillTotal;
+                var target = Math.Min(cutTotal, fillTotal);
+                var low = 0d;
+                var high = 1d;
+                var bestFactor = 1d;
+                var bestError = Math.Abs(cutTotal - fillTotal);
+                for (var iteration = 0; iteration < 32; iteration++)
+                {
+                    var factor = (low + high) * .5d;
+                    double amount = 0d;
+                    for (var p = 0; p < n; p++)
+                    {
+                        var oldDelta = _summitDelta[p];
+                        if (reduceCuts ? oldDelta >= 0f : oldDelta <= 0f) continue;
+                        var h = _baseline[p];
+                        var original = _summitHeights[p];
+                        var value = (float)((double)h + ((double)original - h) * factor);
+                        var actual = (double)value - h;
+                        amount += reduceCuts ? -actual : actual;
+                    }
+                    var error = Math.Abs(amount - target);
+                    if (error < bestError)
+                    {
+                        bestError = error;
+                        bestFactor = factor;
+                    }
+                    if (amount > target) high = factor;
+                    else low = factor;
+                }
+
+                if (bestError > tolerance)
+                    throw new InvalidOperationException(
+                        $"EDEN summit float reconciliation failed: cut {cutTotal:R}, "
+                        + $"fill {fillTotal:R}, best residual {bestError:R}, "
+                        + $"tolerance {tolerance:R} metres of summed height.");
+
+                for (var p = 0; p < n; p++)
+                {
+                    var oldDelta = _summitDelta[p];
+                    if (reduceCuts ? oldDelta >= 0f : oldDelta <= 0f) continue;
+                    var h = _baseline[p];
+                    var original = _summitHeights[p];
+                    var value = (float)((double)h + ((double)original - h) * bestFactor);
+                    _summitHeights[p] = value;
+                    _summitDelta[p] = (float)((double)value - h);
+                }
+            }
+
+            // Recompute from the final stored float heights and only then extend
+            // GPU bounds. Never publish an unbalanced summit seed.
+            cutTotal = fillTotal = 0d;
+            for (var p = 0; p < n; p++)
+            {
+                var h = _baseline[p];
+                var value = _summitHeights[p];
+                var actual = (double)value - h;
+                _summitDelta[p] = (float)actual;
+                if (actual == 0d) continue;
+                if (actual < 0d) cutTotal -= actual;
+                else fillTotal += actual;
+
+                var bound = MAX_CLIFF_RESHAPE_METRES * _mobility[p];
+                if (!float.IsFinite(value)
+                    || value < (double)h - bound - .001d
+                    || value > (double)h + bound + .001d)
+                    throw new InvalidOperationException("EDEN summit reshaping exceeded its bound.");
                 _lower[p] = (float)Math.Min(_lower[p],
                     value - Applied.MaximumLowering * _mobility[p]);
                 _upper[p] = (float)Math.Max(_upper[p],
@@ -780,9 +860,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (!float.IsFinite(_lower[p]) || !float.IsFinite(_upper[p]))
                     throw new InvalidOperationException("Invalid EDEN summit bounds.");
             }
+
             var discrepancy = Math.Abs(cutTotal - fillTotal);
-            if (discrepancy > Math.Max(.5d, 1e-5d * Math.Max(cutTotal, fillTotal)))
-                throw new InvalidOperationException("EDEN summit material was not conserved.");
+            tolerance = Math.Max(.5d, 1e-5d * Math.Max(cutTotal, fillTotal));
+            if (discrepancy > tolerance)
+                throw new InvalidOperationException(
+                    $"EDEN summit material was not conserved: cut {cutTotal:R}, "
+                    + $"fill {fillTotal:R}, residual {discrepancy:R}, "
+                    + $"tolerance {tolerance:R} metres of summed height.");
             var area = spacing * (double)spacing;
             SummitCutVolume = cutTotal * area;
             SummitFillVolume = fillTotal * area;
