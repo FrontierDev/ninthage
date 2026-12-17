@@ -10,7 +10,8 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class TerrainMorphology
     {
         internal const int CELL_SIZE = 32, MAX_CELLS = 12000000, MAX_REGIONS = 500000;
-        private static readonly int[] RADII = { 4, 16, 64, 256 };
+        private const int SMOOTHING_METRES = 64;
+        private static readonly int[] RADII_METRES = { 128, 512, 2048, 8192 };
         internal enum Landform : byte { Water, MixedCoast, ValleyLowland, Plain, ElevatedBench, ValleySide, RollingSlope, SteepSlope, RidgeOrSummit, Uncertain, CoastalLowland }
         internal readonly struct Settings : IEquatable<Settings>
         {
@@ -131,16 +132,20 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
         private Region[] _regions;
+        internal static int AnalysisCellSize(ResampledHeightfields grid)
+            => CELL_SIZE;
         internal LocalConditionedFields Input { get; }
         internal Settings Applied { get; }
         internal int Width { get; }
         internal int Depth { get; }
+        internal int CellSize { get; }
         internal int RegionCount => _regions.Length;
         internal double Seconds { get; private set; }
         internal long ResultBytes => 81L * _classes.Length + _previewLand.LongLength + 48L * _regions.Length;
         private TerrainMorphology(LocalConditionedFields input, Settings settings, int width, int depth)
         {
             Input = input; Applied = settings; Width = width; Depth = depth;
+            CellSize = AnalysisCellSize(input.Grid);
             var n = checked(width * depth); _classes = new byte[n]; _ocean = new byte[n];
             _height = new float[n]; _mean = new float[n]; _relief = new float[n]; _slope = new float[n]; _labels = new int[n];
             _relative = new float[4][];
@@ -152,7 +157,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 _deviation[s] = new float[n];
                 _support[s] = new ushort[n];
             }
-            var k = CELL_SIZE / input.Grid.Spacing;
+            var k = CellSize / input.Grid.Spacing;
             _fullLandUnits = 4 * k * k;
             _landUnits = new ushort[n];
             _connected = new byte[n];
@@ -242,7 +247,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static TerrainMorphology ReadCheckpoint(LocalConditionedFields input, BinaryReader reader, out Color32[][] pixels)
         {
             var settings = new Settings(reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble());
-            var g = input.Grid; var k = CELL_SIZE / g.Spacing;
+            var g = input.Grid; var k = AnalysisCellSize(g) / g.Spacing;
             var width = reader.ReadInt32(); var depth = reader.ReadInt32();
             if (!double.IsFinite(settings.GentleDegrees) || settings.GentleDegrees < 3 || settings.GentleDegrees > 15
                 || !double.IsFinite(settings.SteepDegrees) || settings.SteepDegrees < 16 || settings.SteepDegrees > 45
@@ -295,7 +300,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal int Count(Landform kind) => _counts[(int)kind];
         internal int Largest(Landform kind) => _largest[(int)kind];
-        internal double AreaKm2(int cells) => cells * (CELL_SIZE * (double)CELL_SIZE / 1000000d);
+        internal double AreaKm2(int cells) => cells * (CellSize * (double)CellSize / 1000000d);
         internal Cell GetCell(int index)
         {
             if ((uint)index >= (uint)_classes.Length)
@@ -307,8 +312,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 _crestScale[index], _crestBearing[index], units,
                 (float)(units / (double)_fullLandUnits), units > 0 && units < _fullLandUnits,
                 _connected[index] != 0,
-                units == 0 ? double.NaN : g.MinX + FitX(index) * CELL_SIZE,
-                units == 0 ? double.NaN : g.MinZ + FitZ(index) * CELL_SIZE,
+                units == 0 ? double.NaN : g.MinX + FitX(index) * CellSize,
+                units == 0 ? double.NaN : g.MinZ + FitZ(index) * CellSize,
                 _oceanDirection[index]);
         }
 
@@ -361,12 +366,17 @@ namespace Game.Editor.WorldEditorV2.Data
         internal int CellAt(double x, double z)
         {
             var g = Input.Grid; x -= g.MinX; z -= g.MinZ;
-            if (!double.IsFinite(x) || !double.IsFinite(z) || x < 0 || z < 0 || x > Width * (double)CELL_SIZE || z > Depth * (double)CELL_SIZE) return -1;
-            return Math.Min(Depth - 1, (int)(z / CELL_SIZE)) * Width + Math.Min(Width - 1, (int)(x / CELL_SIZE));
+            if (!double.IsFinite(x) || !double.IsFinite(z)
+                || x < 0 || z < 0
+                || x > Width * (double)CellSize
+                || z > Depth * (double)CellSize)
+                return -1;
+            return Math.Min(Depth - 1, (int)(z / CellSize)) * Width
+                + Math.Min(Width - 1, (int)(x / CellSize));
         }
         internal static long EstimatedWorkingBytes(ResampledHeightfields grid)
         {
-            var k = CELL_SIZE / grid.Spacing;
+            var k = AnalysisCellSize(grid) / grid.Spacing;
             var width = (grid.Width - 1) / k;
             var n = (long)width * ((grid.Depth - 1) / k);
             // Previous estimate includes 80 bytes per cell for Moment[n].
@@ -377,13 +387,23 @@ namespace Game.Editor.WorldEditorV2.Data
         }
         internal static string AdmissionError(ResampledHeightfields grid)
         {
-            if (grid == null || grid.Width < 2 || grid.Depth < 2 || grid.Spacing <= 0 || CELL_SIZE % grid.Spacing != 0) return "A valid 32 m compatible conditioned grid is required.";
-            var k = CELL_SIZE / grid.Spacing;
-            if ((grid.Width - 1) % k != 0 || (grid.Depth - 1) % k != 0) return "Grid dimensions do not align to 32 m.";
+            if (grid == null || grid.Width < 2 || grid.Depth < 2
+                || grid.Spacing <= 0)
+                return "A valid 32 m compatible conditioned grid is required.";
+            var cellSize = AnalysisCellSize(grid);
+            if (cellSize % grid.Spacing != 0)
+                return "A valid 32 m compatible conditioned grid is required.";
+            var k = cellSize / grid.Spacing;
+            if ((grid.Width - 1) % k != 0 || (grid.Depth - 1) % k != 0)
+                return "Grid dimensions do not align to 32 m.";
             var n = (long)((grid.Width - 1) / k) * ((grid.Depth - 1) / k);
-            if (n < 1 || n > MAX_CELLS) return "Morphology exceeds the analysis cell limit.";
-            var bytes = EstimatedWorkingBytes(grid); var physical = (long)SystemInfo.systemMemorySize * 1024L * 1024L;
-            return bytes > 4096L * 1024L * 1024L || physical > 0 && bytes > physical / 2 ? "Morphology exceeds the working memory limit." : null;
+            if (n < 1 || n > MAX_CELLS)
+                return "Morphology exceeds the analysis cell limit.";
+            var bytes = EstimatedWorkingBytes(grid);
+            var physical = (long)SystemInfo.systemMemorySize * 1024L * 1024L;
+            return bytes > 4096L * 1024L * 1024L
+                || physical > 0 && bytes > physical / 2
+                ? "Morphology exceeds the working memory limit." : null;
         }
         private static void Progress(string text, double fraction)
         {
@@ -509,7 +529,7 @@ namespace Game.Editor.WorldEditorV2.Data
                                 if (scale == 0)
                                     _slope[i] =
                                         (float)(Math.Atan(Math.Sqrt(dx * dx + dz * dz)
-                                            / CELL_SIZE) * 180d / Math.PI);
+                                            / CellSize) * 180d / Math.PI);
                             }
                         }
                     }
@@ -566,8 +586,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 var dx = CREST_DX[b];
                 var dz = CREST_DZ[b];
                 var diagonal = dx != 0 && dz != 0;
-                var outer = diagonal ? (scale == 0 ? 3 : 11) : (scale == 0 ? 4 : 16);
-                var inner = diagonal ? (scale == 0 ? 1 : 6) : (scale == 0 ? 2 : 8);
+                var outer = (diagonal ? (scale == 0 ? 96 : 352)
+                    : (scale == 0 ? 128 : 512)) / CellSize;
+                var inner = (diagonal ? (scale == 0 ? 32 : 192)
+                    : (scale == 0 ? 64 : 256)) / CellSize;
                 var valid = true;
                 for (var sign = -1; sign <= 1 && valid; sign += 2)
                 {
@@ -658,7 +680,10 @@ namespace Game.Editor.WorldEditorV2.Data
             _inlandShoreHeight[at] = inlandContacts > 0
                 ? (float)(inlandSum / inlandContacts) : float.NaN;
             TotalLandUnits += landUnits;
-            var centre = heights[origin + (k / 2) * stride + k / 2];
+            var centre = k == 1
+                ? (float)(((double)heights[origin] + heights[origin + 1]
+                    + heights[origin + stride] + heights[origin + stride + 1]) * 0.25d)
+                : heights[origin + (k / 2) * stride + k / 2];
             if (landUnits == 0)
             {
                 _height[at] = centre;
@@ -863,7 +888,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 || !double.IsFinite(settings.MinimumRelief) || settings.MinimumRelief < 2 || settings.MinimumRelief > 32)
                 throw new ArgumentOutOfRangeException(nameof(settings));
             var g = input.Grid; var error = AdmissionError(g); if (error != null) throw new InvalidOperationException(error);
-            var watch = Stopwatch.StartNew(); var k = CELL_SIZE / g.Spacing;
+            var watch = Stopwatch.StartNew(); var k = AnalysisCellSize(g) / g.Spacing;
             var data = new TerrainMorphology(input, settings, (g.Width - 1) / k, (g.Depth - 1) / k);
             var w = data.Width; var d = data.Depth; var n = w * d; var tilesX = (w + 31) / 32; var tilesZ = (d + 31) / 32;
             float[] heights = null; byte[] types = null;
@@ -895,10 +920,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 data.CapturePreviewLand(types, rw, x * k, z * k, tw * k, td * k, px, pz);
             }
             var smooth = new float[n];
-            data.Window(data._mean, 2, smooth, -1, 0.20d, 0.32d);
+            data.Window(data._mean, SMOOTHING_METRES / data.CellSize,
+                smooth, -1, 0.20d, 0.32d);
             for (var s = 0; s < 4; s++)
-                data.Window(smooth, RADII[s], null, s,
-                    0.32d + 0.10d * s, 0.42d + 0.10d * s);
+                data.Window(smooth, RADII_METRES[s] / data.CellSize,
+                    null, s, 0.32d + 0.10d * s, 0.42d + 0.10d * s);
 
             for (var i = 0; i < n; i++)
             {
@@ -970,7 +996,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal int PreviewCell(int x, int z)
         {
             var g = Input.Grid;
-            var k = CELL_SIZE / g.Spacing;
+            var k = CellSize / g.Spacing;
             var gx = DrainageFields.MapIndex(x, g.PreviewWidth, g.Width);
             var gz = DrainageFields.MapIndex(z, g.PreviewDepth, g.Depth);
             return Math.Min(Depth - 1, gz / k) * Width + Math.Min(Width - 1, gx / k);
