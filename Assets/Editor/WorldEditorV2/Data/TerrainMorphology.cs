@@ -90,7 +90,8 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long TotalLandUnits { get; private set; }
         private readonly byte[] _classes, _ocean;
         private readonly float[] _height, _mean, _relief, _slope;
-        private readonly float[][] _relative, _deviation, _support;
+        private readonly float[][] _relative, _deviation;
+        private readonly ushort[][] _support;
         private readonly int[] _labels;
         private int[] _counts, _largest;
         private readonly byte[] _crestScale, _crestBearing;
@@ -136,7 +137,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal int Depth { get; }
         internal int RegionCount => _regions.Length;
         internal double Seconds { get; private set; }
-        internal long ResultBytes => 89L * _classes.Length + _previewLand.LongLength + 48L * _regions.Length;
+        internal long ResultBytes => 81L * _classes.Length + _previewLand.LongLength + 48L * _regions.Length;
         private TerrainMorphology(LocalConditionedFields input, Settings settings, int width, int depth)
         {
             Input = input; Applied = settings; Width = width; Depth = depth;
@@ -144,12 +145,12 @@ namespace Game.Editor.WorldEditorV2.Data
             _height = new float[n]; _mean = new float[n]; _relief = new float[n]; _slope = new float[n]; _labels = new int[n];
             _relative = new float[4][];
             _deviation = new float[4][];
-            _support = new float[4][];
+            _support = new ushort[4][];
             for (var s = 0; s < 4; s++)
             {
                 _relative[s] = new float[n];
                 _deviation[s] = new float[n];
-                _support[s] = new float[n];
+                _support[s] = new ushort[n];
             }
             var k = CELL_SIZE / input.Grid.Spacing;
             _fullLandUnits = 4 * k * k;
@@ -315,6 +316,26 @@ namespace Game.Editor.WorldEditorV2.Data
             => units * (Input.Grid.Spacing * (double)Input.Grid.Spacing / 4d) / 1000000d;
         internal long ClassAreaUnits(Landform kind) => _classAreaUnits[(int)kind];
         internal long LargestAreaUnits(Landform kind) => _largestAreaUnits[(int)kind];
+        private const ushort INVALID_SUPPORT = ushort.MaxValue;
+        private const ushort MAX_SUPPORT = ushort.MaxValue - 1;
+        private const ushort MIN_VALID_SUPPORT = 16384;
+
+        private static ushort EncodeSupport(float support)
+        {
+            if (!float.IsFinite(support)) return INVALID_SUPPORT;
+            var scaled = (int)Math.Round(
+                (double)Math.Clamp(support, 0f, 1f) * MAX_SUPPORT,
+                MidpointRounding.AwayFromZero);
+            if (support >= 0.25f)
+                scaled = Math.Max(scaled, MIN_VALID_SUPPORT);
+            else
+                scaled = Math.Min(scaled, MIN_VALID_SUPPORT - 1);
+            return (ushort)scaled;
+        }
+
+        private static float DecodeSupport(ushort support)
+            => support == INVALID_SUPPORT ? float.NaN : support / (float)MAX_SUPPORT;
+
         private float PositionAt(int index, int scale)
         {
             var relative = _relative[scale][index];
@@ -330,7 +351,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new ArgumentOutOfRangeException(nameof(scale));
             return new ScaleSample(_relative[scale][index],
                 _deviation[scale][index], PositionAt(index, scale),
-                _support[scale][index]);
+                DecodeSupport(_support[scale][index]));
         }
         internal Region GetRegion(int id)
         {
@@ -350,7 +371,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var n = (long)width * ((grid.Depth - 1) / k);
             // Previous estimate includes 80 bytes per cell for Moment[n].
             // The new Moment[width] requires 80 bytes per column.
-            return checked(197L * n + 80L * width + 64L * MAX_REGIONS
+            return checked(189L * n + 80L * width + 64L * MAX_REGIONS
                 + 32L * grid.PreviewWidth * grid.PreviewDepth
                 + 128L * 1024L * 1024L);
         }
@@ -454,8 +475,8 @@ namespace Game.Editor.WorldEditorV2.Data
                         if (smooth != null) smooth[i] = float.NaN;
                         else
                         {
-                            _relative[scale][i] = _deviation[scale][i] =
-                                _support[scale][i] = float.NaN;
+                            _relative[scale][i] = _deviation[scale][i] = float.NaN;
+                            _support[scale][i] = INVALID_SUPPORT;
                             if (scale == 0) _slope[i] = float.NaN;
                         }
                     }
@@ -474,7 +495,7 @@ namespace Game.Editor.WorldEditorV2.Data
                                 * (double)(Math.Min(Depth - 1, z + radius)
                                 - Math.Max(0, z - radius) + 1);
                             var support = Math.Clamp(sum.W / cells, 0d, 1d);
-                            _support[scale][i] = (float)support;
+                            _support[scale][i] = EncodeSupport((float)support);
                             if (!fit || support < 0.25d)
                             {
                                 _relative[scale][i] = _deviation[scale][i] = float.NaN;
@@ -507,9 +528,12 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         private bool ScaleValid(int index, int scale)
-            => _support[scale][index] >= 0.25f
+        {
+            var support = _support[scale][index];
+            return support != INVALID_SUPPORT && support >= MIN_VALID_SUPPORT
                 && float.IsFinite(_relative[scale][index])
                 && float.IsFinite(_deviation[scale][index]);
+        }
 
         private bool Evidence(int index, int scale, bool high)
         {
