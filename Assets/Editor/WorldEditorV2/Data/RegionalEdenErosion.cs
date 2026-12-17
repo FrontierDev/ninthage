@@ -237,30 +237,16 @@ namespace Game.Editor.WorldEditorV2.Data
 
             private void FinalizeCrop()
             {
-                double positive = 0d, negative = 0d;
                 for (var p = 0; p < _result.Length; p++)
                 {
                     var w = _weight[p];
                     if (!double.IsFinite(w) || w <= 0d)
                         throw new InvalidDataException("Uncovered regional EDEN sample.");
-                    if (_types[p] != CoastlineConditionedFields.LAND) continue;
-                    var summit = _summitDelta[p] / w;
-                    if (summit > 0d) positive += summit;
-                    else negative -= summit;
-                }
-                var transfer = Math.Min(positive, negative);
-                var positiveScale = positive > 0d ? transfer / positive : 1d;
-                var negativeScale = negative > 0d ? transfer / negative : 1d;
-                for (var p = 0; p < _result.Length; p++)
-                {
-                    var b = _baseline[p];
-                    var summit = _summitDelta[p] / _weight[p];
-                    var scale = summit >= 0d ? positiveScale : negativeScale;
-                    var h = _types[p] != CoastlineConditionedFields.LAND
-                        ? b : (float)(b + _delta[p] / _weight[p]
-                            + (scale - 1d) * summit);
-                    Validate(h, b);
-                    _result[p] = h;
+                    var baseline = _baseline[p];
+                    var value = _types[p] != CoastlineConditionedFields.LAND
+                        ? baseline : (float)(baseline + _delta[p] / w);
+                    Validate(value, baseline);
+                    _result[p] = value;
                 }
                 ReleaseWorkspace();
                 if (SynchronizationFailed)

@@ -74,7 +74,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void CheckEdenDisk(ResampledHeightfields grid, WorldEdenErosion.WindowLayout layout, out long required, out long available)
         {
             var blocks = checked((long)grid.BlocksX * grid.BlocksZ);
-            required = checked(layout.Count * layout.Side * layout.Side * 8L + grid.PayloadBytes
+            required = checked(layout.Count * layout.Side * layout.Side * 12L + grid.PayloadBytes
                 + 5L * grid.PreviewWidth * grid.PreviewDepth + 512L * blocks + 64L * 1024 * 1024);
             available = Checkpoints.RefinementAvailableBytes;
             if (blocks + 1 > WorldPipelineCheckpoints.RefinementMaxFiles) throw new InvalidOperationException("EDEN checkpoint exceeds catalog capacity.");
@@ -125,6 +125,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     WorldEdenErosion.EstimateWorkspace(grid,layout,out total,out gpu);
                     CheckEdenDisk(grid,layout,out _,out _);
                 }
+                var regionCount = _edenInput.Input.Input.Input.Morphology.RegionCount;
+                total = checked(total + 32L * (regionCount + 1L));
                 _edenToken=++_actionToken;
                 _viewport?.CancelInteraction();
                 _edenGuard=new ErosionMemoryGuard(total,gpu);
