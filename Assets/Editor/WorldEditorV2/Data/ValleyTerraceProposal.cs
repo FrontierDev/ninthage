@@ -342,7 +342,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var g = m.Input.Grid;
             // Conservative geometric-fit bound, including retained proposal,
             // queues, heaps, width work, coarse previews and allocation margin.
-            return checked(248L * m.Width * m.Depth + g.SampleCount
+            return checked(244L * m.Width * m.Depth + g.SampleCount
                 + 64L * g.PreviewWidth * g.PreviewDepth + 64L * 1024L * 1024L + 128L * 1024L * 1024L);
         }
 
@@ -385,7 +385,7 @@ namespace Game.Editor.WorldEditorV2.Data
             return Math.Max(Math.Abs(d), TransitionPercent / 100d * distance);
         }
 
-        private void CloseEnvelope(double[] keys, double[] original, byte[] gentle,
+        private void CloseEnvelope(double[] keys, float[] original, byte[] gentle,
             string message, double progress)
         {
             var m = Input.Input.Morphology;
@@ -402,12 +402,12 @@ namespace Game.Editor.WorldEditorV2.Data
                     var j = Neighbour(i, dir);
                     if (!Face(i, j, dir) || !double.IsFinite(original[j])) continue;
                     var b = m.GetCell(j);
-                    heap.Decrease(j, keys[i] + Limit(i,j,original[j]-original[i],Distance(a,b),gentle));
+                    heap.Decrease(j, keys[i] + Limit(i,j,(double)original[j]-original[i],Distance(a,b),gentle));
                 }
             }
         }
 
-        private FitReason TryFloor(int k, double[] original, double[] envelope, byte[] gentle,
+        private FitReason TryFloor(int k, float[] original, double[] envelope, byte[] gentle,
             int[] stamp, byte[] queued, int generation, System.Collections.Generic.Queue<int> queue,
             System.Collections.Generic.List<int> changed, System.Collections.Generic.List<double> saved,
             ref long totalWork, long workLimit)
@@ -439,7 +439,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     { failure = FitReason.WorkLimit; break; }
                     if ((totalWork & 4095) == 0) Progress("Fit connected gentle surfaces", .40d);
                     var b = m.GetCell(j);
-                    var next = envelope[i] - Limit(i,j,original[j]-original[i],Distance(a,b),gentle);
+                    var next = envelope[i] - Limit(i,j,(double)original[j]-original[i],Distance(a,b),gentle);
                     if (next <= envelope[j] + 1e-10d) continue;
                     if (next > original[j] + 1e-9d)
                     { failure = FitReason.InfeasibleGrade; break; }
@@ -757,7 +757,7 @@ namespace Game.Editor.WorldEditorV2.Data
             return true;
         }
 
-        private void ShapeUpstreamFaces(double[] original, double[] lower, byte[] gentle, byte[] candidate,
+        private void ShapeUpstreamFaces(float[] original, double[] lower, byte[] gentle, byte[] candidate,
             Action<double[]> refit, Action measureAfter)
         {
             var t = Input.Input; var m = t.Morphology; var n = _cut.Length;
@@ -924,12 +924,12 @@ namespace Game.Editor.WorldEditorV2.Data
         private void FitSurface()
         {
             var t = Input.Input; var m = t.Morphology; var n = _cut.Length;
-            var original = new double[n]; var lower = new double[n]; var envelope = new double[n];
+            var original = new float[n]; var lower = new double[n]; var envelope = new double[n];
             var gentle = new byte[n]; var candidate = new byte[n];
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Register surface constraints", .05d);
-                var b = m.GetCell(i); original[i] = lower[i] = double.PositiveInfinity;
+                var b = m.GetCell(i); original[i] = float.PositiveInfinity; lower[i] = double.PositiveInfinity;
                 if (b.LandUnits == 0) continue;
                 _form[i] = (byte)Form.Held;
                 var kind = Input.ClassAt(i);
@@ -1075,13 +1075,14 @@ namespace Game.Editor.WorldEditorV2.Data
             ApplySurface(original, lower, gentle, candidate);
         }
 
-        private void ApplySurface(double[] original, double[] lower, byte[] gentle, byte[] candidate)
+        private void ApplySurface(float[] original, double[] lower, byte[] gentle, byte[] candidate)
         {
             var m = Input.Input.Morphology; var t = Input.Input; var n = _cut.Length;
             void Refit(double[] bounds = null)
             {
                 bounds ??= lower;
-                var upper = (double[])original.Clone();
+                var upper = new double[n];
+                for (var i = 0; i < n; i++) upper[i] = original[i];
                 CloseEnvelope(upper, original, gentle, "Fit highest feasible surface", .58d);
                 for (var i = 0; i < n; i++)
                 {
@@ -1175,7 +1176,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var dir = 0; dir < 2; dir++)
                 {
                     var j = Neighbour(i, dir); if (!Face(i, j, dir) || !double.IsFinite(original[j])) continue;
-                    var d = original[j] - original[i]; var limit = Limit(i, j, d, Distance(b, m.GetCell(j)), gentle);
+                    var d = (double)original[j] - original[i]; var limit = Limit(i, j, d, Distance(b, m.GetCell(j)), gentle);
                     if (Math.Abs(d + _cut[i] - _cut[j]) > limit + EPSILON)
                         throw new InvalidOperationException("Surface violates connected-face constraints.");
                 }
