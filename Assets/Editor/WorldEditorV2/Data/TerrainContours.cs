@@ -32,14 +32,13 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static readonly Color32 HILLSIDE_OVERLAP = new(255, 239, 177, 255);
 
         internal float UpperPosition { get; }
-        private readonly byte[] _upperWall;
         internal long UpperWallFaces { get; private set; }
         internal long UpperBelowConnectedUnits { get; private set; }
         internal long UpperAboveConnectedUnits { get; private set; }
         internal long UpperNearRidgeFaces { get; private set; }
         internal long HillsideOverlapPixels { get; private set; }
         internal long UpperDivideOverlapPixels { get; private set; }
-        internal byte UpperWallAt(int i) => _upperWall[i];
+        internal byte UpperWallAt(int i) => (byte)(_wallUpperWall[i] >> 4);
 
         internal TerrainMorphology Morphology { get; }
         internal CoastalMorphology Coast { get; }
@@ -104,7 +103,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private readonly int[] _reference, _labels;
         private readonly float[] _relative;
-        private readonly byte[] _cellFlags, _divide, _ridge, _wall;
+        private readonly byte[] _cellFlags, _divideRidge, _wallUpperWall;
         internal long LandUnits { get; private set; }
         internal long ChannelReferenceUnits { get; private set; }
         internal long TerminalReferenceUnits { get; private set; }
@@ -119,15 +118,15 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long WallNearRidgeFaces { get; private set; }
         internal long CombinedOverlapPixels { get; private set; }
 
-        internal long ResultBytes => 29L * _labels.LongLength;
+        internal long ResultBytes => 27L * _labels.LongLength;
         internal int ReferenceAt(int i) => _reference[i] - 1;
         internal int WatershedAt(int i) => _labels[i];
         internal float RelativeAt(int i) => _relative[i];
         internal bool IsPrimaryFloor(int i) => (_cellFlags[i] & MAJOR_FLOOR) != 0;
         internal bool IsTributaryFloor(int i) => (_cellFlags[i] & MINOR_FLOOR) != 0;
-        internal byte DivideAt(int i) => _divide[i];
-        internal byte RidgeAt(int i) => _ridge[i];
-        internal byte WallAt(int i) => _wall[i];
+        internal byte DivideAt(int i) => (byte)(_divideRidge[i] & 0x0F);
+        internal byte RidgeAt(int i) => (byte)(_divideRidge[i] >> 4);
+        internal byte WallAt(int i) => (byte)(_wallUpperWall[i] & 0x0F);
 
         private TerrainContours(TerrainMorphology morphology, CoastalMorphology coast, ValleyNetwork network, double microArea, float upperPosition)
         {
@@ -146,10 +145,8 @@ namespace Game.Editor.WorldEditorV2.Data
             _upper = new int[n];
             _position = new float[n];
             Array.Fill(_position, float.NaN);
-            _divide = new byte[n];
-            _ridge = new byte[n];
-            _wall = new byte[n];
-            _upperWall = new byte[n];
+            _divideRidge = new byte[n];
+            _wallUpperWall = new byte[n];
         }
 
         internal void WriteCheckpoint(BinaryWriter writer, Color32[][] pixels)
@@ -163,10 +160,8 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.WritePlane(writer, _cellFlags);
             WorldPipelineCheckpoints.WritePlane(writer, _upper);
             WorldPipelineCheckpoints.WritePlane(writer, _position);
-            WorldPipelineCheckpoints.WritePlane(writer, _divide);
-            WorldPipelineCheckpoints.WritePlane(writer, _ridge);
-            WorldPipelineCheckpoints.WritePlane(writer, _wall);
-            WorldPipelineCheckpoints.WritePlane(writer, _upperWall);
+            WorldPipelineCheckpoints.WritePlane(writer, _divideRidge);
+            WorldPipelineCheckpoints.WritePlane(writer, _wallUpperWall);
             writer.Write(UpperWallFaces);
             writer.Write(UpperBelowConnectedUnits);
             writer.Write(UpperAboveConnectedUnits);
@@ -226,10 +221,8 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.ReadPlane(reader, result._cellFlags);
             WorldPipelineCheckpoints.ReadPlane(reader, result._upper);
             WorldPipelineCheckpoints.ReadPlane(reader, result._position);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._divide);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._ridge);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._wall);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._upperWall);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._divideRidge);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._wallUpperWall);
             result.UpperWallFaces = reader.ReadInt64();
             result.UpperBelowConnectedUnits = reader.ReadInt64();
             result.UpperAboveConnectedUnits = reader.ReadInt64();
@@ -276,8 +269,6 @@ namespace Game.Editor.WorldEditorV2.Data
                     || result._upper[i] < 0 || result._upper[i] > result._labels.Length
                     || result._labels[i] < 0 || result._rawLabels[i] < 0
                     || (result._cellFlags[i] & 0xF0) != 0
-                    || (result._divide[i] & 0xf0) != 0 || (result._ridge[i] & 0xf0) != 0
-                    || (result._wall[i] & 0xf0) != 0 || (result._upperWall[i] & 0xf0) != 0
                     || float.IsInfinity(result._relative[i]) || float.IsInfinity(result._position[i]))
                     throw new InvalidDataException("Invalid contour checkpoint cell.");
             }
@@ -288,7 +279,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static long EstimatedWorkingBytes(TerrainMorphology morphology, ValleyNetwork network)
         {
             var g = morphology.Input.Grid;
-            return checked(17L * g.SampleCount + 78L * morphology.Width * morphology.Depth
+            return checked(17L * g.SampleCount + 76L * morphology.Width * morphology.Depth
                 + 80L * g.PreviewWidth * g.PreviewDepth + 288L * MIB);
         }
 
@@ -340,10 +331,10 @@ namespace Game.Editor.WorldEditorV2.Data
             };
         }
 
-        private static void SetFace(byte[] faces, int i, int j, int dir)
+        private static void SetFace(byte[] faces, int i, int j, int dir, int shift)
         {
-            faces[i] |= (byte)(1 << dir);
-            faces[j] |= (byte)(1 << ((dir + 2) & 3));
+            faces[i] |= (byte)(1 << (dir + shift));
+            faces[j] |= (byte)(1 << (((dir + 2) & 3) + shift));
         }
 
         private static double Distance(TerrainMorphology.Cell a, TerrainMorphology.Cell b)
@@ -822,10 +813,10 @@ namespace Game.Editor.WorldEditorV2.Data
                     var crest = CrestEvidence(i) || CrestEvidence(j);
                     if ((_cellFlags[i] & FRINGE_FLAG) != 0
                         && (_cellFlags[j] & FRINGE_FLAG) != 0 && !crest) continue;
-                    SetFace(_divide, i, j, dir);
+                    SetFace(_divideRidge, i, j, dir, 0);
                     DivideFaces++;
                     if (!crest) continue;
-                    SetFace(_ridge, i, j, dir);
+                    SetFace(_divideRidge, i, j, dir, 4);
                     RidgeFaces++;
                 }
             }
@@ -841,7 +832,7 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 if (dx * dx + dz * dz > 4) continue;
                 var a = x + dx; var b = z + dz;
-                if ((uint)a < (uint)w && (uint)b < (uint)Morphology.Depth && _ridge[b * w + a] != 0)
+                if ((uint)a < (uint)w && (uint)b < (uint)Morphology.Depth && (_divideRidge[b * w + a] & 0xF0) != 0)
                     return true;
             }
             return false;
@@ -863,7 +854,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 && v.Position >= strength;
             var broad = u.Valid && u.RelativeHeight >= 2d * Morphology.Applied.MinimumRelief
                 && u.Position >= strength;
-            return elevated && broad && (_divide[i] != 0
+            return elevated && broad && ((_divideRidge[i] & 0x0F) != 0
                 || b.Kind == TerrainMorphology.Landform.RidgeOrSummit);
         }
 
@@ -992,9 +983,9 @@ namespace Game.Editor.WorldEditorV2.Data
                         || !float.IsFinite(_position[j]) || _position[j] <= WALL_POSITION) continue;
                     var b = Morphology.GetCell(j);
                     if (!float.IsFinite(b.MeanHeight) || b.MeanHeight + 0.001f < a.MeanHeight) continue;
-                    SetFace(_wall, i, j, dir);
+                    SetFace(_wallUpperWall, i, j, dir, 0);
                     WallFaces++;
-                    if ((_divide[i] & (1 << dir)) != 0) CoincidentFaces++;
+                    if ((_divideRidge[i] & (1 << dir)) != 0) CoincidentFaces++;
                     if (NearRidge(i) || NearRidge(j)) WallNearRidgeFaces++;
                 }
             }
@@ -1071,7 +1062,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var b = Morphology.GetCell(j);
                     if (!float.IsFinite(a.MeanHeight) || !float.IsFinite(b.MeanHeight)
                         || b.MeanHeight + 0.001f < a.MeanHeight) continue;
-                    SetFace(_upperWall, i, j, dir);
+                    SetFace(_wallUpperWall, i, j, dir, 4);
                     UpperWallFaces++;
                     if (NearRidge(i) || NearRidge(j)) UpperNearRidgeFaces++;
                 }
@@ -1255,8 +1246,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var dir = 0; dir < 2; dir++)
                 {
                     var bit = 1 << dir;
-                    if ((_wall[i] & bit) != 0) PaintFace(walls, i, dir, 1);
-                    if ((_upperWall[i] & bit) != 0) PaintFace(walls, i, dir, 2);
+                    if ((_wallUpperWall[i] & bit) != 0) PaintFace(walls, i, dir, 1);
+                    if ((_wallUpperWall[i] & (bit << 4)) != 0) PaintFace(walls, i, dir, 2);
                 }
             }
             var result = new Color32[VIEW_COUNT][];
