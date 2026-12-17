@@ -235,8 +235,9 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!ConditioningCurrent || HasFeatureDraft) return;
             var grid = _localConditioning.Grid;
             var previewBytes = 4L * grid.PreviewWidth * grid.PreviewDepth;
-            var cellWidth = (grid.Width - 1) / (TerrainMorphology.CELL_SIZE / grid.Spacing);
-            var cellDepth = (grid.Depth - 1) / (TerrainMorphology.CELL_SIZE / grid.Spacing);
+            var k = TerrainMorphology.AnalysisCellSize(grid) / grid.Spacing;
+            var cellWidth = (grid.Width - 1) / k;
+            var cellDepth = (grid.Depth - 1) / k;
             var cells = (long)cellWidth * cellDepth;
             void Restore(WorldPipelineCheckpoints.DerivedStage stage, long limit,
                 Action<BinaryReader> decode, Action publish, Action cleanup)

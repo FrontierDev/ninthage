@@ -117,7 +117,10 @@ namespace Game.Editor.WorldEditorV2.UI
             _morphologySteep = MorphologyField("Steep slope (degrees)", _morphologySteep, 16d, 45d);
             _morphologyPosition = MorphologyField("Position strength", _morphologyPosition, 0.3d, 1.2d);
             _morphologyRelief = MorphologyField("Minimum relief evidence (m)", _morphologyRelief, 2d, 32d);
-            HydrologyCaption("32 m cells; centred square radii 128, 512, 2048 and 8192 m; smoothing radius 64 m.");
+            var cellSize = _localConditioning == null
+                ? TerrainMorphology.CELL_SIZE
+                : TerrainMorphology.AnalysisCellSize(_localConditioning.Grid);
+            HydrologyCaption($"{cellSize} m cells; centred square radii 128, 512, 2048 and 8192 m; smoothing radius 64 m.");
             if (_morphology != null && !MorphologyCurrent && ReferenceEquals(_morphology.Input, _localConditioning) && HydrologyButton("Use applied settings"))
             { var a = _morphology.Applied; _morphologyGentle = a.GentleDegrees; _morphologySteep = a.SteepDegrees; _morphologyPosition = a.PositionStrength; _morphologyRelief = a.MinimumRelief; }
             var error = MorphologyAdmissionError();
@@ -189,8 +192,9 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawMorphologyMarker(Func<double, double, Vector2> project)
         {
             if (_morphologySelection < 0) return;
-            var g = _morphology.Input.Grid; var x = g.MinX + (_morphologySelection % _morphology.Width + 0.5d) * 32d;
-            var z = g.MinZ + (_morphologySelection / _morphology.Width + 0.5d) * 32d;
+            var g = _morphology.Input.Grid;
+            var x = g.MinX + (_morphologySelection % _morphology.Width + 0.5d) * _morphology.CellSize;
+            var z = g.MinZ + (_morphologySelection / _morphology.Width + 0.5d) * _morphology.CellSize;
             var p = project(x, z);
             if (!float.IsFinite(p.x) || !float.IsFinite(p.y)) return;
             using (new Handles.DrawingScope(Color.white)) Handles.DrawSolidDisc(p, Vector3.forward, 4f);
@@ -213,7 +217,8 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorHeading("Morphology cell");
             if (_morphologySelection < 0) { HydrologyCaption("Click a cell to inspect it."); return; }
             var cell = _morphology.GetCell(_morphologySelection); var g = _morphology.Input.Grid;
-            var x = g.MinX + (_morphologySelection % _morphology.Width + 0.5d) * 32d; var z = g.MinZ + (_morphologySelection / _morphology.Width + 0.5d) * 32d;
+            var x = g.MinX + (_morphologySelection % _morphology.Width + 0.5d) * _morphology.CellSize;
+            var z = g.MinZ + (_morphologySelection / _morphology.Width + 0.5d) * _morphology.CellSize;
             DrawInspectorMetric("Cell centre", $"{x:F0}, {z:F0} m"); DrawInspectorMetric("Landform", cell.Kind.ToString());
             DrawInspectorMetric("Land fraction / area",
                 $"{cell.LandFraction:P1} / {_morphology.AreaFromUnits(cell.LandUnits):N5} km²");
@@ -258,7 +263,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (_morphology == null) { HydrologyCaption("Analyse morphology in Setup first."); return; }
             var m = _morphology; var a = m.Applied;
             DrawInspectorMetric("State", MorphologyCurrent ? "Current" : "Stale");
-            DrawInspectorMetric("Grid / resolution", $"{m.Width:N0} × {m.Depth:N0} / 32 m");
+            DrawInspectorMetric("Grid / resolution", $"{m.Width:N0} × {m.Depth:N0} / {m.CellSize} m");
             DrawInspectorMetric("Applied gentle / steep", $"{a.GentleDegrees:F1}° / {a.SteepDegrees:F1}°");
             DrawInspectorMetric("Position / relief", $"{a.PositionStrength:F2} / {a.MinimumRelief:F1} m");
             HydrologyCaption("Centred square radii: 128, 512, 2048, 8192 m; smoothing radius 64 m. Nearby islands can influence broad windows.");

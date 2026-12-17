@@ -808,7 +808,8 @@ namespace Game.Editor.WorldEditorV2.UI
             var extent = horizontal ? m.Width : m.Depth;
             var stride = horizontal ? 1 : m.Width;
             var dir = horizontal ? 0 : 1;
-            const int radius = 64;
+            const int PROFILE_RADIUS_METRES = 2048;
+            var radius = PROFILE_RADIUS_METRES / m.CellSize;
             var first = Math.Max(-radius, -coordinate);
             var last = Math.Min(radius, extent - 1 - coordinate);
             var rect = GUILayoutUtility.GetRect(1f, 190f, GUILayout.ExpandWidth(true));
@@ -922,7 +923,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 Handles.EndGUI();
             }
             GUI.Label(new Rect(plot.x, plot.yMax + 16f, plot.width, 16f),
-                $"{first * TerrainMorphology.CELL_SIZE} m     |     {last * TerrainMorphology.CELL_SIZE} m",
+                $"{first * m.CellSize} m     |     {last * m.CellSize} m",
                 EditorStyles.whiteMiniLabel);
         }
 
@@ -1015,7 +1016,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawTerraceReview()
         {
             DrawTerraceSummary(false);
-            HydrologyCaption("Coastal grade is measured on 32 m land centroids; exact beach slope requires later native reconstruction.");
+            HydrologyCaption($"Coastal grade is measured on {_morphology.CellSize} m land centroids; exact beach slope requires later native reconstruction.");
             HydrologyCaption("Compare measured floors and expansion outcomes with original terrain. The fit is greedy and may reject a cell that another constraint order could admit.");
             if (HydrologyButton("Edit terrace settings"))
             { _hydrologySetupGroup = SETUP_TERRACES; _hydrologyControlPage = 0; ResetInspectorScroll(); }
@@ -1095,7 +1096,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     DrawSidebarMarker(TerrainContours.FLOODPLAIN_REGION,
                         $"Drainage-connected terrain at P <= {TerrainContours.FLOODPLAIN_POSITION:F2}", _inspectorContentWidth);
                 HydrologyCaption("P is normalised regional relief, not slope gradient. "
-                    + "This is a candidate floodplain at 32 m analysis resolution, not an inundation map. "
+                    + $"This is a candidate floodplain at {_morphology.CellSize} m analysis resolution, not an inundation map. "
                     + "Unresolved terrain and water are omitted. No elevations changed.");
                 return;
             }
@@ -1189,7 +1190,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawContourSummary(_terrainContours);
             DrawInspectorHeading("How to review");
             HydrologyCaption("Inspect the lower and upper hillside boundaries separately, then All contours. The intended order is drainage, lower hillside, upper hillside, and enclosing ridge. The two hillside boundaries use the same regional position field.");
-            HydrologyCaption("Where no connected upland or valley evidence exists, an upper line may be absent. At 32 m both thresholds may occupy the same face. Inspect original terrain locally. These are original contours; compare the separate proposal views when built.");
+            HydrologyCaption($"Where no connected upland or valley evidence exists, an upper line may be absent. At {_morphology.CellSize} m both thresholds may occupy the same face. Inspect original terrain locally. These are original contours; compare the separate proposal views when built.");
             if (HydrologyButton("Reanalyse / setup"))
             {
                 _hydrologySetupGroup = SETUP_CONTOURS;
