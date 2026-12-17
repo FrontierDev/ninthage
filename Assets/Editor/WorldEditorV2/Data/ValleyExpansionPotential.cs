@@ -322,12 +322,12 @@ namespace Game.Editor.WorldEditorV2.Data
             => float.IsFinite(_score[i]) && (!favourable
                 || ClassAt(i) == Classification.Gentle || _score[i] >= ScoreCutoff);
 
-        private void Grow(byte[] evidence, int[] queue, bool favourable)
+        private void Grow(byte[] evidence, System.Collections.Generic.Queue<int> queue, bool favourable)
         {
             var flag = favourable ? FAVOURABLE : REACHED;
             var start = favourable ? 0.45d : 0.24d;
-            var tail = 0;
             var n = _class.Length;
+            queue.Clear();
             // A seed is a real neighbouring hillside cell of connected bottom.
             // No dependence on WallAt or UpperWallAt, nor contour endpoints.
             for (var i = 0; i < n; i++)
@@ -342,43 +342,46 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (!Connected(i, j, dir) || (evidence[j] & flag) != 0
                         || !Eligible(j, favourable)) continue;
                     evidence[j] |= flag;
-                    queue[tail++] = j;
+                    queue.Enqueue(j);
                 }
             }
-            for (var head = 0; head < tail; head++)
+            var head = 0;
+            while (queue.Count > 0)
             {
                 if ((head & 65535) == 0) Progress(favourable
                     ? "Grow connected favourable hillside" : "Grow connected hillside evidence",
                     start + 0.08d + 0.13d * head / n);
-                var i = queue[head];
+                var i = queue.Dequeue();
+                head++;
                 for (var dir = 0; dir < 4; dir++)
                 {
                     var j = Neighbour(i, dir);
                     if (!Connected(i, j, dir) || (evidence[j] & flag) != 0
                         || !Eligible(j, favourable)) continue;
                     evidence[j] |= flag;
-                    queue[tail++] = j;
+                    queue.Enqueue(j);
                 }
             }
         }
 
-        private void LabelPriority(byte[] evidence, int[] queue)
+        private void LabelPriority(byte[] evidence, System.Collections.Generic.Queue<int> queue)
         {
             var m = Input.Morphology;
             var n = _class.Length;
             var work = 0;
+            queue.Clear();
             for (var seed = 0; seed < n; seed++)
             {
                 if ((seed & 65535) == 0) Progress("Measure connected opportunity regions", 0.66d + 0.14d * seed / n);
                 if ((evidence[seed] & (FAVOURABLE | VISITED)) != FAVOURABLE) continue;
-                var tail = 1;
-                queue[0] = seed;
+                queue.Enqueue(seed);
                 evidence[seed] |= VISITED;
+                var last = seed;
                 long units = 0;
-                for (var head = 0; head < tail; head++)
+                while (queue.Count > 0)
                 {
                     if ((work++ & 65535) == 0) Progress("Measure connected opportunity regions", 0.66d + 0.14d * seed / n);
-                    var i = queue[head];
+                    var i = queue.Dequeue();
                     if (ClassAt(i) != Classification.Gentle) units += m.GetCell(i).LandUnits;
                     for (var dir = 0; dir < 4; dir++)
                     {
@@ -386,24 +389,39 @@ namespace Game.Editor.WorldEditorV2.Data
                         if (!Connected(i, j, dir)
                             || (evidence[j] & (FAVOURABLE | VISITED)) != FAVOURABLE) continue;
                         evidence[j] |= VISITED;
-                        queue[tail++] = j;
+                        _component[last] = j + 1;
+                        last = j;
+                        queue.Enqueue(j);
                     }
                 }
-                if (units == 0) continue;
-                if (m.AreaFromUnits(units) < MinimumArea)
+
+                var priority = units != 0 && m.AreaFromUnits(units) >= MinimumArea;
+                if (units != 0)
                 {
-                    SmallComponents++;
-                    continue;
+                    if (priority)
+                    {
+                        PriorityComponents++;
+                        LargestPriorityUnits = Math.Max(LargestPriorityUnits, units);
+                    }
+                    else SmallComponents++;
                 }
-                PriorityComponents++;
-                LargestPriorityUnits = Math.Max(LargestPriorityUnits, units);
-                for (var k = 0; k < tail; k++)
+
+                var index = seed;
+                var k = 0;
+                while (true)
                 {
-                    if ((k & 65535) == 0) Progress("Register priority region", 0.66d + 0.14d * seed / n);
-                    var i = queue[k];
-                    if (ClassAt(i) == Classification.Gentle) continue;
-                    _class[i] = (byte)Classification.Priority;
-                    _component[i] = seed + 1;
+                    if (priority && (k & 65535) == 0)
+                        Progress("Register priority region", 0.66d + 0.14d * seed / n);
+                    var next = _component[index];
+                    if (priority && ClassAt(index) != Classification.Gentle)
+                    {
+                        _class[index] = (byte)Classification.Priority;
+                        _component[index] = seed + 1;
+                    }
+                    else _component[index] = 0;
+                    if (next == 0) break;
+                    index = next - 1;
+                    k++;
                 }
             }
         }
@@ -507,7 +525,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var watch = Stopwatch.StartNew();
             var result = new ValleyExpansionPotential(input, gradePercent, riseScale, scoreCutoff, minimumArea, preserveUplands, uplandPosition);
             var evidence = new byte[result._class.Length];
-            var queue = new int[result._class.Length];
+            var queue = new System.Collections.Generic.Queue<int>(Math.Min(result._class.Length, 4096));
             result.RegisterEvidence();
             result.Grow(evidence, queue, false);
             result.Grow(evidence, queue, true);
