@@ -38,7 +38,13 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float CLIFF_FULL_METRES = 128f;
         private const float CLIFF_EDGE_FADE_METRES = 32f;
         private const float CLIFF_CONTACT_CAPTURE_METRES = 18f;
-        private const float SUMMIT_PROBE_METRES = 64f;
+        private const float SUMMIT_PROBE_METRES = 128f;
+        private const float SUMMIT_NEAR_PROBE_METRES = 32f;
+        private const float SUMMIT_NEAR_DROP_METRES = 16f;
+        private const float SUMMIT_SUPPORT_HEIGHT_METRES = 48f;
+        private const float SUMMIT_BROAD_SLOPE_DEGREES = 24f;
+        private const float SUMMIT_DONOR_SLOPE_DEGREES = 18f;
+        private const int SUMMIT_SUPPORT_CELLS = 3;
         private const float SUMMIT_MIN_RELIEF_METRES = 96f;
         private const float SUMMIT_DONOR_RADIUS_METRES = 160f;
         private const float SUMMIT_RECEIVER_START_METRES = 160f;
@@ -90,6 +96,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private float[] _baseline, _native, _previousPass, _lower, _upper, _mobility, _initial, _values, _sync;
         private float[] _cliffHorizontal, _cliffHeights, _cliffDistance;
         private float[] _summitDistance, _summitRimHeight, _summitWeight, _summitDelta;
+        private float[] _summitHeights, _summitCellMean, _summitCellSlope;
+        private byte[] _summitSeed, _summitPlateau;
         internal double SummitCutVolume { get; private set; }
         internal double SummitFillVolume { get; private set; }
         private float[] _cachedHeights, _nextHeights;
@@ -135,7 +143,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 + 192L * samples + 9L * samples
                 + 4096L + 2 * ErosionMemoryGuard.MIB + 4096L + 4L * samples + 64L
                 + 32L * samples + 20L * samples + 16L * samples
-                + (surfaceAware ? 16L * capacity + 16L * samples : 0L));
+                + (surfaceAware ? 16L * capacity + 16L * samples : 0L) + 16L * samples);
         }
 
         internal NativeEdenErosion(WorldTerrainRefinement input, Settings settings, int side, ErosionMemoryGuard guard,
@@ -209,6 +217,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 _summitRimHeight = new float[n];
                 _summitWeight = new float[n];
                 _summitDelta = new float[n];
+                var coarseSide = (Side - 1) / k + 1;
+                var coarseCount = checked(coarseSide * coarseSide);
+                _summitHeights = new float[n];
+                _summitCellMean = new float[coarseCount];
+                _summitCellSlope = new float[coarseCount];
+                _summitSeed = new byte[coarseCount];
+                _summitPlateau = new byte[coarseCount];
                 _cachedHeights = new float[n];
                 _nextHeights = new float[n];
                 if (_surfaceAware)
@@ -255,8 +270,8 @@ namespace Game.Editor.WorldEditorV2.Data
             grid.ReadRegionInto(X, Z, Side, Side, _baseline, _types, _readScratch);
             Array.Copy(_baseline, _native, _baseline.Length);
             BuildErosionBounds();
-            BuildCliffTerraces();
             BuildMountainSummits();
+            BuildCliffTerraces();
             BuildMaterialResponses();
             _phase = Phase.Ready;
             _guard.Check("EDEN region prepared");
@@ -336,7 +351,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var spacing = grid.Spacing;
             var land = CoastlineConditionedFields.LAND;
             var n = checked(Side * Side);
-            Array.Copy(_baseline, _cliffHeights, n);
+            Array.Copy(_summitHeights, _cliffHeights, n);
             if (Applied.TerraceStrength == 0f) return;
 
             var hasCliff = false;
@@ -348,15 +363,15 @@ namespace Game.Editor.WorldEditorV2.Data
                     var p = j * Side + i;
                     _cliffDistance[p] = float.PositiveInfinity;
                     if (_types[p] != land || _mobility[p] == 0f) continue;
-                    var h = _baseline[p];
+                    var h = _summitHeights[p];
                     var steep = i > 0 && _types[p - 1] == land
-                        && Math.Abs((double)h - _baseline[p - 1]) >= CLIFF_EDGE_METRES;
+                        && Math.Abs((double)h - _summitHeights[p - 1]) >= CLIFF_EDGE_METRES;
                     steep |= i + 1 < Side && _types[p + 1] == land
-                        && Math.Abs((double)h - _baseline[p + 1]) >= CLIFF_EDGE_METRES;
+                        && Math.Abs((double)h - _summitHeights[p + 1]) >= CLIFF_EDGE_METRES;
                     steep |= j > 0 && _types[p - Side] == land
-                        && Math.Abs((double)h - _baseline[p - Side]) >= CLIFF_EDGE_METRES;
+                        && Math.Abs((double)h - _summitHeights[p - Side]) >= CLIFF_EDGE_METRES;
                     steep |= j + 1 < Side && _types[p + Side] == land
-                        && Math.Abs((double)h - _baseline[p + Side]) >= CLIFF_EDGE_METRES;
+                        && Math.Abs((double)h - _summitHeights[p + Side]) >= CLIFF_EDGE_METRES;
                     if (!steep) continue;
                     _cliffDistance[p] = 0f;
                     hasCliff = true;
@@ -373,23 +388,23 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var x = 0; x <= Math.Min(radius, Side - 1); x++)
                 {
                     var p = z * Side + x;
-                    if (_types[p] == land) { sum += _baseline[p]; count++; }
+                    if (_types[p] == land) { sum += _summitHeights[p]; count++; }
                 }
                 for (var x = 0; x < Side; x++)
                 {
                     var p = z * Side + x;
-                    _cliffHorizontal[p] = count > 0 ? (float)(sum / count) : _baseline[p];
+                    _cliffHorizontal[p] = count > 0 ? (float)(sum / count) : _summitHeights[p];
                     var remove = x - radius;
                     var add = x + radius + 1;
                     if (remove >= 0)
                     {
                         var old = z * Side + remove;
-                        if (_types[old] == land) { sum -= _baseline[old]; count--; }
+                        if (_types[old] == land) { sum -= _summitHeights[old]; count--; }
                     }
                     if (add < Side)
                     {
                         var next = z * Side + add;
-                        if (_types[next] == land) { sum += _baseline[next]; count++; }
+                        if (_types[next] == land) { sum += _summitHeights[next]; count++; }
                     }
                 }
             }
@@ -406,7 +421,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var z = 0; z < Side; z++)
                 {
                     var p = z * Side + x;
-                    _cliffHeights[p] = count > 0 ? (float)(sum / count) : _baseline[p];
+                    _cliffHeights[p] = count > 0 ? (float)(sum / count) : _summitHeights[p];
                     var remove = z - radius;
                     var add = z + radius + 1;
                     if (remove >= 0)
@@ -458,7 +473,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var i = 0; i < Side; i++)
                 {
                     var p = j * Side + i;
-                    var h = _baseline[p];
+                    var h = _summitHeights[p];
                     var blurred = _cliffHeights[p];
                     _cliffHeights[p] = h;
                     var distance = _cliffDistance[p];
@@ -500,7 +515,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
 
                     var bound = MAX_CLIFF_RESHAPE_METRES * _mobility[p];
-                    var seeded = (float)Math.Clamp(candidate, h - bound, h + bound);
+                    var seeded = (float)Math.Clamp(candidate,
+                        _baseline[p] - bound, _baseline[p] + bound);
                     if (!float.IsFinite(seeded))
                         throw new InvalidOperationException("Nonfinite EDEN cliff terrace height.");
                     _cliffHeights[p] = seeded;
@@ -518,43 +534,126 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var grid = Input.Grid;
             var spacing = grid.Spacing;
-            var morphology = Input.Input.Input.Input.Morphology;
+            var expansion = Input.Input.Input;
+            var morphology = expansion.Input.Morphology;
             var k = morphology.CellSize / spacing;
+            var coarseSide = (Side - 1) / k + 1;
             var land = CoastlineConditionedFields.LAND;
             var n = checked(Side * Side);
-            var reach = Math.Max(1, (int)Math.Ceiling(SUMMIT_PROBE_METRES / spacing));
+            var far = Math.Max(1, (int)Math.Ceiling(SUMMIT_PROBE_METRES / spacing));
+            var near = Math.Max(1, (int)Math.Ceiling(SUMMIT_NEAR_PROBE_METRES / spacing));
+            Array.Copy(_baseline, _summitHeights, n);
             Array.Clear(_summitDelta, 0, n);
             Array.Clear(_summitWeight, 0, n);
             SummitCutVolume = SummitFillVolume = 0d;
 
+            // Sample existing 32 m landforms and protection only once per coarse cell.
+            for (var cz = 0; cz < coarseSide; cz++)
+            {
+                if ((cz & 31) == 0) _guard.Check("EDEN summit terrain evidence");
+                for (var cx = 0; cx < coarseSide; cx++)
+                {
+                    var q = cz * coarseSide + cx;
+                    var gx = Math.Min(X / k + cx, morphology.Width - 1);
+                    var gz = Math.Min(Z / k + cz, morphology.Depth - 1);
+                    var at = gz * morphology.Width + gx;
+                    var cell = morphology.GetCell(at);
+                    var flags = expansion.ProtectionAt(at);
+                    var valid = cell.HasConnectedLand && !cell.IsMixed && cell.LandUnits > 0
+                        && float.IsFinite(cell.MeanHeight) && float.IsFinite(cell.SlopeDegrees)
+                        && (flags & (ValleyExpansionPotential.Protection.Drainage
+                            | ValleyExpansionPotential.Protection.Shoreline)) == 0;
+                    _summitCellMean[q] = valid ? cell.MeanHeight : float.NaN;
+                    _summitCellSlope[q] = valid ? cell.SlopeDegrees : float.PositiveInfinity;
+                    _summitSeed[q] = (byte)(valid
+                        && (flags & (ValleyExpansionPotential.Protection.Ridge
+                            | ValleyExpansionPotential.Protection.Upland)) != 0 ? 1 : 0);
+                }
+            }
+
+            // A broad 3x3 coarse slope rejects mountainsides, not 8 m bumps.
+            // Nearby high protected cells allow unprotected elevated-bench interiors.
+            for (var cz = 0; cz < coarseSide; cz++)
+            for (var cx = 0; cx < coarseSide; cx++)
+            {
+                var q = cz * coarseSide + cx;
+                _summitPlateau[q] = 0;
+                var mean = _summitCellMean[q];
+                if (!float.IsFinite(mean)) continue;
+                var gx = Math.Min(X / k + cx, morphology.Width - 1);
+                var gz = Math.Min(Z / k + cz, morphology.Depth - 1);
+                var cell = morphology.GetCell(gz * morphology.Width + gx);
+                var allowed = cell.Kind == TerrainMorphology.Landform.RidgeOrSummit
+                    || cell.Kind == TerrainMorphology.Landform.ElevatedBench
+                    || cell.Kind == TerrainMorphology.Landform.Plain
+                    || cell.Kind == TerrainMorphology.Landform.RollingSlope;
+                if (!allowed) continue;
+                double slopeSum = 0d;
+                var slopeCount = 0;
+                for (var dz = -1; dz <= 1; dz++)
+                for (var dx = -1; dx <= 1; dx++)
+                {
+                    var ax = cx + dx;
+                    var az = cz + dz;
+                    if ((uint)ax >= (uint)coarseSide || (uint)az >= (uint)coarseSide)
+                        continue;
+                    var slope = _summitCellSlope[az * coarseSide + ax];
+                    if (float.IsFinite(slope)) { slopeSum += slope; slopeCount++; }
+                }
+                if (slopeCount < 5
+                    || slopeSum / slopeCount > SUMMIT_BROAD_SLOPE_DEGREES) continue;
+
+                var supported = _summitSeed[q] != 0;
+                for (var dz = -SUMMIT_SUPPORT_CELLS; !supported && dz <= SUMMIT_SUPPORT_CELLS; dz++)
+                for (var dx = -SUMMIT_SUPPORT_CELLS; !supported && dx <= SUMMIT_SUPPORT_CELLS; dx++)
+                {
+                    var ax = cx + dx;
+                    var az = cz + dz;
+                    if ((uint)ax >= (uint)coarseSide || (uint)az >= (uint)coarseSide)
+                        continue;
+                    var at = az * coarseSide + ax;
+                    if (_summitSeed[at] == 0) continue;
+                    if (Math.Abs((double)mean - _summitCellMean[at])
+                        <= SUMMIT_SUPPORT_HEIGHT_METRES) supported = true;
+                }
+                if (supported)
+                    _summitPlateau[q] = (byte)(cell.Kind
+                        == TerrainMorphology.Landform.RidgeOrSummit ? 2 : 1);
+            }
+
             var hasRim = false;
             for (var z = 0; z < Side; z++)
             {
-                if ((z & 31) == 0) _guard.Check("EDEN summit rim detection");
+                if ((z & 31) == 0) _guard.Check("EDEN summit plateau rims");
                 for (var x = 0; x < Side; x++)
                 {
                     var p = z * Side + x;
                     _summitDistance[p] = float.PositiveInfinity;
                     _summitRimHeight[p] = float.NaN;
-                    if (_types[p] != land || _mobility[p] == 0f) continue;
+                    if (_types[p] != land || _mobility[p] == 0f
+                        || _summitPlateau[(z / k) * coarseSide + x / k] == 0)
+                        continue;
                     var h = _baseline[p];
-
                     bool UpperRim(int dx, int dz)
                     {
-                        var ax = x + dx; var az = z + dz;
-                        var bx = x + dx * reach; var bz = z + dz * reach;
+                        var ax = x + dx * near;
+                        var az = z + dz * near;
+                        var bx = x + dx * far;
+                        var bz = z + dz * far;
                         if ((uint)ax >= (uint)Side || (uint)az >= (uint)Side
-                            || (uint)bx >= (uint)Side || (uint)bz >= (uint)Side) return false;
-                        var a = az * Side + ax; var b = bz * Side + bx;
+                            || (uint)bx >= (uint)Side || (uint)bz >= (uint)Side)
+                            return false;
+                        var a = az * Side + ax;
+                        var b = bz * Side + bx;
                         return _types[a] == land && _types[b] == land
-                            && h - _baseline[a] >= CLIFF_EDGE_METRES
+                            && _summitPlateau[(bz / k) * coarseSide + bx / k] == 0
+                            && h - _baseline[a] >= SUMMIT_NEAR_DROP_METRES
                             && h - _baseline[b] >= SUMMIT_MIN_RELIEF_METRES;
                     }
-
                     if (!UpperRim(-1, 0) && !UpperRim(1, 0)
                         && !UpperRim(0, -1) && !UpperRim(0, 1)) continue;
                     _summitDistance[p] = 0f;
-                    _summitRimHeight[p] = _cliffHeights[p];
+                    _summitRimHeight[p] = h;
                     hasRim = true;
                 }
             }
@@ -591,7 +690,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (x > 0 && z + 1 < Side) Relax(p, p + Side - 1, diagonal);
             }
 
-            double donorTotal = 0d, receiverTotal = 0d;
+            double donorTotal = 0d;
+            double receiverTotal = 0d;
             for (var z = 0; z < Side; z++)
             {
                 if ((z & 31) == 0) _guard.Check("EDEN summit material weights");
@@ -607,45 +707,39 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (edge <= SUMMIT_WINDOW_MARGIN_METRES) continue;
                     var window = Smooth01((edge - SUMMIT_WINDOW_MARGIN_METRES)
                         / SUMMIT_WINDOW_FADE_METRES);
-                    var h = _cliffHeights[p];
+                    var h = _baseline[p];
                     var rim = _summitRimHeight[p];
+                    var plateau = _summitPlateau[(z / k) * coarseSide + x / k];
 
-                    if (distance < SUMMIT_DONOR_RADIUS_METRES && h >= rim - 80d)
+                    if (distance < SUMMIT_DONOR_RADIUS_METRES
+                        && (plateau == 0 || distance < SUMMIT_NEAR_PROBE_METRES)
+                        && h >= rim - 96d && h <= rim + 16d
+                        && EdenMaterialResponse.NativeSlopeAt(
+                            _baseline, Side, x, z, spacing) >= SUMMIT_DONOR_SLOPE_DEGREES)
                     {
                         var wx = grid.MinX + (X + x) * (double)spacing;
                         var wz = grid.MinZ + (Z + z) * (double)spacing;
                         if (!_geology.TrySampleAt(wx, h, wz, out var sample))
-                            throw new InvalidOperationException("Saved geology does not cover movable EDEN terrain.");
+                            throw new InvalidOperationException(
+                                "Saved geology does not cover movable EDEN terrain.");
                         var rock = sample.Material;
                         var response = Math.Clamp(.50d + .30d * (1d - rock.Competence)
                             + .10d * rock.Weathering + .10d * rock.Fracture, 0d, 1d);
-                        var room = Math.Max(0d, (double)h
-                            - (_baseline[p] - MAX_CLIFF_RESHAPE_METRES * _mobility[p]));
+                        var room = MAX_CLIFF_RESHAPE_METRES * _mobility[p];
                         var cut = Math.Min(room, SUMMIT_MAX_CUT_METRES * response * window
                             * (1d - Smooth01(distance / SUMMIT_DONOR_RADIUS_METRES)));
                         _summitDelta[p] = (float)-cut;
                         donorTotal += cut;
                     }
-                    else if (distance >= SUMMIT_RECEIVER_START_METRES
-                        && h >= rim - 32d
-                        && EdenMaterialResponse.NativeSlopeAt(_cliffHeights, Side, x, z, spacing) <= 14d)
+                    else if (plateau != 0
+                        && distance >= SUMMIT_RECEIVER_START_METRES
+                        && h >= rim - 64d && h <= rim + 64d)
                     {
-                        var cellX = Math.Min((X + x) / k, morphology.Width - 1);
-                        var cellZ = Math.Min((Z + z) / k, morphology.Depth - 1);
-                        var kind = morphology.GetCell(cellZ * morphology.Width + cellX).Kind;
-                        var terrain = kind switch
-                        {
-                            TerrainMorphology.Landform.RidgeOrSummit => 1d,
-                            TerrainMorphology.Landform.ElevatedBench => .85d,
-                            TerrainMorphology.Landform.Plain => .65d,
-                            TerrainMorphology.Landform.RollingSlope => .40d,
-                            _ => 0d
-                        };
-                        var weight = terrain * window
+                        var preference = plateau == 2 ? 1.10d : 1d;
+                        var weight = preference * window
                             * Smooth01((distance - SUMMIT_RECEIVER_START_METRES) / 224d)
                             * (1d - Smooth01((distance - 640d) / 128d));
-                        var room = Math.Max(0d, (_baseline[p]
-                            + MAX_CLIFF_RESHAPE_METRES * _mobility[p]) - (double)h);
+                        var room = MAX_CLIFF_RESHAPE_METRES * _mobility[p];
                         _summitWeight[p] = (float)(weight * room);
                         receiverTotal += _summitWeight[p];
                     }
@@ -660,21 +754,22 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             var donorScale = transfer / donorTotal;
             var receiverScale = transfer / receiverTotal;
-            double cutTotal = 0d, fillTotal = 0d;
+            double cutTotal = 0d;
+            double fillTotal = 0d;
             for (var p = 0; p < n; p++)
             {
-                var old = _cliffHeights[p];
                 var requested = _summitDelta[p] < 0f
                     ? _summitDelta[p] * donorScale
                     : _summitWeight[p] * receiverScale;
                 if (requested == 0d) continue;
-                var lo = _baseline[p] - MAX_CLIFF_RESHAPE_METRES * _mobility[p];
-                var hi = _baseline[p] + MAX_CLIFF_RESHAPE_METRES * _mobility[p];
-                var value = (float)Math.Clamp((double)old + requested, lo, hi);
+                var h = _baseline[p];
+                var bound = MAX_CLIFF_RESHAPE_METRES * _mobility[p];
+                var value = (float)Math.Clamp((double)h + requested,
+                    h - bound, h + bound);
                 if (!float.IsFinite(value))
                     throw new InvalidOperationException("Nonfinite EDEN summit reconstruction.");
-                _cliffHeights[p] = value;
-                var delta = value - old;
+                _summitHeights[p] = value;
+                var delta = value - h;
                 _summitDelta[p] = delta;
                 if (delta < 0f) cutTotal -= delta;
                 else fillTotal += delta;
@@ -1135,6 +1230,8 @@ namespace Game.Editor.WorldEditorV2.Data
             _cachedResponses = _nextResponses = null; _cachedValid = _nextValid = null;
             _cliffHorizontal = _cliffHeights = _cliffDistance = null;
             _summitDistance = _summitRimHeight = _summitWeight = _summitDelta = null;
+            _summitHeights = _summitCellMean = _summitCellSlope = null;
+            _summitSeed = _summitPlateau = null;
             _cachedHeights = _nextHeights = null;
         }
         private void Release(ref ComputeBuffer buffer)
