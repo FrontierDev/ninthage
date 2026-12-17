@@ -356,7 +356,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var g = m.Input.Grid;
             // Conservative geometric-fit bound, including retained proposal,
             // queues, heaps, width work, coarse previews and allocation margin.
-            return checked(242L * m.Width * m.Depth + g.SampleCount
+            return checked(237L * m.Width * m.Depth + g.SampleCount
                 + 64L * g.PreviewWidth * g.PreviewDepth + 64L * 1024L * 1024L + 128L * 1024L * 1024L);
         }
 
@@ -403,7 +403,7 @@ namespace Game.Editor.WorldEditorV2.Data
             string message, double progress)
         {
             var m = Input.Input.Morphology;
-            var heap = new CutHeap(keys, progress);
+            var heap = new CutHeap(keys, new int[keys.Length], progress);
             var n = keys.Length;
             while (heap.Count > 0)
             {
@@ -1075,7 +1075,9 @@ namespace Game.Editor.WorldEditorV2.Data
                             ? Math.Clamp(score, 0f, 1f) : .5d)) * .5d
                         : double.PositiveInfinity;
             }
-            var order = new CutHeap(keys, .35d); var stamp = new int[n]; var queued = new byte[n];
+            var order = new CutHeap(keys, distanceOrder, .35d); var stamp = new int[n];
+            Array.Clear(visited, 0, n);
+            var queued = visited;
             var changed = new System.Collections.Generic.List<int>(Math.Min(n, MAX_TRIAL_RELAXATIONS));
             var saved = new System.Collections.Generic.List<double>(Math.Min(n, MAX_TRIAL_RELAXATIONS));
             long work = 0; var workLimit = 64L * n; var generation = 0;
@@ -1208,11 +1210,11 @@ namespace Game.Editor.WorldEditorV2.Data
             private readonly int[] _heap, _position;
             internal int Count { get; private set; }
 
-            internal CutHeap(double[] value, double progressFraction)
+            internal CutHeap(double[] value, int[] position, double progressFraction)
             {
                 _value = value;
                 _heap = new int[value.Length];
-                _position = new int[value.Length];
+                _position = position;
                 Count = value.Length;
                 for (var i = 0; i < Count; i++)
                 {
