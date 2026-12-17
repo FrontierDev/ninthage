@@ -175,37 +175,61 @@ namespace Game.Editor.WorldEditorV2.Data
             return BitConverter.ToString(hash.GetHashAndReset()).Replace("-", "").ToLowerInvariant();
         }
 
-        internal string SaveDerived(DerivedStage stage, string parentKey, long maximumBytes, Action<BinaryWriter> write)
+        internal string SaveDerived(DerivedStage stage, string parentKey, long maximumBytes,
+            Action<BinaryWriter> write)
         {
-            if (_prefix <= LOCAL_CONDITIONING) throw new InvalidOperationException("Conditioning not committed.");
-            if (string.IsNullOrEmpty(parentKey)) throw new ArgumentException("Derived checkpoint parent is required.", nameof(parentKey));
+            if (_prefix <= LOCAL_CONDITIONING)
+                throw new InvalidOperationException("Conditioning not committed.");
+            if (string.IsNullOrEmpty(parentKey))
+                throw new ArgumentException("Derived checkpoint parent is required.", nameof(parentKey));
+
             var id = Guid.NewGuid().ToString("N");
-            var payload = Path.Combine(_root, id + ".derived.tmp");
+            var slot = (int)stage;
+            var temp = Path.Combine(_root, id + ".derived.tmp");
+            var target = Path.Combine(_root, DERIVED_FILES[slot]);
             try
             {
-                WriteFile(payload, write);
-                var length = new FileInfo(payload).Length;
-                if (length > MAX_DERIVED_BYTES || length > maximumBytes)
-                    throw new InvalidDataException("Derived checkpoint exceeds admitted payload size.");
-                string hash;
-                using (var stream = File.OpenRead(payload)) hash = TransferDerived(stream, null, "Hash derived checkpoint");
-                var slot = (int)stage;
-                ReplaceFile(DERIVED_FILES[slot], writer =>
+                using (var stream = new FileStream(temp, FileMode.CreateNew,
+                           FileAccess.ReadWrite, FileShare.None))
+                using (var writer = new BinaryWriter(stream))
                 {
-                    writer.Write(DERIVED_VERSIONS[slot]); writer.Write(parentKey); writer.Write(id);
-                    writer.Write(length); writer.Write(hash); writer.Flush();
-                    using var stream = File.OpenRead(payload);
-                    var copiedHash = TransferDerived(stream, writer.BaseStream, "Write derived checkpoint");
-                    if (!string.Equals(hash, copiedHash, StringComparison.Ordinal))
-                        throw new InvalidDataException("Derived checkpoint payload changed during save.");
-                });
+                    writer.Write(DERIVED_VERSIONS[slot]);
+                    writer.Write(parentKey);
+                    writer.Write(id);
+                    var lengthPosition = stream.Position;
+                    writer.Write(0L);
+                    writer.Write(new string('0', 64));
+                    writer.Flush();
+                    var payloadPosition = stream.Position;
+
+                    write(writer);
+                    writer.Flush();
+                    stream.Flush(true);
+
+                    var length = stream.Length - payloadPosition;
+                    if (length > MAX_DERIVED_BYTES || length > maximumBytes)
+                        throw new InvalidDataException("Derived checkpoint exceeds admitted payload size.");
+
+                    stream.Position = payloadPosition;
+                    var hash = TransferDerived(stream, null, "Hash derived checkpoint");
+
+                    stream.Position = lengthPosition;
+                    writer.Write(length);
+                    writer.Write(hash);
+                    writer.Flush();
+                    stream.Flush(true);
+                }
+
+                if (File.Exists(target)) File.Replace(temp, target, null);
+                else File.Move(temp, target);
                 return id;
             }
             finally
             {
-                try { File.Delete(payload); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                if (File.Exists(temp))
+                    try { File.Delete(temp); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
             }
         }
 
