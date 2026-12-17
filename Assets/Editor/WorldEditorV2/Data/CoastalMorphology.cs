@@ -251,7 +251,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static long EstimatedWorkingBytes(TerrainMorphology source, int crossingCount)
         {
             var g = source.Input.Grid; var n = (long)source.Width * source.Depth;
-            return checked(124L * n + 64L * TerrainMorphology.MAX_REGIONS + 64L * crossingCount + 16L * g.PreviewWidth * g.PreviewDepth + 128L * 1024 * 1024);
+            return checked(122L * n + 64L * TerrainMorphology.MAX_REGIONS + 64L * crossingCount + 16L * g.PreviewWidth * g.PreviewDepth + 128L * 1024 * 1024);
         }
         internal static string AdmissionError(TerrainMorphology source, CoastlineConditionedFields coast, CoastlineProfiles profiles)
         {
@@ -374,7 +374,6 @@ namespace Game.Editor.WorldEditorV2.Data
             var targetSeed = new int[n];
             var targetSteps = new ushort[n];
             var observedSeed = new int[n];
-            var observedSteps = new ushort[n];
             var seen = new ushort[n];
             var owner = new int[n];
             var inlandFrontage = 0;
@@ -410,8 +409,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 queue.Clear();
                 var head = 0;
                 var maxSteps = settings.Width(kind) / source.CellSize;
-                var bestSeed = observed ? observedSeed : targetSeed;
-                var bestSteps = observed ? observedSteps : targetSteps;
                 bool AssignedTarget(int i) => targetSeed[i] != 0 && ShoreKind(targetSeed[i] - 1) == kind;
                 for (var i = 0; i < n; i++)
                 {
@@ -427,9 +424,16 @@ namespace Game.Editor.WorldEditorV2.Data
                     var i = queue.Dequeue();
                     head++;
                     var seed = owner[i]; var steps = seen[i];
-                    if (bestSeed[i] == 0 || steps < bestSteps[i]
-                        || steps == bestSteps[i] && seed + 1 < bestSeed[i])
-                    { bestSeed[i] = seed + 1; bestSteps[i] = steps; }
+                    if (observed)
+                    {
+                        observedSeed[i] = seed + 1;
+                    }
+                    else if (targetSeed[i] == 0 || steps < targetSteps[i]
+                        || steps == targetSteps[i] && seed + 1 < targetSeed[i])
+                    {
+                        targetSeed[i] = seed + 1;
+                        targetSteps[i] = steps;
+                    }
                     if (steps >= maxSteps) continue;
                     var x = i % w; var z = i / w;
                     void Add(int j, int dir)
