@@ -366,11 +366,11 @@ namespace Game.Editor.WorldEditorV2.UI
         private void EdenClick(double x, double z, double metresPerPixel)
         {
             if (EdenParentKey == null) return;
-            var g = _worldRefinement.Grid; var m = _worldRefinement.Input.Input.Input.Morphology;
-            if (x < g.MinX || z < g.MinZ || x > g.MinX + (g.Width - 1d) * g.Spacing || z > g.MinZ + (g.Depth - 1d) * g.Spacing) return;
-            var cx = Math.Min(m.Width - 1, (int)Math.Floor((x - g.MinX) / TerrainMorphology.CELL_SIZE));
-            var cz = Math.Min(m.Depth - 1, (int)Math.Floor((z - g.MinZ) / TerrainMorphology.CELL_SIZE));
-            _edenSelection = cz * m.Width + cx; Repaint();
+            var m = _worldRefinement.Input.Input.Input.Morphology;
+            var cell = m.CellAt(x, z);
+            if (cell < 0) return;
+            _edenSelection = cell;
+            Repaint();
         }
 
         private void ReleaseEdenSurfaceViews()

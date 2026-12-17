@@ -24,16 +24,25 @@ namespace Game.Editor.WorldEditorV2.Data
             internal long Count => (long)CountX * CountZ;
             internal WindowLayout(ResampledHeightfields grid)
             {
-                if (grid.Spacing <= 0 || TerrainMorphology.CELL_SIZE % grid.Spacing != 0)
+                if (grid.Spacing <= 0)
                     throw new InvalidOperationException("Invalid EDEN native spacing.");
-                var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
+                var cellSize = TerrainMorphology.AnalysisCellSize(grid);
+                if (cellSize <= 0 || cellSize % grid.Spacing != 0)
+                    throw new InvalidOperationException("Invalid EDEN native spacing.");
+                var k = cellSize / grid.Spacing;
                 if ((grid.Width - 1) % k != 0 || (grid.Depth - 1) % k != 0)
-                    throw new InvalidOperationException("EDEN grid is not aligned to 32 m cells.");
-                var limit = Math.Min(Math.Min(512, 4096 / grid.Spacing), Math.Min(grid.Width - 1, grid.Depth - 1));
+                    throw new InvalidOperationException("EDEN grid is not aligned to morphology cells.");
+                var limit = Math.Min(Math.Min(512, 4096 / grid.Spacing),
+                    Math.Min(grid.Width - 1, grid.Depth - 1));
                 Intervals = limit / (2 * k) * (2 * k);
-                if (Intervals < 2 * k) throw new InvalidOperationException("World is too small for an EDEN window.");
-                Width = grid.Width; Depth = grid.Depth; Side = Intervals + 1; Stride = Intervals / 2;
-                CountX = AxisCount(Width, Intervals); CountZ = AxisCount(Depth, Intervals);
+                if (Intervals < 2 * k)
+                    throw new InvalidOperationException("World is too small for an EDEN window.");
+                Width = grid.Width;
+                Depth = grid.Depth;
+                Side = Intervals + 1;
+                Stride = Intervals / 2;
+                CountX = AxisCount(Width, Intervals);
+                CountZ = AxisCount(Depth, Intervals);
             }
             internal static int AxisCount(int dimension, int intervals)
                 => checked((int)(((dimension - 1L - intervals) + intervals / 2 - 1) / (intervals / 2) + 1));
