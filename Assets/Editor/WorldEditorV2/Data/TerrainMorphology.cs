@@ -94,8 +94,6 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long TotalLandUnits { get; private set; }
         private readonly byte[] _classes;
         private readonly float[] _height, _mean, _relief, _slope;
-        private float[][] _relative, _deviation;
-        private ushort[][] _support;
         private WorldDerivedPlaneStore _scaleStore;
         private WorldPipelineCheckpoints.DerivedScratch _scaleScratch;
         private WorldDerivedPlaneStore.Plane<float>[] _relativePlanes, _deviationPlanes;
@@ -154,15 +152,6 @@ namespace Game.Editor.WorldEditorV2.Data
             CellSize = AnalysisCellSize(input.Grid);
             var n = checked(width * depth); _classes = new byte[n];
             _height = new float[n]; _mean = new float[n]; _relief = new float[n]; _slope = new float[n]; _labels = new int[n];
-            _relative = new float[4][];
-            _deviation = new float[4][];
-            _support = new ushort[4][];
-            for (var s = 0; s < 4; s++)
-            {
-                _relative[s] = new float[n];
-                _deviation[s] = new float[n];
-                _support[s] = new ushort[n];
-            }
             var k = CellSize / input.Grid.Spacing;
             _nativePerCell = k;
             _fullLandUnits = 4 * k * k;
@@ -191,32 +180,20 @@ namespace Game.Editor.WorldEditorV2.Data
             _landConnectivity[i] = (byte)(_landConnectivity[i] & ~CREST_HIGH_MASK);
         }
 
-        internal void StoreScales(WorldPipelineCheckpoints.DerivedScratch scratch)
+        private static void CreateScalePlanes(WorldDerivedPlaneStore store, int n,
+            out WorldDerivedPlaneStore.Plane<float>[] relative,
+            out WorldDerivedPlaneStore.Plane<float>[] deviation,
+            out WorldDerivedPlaneStore.Plane<ushort>[] support)
         {
-            if (scratch == null) throw new ArgumentNullException(nameof(scratch));
-            if (_scaleStore != null || _relative == null) throw new InvalidOperationException("Morphology scales are not available for storage.");
-            var n = checked(Width * Depth);
-            var relative = new WorldDerivedPlaneStore.Plane<float>[4];
-            var deviation = new WorldDerivedPlaneStore.Plane<float>[4];
-            var support = new WorldDerivedPlaneStore.Plane<ushort>[4];
-            var store = new WorldDerivedPlaneStore(scratch.DirectoryPath);
-            try
+            relative = new WorldDerivedPlaneStore.Plane<float>[4];
+            deviation = new WorldDerivedPlaneStore.Plane<float>[4];
+            support = new WorldDerivedPlaneStore.Plane<ushort>[4];
+            for (var s = 0; s < 4; s++)
             {
-                for (var s = 0; s < 4; s++)
-                {
-                    relative[s] = store.CreatePlane<float>($"relative-{s}", n);
-                    deviation[s] = store.CreatePlane<float>($"deviation-{s}", n);
-                    support[s] = store.CreatePlane<ushort>($"support-{s}", n);
-                    relative[s].WriteFrom(0, _relative[s], 0, n);
-                    deviation[s].WriteFrom(0, _deviation[s], 0, n);
-                    support[s].WriteFrom(0, _support[s], 0, n);
-                }
-                store.Flush();
+                relative[s] = store.CreatePlane<float>($"relative-{s}", n);
+                deviation[s] = store.CreatePlane<float>($"deviation-{s}", n);
+                support[s] = store.CreatePlane<ushort>($"support-{s}", n);
             }
-            catch { store.Dispose(); throw; }
-            _relativePlanes = relative; _deviationPlanes = deviation; _supportPlanes = support;
-            _scaleStore = store; _scaleScratch = scratch;
-            _relative = null; _deviation = null; _support = null;
         }
 
         public void Dispose()
@@ -278,18 +255,9 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.WritePlane(writer, _labels);
             for (var scale = 0; scale < 4; scale++)
             {
-                if (_scaleStore == null)
-                {
-                    WorldPipelineCheckpoints.WritePlane(writer, _relative[scale]);
-                    WorldPipelineCheckpoints.WritePlane(writer, _deviation[scale]);
-                    WorldPipelineCheckpoints.WritePlane(writer, _support[scale]);
-                }
-                else
-                {
-                    WorldPipelineCheckpoints.WritePlane(writer, _relativePlanes[scale]);
-                    WorldPipelineCheckpoints.WritePlane(writer, _deviationPlanes[scale]);
-                    WorldPipelineCheckpoints.WritePlane(writer, _supportPlanes[scale]);
-                }
+                WorldPipelineCheckpoints.WritePlane(writer, _relativePlanes[scale]);
+                WorldPipelineCheckpoints.WritePlane(writer, _deviationPlanes[scale]);
+                WorldPipelineCheckpoints.WritePlane(writer, _supportPlanes[scale]);
             }
             WorldPipelineCheckpoints.WritePlane(writer, _counts);
             WorldPipelineCheckpoints.WritePlane(writer, _largest);
@@ -302,7 +270,8 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.WritePreviews(writer, pixels, g.PreviewWidth, g.PreviewDepth);
         }
 
-        internal static TerrainMorphology ReadCheckpoint(LocalConditionedFields input, BinaryReader reader, out Color32[][] pixels)
+        internal static TerrainMorphology ReadCheckpoint(LocalConditionedFields input, BinaryReader reader,
+            WorldPipelineCheckpoints.DerivedScratch scratch, out Color32[][] pixels)
         {
             var settings = new Settings(reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble());
             var g = input.Grid; var k = AnalysisCellSize(g) / g.Spacing;
@@ -313,6 +282,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 || !double.IsFinite(settings.MinimumRelief) || settings.MinimumRelief < 2 || settings.MinimumRelief > 32
                 || width != (g.Width - 1) / k || depth != (g.Depth - 1) / k)
                 throw new InvalidDataException("Invalid morphology checkpoint settings or dimensions.");
+            if (scratch == null) throw new ArgumentNullException(nameof(scratch));
             var result = new TerrainMorphology(input, settings, width, depth);
             WorldPipelineCheckpoints.ReadPlane(reader, result._landUnits);
             WorldPipelineCheckpoints.ReadPlane(reader, result._inlandShoreHeight);
@@ -327,33 +297,42 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.ReadPlane(reader, result._relief);
             WorldPipelineCheckpoints.ReadPlane(reader, result._slope);
             WorldPipelineCheckpoints.ReadPlane(reader, result._labels);
-            for (var scale = 0; scale < 4; scale++)
+            var store = new WorldDerivedPlaneStore(scratch.DirectoryPath);
+            try
             {
-                WorldPipelineCheckpoints.ReadPlane(reader, result._relative[scale]);
-                WorldPipelineCheckpoints.ReadPlane(reader, result._deviation[scale]);
-                WorldPipelineCheckpoints.ReadPlane(reader, result._support[scale]);
+                CreateScalePlanes(store, checked(width * depth), out var relative, out var deviation, out var support);
+                for (var scale = 0; scale < 4; scale++)
+                {
+                    WorldPipelineCheckpoints.ReadPlane(reader, relative[scale]);
+                    WorldPipelineCheckpoints.ReadPlane(reader, deviation[scale]);
+                    WorldPipelineCheckpoints.ReadPlane(reader, support[scale]);
+                }
+                var kinds = (int)Landform.CoastalLowland + 1;
+                result._counts = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, kinds);
+                result._largest = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, kinds);
+                result._classAreaUnits = WorldPipelineCheckpoints.ReadNewPlane<long>(reader, kinds);
+                result._largestAreaUnits = WorldPipelineCheckpoints.ReadNewPlane<long>(reader, kinds);
+                result._regions = ReadRegions(reader, width, depth);
+                result.FullCells = reader.ReadInt32(); result.PartialCells = reader.ReadInt32();
+                result.DisconnectedCells = reader.ReadInt32(); result.DisconnectedAreaUnits = reader.ReadInt64();
+                result.TotalLandUnits = reader.ReadInt64(); result.Seconds = reader.ReadDouble();
+                for (var i = 0; i < result._classes.Length; i++)
+                    if (result._classes[i] >= kinds || result._labels[i] < 0 || result._labels[i] > result._regions.Length
+                        || result._landUnits[i] > result._fullLandUnits
+                        || (result._landConnectivity[i] & 0xC0) != 0
+                        || (result._landConnectivity[i] & CONNECTED_LAND) == 0
+                            && (result._landConnectivity[i] & 0x0F) != 0
+                        || (result._oceanEvidence[i] & HAS_OCEAN) == 0
+                            && (result._oceanEvidence[i] & 0x1E) != 0
+                        || result.CrestAt(i) != byte.MaxValue && result.CrestAt(i) >= 8)
+                        throw new InvalidDataException("Invalid morphology checkpoint cell.");
+                pixels = WorldPipelineCheckpoints.ReadPreviews(reader, g.PreviewWidth, g.PreviewDepth, 6);
+                store.Flush();
+                result._relativePlanes = relative; result._deviationPlanes = deviation; result._supportPlanes = support;
+                result._scaleStore = store; result._scaleScratch = scratch;
+                return result;
             }
-            var kinds = (int)Landform.CoastalLowland + 1;
-            result._counts = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, kinds);
-            result._largest = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, kinds);
-            result._classAreaUnits = WorldPipelineCheckpoints.ReadNewPlane<long>(reader, kinds);
-            result._largestAreaUnits = WorldPipelineCheckpoints.ReadNewPlane<long>(reader, kinds);
-            result._regions = ReadRegions(reader, width, depth);
-            result.FullCells = reader.ReadInt32(); result.PartialCells = reader.ReadInt32();
-            result.DisconnectedCells = reader.ReadInt32(); result.DisconnectedAreaUnits = reader.ReadInt64();
-            result.TotalLandUnits = reader.ReadInt64(); result.Seconds = reader.ReadDouble();
-            for (var i = 0; i < result._classes.Length; i++)
-                if (result._classes[i] >= kinds || result._labels[i] < 0 || result._labels[i] > result._regions.Length
-                    || result._landUnits[i] > result._fullLandUnits
-                    || (result._landConnectivity[i] & 0xC0) != 0
-                    || (result._landConnectivity[i] & CONNECTED_LAND) == 0
-                        && (result._landConnectivity[i] & 0x0F) != 0
-                    || (result._oceanEvidence[i] & HAS_OCEAN) == 0
-                        && (result._oceanEvidence[i] & 0x1E) != 0
-                    || result.CrestAt(i) != byte.MaxValue && result.CrestAt(i) >= 8)
-                    throw new InvalidDataException("Invalid morphology checkpoint cell.");
-            pixels = WorldPipelineCheckpoints.ReadPreviews(reader, g.PreviewWidth, g.PreviewDepth, 6);
-            return result;
+            catch { store.Dispose(); throw; }
         }
 
         internal int Count(Landform kind) => _counts[(int)kind];
@@ -402,9 +381,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private static float DecodeSupport(ushort support)
             => support == INVALID_SUPPORT ? float.NaN : support / (float)MAX_SUPPORT;
 
-        private float RelativeAt(int index, int scale) => _scaleStore == null ? _relative[scale][index] : _relativePlanes[scale].At(index);
-        private float DeviationAt(int index, int scale) => _scaleStore == null ? _deviation[scale][index] : _deviationPlanes[scale].At(index);
-        private ushort SupportAt(int index, int scale) => _scaleStore == null ? _support[scale][index] : _supportPlanes[scale].At(index);
+        private float RelativeAt(int index, int scale) => _relativePlanes[scale].At(index);
+        private float DeviationAt(int index, int scale) => _deviationPlanes[scale].At(index);
+        private ushort SupportAt(int index, int scale) => _supportPlanes[scale].At(index);
 
         private float PositionAt(int index, int scale)
         {
@@ -446,9 +425,9 @@ namespace Game.Editor.WorldEditorV2.Data
             var n = (long)width * ((grid.Depth - 1) / k);
             // Previous estimate includes 80 bytes per cell for Moment[n].
             // The new Moment[width] requires 80 bytes per column.
-            return checked(181L * n + 80L * width + 64L * MAX_REGIONS
+            return checked(141L * n + 90L * width + 64L * MAX_REGIONS
                 + 32L * grid.PreviewWidth * grid.PreviewDepth
-                + 128L * 1024L * 1024L);
+                + 128L * 1024L * 1024L + WorldDerivedPlaneStore.MAX_CACHE_BYTES);
         }
         internal static string AdmissionError(ResampledHeightfields grid)
         {
@@ -534,6 +513,9 @@ namespace Game.Editor.WorldEditorV2.Data
             }
 
             var vertical = new Moment[Width];
+            var relativeRow = smooth == null ? new float[Width] : null;
+            var deviationRow = smooth == null ? new float[Width] : null;
+            var supportRow = smooth == null ? new ushort[Width] : null;
 
             void AddRow(int z, int sign)
             {
@@ -569,8 +551,8 @@ namespace Game.Editor.WorldEditorV2.Data
                         if (smooth != null) smooth[i] = float.NaN;
                         else
                         {
-                            _relative[scale][i] = _deviation[scale][i] = float.NaN;
-                            _support[scale][i] = INVALID_SUPPORT;
+                            relativeRow[x] = deviationRow[x] = float.NaN;
+                            supportRow[x] = INVALID_SUPPORT;
                             if (scale == 0) _slope[i] = float.NaN;
                         }
                     }
@@ -589,17 +571,17 @@ namespace Game.Editor.WorldEditorV2.Data
                                 * (double)(Math.Min(Depth - 1, z + radius)
                                 - Math.Max(0, z - radius) + 1);
                             var support = Math.Clamp(sum.W / cells, 0d, 1d);
-                            _support[scale][i] = EncodeSupport((float)support);
+                            supportRow[x] = EncodeSupport((float)support);
                             if (!fit || support < 0.25d)
                             {
-                                _relative[scale][i] = _deviation[scale][i] = float.NaN;
+                                relativeRow[x] = deviationRow[x] = float.NaN;
                                 if (scale == 0) _slope[i] = float.NaN;
                             }
                             else
                             {
                                 var relative = input[i] - (reference + fitted);
-                                _relative[scale][i] = (float)relative;
-                                _deviation[scale][i] = (float)deviation;
+                                relativeRow[x] = (float)relative;
+                                deviationRow[x] = (float)deviation;
                                 if (scale == 0)
                                     _slope[i] =
                                         (float)(Math.Atan(Math.Sqrt(dx * dx + dz * dz)
@@ -612,6 +594,14 @@ namespace Game.Editor.WorldEditorV2.Data
                         sum.Accumulate(vertical[x - radius], -1);
                     if (x + radius + 1 < Width)
                         sum.Accumulate(vertical[x + radius + 1], 1);
+                }
+
+                if (smooth == null)
+                {
+                    var startIndex = z * Width;
+                    _relativePlanes[scale].WriteFrom(startIndex, relativeRow, 0, Width);
+                    _deviationPlanes[scale].WriteFrom(startIndex, deviationRow, 0, Width);
+                    _supportPlanes[scale].WriteFrom(startIndex, supportRow, 0, Width);
                 }
 
                 if (z - radius >= 0)
@@ -959,7 +949,8 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             return regions.ToArray();
         }
-        internal static TerrainMorphology Build(LocalConditionedFields input, Settings settings, out Color32[][] pixels)
+        internal static TerrainMorphology Build(LocalConditionedFields input, Settings settings,
+            WorldPipelineCheckpoints.DerivedScratch scratch, out Color32[][] pixels)
         {
             if (!double.IsFinite(settings.GentleDegrees) || settings.GentleDegrees < 3 || settings.GentleDegrees > 15
                 || !double.IsFinite(settings.SteepDegrees) || settings.SteepDegrees < 16 || settings.SteepDegrees > 45
@@ -967,97 +958,108 @@ namespace Game.Editor.WorldEditorV2.Data
                 || !double.IsFinite(settings.MinimumRelief) || settings.MinimumRelief < 2 || settings.MinimumRelief > 32)
                 throw new ArgumentOutOfRangeException(nameof(settings));
             var g = input.Grid; var error = AdmissionError(g); if (error != null) throw new InvalidOperationException(error);
+            if (scratch == null) throw new ArgumentNullException(nameof(scratch));
             var watch = Stopwatch.StartNew(); var k = AnalysisCellSize(g) / g.Spacing;
             var data = new TerrainMorphology(input, settings, (g.Width - 1) / k, (g.Depth - 1) / k);
             var w = data.Width; var d = data.Depth; var n = w * d; var tilesX = (w + 31) / 32; var tilesZ = (d + 31) / 32;
-            float[] heights = null; byte[] types = null;
-            var nativeQueue = new int[(k + 1) * (k + 1)];
-            var nativeVisited = new byte[nativeQueue.Length];
-            var px = new int[g.PreviewWidth];
-            var pz = new int[g.PreviewDepth];
-            for (var i = 0; i < px.Length; i++)
-                px[i] = DrainageFields.MapIndex(i, px.Length, g.Width);
-            for (var i = 0; i < pz.Length; i++)
-                pz[i] = DrainageFields.MapIndex(i, pz.Length, g.Depth);
-
-            for (var tz = 0; tz < tilesZ; tz++) for (var tx = 0; tx < tilesX; tx++)
+            var store = new WorldDerivedPlaneStore(scratch.DirectoryPath);
+            try
             {
-                Progress("Read conditioned terrain", 0.20d * ((long)tz * tilesX + tx) / ((long)tilesX * tilesZ));
-                var x = tx * 32; var z = tz * 32; var tw = Math.Min(32, w - x); var td = Math.Min(32, d - z);
-                var rw = tw * k + 1; var rh = td * k + 1; var count = rw * rh;
-                if (heights == null || heights.Length != count) { heights = new float[count]; types = new byte[count]; }
-                g.ReadRegion(x * k, z * k, rw, rh, heights, types);
-                for (var row = 0; row < td; row++)
+                CreateScalePlanes(store, n, out data._relativePlanes, out data._deviationPlanes, out data._supportPlanes);
+                data._scaleStore = store;
+                float[] heights = null; byte[] types = null;
+                var nativeQueue = new int[(k + 1) * (k + 1)];
+                var nativeVisited = new byte[nativeQueue.Length];
+                var px = new int[g.PreviewWidth];
+                var pz = new int[g.PreviewDepth];
+                for (var i = 0; i < px.Length; i++)
+                    px[i] = DrainageFields.MapIndex(i, px.Length, g.Width);
+                for (var i = 0; i < pz.Length; i++)
+                    pz[i] = DrainageFields.MapIndex(i, pz.Length, g.Depth);
+
+                for (var tz = 0; tz < tilesZ; tz++) for (var tx = 0; tx < tilesX; tx++)
                 {
-                    for (var col = 0; col < tw; col++)
+                    Progress("Read conditioned terrain", 0.20d * ((long)tz * tilesX + tx) / ((long)tilesX * tilesZ));
+                    var x = tx * 32; var z = tz * 32; var tw = Math.Min(32, w - x); var td = Math.Min(32, d - z);
+                    var rw = tw * k + 1; var rh = td * k + 1; var count = rw * rh;
+                    if (heights == null || heights.Length != count) { heights = new float[count]; types = new byte[count]; }
+                    g.ReadRegion(x * k, z * k, rw, rh, heights, types);
+                    for (var row = 0; row < td; row++)
                     {
-                        var at = (z + row) * w + x + col;
-                        var origin = row * k * rw + col * k;
-                        data.ReadCell(at, origin, rw, k, heights, types, nativeQueue, nativeVisited);
+                        for (var col = 0; col < tw; col++)
+                        {
+                            var at = (z + row) * w + x + col;
+                            var origin = row * k * rw + col * k;
+                            data.ReadCell(at, origin, rw, k, heights, types, nativeQueue, nativeVisited);
+                        }
                     }
+                    data.CapturePreviewLand(types, rw, x * k, z * k, tw * k, td * k, px, pz);
                 }
-                data.CapturePreviewLand(types, rw, x * k, z * k, tw * k, td * k, px, pz);
-            }
-            var smooth = new float[n];
-            data.Window(data._mean, SMOOTHING_METRES / data.CellSize,
-                smooth, -1, 0.20d, 0.32d);
-            for (var s = 0; s < 4; s++)
-                data.Window(smooth, RADII_METRES[s] / data.CellSize,
-                    null, s, 0.32d + 0.10d * s, 0.42d + 0.10d * s);
+                var smooth = new float[n];
+                data.Window(data._mean, SMOOTHING_METRES / data.CellSize,
+                    smooth, -1, 0.20d, 0.32d);
+                for (var s = 0; s < 4; s++)
+                    data.Window(smooth, RADII_METRES[s] / data.CellSize,
+                        null, s, 0.32d + 0.10d * s, 0.42d + 0.10d * s);
 
-            for (var i = 0; i < n; i++)
-            {
-                if ((i & 65535) == 0)
-                    Progress("Classify landforms and verify crests", 0.72d + 0.08d * i / n);
-                if (!data.Land(i)) continue;
-                var nearLow = data.Evidence(i, 0, false) || data.Evidence(i, 1, false);
-                var nearHigh = data.Evidence(i, 0, true) || data.Evidence(i, 1, true);
-                var broadLow = data.Evidence(i, 2, false) || data.Evidence(i, 3, false);
-                var broadHigh = data.Evidence(i, 2, true) || data.Evidence(i, 3, true);
-                var slope = data._slope[i];
-                var gentle = slope <= settings.GentleDegrees;
-                Landform kind;
+                for (var i = 0; i < n; i++)
+                {
+                    if ((i & 65535) == 0)
+                        Progress("Classify landforms and verify crests", 0.72d + 0.08d * i / n);
+                    if (!data.Land(i)) continue;
+                    var nearLow = data.Evidence(i, 0, false) || data.Evidence(i, 1, false);
+                    var nearHigh = data.Evidence(i, 0, true) || data.Evidence(i, 1, true);
+                    var broadLow = data.Evidence(i, 2, false) || data.Evidence(i, 3, false);
+                    var broadHigh = data.Evidence(i, 2, true) || data.Evidence(i, 3, true);
+                    var slope = data._slope[i];
+                    var gentle = slope <= settings.GentleDegrees;
+                    Landform kind;
 
-                if (!float.IsFinite(slope) || !(data.ScaleValid(i, 0) || data.ScaleValid(i, 1))
-                    || !(data.ScaleValid(i, 2) || data.ScaleValid(i, 3)))
-                {
-                    kind = Landform.Uncertain;
-                }
-                else
-                {
-                    for (byte s = 0; s < 2; s++)
+                    if (!float.IsFinite(slope) || !(data.ScaleValid(i, 0) || data.ScaleValid(i, 1))
+                        || !(data.ScaleValid(i, 2) || data.ScaleValid(i, 3)))
                     {
-                        if (!data.Evidence(i, s, true)
-                            || !data.TryCrest(smooth, i, s, out var bearing)) continue;
-                        data.SetCrest(i, (byte)((s << 2) | bearing));
-                        break;
+                        kind = Landform.Uncertain;
                     }
-
-                    if (data.CrestAt(i) != byte.MaxValue)
-                        kind = Landform.RidgeOrSummit;
-                    else if (slope >= settings.SteepDegrees)
-                        kind = Landform.SteepSlope;
-                    else if (gentle)
-                        kind = nearHigh || !nearLow && broadHigh && !broadLow ? Landform.ElevatedBench
-                            : nearLow || broadLow ? Landform.ValleyLowland : Landform.Plain;
-                    else if (nearLow || broadLow)
-                        kind = Landform.ValleySide;
                     else
-                        kind = Landform.RollingSlope;
-                }
-                data._classes[i] = (byte)kind;
-            }
+                    {
+                        for (byte s = 0; s < 2; s++)
+                        {
+                            if (!data.Evidence(i, s, true)
+                                || !data.TryCrest(smooth, i, s, out var bearing)) continue;
+                            data.SetCrest(i, (byte)((s << 2) | bearing));
+                            break;
+                        }
 
-            data._regions = data.LabelRegions(data._classes, w, d,
-                data._labels, new Queue<int>(Math.Min(n, 4096)), 0.80d, 0.94d,
-                out var counts, out var largest, out var areaUnits, out var largestAreaUnits);
-            data._counts = counts;
-            data._largest = largest;
-            data._classAreaUnits = areaUnits;
-            data._largestAreaUnits = largestAreaUnits;
-            pixels = data.MakePreviews();
-            data.Seconds = watch.Elapsed.TotalSeconds;
-            return data;
+                        if (data.CrestAt(i) != byte.MaxValue)
+                            kind = Landform.RidgeOrSummit;
+                        else if (slope >= settings.SteepDegrees)
+                            kind = Landform.SteepSlope;
+                        else if (gentle)
+                            kind = nearHigh || !nearLow && broadHigh && !broadLow ? Landform.ElevatedBench
+                                : nearLow || broadLow ? Landform.ValleyLowland : Landform.Plain;
+                        else if (nearLow || broadLow)
+                            kind = Landform.ValleySide;
+                        else
+                            kind = Landform.RollingSlope;
+                    }
+                    data._classes[i] = (byte)kind;
+                }
+
+                data._regions = data.LabelRegions(data._classes, w, d,
+                    data._labels, new Queue<int>(Math.Min(n, 4096)), 0.80d, 0.94d,
+                    out var counts, out var largest, out var areaUnits, out var largestAreaUnits);
+                data._counts = counts;
+                data._largest = largest;
+                data._classAreaUnits = areaUnits;
+                data._largestAreaUnits = largestAreaUnits;
+                pixels = data.MakePreviews();
+                data.Seconds = watch.Elapsed.TotalSeconds;
+                store.Flush();
+                data._scaleScratch = scratch;
+                store = null;
+                return data;
+            }
+            finally { store?.Dispose(); }
         }
 
         private static Color32 LandformColour(byte kind) => (Landform)kind switch

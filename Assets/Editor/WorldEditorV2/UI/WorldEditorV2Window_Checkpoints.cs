@@ -249,7 +249,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     var required = checked(limit + cells + RetainedMorphologyBytes() + (_valleys?.ResultBytes ?? 0L)
                         + 7L * previewBytes + 1048576L
-                        + (stage == WorldPipelineCheckpoints.DerivedStage.Morphology ? WorldDerivedPlaneStore.MAX_CACHE_BYTES : 0L));
+                        + (stage == WorldPipelineCheckpoints.DerivedStage.Morphology
+                            ? WorldDerivedPlaneStore.MAX_CACHE_BYTES - 40L * cells : 0L));
                     var physical = (long)SystemInfo.systemMemorySize * 1024L * 1024L;
                     if (required > 4096L * 1024L * 1024L || physical > 0 && required > physical / 2)
                         throw new InvalidOperationException("Derived checkpoint exceeds restore memory limit.");
@@ -290,9 +291,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 136L * cells + 48L * TerrainMorphology.MAX_REGIONS + 7L * previewBytes + 1048576L,
                 reader =>
                 {
-                    morphology = TerrainMorphology.ReadCheckpoint(_localConditioning, reader, out var pixels);
                     morphologyScratch = Checkpoints.BeginDerivedScratch();
-                    morphology.StoreScales(morphologyScratch); morphologyScratch = null;
+                    morphology = TerrainMorphology.ReadCheckpoint(_localConditioning, reader, morphologyScratch, out var pixels);
+                    morphologyScratch = null;
                     morphologyViews = CreateDerivedViews(pixels, grid.PreviewWidth, grid.PreviewDepth);
                 },
                 () =>
