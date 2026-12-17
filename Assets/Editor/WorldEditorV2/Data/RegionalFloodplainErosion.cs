@@ -7,7 +7,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>A temporary lowering-only floodplain crop derived from saved EDEN terrain.</summary>
     internal sealed class RegionalFloodplainErosion
     {
-        private const int PROFILE_PASSES = 8, HALO_CELLS = 10;
+        private const int PROFILE_REACH_METRES = 256, HALO_METRES = 320;
         private const double INCISION = 4d, MAX_CUT = 32d, MAX_GRADE = .04d;
         private const double BANK_TRANSITION = 16d, BANK_CUT_RATIO = .5d;
         private static readonly int[] DX = { 1, 0, -1, 0 };
@@ -69,8 +69,9 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var g = input.Grid;
             var m = input.Input.Input.Input.Input.Morphology;
-            var k = TerrainMorphology.CELL_SIZE / g.Spacing;
-            var padded = selection.Side + 2L * HALO_CELLS * k;
+            var k = m.CellSize / g.Spacing;
+            var haloCells = (HALO_METRES + m.CellSize - 1) / m.CellSize;
+            var padded = selection.Side + 2L * haloCells * k;
             // Global mask and BFS; bounded padded data, queues, block scratch,
             // coarse fields and transient preview meshes.
             return checked(5L * m.Width * m.Depth + 40L * padded * padded
@@ -97,11 +98,11 @@ namespace Game.Editor.WorldEditorV2.Data
             var m = contours.Morphology;
             var drainage = contours.Network.Input.After;
             var spacing = g.Spacing;
-            var k = TerrainMorphology.CELL_SIZE / spacing;
+            var k = m.CellSize / spacing;
             var land = CoastlineConditionedFields.LAND;
             var sea = (double)contours.Coast.Coast.Applied.Sea;
             var side = selection.Side;
-            if (side < 2 || side > 513 || k <= 0 || TerrainMorphology.CELL_SIZE % spacing != 0
+            if (side < 2 || side > 513 || k <= 0 || m.CellSize % spacing != 0
                 || selection.X < 0 || selection.Z < 0
                 || selection.X % k != 0 || selection.Z % k != 0 || (side - 1) % k != 0
                 || (long)selection.X + side > g.Width || (long)selection.Z + side > g.Depth
@@ -111,11 +112,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 || !double.IsFinite(sea))
                 throw new InvalidOperationException("Floodplain inputs or grid registration differ.");
 
-            // Coarse halo aligned to 32 m; includes both bounding native vertices.
-            var cx0 = Math.Max(0, selection.X / k - HALO_CELLS);
-            var cz0 = Math.Max(0, selection.Z / k - HALO_CELLS);
-            var cx1 = Math.Min(m.Width, (selection.X + side - 1) / k + HALO_CELLS);
-            var cz1 = Math.Min(m.Depth, (selection.Z + side - 1) / k + HALO_CELLS);
+            // Physical 320 m halo aligned to morphology cells; include bounding native vertices.
+            var haloCells = (HALO_METRES + m.CellSize - 1) / m.CellSize;
+            var cx0 = Math.Max(0, selection.X / k - haloCells);
+            var cz0 = Math.Max(0, selection.Z / k - haloCells);
+            var cx1 = Math.Min(m.Width, (selection.X + side - 1) / k + haloCells);
+            var cz1 = Math.Min(m.Depth, (selection.Z + side - 1) / k + haloCells);
             var cw = cx1 - cx0; var cd = cz1 - cz0;
             var nc = checked(cw * cd);
             var x0 = cx0 * k; var z0 = cz0 * k;
@@ -245,9 +247,10 @@ namespace Game.Editor.WorldEditorV2.Data
 
             // A finite-range min-plus solve over the whole floodplain surface.
             // A lower neighbour constrains the ceiling, never raises it.
-            for (var pass = 0; pass < PROFILE_PASSES; pass++)
+            var profilePasses = (PROFILE_REACH_METRES + m.CellSize - 1) / m.CellSize;
+            for (var pass = 0; pass < profilePasses; pass++)
             {
-                Progress(guard, "Fit floodplain elevation ceiling", .68d + .08d * pass / PROFILE_PASSES);
+                Progress(guard, "Fit floodplain elevation ceiling", .68d + .08d * pass / profilePasses);
                 for (var a = 0; a < nc; a++)
                 {
                     var h = ceiling[a];
@@ -259,7 +262,7 @@ namespace Game.Editor.WorldEditorV2.Data
                             if (!Connected(a, b, dir)) continue;
                             var reverse = (dir + 2) & 3;
                             var cost = votes[4 * b + reverse] > votes[4 * a + dir]
-                                ? 0d : MAX_GRADE * TerrainMorphology.CELL_SIZE;
+                                ? 0d : MAX_GRADE * m.CellSize;
                             h = Math.Min(h, ceiling[b] + cost);
                         }
                     }
