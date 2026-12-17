@@ -90,7 +90,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long TotalLandUnits { get; private set; }
         private readonly byte[] _classes, _ocean;
         private readonly float[] _height, _mean, _relief, _slope;
-        private readonly float[][] _relative, _deviation, _position, _support;
+        private readonly float[][] _relative, _deviation, _support;
         private readonly int[] _labels;
         private int[] _counts, _largest;
         private readonly byte[] _crestScale, _crestBearing;
@@ -136,14 +136,21 @@ namespace Game.Editor.WorldEditorV2.Data
         internal int Depth { get; }
         internal int RegionCount => _regions.Length;
         internal double Seconds { get; private set; }
-        internal long ResultBytes => 105L * _classes.Length + _previewLand.LongLength + 48L * _regions.Length;
+        internal long ResultBytes => 89L * _classes.Length + _previewLand.LongLength + 48L * _regions.Length;
         private TerrainMorphology(LocalConditionedFields input, Settings settings, int width, int depth)
         {
             Input = input; Applied = settings; Width = width; Depth = depth;
             var n = checked(width * depth); _classes = new byte[n]; _ocean = new byte[n];
             _height = new float[n]; _mean = new float[n]; _relief = new float[n]; _slope = new float[n]; _labels = new int[n];
-            _relative = new float[4][]; _deviation = new float[4][]; _position = new float[4][]; _support = new float[4][];
-            for (var s = 0; s < 4; s++) { _relative[s] = new float[n]; _deviation[s] = new float[n]; _position[s] = new float[n]; _support[s] = new float[n]; }
+            _relative = new float[4][];
+            _deviation = new float[4][];
+            _support = new float[4][];
+            for (var s = 0; s < 4; s++)
+            {
+                _relative[s] = new float[n];
+                _deviation[s] = new float[n];
+                _support[s] = new float[n];
+            }
             var k = CELL_SIZE / input.Grid.Spacing;
             _fullLandUnits = 4 * k * k;
             _landUnits = new ushort[n];
@@ -216,8 +223,9 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.WritePlane(writer, _crestBearing);
             for (var scale = 0; scale < 4; scale++)
             {
-                WorldPipelineCheckpoints.WritePlane(writer, _relative[scale]); WorldPipelineCheckpoints.WritePlane(writer, _deviation[scale]);
-                WorldPipelineCheckpoints.WritePlane(writer, _position[scale]); WorldPipelineCheckpoints.WritePlane(writer, _support[scale]);
+                WorldPipelineCheckpoints.WritePlane(writer, _relative[scale]);
+                WorldPipelineCheckpoints.WritePlane(writer, _deviation[scale]);
+                WorldPipelineCheckpoints.WritePlane(writer, _support[scale]);
             }
             WorldPipelineCheckpoints.WritePlane(writer, _counts);
             WorldPipelineCheckpoints.WritePlane(writer, _largest);
@@ -261,8 +269,9 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.ReadPlane(reader, result._crestBearing);
             for (var scale = 0; scale < 4; scale++)
             {
-                WorldPipelineCheckpoints.ReadPlane(reader, result._relative[scale]); WorldPipelineCheckpoints.ReadPlane(reader, result._deviation[scale]);
-                WorldPipelineCheckpoints.ReadPlane(reader, result._position[scale]); WorldPipelineCheckpoints.ReadPlane(reader, result._support[scale]);
+                WorldPipelineCheckpoints.ReadPlane(reader, result._relative[scale]);
+                WorldPipelineCheckpoints.ReadPlane(reader, result._deviation[scale]);
+                WorldPipelineCheckpoints.ReadPlane(reader, result._support[scale]);
             }
             var kinds = (int)Landform.CoastalLowland + 1;
             result._counts = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, kinds);
@@ -306,11 +315,22 @@ namespace Game.Editor.WorldEditorV2.Data
             => units * (Input.Grid.Spacing * (double)Input.Grid.Spacing / 4d) / 1000000d;
         internal long ClassAreaUnits(Landform kind) => _classAreaUnits[(int)kind];
         internal long LargestAreaUnits(Landform kind) => _largestAreaUnits[(int)kind];
+        private float PositionAt(int index, int scale)
+        {
+            var relative = _relative[scale][index];
+            var deviation = _deviation[scale][index];
+            return (float)((double)relative / Math.Max(1d, (double)deviation));
+        }
+
         internal ScaleSample GetScale(int index, int scale)
         {
-            if ((uint)index >= (uint)_classes.Length) throw new ArgumentOutOfRangeException(nameof(index));
-            if ((uint)scale >= 4) throw new ArgumentOutOfRangeException(nameof(scale));
-            return new ScaleSample(_relative[scale][index], _deviation[scale][index], _position[scale][index], _support[scale][index]);
+            if ((uint)index >= (uint)_classes.Length)
+                throw new ArgumentOutOfRangeException(nameof(index));
+            if ((uint)scale >= 4)
+                throw new ArgumentOutOfRangeException(nameof(scale));
+            return new ScaleSample(_relative[scale][index],
+                _deviation[scale][index], PositionAt(index, scale),
+                _support[scale][index]);
         }
         internal Region GetRegion(int id)
         {
@@ -330,7 +350,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var n = (long)width * ((grid.Depth - 1) / k);
             // Previous estimate includes 80 bytes per cell for Moment[n].
             // The new Moment[width] requires 80 bytes per column.
-            return checked(213L * n + 80L * width + 64L * MAX_REGIONS
+            return checked(197L * n + 80L * width + 64L * MAX_REGIONS
                 + 32L * grid.PreviewWidth * grid.PreviewDepth
                 + 128L * 1024L * 1024L);
         }
@@ -435,7 +455,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         else
                         {
                             _relative[scale][i] = _deviation[scale][i] =
-                                _position[scale][i] = _support[scale][i] = float.NaN;
+                                _support[scale][i] = float.NaN;
                             if (scale == 0) _slope[i] = float.NaN;
                         }
                     }
@@ -457,8 +477,7 @@ namespace Game.Editor.WorldEditorV2.Data
                             _support[scale][i] = (float)support;
                             if (!fit || support < 0.25d)
                             {
-                                _relative[scale][i] = _deviation[scale][i] =
-                                    _position[scale][i] = float.NaN;
+                                _relative[scale][i] = _deviation[scale][i] = float.NaN;
                                 if (scale == 0) _slope[i] = float.NaN;
                             }
                             else
@@ -466,8 +485,6 @@ namespace Game.Editor.WorldEditorV2.Data
                                 var relative = input[i] - (reference + fitted);
                                 _relative[scale][i] = (float)relative;
                                 _deviation[scale][i] = (float)deviation;
-                                _position[scale][i] =
-                                    (float)(relative / Math.Max(1d, deviation));
                                 if (scale == 0)
                                     _slope[i] =
                                         (float)(Math.Atan(Math.Sqrt(dx * dx + dz * dz)
@@ -492,15 +509,18 @@ namespace Game.Editor.WorldEditorV2.Data
         private bool ScaleValid(int index, int scale)
             => _support[scale][index] >= 0.25f
                 && float.IsFinite(_relative[scale][index])
-                && float.IsFinite(_deviation[scale][index])
-                && float.IsFinite(_position[scale][index]);
+                && float.IsFinite(_deviation[scale][index]);
 
         private bool Evidence(int index, int scale, bool high)
         {
+            if (!ScaleValid(index, scale)) return false;
             var limit = Applied.MinimumRelief * (1 << scale);
-            return ScaleValid(index, scale) && (high
-                ? _relative[scale][index] >= limit && _position[scale][index] >= Applied.PositionStrength
-                : _relative[scale][index] <= -limit && _position[scale][index] <= -Applied.PositionStrength);
+            var position = PositionAt(index, scale);
+            return high
+                ? _relative[scale][index] >= limit
+                    && position >= Applied.PositionStrength
+                : _relative[scale][index] <= -limit
+                    && position <= -Applied.PositionStrength;
         }
 
         private bool ProfileLand(int x, int z)
@@ -965,7 +985,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         : Color32.Lerp(orange, purple, (float)((slope - Applied.SteepDegrees) / (45d - Applied.SteepDegrees)));
                     for (var s = 0; s < 4; s++)
                     {
-                        var v = _position[s][i]; pixels[s + 2][p] = !float.IsFinite(v) ? grey
+                        var v = PositionAt(i, s); pixels[s + 2][p] = !float.IsFinite(v) ? grey
                             : v <= 0f ? Color32.Lerp(blue, neutral, (v + 2f) / 2f) : Color32.Lerp(neutral, violet, v / 2f);
                     }
                 }
