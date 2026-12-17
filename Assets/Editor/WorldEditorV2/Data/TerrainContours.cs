@@ -884,26 +884,27 @@ namespace Game.Editor.WorldEditorV2.Data
         private void BuildRegionalPosition()
         {
             var n = _labels.Length;
-            var queue = new int[n];
-            var tail = 0;
+            var queue = new Queue<int>(Math.Min(n, 4096));
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Register enclosing uplands", 0.65d);
                 if (!UplandSeed(i)) continue;
                 _upper[i] = i + 1;
-                queue[tail++] = i;
+                queue.Enqueue(i);
                 UpperSeeds++;
             }
-            for (var head = 0; head < tail; head++)
+            var head = 0;
+            while (queue.Count > 0)
             {
                 if ((head & 65535) == 0) Progress("Associate terrain with enclosing uplands", 0.68d);
-                var i = queue[head];
+                var i = queue.Dequeue();
+                head++;
                 for (var dir = 0; dir < 4; dir++)
                 {
                     var j = Neighbour(i, dir);
                     if (!SameRegionFace(i, j, dir) || _upper[j] != 0) continue;
                     _upper[j] = _upper[i];
-                    queue[tail++] = j;
+                    queue.Enqueue(j);
                 }
             }
             var minimumRelief = Math.Max(12d, 1.5d * Morphology.Applied.MinimumRelief);
@@ -947,7 +948,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 Array.Copy(next, _position, n);
             }
-            tail = 0;
+            queue.Clear();
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Register connected lower terrain", 0.77d);
@@ -962,19 +963,21 @@ namespace Game.Editor.WorldEditorV2.Data
                 var r = ReferenceAt(i);
                 if (!FloorAnchor(i) && (r < 0 || AnalysisCell(r) != i)) continue;
                 _bottom[i] = 1;
-                queue[tail++] = i;
+                queue.Enqueue(i);
             }
-            for (var head = 0; head < tail; head++)
+            head = 0;
+            while (queue.Count > 0)
             {
                 if ((head & 65535) == 0) Progress("Connect lower terrain to real drainage references", 0.79d);
-                var i = queue[head];
+                var i = queue.Dequeue();
+                head++;
                 for (var dir = 0; dir < 4; dir++)
                 {
                     var j = Neighbour(i, dir);
                     if (!SameRegionFace(i, j, dir) || _bottom[j] != 0
                         || !float.IsFinite(_position[j]) || _position[j] > WALL_POSITION) continue;
                     _bottom[j] = 1;
-                    queue[tail++] = j;
+                    queue.Enqueue(j);
                 }
             }
         }
@@ -1008,8 +1011,7 @@ namespace Game.Editor.WorldEditorV2.Data
             const byte above = 2;
             var n = _labels.Length;
             var connected = new byte[n];
-            var queue = new int[n];
-            var tail = 0;
+            var queue = new Queue<int>(Math.Min(n, 4096));
 
             for (var i = 0; i < n; i++)
             {
@@ -1017,12 +1019,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (_bottom[i] == 0 || !float.IsFinite(_position[i])
                     || _position[i] > UpperPosition) continue;
                 connected[i] = below;
-                queue[tail++] = i;
+                queue.Enqueue(i);
             }
-            for (var head = 0; head < tail; head++)
+            var head = 0;
+            while (queue.Count > 0)
             {
                 if ((head & 65535) == 0) Progress("Connect terrain below upper hillside", 0.874d);
-                var i = queue[head];
+                var i = queue.Dequeue();
+                head++;
                 UpperBelowConnectedUnits += Morphology.GetCell(i).LandUnits;
                 for (var dir = 0; dir < 4; dir++)
                 {
@@ -1030,23 +1034,25 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (!SameRegionFace(i, j, dir) || connected[j] != 0
                         || !float.IsFinite(_position[j]) || _position[j] > UpperPosition) continue;
                     connected[j] = below;
-                    queue[tail++] = j;
+                    queue.Enqueue(j);
                 }
             }
 
-            tail = 0;
+            queue.Clear();
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Register valid upland anchors", 0.878d);
                 if (!UplandAnchor(i) || !float.IsFinite(_position[i])
                     || _position[i] <= UpperPosition) continue;
                 connected[i] = above;
-                queue[tail++] = i;
+                queue.Enqueue(i);
             }
-            for (var head = 0; head < tail; head++)
+            head = 0;
+            while (queue.Count > 0)
             {
                 if ((head & 65535) == 0) Progress("Connect enclosing upland terrain", 0.882d);
-                var i = queue[head];
+                var i = queue.Dequeue();
+                head++;
                 UpperAboveConnectedUnits += Morphology.GetCell(i).LandUnits;
                 for (var dir = 0; dir < 4; dir++)
                 {
@@ -1054,7 +1060,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (!SameRegionFace(i, j, dir) || connected[j] != 0
                         || !float.IsFinite(_position[j]) || _position[j] <= UpperPosition) continue;
                     connected[j] = above;
-                    queue[tail++] = j;
+                    queue.Enqueue(j);
                 }
             }
 
@@ -1152,8 +1158,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var n = _labels.Length;
             var connected = new byte[n];
-            var queue = new int[n];
-            var tail = 0;
+            var queue = new Queue<int>(Math.Min(n, 4096));
 
             bool Eligible(int i)
                 => _bottom[i] != 0 && float.IsFinite(_position[i])
@@ -1167,21 +1172,23 @@ namespace Game.Editor.WorldEditorV2.Data
                 var r = ReferenceAt(i);
                 if (!FloorAnchor(i) && (r < 0 || AnalysisCell(r) != i)) continue;
                 connected[i] = 1;
-                queue[tail++] = i;
+                queue.Enqueue(i);
             }
 
-            for (var head = 0; head < tail; head++)
+            var head = 0;
+            while (queue.Count > 0)
             {
                 if ((head & 65535) == 0)
                     Progress("Connect floodplain terrain", .2d + .3d * head / n);
-                var i = queue[head];
+                var i = queue.Dequeue();
+                head++;
                 for (var dir = 0; dir < 4; dir++)
                 {
                     var j = Neighbour(i, dir);
                     if (!SameRegionFace(i, j, dir) || connected[j] != 0 || !Eligible(j))
                         continue;
                     connected[j] = 1;
-                    queue[tail++] = j;
+                    queue.Enqueue(j);
                 }
             }
 
