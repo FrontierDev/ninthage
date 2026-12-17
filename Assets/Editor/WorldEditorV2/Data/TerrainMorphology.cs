@@ -81,6 +81,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly float[] _inlandShoreHeight;
         internal float InlandShoreHeightAt(int i) => _inlandShoreHeight[i];
         private readonly byte[] _landConnectivity, _oceanEvidence, _previewLand;
+        private const byte CREST_HIGH_MASK = 0x20;
+        private const byte CREST_LOW_MASK = 0xE0;
+        private const byte CREST_MISSING = 8;
         private readonly short[] _centroidMomentX, _centroidMomentZ;
         private long[] _classAreaUnits, _largestAreaUnits;
 
@@ -95,7 +98,6 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly ushort[][] _support;
         private readonly int[] _labels;
         private int[] _counts, _largest;
-        private readonly byte[] _crestEvidence;
         private static readonly int[] CREST_DX = { 1, 0, 1, -1 };
         private static readonly int[] CREST_DZ = { 0, 1, 1, 1 };
 
@@ -141,7 +143,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal int CellSize { get; }
         internal int RegionCount => _regions.Length;
         internal double Seconds { get; private set; }
-        internal long ResultBytes => 74L * _classes.Length + _previewLand.LongLength + 48L * _regions.Length;
+        internal long ResultBytes => 73L * _classes.Length + _previewLand.LongLength + 48L * _regions.Length;
         private TerrainMorphology(LocalConditionedFields input, Settings settings, int width, int depth)
         {
             Input = input; Applied = settings; Width = width; Depth = depth;
@@ -162,14 +164,27 @@ namespace Game.Editor.WorldEditorV2.Data
             _fullLandUnits = 4 * k * k;
             _landUnits = new ushort[n];
             _landConnectivity = new byte[n];
+            Array.Fill(_landConnectivity, CREST_HIGH_MASK);
             _oceanEvidence = new byte[n];
             _inlandShoreHeight = new float[n];
             Array.Fill(_inlandShoreHeight, float.NaN);
             _centroidMomentX = new short[n];
             _centroidMomentZ = new short[n];
             _previewLand = new byte[checked(input.Grid.PreviewWidth * input.Grid.PreviewDepth)];
-            _crestEvidence = new byte[n];
-            Array.Fill(_crestEvidence, byte.MaxValue);
+        }
+
+        private byte CrestAt(int i)
+        {
+            var code = (byte)((_oceanEvidence[i] >> 5)
+                | ((_landConnectivity[i] & CREST_HIGH_MASK) >> 2));
+            return code == CREST_MISSING ? byte.MaxValue : code;
+        }
+
+        private void SetCrest(int i, byte crest)
+        {
+            _oceanEvidence[i] = (byte)((_oceanEvidence[i] & ~CREST_LOW_MASK)
+                | (crest << 5));
+            _landConnectivity[i] = (byte)(_landConnectivity[i] & ~CREST_HIGH_MASK);
         }
 
         internal static void WriteRegions(BinaryWriter writer, Region[] regions)
@@ -221,7 +236,6 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.WritePlane(writer, _relief);
             WorldPipelineCheckpoints.WritePlane(writer, _slope);
             WorldPipelineCheckpoints.WritePlane(writer, _labels);
-            WorldPipelineCheckpoints.WritePlane(writer, _crestEvidence);
             for (var scale = 0; scale < 4; scale++)
             {
                 WorldPipelineCheckpoints.WritePlane(writer, _relative[scale]);
@@ -264,7 +278,6 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.ReadPlane(reader, result._relief);
             WorldPipelineCheckpoints.ReadPlane(reader, result._slope);
             WorldPipelineCheckpoints.ReadPlane(reader, result._labels);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._crestEvidence);
             for (var scale = 0; scale < 4; scale++)
             {
                 WorldPipelineCheckpoints.ReadPlane(reader, result._relative[scale]);
@@ -283,13 +296,12 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < result._classes.Length; i++)
                 if (result._classes[i] >= kinds || result._labels[i] < 0 || result._labels[i] > result._regions.Length
                     || result._landUnits[i] > result._fullLandUnits
-                    || (result._landConnectivity[i] & 0xE0) != 0
+                    || (result._landConnectivity[i] & 0xC0) != 0
                     || (result._landConnectivity[i] & CONNECTED_LAND) == 0
                         && (result._landConnectivity[i] & 0x0F) != 0
-                    || (result._oceanEvidence[i] & 0xE0) != 0
                     || (result._oceanEvidence[i] & HAS_OCEAN) == 0
                         && (result._oceanEvidence[i] & 0x1E) != 0
-                    || result._crestEvidence[i] != byte.MaxValue && result._crestEvidence[i] >= 8)
+                    || result.CrestAt(i) != byte.MaxValue && result.CrestAt(i) >= 8)
                     throw new InvalidDataException("Invalid morphology checkpoint cell.");
             pixels = WorldPipelineCheckpoints.ReadPreviews(reader, g.PreviewWidth, g.PreviewDepth, 6);
             return result;
@@ -305,7 +317,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var units = _landUnits[index];
             var g = Input.Grid;
             var ocean = _oceanEvidence[index];
-            var crest = _crestEvidence[index];
+            var crest = CrestAt(index);
             return new Cell((Landform)_classes[index], _height[index], _mean[index],
                 _relief[index], _slope[index], _labels[index], (ocean & HAS_OCEAN) != 0,
                 crest == byte.MaxValue ? byte.MaxValue : (byte)(crest >> 2),
@@ -314,7 +326,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 (_landConnectivity[index] & CONNECTED_LAND) != 0,
                 units == 0 ? double.NaN : g.MinX + FitX(index) * CellSize,
                 units == 0 ? double.NaN : g.MinZ + FitZ(index) * CellSize,
-                (byte)(ocean >> 1));
+                (byte)((ocean & 0x1E) >> 1));
         }
 
         internal double AreaFromUnits(long units)
@@ -381,7 +393,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var n = (long)width * ((grid.Depth - 1) / k);
             // Previous estimate includes 80 bytes per cell for Moment[n].
             // The new Moment[width] requires 80 bytes per column.
-            return checked(182L * n + 80L * width + 64L * MAX_REGIONS
+            return checked(181L * n + 80L * width + 64L * MAX_REGIONS
                 + 32L * grid.PreviewWidth * grid.PreviewDepth
                 + 128L * 1024L * 1024L);
         }
@@ -735,7 +747,8 @@ namespace Game.Editor.WorldEditorV2.Data
             if ((north & (north >> 1)) != 0UL) faces |= 2;
             if ((west & (west >> 1)) != 0UL) faces |= 4;
             if ((south & (south >> 1)) != 0UL) faces |= 8;
-            _landConnectivity[at] = (byte)(CONNECTED_LAND | faces);
+            _landConnectivity[at] = (byte)(CONNECTED_LAND | faces
+                | (_landConnectivity[at] & CREST_HIGH_MASK));
         }
 
         private static bool ConnectedFootprint(int origin, int stride, int side, int first,
@@ -963,11 +976,11 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         if (!data.Evidence(i, s, true)
                             || !data.TryCrest(smooth, i, s, out var bearing)) continue;
-                        data._crestEvidence[i] = (byte)((s << 2) | bearing);
+                        data.SetCrest(i, (byte)((s << 2) | bearing));
                         break;
                     }
 
-                    if (data._crestEvidence[i] != byte.MaxValue)
+                    if (data.CrestAt(i) != byte.MaxValue)
                         kind = Landform.RidgeOrSummit;
                     else if (slope >= settings.SteepDegrees)
                         kind = Landform.SteepSlope;

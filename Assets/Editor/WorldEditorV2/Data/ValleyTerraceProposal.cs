@@ -30,6 +30,7 @@ namespace Game.Editor.WorldEditorV2.Data
             InfeasibleGrade, WorkLimit, Narrow, Accepted, AlreadyGentle
         }
         private const byte FLOOR_MASK = 0x03, REASON_MASK = 0x3C;
+        private const byte COASTAL_REACH_MASK = 0x40;
         private const int REASON_SHIFT = 2;
         private readonly byte[] _floorReason;
         internal FitReason ReasonAt(int i)
@@ -86,7 +87,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal double MinHeight { get; private set; } = double.PositiveInfinity;
         internal double MaxHeight { get; private set; } = double.NegativeInfinity;
         internal double Seconds { get; private set; }
-        internal long ResultBytes => 11L * _cut.LongLength;
+        internal long ResultBytes => 10L * _cut.LongLength;
         internal double CutAt(int i) => _cut[i];
         internal double NativeCutCapAt(int i)
         {
@@ -107,7 +108,7 @@ namespace Game.Editor.WorldEditorV2.Data
             => _formWidth[i] = (byte)((_formWidth[i] & ~FORM_MASK) | ((byte)form << FORM_SHIFT));
 
         private ValleyTerraceProposal(ValleyExpansionPotential input,
-            float maximumCut, float transitionPercent, int minimumWidth)
+            float maximumCut, float transitionPercent, int minimumWidth, bool buildCoastalReach = true)
         {
             Input = input;
             MaximumCut = maximumCut;
@@ -118,8 +119,7 @@ namespace Game.Editor.WorldEditorV2.Data
             _cut = new double[n];
             _floorReason = new byte[n];
             _formWidth = new byte[n];
-            _coastalReach = new byte[n];
-            BuildCoastalReach();
+            if (buildCoastalReach) BuildCoastalReach();
         }
 
         internal long CoastalTargetUnits { get; private set; }
@@ -206,10 +206,26 @@ namespace Game.Editor.WorldEditorV2.Data
                 || width % WIDTH_INCREMENT_METRES != 0
                 || reader.ReadInt32() != m.Width || reader.ReadInt32() != m.Depth)
                 throw new InvalidDataException("Invalid terrace checkpoint settings or dimensions.");
-            var result = new ValleyTerraceProposal(input, cap, transition, width);
+            var result = new ValleyTerraceProposal(input, cap, transition, width, false);
             WorldPipelineCheckpoints.ReadPlane(reader, result._cut);
             WorldPipelineCheckpoints.ReadPlane(reader, result._formWidth);
             WorldPipelineCheckpoints.ReadPlane(reader, result._floorReason);
+            for (var i = 0; i < result._floorReason.Length; i++)
+            {
+                var packed = result._floorReason[i];
+                if ((packed & 0x80) != 0)
+                    throw new InvalidDataException("Invalid terrace checkpoint cell.");
+                result._floorReason[i] = (byte)((packed & ~COASTAL_REACH_MASK)
+                    | ((packed & COASTAL_REACH_MASK) << 1));
+            }
+            result.BuildCoastalReach();
+            for (var i = 0; i < result._floorReason.Length; i++)
+            {
+                var packed = result._floorReason[i];
+                if (((packed & COASTAL_REACH_MASK) != 0) != ((packed & 0x80) != 0))
+                    throw new InvalidDataException("Invalid terrace checkpoint cell.");
+                result._floorReason[i] = (byte)(packed & 0x7F);
+            }
             WorldPipelineCheckpoints.ReadPlane(reader, result.ReasonUnits);
             WorldPipelineCheckpoints.ReadPlane(reader, result.CandidateReasonUnits);
             result.PlannedUnits = reader.ReadInt64(); result.SupportingUnits = reader.ReadInt64();
@@ -261,7 +277,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     || (result._formWidth[i] & 0xC0) != 0
                     || ((result._formWidth[i] & FORM_MASK) >> FORM_SHIFT) > (byte)Form.Limited
                     || result.WidthBitsAt(i) > 3
-                    || (result._floorReason[i] & 0xC0) != 0
+                    || (result._floorReason[i] & 0x80) != 0
                     || ((result._floorReason[i] & REASON_MASK) >> REASON_SHIFT) > (byte)FitReason.AlreadyGentle
                     || result.FloorAt(i) > COAST_FLOOR
                     || result.FormAt(i) == Form.Held && cut != 0d
@@ -356,7 +372,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var g = m.Input.Grid;
             // Conservative geometric-fit bound, including retained proposal,
             // queues, heaps, width work, coarse previews and allocation margin.
-            return checked(237L * m.Width * m.Depth + g.SampleCount
+            return checked(236L * m.Width * m.Depth + g.SampleCount
                 + 64L * g.PreviewWidth * g.PreviewDepth + 64L * 1024L * 1024L + 128L * 1024L * 1024L);
         }
 
@@ -487,8 +503,8 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         private const byte VALLEY_FLOOR = 1, COAST_FLOOR = 2;
-        private readonly byte[] _coastalReach;
-        internal bool CoastalReachAt(int i) => _coastalReach[i] != 0;
+        internal bool CoastalReachAt(int i) => (_floorReason[i] & COASTAL_REACH_MASK) != 0;
+        private void SetCoastalReach(int i) => _floorReason[i] |= COASTAL_REACH_MASK;
         internal bool CoastalPlannedAt(int i) => FloorAt(i) == COAST_FLOOR;
         private bool IsShore(int i)
         {
@@ -521,7 +537,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private void BuildCoastalReach()
         {
             var t = Input.Input; var m = t.Morphology;
-            var n = _coastalReach.Length;
+            var n = _cut.Length;
             var queue = new System.Collections.Generic.Queue<int>(Math.Min(n, 4096));
             bool Admitted(int i)
             {
@@ -536,7 +552,7 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 if ((i & 65535) == 0) Progress("Register coastal shelf origins", .01d);
                 if (!IsShore(i) || !Admitted(i)) continue;
-                _coastalReach[i] = 1; queue.Enqueue(i);
+                SetCoastalReach(i); queue.Enqueue(i);
             }
             var head = 0;
             while (queue.Count > 0)
@@ -547,9 +563,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var dir = 0; dir < 4; dir++)
                 {
                     var j = Neighbour(i, dir);
-                    if (!CoastFace(i, j, dir) || _coastalReach[j] != 0
+                    if (!CoastFace(i, j, dir) || CoastalReachAt(j)
                         || !Admitted(j) || m.GetCell(j).IsMixed || CoastalDivide(j)) continue;
-                    _coastalReach[j] = 1; queue.Enqueue(j);
+                    SetCoastalReach(j); queue.Enqueue(j);
                 }
             }
         }
@@ -1095,10 +1111,10 @@ namespace Game.Editor.WorldEditorV2.Data
         private void ApplySurface(float[] original, double[] lower, byte[] gentle, byte[] candidate)
         {
             var m = Input.Input.Morphology; var t = Input.Input; var n = _cut.Length;
+            var upper = new double[n];
             void Refit(double[] bounds = null)
             {
                 bounds ??= lower;
-                var upper = new double[n];
                 for (var i = 0; i < n; i++) upper[i] = original[i];
                 CloseEnvelope(upper, original, gentle, "Fit highest feasible surface", .58d);
                 for (var i = 0; i < n; i++)
