@@ -708,10 +708,49 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        internal static void WritePlane<T>(BinaryWriter writer, WorldDerivedPlaneStore.Plane<T> plane) where T : unmanaged
+        {
+            if (writer == null) throw new ArgumentNullException(nameof(writer));
+            if (plane == null) throw new ArgumentNullException(nameof(plane));
+            writer.Write(plane.Length);
+            var buffer = new byte[65536];
+            var length = plane.PayloadBytes;
+            for (long offset = 0; offset < length;)
+            {
+                Progress("Write derived checkpoint plane", (int)(checked(offset * 1000L) / length), 1000);
+                var count = (int)Math.Min(buffer.Length, length - offset);
+                plane.ReadBytes(offset, buffer, 0, count);
+                writer.Write(buffer, 0, count);
+                offset = checked(offset + count);
+            }
+        }
+
         internal static void ReadPlane<T>(BinaryReader reader, T[] values) where T : unmanaged
         {
             if (reader.ReadInt32() != values.Length) throw new InvalidDataException("Invalid derived checkpoint plane length.");
             ReadPlaneContents(reader, values);
+        }
+
+        internal static void ReadPlane<T>(BinaryReader reader, WorldDerivedPlaneStore.Plane<T> plane) where T : unmanaged
+        {
+            if (reader == null) throw new ArgumentNullException(nameof(reader));
+            if (plane == null) throw new ArgumentNullException(nameof(plane));
+            if (reader.ReadInt32() != plane.Length) throw new InvalidDataException("Invalid derived checkpoint plane length.");
+            var buffer = new byte[65536];
+            var length = plane.PayloadBytes;
+            for (long offset = 0; offset < length;)
+            {
+                Progress("Read derived checkpoint plane", (int)(checked(offset * 1000L) / length), 1000);
+                var count = (int)Math.Min(buffer.Length, length - offset);
+                for (var read = 0; read < count;)
+                {
+                    var step = reader.Read(buffer, read, count - read);
+                    if (step == 0) throw new EndOfStreamException();
+                    read += step;
+                }
+                plane.WriteBytes(offset, buffer, 0, count);
+                offset = checked(offset + count);
+            }
         }
 
         private static void ReadPlaneContents<T>(BinaryReader reader, T[] values) where T : unmanaged
