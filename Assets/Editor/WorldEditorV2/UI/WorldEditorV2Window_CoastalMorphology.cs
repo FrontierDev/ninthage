@@ -166,7 +166,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 HydrologyCaption($"Maximum connected extents: sandy {applied.Sandy} m, sheltered {applied.Sheltered} m, rocky {applied.Rocky} m, lake {applied.Inland} m. Target-only colours are not observed lowland.");
                 HydrologyCaption("Original steep / unresolved lake frontage is a gentle target when a target is present.");
             }
-            HydrologyCaption("Frontage and outlet association are approximate at 32 m; white markers do not imply a river or playable floor.");
+            HydrologyCaption($"Frontage and outlet association are approximate at {_morphology.CellSize} m; white markers do not imply a river or playable floor.");
             HydrologyCaption("Coastal colours cover the terrestrial fraction only; outlet markers are separate.");
         }
         private void DrawCoastalMorphologySample()

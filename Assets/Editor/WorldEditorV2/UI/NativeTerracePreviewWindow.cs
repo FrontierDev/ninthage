@@ -200,8 +200,9 @@ namespace Game.Editor.WorldEditorV2.UI
         private void Rebuild(int extent, NativeTerrainRefinement.Settings? refinement = null)
         {
             var m = _proposal.Input.Input.Morphology; var grid = _surface.Grid;
-            var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
-            var cellsX = Math.Min(m.Width, extent / TerrainMorphology.CELL_SIZE); var cellsZ = Math.Min(m.Depth, extent / TerrainMorphology.CELL_SIZE);
+            var k = m.CellSize / grid.Spacing;
+            var cellsX = Math.Min(m.Width, extent / m.CellSize);
+            var cellsZ = Math.Min(m.Depth, extent / m.CellSize);
             var cx0 = Math.Clamp(_cell % m.Width - cellsX / 2, 0, m.Width - cellsX);
             var cz0 = Math.Clamp(_cell / m.Width - cellsZ / 2, 0, m.Depth - cellsZ);
             var x = cx0 * k; var z = cz0 * k; var width = cellsX * k + 1; var depth = cellsZ * k + 1;
