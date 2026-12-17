@@ -6,6 +6,8 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal sealed class NativeTerrainRefinement
     {
+        private const double PROTECTION_TAPER_METRES = 32d;
+
         internal readonly struct Settings
         {
             internal readonly float Strength, Radius, MaximumDisplacement;
@@ -74,10 +76,12 @@ namespace Game.Editor.WorldEditorV2.Data
             try
             {
                 var proposal = _input.Input; var m = proposal.Input.Input.Morphology;
-                var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
-                var minX = Math.Max(0, px / k - 2); var minZ = Math.Max(0, pz / k - 2);
-                var maxX = Math.Min(m.Width - 1, (endX - 1) / k + 2);
-                var maxZ = Math.Min(m.Depth - 1, (endZ - 1) / k + 2);
+                var k = m.CellSize / grid.Spacing;
+                var searchRadius = Math.Max(2, (int)Math.Ceiling(PROTECTION_TAPER_METRES / m.CellSize) + 1);
+                var minX = Math.Max(0, px / k - searchRadius);
+                var minZ = Math.Max(0, pz / k - searchRadius);
+                var maxX = Math.Min(m.Width - 1, (endX - 1) / k + searchRadius);
+                var maxZ = Math.Min(m.Depth - 1, (endZ - 1) / k + searchRadius);
                 var cw = maxX - minX + 1; var editable = new bool[cw * (maxZ - minZ + 1)];
                 for (var cz = minZ; cz <= maxZ; cz++)
                 {
@@ -134,14 +138,17 @@ namespace Game.Editor.WorldEditorV2.Data
                         if (mobility > 0d)
                         {
                             var wx = gx * (double)grid.Spacing; var wz = gz * (double)grid.Spacing;
-                            for (var cz = Math.Max(0, ownerZ - 2); cz <= Math.Min(m.Depth - 1, ownerZ + 2); cz++)
-                            for (var cx = Math.Max(0, ownerX - 2); cx <= Math.Min(m.Width - 1, ownerX + 2); cx++)
+                            for (var cz = Math.Max(0, ownerZ - searchRadius); cz <= Math.Min(m.Depth - 1, ownerZ + searchRadius); cz++)
+                            for (var cx = Math.Max(0, ownerX - searchRadius); cx <= Math.Min(m.Width - 1, ownerX + searchRadius); cx++)
                             {
                                 if (Editable(cx, cz)) continue;
-                                var dx = Math.Max(Math.Max(cx * 32d - wx, 0d), wx - (cx + 1d) * 32d);
-                                var dz = Math.Max(Math.Max(cz * 32d - wz, 0d), wz - (cz + 1d) * 32d);
+                                var dx = Math.Max(Math.Max(cx * (double)m.CellSize - wx, 0d),
+                                    wx - (cx + 1d) * m.CellSize);
+                                var dz = Math.Max(Math.Max(cz * (double)m.CellSize - wz, 0d),
+                                    wz - (cz + 1d) * m.CellSize);
                                 var distance = Math.Sqrt(dx * dx + dz * dz);
-                                if (distance <= 32d) mobility = Math.Min(mobility, Smooth01(distance / 32d));
+                                if (distance <= PROTECTION_TAPER_METRES)
+                                    mobility = Math.Min(mobility, Smooth01(distance / PROTECTION_TAPER_METRES));
                             }
                         }
                         var amount = (float)mobility;

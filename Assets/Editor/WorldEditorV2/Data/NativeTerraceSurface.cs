@@ -6,7 +6,7 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class NativeTerraceSurface
     {
         private const int FIT_ITERATIONS = 64, SOLVER_HALO = 2 * FIT_ITERATIONS, CORE_SIZE = 513;
-        private const double TRANSITION_TAPER = TerrainMorphology.CELL_SIZE;
+        private const double TRANSITION_TAPER = 32d;
         private const double FLOOR_SLOPE_WEIGHT = 32d, EXISTING_GENTLE_WEIGHT = 8d, TRANSITION_SLOPE_WEIGHT = 4d;
         private const double BEND_WEIGHT = 4d;
         private const double FIT_STEP = 1d / (1d + 18d * FLOOR_SLOPE_WEIGHT + 32d * BEND_WEIGHT);
@@ -37,10 +37,13 @@ namespace Game.Editor.WorldEditorV2.Data
             private readonly FitCell[] _cells;
             internal CellWindow(NativeTerraceSurface surface, int x, int z, int width, int depth, Action<float> progress)
             {
-                var m = surface.Morphology; var k = TerrainMorphology.CELL_SIZE / surface.Grid.Spacing;
-                _x = Math.Max(0, x / k - 3); _z = Math.Max(0, z / k - 3);
-                var x1 = Math.Min(m.Width - 1, (x + width - 1) / k + 3);
-                var z1 = Math.Min(m.Depth - 1, (z + depth - 1) / k + 3);
+                var m = surface.Morphology;
+                var k = m.CellSize / surface.Grid.Spacing;
+                var halo = Math.Max(3, (int)Math.Ceiling(TRANSITION_TAPER / m.CellSize) + 1);
+                _x = Math.Max(0, x / k - halo);
+                _z = Math.Max(0, z / k - halo);
+                var x1 = Math.Min(m.Width - 1, (x + width - 1) / k + halo);
+                var z1 = Math.Min(m.Depth - 1, (z + depth - 1) / k + halo);
                 _width = x1 - _x + 1; _cells = new FitCell[checked(_width * (z1 - _z + 1))];
                 for (var cz = _z; cz <= z1; cz++)
                 {
@@ -75,7 +78,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var h = (double)height; preferred = lower = h; floorBlend = 0d;
             if (type != CoastlineConditionedFields.LAND) return;
-            var m = Morphology; var spacing = Grid.Spacing; var k = TerrainMorphology.CELL_SIZE / spacing;
+            var m = Morphology; var spacing = Grid.Spacing; var k = m.CellSize / spacing;
             var ownerX = Math.Min(gx / k, m.Width - 1); var ownerZ = Math.Min(gz / k, m.Depth - 1);
             var x0 = gx % k == 0 && gx > 0 ? Math.Min(gx / k - 1, ownerX) : ownerX;
             var z0 = gz % k == 0 && gz > 0 ? Math.Min(gz / k - 1, ownerZ) : ownerZ;
@@ -88,9 +91,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 datum = Math.Max(datum, cell.Datum);
             }
             var worldX = gx * (double)spacing; var worldZ = gz * (double)spacing;
-            var cap = (double)Input.MaximumCut; var taper = 1d; var size = TerrainMorphology.CELL_SIZE;
-            for (var z = Math.Max(0, ownerZ - 2); z <= Math.Min(m.Depth - 1, ownerZ + 2); z++)
-            for (var x = Math.Max(0, ownerX - 2); x <= Math.Min(m.Width - 1, ownerX + 2); x++)
+            var cap = (double)Input.MaximumCut; var taper = 1d; var size = m.CellSize;
+            var searchRadius = Math.Max(2, (int)Math.Ceiling(TRANSITION_TAPER / size) + 1);
+            for (var z = Math.Max(0, ownerZ - searchRadius); z <= Math.Min(m.Depth - 1, ownerZ + searchRadius); z++)
+            for (var x = Math.Max(0, ownerX - searchRadius); x <= Math.Min(m.Width - 1, ownerX + searchRadius); x++)
             {
                 var dx = Math.Max(Math.Max(x * (double)size - worldX, 0d), worldX - (x + 1d) * size);
                 var dz = Math.Max(Math.Max(z * (double)size - worldZ, 0d), worldZ - (z + 1d) * size);
@@ -168,7 +172,7 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 var quadWidth = w - 1; var triangleCount = checked(2 * quadWidth * (d - 1));
                 var limits = new double[triangleCount]; var weights = new byte[triangleCount];
-                var land = CoastlineConditionedFields.LAND; var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
+                var land = CoastlineConditionedFields.LAND; var k = Morphology.CellSize / grid.Spacing;
                 var goal = Input.Input.GradePercent / 100d * grid.Spacing;
                 var transition = Input.TransitionPercent / 100d * grid.Spacing;
                 void RegisterTriangle(int t, int right, int leg1, int leg2, bool floor)
