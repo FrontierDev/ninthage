@@ -61,8 +61,10 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static readonly Color32 HIGH_GRADE = new(150, 73, 51, 255);
 
         internal enum Form : byte { Water, Held, Unchanged, ExistingFloor, NewFloor, Transition, Limited }
+        private const byte WIDTH_MASK = 0x07, FORM_MASK = 0x38;
+        private const int FORM_SHIFT = 3;
         private readonly double[] _cut;
-        private readonly byte[] _form, _width;
+        private readonly byte[] _formWidth;
         internal ValleyExpansionPotential Input { get; }
         internal float MaximumCut { get; }
         internal float TransitionPercent { get; }
@@ -84,7 +86,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal double MinHeight { get; private set; } = double.PositiveInfinity;
         internal double MaxHeight { get; private set; } = double.NegativeInfinity;
         internal double Seconds { get; private set; }
-        internal long ResultBytes => 12L * _cut.LongLength;
+        internal long ResultBytes => 11L * _cut.LongLength;
         internal double CutAt(int i) => _cut[i];
         internal double NativeCutCapAt(int i)
         {
@@ -94,9 +96,15 @@ namespace Game.Editor.WorldEditorV2.Data
                 ? Math.Min(MaximumCut, GENTLE_ADJUSTMENT) : MaximumCut;
         }
         internal double HeightAt(int i) => Input.Input.Morphology.GetCell(i).MeanHeight - _cut[i];
-        internal Form FormAt(int i) => (Form)_form[i];
-        internal bool WidthBeforeAt(int i) => (_width[i] & 1) != 0;
-        internal bool WidthAfterAt(int i) => (_width[i] & 2) != 0;
+        internal Form FormAt(int i)
+            => (Form)((_formWidth[i] & FORM_MASK) >> FORM_SHIFT);
+        internal bool WidthBeforeAt(int i) => (WidthBitsAt(i) & 1) != 0;
+        internal bool WidthAfterAt(int i) => (WidthBitsAt(i) & 2) != 0;
+        private byte WidthBitsAt(int i) => (byte)(_formWidth[i] & WIDTH_MASK);
+        private void SetWidthBits(int i, byte bits)
+            => _formWidth[i] = (byte)((_formWidth[i] & ~WIDTH_MASK) | bits);
+        private void SetForm(int i, Form form)
+            => _formWidth[i] = (byte)((_formWidth[i] & ~FORM_MASK) | ((byte)form << FORM_SHIFT));
 
         private ValleyTerraceProposal(ValleyExpansionPotential input,
             float maximumCut, float transitionPercent, int minimumWidth)
@@ -109,8 +117,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var n = checked(m.Width * m.Depth);
             _cut = new double[n];
             _floorReason = new byte[n];
-            _form = new byte[n];
-            _width = new byte[n];
+            _formWidth = new byte[n];
             _coastalReach = new byte[n];
             BuildCoastalReach();
         }
@@ -156,8 +163,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var m = Input.Input.Morphology;
             writer.Write(m.Width); writer.Write(m.Depth);
             WorldPipelineCheckpoints.WritePlane(writer, _cut);
-            WorldPipelineCheckpoints.WritePlane(writer, _form);
-            WorldPipelineCheckpoints.WritePlane(writer, _width);
+            WorldPipelineCheckpoints.WritePlane(writer, _formWidth);
             WorldPipelineCheckpoints.WritePlane(writer, _floorReason);
             WorldPipelineCheckpoints.WritePlane(writer, ReasonUnits);
             WorldPipelineCheckpoints.WritePlane(writer, CandidateReasonUnits);
@@ -202,8 +208,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidDataException("Invalid terrace checkpoint settings or dimensions.");
             var result = new ValleyTerraceProposal(input, cap, transition, width);
             WorldPipelineCheckpoints.ReadPlane(reader, result._cut);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._form);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._width);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._formWidth);
             WorldPipelineCheckpoints.ReadPlane(reader, result._floorReason);
             WorldPipelineCheckpoints.ReadPlane(reader, result.ReasonUnits);
             WorldPipelineCheckpoints.ReadPlane(reader, result.CandidateReasonUnits);
@@ -253,7 +258,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 if ((i & 65535) == 0) Progress("Validate restored terrace cells", .90d);
                 var cut = result._cut[i];
                 if (!double.IsFinite(cut) || cut < 0d || cut > cap + EPSILON
-                    || result._form[i] > (byte)Form.Limited || result._width[i] > 3
+                    || (result._formWidth[i] & 0xC0) != 0
+                    || ((result._formWidth[i] & FORM_MASK) >> FORM_SHIFT) > (byte)Form.Limited
+                    || result.WidthBitsAt(i) > 3
                     || (result._floorReason[i] & 0xC0) != 0
                     || ((result._floorReason[i] & REASON_MASK) >> REASON_SHIFT) > (byte)FitReason.AlreadyGentle
                     || result.FloorAt(i) > COAST_FLOOR
@@ -349,7 +356,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var g = m.Input.Grid;
             // Conservative geometric-fit bound, including retained proposal,
             // queues, heaps, width work, coarse previews and allocation margin.
-            return checked(243L * m.Width * m.Depth + g.SampleCount
+            return checked(242L * m.Width * m.Depth + g.SampleCount
                 + 64L * g.PreviewWidth * g.PreviewDepth + 64L * 1024L * 1024L + 128L * 1024L * 1024L);
         }
 
@@ -769,7 +776,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var t = Input.Input; var m = t.Morphology; var n = _cut.Length;
             var mask = new byte[n];
-            for (var i = 0; i < n; i++) if ((_width[i] & 6) == 6) mask[i] = 1;
+            for (var i = 0; i < n; i++) if ((WidthBitsAt(i) & 6) == 6) mask[i] = 1;
             var direction = ReadCurveDirections();
             var probes = new System.Collections.Generic.List<CurveProbe>();
             Span<int> frontier = stackalloc int[6];
@@ -828,11 +835,11 @@ namespace Game.Editor.WorldEditorV2.Data
 
             var baselineCut = (double[])_cut.Clone();
             var baselineFloorReason = (byte[])_floorReason.Clone();
-            var baselineWidth = (byte[])_width.Clone();
+            var baselineFormWidth = (byte[])_formWidth.Clone();
             void Rollback(CurveState state)
             {
                 Array.Copy(baselineCut, _cut, n); Array.Copy(baselineFloorReason, _floorReason, n);
-                Array.Copy(baselineWidth, _width, n);
+                Array.Copy(baselineFormWidth, _formWidth, n);
                 measureAfter(); CurvatureState = state; CurvatureAccepted = 0; CurvatureAfter = CurvatureBefore;
             }
             var curveLower = new double[n]; var envelope = new double[n];
@@ -879,7 +886,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (double.IsFinite(original[i]) && HeightAt(i) > original[i] - baselineCut[i] + EPSILON)
                         return false;
                 measureAfter();
-                for (var i = 0; i < n; i++) mask[i] = (_width[i] & 6) == 6 ? (byte)1 : (byte)0;
+                for (var i = 0; i < n; i++) mask[i] = (WidthBitsAt(i) & 6) == 6 ? (byte)1 : (byte)0;
                 return true;
             }
             if (!RefitAndMeasure()) { Rollback(CurveState.NoImprovement); return; }
@@ -907,7 +914,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if ((i & 65535) == 0) Progress("Verify upstream terrace fit", .87d);
                 var b = m.GetCell(i); var baseline = original[i] - baselineCut[i];
                 var coast = CoastalReachAt(i) || t.Coast.GentleTargetAt(i) || IsShore(i);
-                if ((baselineWidth[i] & 6 & ~_width[i]) != 0 || (baselineFloorReason[i] & FLOOR_MASK) != 0
+                if ((baselineFormWidth[i] & 6 & ~WidthBitsAt(i)) != 0 || (baselineFloorReason[i] & FLOOR_MASK) != 0
                     && FloorAt(i) != (baselineFloorReason[i] & FLOOR_MASK)
                     || gentle[i] != 0 && (!double.IsFinite(GradeAt(i, true)) || GradeAt(i, true) > Input.GradePercent / 100d + EPSILON)
                     || double.IsFinite(original[i]) && (HeightAt(i) < curveLower[i] - EPSILON || HeightAt(i) > baseline + EPSILON
@@ -939,7 +946,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if ((i & 65535) == 0) Progress("Register surface constraints", .05d);
                 var b = m.GetCell(i); original[i] = float.PositiveInfinity; lower[i] = double.PositiveInfinity;
                 if (b.LandUnits == 0) continue;
-                _form[i] = (byte)Form.Held;
+                SetForm(i, Form.Held);
                 var kind = Input.ClassAt(i);
                 if (kind == ValleyExpansionPotential.Classification.Candidate || kind == ValleyExpansionPotential.Classification.Priority)
                     CandidateUnits += b.LandUnits;
@@ -958,7 +965,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         SetReason(i, FitReason.MissingEvidence);
                     continue;
                 }
-                _form[i] = (byte)Form.Unchanged;
+                SetForm(i, Form.Unchanged);
                 EligibleUnits += b.LandUnits;
                 lower[i] = LowerBoundAt(i, original[i], gentle[i] != 0);
                 if (gentle[i] != 0) { SetReason(i, FitReason.AlreadyGentle); continue; }
@@ -973,7 +980,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 if (faces == 0 || invalid)
                 {
-                    lower[i] = original[i]; _form[i] = (byte)Form.Held;
+                    lower[i] = original[i]; SetForm(i, Form.Held);
                     EligibleUnits -= b.LandUnits;
                     SetReason(i, FitReason.MissingEvidence);
                     continue;
@@ -1102,7 +1109,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             void MeasureAfter()
             {
-                for (var i = 0; i < n; i++) _width[i] &= 1;
+                for (var i = 0; i < n; i++) SetWidthBits(i, (byte)(WidthBitsAt(i) & 1));
                 AfterGentleUnits = AfterWidthUnits = LargestAfterUnits = 0; AfterRegions = 0;
                 MeasureWidth(true, 2);
                 MeasureWidth(true, 4, true);
@@ -1113,13 +1120,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var i = 0; i < n; i++)
                 {
                     if ((i & 65535) == 0) Progress("Identify narrow surface requests", .67d);
-                    if (FloorAt(i) == VALLEY_FLOOR && (!WidthAfterAt(i) || (_width[i] & 4) == 0)) regions.Add(t.WatershedAt(i));
+                    if (FloorAt(i) == VALLEY_FLOOR && (!WidthAfterAt(i) || (WidthBitsAt(i) & 4) == 0)) regions.Add(t.WatershedAt(i));
                 }
                 if (regions.Count == 0) return false;
                 for (var i = 0; i < n; i++)
                 {
                     if ((i & 65535) == 0) Progress("Remove narrow surface requests", .67d);
-                    if (FloorAt(i) == VALLEY_FLOOR && (wholeRegion ? regions.Contains(t.WatershedAt(i)) : !WidthAfterAt(i) || (_width[i] & 4) == 0))
+                    if (FloorAt(i) == VALLEY_FLOOR && (wholeRegion ? regions.Contains(t.WatershedAt(i)) : !WidthAfterAt(i) || (WidthBitsAt(i) & 4) == 0))
                     { SetFloor(i, 0); SetReason(i, FitReason.Narrow); removed = true; }
                 }
                 return removed;
@@ -1159,7 +1166,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     throw new InvalidOperationException("Surface cut exceeds terrain edit bounds.");
                 if (FloorAt(i) != 0)
                 {
-                    if (FloorAt(i) == VALLEY_FLOOR && (!WidthAfterAt(i) || (_width[i] & 4) == 0))
+                    if (FloorAt(i) == VALLEY_FLOOR && (!WidthAfterAt(i) || (WidthBitsAt(i) & 4) == 0))
                         throw new InvalidOperationException("Planned valley floor lacks width support.");
                     if (FloorAt(i) == COAST_FLOOR
                         && (!CoastalReachAt(i) || !double.IsFinite(GradeAt(i, true))
@@ -1178,7 +1185,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (ReasonAt(i) == FitReason.WorkLimit) WorkLimitUnits += b.LandUnits;
                 ReasonUnits[(int)ReasonAt(i)] += b.LandUnits;
                 if (FormAt(i) != Form.Held)
-                    _form[i] = (byte)(WidthAfterAt(i) ? (WidthBeforeAt(i) ? Form.ExistingFloor : Form.NewFloor)
+                    SetForm(i, WidthAfterAt(i) ? (WidthBeforeAt(i) ? Form.ExistingFloor : Form.NewFloor)
                         : _cut[i] > .001d ? Form.Transition : Form.Unchanged);
                 if (!double.IsFinite(original[i])) continue;
                 for (var dir = 0; dir < 2; dir++)
@@ -1189,7 +1196,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         throw new InvalidOperationException("Surface violates connected-face constraints.");
                 }
             }
-            for (var i = 0; i < n; i++) _width[i] &= 3;
+            for (var i = 0; i < n; i++) SetWidthBits(i, (byte)(WidthBitsAt(i) & 3));
             if (LostWidthUnits != 0) throw new InvalidOperationException("Previously width-supported terrain was lost.");
         }
 
@@ -1359,7 +1366,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (gentle[i] != 0 && (distance[i] < 0 || distance[i] >= radius))
                 {
                     queue.Enqueue(i);
-                    _width[i] |= bit;
+                    SetWidthBits(i, (byte)(WidthBitsAt(i) | bit));
                     distance[i] = 0;
                 }
                 else distance[i] = -1;
@@ -1376,7 +1383,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var j = Neighbour(i, dir);
                     if (!WidthFace(i, j, dir) || gentle[j] == 0 || distance[j] >= 0) continue;
                     distance[j] = distance[i] + 1;
-                    _width[j] |= bit;
+                    SetWidthBits(j, (byte)(WidthBitsAt(j) | bit));
                     queue.Enqueue(j);
                 }
             }
@@ -1388,7 +1395,7 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var seed = 0; seed < n; seed++)
             {
                 if ((seed & 65535) == 0) Progress("Measure connected gentle regions", start + .10d);
-                if ((_width[seed] & bit) == 0 || gentle[seed] != 0) continue;
+                if ((WidthBitsAt(seed) & bit) == 0 || gentle[seed] != 0) continue;
                 queue.Clear();
                 queue.Enqueue(seed);
                 gentle[seed] = 1;
@@ -1401,7 +1408,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     for (var dir = 0; dir < 4; dir++)
                     {
                         var j = Neighbour(i, dir);
-                        if (!WidthFace(i, j, dir) || (_width[j] & bit) == 0 || gentle[j] != 0) continue;
+                        if (!WidthFace(i, j, dir) || (WidthBitsAt(j) & bit) == 0 || gentle[j] != 0) continue;
                         gentle[j] = 1;
                         queue.Enqueue(j);
                     }
