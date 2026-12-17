@@ -16,6 +16,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private NativeTerraceSurface _surface;
         private WorldEdenErosion _eden;
         private RegionalEdenErosion _edenTest;
+        private RegionalFloodplainErosion _floodplain;
+        internal bool IsFloodplain => _floodplain != null;
         internal bool IsEden => _eden != null || _edenTest != null;
         internal bool IsEdenTest => _edenTest != null;
         private NativeTerrainRefinement _refinement;
@@ -118,6 +120,27 @@ namespace Game.Editor.WorldEditorV2.UI
             catch { window.Close(); if (window != null) DestroyImmediate(window); throw; }
         }
 
+        internal static NativeTerracePreviewWindow OpenFloodplain(WorldEditorV2Window owner,
+            RegionalFloodplainErosion result, Func<bool> isCurrent)
+        {
+            var window = CreateInstance<NativeTerracePreviewWindow>();
+            try
+            {
+                window._owner = owner; window._floodplain = result;
+                window._proposal = result.Input.Input.Input;
+                window._surface = new NativeTerraceSurface(window._proposal);
+                window._cell = result.Cell;
+                window._generation = result.Input.GenerationID;
+                window._isCurrent = isCurrent;
+                window.titleContent = new GUIContent($"Floodplain erosion cell {result.Cell}");
+                window.minSize = new Vector2(720f, 480f);
+                window.Initialize();
+                window.Show();
+                return window;
+            }
+            catch { window.Close(); if (window != null) DestroyImmediate(window); throw; }
+        }
+
         private void Initialize()
         {
             var shader = Shader.Find("Universal Render Pipeline/Lit");
@@ -145,7 +168,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var spacing = _surface.Grid.Spacing;
             var extent = 512;
             if (1024 / spacing + 1 <= 513) extent = 1024;
-            Rebuild(_edenTest != null ? _edenTest.Extent : extent);
+            Rebuild(_floodplain != null ? _floodplain.Extent : _edenTest != null ? _edenTest.Extent : extent);
         }
 
         private static void DestroyMesh(Mesh mesh)
@@ -182,6 +205,13 @@ namespace Game.Editor.WorldEditorV2.UI
             var cx0 = Math.Clamp(_cell % m.Width - cellsX / 2, 0, m.Width - cellsX);
             var cz0 = Math.Clamp(_cell / m.Width - cellsZ / 2, 0, m.Depth - cellsZ);
             var x = cx0 * k; var z = cz0 * k; var width = cellsX * k + 1; var depth = cellsZ * k + 1;
+            if (_floodplain != null)
+            {
+                x = _floodplain.X; z = _floodplain.Z;
+                width = depth = _floodplain.Side;
+                cx0 = x / k; cz0 = z / k;
+                cellsX = cellsZ = (width - 1) / k;
+            }
             if (_edenTest != null)
             {
                 x = _edenTest.X; z = _edenTest.Z;
@@ -192,7 +222,8 @@ namespace Game.Editor.WorldEditorV2.UI
             var count = checked(width * depth);
             var original = new float[count]; var proposed = new float[count]; var types = new byte[count];
             var refined = refinement.HasValue ? new float[count] : null;
-            if (_edenTest != null) _edenTest.CopyTo(original, proposed, types);
+            if (_floodplain != null) _floodplain.CopyTo(original, proposed, types);
+            else if (_edenTest != null) _edenTest.CopyTo(original, proposed, types);
             else if (_eden != null)
             {
                 var otherTypes = new byte[count];
@@ -202,9 +233,10 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             else if (refinement.HasValue) _refinement.ReadRegion(x, z, width, depth, refinement.Value, original, proposed, refined, types);
             else if (!IsEden) _surface.ReadRegion(x, z, width, depth, original, proposed, types);
-            var metrics = IsEden ? new Metrics { X = x, Z = z, Width = width, Depth = depth }
+            var metrics = IsEden || IsFloodplain ? new Metrics { X = x, Z = z, Width = width, Depth = depth }
                 : Measure(original, proposed, types, x, z, width, depth, cellsX, cellsZ, cx0, cz0, k);
-            var refinementMetrics = IsEden ? MeasureRefinement(original, proposed, types, x, z, width, depth, k)
+            var refinementMetrics = IsFloodplain ? null
+                : IsEden ? MeasureRefinement(original, proposed, types, x, z, width, depth, k)
                 : refined == null ? null : MeasureRefinement(proposed, refined, types, x, z, width, depth, k);
             double min = double.PositiveInfinity, max = double.NegativeInfinity;
             for (var i = 0; i < count; i++)
@@ -438,7 +470,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OnDisable()
         {
             _isCurrent = null; _owner = null; _proposal = null; _surface = null; _refinement = null;
-            _eden = null; _edenTest = null;
+            _eden = null; _edenTest = null; _floodplain = null;
             DestroyMesh(_refinedMesh); _refinedMesh = null; _appliedRefinement = null; _refinementMetrics = null;
             DestroyMesh(_originalMesh); DestroyMesh(_proposedMesh);
             DestroyMesh(_referenceMesh); _referenceMesh = null;
@@ -469,7 +501,7 @@ namespace Game.Editor.WorldEditorV2.UI
             foreach (var extent in EXTENTS)
                 if (extent / spacing + 1 <= 513) { extents.Add(extent); labels.Add($"{extent} m"); }
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            if (_edenTest == null)
+            if (_edenTest == null && _floodplain == null)
             {
                 var selected = extents.IndexOf(_extent);
                 var choice = EditorGUILayout.Popup(selected, labels.ToArray(), EditorStyles.toolbarPopup, GUILayout.Width(100f));
@@ -479,9 +511,12 @@ namespace Game.Editor.WorldEditorV2.UI
                     catch (Exception e) { _error = e.Message; }
                 }
             }
-            else GUILayout.Label($"{_edenTest.Extent} m (test)", GUILayout.Width(120f));
-            _view = (PreviewSurface)GUILayout.Toolbar((int)_view, IsEden ? new[] { "Refined input", "EDEN result" }
-                : _refinedMesh == null ? new[] { "Original", "Reconstructed" } : new[] { "Original", "Reconstructed", "Refined" }, EditorStyles.toolbarButton);
+            else GUILayout.Label($"{(_floodplain != null ? _floodplain.Extent : _edenTest.Extent)} m (test)", GUILayout.Width(120f));
+            _view = (PreviewSurface)GUILayout.Toolbar((int)_view,
+                IsFloodplain ? new[] { "EDEN input", "Floodplain cut" }
+                : IsEden ? new[] { "Refined input", "EDEN result" }
+                : _refinedMesh == null ? new[] { "Original", "Reconstructed" }
+                : new[] { "Original", "Reconstructed", "Refined" }, EditorStyles.toolbarButton);
             if (GUILayout.Button("Reset view", EditorStyles.toolbarButton, GUILayout.Width(85f))) ResetCamera(_previewAspect);
             EditorGUILayout.EndHorizontal();
             if (!string.IsNullOrEmpty(_error)) EditorGUILayout.HelpBox(_error, MessageType.Error);
@@ -535,6 +570,22 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawMetrics()
         {
             var m = _metrics; var grid = _surface.Grid;
+            if (IsFloodplain)
+            {
+                var r = _floodplain;
+                EditorGUILayout.LabelField($"Selected cell {_cell}", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("EDEN generation", _generation);
+                EditorGUILayout.LabelField($"Floodplain P <= {TerrainContours.FLOODPLAIN_POSITION:F2}; {grid.Spacing} m spacing");
+                EditorGUILayout.LabelField($"Footprint / eligible: {r.FootprintSamples:N0} / {r.EligibleSamples:N0}");
+                EditorGUILayout.LabelField($"Changed vertices: {r.ChangedSamples:N0}");
+                EditorGUILayout.LabelField($"Mean / maximum cut: {r.MeanCut:F3} / {r.MaximumCut:F3} m");
+                EditorGUILayout.LabelField($"Limited ceiling samples: {r.LimitedSamples:N0}");
+                EditorGUILayout.LabelField($"Interior grade violations: {r.BeforeGradeViolations:N0} to {r.AfterGradeViolations:N0} / {r.GradeEdges:N0}",
+                    EditorStyles.wordWrappedLabel);
+                EditorGUILayout.HelpBox("Temporary cut-only surface. No terrain raised or water generated. "
+                    + "Narrow regions and constrained grades may remain unresolved.", MessageType.None);
+                return;
+            }
             if (IsEden)
             {
                 var r = _refinementMetrics;

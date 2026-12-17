@@ -81,7 +81,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long UnresolvedPositionUnits { get; private set; }
         internal int UpperSeeds { get; private set; }
         private const float WALL_POSITION = 0.25f;
-        internal const float FLOODPLAIN_POSITION = 0.10f;
+        internal const float FLOODPLAIN_POSITION = 0.05f;
 
         private readonly int[] _upper;
         private readonly float[] _position;
@@ -1147,8 +1147,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 (byte)(80 + ((h >> 8) & 127)), (byte)(80 + ((h >> 16) & 127)), 255);
         }
 
-        /// <summary>Builds transient floodplain outline and region previews from the current regional position.</summary>
-        internal Color32[][] MakeFloodplainPreviews()
+        /// <summary>Returns the drainage-connected P<=0.05 morphology-cell mask.</summary>
+        internal byte[] BuildFloodplainMask()
         {
             var n = _labels.Length;
             var connected = new byte[n];
@@ -1184,6 +1184,15 @@ namespace Game.Editor.WorldEditorV2.Data
                     queue[tail++] = j;
                 }
             }
+
+            return connected;
+        }
+
+        /// <summary>Builds transient floodplain outline and region previews from the current regional position.</summary>
+        internal Color32[][] MakeFloodplainPreviews()
+        {
+            var connected = BuildFloodplainMask();
+            var n = connected.Length;
 
             var g = Morphology.Input.Grid;
             var pw = g.PreviewWidth;

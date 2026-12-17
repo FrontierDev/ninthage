@@ -5,10 +5,17 @@
 #pragma kernel Smooth
 #pragma kernel Sharpen
 #pragma kernel TerraceSoften
+#pragma kernel SurfaceParticles EDEN_SURFACE
+#pragma kernel SurfaceTerrace EDEN_SURFACE
+#pragma kernel SurfaceSmooth EDEN_SURFACE
+#pragma kernel SurfaceSharpen EDEN_SURFACE
 
 StructuredBuffer<float> _Height;
 StructuredBuffer<float4> _Rules;
 StructuredBuffer<float2> _Response;
+#if defined(EDEN_SURFACE)
+StructuredBuffer<float4> _SurfaceResponse;
+#endif
 RWStructuredBuffer<float> _Next;
 RWStructuredBuffer<int> _Accum;
 StructuredBuffer<int2> _Starts;
@@ -81,6 +88,21 @@ bool Safe(float2 pos, int radius)
         pos.y < _Depth - radius - 1;
 }
 
+float EffectiveStrength(uint i)
+{
+    float bedrock = saturate(_Response[i].x);
+#if defined(EDEN_SURFACE)
+    float4 surface = _SurfaceResponse[i];
+    float remaining = surface.y + (_Height[i] - surface.x) * _HeightScale;
+    float cover = smoothstep(0.0, 2.0, remaining);
+    if (cover <= 0.0) return bedrock;
+    if (cover >= 1.0) return saturate(surface.z);
+    return lerp(bedrock, saturate(surface.z), cover);
+#else
+    return bedrock;
+#endif
+}
+
 // Clip against the immutable snapshot; Apply projects the combined requests.
 float Request(uint i, float requested)
 {
@@ -88,7 +110,7 @@ float Request(uint i, float requested)
     if (r.z <= 0.0) return 0.0;
     // Material/climate modifies entrainment at the actual receiving node,
     // not the particle start. Deposition remains transport-dependent.
-    float response = requested < 0.0 ? saturate(_Response[i].x) : 1.0;
+    float response = requested < 0.0 ? EffectiveStrength(i) : 1.0;
     float d = clamp(requested * response * r.z, r.x - _Height[i], r.y - _Height[i]);
     int q = (int)round(clamp(d, -1.0, 1.0) * QUANT);
     if (q != 0) InterlockedAdd(_Accum[i], q);
@@ -101,8 +123,7 @@ void Clear(uint3 id : SV_DispatchThreadID)
     if (id.x < (uint)_Count) _Accum[id.x] = 0;
 }
 
-[numthreads(64, 1, 1)]
-void Particles(uint3 id : SV_DispatchThreadID)
+void ParticlesCore(uint3 id)
 {
     if (id.x >= (uint)_ParticleCount) return;
     int radius = _Wind != 0 ? 2 : 3;
@@ -181,8 +202,7 @@ void Apply(uint3 id : SV_DispatchThreadID)
     _Accum[i] = 0;
 }
 
-[numthreads(8, 8, 1)]
-void Terrace(uint3 id : SV_DispatchThreadID)
+void TerraceCore(uint3 id)
 {
     if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
     int2 p = int2(id.xy);
@@ -190,7 +210,7 @@ void Terrace(uint3 id : SV_DispatchThreadID)
     float h = H(p);
     float4 rule = _Rules[i];
     if (rule.z <= 0.0) { _Next[i] = rule.w; return; }
-    float strength = saturate(_Response[i].x);
+    float strength = EffectiveStrength(i);
     if (strength == 0.0) { _Next[i] = h; return; }
 
     float gx = max(abs(h - H(p + int2(-1, 0))), abs(H(p + int2(1, 0)) - h));
@@ -202,8 +222,7 @@ void Terrace(uint3 id : SV_DispatchThreadID)
     _Next[i] = Limit(i, h + delta * strength * slopeBlend * rule.z);
 }
 
-[numthreads(8, 8, 1)]
-void Smooth(uint3 id : SV_DispatchThreadID)
+void SmoothCore(uint3 id)
 {
     if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
     int2 p = int2(id.xy);
@@ -211,7 +230,7 @@ void Smooth(uint3 id : SV_DispatchThreadID)
     float h = H(p);
     float4 rule = _Rules[i];
     if (rule.z <= 0.0) { _Next[i] = rule.w; return; }
-    float strength = saturate(_Response[i].x);
+    float strength = EffectiveStrength(i);
     if (strength == 0.0) { _Next[i] = h; return; }
 
     float range = max(3.0, 0.35 * _Spacing);
@@ -229,8 +248,7 @@ void Smooth(uint3 id : SV_DispatchThreadID)
     _Next[i] = Limit(i, lerp(h, total / weightSum, 0.35 * rule.z * strength));
 }
 
-[numthreads(8, 8, 1)]
-void Sharpen(uint3 id : SV_DispatchThreadID)
+void SharpenCore(uint3 id)
 {
     if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
     int2 p = int2(id.xy);
@@ -238,7 +256,7 @@ void Sharpen(uint3 id : SV_DispatchThreadID)
     float h = H(p);
     float4 rule = _Rules[i];
     if (rule.z <= 0.0) { _Next[i] = rule.w; return; }
-    float strength = saturate(_Response[i].x);
+    float strength = EffectiveStrength(i);
     if (strength == 0.0) { _Next[i] = h; return; }
 
     float mean = 0.25 * (H(p + int2(-1, 0)) + H(p + int2(1, 0))
@@ -247,6 +265,26 @@ void Sharpen(uint3 id : SV_DispatchThreadID)
     float delta = clamp((h - mean) * gain, -1.5 / _HeightScale, 1.5 / _HeightScale);
     _Next[i] = Limit(i, h + delta * rule.z * strength);
 }
+
+#if defined(EDEN_SURFACE)
+[numthreads(64, 1, 1)]
+void SurfaceParticles(uint3 id : SV_DispatchThreadID) { ParticlesCore(id); }
+[numthreads(8, 8, 1)]
+void SurfaceTerrace(uint3 id : SV_DispatchThreadID) { TerraceCore(id); }
+[numthreads(8, 8, 1)]
+void SurfaceSmooth(uint3 id : SV_DispatchThreadID) { SmoothCore(id); }
+[numthreads(8, 8, 1)]
+void SurfaceSharpen(uint3 id : SV_DispatchThreadID) { SharpenCore(id); }
+#else
+[numthreads(64, 1, 1)]
+void Particles(uint3 id : SV_DispatchThreadID) { ParticlesCore(id); }
+[numthreads(8, 8, 1)]
+void Terrace(uint3 id : SV_DispatchThreadID) { TerraceCore(id); }
+[numthreads(8, 8, 1)]
+void Smooth(uint3 id : SV_DispatchThreadID) { SmoothCore(id); }
+[numthreads(8, 8, 1)]
+void Sharpen(uint3 id : SV_DispatchThreadID) { SharpenCore(id); }
+#endif
 
 [numthreads(8, 8, 1)]
 void TerraceSoften(uint3 id : SV_DispatchThreadID)

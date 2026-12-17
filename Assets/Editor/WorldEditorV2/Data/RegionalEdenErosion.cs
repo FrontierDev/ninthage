@@ -88,7 +88,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal static void EstimateWorkspace(Selection selection, out long total, out long gpu)
         {
-            NativeEdenErosion.EstimateWorkspace(selection.Layout.Side, out var native, out gpu);
+            NativeEdenErosion.EstimateWorkspace(selection.Layout.Side, out var native, out gpu,
+                surfaceAware: true);
             long window = (long)selection.Layout.Side * selection.Layout.Side;
             long crop = (long)selection.Side * selection.Side;
             // two window float arrays; crop input/output/classes + two double accumulators;
@@ -140,7 +141,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     input.Grid.ReadRegionInto(selection.X, selection.Z, selection.Side,
                         selection.Side, _baseline, _types, scratch);
                     _regional = new NativeEdenErosion(input, settings.Solver, selection.Layout.Side,
-                        guard, geology, climate);
+                        guard, geology, climate, surfaceAware: true);
                 }
                 catch
                 {

@@ -64,7 +64,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private static readonly string[] CONTOUR_MAPS =
             { "All contours", "Watershed boundaries", "Lower hillside boundary",
               "Valley floor / river", "Watershed regions", "Upper hillside boundary",
-              "Floodplain boundary (0.10)", "Floodplain regions (0.10)" };
+              $"Floodplain boundary ({TerrainContours.FLOODPLAIN_POSITION:F2})", $"Floodplain regions ({TerrainContours.FLOODPLAIN_POSITION:F2})" };
         private static readonly string[] EXPANSION_MAPS =
             { "Terrain allocation", "Expansion suitability", "Terrain protection", "Connected priority areas" };
         private static readonly string[] TERRACE_MAPS =
@@ -1090,10 +1090,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawInspectorHeading(_morphologyView == FLOODPLAIN_FIRST_VIEW
                     ? "Floodplain boundary" : "Floodplain regions");
                 DrawSidebarMarker(TerrainContours.FLOODPLAIN_BOUNDARY,
-                    "Floodplain boundary — regional position 0.10", _inspectorContentWidth);
+                    $"Floodplain boundary — regional position {TerrainContours.FLOODPLAIN_POSITION:F2}", _inspectorContentWidth);
                 if (_morphologyView == FLOODPLAIN_FIRST_VIEW + 1)
                     DrawSidebarMarker(TerrainContours.FLOODPLAIN_REGION,
-                        "Drainage-connected terrain at P <= 0.10", _inspectorContentWidth);
+                        $"Drainage-connected terrain at P <= {TerrainContours.FLOODPLAIN_POSITION:F2}", _inspectorContentWidth);
                 HydrologyCaption("P is normalised regional relief, not slope gradient. "
                     + "This is a candidate floodplain at 32 m analysis resolution, not an inundation map. "
                     + "Unresolved terrain and water are omitted. No elevations changed.");
@@ -1180,7 +1180,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (ShowingFloodplain)
             {
                 DrawInspectorHeading("Floodplain review");
-                HydrologyCaption("Compare the 0.10 boundary and connected regions using the pinned map selector. "
+                HydrologyCaption($"Compare the {TerrainContours.FLOODPLAIN_POSITION:F2} boundary and connected regions using the pinned map selector. "
                     + "The existing 0.25 lower hillside remains available in the same selector. "
                     + "Review broad valley floors and narrow or unresolved reaches before shaping terrain.");
                 return;

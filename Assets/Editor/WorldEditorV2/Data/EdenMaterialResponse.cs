@@ -15,6 +15,29 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        internal const float MAX_REGOLITH_THICKNESS = 12f;
+        internal const float COVER_TRANSITION = 2f;
+
+        /// <summary>Initial finite surface layer in metres and the two material response end members.</summary>
+        internal readonly struct SurfaceSample
+        {
+            internal readonly Sample Bedrock;
+            internal readonly float Thickness, Hydraulic, Wind, Smooth;
+
+            internal SurfaceSample(Sample bedrock, float thickness, float hydraulic, float wind, float smooth)
+            {
+                Bedrock = bedrock;
+                Thickness = thickness;
+                Hydraulic = hydraulic;
+                Wind = wind;
+                Smooth = smooth;
+            }
+        }
+
+        /// <summary>Effective regolith coverage after net elevation change in metres.</summary>
+        internal static float CoverAt(float thickness, double displacement)
+            => (float)Smooth(0d, COVER_TRANSITION, thickness + displacement);
+
         private static double Unit(double value) => Math.Clamp(value, 0d, 1d);
         private static double Smooth(double a, double b, double x)
         {
@@ -22,8 +45,41 @@ namespace Game.Editor.WorldEditorV2.Data
             return t * t * (3d - 2d * t);
         }
 
+        internal static double SlopeAt(TerrainMorphology morphology, int gx, int gz, int spacing)
+        {
+            var k = TerrainMorphology.CELL_SIZE / (double)spacing;
+            var x = Math.Clamp(gx / k - .5d, 0d, morphology.Width - 1d);
+            var z = Math.Clamp(gz / k - .5d, 0d, morphology.Depth - 1d);
+            var x0 = (int)x;
+            var z0 = (int)z;
+            var x1 = Math.Min(x0 + 1, morphology.Width - 1);
+            var z1 = Math.Min(z0 + 1, morphology.Depth - 1);
+            var fx = x - x0;
+            var fz = z - z0;
+            double sum = 0d, weights = 0d;
+
+            void Add(int cx, int cz, double weight)
+            {
+                if (weight <= 0d) return;
+                var cell = morphology.GetCell(cz * morphology.Width + cx);
+                if (!cell.HasConnectedLand || !float.IsFinite(cell.SlopeDegrees)) return;
+                sum += Math.Clamp((double)cell.SlopeDegrees, 0d, 90d) * weight;
+                weights += weight;
+            }
+
+            Add(x0, z0, (1d - fx) * (1d - fz));
+            Add(x1, z0, fx * (1d - fz));
+            Add(x0, z1, (1d - fx) * fz);
+            Add(x1, z1, fx * fz);
+            return weights > 0d ? sum / weights : 45d;
+        }
+
         internal static Sample At(GeologyField geology, AzgaarEnvironmentalFields climate,
             NativeEdenErosion.Settings settings, double x, float height, double z)
+            => SurfaceAt(geology, climate, settings, x, height, z, 0d).Bedrock;
+
+        internal static SurfaceSample SurfaceAt(GeologyField geology, AzgaarEnvironmentalFields climate,
+            NativeEdenErosion.Settings settings, double x, float height, double z, double slopeDegrees)
         {
             if (!geology.TrySampleAt(x, height, z, out var g))
                 throw new InvalidOperationException("Saved geology does not cover movable EDEN terrain.");
@@ -101,8 +157,24 @@ namespace Game.Editor.WorldEditorV2.Data
                 || !double.IsFinite(smooth) || !double.IsFinite(sharpen)
                 || !double.IsFinite(terrace) || !double.IsFinite(target))
                 throw new InvalidOperationException("Invalid geological erosion response.");
-            return new Sample((float)hydraulic, (float)wind, (float)terrace,
+            if (!double.IsFinite(slopeDegrees))
+                throw new ArgumentOutOfRangeException(nameof(slopeDegrees));
+            var thickness = MAX_REGOLITH_THICKNESS
+                * (.35d + .65d * weatherClimate)
+                * (.55d + .45d * Unit(material.Weathering))
+                * (1d - Smooth(12d, 55d, slopeDegrees));
+            var soilHydraulic = Unit(settings.HydraulicStrength * Enhanced(.85d * hydraulicClimate));
+            var soilWind = Unit(settings.WindStrength * Enhanced(.75d * windClimate));
+            var soilSmooth = Unit(settings.SmoothStrength * .85d * weatherClimate);
+
+            if (!double.IsFinite(thickness) || !double.IsFinite(soilHydraulic)
+                || !double.IsFinite(soilWind) || !double.IsFinite(soilSmooth))
+                throw new InvalidOperationException("Invalid EDEN surface response.");
+
+            var bedrock = new Sample((float)hydraulic, (float)wind, (float)terrace,
                 (float)smooth, (float)sharpen, (float)target);
+            return new SurfaceSample(bedrock, (float)thickness, (float)soilHydraulic,
+                (float)soilWind, (float)soilSmooth);
         }
     }
 }

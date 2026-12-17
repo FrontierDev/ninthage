@@ -54,11 +54,15 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly EdenErosionSequence.Pass[] _sequence, _diagnosticPasses;
         private readonly GeologyField _geology;
         private readonly AzgaarEnvironmentalFields _climate;
+        private readonly bool _surfaceAware;
+        private float[] _regolithThickness, _soilHydraulic, _soilWind, _soilSmooth;
+        private Vector4[] _surfaceResponse;
+        private ComputeBuffer _surfaceResponseBuffer;
         private float[] _hydraulicResponse, _windResponse, _terraceResponse, _smoothResponse, _sharpenResponse, _terraceTargets;
         private float[] _terraceInfluence;
         private Vector2[] _response;
         private ComputeBuffer _responseBuffer;
-        private EdenMaterialResponse.Sample[] _cachedResponses, _nextResponses;
+        private EdenMaterialResponse.SurfaceSample[] _cachedResponses, _nextResponses;
         private byte[] _cachedValid, _nextValid;
         private int _cachedX, _cachedZ;
         private bool _hasResponseCache;
@@ -102,17 +106,23 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidOperationException("Selected EDEN extent exceeds the native preview domain or 513 samples.");
         }
 
-        internal static void EstimateWorkspace(int side, out long total, out long gpu)
+        internal static void EstimateWorkspace(int side, out long total, out long gpu,
+            bool surfaceAware = false)
         {
             if (side < 2 || side > 513) throw new ArgumentOutOfRangeException(nameof(side));
             long capacity = (long)MAX_RESOLUTION * MAX_RESOLUTION;
-            gpu = checked(36L * capacity + 8L * BATCH * DISPATCH_GROUP);
-            total = checked(gpu + 32L * capacity + 8L * BATCH + 100L * side * side
-                + 12L * (side + 4) * (side + 4) + 192L * side * side + 9L * side * side + 4096L + 2 * ErosionMemoryGuard.MIB + 4096L + 4L * side * side + 64L);
+            long samples = (long)side * side;
+            gpu = checked(36L * capacity + 8L * BATCH * DISPATCH_GROUP
+                + (surfaceAware ? 16L * capacity : 0L));
+            total = checked(gpu + 32L * capacity + 8L * BATCH + 100L * samples
+                + 12L * (side + 4) * (side + 4) + 192L * samples + 9L * samples
+                + 4096L + 2 * ErosionMemoryGuard.MIB + 4096L + 4L * samples + 64L
+                + 32L * samples
+                + (surfaceAware ? 16L * capacity + 16L * samples : 0L));
         }
 
         internal NativeEdenErosion(WorldTerrainRefinement input, Settings settings, int side, ErosionMemoryGuard guard,
-            GeologyDocument geology, AzgaarEnvironmentalFields climate)
+            GeologyDocument geology, AzgaarEnvironmentalFields climate, bool surfaceAware = false)
         {
             Input = input ?? throw new ArgumentNullException(nameof(input));
             Applied = new Settings(settings.Seed, settings.ParticlePercent, settings.MaximumLowering, settings.MaximumRaising,
@@ -125,6 +135,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new ArgumentException("Saved geology, climate, prevailing winds or EDEN footprint differs.");
             _geology = new GeologyField(geology, calibrateErosion: true);
             _climate = climate;
+            _surfaceAware = surfaceAware;
             var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
             if (side < 2 || side > 513 || side > grid.Width || side > grid.Depth || (side - 1) % k != 0)
                 throw new ArgumentOutOfRangeException(nameof(side));
@@ -143,8 +154,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (!_shader.IsSupported(kernel)) throw new InvalidOperationException("Unsupported EDEN kernel: " + name);
                 return kernel;
             }
-            _clear = Kernel("Clear"); _particles = Kernel("Particles"); _apply = Kernel("Apply");
-            _terrace = Kernel("Terrace"); _smooth = Kernel("Smooth"); _sharpen = Kernel("Sharpen");
+            _clear = Kernel("Clear");
+            _particles = Kernel(_surfaceAware ? "SurfaceParticles" : "Particles");
+            _apply = Kernel("Apply");
+            _terrace = Kernel(_surfaceAware ? "SurfaceTerrace" : "Terrace");
+            _smooth = Kernel(_surfaceAware ? "SurfaceSmooth" : "Smooth");
+            _sharpen = Kernel(_surfaceAware ? "SurfaceSharpen" : "Sharpen");
             _terraceSoften = Kernel("TerraceSoften");
             foreach (var message in ShaderUtil.GetComputeShaderMessages(_shader))
                 if (message.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)
@@ -167,7 +182,16 @@ namespace Game.Editor.WorldEditorV2.Data
                 _hydraulicResponse = new float[n]; _windResponse = new float[n]; _terraceResponse = new float[n];
                 _smoothResponse = new float[n]; _sharpenResponse = new float[n]; _terraceTargets = new float[n];
                 _terraceInfluence = new float[n];
-                _cachedResponses = new EdenMaterialResponse.Sample[n]; _nextResponses = new EdenMaterialResponse.Sample[n];
+                _cachedResponses = new EdenMaterialResponse.SurfaceSample[n];
+                _nextResponses = new EdenMaterialResponse.SurfaceSample[n];
+                if (_surfaceAware)
+                {
+                    _regolithThickness = new float[n];
+                    _soilHydraulic = new float[n];
+                    _soilWind = new float[n];
+                    _soilSmooth = new float[n];
+                    _surfaceResponse = new Vector4[capacity];
+                }
                 _cachedValid = new byte[n]; _nextValid = new byte[n];
                 _response = new Vector2[capacity];
                 _types = new byte[n]; _frozen = new byte[n]; _initial = new float[capacity]; _values = new float[capacity];
@@ -186,6 +210,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 _startsBuffers = new ComputeBuffer[DISPATCH_GROUP];
                 for (var i = 0; i < DISPATCH_GROUP; i++) _startsBuffers[i] = Allocate(BATCH, 8);
                 _responseBuffer = Allocate(capacity, 8);
+                if (_surfaceAware) _surfaceResponseBuffer = Allocate(capacity, 16);
                 _guard.Check("EDEN GPU workspace");
             }
             catch { Dispose(); if (SynchronizationFailed) SessionState.SetBool(ErosionMemoryGuard.SAFETY_FAULT, true); throw; }
@@ -315,55 +340,78 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private void BuildMaterialResponses()
         {
-            var grid=Input.Grid;
-            _activeResponses=0;
-            Array.Clear(_nextValid,0,_nextValid.Length);
-            for (var j=0;j<Side;j++)
+            var grid = Input.Grid;
+            var morphology = Input.Input.Input.Input.Morphology;
+            _activeResponses = 0;
+            Array.Clear(_nextValid, 0, _nextValid.Length);
+            for (var j = 0; j < Side; j++)
             {
-                if ((j&31)==0) _guard.Check("EDEN material sampling");
-                for (var i=0;i<Side;i++)
+                if ((j & 31) == 0) _guard.Check("EDEN material sampling");
+                for (var i = 0; i < Side; i++)
                 {
-                    var p=j*Side+i;
-                    if (_mobility[p]==0f)
+                    var p = j * Side + i;
+                    if (_mobility[p] == 0f)
                     {
-                        _hydraulicResponse[p]=_windResponse[p]=_terraceResponse[p]=
-                            _smoothResponse[p]=_sharpenResponse[p]=0f;
-                        _terraceTargets[p]=_baseline[p];
+                        _hydraulicResponse[p] = _windResponse[p] = _terraceResponse[p] =
+                            _smoothResponse[p] = _sharpenResponse[p] = 0f;
+                        _terraceTargets[p] = _baseline[p];
+                        if (_surfaceAware)
+                            _regolithThickness[p] = _soilHydraulic[p] = _soilWind[p] = _soilSmooth[p] = 0f;
                         continue;
                     }
 
-                    var gx=X+i; var gz=Z+j;
-                    var ox=gx-_cachedX; var oz=gz-_cachedZ;
-                    EdenMaterialResponse.Sample s;
-                    if (_hasResponseCache && (uint)ox<(uint)Side && (uint)oz<(uint)Side
-                        && _cachedValid[oz*Side+ox]!=0)
+                    var gx = X + i;
+                    var gz = Z + j;
+                    var ox = gx - _cachedX;
+                    var oz = gz - _cachedZ;
+                    EdenMaterialResponse.SurfaceSample sample;
+                    if (_hasResponseCache && (uint)ox < (uint)Side && (uint)oz < (uint)Side
+                        && _cachedValid[oz * Side + ox] != 0)
                     {
-                        s=_cachedResponses[oz*Side+ox];
+                        sample = _cachedResponses[oz * Side + ox];
                     }
                     else
                     {
-                        s=EdenMaterialResponse.At(_geology,_climate,Applied,
-                            grid.MinX+gx*(double)grid.Spacing,_baseline[p],
-                            grid.MinZ+gz*(double)grid.Spacing);
+                        var slope = _surfaceAware
+                            ? EdenMaterialResponse.SlopeAt(morphology, gx, gz, grid.Spacing) : 0d;
+                        sample = EdenMaterialResponse.SurfaceAt(_geology, _climate, Applied,
+                            grid.MinX + gx * (double)grid.Spacing, _baseline[p],
+                            grid.MinZ + gz * (double)grid.Spacing, slope);
                     }
-                    _nextResponses[p]=s;
-                    _nextValid[p]=1;
-                    _hydraulicResponse[p]=s.Hydraulic;
-                    _windResponse[p]=s.Wind;
-                    _terraceResponse[p]=s.Terrace;
-                    _smoothResponse[p]=s.Smooth;
-                    _sharpenResponse[p]=s.Sharpen;
-                    _terraceTargets[p]=s.TerraceTarget;
-                    if (s.Hydraulic>0f) _activeResponses|=HYDRAULIC_ACTIVE;
-                    if (s.Wind>0f) _activeResponses|=WIND_ACTIVE;
-                    if (s.Terrace>0f) _activeResponses|=TERRACE_ACTIVE;
-                    if (s.Smooth>0f) _activeResponses|=SMOOTH_ACTIVE;
-                    if (s.Sharpen>0f) _activeResponses|=SHARPEN_ACTIVE;
+
+                    _nextResponses[p] = sample;
+                    _nextValid[p] = 1;
+                    var s = sample.Bedrock;
+                    _hydraulicResponse[p] = s.Hydraulic;
+                    _windResponse[p] = s.Wind;
+                    _terraceResponse[p] = s.Terrace;
+                    _smoothResponse[p] = s.Smooth;
+                    _sharpenResponse[p] = s.Sharpen;
+                    _terraceTargets[p] = s.TerraceTarget;
+                    if (_surfaceAware)
+                    {
+                        _regolithThickness[p] = sample.Thickness;
+                        _soilHydraulic[p] = sample.Hydraulic;
+                        _soilWind[p] = sample.Wind;
+                        _soilSmooth[p] = sample.Smooth;
+                    }
+
+                    if (s.Hydraulic > 0f || _surfaceAware && sample.Hydraulic > 0f)
+                        _activeResponses |= HYDRAULIC_ACTIVE;
+                    if (s.Wind > 0f || _surfaceAware && sample.Wind > 0f)
+                        _activeResponses |= WIND_ACTIVE;
+                    if (s.Terrace > 0f) _activeResponses |= TERRACE_ACTIVE;
+                    if (s.Smooth > 0f || _surfaceAware && sample.Smooth > 0f)
+                        _activeResponses |= SMOOTH_ACTIVE;
+                    if (s.Sharpen > 0f) _activeResponses |= SHARPEN_ACTIVE;
                 }
             }
-            (_cachedResponses,_nextResponses)=(_nextResponses,_cachedResponses);
-            (_cachedValid,_nextValid)=(_nextValid,_cachedValid);
-            _cachedX=X; _cachedZ=Z; _hasResponseCache=true;
+
+            (_cachedResponses, _nextResponses) = (_nextResponses, _cachedResponses);
+            (_cachedValid, _nextValid) = (_nextValid, _cachedValid);
+            _cachedX = X;
+            _cachedZ = Z;
+            _hasResponseCache = true;
         }
 
         private static double Bilinear(float[] values, int width, double x, double z)
@@ -408,6 +456,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 EdenErosionSequence.Kernel.Sharpen => _sharpenResponse,
                 EdenErosionSequence.Kernel.TerraceSoften => _terraceInfluence,
                 _ => throw new InvalidOperationException("Unknown EDEN operation.")
+            };
+            var useSurface = _surfaceAware && pass.Operation != EdenErosionSequence.Kernel.TerraceSoften;
+            var soilResponse = pass.Operation switch
+            {
+                EdenErosionSequence.Kernel.Hydraulic => _soilHydraulic,
+                EdenErosionSequence.Kernel.Wind => _soilWind,
+                EdenErosionSequence.Kernel.Smooth => _soilSmooth,
+                _ => null
             };
             if ((pass.Operation == EdenErosionSequence.Kernel.Terrace
                 || pass.Operation == EdenErosionSequence.Kernel.TerraceSoften)
@@ -459,11 +515,22 @@ namespace Game.Editor.WorldEditorV2.Data
                             - _heightOrigin) / _heightScale)
                         : heading;
                     _response[p] = new Vector2(strength, secondary);
+                    if (useSurface)
+                    {
+                        var baseline = (float)((Bilinear(_baseline, Side, u, v) - _heightOrigin) / _heightScale);
+                        var thickness = mobility == 0f ? 0f
+                            : (float)Math.Clamp(Bilinear(_regolithThickness, Side, u, v), 0d,
+                                EdenMaterialResponse.MAX_REGOLITH_THICKNESS);
+                        var soil = mobility == 0f || soilResponse == null ? 0f
+                            : (float)Math.Clamp(Bilinear(soilResponse, Side, u, v), 0d, 1d);
+                        _surfaceResponse[p] = new Vector4(baseline, thickness, soil, 0f);
+                    }
                 }
             }
             _guard.Check("before EDEN upload");
             _heightA.SetData(_initial, 0, 0, n); _ruleBuffer.SetData(_rules, 0, 0, n);
             _responseBuffer.SetData(_response, 0, 0, n);
+            if (useSurface) _surfaceResponseBuffer.SetData(_surfaceResponse, 0, 0, n);
             _current = _heightA; _next = _heightB;
             _shader.SetInt("_Width", _res); _shader.SetInt("_Depth", _res); _shader.SetInt("_Count", n);
             _shader.SetFloat("_Spacing", (float)((Side - 1d) * Input.Grid.Spacing / (_res - 1)));
@@ -527,6 +594,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     _shader.SetBuffer(_particles,"_Height",_current);
                     _shader.SetBuffer(_particles,"_Rules",_ruleBuffer);
                     _shader.SetBuffer(_particles,"_Response",_responseBuffer);
+                    if (_surfaceAware)
+                        _shader.SetBuffer(_particles, "_SurfaceResponse", _surfaceResponseBuffer);
                     _shader.SetBuffer(_particles,"_Starts",starts);
                     _shader.SetBuffer(_particles,"_Accum",_accum);
                     _outstanding=_accum;
@@ -553,6 +622,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     _shader.SetBuffer(kernel,"_Rules",_ruleBuffer);
                     _shader.SetBuffer(kernel,"_Next",_next);
                     _shader.SetBuffer(kernel,"_Response",_responseBuffer);
+                    if (_surfaceAware && pass.Operation != EdenErosionSequence.Kernel.TerraceSoften)
+                        _shader.SetBuffer(kernel, "_SurfaceResponse", _surfaceResponseBuffer);
                     _outstanding=_next;
                     _shader.Dispatch(kernel,(_res+7)/8,(_res+7)/8,1);
                     _done++;
@@ -693,11 +764,14 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             Release(ref _accum); Release(ref _ruleBuffer); Release(ref _heightB); Release(ref _heightA);
             Release(ref _responseBuffer);
+            Release(ref _surfaceResponseBuffer);
             _outstanding = _current = _next = null; _baseline = _native = _previousPass = _lower = _upper = _mobility = _initial = _values = _sync = null;
             _types = _frozen = _hashScratch = _readScratch = _firstHash = null; _cellMobility = null; _datums = null;
             _rules = null; _starts = null; _intSync = null;
             _response = null; _hydraulicResponse = _windResponse = _terraceResponse = _smoothResponse = _sharpenResponse = _terraceTargets = null;
             _terraceInfluence = null;
+            _surfaceResponse = null;
+            _regolithThickness = _soilHydraulic = _soilWind = _soilSmooth = null;
             _cachedResponses = _nextResponses = null; _cachedValid = _nextValid = null;
         }
         private void Release(ref ComputeBuffer buffer)

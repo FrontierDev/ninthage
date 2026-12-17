@@ -11,6 +11,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private int _edenSelection = -1, _edenToken;
         private bool _edenPending, _edenDiagnostic, _edenDiagnosticRepeated, _edenPublished, _showEdenResult = true;
         private WorldEdenErosion.Settings _edenDraft = WorldEdenErosion.Settings.Default, _edenSettings, _edenGateSettings;
+        private bool _edenGateSurfaceAware;
         private WorldEdenErosion _worldEden;
         private Texture2D _edenPreview;
         private WorldEdenErosion.BuildOperation _edenBuild;
@@ -33,6 +34,18 @@ namespace Game.Editor.WorldEditorV2.UI
         private RegionalEdenErosion.Selection? _edenTestSelection;
         private RegionalEdenErosion.BuildOperation _edenTestBuild;
         private RegionalEdenErosion _edenTestResult;
+        private RegionalFloodplainErosion _floodplainErosion;
+        private string _floodplainErosionError;
+        private bool FloodplainErosionCurrent => EdenCurrent && _floodplainErosion != null
+            && ReferenceEquals(_floodplainErosion.Input, _worldEden);
+        private Texture2D[] _edenSurfaceViews;
+        private string _edenSurfaceParent;
+        private RegionalEdenErosion.Selection _edenSurfaceSelection;
+        private WorldEdenErosion.Settings _edenSurfaceSettings;
+        private int _edenSurfaceView;
+        private string _edenSurfaceError;
+        private static readonly string[] EDEN_SURFACE_VIEWS =
+            { "Regolith thickness (0–12 m)", "Initial exposed bedrock (0–100%)", "Initial hydraulic response (0–1)" };
         private bool EdenTestCurrent => _edenTestResult != null && EdenParentKey != null
             && ReferenceEquals(_edenTestResult.Input, _worldRefinement) && _edenTestResult.ParentKey == EdenParentKey;
         private string EdenProgress => _edenDiagnostic ? "Automatic safety preflight: " + _edenRun.ProgressText
@@ -84,7 +97,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 return;
             }
 
-            var needsPreflight=!EdenGateMatches;
+            var surfaceAware = test.HasValue;
+            var needsPreflight = !EdenGateMatches || _edenGateSurfaceAware != surfaceAware;
             if (needsPreflight) ClearEdenGate();
             _edenInput=_worldRefinement;
             _edenSettings=_edenDraft;
@@ -118,8 +132,8 @@ namespace Game.Editor.WorldEditorV2.UI
 
                 if (needsPreflight)
                 {
-                    _edenRun=new NativeEdenErosion(_edenInput,_edenSettings.Solver,
-                        layout.Side,_edenGuard,geology,climate);
+                    _edenRun = new NativeEdenErosion(_edenInput, _edenSettings.Solver,
+                        layout.Side, _edenGuard, geology, climate, surfaceAware);
                     int x,z;
                     if (test.HasValue) test.Value.GetOrigin(test.Value.Count/2,out x,out z);
                     else layout.GetOrigin((long)(layout.CountZ/2)*layout.CountX+layout.CountX/2,out x,out z);
@@ -192,6 +206,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     EnsureEdenDocumentsUnchanged(); _edenGateParent = _edenRunParent;
                     _edenGateInput = _edenInput; _edenGateSettings = _edenSettings; _edenGateDevice = SystemInfo.graphicsDeviceType;
                     _edenGateDeviceName = SystemInfo.graphicsDeviceName;
+                    _edenGateSurfaceAware = _edenTestSelection.HasValue;
                     _edenReport += "\nAutomatic preflight passed: " + report
                         + $"\nPreflight GPU {_edenRun.GpuBytes / (double)ErosionMemoryGuard.MIB:F1} MiB, buffers {_edenRun.CreatedBuffers}.";
                     _edenRun = null;
@@ -279,6 +294,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 _edenPublished = true;
                 var old = _worldEden; var oldPreview = _edenPreview;
                 _worldEden = result; _edenPreview = preview; result = null; preview = null;
+                ReleaseFloodplainErosion();
                 if (_nativeTerracePreview != null && _nativeTerracePreview.IsEden) CloseNativeTerracePreview();
                 _edenError = null; _edenStatus = "Saved"; _showEdenResult = true;
                 old?.Dispose(); if (oldPreview != null) DestroyImmediate(oldPreview);
@@ -316,11 +332,13 @@ namespace Game.Editor.WorldEditorV2.UI
         private void CancelEden(string reason) { if (_edenPending || _edenRun != null || _edenBuild != null || _edenTestBuild != null || _edenGuard != null) EndEden(reason, true); }
         private void StopEdenForReload() => CancelEden("Assembly reload");
         private void ErosionPlayModeChanged(PlayModeStateChange state)
-        { if (state == PlayModeStateChange.ExitingEditMode) { CancelEden("Leaving edit mode"); ClearEdenGate(); if (_nativeTerracePreview != null && _nativeTerracePreview.IsEdenTest) CloseNativeTerracePreview(); _edenTestResult = null; } }
+        { if (state == PlayModeStateChange.ExitingEditMode) { CancelEden("Leaving edit mode"); ClearEdenGate(); ReleaseFloodplainErosion(); ReleaseEdenSurfaceViews(); if (_nativeTerracePreview != null && _nativeTerracePreview.IsEdenTest) CloseNativeTerracePreview(); _edenTestResult = null; } }
 
         private void ReleaseWorldEden()
         {
             CancelEden("EDEN input released"); ClearEdenGate();
+            ReleaseFloodplainErosion();
+            ReleaseEdenSurfaceViews();
             if (_nativeTerracePreview != null && _nativeTerracePreview.IsEden) CloseNativeTerracePreview();
             _edenTestResult = null;
             _worldEden?.Dispose(); _worldEden = null; if (_edenPreview != null) DestroyImmediate(_edenPreview);
@@ -353,6 +371,249 @@ namespace Game.Editor.WorldEditorV2.UI
             var cx = Math.Min(m.Width - 1, (int)Math.Floor((x - g.MinX) / TerrainMorphology.CELL_SIZE));
             var cz = Math.Min(m.Depth - 1, (int)Math.Floor((z - g.MinZ) / TerrainMorphology.CELL_SIZE));
             _edenSelection = cz * m.Width + cx; Repaint();
+        }
+
+        private void ReleaseEdenSurfaceViews()
+        {
+            DestroyDrainageViews(_edenSurfaceViews);
+            _edenSurfaceViews = null;
+            _edenSurfaceParent = null;
+            _edenSurfaceError = null;
+            _edenSurfaceView = 0;
+        }
+
+        private void BuildEdenSurfaceViews(RegionalEdenErosion.Selection selection)
+        {
+            if (IsBusy || EdenParentKey == null || EditorApplication.isPlayingOrWillChangePlaymode)
+                return;
+
+            Texture2D[] views = null;
+            try
+            {
+                var parent = EdenParentKey;
+                var input = _worldRefinement;
+                var settings = _edenDraft;
+                _featureDocument.EnsureUnchangedForTreatment();
+                _treatmentOverrides.EnsureUnchanged();
+                EnsureEdenDocumentsUnchanged();
+                using var guard = new ErosionMemoryGuard(64L * ErosionMemoryGuard.MIB, 0L);
+                var grid = input.Grid;
+                var morphology = input.Input.Input.Input.Morphology;
+                var geology = new GeologyField(_geologyApplied, calibrateErosion: true);
+                var climate = AppliedEnvironment;
+                var side = selection.Side;
+                var n = checked(side * side);
+                var heights = new float[n];
+                var types = new byte[n];
+                grid.ReadRegion(selection.X, selection.Z, side, side, heights, types);
+                var pixels = new[] { new Color32[n], new Color32[n], new Color32[n] };
+                var low = new Color32(38, 48, 62, 255);
+                var high = new Color32(252, 206, 82, 255);
+
+                for (var j = 0; j < side; j++)
+                {
+                    if ((j & 7) == 0)
+                    {
+                        guard.Check("EDEN surface preview");
+                        if (EditorUtility.DisplayCancelableProgressBar("EDEN surface material",
+                            "Sample regolith and bedrock", j / (float)side))
+                            throw new OperationCanceledException("Surface material preview canceled.");
+                    }
+                    var gz = selection.Z + j;
+                    for (var i = 0; i < side; i++)
+                    {
+                        var p = j * side + i;
+                        if (types[p] != CoastlineConditionedFields.LAND) continue;
+                        var gx = selection.X + i;
+                        var slope = EdenMaterialResponse.SlopeAt(morphology, gx, gz, grid.Spacing);
+                        var s = EdenMaterialResponse.SurfaceAt(geology, climate, settings.Solver,
+                            grid.MinX + gx * (double)grid.Spacing, heights[p],
+                            grid.MinZ + gz * (double)grid.Spacing, slope);
+                        var cover = EdenMaterialResponse.CoverAt(s.Thickness, 0d);
+                        pixels[0][p] = Color32.Lerp(low, high, s.Thickness / EdenMaterialResponse.MAX_REGOLITH_THICKNESS);
+                        pixels[1][p] = Color32.Lerp(low, high, 1f - cover);
+                        pixels[2][p] = Color32.Lerp(low, high, Mathf.Lerp(s.Bedrock.Hydraulic, s.Hydraulic, cover));
+                    }
+                }
+                guard.Check("before EDEN surface preview textures");
+                views = CreateDerivedViews(pixels, side, side);
+                guard.Check("after EDEN surface preview textures");
+                _featureDocument.EnsureUnchangedForTreatment();
+                _treatmentOverrides.EnsureUnchanged();
+                EnsureEdenDocumentsUnchanged();
+                if (parent != EdenParentKey || !ReferenceEquals(input, _worldRefinement)
+                    || !settings.Equals(_edenDraft)
+                    || EditorApplication.isPlayingOrWillChangePlaymode)
+                    throw new OperationCanceledException("Surface material input changed.");
+
+                ReleaseEdenSurfaceViews();
+                _edenSurfaceViews = views;
+                views = null;
+                _edenSurfaceParent = parent;
+                _edenSurfaceSelection = selection;
+                _edenSurfaceSettings = settings;
+            }
+            catch (Exception e) { _edenSurfaceError = e.Message; }
+            finally
+            {
+                DestroyDrainageViews(views);
+                EditorUtility.ClearProgressBar();
+                Repaint();
+            }
+        }
+
+        private void DrawEdenSurfaceViews(RegionalEdenErosion.Selection? selection)
+        {
+            if (_edenSurfaceViews != null && (!selection.HasValue
+                || _edenSurfaceParent != EdenParentKey
+                || _edenSurfaceSelection.Cell != selection.Value.Cell
+                || _edenSurfaceSelection.Extent != selection.Value.Extent
+                || !_edenSurfaceSettings.Equals(_edenDraft)))
+                ReleaseEdenSurfaceViews();
+
+            DrawInspectorHeading("Surface material review");
+            using (new EditorGUI.DisabledScope(IsBusy || !selection.HasValue
+                || EditorApplication.isPlayingOrWillChangePlaymode))
+                if (GUILayout.Button("Review selected surface material") && selection.HasValue)
+                    BuildEdenSurfaceViews(selection.Value);
+
+            if (!string.IsNullOrEmpty(_edenSurfaceError))
+                EditorGUILayout.HelpBox(_edenSurfaceError, MessageType.Warning);
+            if (_edenSurfaceViews == null) return;
+
+            _edenSurfaceView = EditorGUILayout.Popup(_edenSurfaceView, EDEN_SURFACE_VIEWS);
+            var width = Mathf.Max(1f, _inspectorContentWidth);
+            var rect = GUILayoutUtility.GetRect(width, width, GUILayout.Width(width));
+            GUI.DrawTexture(rect, _edenSurfaceViews[_edenSurfaceView], ScaleMode.ScaleToFit, true);
+            EditorGUILayout.LabelField("North at top (+Z). Dark = low, yellow = high; transparent = water. "
+                + "Thickness and response are analytical estimates before erosion. "
+                + "Hydraulic response includes the strength control and climate but not terrain mobility/protection.",
+                EditorStyles.wordWrappedMiniLabel);
+        }
+
+        private void ReleaseFloodplainErosion()
+        {
+            if (_nativeTerracePreview != null && _nativeTerracePreview.IsFloodplain)
+                CloseNativeTerracePreview();
+            _floodplainErosion = null;
+            _floodplainErosionError = null;
+        }
+
+        private void BuildFloodplainErosion(RegionalEdenErosion.Selection selection)
+        {
+            if (IsBusy || !EdenCurrent || EditorApplication.isPlayingOrWillChangePlaymode)
+                return;
+            if (SessionState.GetBool(ErosionMemoryGuard.SAFETY_FAULT, false))
+            {
+                _floodplainErosionError = "Erosion safety fault: restart the editor before retrying.";
+                Repaint();
+                return;
+            }
+
+            ErosionMemoryGuard guard = null;
+            try
+            {
+                var input = _worldEden;
+                _featureDocument.EnsureUnchangedForTreatment();
+                _treatmentOverrides.EnsureUnchanged();
+                EnsureEdenDocumentsUnchanged();
+                guard = new ErosionMemoryGuard(RegionalFloodplainErosion.EstimateWorkspace(input, selection), 0L);
+                _viewport?.CancelInteraction();
+                var result = RegionalFloodplainErosion.Build(input, selection, guard);
+                guard.Check("Floodplain result ready");
+                _featureDocument.EnsureUnchangedForTreatment();
+                _treatmentOverrides.EnsureUnchanged();
+                EnsureEdenDocumentsUnchanged();
+                if (!EdenCurrent || !ReferenceEquals(input, _worldEden)
+                    || EditorApplication.isPlayingOrWillChangePlaymode)
+                    throw new OperationCanceledException("Floodplain input changed.");
+
+                ReleaseFloodplainErosion();
+                _floodplainErosion = result;
+            }
+            catch (Exception e)
+            {
+                if (guard != null && guard.RuntimeFault)
+                    SessionState.SetBool(ErosionMemoryGuard.SAFETY_FAULT, true);
+                _floodplainErosionError = e.Message;
+            }
+            finally
+            {
+                guard?.Dispose();
+                EditorUtility.ClearProgressBar();
+                Repaint();
+            }
+        }
+
+        private void InspectFloodplainErosion()
+        {
+            if (IsBusy || !FloodplainErosionCurrent || EditorApplication.isPlayingOrWillChangePlaymode)
+                return;
+            if (SessionState.GetBool(ErosionMemoryGuard.SAFETY_FAULT, false)) return;
+            ErosionMemoryGuard guard = null;
+            NativeTerracePreviewWindow preview = null;
+            try
+            {
+                var result = _floodplainErosion;
+                guard = new ErosionMemoryGuard(checked(200L * result.Side * result.Side
+                    + 16L * ErosionMemoryGuard.MIB), 0L);
+                CloseNativeTerracePreview();
+                preview = NativeTerracePreviewWindow.OpenFloodplain(this, result,
+                    () => this != null && FloodplainErosionCurrent
+                        && ReferenceEquals(result, _floodplainErosion)
+                        && !EditorApplication.isPlayingOrWillChangePlaymode);
+                guard.Check("Floodplain preview ready");
+                _nativeTerracePreview = preview;
+                preview = null;
+                _floodplainErosionError = null;
+            }
+            catch (Exception e)
+            {
+                if (guard != null && guard.RuntimeFault)
+                    SessionState.SetBool(ErosionMemoryGuard.SAFETY_FAULT, true);
+                _floodplainErosionError = e.Message;
+            }
+            finally
+            {
+                if (preview != null) preview.Close();
+                guard?.Dispose();
+                Repaint();
+            }
+        }
+
+        private void DrawFloodplainErosionControls(RegionalEdenErosion.Selection? selection)
+        {
+            DrawInspectorHeading("Floodplain erosion test");
+            EditorGUILayout.LabelField($"Lowering only inside the connected {TerrainContours.FLOODPLAIN_POSITION:F2} floodplain, "
+                + "using the saved world EDEN elevations. No river channel, fill, or world checkpoint change.",
+                EditorStyles.wordWrappedLabel);
+            if (!EdenCurrent)
+                EditorGUILayout.HelpBox("A current saved world EDEN result is required.", MessageType.Info);
+            using (new EditorGUI.DisabledScope(IsBusy || !EdenCurrent || !selection.HasValue
+                || SessionState.GetBool(ErosionMemoryGuard.SAFETY_FAULT, false)
+                || EditorApplication.isPlayingOrWillChangePlaymode))
+            {
+                if (GUILayout.Button("Run selected floodplain erosion") && selection.HasValue)
+                    BuildFloodplainErosion(selection.Value);
+            }
+
+            if (!string.IsNullOrEmpty(_floodplainErosionError))
+                EditorGUILayout.HelpBox(_floodplainErosionError, MessageType.Warning);
+            if (!FloodplainErosionCurrent) return;
+            var r = _floodplainErosion;
+            DrawInspectorMetric("Last floodplain test", $"Cell {r.Cell}; {r.Extent} m; {r.Seconds:F1}s");
+            DrawInspectorMetric("Footprint / eligible / changed",
+                $"{r.FootprintSamples:N0} / {r.EligibleSamples:N0} / {r.ChangedSamples:N0}");
+            DrawInspectorMetric("Mean / maximum cut", $"{r.MeanCut:F2} / {r.MaximumCut:F2} m");
+            DrawInspectorMetric("Limited ceiling samples", $"{r.LimitedSamples:N0}");
+            DrawInspectorMetric("Interior grade violations",
+                $"{r.BeforeGradeViolations:N0} → {r.AfterGradeViolations:N0} / {r.GradeEdges:N0}");
+            EditorGUILayout.LabelField("Grade checks use interior D8 edges (4% maximum descent, no uphill). "
+                + "Caps and protected or narrow margins can prevent the target ceiling; "
+                + "this is not a certified continuous water surface.", EditorStyles.wordWrappedMiniLabel);
+            using (new EditorGUI.DisabledScope(IsBusy || EditorApplication.isPlayingOrWillChangePlaymode
+                || SessionState.GetBool(ErosionMemoryGuard.SAFETY_FAULT, false)))
+                if (GUILayout.Button("Inspect floodplain erosion in 3D")) InspectFloodplainErosion();
         }
 
         private void DrawEdenControls()
@@ -455,7 +716,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
             }
             using (new EditorGUI.DisabledScope(IsBusy || !test.HasValue || SessionState.GetBool(ErosionMemoryGuard.SAFETY_FAULT, false)))
-                if (GUILayout.Button("Run selected region")) StartEden(test);
+                if (GUILayout.Button("Run surface-aware regional test")) StartEden(test);
+            DrawEdenSurfaceViews(test);
             if (EdenTestCurrent)
             {
                 var result = _edenTestResult;
@@ -465,11 +727,14 @@ namespace Game.Editor.WorldEditorV2.UI
                 using (new EditorGUI.DisabledScope(IsBusy))
                     if (GUILayout.Button("Inspect last regional test in 3D")) InspectEdenTest();
             }
-            EditorGUILayout.LabelField("Regional tests use the full production sequence and overlap blending. No world checkpoint is changed.", EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.LabelField("Regional tests use the surface-aware material model with the existing EDEN sequence and overlap blending. "
+                + "The saved world EDEN result and world rebuild still use the legacy bedrock model until this trial is accepted.",
+                EditorStyles.wordWrappedMiniLabel);
+            DrawFloodplainErosionControls(test);
 
             using (new EditorGUI.DisabledScope(IsBusy || !valid || !diskValid || SessionState.GetBool(ErosionMemoryGuard.SAFETY_FAULT, false)))
             {
-                if (GUILayout.Button("Apply / Rebuild world EDEN erosion")) StartEden();
+                if (GUILayout.Button("Apply / Rebuild world EDEN erosion (legacy)")) StartEden();
             }
             if (_edenPending)
             {
@@ -495,7 +760,11 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawEdenDiagnostics()
         {
             DrawInspectorHeading("EDEN diagnostics");
-            EditorGUILayout.LabelField(EdenGateMatches ? "Safety preflight passed for current inputs/settings." : "Safety preflight will run automatically when erosion starts.", EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField(EdenGateMatches
+                ? (_edenGateSurfaceAware ? "Safety preflight passed for regional surface-aware erosion."
+                    : "Safety preflight passed for legacy world erosion.")
+                : "Safety preflight will run automatically when erosion starts.",
+                EditorStyles.wordWrappedLabel);
             if (EdenCurrent)
             {
                 var r = _worldEden;
