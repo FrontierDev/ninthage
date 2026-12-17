@@ -780,7 +780,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         internal Region[] LabelRegions(byte[] classes, float[] centreHeights, int width, int depth,
-            int[] labels, int[] queue, double progressStart, double progressEnd,
+            int[] labels, Queue<int> queue, double progressStart, double progressEnd,
             out int[] counts, out int[] largest, out long[] areaUnits, out long[] largestAreaUnits)
         {
             var kinds = (int)Landform.CoastalLowland + 1;
@@ -790,10 +790,13 @@ namespace Game.Editor.WorldEditorV2.Data
             largestAreaUnits = new long[kinds];
             var regions = new List<Region>();
             var n = classes.Length;
+            queue.Clear();
+
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0)
-                    Progress("Label landform regions", progressStart + (progressEnd - progressStart) * i / n);
+                    Progress("Label landform regions",
+                        progressStart + (progressEnd - progressStart) * i / n);
                 var kind = classes[i];
                 counts[kind]++;
                 areaUnits[kind] += _landUnits[i];
@@ -803,8 +806,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
                 var id = regions.Count + 1;
                 var head = 0;
-                var tail = 0;
-                queue[tail++] = i;
+                var cells = 1;
+                queue.Enqueue(i);
                 labels[i] = id;
                 var minX = width;
                 var minZ = depth;
@@ -813,11 +816,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 var min = float.PositiveInfinity;
                 var max = float.NegativeInfinity;
                 long units = 0;
-                while (head < tail)
+
+                while (queue.Count > 0)
                 {
                     if ((head & 65535) == 0)
-                        Progress("Label landform regions", progressStart + (progressEnd - progressStart) * i / n);
-                    var j = queue[head++];
+                        Progress("Label landform regions",
+                            progressStart + (progressEnd - progressStart) * i / n);
+                    var j = queue.Dequeue();
+                    head++;
                     var x = j % width;
                     var z = j / width;
                     units += _landUnits[j];
@@ -833,7 +839,8 @@ namespace Game.Editor.WorldEditorV2.Data
                         if (labels[index] != 0 || classes[index] != kind
                             || !CanConnect(j, index, direction)) return;
                         labels[index] = id;
-                        queue[tail++] = index;
+                        queue.Enqueue(index);
+                        cells++;
                     }
                     if (x + 1 < width) Add(j + 1, 0);
                     if (z + 1 < depth) Add(j + width, 1);
@@ -841,9 +848,9 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (z > 0) Add(j - width, 3);
                 }
 
-                largest[kind] = Math.Max(largest[kind], tail);
+                largest[kind] = Math.Max(largest[kind], cells);
                 largestAreaUnits[kind] = Math.Max(largestAreaUnits[kind], units);
-                regions.Add(new Region(id, (Landform)kind, tail,
+                regions.Add(new Region(id, (Landform)kind, cells,
                     minX, minZ, maxX, maxZ, min, max, units));
             }
             return regions.ToArray();
@@ -938,7 +945,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
 
             data._regions = data.LabelRegions(data._classes, data._height, w, d,
-                data._labels, new int[n], 0.80d, 0.94d,
+                data._labels, new Queue<int>(Math.Min(n, 4096)), 0.80d, 0.94d,
                 out var counts, out var largest, out var areaUnits, out var largestAreaUnits);
             data._counts = counts;
             data._largest = largest;

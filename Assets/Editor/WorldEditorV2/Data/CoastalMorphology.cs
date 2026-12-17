@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using UnityEditor;
@@ -327,7 +328,8 @@ namespace Game.Editor.WorldEditorV2.Data
             Array.Sort(crossings, (a, b) => { var c = a.Bin.CompareTo(b.Bin); return c != 0 ? c : a.ID.CompareTo(b.ID); });
             var classes = new byte[n]; var heights = new float[n]; var frontage = new byte[n]; var kinds = new byte[n]; Array.Fill(kinds, (byte)255);
             var crossing = new int[n]; var frontageCrossing = new int[n]; var mouth = new int[n]; var mouthArea = new uint[n];
-            var mouthFrontage = new int[n]; var mouthCrossing = new int[n]; var labels = new int[n]; var queue = new int[n];
+            var mouthFrontage = new int[n]; var mouthCrossing = new int[n]; var labels = new int[n];
+            var queue = new Queue<int>(Math.Min(n, 4096));
             var inlandDatum = new float[n];
             Array.Fill(inlandDatum, float.NaN);
             var inlandKind = new byte[n];
@@ -404,7 +406,8 @@ namespace Game.Editor.WorldEditorV2.Data
             void March(byte kind, bool observed)
             {
                 Array.Clear(seen, 0, n);
-                var head = 0; var tail = 0;
+                queue.Clear();
+                var head = 0;
                 var maxSteps = settings.Width(kind) / TerrainMorphology.CELL_SIZE;
                 var bestSeed = observed ? observedSeed : targetSeed;
                 var bestSteps = observed ? observedSteps : targetSteps;
@@ -415,12 +418,13 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (!IsShore(i) || ShoreKind(i) != kind || !source.GetCell(i).HasConnectedLand
                         || source.GetCell(i).LandUnits == 0
                         || observed && (!AssignedTarget(i) || !ObservedEligible(i, i, kind))) continue;
-                    seen[i] = 1; owner[i] = i; queue[tail++] = i;
+                    seen[i] = 1; owner[i] = i; queue.Enqueue(i);
                 }
-                while (head < tail)
+                while (queue.Count > 0)
                 {
                     if ((head & 65535) == 0) Progress("Grow bounded coastal belts", .39d);
-                    var i = queue[head++];
+                    var i = queue.Dequeue();
+                    head++;
                     var seed = owner[i]; var steps = seen[i];
                     if (bestSeed[i] == 0 || steps < bestSteps[i]
                         || steps == bestSteps[i] && seed + 1 < bestSeed[i])
@@ -435,7 +439,7 @@ namespace Game.Editor.WorldEditorV2.Data
                             || observed && kind == INLAND_TARGET && float.IsFinite(source.InlandShoreHeightAt(j))
                                 && inlandKind[j] == (byte)InlandShoreKind.SteepOrUnresolved
                             || observed && (!AssignedTarget(j) || !ObservedEligible(j, seed, kind))) return;
-                        seen[j] = (ushort)(steps + 1); owner[j] = seed; queue[tail++] = j;
+                        seen[j] = (ushort)(steps + 1); owner[j] = seed; queue.Enqueue(j);
                     }
                     if (x + 1 < w) Add(i + 1, 0);
                     if (z + 1 < d) Add(i + w, 1);
