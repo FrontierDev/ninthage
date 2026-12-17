@@ -32,7 +32,6 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal const int MAX_RESOLUTION = 1025, BATCH = 256;
         private const int DISPATCH_GROUP = 4;
-        private const double PROTECTION_TAPER_METRES = 32d;
         internal int X { get; private set; }
         internal int Z { get; private set; }
         internal readonly int Side;
@@ -73,12 +72,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int TERRACE_SOFTEN_ACTIVE = 32;
         private bool _diagnostic;
         private readonly Stopwatch _watch = new();
-        private readonly NativeTerraceSurface _surface;
         private readonly float _heightOrigin, _heightScale;
         private float[] _baseline, _native, _previousPass, _lower, _upper, _mobility, _initial, _values, _sync;
-        private byte[] _types, _frozen, _hashScratch, _readScratch;
-        private float[] _cellMobility;
-        private double[] _datums;
+        private byte[] _types, _hashScratch, _readScratch;
         private Vector4[] _rules;
         private Vector2Int[] _starts;
         private int[] _intSync;
@@ -116,7 +112,7 @@ namespace Game.Editor.WorldEditorV2.Data
             gpu = checked(36L * capacity + 8L * BATCH * DISPATCH_GROUP
                 + (surfaceAware ? 16L * capacity : 0L));
             total = checked(gpu + 32L * capacity + 8L * BATCH + 100L * samples
-                + 12L * (side + 10) * (side + 10) + 192L * samples + 9L * samples
+                + 192L * samples + 9L * samples
                 + 4096L + 2 * ErosionMemoryGuard.MIB + 4096L + 4L * samples + 64L
                 + 32L * samples
                 + (surfaceAware ? 16L * capacity + 16L * samples : 0L));
@@ -140,7 +136,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var k = input.Input.Input.Input.Morphology.CellSize / grid.Spacing;
             if (side < 2 || side > 513 || side > grid.Width || side > grid.Depth || (side - 1) % k != 0)
                 throw new ArgumentOutOfRangeException(nameof(side));
-            Side = side; _surface = new NativeTerraceSurface(input.Input);
+            Side = side;
             var origin = (double)grid.MinElevation;
             var scale = Math.Max(1d, Math.Max((double)grid.MaxElevation - origin, Math.Max(settings.MaximumLowering, settings.MaximumRaising)));
             _heightOrigin = (float)origin; _heightScale = (float)scale;
@@ -195,15 +191,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 _cachedValid = new byte[n]; _nextValid = new byte[n];
                 _response = new Vector2[capacity];
-                _types = new byte[n]; _frozen = new byte[n]; _initial = new float[capacity]; _values = new float[capacity];
+                _types = new byte[n]; _initial = new float[capacity]; _values = new float[capacity];
                 _rules = new Vector4[capacity]; _starts = new Vector2Int[BATCH]; _sync = new float[1]; _intSync = new int[1];
                 _hashScratch = new byte[MAX_RESOLUTION * sizeof(float)];
                 _readScratch = new byte[ResampledHeightfields.BLOCK_SIZE * sizeof(float)];
-                var analysisSize = input.Input.Input.Input.Morphology.CellSize;
-                var protectionRadius = Math.Max(2, (int)Math.Ceiling(PROTECTION_TAPER_METRES / analysisSize) + 1);
-                var protectionSide = checked(side + 2 * protectionRadius);
-                _cellMobility = new float[checked(protectionSide * protectionSide)];
-                _datums = new double[_cellMobility.Length];
                 _guard.Check("EDEN CPU workspace");
                 ComputeBuffer Allocate(int count, int stride)
                 {
@@ -233,8 +224,7 @@ namespace Game.Editor.WorldEditorV2.Data
             _guard.Check("EDEN region");
             grid.ReadRegionInto(X, Z, Side, Side, _baseline, _types, _readScratch);
             Array.Copy(_baseline, _native, _baseline.Length);
-            Array.Clear(_frozen, 0, _frozen.Length);
-            BuildProtection();
+            BuildErosionBounds();
             BuildMaterialResponses();
             _phase = Phase.Ready;
             _guard.Check("EDEN region prepared");
@@ -274,78 +264,31 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         private static double Smooth01(double t) { t = Math.Clamp(t, 0d, 1d); return t * t * (3d - 2d * t); }
-        private void BuildProtection()
+        private void BuildErosionBounds()
         {
-            var grid = Input.Grid; var proposal = Input.Input; var expansion = proposal.Input;
-            var contours = expansion.Input; var m = contours.Morphology; var surface = _surface;
-            var k = m.CellSize / grid.Spacing;
-            var searchRadius = Math.Max(2, (int)Math.Ceiling(PROTECTION_TAPER_METRES / m.CellSize) + 1);
-            var minX = Math.Max(0, X / k - searchRadius);
-            var minZ = Math.Max(0, Z / k - searchRadius);
-            var maxX = Math.Min(m.Width - 1, (X + Side - 1) / k + searchRadius);
-            var maxZ = Math.Min(m.Depth - 1, (Z + Side - 1) / k + searchRadius);
-            var cw = maxX - minX + 1; var mobility = _cellMobility; var datums = _datums;
-            int Cell(int x, int z) => (z - minZ) * cw + x - minX;
-            for (var z = minZ; z <= maxZ; z++) for (var x = minX; x <= maxX; x++)
-            {
-                var i = z * m.Width + x; var b = m.GetCell(i); var protection = expansion.ProtectionAt(i);
-                var flags = ValleyExpansionPotential.Protection.Drainage | ValleyExpansionPotential.Protection.Ridge | ValleyExpansionPotential.Protection.Shoreline;
-                var fixedBed = !b.HasConnectedLand || b.IsMixed || b.LandUnits == 0 || !float.IsFinite(b.MeanHeight)
-                    || b.Kind == TerrainMorphology.Landform.Uncertain || b.Kind == TerrainMorphology.Landform.CoastalLowland
-                    || (protection & flags) != 0 || proposal.PlannedAt(i) || proposal.WidthBeforeAt(i) || proposal.WidthAfterAt(i)
-                    || proposal.CoastalReachAt(i) || contours.Coast.GentleTargetAt(i) || surface.IsNativeFloorAt(i);
-                mobility[Cell(x, z)] = fixedBed ? 0f : b.Kind switch {
-                    TerrainMorphology.Landform.SteepSlope => 1f, TerrainMorphology.Landform.ValleySide => .8f,
-                    TerrainMorphology.Landform.RollingSlope => .5f, TerrainMorphology.Landform.ElevatedBench => .25f,
-                    TerrainMorphology.Landform.ValleyLowland => .1f, TerrainMorphology.Landform.Plain => .1f,
-                    TerrainMorphology.Landform.RidgeOrSummit => .35f, _ => 0f };
-                datums[Cell(x, z)] = proposal.DatumAt(i);
-            }
+            var grid = Input.Grid;
             var land = CoastlineConditionedFields.LAND;
-            void Triangle(int r, int a, int b)
+            for (var j = 0; j < Side; j++)
+            for (var i = 0; i < Side; i++)
             {
-                var fixedTriangle = _types[r] != land || _types[a] != land || _types[b] != land;
-                if (!fixedTriangle)
-                {
-                    var dx = ((double)_baseline[a] - _baseline[r]) / grid.Spacing;
-                    var dz = ((double)_baseline[b] - _baseline[r]) / grid.Spacing;
-                    fixedTriangle = 100d * Math.Sqrt(dx * dx + dz * dz) <= expansion.GradePercent;
-                }
-                if (fixedTriangle) _frozen[r] = _frozen[a] = _frozen[b] = 1;
-            }
-            for (var j = 0; j < Side - 1; j++) for (var i = 0; i < Side - 1; i++)
-            { var a = j * Side + i; var b = a + 1; var c = a + Side; Triangle(a, b, c); Triangle(c + 1, c, b); }
-            for (var j = 0; j < Side; j++) for (var i = 0; i < Side; i++)
-            {
-                var p = j * Side + i; var h = _baseline[p];
-                if (!float.IsFinite(h)) throw new InvalidOperationException("Nonfinite EDEN input height.");
-                var gx = X + i; var gz = Z + j; var ox = Math.Min(gx / k, m.Width - 1); var oz = Math.Min(gz / k, m.Depth - 1);
-                var x0 = gx > 0 && gx % k == 0 ? Math.Min(gx / k - 1, ox) : ox;
-                var z0 = gz > 0 && gz % k == 0 ? Math.Min(gz / k - 1, oz) : oz;
-                double amount = _frozen[p] == 0 && _types[p] == land ? 1d : 0d; var datum = double.NegativeInfinity;
-                for (var cz = z0; cz <= oz; cz++) for (var cx = x0; cx <= ox; cx++)
-                { var c = Cell(cx, cz); amount = Math.Min(amount, mobility[c]); datum = Math.Max(datum, datums[c]); }
-                if (amount > 0d)
-                {
-                    var wx = gx * (double)grid.Spacing; var wz = gz * (double)grid.Spacing;
-                    for (var cz = Math.Max(0, oz - searchRadius); cz <= Math.Min(m.Depth - 1, oz + searchRadius); cz++)
-                    for (var cx = Math.Max(0, ox - searchRadius); cx <= Math.Min(m.Width - 1, ox + searchRadius); cx++)
-                    {
-                        if (mobility[Cell(cx, cz)] != 0f) continue;
-                        var dx = Math.Max(Math.Max(cx * (double)m.CellSize - wx, 0d),
-                            wx - (cx + 1d) * m.CellSize);
-                        var dz = Math.Max(Math.Max(cz * (double)m.CellSize - wz, 0d),
-                            wz - (cz + 1d) * m.CellSize);
-                        var distance = Math.Sqrt(dx * dx + dz * dz);
-                        if (distance <= PROTECTION_TAPER_METRES)
-                            amount = Math.Min(amount, Smooth01(distance / PROTECTION_TAPER_METRES));
-                    }
-                }
-                amount *= Smooth01(Math.Min(Math.Min(i, j), Math.Min(Side - 1 - i, Side - 1 - j)) * (double)grid.Spacing / Math.Max(32, 4 * grid.Spacing));
+                var p = j * Side + i;
+                var h = _baseline[p];
+                if (!float.IsFinite(h))
+                    throw new InvalidOperationException("Nonfinite EDEN input height.");
+
+                var amount = _types[p] == land
+                    ? Smooth01(Math.Min(Math.Min(i, j),
+                        Math.Min(Side - 1 - i, Side - 1 - j))
+                        * (double)grid.Spacing / Math.Max(32, 4 * grid.Spacing))
+                    : 0d;
+
                 _mobility[p] = (float)amount;
-                _lower[p] = amount == 0d ? h : (float)Math.Max(h - Applied.MaximumLowering * amount, Math.Min(h, datum));
-                _upper[p] = amount == 0d ? h : (float)(h + Applied.MaximumRaising * amount);
-                if (!float.IsFinite(_lower[p]) || !float.IsFinite(_upper[p])) throw new InvalidOperationException("Invalid EDEN bounds.");
+                _lower[p] = amount == 0d
+                    ? h : (float)(h - Applied.MaximumLowering * amount);
+                _upper[p] = amount == 0d
+                    ? h : (float)(h + Applied.MaximumRaising * amount);
+                if (!float.IsFinite(_lower[p]) || !float.IsFinite(_upper[p]))
+                    throw new InvalidOperationException("Invalid EDEN bounds.");
             }
         }
 
@@ -777,7 +720,7 @@ namespace Game.Editor.WorldEditorV2.Data
             Release(ref _responseBuffer);
             Release(ref _surfaceResponseBuffer);
             _outstanding = _current = _next = null; _baseline = _native = _previousPass = _lower = _upper = _mobility = _initial = _values = _sync = null;
-            _types = _frozen = _hashScratch = _readScratch = _firstHash = null; _cellMobility = null; _datums = null;
+            _types = _hashScratch = _readScratch = _firstHash = null;
             _rules = null; _starts = null; _intSync = null;
             _response = null; _hydraulicResponse = _windResponse = _terraceResponse = _smoothResponse = _sharpenResponse = _terraceTargets = null;
             _terraceInfluence = null;

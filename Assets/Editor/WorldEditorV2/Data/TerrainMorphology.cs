@@ -93,9 +93,9 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long DisconnectedAreaUnits { get; private set; }
         internal long TotalLandUnits { get; private set; }
         private readonly byte[] _classes;
-        private readonly float[] _height, _mean, _relief, _slope;
-        private WorldDerivedPlaneStore _scaleStore;
-        private WorldPipelineCheckpoints.DerivedScratch _scaleScratch;
+        private WorldDerivedPlaneStore.Plane<float> _heightPlane, _meanPlane, _reliefPlane, _slopePlane;
+        private WorldDerivedPlaneStore _planeStore;
+        private WorldPipelineCheckpoints.DerivedScratch _planeScratch;
         private WorldDerivedPlaneStore.Plane<float>[] _relativePlanes, _deviationPlanes;
         private WorldDerivedPlaneStore.Plane<ushort>[] _supportPlanes;
         private readonly int[] _labels;
@@ -151,7 +151,7 @@ namespace Game.Editor.WorldEditorV2.Data
             Input = input; Applied = settings; Width = width; Depth = depth;
             CellSize = AnalysisCellSize(input.Grid);
             var n = checked(width * depth); _classes = new byte[n];
-            _height = new float[n]; _mean = new float[n]; _relief = new float[n]; _slope = new float[n]; _labels = new int[n];
+            _labels = new int[n];
             var k = CellSize / input.Grid.Spacing;
             _nativePerCell = k;
             _fullLandUnits = 4 * k * k;
@@ -180,6 +180,16 @@ namespace Game.Editor.WorldEditorV2.Data
             _landConnectivity[i] = (byte)(_landConnectivity[i] & ~CREST_HIGH_MASK);
         }
 
+        private static void CreateTerrainPlanes(WorldDerivedPlaneStore store, int n,
+            out WorldDerivedPlaneStore.Plane<float> height, out WorldDerivedPlaneStore.Plane<float> mean,
+            out WorldDerivedPlaneStore.Plane<float> relief, out WorldDerivedPlaneStore.Plane<float> slope)
+        {
+            height = store.CreatePlane<float>("height", n);
+            mean = store.CreatePlane<float>("mean", n);
+            relief = store.CreatePlane<float>("relief", n);
+            slope = store.CreatePlane<float>("slope", n);
+        }
+
         private static void CreateScalePlanes(WorldDerivedPlaneStore store, int n,
             out WorldDerivedPlaneStore.Plane<float>[] relative,
             out WorldDerivedPlaneStore.Plane<float>[] deviation,
@@ -198,8 +208,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
         public void Dispose()
         {
-            var store = _scaleStore; var scratch = _scaleScratch;
-            _scaleStore = null; _scaleScratch = null;
+            var store = _planeStore; var scratch = _planeScratch;
+            _planeStore = null; _planeScratch = null;
             try { store?.Dispose(); }
             finally { scratch?.Dispose(); }
         }
@@ -248,10 +258,10 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.WritePlane(writer, _centroidMomentX);
             WorldPipelineCheckpoints.WritePlane(writer, _centroidMomentZ);
             WorldPipelineCheckpoints.WritePlane(writer, _classes);
-            WorldPipelineCheckpoints.WritePlane(writer, _height);
-            WorldPipelineCheckpoints.WritePlane(writer, _mean);
-            WorldPipelineCheckpoints.WritePlane(writer, _relief);
-            WorldPipelineCheckpoints.WritePlane(writer, _slope);
+            WorldPipelineCheckpoints.WritePlane(writer, _heightPlane);
+            WorldPipelineCheckpoints.WritePlane(writer, _meanPlane);
+            WorldPipelineCheckpoints.WritePlane(writer, _reliefPlane);
+            WorldPipelineCheckpoints.WritePlane(writer, _slopePlane);
             WorldPipelineCheckpoints.WritePlane(writer, _labels);
             for (var scale = 0; scale < 4; scale++)
             {
@@ -292,14 +302,16 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.ReadPlane(reader, result._centroidMomentX);
             WorldPipelineCheckpoints.ReadPlane(reader, result._centroidMomentZ);
             WorldPipelineCheckpoints.ReadPlane(reader, result._classes);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._height);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._mean);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._relief);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._slope);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._labels);
             var store = new WorldDerivedPlaneStore(scratch.DirectoryPath);
             try
             {
+                CreateTerrainPlanes(store, checked(width * depth), out result._heightPlane, out result._meanPlane,
+                    out result._reliefPlane, out result._slopePlane);
+                WorldPipelineCheckpoints.ReadPlane(reader, result._heightPlane);
+                WorldPipelineCheckpoints.ReadPlane(reader, result._meanPlane);
+                WorldPipelineCheckpoints.ReadPlane(reader, result._reliefPlane);
+                WorldPipelineCheckpoints.ReadPlane(reader, result._slopePlane);
+                WorldPipelineCheckpoints.ReadPlane(reader, result._labels);
                 CreateScalePlanes(store, checked(width * depth), out var relative, out var deviation, out var support);
                 for (var scale = 0; scale < 4; scale++)
                 {
@@ -329,7 +341,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 pixels = WorldPipelineCheckpoints.ReadPreviews(reader, g.PreviewWidth, g.PreviewDepth, 6);
                 store.Flush();
                 result._relativePlanes = relative; result._deviationPlanes = deviation; result._supportPlanes = support;
-                result._scaleStore = store; result._scaleScratch = scratch;
+                result._planeStore = store; result._planeScratch = scratch;
                 return result;
             }
             catch { store.Dispose(); throw; }
@@ -346,8 +358,8 @@ namespace Game.Editor.WorldEditorV2.Data
             var g = Input.Grid;
             var ocean = _oceanEvidence[index];
             var crest = CrestAt(index);
-            return new Cell((Landform)_classes[index], _height[index], _mean[index],
-                _relief[index], _slope[index], _labels[index], (ocean & HAS_OCEAN) != 0,
+            return new Cell((Landform)_classes[index], _heightPlane.At(index), _meanPlane.At(index),
+                _reliefPlane.At(index), _slopePlane.At(index), _labels[index], (ocean & HAS_OCEAN) != 0,
                 crest == byte.MaxValue ? byte.MaxValue : (byte)(crest >> 2),
                 crest == byte.MaxValue ? byte.MaxValue : (byte)(crest & 3), units,
                 (float)(units / (double)_fullLandUnits), units > 0 && units < _fullLandUnits,
@@ -425,7 +437,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var n = (long)width * ((grid.Depth - 1) / k);
             // Previous estimate includes 80 bytes per cell for Moment[n].
             // The new Moment[width] requires 80 bytes per column.
-            return checked(141L * n + 90L * width + 64L * MAX_REGIONS
+            return checked(121L * n + 102L * width + 384L + 64L * MAX_REGIONS
                 + 32L * grid.PreviewWidth * grid.PreviewDepth
                 + 128L * 1024L * 1024L + WorldDerivedPlaneStore.MAX_CACHE_BYTES);
         }
@@ -499,7 +511,7 @@ namespace Game.Editor.WorldEditorV2.Data
             return true;
         }
 
-        private void Window(float[] input, int radius, float[] smooth,
+        private void Window(int radius, WorldDerivedPlaneStore.Plane<float> smooth,
             int scale, double start, double end)
         {
             double reference = 0d;
@@ -508,24 +520,30 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 if ((i & 65535) == 0) Progress("Find terrain reference", start);
                 if (FitWeight(i) <= 0d) continue;
-                reference = input[i];
+                reference = scale == -1 ? _meanPlane.At(i) : smooth.At(i);
                 break;
             }
 
             var vertical = new Moment[Width];
-            var relativeRow = smooth == null ? new float[Width] : null;
-            var deviationRow = smooth == null ? new float[Width] : null;
-            var supportRow = smooth == null ? new ushort[Width] : null;
+            var smoothRow = scale == -1 ? new float[Width] : null;
+            var currentInputRow = new float[Width];
+            var addInputRow = new float[Width];
+            var relativeRow = scale >= 0 ? new float[Width] : null;
+            var deviationRow = scale >= 0 ? new float[Width] : null;
+            var supportRow = scale >= 0 ? new ushort[Width] : null;
+            var slopeRow = scale == 0 ? new float[Width] : null;
 
             void AddRow(int z, int sign)
             {
                 var row = z * Width;
+                if (scale == -1) _meanPlane.ReadInto(row, addInputRow, 0, Width);
+                else smooth.ReadInto(row, addInputRow, 0, Width);
                 for (var x = 0; x < Width; x++)
                 {
                     var i = row + x;
                     var weight = FitWeight(i);
                     if (weight <= 0d) continue;
-                    vertical[x].Add(sign * weight, input[i] - reference,
+                    vertical[x].Add(sign * weight, addInputRow[x] - reference,
                         FitX(i), FitZ(i));
                 }
             }
@@ -543,26 +561,28 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var x = 0; x <= Math.Min(radius, Width - 1); x++)
                     sum.Accumulate(vertical[x], 1);
 
+                if (scale == -1) _meanPlane.ReadInto(z * Width, currentInputRow, 0, Width);
+                else smooth.ReadInto(z * Width, currentInputRow, 0, Width);
                 for (var x = 0; x < Width; x++)
                 {
                     var i = z * Width + x;
                     if (FitWeight(i) <= 0d)
                     {
-                        if (smooth != null) smooth[i] = float.NaN;
+                        if (scale == -1) smoothRow[x] = float.NaN;
                         else
                         {
                             relativeRow[x] = deviationRow[x] = float.NaN;
                             supportRow[x] = INVALID_SUPPORT;
-                            if (scale == 0) _slope[i] = float.NaN;
+                            if (scale == 0) slopeRow[x] = float.NaN;
                         }
                     }
                     else
                     {
                         var fit = TryPlane(sum, FitX(i), FitZ(i),
                             out var fitted, out var dx, out var dz, out var deviation);
-                        if (smooth != null)
+                        if (scale == -1)
                         {
-                            smooth[i] = fit ? (float)(reference + fitted) : input[i];
+                            smoothRow[x] = fit ? (float)(reference + fitted) : currentInputRow[x];
                         }
                         else
                         {
@@ -575,15 +595,15 @@ namespace Game.Editor.WorldEditorV2.Data
                             if (!fit || support < 0.25d)
                             {
                                 relativeRow[x] = deviationRow[x] = float.NaN;
-                                if (scale == 0) _slope[i] = float.NaN;
+                                if (scale == 0) slopeRow[x] = float.NaN;
                             }
                             else
                             {
-                                var relative = input[i] - (reference + fitted);
+                                var relative = currentInputRow[x] - (reference + fitted);
                                 relativeRow[x] = (float)relative;
                                 deviationRow[x] = (float)deviation;
                                 if (scale == 0)
-                                    _slope[i] =
+                                    slopeRow[x] =
                                         (float)(Math.Atan(Math.Sqrt(dx * dx + dz * dz)
                                             / CellSize) * 180d / Math.PI);
                             }
@@ -596,12 +616,15 @@ namespace Game.Editor.WorldEditorV2.Data
                         sum.Accumulate(vertical[x + radius + 1], 1);
                 }
 
-                if (smooth == null)
+                if (scale == -1)
+                    smooth.WriteFrom(z * Width, smoothRow, 0, Width);
+                else
                 {
                     var startIndex = z * Width;
                     _relativePlanes[scale].WriteFrom(startIndex, relativeRow, 0, Width);
                     _deviationPlanes[scale].WriteFrom(startIndex, deviationRow, 0, Width);
                     _supportPlanes[scale].WriteFrom(startIndex, supportRow, 0, Width);
+                    if (scale == 0) _slopePlane.WriteFrom(startIndex, slopeRow, 0, Width);
                 }
 
                 if (z - radius >= 0)
@@ -635,13 +658,13 @@ namespace Game.Editor.WorldEditorV2.Data
             => (uint)x < (uint)Width && (uint)z < (uint)Depth
                 && _landUnits[z * Width + x] == _fullLandUnits;
 
-        private bool TryCrest(float[] smooth, int index, int scale, out byte bearing)
+        private bool TryCrest(WorldDerivedPlaneStore.Plane<float> smooth, int index, int scale, out byte bearing)
         {
             bearing = byte.MaxValue;
             var x = index % Width;
             var z = index / Width;
             if (!ProfileLand(x, z)) return false;
-            var height = (double)smooth[index];
+            var height = (double)smooth.At(index);
             var outerLimit = Applied.MinimumRelief * (scale == 0 ? 0.5d : 1d);
             var innerLimit = outerLimit * 0.5d;
 
@@ -671,8 +694,8 @@ namespace Game.Editor.WorldEditorV2.Data
                         }
                     }
                     if (!valid) break;
-                    var innerDrop = height - smooth[(z + sz * inner) * Width + x + sx * inner];
-                    var outerDrop = height - smooth[(z + sz * outer) * Width + x + sx * outer];
+                    var innerDrop = height - smooth.At((z + sz * inner) * Width + x + sx * inner);
+                    var outerDrop = height - smooth.At((z + sz * outer) * Width + x + sx * outer);
                     valid = innerDrop >= innerLimit && outerDrop >= outerLimit
                         && outerDrop >= innerDrop - 1d;
                 }
@@ -684,7 +707,8 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         private void ReadCell(int at, int origin, int stride, int k,
-            float[] heights, byte[] types, int[] queue, byte[] visited)
+            float[] heights, byte[] types, int[] queue, byte[] visited,
+            out float height, out float mean, out float relief)
         {
             var landUnits = 0;
             var landNodes = 0;
@@ -750,16 +774,16 @@ namespace Game.Editor.WorldEditorV2.Data
                 : heights[origin + (k / 2) * stride + k / 2];
             if (landUnits == 0)
             {
-                _height[at] = centre;
-                _mean[at] = _relief[at] = float.NaN;
+                height = centre;
+                mean = relief = float.NaN;
                 _classes[at] = (byte)Landform.Water;
                 return;
             }
 
             var full = landUnits == _fullLandUnits;
-            _mean[at] = (float)(sumH / landUnits);
-            _height[at] = full ? centre : _mean[at];
-            _relief[at] = (float)((double)max - min);
+            mean = (float)(sumH / landUnits);
+            height = full ? centre : mean;
+            relief = (float)((double)max - min);
             _classes[at] = (byte)Landform.Uncertain;
             if (!full)
             {
@@ -925,8 +949,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     maxX = Math.Max(maxX, x);
                     minZ = Math.Min(minZ, z);
                     maxZ = Math.Max(maxZ, z);
-                    min = Math.Min(min, _height[j]);
-                    max = Math.Max(max, _height[j]);
+                    min = Math.Min(min, _heightPlane.At(j));
+                    max = Math.Max(max, _heightPlane.At(j));
 
                     void Add(int index, int direction)
                     {
@@ -965,11 +989,14 @@ namespace Game.Editor.WorldEditorV2.Data
             var store = new WorldDerivedPlaneStore(scratch.DirectoryPath);
             try
             {
+                CreateTerrainPlanes(store, n, out data._heightPlane, out data._meanPlane, out data._reliefPlane, out data._slopePlane);
                 CreateScalePlanes(store, n, out data._relativePlanes, out data._deviationPlanes, out data._supportPlanes);
-                data._scaleStore = store;
+                var smooth = store.CreatePlane<float>("smooth", n);
+                data._planeStore = store;
                 float[] heights = null; byte[] types = null;
                 var nativeQueue = new int[(k + 1) * (k + 1)];
                 var nativeVisited = new byte[nativeQueue.Length];
+                var heightRow = new float[32]; var meanRow = new float[32]; var reliefRow = new float[32];
                 var px = new int[g.PreviewWidth];
                 var pz = new int[g.PreviewDepth];
                 for (var i = 0; i < px.Length; i++)
@@ -990,17 +1017,20 @@ namespace Game.Editor.WorldEditorV2.Data
                         {
                             var at = (z + row) * w + x + col;
                             var origin = row * k * rw + col * k;
-                            data.ReadCell(at, origin, rw, k, heights, types, nativeQueue, nativeVisited);
+                            data.ReadCell(at, origin, rw, k, heights, types, nativeQueue, nativeVisited,
+                                out heightRow[col], out meanRow[col], out reliefRow[col]);
                         }
+                        var startIndex = (z + row) * w + x;
+                        data._heightPlane.WriteFrom(startIndex, heightRow, 0, tw);
+                        data._meanPlane.WriteFrom(startIndex, meanRow, 0, tw);
+                        data._reliefPlane.WriteFrom(startIndex, reliefRow, 0, tw);
                     }
                     data.CapturePreviewLand(types, rw, x * k, z * k, tw * k, td * k, px, pz);
                 }
-                var smooth = new float[n];
-                data.Window(data._mean, SMOOTHING_METRES / data.CellSize,
-                    smooth, -1, 0.20d, 0.32d);
+                data.Window(SMOOTHING_METRES / data.CellSize, smooth, -1, 0.20d, 0.32d);
                 for (var s = 0; s < 4; s++)
-                    data.Window(smooth, RADII_METRES[s] / data.CellSize,
-                        null, s, 0.32d + 0.10d * s, 0.42d + 0.10d * s);
+                    data.Window(RADII_METRES[s] / data.CellSize,
+                        smooth, s, 0.32d + 0.10d * s, 0.42d + 0.10d * s);
 
                 for (var i = 0; i < n; i++)
                 {
@@ -1011,7 +1041,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var nearHigh = data.Evidence(i, 0, true) || data.Evidence(i, 1, true);
                     var broadLow = data.Evidence(i, 2, false) || data.Evidence(i, 3, false);
                     var broadHigh = data.Evidence(i, 2, true) || data.Evidence(i, 3, true);
-                    var slope = data._slope[i];
+                    var slope = data._slopePlane.At(i);
                     var gentle = slope <= settings.GentleDegrees;
                     Landform kind;
 
@@ -1055,7 +1085,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 pixels = data.MakePreviews();
                 data.Seconds = watch.Elapsed.TotalSeconds;
                 store.Flush();
-                data._scaleScratch = scratch;
+                data._planeScratch = scratch;
                 store = null;
                 return data;
             }
@@ -1116,7 +1146,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var p = z * pw + x;
                     if (!IsPreviewLand(p)) continue;
                     var i = PreviewCell(x, z);
-                    var slope = _slope[i];
+                    var slope = _slopePlane.At(i);
                     pixels[1][p] = !float.IsFinite(slope) ? grey : slope >= 45f ? purple : slope <= Applied.GentleDegrees ? Color32.Lerp(green, yellow, (float)(slope / Applied.GentleDegrees))
                         : slope <= Applied.SteepDegrees ? Color32.Lerp(yellow, orange, (float)((slope - Applied.GentleDegrees) / (Applied.SteepDegrees - Applied.GentleDegrees)))
                         : Color32.Lerp(orange, purple, (float)((slope - Applied.SteepDegrees) / (45d - Applied.SteepDegrees)));

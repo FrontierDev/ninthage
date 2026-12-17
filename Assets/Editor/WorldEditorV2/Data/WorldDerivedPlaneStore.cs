@@ -7,6 +7,7 @@ using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
+    // Owns the shared page cache and temporary files for derived analysis planes.
     internal sealed class WorldDerivedPlaneStore : IDisposable
     {
         internal const int PAGE_BYTES = 65536;
