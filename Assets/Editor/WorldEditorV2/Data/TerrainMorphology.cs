@@ -80,7 +80,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal float InlandShoreHeightAt(int i) => _inlandShoreHeight[i];
         private readonly byte[] _connected, _oceanDirection, _previewLand;
         private readonly float[] _offsetX, _offsetZ;
-        private readonly ulong[] _edgeE, _edgeN, _edgeW, _edgeS;
+        private readonly byte[] _faceConnections;
         private long[] _classAreaUnits, _largestAreaUnits;
 
         internal int FullCells { get; private set; }
@@ -136,7 +136,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal int Depth { get; }
         internal int RegionCount => _regions.Length;
         internal double Seconds { get; private set; }
-        internal long ResultBytes => 136L * _classes.Length + _previewLand.LongLength + 48L * _regions.Length;
+        internal long ResultBytes => 105L * _classes.Length + _previewLand.LongLength + 48L * _regions.Length;
         private TerrainMorphology(LocalConditionedFields input, Settings settings, int width, int depth)
         {
             Input = input; Applied = settings; Width = width; Depth = depth;
@@ -153,10 +153,7 @@ namespace Game.Editor.WorldEditorV2.Data
             Array.Fill(_inlandShoreHeight, float.NaN);
             _offsetX = new float[n];
             _offsetZ = new float[n];
-            _edgeE = new ulong[n];
-            _edgeN = new ulong[n];
-            _edgeW = new ulong[n];
-            _edgeS = new ulong[n];
+            _faceConnections = new byte[n];
             _previewLand = new byte[checked(input.Grid.PreviewWidth * input.Grid.PreviewDepth)];
             _crestScale = new byte[n];
             _crestBearing = new byte[n];
@@ -207,10 +204,7 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.WritePlane(writer, _previewLand);
             WorldPipelineCheckpoints.WritePlane(writer, _offsetX);
             WorldPipelineCheckpoints.WritePlane(writer, _offsetZ);
-            WorldPipelineCheckpoints.WritePlane(writer, _edgeE);
-            WorldPipelineCheckpoints.WritePlane(writer, _edgeN);
-            WorldPipelineCheckpoints.WritePlane(writer, _edgeW);
-            WorldPipelineCheckpoints.WritePlane(writer, _edgeS);
+            WorldPipelineCheckpoints.WritePlane(writer, _faceConnections);
             WorldPipelineCheckpoints.WritePlane(writer, _classes);
             WorldPipelineCheckpoints.WritePlane(writer, _ocean);
             WorldPipelineCheckpoints.WritePlane(writer, _height);
@@ -255,10 +249,7 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.ReadPlane(reader, result._previewLand);
             WorldPipelineCheckpoints.ReadPlane(reader, result._offsetX);
             WorldPipelineCheckpoints.ReadPlane(reader, result._offsetZ);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._edgeE);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._edgeN);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._edgeW);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._edgeS);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._faceConnections);
             WorldPipelineCheckpoints.ReadPlane(reader, result._classes);
             WorldPipelineCheckpoints.ReadPlane(reader, result._ocean);
             WorldPipelineCheckpoints.ReadPlane(reader, result._height);
@@ -284,7 +275,9 @@ namespace Game.Editor.WorldEditorV2.Data
             result.TotalLandUnits = reader.ReadInt64(); result.Seconds = reader.ReadDouble();
             for (var i = 0; i < result._classes.Length; i++)
                 if (result._classes[i] >= kinds || result._labels[i] < 0 || result._labels[i] > result._regions.Length
-                    || result._landUnits[i] > result._fullLandUnits)
+                    || result._landUnits[i] > result._fullLandUnits
+                    || (result._faceConnections[i] & 0xF0) != 0
+                    || (result._connected[i] == 0 && result._faceConnections[i] != 0))
                     throw new InvalidDataException("Invalid morphology checkpoint cell.");
             pixels = WorldPipelineCheckpoints.ReadPreviews(reader, g.PreviewWidth, g.PreviewDepth, 6);
             return result;
@@ -337,7 +330,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var n = (long)width * ((grid.Depth - 1) / k);
             // Previous estimate includes 80 bytes per cell for Moment[n].
             // The new Moment[width] requires 80 bytes per column.
-            return checked(244L * n + 80L * width + 64L * MAX_REGIONS
+            return checked(213L * n + 80L * width + 64L * MAX_REGIONS
                 + 32L * grid.PreviewWidth * grid.PreviewDepth
                 + 128L * 1024L * 1024L);
         }
@@ -656,10 +649,12 @@ namespace Game.Editor.WorldEditorV2.Data
             }
 
             _connected[at] = 1;
-            _edgeE[at] = east;
-            _edgeN[at] = north;
-            _edgeW[at] = west;
-            _edgeS[at] = south;
+            byte faces = 0;
+            if ((east & (east >> 1)) != 0UL) faces |= 1;
+            if ((north & (north >> 1)) != 0UL) faces |= 2;
+            if ((west & (west >> 1)) != 0UL) faces |= 4;
+            if ((south & (south >> 1)) != 0UL) faces |= 8;
+            _faceConnections[at] = faces;
         }
 
         private static bool ConnectedFootprint(int origin, int stride, int side, int first,
@@ -694,15 +689,16 @@ namespace Game.Editor.WorldEditorV2.Data
         internal bool CanConnect(int i, int j, int direction)
         {
             if (_connected[i] == 0 || _connected[j] == 0) return false;
-            var common = direction switch
+            var opposite = direction switch
             {
-                0 => _edgeE[i] & _edgeW[j],
-                1 => _edgeN[i] & _edgeS[j],
-                2 => _edgeW[i] & _edgeE[j],
-                3 => _edgeS[i] & _edgeN[j],
+                0 => 2,
+                1 => 3,
+                2 => 0,
+                3 => 1,
                 _ => throw new ArgumentOutOfRangeException(nameof(direction))
             };
-            return (common & (common >> 1)) != 0UL;
+            return (_faceConnections[i] & (1 << direction)) != 0
+                && (_faceConnections[j] & (1 << opposite)) != 0;
         }
 
         private static int LowerBound(int[] indices, int value)
