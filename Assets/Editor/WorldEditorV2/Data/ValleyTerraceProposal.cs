@@ -508,7 +508,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var t = Input.Input; var m = t.Morphology;
             var n = _coastalReach.Length;
-            var queue = new int[n]; var tail = 0;
+            var queue = new System.Collections.Generic.Queue<int>(Math.Min(n, 4096));
             bool Admitted(int i)
             {
                 var b = m.GetCell(i);
@@ -522,18 +522,20 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 if ((i & 65535) == 0) Progress("Register coastal shelf origins", .01d);
                 if (!IsShore(i) || !Admitted(i)) continue;
-                _coastalReach[i] = 1; queue[tail++] = i;
+                _coastalReach[i] = 1; queue.Enqueue(i);
             }
-            for (var head = 0; head < tail; head++)
+            var head = 0;
+            while (queue.Count > 0)
             {
                 if ((head & 65535) == 0) Progress("Connect coastal shelf domains", .03d);
-                var i = queue[head];
+                var i = queue.Dequeue();
+                head++;
                 for (var dir = 0; dir < 4; dir++)
                 {
                     var j = Neighbour(i, dir);
                     if (!CoastFace(i, j, dir) || _coastalReach[j] != 0
                         || !Admitted(j) || m.GetCell(j).IsMixed || CoastalDivide(j)) continue;
-                    _coastalReach[j] = 1; queue[tail++] = j;
+                    _coastalReach[j] = 1; queue.Enqueue(j);
                 }
             }
         }
@@ -1285,7 +1287,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var n = _cut.Length;
             var gentle = new byte[n];
             var distance = new int[n];
-            var queue = new int[n];
+            var queue = new System.Collections.Generic.Queue<int>(Math.Min(n, 4096));
             Array.Fill(distance, -1);
             var start = proposed ? .70d : .58d;
             var goal = Input.GradePercent / 100d;
@@ -1305,7 +1307,6 @@ namespace Game.Editor.WorldEditorV2.Data
             // Conservative discrete opening: erode by graph distance from
             // all non-gentle/disconnected/world-edge faces, then dilate back
             // within gentle land by the same radius. No square seed patches.
-            var tail = 0;
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Locate gentle-region margins", start + .03d);
@@ -1315,40 +1316,44 @@ namespace Game.Editor.WorldEditorV2.Data
                     var j = Neighbour(i, dir);
                     if (WidthFace(i, j, dir) && gentle[j] != 0) continue;
                     distance[i] = 0;
-                    queue[tail++] = i;
+                    queue.Enqueue(i);
                     break;
                 }
             }
             var radius = (int)(((long)MinimumWidth + 2 * m.CellSize - 1) / (2 * m.CellSize));
-            for (var head = 0; head < tail; head++)
+            var head = 0;
+            while (queue.Count > 0)
             {
                 if ((head & 65535) == 0) Progress("Measure interior support distance", start + .04d);
-                var i = queue[head];
+                var i = queue.Dequeue();
+                head++;
                 if (distance[i] >= radius) continue;
                 for (var dir = 0; dir < 4; dir++)
                 {
                     var j = Neighbour(i, dir);
                     if (!WidthFace(i, j, dir) || gentle[j] == 0 || distance[j] >= 0) continue;
                     distance[j] = distance[i] + 1;
-                    queue[tail++] = j;
+                    queue.Enqueue(j);
                 }
             }
-            tail = 0;
+            queue.Clear();
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Register width-supported cores", start + .06d);
                 if (gentle[i] != 0 && (distance[i] < 0 || distance[i] >= radius))
                 {
-                    queue[tail++] = i;
+                    queue.Enqueue(i);
                     _width[i] |= bit;
                     distance[i] = 0;
                 }
                 else distance[i] = -1;
             }
-            for (var head = 0; head < tail; head++)
+            head = 0;
+            while (queue.Count > 0)
             {
                 if ((head & 65535) == 0) Progress("Recover connected supported gentle land", start + .07d);
-                var i = queue[head];
+                var i = queue.Dequeue();
+                head++;
                 if (distance[i] >= radius) continue;
                 for (var dir = 0; dir < 4; dir++)
                 {
@@ -1356,7 +1361,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (!WidthFace(i, j, dir) || gentle[j] == 0 || distance[j] >= 0) continue;
                     distance[j] = distance[i] + 1;
                     _width[j] |= bit;
-                    queue[tail++] = j;
+                    queue.Enqueue(j);
                 }
             }
             // Label supported connected regions, not arbitrary terrace seeds.
@@ -1368,21 +1373,21 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 if ((seed & 65535) == 0) Progress("Measure connected gentle regions", start + .10d);
                 if ((_width[seed] & bit) == 0 || gentle[seed] != 0) continue;
-                tail = 1;
-                queue[0] = seed;
+                queue.Clear();
+                queue.Enqueue(seed);
                 gentle[seed] = 1;
                 long componentUnits = 0;
-                for (var head = 0; head < tail; head++)
+                while (queue.Count > 0)
                 {
                     if ((processed++ & 65535) == 0) Progress("Measure connected gentle regions", start + .10d);
-                    var i = queue[head];
+                    var i = queue.Dequeue();
                     componentUnits += m.GetCell(i).LandUnits;
                     for (var dir = 0; dir < 4; dir++)
                     {
                         var j = Neighbour(i, dir);
                         if (!WidthFace(i, j, dir) || (_width[j] & bit) == 0 || gentle[j] != 0) continue;
                         gentle[j] = 1;
-                        queue[tail++] = j;
+                        queue.Enqueue(j);
                     }
                 }
                 units += componentUnits;
