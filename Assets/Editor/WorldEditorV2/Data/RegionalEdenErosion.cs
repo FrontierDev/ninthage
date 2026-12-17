@@ -201,8 +201,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 var ulp = Math.Max(float.Epsilon,
                     (double)BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(magnitude) + 1) - magnitude);
                 var change = (double)value - baseline;
-                if (!float.IsFinite(value) || change < -_settings.Solver.MaximumLowering - ulp
-                    || change > _settings.Solver.MaximumRaising + ulp)
+                if (!float.IsFinite(value)
+                    || change < -NativeEdenErosion.MAX_CLIFF_RESHAPE_METRES - _settings.Solver.MaximumLowering - ulp
+                    || change > NativeEdenErosion.MAX_CLIFF_RESHAPE_METRES + _settings.Solver.MaximumRaising + ulp)
                     throw new InvalidDataException("Regional EDEN exceeds displacement bounds.");
             }
 

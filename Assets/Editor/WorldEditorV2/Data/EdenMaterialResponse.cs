@@ -74,6 +74,19 @@ namespace Game.Editor.WorldEditorV2.Data
             return weights > 0d ? sum / weights : 45d;
         }
 
+        internal static double NativeSlopeAt(float[] heights, int side, int x, int z, int spacing)
+        {
+            var x0 = Math.Max(0, x - 1);
+            var x1 = Math.Min(side - 1, x + 1);
+            var z0 = Math.Max(0, z - 1);
+            var z1 = Math.Min(side - 1, z + 1);
+            var dx = ((double)heights[z * side + x1] - heights[z * side + x0])
+                / ((x1 - x0) * spacing);
+            var dz = ((double)heights[z1 * side + x] - heights[z0 * side + x])
+                / ((z1 - z0) * spacing);
+            return Math.Atan(Math.Sqrt(dx * dx + dz * dz)) * 180d / Math.PI;
+        }
+
         internal static Sample At(GeologyField geology, AzgaarEnvironmentalFields climate,
             NativeEdenErosion.Settings settings, double x, float height, double z)
             => SurfaceAt(geology, climate, settings, x, height, z, 0d).Bedrock;

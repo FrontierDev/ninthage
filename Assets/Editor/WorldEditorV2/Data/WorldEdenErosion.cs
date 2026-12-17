@@ -245,7 +245,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 var magnitude = (float)Math.Max(Math.Abs((double)baseline), Math.Abs((double)value));
                 var ulp = Math.Max(float.Epsilon, (double)BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(magnitude) + 1) - magnitude);
                 var delta = (double)value - baseline;
-                if (!float.IsFinite(value) || delta < -_settings.Solver.MaximumLowering - ulp || delta > _settings.Solver.MaximumRaising + ulp)
+                if (!float.IsFinite(value)
+                    || delta < -NativeEdenErosion.MAX_CLIFF_RESHAPE_METRES - _settings.Solver.MaximumLowering - ulp
+                    || delta > NativeEdenErosion.MAX_CLIFF_RESHAPE_METRES + _settings.Solver.MaximumRaising + ulp)
                     throw new InvalidDataException("EDEN output exceeds displacement bounds.");
             }
 

@@ -398,7 +398,6 @@ namespace Game.Editor.WorldEditorV2.UI
                 EnsureEdenDocumentsUnchanged();
                 using var guard = new ErosionMemoryGuard(64L * ErosionMemoryGuard.MIB, 0L);
                 var grid = input.Grid;
-                var morphology = input.Input.Input.Input.Morphology;
                 var geology = new GeologyField(_geologyApplied, calibrateErosion: true);
                 var climate = AppliedEnvironment;
                 var side = selection.Side;
@@ -425,7 +424,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         var p = j * side + i;
                         if (types[p] != CoastlineConditionedFields.LAND) continue;
                         var gx = selection.X + i;
-                        var slope = EdenMaterialResponse.SlopeAt(morphology, gx, gz, grid.Spacing);
+                        var slope = EdenMaterialResponse.NativeSlopeAt(heights, side, i, j, grid.Spacing);
                         var s = EdenMaterialResponse.SurfaceAt(geology, climate, settings.Solver,
                             grid.MinX + gx * (double)grid.Spacing, heights[p],
                             grid.MinZ + gz * (double)grid.Spacing, slope);
@@ -643,6 +642,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 var percent = EditorGUILayout.IntSlider("Particles (%)", s.ParticlePercent, 1, 100);
                 var lower = EditorGUILayout.Slider("Maximum lowering (m)", s.MaximumLowering, 0f, 64f);
                 var raise = EditorGUILayout.Slider("Maximum raising (m)", s.MaximumRaising, 0f, 64f);
+                EditorGUILayout.LabelField(
+                    "Maximum lowering/raising govern erosion after cliff reshaping. "
+                    + "Where detected, steep land cliffs can be reshaped by up to 192 m in either "
+                    + "direction to form benches; Terrace strength 0 disables that operation.",
+                    EditorStyles.wordWrappedMiniLabel);
                 var hydraulic = EditorGUILayout.Slider("Hydraulic strength", s.HydraulicStrength, 0f, 1f);
                 var wind = EditorGUILayout.Slider("Wind strength", s.WindStrength, 0f, 1f);
                 var terrace = EditorGUILayout.Slider("Terrace strength", s.TerraceStrength, 0f, 1f);

@@ -430,9 +430,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 var intended = _surface.IsNativeFloorAt(((z + j) / k) * m.Width + (x + i) / k);
                 Triangle(a, b, c, intended); Triangle(d, c, b, intended);
             }
-            if (result.GentleLost != 0d || result.IntendedGentleBefore != result.IntendedGentleAfter)
-                throw new InvalidOperationException(IsEden ? "EDEN erosion changed protected gentle terrain or intended floors."
-                    : "Refinement changed protected gentle terrain or intended floors.");
+            if (!IsEden && (result.GentleLost != 0d
+                || result.IntendedGentleBefore != result.IntendedGentleAfter))
+                throw new InvalidOperationException(
+                    "Refinement changed protected gentle terrain or intended floors.");
             void Bend(int a, int b, int c)
             {
                 if (types[a] != land || types[b] != land || types[c] != land
