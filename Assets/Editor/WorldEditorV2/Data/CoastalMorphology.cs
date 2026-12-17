@@ -259,7 +259,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static long EstimatedWorkingBytes(TerrainMorphology source, int crossingCount)
         {
             var g = source.Input.Grid; var n = (long)source.Width * source.Depth;
-            return checked(120L * n + 64L * TerrainMorphology.MAX_REGIONS + 64L * crossingCount + 16L * g.PreviewWidth * g.PreviewDepth + 128L * 1024 * 1024);
+            return checked(112L * n + 64L * TerrainMorphology.MAX_REGIONS + 64L * crossingCount + 16L * g.PreviewWidth * g.PreviewDepth + 128L * 1024 * 1024);
         }
         internal static string AdmissionError(TerrainMorphology source, CoastlineConditionedFields coast, CoastlineProfiles profiles)
         {
@@ -379,9 +379,9 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             var targetSeed = new int[n];
             var targetSteps = new ushort[n];
-            var observedSeed = new int[n];
+            var observedSeed = mouthFrontage;
             var seen = new ushort[n];
-            var owner = new int[n];
+            var owner = mouthCrossing;
             var inlandFrontage = 0;
             for (var i = 0; i < n; i++)
             {
@@ -460,6 +460,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             foreach (var kind in new byte[] { 1, 2, 4, INLAND_TARGET }) March(kind, false);
             foreach (var kind in new byte[] { 1, 4, INLAND_TARGET }) March(kind, true);
+            Array.Clear(mouthCrossing, 0, n);
             var sandy = 0; var sheltered = 0;
             long sandyUnits = 0, shelteredUnits = 0, inlandUnits = 0;
             for (var i = 0; i < n; i++)
@@ -489,6 +490,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     else { sheltered++; shelteredUnits += units; }
                 }
             }
+            Array.Clear(mouthFrontage, 0, n);
             var block = ResampledHeightfields.BLOCK_SIZE; var total = (long)g.BlocksX * g.BlocksZ; byte[] dirs = null; uint[] areas = null; var raw = 0; var rawInland = 0; var occupied = 0;
             for (var bz = 0; bz < g.BlocksZ; bz++) for (var bx = 0; bx < g.BlocksX; bx++)
             {
