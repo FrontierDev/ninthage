@@ -37,7 +37,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float CLIFF_RADIUS_METRES = 160f;
         private const float CLIFF_FULL_METRES = 128f;
         private const float CLIFF_EDGE_FADE_METRES = 32f;
-        private const float CLIFF_BENCH_RISE_METRES = 36f;
+        private const float CLIFF_CONTACT_CAPTURE_METRES = 18f;
         internal int X { get; private set; }
         internal int Z { get; private set; }
         internal readonly int Side;
@@ -431,7 +431,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
             for (var j = 0; j < Side; j++)
             {
-                if ((j & 31) == 0) _guard.Check("EDEN cliff benches");
+                if ((j & 31) == 0) _guard.Check("EDEN geological cliff retreat");
                 for (var i = 0; i < Side; i++)
                 {
                     var p = j * Side + i;
@@ -446,24 +446,36 @@ namespace Game.Editor.WorldEditorV2.Data
                         Math.Min(Side - 1 - i, Side - 1 - j)) * (double)spacing;
                     if (edge <= CLIFF_RADIUS_METRES) continue;
 
-                    var influence = (1d - Smooth01((distance - CLIFF_FULL_METRES)
+                    var spatial = (1d - Smooth01((distance - CLIFF_FULL_METRES)
                         / (CLIFF_RADIUS_METRES - CLIFF_FULL_METRES)))
-                        * Smooth01((edge - CLIFF_RADIUS_METRES) / CLIFF_EDGE_FADE_METRES)
-                        * Applied.TerraceStrength;
+                        * Smooth01((edge - CLIFF_RADIUS_METRES) / CLIFF_EDGE_FADE_METRES);
+                    var influence = spatial * Applied.TerraceStrength;
                     if (influence <= 0d) continue;
 
-                    double bench = grid.MinElevation + CLIFF_BENCH_RISE_METRES
-                        * Math.Round((blurred - grid.MinElevation)
-                            / CLIFF_BENCH_RISE_METRES, MidpointRounding.AwayFromZero);
                     var wx = grid.MinX + (X + i) * (double)spacing;
                     var wz = grid.MinZ + (Z + j) * (double)spacing;
-                    var contact = EdenMaterialResponse.At(_geology, _climate,
-                        Applied, wx, blurred, wz);
-                    if (contact.Terrace > 0f
-                        && Math.Abs((double)contact.TerraceTarget - blurred) <= 24d)
-                        bench += (contact.TerraceTarget - bench) * contact.Terrace;
+                    if (!_geology.TrySampleAt(wx, h, wz, out var geology))
+                        throw new InvalidOperationException(
+                            "Saved geology does not cover movable EDEN terrain.");
 
-                    var candidate = h + (bench - h) * influence;
+                    var rock = geology.Material;
+                    var susceptibility = Math.Clamp(
+                        .65d * (1d - rock.Competence)
+                        + .20d * rock.Weathering
+                        + .15d * rock.Fracture, 0d, 1d);
+                    var candidate = h + (blurred - h)
+                        * influence * susceptibility * susceptibility;
+
+                    if (geology.HasBedding)
+                    {
+                        var contact = EdenMaterialResponse.At(_geology, _climate,
+                            Applied, wx, (float)candidate, wz);
+                        var offset = (double)contact.TerraceTarget - candidate;
+                        if (contact.Terrace > 0f
+                            && Math.Abs(offset) <= CLIFF_CONTACT_CAPTURE_METRES)
+                            candidate += offset * contact.Terrace * spatial;
+                    }
+
                     var bound = MAX_CLIFF_RESHAPE_METRES * _mobility[p];
                     var seeded = (float)Math.Clamp(candidate, h - bound, h + bound);
                     if (!float.IsFinite(seeded))

@@ -644,8 +644,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 var raise = EditorGUILayout.Slider("Maximum raising (m)", s.MaximumRaising, 0f, 64f);
                 EditorGUILayout.LabelField(
                     "Maximum lowering/raising govern erosion after cliff reshaping. "
-                    + "Where detected, steep land cliffs can be reshaped by up to 192 m in either "
-                    + "direction to form benches; Terrace strength 0 disables that operation.",
+                    + "Cliff retreat depends on saved rock competence, weathering and fracturing; "
+                    + "geological contacts can form selective benches. Strong, unbedded rock can "
+                    + "retain tall faces. Cliff reshaping is limited to 192 m in either direction; "
+                    + "Terrace strength 0 disables it.",
                     EditorStyles.wordWrappedMiniLabel);
                 var hydraulic = EditorGUILayout.Slider("Hydraulic strength", s.HydraulicStrength, 0f, 1f);
                 var wind = EditorGUILayout.Slider("Wind strength", s.WindStrength, 0f, 1f);
