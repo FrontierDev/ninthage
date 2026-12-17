@@ -17,7 +17,8 @@ namespace Game.Editor.WorldEditorV2.Data
             "derived-contours.bin", "derived-expansion.bin", "derived-terraces.bin"
         };
         private static readonly int[] DERIVED_VERSIONS = { 1, 4, 2, 1, 2, 4 };
-        private const long MAX_DERIVED_BYTES = 4L * 1024L * 1024L * 1024L;
+        private const long MAX_DERIVED_BYTES = 16L * 1024L * 1024L * 1024L;
+        private const long DERIVED_FREE_SPACE_RESERVE = 1024L * 1024L * 1024L;
         private const int FORMAT = 1;
         private const int REFINEMENT_VERSION = 1;
         private const string REFINEMENT_POINTER = "refinement.bin";
@@ -182,6 +183,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidOperationException("Conditioning not committed.");
             if (string.IsNullOrEmpty(parentKey))
                 throw new ArgumentException("Derived checkpoint parent is required.", nameof(parentKey));
+
+            var admittedBytes = Math.Min(maximumBytes, MAX_DERIVED_BYTES);
+            var requiredFreeBytes = checked(admittedBytes + DERIVED_FREE_SPACE_RESERVE);
+            if (RefinementAvailableBytes < requiredFreeBytes)
+                throw new IOException("Insufficient disk space for derived checkpoint.");
 
             var id = Guid.NewGuid().ToString("N");
             var slot = (int)stage;
