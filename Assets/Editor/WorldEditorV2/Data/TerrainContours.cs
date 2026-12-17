@@ -327,7 +327,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private int AnalysisCell(int native)
         {
             var g = Morphology.Input.Grid;
-            var k = TerrainMorphology.CELL_SIZE / g.Spacing;
+            var k = Morphology.CellSize / g.Spacing;
             return Math.Min(Morphology.Depth - 1, native / g.Width / k) * Morphology.Width
                 + Math.Min(Morphology.Width - 1, native % g.Width / k);
         }
@@ -1117,7 +1117,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private void PaintFace(byte[] target, int i, int dir, byte flag)
         {
             var g = Morphology.Input.Grid;
-            var k = TerrainMorphology.CELL_SIZE / g.Spacing;
+            var k = Morphology.CellSize / g.Spacing;
             var x = i % Morphology.Width * k;
             var z = i / Morphology.Width * k;
             int x0, z0, x1, z1;

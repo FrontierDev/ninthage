@@ -11,6 +11,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const int VIEW_COUNT = 5;
         internal const float DEFAULT_CUT = 60f, DEFAULT_TRANSITION = 60f;
         internal const int DEFAULT_WIDTH = 256;
+        private const int WIDTH_INCREMENT_METRES = 32;
         private const double GENTLE_ADJUSTMENT = 5d;
         private const int MAX_TRIAL_RELAXATIONS = 8192;
         private const double CURVE_LATERAL = 64d, CURVE_STEP = 48d, CURVE_TARGET = 32d;
@@ -188,8 +189,10 @@ namespace Game.Editor.WorldEditorV2.Data
             var cap = reader.ReadSingle(); var transition = reader.ReadSingle(); var width = reader.ReadInt32();
             var m = input.Input.Morphology;
             if (!float.IsFinite(cap) || cap < 0f || cap > 2000f || !float.IsFinite(transition)
-                || transition < input.GradePercent || transition > 100f || width < 32 || width > 1024
-                || width % TerrainMorphology.CELL_SIZE != 0 || reader.ReadInt32() != m.Width || reader.ReadInt32() != m.Depth)
+                || transition < input.GradePercent || transition > 100f
+                || width < WIDTH_INCREMENT_METRES || width > 1024
+                || width % WIDTH_INCREMENT_METRES != 0
+                || reader.ReadInt32() != m.Width || reader.ReadInt32() != m.Depth)
                 throw new InvalidDataException("Invalid terrace checkpoint settings or dimensions.");
             var result = new ValleyTerraceProposal(input, cap, transition, width);
             WorldPipelineCheckpoints.ReadPlane(reader, result._cut);
@@ -600,7 +603,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private int CurveAnalysisCell(int native)
         {
             var m = Input.Input.Morphology; var g = m.Input.Grid;
-            var k = TerrainMorphology.CELL_SIZE / g.Spacing;
+            var k = m.CellSize / g.Spacing;
             return Math.Min(m.Depth - 1, native / g.Width / k) * m.Width
                 + Math.Min(m.Width - 1, native % g.Width / k);
         }
@@ -727,8 +730,10 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var lane = 0; lane < 3; lane++)
             for (var p = 0; p < 5; p++)
             {
-                var x = (int)Math.Floor((anchor.LandX - (lane - 1) * CURVE_LATERAL * uz + (p - 2) * CURVE_STEP * ux - g.MinX) / TerrainMorphology.CELL_SIZE);
-                var z = (int)Math.Floor((anchor.LandZ + (lane - 1) * CURVE_LATERAL * ux + (p - 2) * CURVE_STEP * uz - g.MinZ) / TerrainMorphology.CELL_SIZE);
+                var x = (int)Math.Floor((anchor.LandX - (lane - 1) * CURVE_LATERAL * uz
+                    + (p - 2) * CURVE_STEP * ux - g.MinX) / m.CellSize);
+                var z = (int)Math.Floor((anchor.LandZ + (lane - 1) * CURVE_LATERAL * ux
+                    + (p - 2) * CURVE_STEP * uz - g.MinZ) / m.CellSize);
                 if (x < 0 || z < 0 || x >= m.Width || z >= m.Depth) return false;
                 var index = z * m.Width + x; var offset = lane * 5 + p;
                 if (!CurveCell(index, region)) return false;
@@ -1314,7 +1319,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     break;
                 }
             }
-            var radius = (int)(((long)MinimumWidth + 2 * TerrainMorphology.CELL_SIZE - 1) / (2 * TerrainMorphology.CELL_SIZE));
+            var radius = (int)(((long)MinimumWidth + 2 * m.CellSize - 1) / (2 * m.CellSize));
             for (var head = 0; head < tail; head++)
             {
                 if ((head & 65535) == 0) Progress("Measure interior support distance", start + .04d);
@@ -1429,8 +1434,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     var other = HeightAt(j);
                     return double.IsFinite(other) ? other - h : 0d;
                 }
-                var dx = (Difference(0) - Difference(2)) / (2d * TerrainMorphology.CELL_SIZE);
-                var dz = (Difference(1) - Difference(3)) / (2d * TerrainMorphology.CELL_SIZE);
+                var dx = (Difference(0) - Difference(2)) / (2d * m.CellSize);
+                var dz = (Difference(1) - Difference(3)) / (2d * m.CellSize);
                 var normal = new Vector3((float)-dx, 1f, (float)-dz).normalized;
                 var shade = .55f + .45f * Mathf.Max(0f, Vector3.Dot(normal,
                     new Vector3(-.6f, .8f, .6f).normalized));
@@ -1483,8 +1488,10 @@ namespace Game.Editor.WorldEditorV2.Data
             float maximumCut, float transitionPercent, int minimumWidth, out Color32[][] pixels)
         {
             if (!float.IsFinite(maximumCut) || maximumCut < 0f || maximumCut > 2000f
-                || !float.IsFinite(transitionPercent) || transitionPercent < input.GradePercent || transitionPercent > 100f
-                || minimumWidth < 32 || minimumWidth > 1024 || minimumWidth % TerrainMorphology.CELL_SIZE != 0)
+                || !float.IsFinite(transitionPercent)
+                || transitionPercent < input.GradePercent || transitionPercent > 100f
+                || minimumWidth < WIDTH_INCREMENT_METRES || minimumWidth > 1024
+                || minimumWidth % WIDTH_INCREMENT_METRES != 0)
                 throw new ArgumentOutOfRangeException(nameof(maximumCut), "Invalid terrace proposal settings.");
             var watch = Stopwatch.StartNew();
             var result = new ValleyTerraceProposal(input, maximumCut, transitionPercent, minimumWidth);
