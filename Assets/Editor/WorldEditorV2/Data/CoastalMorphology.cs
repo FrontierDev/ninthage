@@ -251,7 +251,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static long EstimatedWorkingBytes(TerrainMorphology source, int crossingCount)
         {
             var g = source.Input.Grid; var n = (long)source.Width * source.Depth;
-            return checked(128L * n + 64L * TerrainMorphology.MAX_REGIONS + 64L * crossingCount + 16L * g.PreviewWidth * g.PreviewDepth + 128L * 1024 * 1024);
+            return checked(124L * n + 64L * TerrainMorphology.MAX_REGIONS + 64L * crossingCount + 16L * g.PreviewWidth * g.PreviewDepth + 128L * 1024 * 1024);
         }
         internal static string AdmissionError(TerrainMorphology source, CoastlineConditionedFields coast, CoastlineProfiles profiles)
         {
@@ -328,7 +328,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 crossings[i] = byID[i] = new Crossing(bz * binsX + bx, i, x, z, kind);
             }
             Array.Sort(crossings, (a, b) => { var c = a.Bin.CompareTo(b.Bin); return c != 0 ? c : a.ID.CompareTo(b.ID); });
-            var classes = new byte[n]; var heights = new float[n]; var frontage = new byte[n]; var kinds = new byte[n]; Array.Fill(kinds, (byte)255);
+            var classes = new byte[n]; var frontage = new byte[n]; var kinds = new byte[n]; Array.Fill(kinds, (byte)255);
             var crossing = new int[n]; var mouth = new int[n]; var mouthArea = new uint[n];
             var mouthFrontage = new int[n]; var mouthCrossing = new int[n]; var labels = new int[n];
             var queue = new Queue<int>(Math.Min(n, 4096));
@@ -342,7 +342,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 if ((i & 65535) == 0) Progress("Register coastal frontage", 0.04d + 0.21d * i / n);
                 var cell = source.GetCell(i);
                 classes[i] = (byte)cell.Kind;
-                heights[i] = cell.Height;
                 if (cell.LandUnits == 0 || !cell.HasConnectedLand) continue;
 
                 var x = i % w;
@@ -582,7 +581,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     matched++;
                 }
             }
-            var regions = source.LabelRegions(classes, heights, w, d, labels, queue,
+            var regions = source.LabelRegions(classes, w, d, labels, queue,
                 0.78d, 0.92d, out var counts, out _, out var areaUnits, out var largestAreaUnits);
             var result = new CoastalMorphology(source, coast, profiles, classes, frontage, kinds,
                 labels, crossing, mouth, mouthArea, mouthFrontage, mouthCrossing,

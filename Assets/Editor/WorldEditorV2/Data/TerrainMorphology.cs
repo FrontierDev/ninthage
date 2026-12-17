@@ -817,7 +817,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        internal Region[] LabelRegions(byte[] classes, float[] centreHeights, int width, int depth,
+        internal Region[] LabelRegions(byte[] classes, int width, int depth,
             int[] labels, Queue<int> queue, double progressStart, double progressEnd,
             out int[] counts, out int[] largest, out long[] areaUnits, out long[] largestAreaUnits)
         {
@@ -869,8 +869,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     maxX = Math.Max(maxX, x);
                     minZ = Math.Min(minZ, z);
                     maxZ = Math.Max(maxZ, z);
-                    min = Math.Min(min, centreHeights[j]);
-                    max = Math.Max(max, centreHeights[j]);
+                    min = Math.Min(min, _height[j]);
+                    max = Math.Max(max, _height[j]);
 
                     void Add(int index, int direction)
                     {
@@ -982,7 +982,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 data._classes[i] = (byte)kind;
             }
 
-            data._regions = data.LabelRegions(data._classes, data._height, w, d,
+            data._regions = data.LabelRegions(data._classes, w, d,
                 data._labels, new Queue<int>(Math.Min(n, 4096)), 0.80d, 0.94d,
                 out var counts, out var largest, out var areaUnits, out var largestAreaUnits);
             data._counts = counts;
