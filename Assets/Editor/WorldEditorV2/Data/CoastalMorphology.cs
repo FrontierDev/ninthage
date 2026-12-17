@@ -76,7 +76,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long InlandLowlandUnits { get; private set; }
 
         private readonly byte[] _classes, _frontage, _kind;
-        private readonly int[] _labels, _crossing, _frontageCrossing, _mouth, _mouthFrontage, _mouthCrossing;
+        private readonly int[] _labels, _crossing, _mouth, _mouthFrontage, _mouthCrossing;
         private readonly uint[] _mouthArea;
         private readonly TerrainMorphology.Region[] _regions;
         private readonly int[] _counts;
@@ -98,12 +98,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal int ShelteredCells { get; private set; }
         internal int FrontageCells { get; private set; }
         internal double Seconds { get; private set; }
-        internal long ResultBytes => 43L * _classes.Length + 48L * _regions.Length;
+        internal long ResultBytes => 39L * _classes.Length + 48L * _regions.Length;
         private CoastalMorphology(TerrainMorphology source, CoastlineConditionedFields coast, CoastlineProfiles profiles,
-            byte[] classes, byte[] frontage, byte[] kind, int[] labels, int[] crossing, int[] frontageCrossing,
+            byte[] classes, byte[] frontage, byte[] kind, int[] labels, int[] crossing,
             int[] mouth, uint[] mouthArea, int[] mouthFrontage, int[] mouthCrossing, TerrainMorphology.Region[] regions, int[] counts, long[] areaUnits, long[] largestAreaUnits, float[] inlandDatum, byte[] inlandKind, byte[] mouthType)
         { Base = source; Coast = coast; Profiles = profiles; _classes = classes; _frontage = frontage; _kind = kind; _labels = labels;
-            _crossing = crossing; _frontageCrossing = frontageCrossing; _mouth = mouth; _mouthArea = mouthArea;
+            _crossing = crossing; _mouth = mouth; _mouthArea = mouthArea;
             _mouthFrontage = mouthFrontage; _mouthCrossing = mouthCrossing; _regions = regions; _counts = counts; _classAreaUnits = areaUnits; _largestAreaUnits = largestAreaUnits; _inlandDatum = inlandDatum; _inlandKind = inlandKind; _mouthType = mouthType; }
         internal void WriteCheckpoint(BinaryWriter writer, Color32[][] pixels)
         {
@@ -114,7 +114,6 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.WritePlane(writer, _kind);
             WorldPipelineCheckpoints.WritePlane(writer, _labels);
             WorldPipelineCheckpoints.WritePlane(writer, _crossing);
-            WorldPipelineCheckpoints.WritePlane(writer, _frontageCrossing);
             WorldPipelineCheckpoints.WritePlane(writer, _mouth);
             WorldPipelineCheckpoints.WritePlane(writer, _mouthArea);
             WorldPipelineCheckpoints.WritePlane(writer, _mouthFrontage);
@@ -159,7 +158,6 @@ namespace Game.Editor.WorldEditorV2.Data
             var kind = WorldPipelineCheckpoints.ReadNewPlane<byte>(reader, n);
             var labels = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, n);
             var crossing = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, n);
-            var frontageCrossing = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, n);
             var mouth = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, n);
             var mouthArea = WorldPipelineCheckpoints.ReadNewPlane<uint>(reader, n);
             var mouthFrontage = WorldPipelineCheckpoints.ReadNewPlane<int>(reader, n);
@@ -175,7 +173,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var area = WorldPipelineCheckpoints.ReadNewPlane<long>(reader, kinds);
             var largest = WorldPipelineCheckpoints.ReadNewPlane<long>(reader, kinds);
             var result = new CoastalMorphology(source, coast, profiles, classes, frontage, kind, labels, crossing,
-                frontageCrossing, mouth, mouthArea, mouthFrontage, mouthCrossing, regions, counts, area, largest,
+                mouth, mouthArea, mouthFrontage, mouthCrossing, regions, counts, area, largest,
                 inlandDatum, inlandKind, mouthType)
             { Applied = applied, _targetSeed = targetSeed, _targetSteps = targetSteps };
             result.RawInlandOutlets = reader.ReadInt32();
@@ -195,7 +193,6 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < n; i++)
                 if (classes[i] >= kinds || labels[i] < 0 || labels[i] > regions.Length || frontage[i] > 1
                     || crossing[i] < 0 || crossing[i] > profiles.CrossingCount
-                    || frontageCrossing[i] < 0 || frontageCrossing[i] > profiles.CrossingCount
                     || mouthCrossing[i] < 0 || mouthCrossing[i] > profiles.CrossingCount
                     || mouth[i] < 0 || mouth[i] > source.Input.Grid.SampleCount
                     || mouthFrontage[i] < 0 || mouthFrontage[i] > n
@@ -241,7 +238,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 _labels[index], _mouth[index] - 1, _mouthArea[index], _mouthFrontage[index] - 1, _mouthCrossing[index] - 1);
         }
         internal int GetFrontageCrossing(int index)
-        { if ((uint)index >= (uint)_classes.Length) throw new ArgumentOutOfRangeException(nameof(index)); return _frontageCrossing[index] - 1; }
+        {
+            if ((uint)index >= (uint)_classes.Length)
+                throw new ArgumentOutOfRangeException(nameof(index));
+            return _frontage[index] != 0 ? _crossing[index] - 1 : -1;
+        }
         internal TerrainMorphology.Region GetRegion(int id)
         { if (id < 1 || id > _regions.Length) throw new ArgumentOutOfRangeException(nameof(id)); return _regions[id - 1]; }
         internal int Count(TerrainMorphology.Landform kind) => _counts[(int)kind];
@@ -250,7 +251,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static long EstimatedWorkingBytes(TerrainMorphology source, int crossingCount)
         {
             var g = source.Input.Grid; var n = (long)source.Width * source.Depth;
-            return checked(132L * n + 64L * TerrainMorphology.MAX_REGIONS + 64L * crossingCount + 16L * g.PreviewWidth * g.PreviewDepth + 128L * 1024 * 1024);
+            return checked(128L * n + 64L * TerrainMorphology.MAX_REGIONS + 64L * crossingCount + 16L * g.PreviewWidth * g.PreviewDepth + 128L * 1024 * 1024);
         }
         internal static string AdmissionError(TerrainMorphology source, CoastlineConditionedFields coast, CoastlineProfiles profiles)
         {
@@ -328,7 +329,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             Array.Sort(crossings, (a, b) => { var c = a.Bin.CompareTo(b.Bin); return c != 0 ? c : a.ID.CompareTo(b.ID); });
             var classes = new byte[n]; var heights = new float[n]; var frontage = new byte[n]; var kinds = new byte[n]; Array.Fill(kinds, (byte)255);
-            var crossing = new int[n]; var frontageCrossing = new int[n]; var mouth = new int[n]; var mouthArea = new uint[n];
+            var crossing = new int[n]; var mouth = new int[n]; var mouthArea = new uint[n];
             var mouthFrontage = new int[n]; var mouthCrossing = new int[n]; var labels = new int[n];
             var queue = new Queue<int>(Math.Min(n, 4096));
             var inlandDatum = new float[n];
@@ -368,7 +369,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     unmatchedFrontage++;
                     continue;
                 }
-                crossing[i] = frontageCrossing[i] = found + 1;
+                crossing[i] = found + 1;
                 kinds[i] = byID[found].Kind;
             }
             var targetSeed = new int[n];
@@ -552,7 +553,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 void Consider(int j, int direction)
                 {
                     if (j != i && !source.CanConnect(i, j, direction)) return;
-                    var match = frontageCrossing[j] - 1;
+                    var match = frontage[j] != 0 ? crossing[j] - 1 : -1;
                     if (match < 0 || byID[match].Kind != byID[id].Kind) return;
                     var dx = byID[match].X - wx;
                     var dz = byID[match].Z - wz;
@@ -584,7 +585,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var regions = source.LabelRegions(classes, heights, w, d, labels, queue,
                 0.78d, 0.92d, out var counts, out _, out var areaUnits, out var largestAreaUnits);
             var result = new CoastalMorphology(source, coast, profiles, classes, frontage, kinds,
-                labels, crossing, frontageCrossing, mouth, mouthArea, mouthFrontage, mouthCrossing,
+                labels, crossing, mouth, mouthArea, mouthFrontage, mouthCrossing,
                 regions, counts, areaUnits, largestAreaUnits, inlandDatum, inlandKind, mouthType)
             {
                 Applied = settings,
@@ -637,7 +638,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         pixels[1][p] = _kind[i] == 4 ? new Color32(45,177,195,205) : new Color32(92,184,169,205);
                     else if (_frontage[i] != 0)
                     {
-                        if (_frontageCrossing[i] == 0) pixels[1][p] = new Color32(150,150,150,190);
+                        if (_crossing[i] == 0) pixels[1][p] = new Color32(150,150,150,190);
                         else { var colour = CoastlineProfiles.KindColour(_kind[i]); colour.a = 200; pixels[1][p] = colour; }
                     }
                     if (_targetSeed[i] != 0 && _classes[i] != (byte)TerrainMorphology.Landform.CoastalLowland
