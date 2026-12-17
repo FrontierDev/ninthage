@@ -412,7 +412,9 @@ namespace Game.Editor.WorldEditorV2.UI
                     CoastalPreferenceField.WriteCheckpoint(_coastPreferences, writer);
                     var mapGroup = _showMorphology ? 1 : _showValleys ? 2 : ShowingConditionedMap ? 3
                         : ShowingRunoffMap ? 4 : ShowingTreatmentMap ? 5 : 0;
-                    var mapView = mapGroup == 1 ? _morphologyView : mapGroup == 3 ? _conditioningView
+                    var mapView = mapGroup == 1
+                        ? (_morphologyView >= FLOODPLAIN_FIRST_VIEW ? 8 : _morphologyView)
+                        : mapGroup == 3 ? _conditioningView
                         : mapGroup == 4 ? _runoffView : _hydrologyView;
                     writer.Write(mapGroup); writer.Write(mapView); writer.Write(_hydrologySetupGroup);
                     writer.Write(_hydrologyControlPage); writer.Write(_hydrologyDiagnosticPage); writer.Write(_morphologySelection);

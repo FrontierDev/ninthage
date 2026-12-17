@@ -19,6 +19,8 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static readonly Color32 RIDGE = new(167, 91, 196, 255);
         internal static readonly Color32 DIVIDE = new(151, 132, 174, 215);
         internal static readonly Color32 WALL = new(244, 154, 43, 255);
+        internal static readonly Color32 FLOODPLAIN_BOUNDARY = new(58, 232, 179, 255);
+        internal static readonly Color32 FLOODPLAIN_REGION = new(35, 177, 139, 150);
         internal static readonly Color32 FLOOR = new(36, 149, 235, 255);
         internal static readonly Color32 TRIBUTARY = new(94, 195, 220, 220);
         internal static readonly Color32 COINCIDENT = new(232, 92, 113, 255);
@@ -79,6 +81,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long UnresolvedPositionUnits { get; private set; }
         internal int UpperSeeds { get; private set; }
         private const float WALL_POSITION = 0.25f;
+        internal const float FLOODPLAIN_POSITION = 0.10f;
 
         private readonly int[] _upper;
         private readonly float[] _position;
@@ -1142,6 +1145,90 @@ namespace Game.Editor.WorldEditorV2.Data
                     (byte)(120 + ((h >> 8) & 31)), (byte)(134 + ((h >> 16) & 31)), 255);
             return new Color32((byte)(80 + (h & 127)),
                 (byte)(80 + ((h >> 8) & 127)), (byte)(80 + ((h >> 16) & 127)), 255);
+        }
+
+        /// <summary>Builds transient floodplain outline and region previews from the current regional position.</summary>
+        internal Color32[][] MakeFloodplainPreviews()
+        {
+            var n = _labels.Length;
+            var connected = new byte[n];
+            var queue = new int[n];
+            var tail = 0;
+
+            bool Eligible(int i)
+                => _bottom[i] != 0 && float.IsFinite(_position[i])
+                    && _position[i] <= FLOODPLAIN_POSITION;
+
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0)
+                    Progress("Register floodplain drainage references", .2d * i / n);
+                if (!Eligible(i)) continue;
+                var r = ReferenceAt(i);
+                if (!FloorAnchor(i) && (r < 0 || AnalysisCell(r) != i)) continue;
+                connected[i] = 1;
+                queue[tail++] = i;
+            }
+
+            for (var head = 0; head < tail; head++)
+            {
+                if ((head & 65535) == 0)
+                    Progress("Connect floodplain terrain", .2d + .3d * head / n);
+                var i = queue[head];
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    if (!SameRegionFace(i, j, dir) || connected[j] != 0 || !Eligible(j))
+                        continue;
+                    connected[j] = 1;
+                    queue[tail++] = j;
+                }
+            }
+
+            var g = Morphology.Input.Grid;
+            var pw = g.PreviewWidth;
+            var pd = g.PreviewDepth;
+            var count = checked(pw * pd);
+            var outline = new byte[count];
+            for (var i = 0; i < n; i++)
+            {
+                if ((i & 65535) == 0)
+                    Progress("Trace floodplain threshold crossings", .5d + .3d * i / n);
+                if (connected[i] == 0) continue;
+                var a = Morphology.GetCell(i);
+                if (!float.IsFinite(a.MeanHeight)) continue;
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    if (!SameRegionFace(i, j, dir) || connected[j] != 0
+                        || !float.IsFinite(_position[j])
+                        || _position[j] <= FLOODPLAIN_POSITION) continue;
+                    var b = Morphology.GetCell(j);
+                    if (!float.IsFinite(b.MeanHeight) || b.MeanHeight + .001f < a.MeanHeight)
+                        continue;
+                    // PaintFace expects the canonical east or north face.
+                    if (dir < 2) PaintFace(outline, i, dir, 1);
+                    else PaintFace(outline, j, dir - 2, 1);
+                }
+            }
+
+            var result = new[] { new Color32[count], new Color32[count] };
+            for (var p = 0; p < count; p++)
+            {
+                if ((p & 65535) == 0)
+                    Progress("Compose floodplain maps", .8d + .19d * p / count);
+                if (!Morphology.IsPreviewLand(p)) continue;
+                var native = DrainageFields.MapIndex(p / pw, pd, g.Depth) * g.Width
+                    + DrainageFields.MapIndex(p % pw, pw, g.Width);
+                if (connected[AnalysisCell(native)] != 0)
+                    result[1][p] = FLOODPLAIN_REGION;
+                if (outline[p] != 0)
+                {
+                    result[0][p] = FLOODPLAIN_BOUNDARY;
+                    result[1][p] = FLOODPLAIN_BOUNDARY;
+                }
+            }
+            return result;
         }
 
         private Color32[][] MakePreviews(byte[] floorPixels, byte[] divides, int[] catchment, int[] parent)

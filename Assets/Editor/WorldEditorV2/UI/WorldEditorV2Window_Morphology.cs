@@ -19,13 +19,15 @@ namespace Game.Editor.WorldEditorV2.UI
             && ReferenceEquals(_morphology.Input, _localConditioning) && _morphology.Applied.Equals(MorphologyDraft);
         private bool ShowingMorphology => MorphologyCurrent && _showMorphology && _morphologyViews != null
             && !_showValleys && _runoffView < 0 && _conditioningView < 0 && !_showTreatmentMap;
-        private Texture2D MorphologyOverlay => _morphologyView >= 8
-            ? TerrainContoursCurrent && _contourViews != null
-                && _morphologyView - 8 < _contourViews.Length
-                ? _contourViews[_morphologyView - 8] : _morphologyViews[0]
-            : _morphologyView >= 6
-                ? CoastalMorphologyCurrent ? _coastalMorphologyViews[_morphologyView - 6] : _morphologyViews[0]
-                : _morphologyViews[_morphologyView];
+        private Texture2D MorphologyOverlay => ShowingFloodplain
+            ? _floodplainViews[_morphologyView - FLOODPLAIN_FIRST_VIEW]
+            : _morphologyView >= 8
+                ? TerrainContoursCurrent && _contourViews != null
+                    && _morphologyView - 8 < _contourViews.Length
+                    ? _contourViews[_morphologyView - 8] : _morphologyViews[0]
+                : _morphologyView >= 6
+                    ? CoastalMorphologyCurrent ? _coastalMorphologyViews[_morphologyView - 6] : _morphologyViews[0]
+                    : _morphologyViews[_morphologyView];
         private void ReleaseMorphology()
         {
             _derivedIDs[1] = null;

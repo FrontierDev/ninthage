@@ -32,13 +32,17 @@ namespace Game.Editor.WorldEditorV2.UI
         private float _terraceTransition = ValleyTerraceProposal.DEFAULT_TRANSITION;
         private int _terraceWidth = ValleyTerraceProposal.DEFAULT_WIDTH;
         private const int TERRACE_FIRST_VIEW = EXPANSION_FIRST_VIEW + ValleyExpansionPotential.VIEW_COUNT;
+        private const int FLOODPLAIN_FIRST_VIEW = TERRACE_FIRST_VIEW + ValleyTerraceProposal.VIEW_COUNT;
         private bool TerracesCurrent => ExpansionCurrent && _terraces != null
             && ReferenceEquals(_terraces.Input, _expansion);
         private bool ShowingTerraces => ShowingTerrainContours && TerracesCurrent
-            && _morphologyView >= TERRACE_FIRST_VIEW;
+            && _morphologyView >= TERRACE_FIRST_VIEW
+            && _morphologyView < FLOODPLAIN_FIRST_VIEW;
 
         private TerrainContours _terrainContours;
         private Texture2D[] _contourViews;
+        private Texture2D[] _floodplainViews;
+        private string _floodplainError;
         private string _contourError;
         private bool _showContourMorphologyDetails;
 
@@ -47,13 +51,20 @@ namespace Game.Editor.WorldEditorV2.UI
             && ReferenceEquals(_terrainContours.Morphology, _morphology)
             && ReferenceEquals(_terrainContours.Coast, _coastalMorphology)
             && ReferenceEquals(_terrainContours.Network, _valleys);
-        private bool ShowingTerrainContours => ShowingMorphology && TerrainContoursCurrent
-            && _contourViews != null && _morphologyView >= 8
-            && _morphologyView < 8 + _contourViews.Length;
+        private bool FloodplainCurrent => TerrainContoursCurrent && _floodplainViews != null;
+
+        private bool ShowingFloodplain => ShowingMorphology && FloodplainCurrent
+            && _morphologyView >= FLOODPLAIN_FIRST_VIEW
+            && _morphologyView < FLOODPLAIN_FIRST_VIEW + 2;
+
+        private bool ShowingTerrainContours => ShowingFloodplain
+            || ShowingMorphology && TerrainContoursCurrent && _contourViews != null
+                && _morphologyView >= 8 && _morphologyView < 8 + _contourViews.Length;
 
         private static readonly string[] CONTOUR_MAPS =
             { "All contours", "Watershed boundaries", "Lower hillside boundary",
-              "Valley floor / river", "Watershed regions", "Upper hillside boundary" };
+              "Valley floor / river", "Watershed regions", "Upper hillside boundary",
+              "Floodplain boundary (0.10)", "Floodplain regions (0.10)" };
         private static readonly string[] EXPANSION_MAPS =
             { "Terrain allocation", "Expansion suitability", "Terrain protection", "Connected priority areas" };
         private static readonly string[] TERRACE_MAPS =
@@ -62,14 +73,32 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             var first = ShowingTerraces ? TERRACE_FIRST_VIEW : ShowingExpansion ? EXPANSION_FIRST_VIEW : 8;
             var maps = ShowingTerraces ? TERRACE_MAPS : ShowingExpansion ? EXPANSION_MAPS : CONTOUR_MAPS;
-            var index = Mathf.Clamp(_morphologyView-first,0,maps.Length-1);
-            var next = EditorGUILayout.Popup(index,maps,GUILayout.Width(width));
+            var index = ShowingFloodplain
+                ? TerrainContours.VIEW_COUNT + _morphologyView - FLOODPLAIN_FIRST_VIEW
+                : Mathf.Clamp(_morphologyView - first, 0, maps.Length - 1);
+            int next;
+            using (new EditorGUI.DisabledScope(IsBusy))
+                next = EditorGUILayout.Popup(index, maps, GUILayout.Width(width));
             if (next == index) return;
-            _morphologyView = first+next;
+
+            if (first == 8 && next >= TerrainContours.VIEW_COUNT)
+            {
+                var view = FLOODPLAIN_FIRST_VIEW + next - TerrainContours.VIEW_COUNT;
+                if (!FloodplainCurrent)
+                {
+                    QueueFloodplainPreviews(view);
+                    return;
+                }
+                _morphologyView = view;
+            }
+            else _morphologyView = first + next;
+
+            _floodplainError = null;
             _hydrologySetupGroup = first == TERRACE_FIRST_VIEW ? SETUP_TERRACES
                 : first == EXPANSION_FIRST_VIEW ? SETUP_EXPANSION : SETUP_CONTOURS;
             if (_inspectorTab == 0 && _hydrologyControlPage == 0) _hydrologyControlPage = 1;
-            ResetInspectorScroll(); Repaint();
+            ResetInspectorScroll();
+            Repaint();
         }
 
         private void ReleaseTerrainContours()
@@ -78,6 +107,9 @@ namespace Game.Editor.WorldEditorV2.UI
             CloseNativeTerracePreview();
             _derivedIDs[3] = null; _derivedIDs[4] = null; _derivedIDs[5] = null;
             _derivedStatus[3] = null; _derivedStatus[4] = null; _derivedStatus[5] = null;
+            DestroyDrainageViews(_floodplainViews);
+            _floodplainViews = null;
+            _floodplainError = null;
             DestroyDrainageViews(_contourViews);
             _contourViews = null;
             _terrainContours = null;
@@ -96,6 +128,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 + (_terraces?.ResultBytes ?? 0L);
             if (_contourViews != null)
                 foreach (var view in _contourViews) bytes += (long)view.width * view.height * 4L;
+            if (_floodplainViews != null)
+                foreach (var view in _floodplainViews) bytes += (long)view.width * view.height * 4L;
             return bytes;
         }
 
@@ -112,6 +146,96 @@ namespace Game.Editor.WorldEditorV2.UI
             var physical = (long)SystemInfo.systemMemorySize * 1024L * 1024L;
             return bytes > 4096L * 1024L * 1024L || physical > 0 && bytes > physical / 2
                 ? "Contour replacement exceeds the working memory limit including retained results." : null;
+        }
+
+        private string FloodplainAdmissionError()
+        {
+            if (!TerrainContoursCurrent) return "Analyse current terrain contours first.";
+            var g = _morphology.Input.Grid;
+            var cells = (long)_morphology.Width * _morphology.Depth;
+            var pixels = (long)g.PreviewWidth * g.PreviewDepth;
+            var bytes = checked(RetainedMorphologyBytes() + _valleys.ResultBytes
+                + 5L * cells + 24L * pixels + 1024L * 1024L);
+            var physical = (long)SystemInfo.systemMemorySize * 1024L * 1024L;
+            return bytes > 4096L * 1024L * 1024L || physical > 0 && bytes > physical / 2
+                ? "Floodplain previews exceed the working memory limit including retained results." : null;
+        }
+
+        private void QueueFloodplainPreviews(int view)
+        {
+            if (IsBusy || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            var admission = FloodplainAdmissionError();
+            if (admission != null)
+            {
+                _floodplainError = admission;
+                Repaint();
+                return;
+            }
+
+            var input = _terrainContours;
+            var features = _featureDocument;
+            var overrides = _treatmentOverrides;
+            var token = ++_actionToken;
+            _floodplainError = null;
+            _morphologyPending = true;
+            _viewport?.CancelInteraction();
+            EditorApplication.delayCall += () =>
+            {
+                if (this == null || token != _actionToken) return;
+                Texture2D[] views = null;
+                try
+                {
+                    if (!_morphologyPending || !TerrainContoursCurrent
+                        || !ReferenceEquals(input, _terrainContours)
+                        || !ReferenceEquals(features, _featureDocument)
+                        || !ReferenceEquals(overrides, _treatmentOverrides)
+                        || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    var error = FloodplainAdmissionError();
+                    if (error != null) throw new InvalidOperationException(error);
+
+                    features.EnsureUnchangedForTreatment();
+                    overrides.EnsureUnchanged();
+                    var pixels = input.MakeFloodplainPreviews();
+                    var g = input.Morphology.Input.Grid;
+                    views = CreateDerivedViews(pixels, g.PreviewWidth, g.PreviewDepth);
+                    features.EnsureUnchangedForTreatment();
+                    overrides.EnsureUnchanged();
+
+                    if (token != _actionToken || !TerrainContoursCurrent
+                        || !ReferenceEquals(input, _terrainContours)
+                        || !ReferenceEquals(features, _featureDocument)
+                        || !ReferenceEquals(overrides, _treatmentOverrides)
+                        || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    DestroyDrainageViews(_floodplainViews);
+                    _floodplainViews = views;
+                    views = null;
+                    _showMorphology = true;
+                    _showValleys = false;
+                    _runoffView = -1;
+                    _conditioningView = -1;
+                    _showTreatmentMap = false;
+                    _morphologyView = view;
+                    _hydrologySetupGroup = SETUP_CONTOURS;
+                    _inspectorTab = 0;
+                    _hydrologyControlPage = 1;
+                    _floodplainError = null;
+                    ResetInspectorScroll();
+                }
+                catch (Exception e)
+                {
+                    if (token == _actionToken) _floodplainError = e.Message;
+                }
+                finally
+                {
+                    DestroyDrainageViews(views);
+                    if (token == _actionToken)
+                    {
+                        EditorUtility.ClearProgressBar();
+                        _morphologyPending = false;
+                        Repaint();
+                    }
+                }
+            };
         }
 
         private void QueueTerrainContours()
@@ -194,6 +318,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawContourControls()
         {
             DrawInspectorHeading("Terrain contours");
+            if (!string.IsNullOrEmpty(_floodplainError))
+                EditorGUILayout.HelpBox(_floodplainError, MessageType.Warning);
             DrawInspectorMetric("State", _terrainContours == null ? "Not built"
                 : TerrainContoursCurrent ? "Current" : "Stale");
             HydrologyCaption("Existing outlet catchments provide watershed assignment. Small ocean and inland-water catchments are grouped for geographical review only. Original drainage remains unchanged. Wall and river contours are independent.");
@@ -959,6 +1085,20 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawContourLegend()
         {
+            if (ShowingFloodplain)
+            {
+                DrawInspectorHeading(_morphologyView == FLOODPLAIN_FIRST_VIEW
+                    ? "Floodplain boundary" : "Floodplain regions");
+                DrawSidebarMarker(TerrainContours.FLOODPLAIN_BOUNDARY,
+                    "Floodplain boundary — regional position 0.10", _inspectorContentWidth);
+                if (_morphologyView == FLOODPLAIN_FIRST_VIEW + 1)
+                    DrawSidebarMarker(TerrainContours.FLOODPLAIN_REGION,
+                        "Drainage-connected terrain at P <= 0.10", _inspectorContentWidth);
+                HydrologyCaption("P is normalised regional relief, not slope gradient. "
+                    + "This is a candidate floodplain at 32 m analysis resolution, not an inundation map. "
+                    + "Unresolved terrain and water are omitted. No elevations changed.");
+                return;
+            }
             if (ShowingTerraces) { DrawTerraceLegend(); return; }
             if (ShowingExpansion) { DrawExpansionLegend(); return; }
             if (_morphologyView == 12)
@@ -1035,6 +1175,16 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (ShowingTerraces) { DrawTerraceReview(); return; }
             if (ShowingExpansion) { DrawExpansionReview(); return; }
+            if (!string.IsNullOrEmpty(_floodplainError))
+                EditorGUILayout.HelpBox(_floodplainError, MessageType.Warning);
+            if (ShowingFloodplain)
+            {
+                DrawInspectorHeading("Floodplain review");
+                HydrologyCaption("Compare the 0.10 boundary and connected regions using the pinned map selector. "
+                    + "The existing 0.25 lower hillside remains available in the same selector. "
+                    + "Review broad valley floors and narrow or unresolved reaches before shaping terrain.");
+                return;
+            }
             DrawInspectorHeading("Contour review");
             DrawContourSummary(_terrainContours);
             DrawInspectorHeading("How to review");
