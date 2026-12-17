@@ -47,7 +47,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal static double SlopeAt(TerrainMorphology morphology, int gx, int gz, int spacing)
         {
-            var k = TerrainMorphology.CELL_SIZE / (double)spacing;
+            var k = morphology.CellSize / (double)spacing;
             var x = Math.Clamp(gx / k - .5d, 0d, morphology.Width - 1d);
             var z = Math.Clamp(gz / k - .5d, 0d, morphology.Depth - 1d);
             var x0 = (int)x;

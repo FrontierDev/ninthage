@@ -32,6 +32,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal const int MAX_RESOLUTION = 1025, BATCH = 256;
         private const int DISPATCH_GROUP = 4;
+        private const double PROTECTION_TAPER_METRES = 32d;
         internal int X { get; private set; }
         internal int Z { get; private set; }
         internal readonly int Side;
@@ -97,8 +98,8 @@ namespace Game.Editor.WorldEditorV2.Data
             if (extent != 512 && extent != 1024 && extent != 2048 && extent != 4096) throw new ArgumentOutOfRangeException(nameof(extent));
             var grid = input.Grid; var m = input.Input.Input.Input.Morphology;
             if (cell < 0 || cell >= (long)m.Width * m.Depth) throw new ArgumentOutOfRangeException(nameof(cell));
-            var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
-            var cells = Math.Min(extent / TerrainMorphology.CELL_SIZE, Math.Min(m.Width, m.Depth));
+            var k = m.CellSize / grid.Spacing;
+            var cells = Math.Min(extent / m.CellSize, Math.Min(m.Width, m.Depth));
             x = Math.Clamp(cell % m.Width - cells / 2, 0, m.Width - cells) * k;
             z = Math.Clamp(cell / m.Width - cells / 2, 0, m.Depth - cells) * k;
             side = checked(cells * k + 1);
@@ -115,7 +116,7 @@ namespace Game.Editor.WorldEditorV2.Data
             gpu = checked(36L * capacity + 8L * BATCH * DISPATCH_GROUP
                 + (surfaceAware ? 16L * capacity : 0L));
             total = checked(gpu + 32L * capacity + 8L * BATCH + 100L * samples
-                + 12L * (side + 4) * (side + 4) + 192L * samples + 9L * samples
+                + 12L * (side + 10) * (side + 10) + 192L * samples + 9L * samples
                 + 4096L + 2 * ErosionMemoryGuard.MIB + 4096L + 4L * samples + 64L
                 + 32L * samples
                 + (surfaceAware ? 16L * capacity + 16L * samples : 0L));
@@ -136,7 +137,7 @@ namespace Game.Editor.WorldEditorV2.Data
             _geology = new GeologyField(geology, calibrateErosion: true);
             _climate = climate;
             _surfaceAware = surfaceAware;
-            var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
+            var k = input.Input.Input.Input.Morphology.CellSize / grid.Spacing;
             if (side < 2 || side > 513 || side > grid.Width || side > grid.Depth || (side - 1) % k != 0)
                 throw new ArgumentOutOfRangeException(nameof(side));
             Side = side; _surface = new NativeTerraceSurface(input.Input);
@@ -198,7 +199,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 _rules = new Vector4[capacity]; _starts = new Vector2Int[BATCH]; _sync = new float[1]; _intSync = new int[1];
                 _hashScratch = new byte[MAX_RESOLUTION * sizeof(float)];
                 _readScratch = new byte[ResampledHeightfields.BLOCK_SIZE * sizeof(float)];
-                _cellMobility = new float[(side + 4) * (side + 4)]; _datums = new double[_cellMobility.Length];
+                var analysisSize = input.Input.Input.Input.Morphology.CellSize;
+                var protectionRadius = Math.Max(2, (int)Math.Ceiling(PROTECTION_TAPER_METRES / analysisSize) + 1);
+                var protectionSide = checked(side + 2 * protectionRadius);
+                _cellMobility = new float[checked(protectionSide * protectionSide)];
+                _datums = new double[_cellMobility.Length];
                 _guard.Check("EDEN CPU workspace");
                 ComputeBuffer Allocate(int count, int stride)
                 {
@@ -221,7 +226,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (_disposed || (_phase != Phase.Idle && _phase != Phase.Ready))
                 throw new InvalidOperationException("EDEN workspace is busy.");
             var grid = Input.Grid;
-            var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
+            var k = Input.Input.Input.Input.Morphology.CellSize / grid.Spacing;
             if (x < 0 || z < 0 || (long)x + Side > grid.Width || (long)z + Side > grid.Depth || x % k != 0 || z % k != 0)
                 throw new ArgumentOutOfRangeException(nameof(x));
             X = x; Z = z;
@@ -273,9 +278,12 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var grid = Input.Grid; var proposal = Input.Input; var expansion = proposal.Input;
             var contours = expansion.Input; var m = contours.Morphology; var surface = _surface;
-            var k = TerrainMorphology.CELL_SIZE / grid.Spacing;
-            var minX = Math.Max(0, X / k - 2); var minZ = Math.Max(0, Z / k - 2);
-            var maxX = Math.Min(m.Width - 1, (X + Side - 1) / k + 2); var maxZ = Math.Min(m.Depth - 1, (Z + Side - 1) / k + 2);
+            var k = m.CellSize / grid.Spacing;
+            var searchRadius = Math.Max(2, (int)Math.Ceiling(PROTECTION_TAPER_METRES / m.CellSize) + 1);
+            var minX = Math.Max(0, X / k - searchRadius);
+            var minZ = Math.Max(0, Z / k - searchRadius);
+            var maxX = Math.Min(m.Width - 1, (X + Side - 1) / k + searchRadius);
+            var maxZ = Math.Min(m.Depth - 1, (Z + Side - 1) / k + searchRadius);
             var cw = maxX - minX + 1; var mobility = _cellMobility; var datums = _datums;
             int Cell(int x, int z) => (z - minZ) * cw + x - minX;
             for (var z = minZ; z <= maxZ; z++) for (var x = minX; x <= maxX; x++)
@@ -320,14 +328,17 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (amount > 0d)
                 {
                     var wx = gx * (double)grid.Spacing; var wz = gz * (double)grid.Spacing;
-                    for (var cz = Math.Max(0, oz - 2); cz <= Math.Min(m.Depth - 1, oz + 2); cz++)
-                    for (var cx = Math.Max(0, ox - 2); cx <= Math.Min(m.Width - 1, ox + 2); cx++)
+                    for (var cz = Math.Max(0, oz - searchRadius); cz <= Math.Min(m.Depth - 1, oz + searchRadius); cz++)
+                    for (var cx = Math.Max(0, ox - searchRadius); cx <= Math.Min(m.Width - 1, ox + searchRadius); cx++)
                     {
                         if (mobility[Cell(cx, cz)] != 0f) continue;
-                        var dx = Math.Max(Math.Max(cx * 32d - wx, 0d), wx - (cx + 1d) * 32d);
-                        var dz = Math.Max(Math.Max(cz * 32d - wz, 0d), wz - (cz + 1d) * 32d);
+                        var dx = Math.Max(Math.Max(cx * (double)m.CellSize - wx, 0d),
+                            wx - (cx + 1d) * m.CellSize);
+                        var dz = Math.Max(Math.Max(cz * (double)m.CellSize - wz, 0d),
+                            wz - (cz + 1d) * m.CellSize);
                         var distance = Math.Sqrt(dx * dx + dz * dz);
-                        if (distance <= 32d) amount = Math.Min(amount, Smooth01(distance / 32d));
+                        if (distance <= PROTECTION_TAPER_METRES)
+                            amount = Math.Min(amount, Smooth01(distance / PROTECTION_TAPER_METRES));
                     }
                 }
                 amount *= Smooth01(Math.Min(Math.Min(i, j), Math.Min(Side - 1 - i, Side - 1 - j)) * (double)grid.Spacing / Math.Max(32, 4 * grid.Spacing));
