@@ -74,7 +74,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void CheckEdenDisk(ResampledHeightfields grid, WorldEdenErosion.WindowLayout layout, out long required, out long available)
         {
             var blocks = checked((long)grid.BlocksX * grid.BlocksZ);
-            required = checked(layout.Count * layout.Side * layout.Side * 4L + grid.PayloadBytes
+            required = checked(layout.Count * layout.Side * layout.Side * 8L + grid.PayloadBytes
                 + 5L * grid.PreviewWidth * grid.PreviewDepth + 512L * blocks + 64L * 1024 * 1024);
             available = Checkpoints.RefinementAvailableBytes;
             if (blocks + 1 > WorldPipelineCheckpoints.RefinementMaxFiles) throw new InvalidOperationException("EDEN checkpoint exceeds catalog capacity.");
@@ -643,11 +643,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 var lower = EditorGUILayout.Slider("Maximum lowering (m)", s.MaximumLowering, 0f, 64f);
                 var raise = EditorGUILayout.Slider("Maximum raising (m)", s.MaximumRaising, 0f, 64f);
                 EditorGUILayout.LabelField(
-                    "Maximum lowering/raising govern erosion after cliff reshaping. "
-                    + "Cliff retreat depends on saved rock competence, weathering and fracturing; "
-                    + "geological contacts can form selective benches. Strong, unbedded rock can "
-                    + "retain tall faces. Cliff reshaping is limited to 192 m in either direction; "
-                    + "Terrace strength 0 disables it.",
+                    "Maximum lowering/raising govern ordinary EDEN erosion. Massive rock cliffs "
+                    + "retain their geological profile; qualifying high plateau shoulders can lose "
+                    + "material that is deposited onto nearby gentle summit surfaces. This native "
+                    + "transfer conserves local material and shares the existing 192 m reshaping "
+                    + "allowance. Geological Terrace strength does not control summit uplift.",
                     EditorStyles.wordWrappedMiniLabel);
                 var hydraulic = EditorGUILayout.Slider("Hydraulic strength", s.HydraulicStrength, 0f, 1f);
                 var wind = EditorGUILayout.Slider("Wind strength", s.WindStrength, 0f, 1f);

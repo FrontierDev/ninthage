@@ -94,7 +94,7 @@ namespace Game.Editor.WorldEditorV2.Data
             long crop = (long)selection.Side * selection.Side;
             // two window float arrays; crop input/output/classes + two double accumulators;
             // scratch row; conservative preview mesh/managed/native transient allowance.
-            total = checked(native + 8L * window + 25L * crop
+            total = checked(native + 8L * window + 25L * crop + 4L * window + 8L * crop
                 + 4L * ResampledHeightfields.BLOCK_SIZE + 160L * crop + 4L * ErosionMemoryGuard.MIB);
         }
 
@@ -109,8 +109,10 @@ namespace Game.Editor.WorldEditorV2.Data
             private readonly Stopwatch _watch = Stopwatch.StartNew();
             private NativeEdenErosion _regional;
             private float[] _windowBase, _windowResult, _baseline, _result;
+            private float[] _summitWindow;
             private byte[] _types;
             private double[] _delta, _weight;
+            private double[] _summitDelta;
             private Phase _phase;
             private int _x, _z, _createdBuffers;
             private long _gpuBytes;
@@ -135,7 +137,9 @@ namespace Game.Editor.WorldEditorV2.Data
                     var w = checked(selection.Layout.Side * selection.Layout.Side);
                     _baseline = new float[n]; _result = new float[n]; _types = new byte[n];
                     _delta = new double[n]; _weight = new double[n];
+                    _summitDelta = new double[n];
                     _windowBase = new float[w]; _windowResult = new float[w];
+                    _summitWindow = new float[w];
                     var scratch = new byte[ResampledHeightfields.BLOCK_SIZE * sizeof(float)];
                     _guard.Check("EDEN regional crop workspace");
                     input.Grid.ReadRegionInto(selection.X, selection.Z, selection.Side,
@@ -162,6 +166,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         _selection.GetOrigin(CompletedWindows, out _x, out _z);
                         _regional.BeginRegion(_x, _z);
                         _regional.CopyBaseline(_windowBase);
+                        _regional.CopySummitDelta(_summitWindow);
                         if (_regional.HasMovableSamples)
                         {
                             _regional.BeginSequence();
@@ -225,25 +230,41 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         _delta[p] += w * ((double)v - _baseline[p]);
                         _weight[p] += w;
+                        _summitDelta[p] += w * _summitWindow[(gz - _z) * l.Side + gx - _x];
                     }
                 }
             }
 
             private void FinalizeCrop()
             {
+                double positive = 0d, negative = 0d;
                 for (var p = 0; p < _result.Length; p++)
                 {
                     var w = _weight[p];
                     if (!double.IsFinite(w) || w <= 0d)
                         throw new InvalidDataException("Uncovered regional EDEN sample.");
+                    if (_types[p] != CoastlineConditionedFields.LAND) continue;
+                    var summit = _summitDelta[p] / w;
+                    if (summit > 0d) positive += summit;
+                    else negative -= summit;
+                }
+                var transfer = Math.Min(positive, negative);
+                var positiveScale = positive > 0d ? transfer / positive : 1d;
+                var negativeScale = negative > 0d ? transfer / negative : 1d;
+                for (var p = 0; p < _result.Length; p++)
+                {
                     var b = _baseline[p];
-                    var h = _types[p] != CoastlineConditionedFields.LAND || _delta[p] == 0d
-                        ? b : (float)(b + _delta[p] / w);
+                    var summit = _summitDelta[p] / _weight[p];
+                    var scale = summit >= 0d ? positiveScale : negativeScale;
+                    var h = _types[p] != CoastlineConditionedFields.LAND
+                        ? b : (float)(b + _delta[p] / _weight[p]
+                            + (scale - 1d) * summit);
                     Validate(h, b);
                     _result[p] = h;
                 }
                 ReleaseWorkspace();
-                if (SynchronizationFailed) throw new InvalidOperationException("Regional EDEN GPU release failed.");
+                if (SynchronizationFailed)
+                    throw new InvalidOperationException("Regional EDEN GPU release failed.");
             }
 
             internal RegionalEdenErosion Finish()
@@ -275,6 +296,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     _windowBase = _windowResult = _baseline = _result = null;
                     _types = null; _delta = _weight = null;
+                    _summitWindow = null; _summitDelta = null;
                 }
             }
         }

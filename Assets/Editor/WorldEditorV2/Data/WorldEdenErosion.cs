@@ -124,9 +124,11 @@ namespace Game.Editor.WorldEditorV2.Data
                     || !float.IsFinite(grid.MaxElevation) || grid.MinElevation > grid.MaxElevation || changed < 0 || changed > grid.LandSamples
                     || processed < 0 || processed > count
                     || !Valid(mean) || !Valid(lower) || !Valid(raise) || !Valid(seconds)
-                    || lower > settings.Solver.MaximumLowering + tolerance || raise > settings.Solver.MaximumRaising + tolerance
-                    || mean > Math.Max(lower, raise) + tolerance || settings.Solver.MaximumLowering == 0f && settings.Solver.MaximumRaising == 0f
-                        && (changed != 0 || processed != 0 || mean != 0d || lower != 0f || raise != 0f))
+                    || lower > NativeEdenErosion.MAX_CLIFF_RESHAPE_METRES
+                        + settings.Solver.MaximumLowering + tolerance
+                    || raise > NativeEdenErosion.MAX_CLIFF_RESHAPE_METRES
+                        + settings.Solver.MaximumRaising + tolerance
+                    || mean > Math.Max(lower, raise) + tolerance)
                     throw new InvalidDataException("Invalid EDEN checkpoint metadata.");
                 return new WorldEdenErosion(input, parentKey, generationID, settings, grid, changed, processed, mean, lower, raise, seconds);
             }
@@ -137,7 +139,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             NativeEdenErosion.EstimateWorkspace(layout.Side, out var native, out gpu);
             long n = (long)layout.Side * layout.Side;
-            total = checked(native + 12L * n + 4L * layout.Side + 4096L
+            total = checked(native + 12L * n + 4L * layout.Side + 4096L + 8L * n + 20L * layout.Side
                 + 25L * 1024 * 1024 + 13L * grid.PreviewWidth * grid.PreviewDepth + 4L * (grid.PreviewWidth + (long)grid.PreviewDepth));
         }
 
@@ -153,6 +155,10 @@ namespace Game.Editor.WorldEditorV2.Data
             private NativeEdenErosion _regional;
             private ResampledHeightfields.DerivedBlockWriter _writer;
             private float[] _baseline, _output, _row;
+            private float[] _summitWindow, _summitRow;
+            private double[] _normalX, _normalZ;
+            private double _summitPositive, _summitNegative;
+            private double _summitPositiveScale = 1d, _summitNegativeScale = 1d;
             private byte[] _windowBytes, _io;
             private double[] _blockDelta, _blockWeight;
             private Phase _phase;
@@ -182,7 +188,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var n = checked(_layout.Side * _layout.Side);
                     _baseline = new float[n]; _output = new float[n];
-                    _windowBytes = new byte[4 * n]; _io = new byte[4096]; _row = new float[_layout.Side];
+                    _summitWindow = new float[n];
+                    _windowBytes = new byte[8 * n]; _io = new byte[4096]; _row = new float[_layout.Side];
+                    _summitRow = new float[_layout.Side];
+                    _normalX = new double[_layout.Side]; _normalZ = new double[_layout.Side];
                     _blockDelta = new double[1024 * 1024]; _blockWeight = new double[1024 * 1024];
                     _guard.Check("EDEN world CPU workspace");
                     _regional = new NativeEdenErosion(input, settings.Solver, _layout.Side, guard, geology, climate);
@@ -219,6 +228,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 _layout.GetOrigin(CompletedWindows, out _x, out _z);
                 _regional.BeginRegion(_x, _z);
                 _regional.CopyBaseline(_baseline);
+                _regional.CopySummitDelta(_summitWindow);
+                AccumulateSummitVolume();
                 if (!_regional.HasMovableSamples)
                 {
                     Array.Copy(_baseline, _output, _baseline.Length);
@@ -229,15 +240,76 @@ namespace Game.Editor.WorldEditorV2.Data
                 _phase = Phase.AdvanceSequence;
             }
 
+            private void AccumulateSummitVolume()
+            {
+                var grid = _input.Grid;
+                var side = _layout.Side;
+                for (var i = 0; i < side; i++)
+                {
+                    var gx = _x + i;
+                    var gz = _z + i;
+                    double nx = 0d, nz = 0d;
+                    var firstX = LowerWindow(gx, grid.Width, _layout.Intervals, _layout.CountX, false);
+                    var lastX = LowerWindow(gx, grid.Width, _layout.Intervals, _layout.CountX, true);
+                    for (var ix = firstX; ix <= lastX; ix++)
+                    {
+                        var start = WindowLayout.AxisStart(ix, grid.Width, _layout.Intervals);
+                        nx += WindowLayout.AxisWeight(gx, start, grid.Width, _layout.Intervals);
+                    }
+                    var firstZ = LowerWindow(gz, grid.Depth, _layout.Intervals, _layout.CountZ, false);
+                    var lastZ = LowerWindow(gz, grid.Depth, _layout.Intervals, _layout.CountZ, true);
+                    for (var iz = firstZ; iz <= lastZ; iz++)
+                    {
+                        var start = WindowLayout.AxisStart(iz, grid.Depth, _layout.Intervals);
+                        nz += WindowLayout.AxisWeight(gz, start, grid.Depth, _layout.Intervals);
+                    }
+                    if (!double.IsFinite(nx) || nx <= 0d || !double.IsFinite(nz) || nz <= 0d)
+                        throw new InvalidDataException("Uncovered EDEN summit window sample.");
+                    _normalX[i] = nx;
+                    _normalZ[i] = nz;
+                }
+                for (var z = 0; z < side; z++)
+                {
+                    if ((z & 31) == 0) _guard.Check("EDEN summit overlap accounting");
+                    var wz = WindowLayout.AxisWeight(_z + z, _z, grid.Depth, _layout.Intervals)
+                        / _normalZ[z];
+                    for (var x = 0; x < side; x++)
+                    {
+                        var value = _summitWindow[z * side + x];
+                        if (value == 0f) continue;
+                        if (!float.IsFinite(value))
+                            throw new InvalidDataException("Invalid EDEN summit contribution.");
+                        var wx = WindowLayout.AxisWeight(_x + x, _x, grid.Width, _layout.Intervals)
+                            / _normalX[x];
+                        var weighted = wx * wz * value;
+                        if (weighted > 0d) _summitPositive += weighted;
+                        else _summitNegative -= weighted;
+                    }
+                }
+            }
+
             private string WindowPath(long index) => Path.Combine(_work, $"w{index:D12}.bin");
             private void WriteWindow()
             {
-                for (var p = 0; p < _output.Length; p++)
+                var n = _output.Length;
+                for (var p = 0; p < n; p++)
+                {
                     Validate(_output[p], _baseline[p]);
-                Buffer.BlockCopy(_output, 0, _windowBytes, 0, _windowBytes.Length);
-                using (var stream = new FileStream(WindowPath(CompletedWindows), FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                { stream.Write(_windowBytes, 0, _windowBytes.Length); stream.Flush(true); }
-                CompletedWindows++; _phase = CompletedWindows == TotalWindows ? Phase.PrepareBlock : Phase.PrepareWindow;
+                    if (!float.IsFinite(_summitWindow[p]))
+                        throw new InvalidDataException("Invalid EDEN summit window contribution.");
+                }
+                Buffer.BlockCopy(_output, 0, _windowBytes, 0, n * sizeof(float));
+                Buffer.BlockCopy(_summitWindow, 0, _windowBytes,
+                    n * sizeof(float), n * sizeof(float));
+                using (var stream = new FileStream(WindowPath(CompletedWindows),
+                    FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(_windowBytes, 0, _windowBytes.Length);
+                    stream.Flush(true);
+                }
+                CompletedWindows++;
+                _phase = CompletedWindows == TotalWindows
+                    ? Phase.PrepareBlock : Phase.PrepareWindow;
             }
 
             private void Validate(float value, float baseline)
@@ -267,6 +339,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 var grid = _input.Grid;
                 if (_writer == null)
                 {
+                    if ((_summitPositive == 0d) != (_summitNegative == 0d))
+                        throw new InvalidDataException("EDEN summit overlap lost material pairing.");
+                    var target = Math.Min(_summitPositive, _summitNegative);
+                    _summitPositiveScale = _summitPositive > 0d
+                        ? target / _summitPositive : 1d;
+                    _summitNegativeScale = _summitNegative > 0d
+                        ? target / _summitNegative : 1d;
                     _regional.Dispose(); _createdBuffers = _regional.CreatedBuffers; _gpuBytes = _regional.GpuBytes;
                     _syncFailed = _regional.SynchronizationFailed; _regional = null;
                     if (_syncFailed) throw new InvalidOperationException("EDEN workspace release failed.");
@@ -284,25 +363,55 @@ namespace Game.Editor.WorldEditorV2.Data
 
             private void AccumulateWindow()
             {
-                var grid = _input.Grid; var x = WindowLayout.AxisStart(_wx, grid.Width, _layout.Intervals);
+                var grid = _input.Grid;
+                var x = WindowLayout.AxisStart(_wx, grid.Width, _layout.Intervals);
                 var z = WindowLayout.AxisStart(_wz, grid.Depth, _layout.Intervals);
-                var x0 = Math.Max(x, _writer.X); var x1 = Math.Min(x + _layout.Side, _writer.X + _writer.Width);
-                var z0 = Math.Max(z, _writer.Z); var z1 = Math.Min(z + _layout.Side, _writer.Z + _writer.Depth);
-                using (var stream = new FileStream(WindowPath((long)_wz * _layout.CountX + _wx), FileMode.Open, FileAccess.Read, FileShare.Read))
+                var x0 = Math.Max(x, _writer.X);
+                var x1 = Math.Min(x + _layout.Side, _writer.X + _writer.Width);
+                var z0 = Math.Max(z, _writer.Z);
+                var z1 = Math.Min(z + _layout.Side, _writer.Z + _writer.Depth);
+                var planeSamples = (long)_layout.Side * _layout.Side;
+                using (var stream = new FileStream(WindowPath((long)_wz * _layout.CountX + _wx),
+                    FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
-                    if (stream.Length != (long)_layout.Side * _layout.Side * 4) throw new InvalidDataException("Invalid EDEN window length.");
-                    var bytes = (x1 - x0) * 4;
+                    if (stream.Length != 8L * planeSamples)
+                        throw new InvalidDataException("Invalid EDEN window length.");
+                    var bytes = (x1 - x0) * sizeof(float);
+                    void ReadRow(long offset, float[] destination)
+                    {
+                        stream.Position = offset;
+                        var read = 0;
+                        while (read < bytes)
+                        {
+                            var got = stream.Read(_io, read, bytes - read);
+                            if (got == 0) throw new EndOfStreamException("Incomplete EDEN window.");
+                            read += got;
+                        }
+                        Buffer.BlockCopy(_io, 0, destination, 0, bytes);
+                    }
                     for (var gz = z0; gz < z1; gz++)
                     {
-                        stream.Position = ((long)(gz - z) * _layout.Side + x0 - x) * 4; var read = 0;
-                        while (read < bytes) { var got = stream.Read(_io, read, bytes - read); if (got == 0) throw new EndOfStreamException("Incomplete EDEN window."); read += got; }
-                        Buffer.BlockCopy(_io, 0, _row, 0, bytes);
+                        var offset = ((long)(gz - z) * _layout.Side + x0 - x)
+                            * sizeof(float);
+                        ReadRow(offset, _row);
+                        ReadRow(4L * planeSamples + offset, _summitRow);
                         for (var gx = x0; gx < x1; gx++)
                         {
-                            var value = _row[gx - x0]; if (!float.IsFinite(value)) throw new InvalidDataException("Nonfinite EDEN window value.");
+                            var q = gx - x0;
+                            var value = _row[q];
+                            var summit = _summitRow[q];
+                            if (!float.IsFinite(value) || !float.IsFinite(summit))
+                                throw new InvalidDataException("Nonfinite EDEN window value.");
+                            var scale = summit >= 0f ? _summitPositiveScale : _summitNegativeScale;
+                            var corrected = (double)value + (scale - 1d) * summit;
+                            if (!double.IsFinite(corrected))
+                                throw new InvalidDataException("Nonfinite corrected EDEN height.");
                             var p = (gz - _writer.Z) * _writer.Width + gx - _writer.X;
-                            var w = WindowLayout.AxisWeight(gx, x, grid.Width, _layout.Intervals) * WindowLayout.AxisWeight(gz, z, grid.Depth, _layout.Intervals);
-                            if (w > 0d) { _blockDelta[p] += w * ((double)value - _writer.Heights[p]); _blockWeight[p] += w; }
+                            var w = WindowLayout.AxisWeight(gx, x, grid.Width, _layout.Intervals)
+                                * WindowLayout.AxisWeight(gz, z, grid.Depth, _layout.Intervals);
+                            if (w <= 0d) continue;
+                            _blockDelta[p] += w * (corrected - _writer.Heights[p]);
+                            _blockWeight[p] += w;
                         }
                     }
                 }
@@ -349,6 +458,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     _regional = null; _writer?.Dispose(); _writer = null;
                     _baseline = _output = _row = null; _windowBytes = _io = null;
+                    _summitWindow = _summitRow = null; _normalX = _normalZ = null;
                     _blockDelta = _blockWeight = null;
                 }
             }
