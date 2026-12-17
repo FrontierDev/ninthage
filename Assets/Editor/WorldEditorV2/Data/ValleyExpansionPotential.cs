@@ -13,6 +13,8 @@ namespace Game.Editor.WorldEditorV2.Data
             DEFAULT_SCORE = 0.40f, DEFAULT_MIN_AREA = 0.10f;
         private const float LOWER_POSITION = 0.25f;
         private const byte REACHED = 1, FAVOURABLE = 2, VISITED = 4;
+        private const byte CLASS_MASK = 0x07, PROTECTION_MASK = 0x78;
+        private const int PROTECTION_SHIFT = 3;
 
         internal enum Classification : byte
         {
@@ -29,7 +31,6 @@ namespace Game.Editor.WorldEditorV2.Data
             None = 0, Drainage = 1, Ridge = 2, Shoreline = 4, Upland = 8
         }
 
-        private readonly byte[] _protection;
         internal bool PreserveUplands { get; }
         internal float UplandPosition { get; }
         internal long UplandProtectionUnits { get; private set; }
@@ -37,7 +38,8 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long DrainageProtectionUnits { get; private set; }
         internal long RidgeProtectionUnits { get; private set; }
         internal long ShorelineProtectionUnits { get; private set; }
-        internal Protection ProtectionAt(int i) => (Protection)_protection[i];
+        internal Protection ProtectionAt(int i)
+            => (Protection)((_classProtection[i] & PROTECTION_MASK) >> PROTECTION_SHIFT);
 
         internal static readonly Color32 PROTECTED = new(104, 67, 151, 255);
         internal static readonly Color32 GENTLE = new(47, 133, 69, 255);
@@ -54,7 +56,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static readonly Color32 MID_SCORE = new(233, 174, 44, 255);
         internal static readonly Color32 HIGH_SCORE = new(34, 128, 65, 255);
 
-        private readonly byte[] _class;
+        private readonly byte[] _classProtection;
         private readonly float[] _rise, _score;
         private readonly int[] _component;
         private readonly long[] _units = new long[8];
@@ -73,9 +75,11 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long GentleWithoutPositionUnits { get; private set; }
         internal long LargestPriorityUnits { get; private set; }
         internal long UnreachedEvidenceUnits { get; private set; }
-        internal long ResultBytes => 14L * _class.LongLength;
+        internal long ResultBytes => 13L * _classProtection.LongLength;
 
-        internal Classification ClassAt(int i) => (Classification)_class[i];
+        internal Classification ClassAt(int i) => (Classification)(_classProtection[i] & CLASS_MASK);
+        private void SetClass(int i, Classification kind)
+            => _classProtection[i] = (byte)((_classProtection[i] & ~CLASS_MASK) | (byte)kind);
         internal float RiseAt(int i) => _rise[i];
         internal float ScoreAt(int i) => _score[i];
         internal int ComponentAt(int i) => _component[i];
@@ -92,8 +96,7 @@ namespace Game.Editor.WorldEditorV2.Data
             PreserveUplands = preserveUplands;
             UplandPosition = uplandPosition;
             var n = checked(input.Morphology.Width * input.Morphology.Depth);
-            _class = new byte[n];
-            _protection = new byte[n];
+            _classProtection = new byte[n];
             _rise = new float[n];
             _score = new float[n];
             _component = new int[n];
@@ -105,8 +108,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             writer.Write(GradePercent); writer.Write(RiseScale); writer.Write(ScoreCutoff); writer.Write(MinimumArea);
             writer.Write(PreserveUplands); writer.Write(UplandPosition);
-            WorldPipelineCheckpoints.WritePlane(writer, _class);
-            WorldPipelineCheckpoints.WritePlane(writer, _protection);
+            WorldPipelineCheckpoints.WritePlane(writer, _classProtection);
             WorldPipelineCheckpoints.WritePlane(writer, _rise);
             WorldPipelineCheckpoints.WritePlane(writer, _score);
             WorldPipelineCheckpoints.WritePlane(writer, _component);
@@ -131,8 +133,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 || !float.IsFinite(upland) || upland < MIN_UPLAND_POSITION || upland > MAX_UPLAND_POSITION)
                 throw new InvalidDataException("Invalid expansion checkpoint settings.");
             var result = new ValleyExpansionPotential(input, grade, rise, score, area, preserve, upland);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._class);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._protection);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._classProtection);
             WorldPipelineCheckpoints.ReadPlane(reader, result._rise);
             WorldPipelineCheckpoints.ReadPlane(reader, result._score);
             WorldPipelineCheckpoints.ReadPlane(reader, result._component);
@@ -145,16 +146,16 @@ namespace Game.Editor.WorldEditorV2.Data
             result.CoastalGentleUnits = reader.ReadInt64(); result.GentleWithoutPositionUnits = reader.ReadInt64();
             result.LargestPriorityUnits = reader.ReadInt64(); result.UnreachedEvidenceUnits = reader.ReadInt64();
             var units = new long[result._units.Length];
-            for (var i = 0; i < result._class.Length; i++)
+            for (var i = 0; i < result._classProtection.Length; i++)
             {
-                if (result._class[i] >= units.Length || (result._protection[i] & ~15) != 0
-                    || result._component[i] < 0 || result._component[i] > result._class.Length
+                if ((result._classProtection[i] & 0x80) != 0
+                    || result._component[i] < 0 || result._component[i] > result._classProtection.Length
                     || float.IsInfinity(result._rise[i]) || float.IsInfinity(result._score[i])
                     || float.IsFinite(result._rise[i]) && result._rise[i] < 0f
                     || float.IsFinite(result._score[i]) && (result._score[i] < 0f || result._score[i] > 1f)
-                    || (result._class[i] == (byte)Classification.Protected) != (result._protection[i] != 0))
+                    || (result.ClassAt(i) == Classification.Protected) != (result.ProtectionAt(i) != Protection.None))
                     throw new InvalidDataException("Invalid expansion checkpoint classification.");
-                units[result._class[i]] += input.Morphology.GetCell(i).LandUnits;
+                units[(int)result.ClassAt(i)] += input.Morphology.GetCell(i).LandUnits;
             }
             for (var i = 0; i < units.Length; i++)
                 if (units[i] != result._units[i]) throw new InvalidDataException("Invalid expansion checkpoint area accounting.");
@@ -167,9 +168,9 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var m = input.Morphology;
             var g = m.Input.Grid;
-            // 14 retained, 1 evidence, 4 queue; margin for managed allocation and
+            // 13 retained, 1 evidence, 4 queue; margin for managed allocation and
             // four pixel arrays plus four RGBA32 textures at publication.
-            return checked(25L * m.Width * m.Depth
+            return checked(24L * m.Width * m.Depth
                 + 48L * g.PreviewWidth * g.PreviewDepth + 32L * 1024L * 1024L);
         }
 
@@ -257,16 +258,17 @@ namespace Game.Editor.WorldEditorV2.Data
             var goal = GradePercent / 100d;
             var minimumRelief = Math.Max(12d, 1.5d * m.Applied.MinimumRelief);
             var mismatch = Math.Max(8d, m.Applied.MinimumRelief);
-            for (var i = 0; i < _class.Length; i++)
+            for (var i = 0; i < _classProtection.Length; i++)
             {
-                if ((i & 65535) == 0) Progress("Register original terrain evidence", 0.24d * i / _class.Length);
+                if ((i & 65535) == 0) Progress("Register original terrain evidence", 0.24d * i / _classProtection.Length);
                 var b = m.GetCell(i);
                 if (b.LandUnits == 0) continue;
                 var protection = GetProtection(i, b);
-                _protection[i] = (byte)protection;
+                _classProtection[i] = (byte)((_classProtection[i] & CLASS_MASK)
+                    | ((byte)protection << PROTECTION_SHIFT));
                 if (protection != Protection.None)
                 {
-                    _class[i] = (byte)Classification.Protected;
+                    SetClass(i, Classification.Protected);
                     if ((protection & Protection.Drainage) != 0) DrainageProtectionUnits += b.LandUnits;
                     if ((protection & Protection.Ridge) != 0) RidgeProtectionUnits += b.LandUnits;
                     if ((protection & Protection.Shoreline) != 0) ShorelineProtectionUnits += b.LandUnits;
@@ -277,22 +279,22 @@ namespace Game.Editor.WorldEditorV2.Data
                 var grade = Grade(i, b);
                 if (!double.IsFinite(grade))
                 {
-                    _class[i] = (byte)Classification.Unresolved;
+                    SetClass(i, Classification.Unresolved);
                     continue;
                 }
                 var p = Input.ValleyPositionAt(i);
                 var gentle = grade <= goal;
                 if (gentle)
                 {
-                    _class[i] = (byte)Classification.Gentle;
+                    SetClass(i, Classification.Gentle);
                     if (!float.IsFinite(p)) GentleWithoutPositionUnits += b.LandUnits;
                     if (Input.Coast.GetCell(i).Kind == TerrainMorphology.Landform.CoastalLowland)
                         CoastalGentleUnits += b.LandUnits;
                 }
                 else if (Input.IsConnectedBottom(i))
-                    _class[i] = (byte)Classification.Interior;
+                    SetClass(i, Classification.Interior);
                 else
-                    _class[i] = (byte)(float.IsFinite(p) ? Classification.Other : Classification.Unresolved);
+                    SetClass(i, float.IsFinite(p) ? Classification.Other : Classification.Unresolved);
 
                 if (Input.WatershedAt(i) == 0 || !float.IsFinite(p) || p <= LOWER_POSITION)
                     continue;
@@ -300,14 +302,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 var relative = Input.RelativeAt(i);
                 if (upper < 0 || !float.IsFinite(relative) || relative < -mismatch)
                 {
-                    if (!gentle) _class[i] = (byte)Classification.Unresolved;
+                    if (!gentle) SetClass(i, Classification.Unresolved);
                     continue;
                 }
                 var lower = (double)b.MeanHeight - relative;
                 var range = m.GetCell(upper).MeanHeight - lower;
                 if (!double.IsFinite(range) || range < minimumRelief)
                 {
-                    if (!gentle) _class[i] = (byte)Classification.Unresolved;
+                    if (!gentle) SetClass(i, Classification.Unresolved);
                     continue;
                 }
                 var rise = Math.Max(0d, relative - LOWER_POSITION * range);
@@ -326,7 +328,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var flag = favourable ? FAVOURABLE : REACHED;
             var start = favourable ? 0.45d : 0.24d;
-            var n = _class.Length;
+            var n = _classProtection.Length;
             queue.Clear();
             // A seed is a real neighbouring hillside cell of connected bottom.
             // No dependence on WallAt or UpperWallAt, nor contour endpoints.
@@ -367,7 +369,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private void LabelPriority(byte[] evidence, System.Collections.Generic.Queue<int> queue)
         {
             var m = Input.Morphology;
-            var n = _class.Length;
+            var n = _classProtection.Length;
             var work = 0;
             queue.Clear();
             for (var seed = 0; seed < n; seed++)
@@ -415,7 +417,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var next = _component[index];
                     if (priority && ClassAt(index) != Classification.Gentle)
                     {
-                        _class[index] = (byte)Classification.Priority;
+                        SetClass(index, Classification.Priority);
                         _component[index] = seed + 1;
                     }
                     else _component[index] = 0;
@@ -429,14 +431,14 @@ namespace Game.Editor.WorldEditorV2.Data
         private void FinalizeClasses(byte[] evidence)
         {
             var m = Input.Morphology;
-            for (var i = 0; i < _class.Length; i++)
+            for (var i = 0; i < _classProtection.Length; i++)
             {
-                if ((i & 65535) == 0) Progress("Account for all terrestrial area", 0.80d + 0.05d * i / _class.Length);
+                if ((i & 65535) == 0) Progress("Account for all terrestrial area", 0.80d + 0.05d * i / _classProtection.Length);
                 var b = m.GetCell(i);
                 if (b.LandUnits == 0) continue;
                 if (ClassAt(i) == Classification.Other && float.IsFinite(_score[i]))
                 {
-                    if ((evidence[i] & REACHED) != 0) _class[i] = (byte)Classification.Candidate;
+                    if ((evidence[i] & REACHED) != 0) SetClass(i, Classification.Candidate);
                     else UnreachedEvidenceUnits += b.LandUnits;
                 }
                 var kind = ClassAt(i);
@@ -524,8 +526,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new ArgumentOutOfRangeException(nameof(uplandPosition));
             var watch = Stopwatch.StartNew();
             var result = new ValleyExpansionPotential(input, gradePercent, riseScale, scoreCutoff, minimumArea, preserveUplands, uplandPosition);
-            var evidence = new byte[result._class.Length];
-            var queue = new System.Collections.Generic.Queue<int>(Math.Min(result._class.Length, 4096));
+            var evidence = new byte[result._classProtection.Length];
+            var queue = new System.Collections.Generic.Queue<int>(Math.Min(result._classProtection.Length, 4096));
             result.RegisterEvidence();
             result.Grow(evidence, queue, false);
             result.Grow(evidence, queue, true);
