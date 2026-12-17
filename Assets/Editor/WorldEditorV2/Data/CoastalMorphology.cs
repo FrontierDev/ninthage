@@ -9,6 +9,7 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal sealed class CoastalMorphology
     {
+        private const int WIDTH_INCREMENT_METRES = 32;
         internal readonly struct Settings
         {
             internal readonly int Sandy, Sheltered, Rocky, Inland;
@@ -16,8 +17,8 @@ namespace Game.Editor.WorldEditorV2.Data
             { Sandy = sandy; Sheltered = sheltered; Rocky = rocky; Inland = inland; }
             internal bool Valid => ValidWidth(Sandy) && ValidWidth(Sheltered)
                 && ValidWidth(Rocky) && ValidWidth(Inland);
-            private static bool ValidWidth(int width) => width >= 32 && width <= 2048
-                && width % TerrainMorphology.CELL_SIZE == 0;
+            private static bool ValidWidth(int width) => width >= WIDTH_INCREMENT_METRES && width <= 2048
+                && width % WIDTH_INCREMENT_METRES == 0;
             internal int Width(byte kind) => kind switch
             { 1 => Sandy, 2 => Rocky, 4 => Sheltered, 6 => Inland, _ => 0 };
         }
@@ -27,7 +28,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private int[] _targetSeed;
         private ushort[] _targetSteps;
         internal int TargetSeedAt(int i) => _targetSeed[i] - 1;
-        internal int TargetDistanceAt(int i) => _targetSteps[i] * TerrainMorphology.CELL_SIZE;
+        internal int TargetDistanceAt(int i) => _targetSteps[i] * Base.CellSize;
         internal byte TargetKindAt(int i)
         {
             var seed = TargetSeedAt(i);
@@ -214,7 +215,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 var type = result.TargetKindAt(i);
                 var cell = source.GetCell(i); var origin = source.GetCell(seed);
-                if (applied.Width(type) == 0 || targetSteps[i] > applied.Width(type) / TerrainMorphology.CELL_SIZE
+                if (applied.Width(type) == 0 || targetSteps[i] > applied.Width(type) / source.CellSize
                     || !cell.HasConnectedLand || cell.LandUnits == 0 || !origin.HasConnectedLand || origin.LandUnits == 0
                     || targetSeed[seed] != seed + 1 || targetSteps[seed] != 1
                     || frontage[i] != 0 && kind[i] != type
@@ -408,7 +409,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 Array.Clear(seen, 0, n);
                 queue.Clear();
                 var head = 0;
-                var maxSteps = settings.Width(kind) / TerrainMorphology.CELL_SIZE;
+                var maxSteps = settings.Width(kind) / source.CellSize;
                 var bestSeed = observed ? observedSeed : targetSeed;
                 var bestSteps = observed ? observedSteps : targetSteps;
                 bool AssignedTarget(int i) => targetSeed[i] != 0 && ShoreKind(targetSeed[i] - 1) == kind;
@@ -491,7 +492,9 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (type != DrainageFields.OCEAN_OUTLET && type != DrainageFields.LAKE_OUTLET) continue;
                     if (type == DrainageFields.OCEAN_OUTLET) raw++; else rawInland++;
                     var gx = bx * block + j % bw; var gz = bz * block + j / bw; var canonical = gz * g.Width + gx;
-                    var cx = Math.Min(w - 1, gx * g.Spacing / 32); var cz = Math.Min(d - 1, gz * g.Spacing / 32); var at = cz * w + cx;
+                    var cx = Math.Min(w - 1, gx * g.Spacing / source.CellSize);
+                    var cz = Math.Min(d - 1, gz * g.Spacing / source.CellSize);
+                    var at = cz * w + cx;
                     if (mouth[at] == 0) occupied++;
                     else if (areas[j] < mouthArea[at] || areas[j] == mouthArea[at] && canonical >= mouth[at] - 1) continue;
                     mouth[at] = canonical + 1; mouthArea[at] = areas[j]; mouthType[at] = type;
