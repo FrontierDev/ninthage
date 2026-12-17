@@ -13,7 +13,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const int VIEW_COUNT = 6;
         internal const double DEFAULT_MICRO_AREA = 0.1d;
         internal static readonly Color32 FRINGE = new(116, 137, 148, 220);
-        private const byte MINOR_FLOOR = 1, MAJOR_FLOOR = 2;
+        private const byte MINOR_FLOOR = 1, MAJOR_FLOOR = 2, FRINGE_FLAG = 4, BOTTOM_FLAG = 8;
         private const long MIB = 1024L * 1024L;
 
         internal static readonly Color32 RIDGE = new(167, 91, 196, 255);
@@ -56,7 +56,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long SuppressedThinFaces { get; private set; }
         internal int OceanMicroCatchments { get; private set; }
         internal int InlandMicroCatchments { get; private set; }
-        internal bool IsConsolidatedStrip(int i) => _fringe[i] == 0
+        internal bool IsConsolidatedStrip(int i) => (_cellFlags[i] & FRINGE_FLAG) == 0
             && _rawLabels[i] != 0 && _rawLabels[i] != _labels[i];
 
         private sealed class Shape
@@ -76,7 +76,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal int UpperReferenceAt(int i) => _upper[i] - 1;
         internal float ValleyPositionAt(int i) => _position[i];
-        internal bool IsConnectedBottom(int i) => _bottom[i] != 0;
+        internal bool IsConnectedBottom(int i) => (_cellFlags[i] & BOTTOM_FLAG) != 0;
         internal long RegionalPositionUnits { get; private set; }
         internal long UnresolvedPositionUnits { get; private set; }
         internal int UpperSeeds { get; private set; }
@@ -87,7 +87,6 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly float[] _position;
 
         private readonly int[] _rawLabels;
-        private readonly byte[] _fringe;
         internal double MicroArea { get; }
         internal int RawCatchments { get; private set; }
         internal int RetainedCatchments { get; private set; }
@@ -101,11 +100,11 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long NativeCrestFaces { get; private set; }
         internal long SuppressedMicroFaces { get; private set; }
         internal int RawCatchmentAt(int i) => _rawLabels[i];
-        internal bool IsCoastalFringe(int i) => _fringe[i] != 0;
+        internal bool IsCoastalFringe(int i) => (_cellFlags[i] & FRINGE_FLAG) != 0;
 
         private readonly int[] _reference, _labels;
         private readonly float[] _relative;
-        private readonly byte[] _floor, _bottom, _divide, _ridge, _wall;
+        private readonly byte[] _cellFlags, _divide, _ridge, _wall;
         internal long LandUnits { get; private set; }
         internal long ChannelReferenceUnits { get; private set; }
         internal long TerminalReferenceUnits { get; private set; }
@@ -120,12 +119,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long WallNearRidgeFaces { get; private set; }
         internal long CombinedOverlapPixels { get; private set; }
 
-        internal long ResultBytes => 31L * _labels.LongLength;
+        internal long ResultBytes => 29L * _labels.LongLength;
         internal int ReferenceAt(int i) => _reference[i] - 1;
         internal int WatershedAt(int i) => _labels[i];
         internal float RelativeAt(int i) => _relative[i];
-        internal bool IsPrimaryFloor(int i) => (_floor[i] & MAJOR_FLOOR) != 0;
-        internal bool IsTributaryFloor(int i) => (_floor[i] & MINOR_FLOOR) != 0;
+        internal bool IsPrimaryFloor(int i) => (_cellFlags[i] & MAJOR_FLOOR) != 0;
+        internal bool IsTributaryFloor(int i) => (_cellFlags[i] & MINOR_FLOOR) != 0;
         internal byte DivideAt(int i) => _divide[i];
         internal byte RidgeAt(int i) => _ridge[i];
         internal byte WallAt(int i) => _wall[i];
@@ -141,11 +140,9 @@ namespace Game.Editor.WorldEditorV2.Data
             _reference = new int[n];
             _labels = new int[n];
             _rawLabels = new int[n];
-            _fringe = new byte[n];
             _relative = new float[n];
             Array.Fill(_relative, float.NaN);
-            _floor = new byte[n];
-            _bottom = new byte[n];
+            _cellFlags = new byte[n];
             _upper = new int[n];
             _position = new float[n];
             Array.Fill(_position, float.NaN);
@@ -162,10 +159,8 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.WritePlane(writer, _reference);
             WorldPipelineCheckpoints.WritePlane(writer, _labels);
             WorldPipelineCheckpoints.WritePlane(writer, _rawLabels);
-            WorldPipelineCheckpoints.WritePlane(writer, _fringe);
             WorldPipelineCheckpoints.WritePlane(writer, _relative);
-            WorldPipelineCheckpoints.WritePlane(writer, _floor);
-            WorldPipelineCheckpoints.WritePlane(writer, _bottom);
+            WorldPipelineCheckpoints.WritePlane(writer, _cellFlags);
             WorldPipelineCheckpoints.WritePlane(writer, _upper);
             WorldPipelineCheckpoints.WritePlane(writer, _position);
             WorldPipelineCheckpoints.WritePlane(writer, _divide);
@@ -227,10 +222,8 @@ namespace Game.Editor.WorldEditorV2.Data
             WorldPipelineCheckpoints.ReadPlane(reader, result._reference);
             WorldPipelineCheckpoints.ReadPlane(reader, result._labels);
             WorldPipelineCheckpoints.ReadPlane(reader, result._rawLabels);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._fringe);
             WorldPipelineCheckpoints.ReadPlane(reader, result._relative);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._floor);
-            WorldPipelineCheckpoints.ReadPlane(reader, result._bottom);
+            WorldPipelineCheckpoints.ReadPlane(reader, result._cellFlags);
             WorldPipelineCheckpoints.ReadPlane(reader, result._upper);
             WorldPipelineCheckpoints.ReadPlane(reader, result._position);
             WorldPipelineCheckpoints.ReadPlane(reader, result._divide);
@@ -282,7 +275,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (result._reference[i] < 0 || result._reference[i] > g.SampleCount
                     || result._upper[i] < 0 || result._upper[i] > result._labels.Length
                     || result._labels[i] < 0 || result._rawLabels[i] < 0
-                    || result._fringe[i] > 1 || result._bottom[i] > 1 || result._floor[i] > 3
+                    || (result._cellFlags[i] & 0xF0) != 0
                     || (result._divide[i] & 0xf0) != 0 || (result._ridge[i] & 0xf0) != 0
                     || (result._wall[i] & 0xf0) != 0 || (result._upperWall[i] & 0xf0) != 0
                     || float.IsInfinity(result._relative[i]) || float.IsInfinity(result._position[i]))
@@ -295,7 +288,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static long EstimatedWorkingBytes(TerrainMorphology morphology, ValleyNetwork network)
         {
             var g = morphology.Input.Grid;
-            return checked(17L * g.SampleCount + 80L * morphology.Width * morphology.Depth
+            return checked(17L * g.SampleCount + 78L * morphology.Width * morphology.Depth
                 + 80L * g.PreviewWidth * g.PreviewDepth + 288L * MIB);
         }
 
@@ -691,7 +684,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var major = Morphology.Input.After.AreaSquareMetres(area[i]) / 1000000d >= Network.MinimumArea;
                     var flag = major ? MAJOR_FLOOR : MINOR_FLOOR;
-                    _floor[cell] |= flag;
+                    _cellFlags[cell] |= flag;
                     if (major) NativeMajorNodes++; else NativeMinorNodes++;
                     var px = DrainageFields.MapIndex(x, g.Width, g.PreviewWidth);
                     var pz = DrainageFields.MapIndex(z, g.Depth, g.PreviewDepth);
@@ -707,7 +700,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 var raw = catchment[i];
                 _rawLabels[cell] = raw;
                 _labels[cell] = GroupID(raw, parent);
-                _fringe[cell] = IsMicro(raw, parent) ? (byte)1 : (byte)0;
+                _cellFlags[cell] = (byte)((_cellFlags[cell] & ~FRINGE_FLAG)
+                    | (IsMicro(raw, parent) ? FRINGE_FLAG : 0));
             }
 
             for (var i = 0; i < _labels.Length; i++)
@@ -826,7 +820,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (j < 0 || _labels[j] == 0 || _labels[i] == _labels[j]
                         || !Morphology.CanConnect(i, j, dir)) continue;
                     var crest = CrestEvidence(i) || CrestEvidence(j);
-                    if (_fringe[i] != 0 && _fringe[j] != 0 && !crest) continue;
+                    if ((_cellFlags[i] & FRINGE_FLAG) != 0
+                        && (_cellFlags[j] & FRINGE_FLAG) != 0 && !crest) continue;
                     SetFace(_divide, i, j, dir);
                     DivideFaces++;
                     if (!crest) continue;
@@ -877,7 +872,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 && Morphology.CanConnect(i, j, dir);
 
         private bool FloorAnchor(int i)
-            => _floor[i] != 0 && !CrestEvidence(i);
+            => (_cellFlags[i] & (MINOR_FLOOR | MAJOR_FLOOR)) != 0 && !CrestEvidence(i);
 
         private bool UplandAnchor(int i) => _upper[i] == i + 1 && !FloorAnchor(i);
 
@@ -962,7 +957,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (_position[i] > WALL_POSITION) continue;
                 var r = ReferenceAt(i);
                 if (!FloorAnchor(i) && (r < 0 || AnalysisCell(r) != i)) continue;
-                _bottom[i] = 1;
+                _cellFlags[i] |= BOTTOM_FLAG;
                 queue.Enqueue(i);
             }
             head = 0;
@@ -974,9 +969,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var dir = 0; dir < 4; dir++)
                 {
                     var j = Neighbour(i, dir);
-                    if (!SameRegionFace(i, j, dir) || _bottom[j] != 0
+                    if (!SameRegionFace(i, j, dir) || (_cellFlags[j] & BOTTOM_FLAG) != 0
                         || !float.IsFinite(_position[j]) || _position[j] > WALL_POSITION) continue;
-                    _bottom[j] = 1;
+                    _cellFlags[j] |= BOTTOM_FLAG;
                     queue.Enqueue(j);
                 }
             }
@@ -988,12 +983,12 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Extract regional lower hillside contours", 0.81d + 0.06d * i / n);
-                if (_bottom[i] == 0) continue;
+                if ((_cellFlags[i] & BOTTOM_FLAG) == 0) continue;
                 var a = Morphology.GetCell(i);
                 for (var dir = 0; dir < 4; dir++)
                 {
                     var j = Neighbour(i, dir);
-                    if (!SameRegionFace(i, j, dir) || _bottom[j] != 0
+                    if (!SameRegionFace(i, j, dir) || (_cellFlags[j] & BOTTOM_FLAG) != 0
                         || !float.IsFinite(_position[j]) || _position[j] <= WALL_POSITION) continue;
                     var b = Morphology.GetCell(j);
                     if (!float.IsFinite(b.MeanHeight) || b.MeanHeight + 0.001f < a.MeanHeight) continue;
@@ -1016,7 +1011,7 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Register valley-connected upper hillside references", 0.87d);
-                if (_bottom[i] == 0 || !float.IsFinite(_position[i])
+                if ((_cellFlags[i] & BOTTOM_FLAG) == 0 || !float.IsFinite(_position[i])
                     || _position[i] > UpperPosition) continue;
                 connected[i] = below;
                 queue.Enqueue(i);
@@ -1161,7 +1156,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var queue = new Queue<int>(Math.Min(n, 4096));
 
             bool Eligible(int i)
-                => _bottom[i] != 0 && float.IsFinite(_position[i])
+                => (_cellFlags[i] & BOTTOM_FLAG) != 0 && float.IsFinite(_position[i])
                     && _position[i] <= FLOODPLAIN_POSITION;
 
             for (var i = 0; i < n; i++)
