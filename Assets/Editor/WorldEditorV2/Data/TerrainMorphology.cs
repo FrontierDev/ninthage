@@ -332,8 +332,14 @@ namespace Game.Editor.WorldEditorV2.Data
         }
         internal static long EstimatedWorkingBytes(ResampledHeightfields grid)
         {
-            var k = CELL_SIZE / grid.Spacing; var n = (long)((grid.Width - 1) / k) * ((grid.Depth - 1) / k);
-            return checked(324L * n + 64L * MAX_REGIONS + 32L * grid.PreviewWidth * grid.PreviewDepth + 128L * 1024L * 1024L);
+            var k = CELL_SIZE / grid.Spacing;
+            var width = (grid.Width - 1) / k;
+            var n = (long)width * ((grid.Depth - 1) / k);
+            // Previous estimate includes 80 bytes per cell for Moment[n].
+            // The new Moment[width] requires 80 bytes per column.
+            return checked(244L * n + 80L * width + 64L * MAX_REGIONS
+                + 32L * grid.PreviewWidth * grid.PreviewDepth
+                + 128L * 1024L * 1024L);
         }
         internal static string AdmissionError(ResampledHeightfields grid)
         {
@@ -386,11 +392,11 @@ namespace Game.Editor.WorldEditorV2.Data
             return true;
         }
 
-        private void Window(float[] input, int radius, Moment[] horizontal,
-            float[] smooth, int scale, double start, double end)
+        private void Window(float[] input, int radius, float[] smooth,
+            int scale, double start, double end)
         {
-            var n = Width * Depth;
             double reference = 0d;
+            var n = checked(Width * Depth);
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Find terrain reference", start);
@@ -399,39 +405,35 @@ namespace Game.Editor.WorldEditorV2.Data
                 break;
             }
 
-            for (var z = 0; z < Depth; z++)
+            var vertical = new Moment[Width];
+
+            void AddRow(int z, int sign)
             {
-                if ((z & 15) == 0)
-                    Progress("Horizontal terrain moments", start + (end - start) * 0.45d * z / Depth);
                 var row = z * Width;
-                var sum = new Moment();
-                void Add(int x, int sign)
+                for (var x = 0; x < Width; x++)
                 {
                     var i = row + x;
                     var weight = FitWeight(i);
-                    if (weight <= 0d) return;
-                    sum.Add(sign * weight, input[i] - reference, FitX(i), FitZ(i));
-                }
-
-                for (var x = 0; x <= Math.Min(radius, Width - 1); x++) Add(x, 1);
-                for (var x = 0; x < Width; x++)
-                {
-                    horizontal[row + x] = sum;
-                    if (x - radius >= 0) Add(x - radius, -1);
-                    if (x + radius + 1 < Width) Add(x + radius + 1, 1);
+                    if (weight <= 0d) continue;
+                    vertical[x].Add(sign * weight, input[i] - reference,
+                        FitX(i), FitZ(i));
                 }
             }
 
-            for (var x = 0; x < Width; x++)
-            {
-                if ((x & 15) == 0)
-                    Progress("Vertical terrain moments",
-                        start + (end - start) * (0.45d + 0.55d * x / Width));
-                var sum = new Moment();
-                void Add(int z, int sign) => sum.Accumulate(horizontal[z * Width + x], sign);
-                for (var z = 0; z <= Math.Min(radius, Depth - 1); z++) Add(z, 1);
+            for (var z = 0; z <= Math.Min(radius, Depth - 1); z++)
+                AddRow(z, 1);
 
-                for (var z = 0; z < Depth; z++)
+            for (var z = 0; z < Depth; z++)
+            {
+                if ((z & 15) == 0)
+                    Progress("Fit terrain moments",
+                        start + (end - start) * z / (double)Depth);
+
+                var sum = new Moment();
+                for (var x = 0; x <= Math.Min(radius, Width - 1); x++)
+                    sum.Accumulate(vertical[x], 1);
+
+                for (var x = 0; x < Width; x++)
                 {
                     var i = z * Width + x;
                     if (FitWeight(i) <= 0d)
@@ -454,8 +456,10 @@ namespace Game.Editor.WorldEditorV2.Data
                         }
                         else
                         {
-                            var cells = (Math.Min(Width - 1, x + radius) - Math.Max(0, x - radius) + 1)
-                                * (double)(Math.Min(Depth - 1, z + radius) - Math.Max(0, z - radius) + 1);
+                            var cells = (Math.Min(Width - 1, x + radius)
+                                - Math.Max(0, x - radius) + 1)
+                                * (double)(Math.Min(Depth - 1, z + radius)
+                                - Math.Max(0, z - radius) + 1);
                             var support = Math.Clamp(sum.W / cells, 0d, 1d);
                             _support[scale][i] = (float)support;
                             if (!fit || support < 0.25d)
@@ -469,17 +473,26 @@ namespace Game.Editor.WorldEditorV2.Data
                                 var relative = input[i] - (reference + fitted);
                                 _relative[scale][i] = (float)relative;
                                 _deviation[scale][i] = (float)deviation;
-                                _position[scale][i] = (float)(relative / Math.Max(1d, deviation));
+                                _position[scale][i] =
+                                    (float)(relative / Math.Max(1d, deviation));
                                 if (scale == 0)
-                                    _slope[i] = (float)(Math.Atan(Math.Sqrt(dx * dx + dz * dz)
-                                        / CELL_SIZE) * 180d / Math.PI);
+                                    _slope[i] =
+                                        (float)(Math.Atan(Math.Sqrt(dx * dx + dz * dz)
+                                            / CELL_SIZE) * 180d / Math.PI);
                             }
                         }
                     }
 
-                    if (z - radius >= 0) Add(z - radius, -1);
-                    if (z + radius + 1 < Depth) Add(z + radius + 1, 1);
+                    if (x - radius >= 0)
+                        sum.Accumulate(vertical[x - radius], -1);
+                    if (x + radius + 1 < Width)
+                        sum.Accumulate(vertical[x + radius + 1], 1);
                 }
+
+                if (z - radius >= 0)
+                    AddRow(z - radius, -1);
+                if (z + radius + 1 < Depth)
+                    AddRow(z + radius + 1, 1);
             }
         }
 
@@ -834,11 +847,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 data.CapturePreviewLand(types, rw, x * k, z * k, tw * k, td * k, px, pz);
             }
-            var horizontal = new Moment[n];
             var smooth = new float[n];
-            data.Window(data._mean, 2, horizontal, smooth, -1, 0.20d, 0.32d);
+            data.Window(data._mean, 2, smooth, -1, 0.20d, 0.32d);
             for (var s = 0; s < 4; s++)
-                data.Window(smooth, RADII[s], horizontal, null, s,
+                data.Window(smooth, RADII[s], null, s,
                     0.32d + 0.10d * s, 0.42d + 0.10d * s);
 
             for (var i = 0; i < n; i++)
