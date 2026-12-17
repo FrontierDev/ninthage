@@ -1019,22 +1019,29 @@ namespace Game.Editor.WorldEditorV2.Data
                     || m.GetCell(i).Kind == TerrainMorphology.Landform.ElevatedBench)) Seed(i);
             }
             Flood();
-            var component = new int[n]; var visited = new byte[n];
+            var visited = new byte[n];
             for (var seed = 0; seed < n; seed++)
             {
                 if ((seed & 65535) == 0) Progress("Order disconnected surface domains", .30d);
                 if (!Connector(seed) || distanceOrder[seed] >= 0 || visited[seed] != 0 || t.WatershedAt(seed) == 0) continue;
-                var head = 0; var tail = 1; component[0] = seed; visited[seed] = 1; var best = seed;
-                for (; head < tail; head++)
+                queue.Clear();
+                queue.Enqueue(seed);
+                visited[seed] = 1;
+                var best = seed;
+                var head = 0;
+                while (queue.Count > 0)
                 {
                     if ((head & 65535) == 0) Progress("Identify surface domains", .30d);
-                    var i = component[head]; var pi = t.ValleyPositionAt(i); var pb = t.ValleyPositionAt(best);
+                    var i = queue.Dequeue();
+                    head++;
+                    var pi = t.ValleyPositionAt(i); var pb = t.ValleyPositionAt(best);
                     if (float.IsFinite(pi) && (!float.IsFinite(pb) || pi < pb || pi == pb && i < best)) best = i;
                     for (var dir = 0; dir < 4; dir++)
                     {
                         var j = Neighbour(i, dir);
                         if (!RegionFace(i, j, dir) || visited[j] != 0 || distanceOrder[j] >= 0 || !Connector(j)) continue;
-                        visited[j] = 1; component[tail++] = j;
+                        visited[j] = 1;
+                        queue.Enqueue(j);
                     }
                 }
                 Seed(best); Flood();
