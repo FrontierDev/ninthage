@@ -1,5 +1,6 @@
 using System;
 using Game.Editor.WorldEditorV2.Data;
+using Game.Editor.WorldEditorV2.Heightmaps;
 using UnityEditor;
 using UnityEngine;
 
@@ -9,7 +10,7 @@ namespace Game.Editor.WorldEditorV2.UI
     {
         private static readonly string[] GEOLOGY_VIEWS =
         {
-            "Refined elevation", "Geological province", "Formation", "Exposed bedrock",
+            "Imported elevation", "Geological province", "Formation", "Exposed bedrock",
             "Hydraulic erodibility", "Wind susceptibility", "Weathering susceptibility",
             "Rock competence", "Fracture susceptibility", "Bedding intensity", "Bedding dip",
             "Effective layer thickness"
@@ -17,7 +18,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private GeologyDocument _geologyApplied, _geologyDraft;
         private GeologyField _geologyField;
         private GeologyDocument.Settings _geologySettings = GeologyDocument.Settings.Default;
-        private WorldTerrainRefinement _geologyPreviewInput;
+        private HeightmapTileProvider _geologyPreviewSource;
+        private ContinentMaskSource _geologyPreviewMask;
         private Texture2D[] _geologyViews;
         private string _geologyKey, _geologyHash, _geologyError;
         private bool _geologyPending, _geologyBlocked, _geologyHasSample;
@@ -33,11 +35,12 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool GeologyStage => _selectedStage == PipelineStage.Geology;
         private bool GeologySaved => _geologyApplied != null && _geologyApplied.HasRegions
             && ReferenceEquals(_geologyApplied,_geologyDraft) && !_geologyBlocked;
-        private bool GeologyPreviewCurrent => !_geologyBlocked && RefinementCurrent
+        private bool GeologyPreviewCurrent => !_geologyBlocked && ImportComplete
             && _geologyField != null && ReferenceEquals(_geologyField.Document,_geologyDraft)
-            && ReferenceEquals(_geologyPreviewInput,_worldRefinement) && _geologyViews != null;
+            && ReferenceEquals(_geologyPreviewSource,_provider) && ReferenceEquals(_geologyPreviewMask,_mask)
+            && _geologyViews != null;
         private Texture2D GeologyMapPreview => _showGeologyStructure ? StructureMapPreview : GeologyPreviewCurrent && _geologyView > 0
-            ? _geologyViews[_geologyView-1] : RefinementMapPreview;
+            ? _geologyViews[_geologyView-1] : null;
 
         private bool GeologyProvinceSelected => GeologyPreviewCurrent
             && ReferenceEquals(_geologyProvinceEditOwner, _geologyDraft)
@@ -69,7 +72,8 @@ namespace Game.Editor.WorldEditorV2.UI
             DestroyDrainageViews(_geologyViews);
             _geologyViews = null;
             _geologyField = null;
-            _geologyPreviewInput = null;
+            _geologyPreviewSource = null;
+            _geologyPreviewMask = null;
             _geologyHasSample = false;
             _geologyPreviewWidth = _geologyPreviewDepth = _geologyLandCount = 0;
         }
@@ -142,11 +146,11 @@ namespace Game.Editor.WorldEditorV2.UI
         
         private void BuildGeologyViews(GeologyDocument document)
         {
-            if (!document.HasRegions) throw new InvalidOperationException("Regenerate terrain-constrained geological regions first.");
-            if (!RefinementCurrent) throw new InvalidOperationException("Complete geometric refinement first.");
-            var input = _worldRefinement;
+            if (!document.HasRegions) throw new InvalidOperationException("Generate geological regions from the imported heightmap first.");
+            var source = _provider;
+            var mask = _mask;
             var field = new GeologyField(document);
-            var pixels = GeologyPreview.Build(field,input.Grid,p =>
+            var pixels = GeologyPreview.Build(field,source,mask,p =>
             {
                 if (EditorUtility.DisplayCancelableProgressBar("Geology","Build geological map views",p))
                     throw new OperationCanceledException();
@@ -155,13 +159,14 @@ namespace Game.Editor.WorldEditorV2.UI
             try
             {
                 views = CreateDerivedViews(pixels,width,depth);
-                if (!RefinementCurrent || !ReferenceEquals(input,_worldRefinement)
+                if (!ImportComplete || !ReferenceEquals(source,_provider) || !ReferenceEquals(mask,_mask)
                     || EditorApplication.isPlayingOrWillChangePlaymode)
                     throw new OperationCanceledException("Geology preview input changed.");
                 ClearGeologyViews();
                 _geologyDraft = document;
                 _geologyField = field;
-                _geologyPreviewInput = input;
+                _geologyPreviewSource = source;
+                _geologyPreviewMask = mask;
                 _geologyViews = views; views = null;
                 _geologyPreviewWidth = width;
                 _geologyPreviewDepth = depth;
@@ -173,11 +178,10 @@ namespace Game.Editor.WorldEditorV2.UI
         
         private void GenerateGeology()
         {
-            if (_geologyBlocked || !RefinementCurrent || _geologyKey == null || !StructureCurrent) return;
+            if (_geologyBlocked || !ImportComplete || _geologyKey == null || !StructureCurrent) return;
             if (_geologyDraft != null && !EditorUtility.DisplayDialog("Regenerate geology",
                 "Replace all geological region assignments and any staged edits using the original heightmap? Saved file is unchanged until Save.",
                 "Regenerate","Cancel")) return;
-            var input = _worldRefinement;
             var settings = _geologySettings;
             var library = _geologyDraft;
             var guide = _geologyStructure;
@@ -186,7 +190,6 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (!ReferenceEquals(guide,_geologyStructure) || !StructureCurrent
                     || AzgaarEnvironmentalFields.TerrainKey(_provider.SourcePath) != _geologyKey)
                     throw new InvalidOperationException("Structural guide or world source changed. Reopen the world and rebuild the guide.");
-                if (!RefinementCurrent || !ReferenceEquals(input,_worldRefinement)) return;
                 void Progress(string label,float p)
                 {
                     if (EditorUtility.DisplayCancelableProgressBar("Geology",label,p))
@@ -251,14 +254,22 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (!ConfirmDiscardProvinceEdit()) return;
                 SelectGeologyProvince(id);
             }
-            var grid = _geologyPreviewInput.Grid;
-            var ix = (int)Math.Clamp(Math.Round((x-grid.MinX)/grid.Spacing),0d,grid.Width-1d);
-            var iz = (int)Math.Clamp(Math.Round((z-grid.MinZ)/grid.Spacing),0d,grid.Depth-1d);
-            var h = new float[1];
-            var types = new byte[1];
-            grid.ReadRegion(ix,iz,1,1,h,types);
-            _geologyHasSample = _geologyField.TrySampleAt(x,h[0],z,out _geologySample);
-            _geologyX=x; _geologyY=h[0]; _geologyZ=z; _geologyClass=types[0];
+            var world = _provider.Definition;
+            var sourceX = (int)Math.Clamp(Math.Floor(
+                (x - world.MinX) / world.Width * (world.SourceWidth - 1) + .5d),
+                0d, world.SourceWidth - 1d);
+            var sourceZ = (int)Math.Clamp(Math.Floor(
+                (z - world.MinZ) / world.Depth * (world.SourceHeight - 1) + .5d),
+                0d, world.SourceHeight - 1d);
+            var mx = (int)((2L * sourceX * (_mask.Width - 1L)
+                + world.SourceWidth - 1L) / (2L * (world.SourceWidth - 1L)));
+            var mz = (int)((2L * sourceZ * (_mask.Height - 1L)
+                + world.SourceHeight - 1L) / (2L * (world.SourceHeight - 1L)));
+            var normalized = _provider.Sample(x,z);
+            var height = world.MinHeight + normalized * ((double)world.MaxHeight - world.MinHeight);
+            _geologyHasSample = _geologyField.TrySampleAt(x,height,z,out _geologySample);
+            _geologyX=x; _geologyY=height; _geologyZ=z;
+            _geologyClass = _mask.GetSample(mx,mz) == 0 ? CoastlineConditionedFields.OCEAN : CoastlineConditionedFields.LAND;
             Repaint();
         }
         
@@ -323,7 +334,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorHeading("Geological model");
             DrawInspectorMetric("Saved document",_geologyApplied == null ? "Not saved" : _geologyApplied.HasRegions ? "Saved" : "Requires regeneration");
             if (_geologyDraft != null && !_geologyDraft.HasRegions)
-                GeologyCaption("Saved geology uses the old seed-based assignment. Generate terrain-constrained regions to replace it; the existing file is unchanged until Save.");
+                GeologyCaption("Saved geology uses the old seed-based assignment. Generate geological regions from the imported heightmap first. The existing file is unchanged until Save.");
             if (_geologyBlocked)
             {
                 GeologyCaption("Saved geology could not be opened. Reload after repairing or moving the invalid file.");
@@ -334,9 +345,9 @@ namespace Game.Editor.WorldEditorV2.UI
                         QueueGeology(OpenGeology);
                 return;
             }
-            if (!RefinementCurrent || _checkpoints == null)
+            if (!ImportComplete || _checkpoints == null)
             {
-                GeologyCaption("Complete geometric refinement before building geological maps.");
+                GeologyCaption("Import the heightmap and continent mask before generating geology.");
                 return;
             }
             using (new EditorGUI.DisabledScope(IsBusy || EditorApplication.isPlayingOrWillChangePlaymode))
@@ -462,10 +473,10 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (!GeologyProvinceEditDirty || IsBusy) return;
             var document = _geologyDraft; var id = _geologySelectedProvince;
-            var edit = _geologyProvinceEdit; var input = _worldRefinement;
+            var edit = _geologyProvinceEdit;
             QueueGeology(() =>
             {
-                if (!GeologyPreviewCurrent || !ReferenceEquals(document, _geologyDraft) || !ReferenceEquals(input, _worldRefinement)) return;
+                if (!GeologyPreviewCurrent || !ReferenceEquals(document, _geologyDraft)) return;
                 var replacement = document.WithProvince(_provider.Definition, id, edit);
                 BuildGeologyViews(replacement);
                 SelectGeologyProvince(id);

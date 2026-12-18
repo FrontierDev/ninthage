@@ -58,8 +58,8 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private enum PipelineStage { Import = 0, Align = 1, Reconstruct = 2, TerrainFeatures = 3, Hydrology = 4, Erosion = 5, Refinement = 6, Final = 7, Geology = 8 }
         private enum StageState { Required, Ready, Complete, Locked, NotImplemented }
-        private static readonly PipelineStage[] STAGE_ORDER = { PipelineStage.Import, PipelineStage.Align, PipelineStage.Reconstruct,
-            PipelineStage.TerrainFeatures, PipelineStage.Hydrology, PipelineStage.Refinement, PipelineStage.Geology, PipelineStage.Erosion, PipelineStage.Final };
+        private static readonly PipelineStage[] STAGE_ORDER = { PipelineStage.Import, PipelineStage.Geology, PipelineStage.Align, PipelineStage.Reconstruct,
+            PipelineStage.TerrainFeatures, PipelineStage.Hydrology, PipelineStage.Refinement, PipelineStage.Erosion, PipelineStage.Final };
 
         private static readonly string[] STAGE_NAMES =
         {
@@ -75,7 +75,7 @@ namespace Game.Editor.WorldEditorV2.UI
             "Apply geology- and climate-dependent multiscale EDEN erosion to the refined world.",
             "Apply bounded geometric refinement to the complete native terrace reconstruction.",
             "Inspect and approve the resulting heightfield, including eventual player-scale 3D preview.",
-            "Generate and author coherent subsurface geological formations."
+            "Generate and save subsurface geological provinces from the imported elevation raster before coastline conditioning."
         };
         [SerializeField] private PipelineStage _selectedStage;
         private bool ImportComplete => _provider != null && _mask != null;
@@ -86,16 +86,16 @@ namespace Game.Editor.WorldEditorV2.UI
             switch (stage)
             {
                 case PipelineStage.Import: return ImportComplete ? StageState.Complete : StageState.Required;
-                case PipelineStage.Align: return AlignmentComplete ? StageState.Complete
-                    : ImportComplete ? StageState.Ready : StageState.Locked;
-                case PipelineStage.Reconstruct: return !AlignmentComplete ? StageState.Locked
+                case PipelineStage.Align: return !GeologySaved ? StageState.Locked
+                    : AlignmentComplete ? StageState.Complete : StageState.Ready;
+                case PipelineStage.Reconstruct: return !AlignmentComplete || !GeologySaved ? StageState.Locked
                     : ResamplingCurrent ? StageState.Complete : StageState.Ready;
                 case PipelineStage.TerrainFeatures: return !ResamplingCurrent ? StageState.Locked
                     : _featureDocument != null ? StageState.Complete : StageState.Ready;
                 case PipelineStage.Hydrology: return !ResamplingCurrent ? StageState.Locked
                     : HydrologyCurrent ? StageState.Complete : StageState.Ready;
                 case PipelineStage.Refinement: return RefinementCurrent ? StageState.Complete : RefinementParentKey != null ? StageState.Ready : StageState.Locked;
-                case PipelineStage.Geology: return !RefinementCurrent ? StageState.Locked : GeologySaved ? StageState.Complete : StageState.Ready;
+                case PipelineStage.Geology: return !ImportComplete ? StageState.Locked : GeologySaved ? StageState.Complete : StageState.Ready;
                 case PipelineStage.Erosion: return EdenCurrent ? StageState.Complete : EdenParentKey != null ? StageState.Ready : StageState.Locked;
                 default: return StageState.Locked;
             }
@@ -332,7 +332,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void QueueCoastline()
         {
-            if (IsBusy || !AlignmentComplete || CoastCurrent || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (IsBusy || !AlignmentComplete || !GeologySaved || CoastCurrent || EditorApplication.isPlayingOrWillChangePlaymode) return;
             var source = _alignedFields;
             var draft = CoastDraft;
             var preferences = _coastPreferences;
@@ -345,7 +345,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 Texture2D preview = null, overlay = null;
                 try
                 {
-                    if (!_coastPending || _alignedFields != source || _coastPreferences != preferences
+                    if (!_coastPending || !GeologySaved || _alignedFields != source || _coastPreferences != preferences
                         || (preferences?.Version ?? 0) != preferenceVersion || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     var profiles = _coastProfiles ?? CoastlineProfiles.Build(source);
                     var result = CoastlineConditionedFields.Build(source, draft, profiles, preferences);
@@ -428,7 +428,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void QueueAlignment()
         {
-            if (IsBusy || !ImportComplete || AlignmentComplete || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (IsBusy || !ImportComplete || !GeologySaved || AlignmentComplete || EditorApplication.isPlayingOrWillChangePlaymode) return;
             var source = _provider;
             var mask = _mask;
             var token = ++_actionToken;
@@ -438,7 +438,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (this == null || token != _actionToken) return;
                 try
                 {
-                    if (!_alignmentPending || _provider != source || _mask != mask || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                    if (!_alignmentPending || !GeologySaved || _provider != source || _mask != mask || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     var fields = AlignedHeightfields.Build(source, mask);
                     var overlay = CreateAlignedMaskOverlay(fields);
                     try { Checkpoints.Save(WorldPipelineCheckpoints.ALIGN, fields.WriteCheckpoint); }

@@ -12,6 +12,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 EditorGUILayout.HelpBox("Build aligned fields first.", MessageType.Info);
                 return;
             }
+            if (!GeologySaved)
+            {
+                EditorGUILayout.HelpBox("Generate and save the geological model before coastline conditioning.", MessageType.Info);
+                return;
+            }
             if (_reconstructionOperation == 1)
             {
                 DrawDequantisationControls();

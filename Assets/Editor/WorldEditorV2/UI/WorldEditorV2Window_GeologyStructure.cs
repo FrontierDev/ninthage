@@ -24,7 +24,7 @@ namespace Game.Editor.WorldEditorV2.UI
             && _geologyStructureViews != null && _geologyStructure.SourceKey == _geologyKey;
 
         private Texture2D StructureMapPreview => StructureCurrent
-            ? _geologyStructureViews[_structureView] : RefinementMapPreview;
+            ? _geologyStructureViews[_structureView] : null;
 
         private void ReleaseGeologyStructure()
         {

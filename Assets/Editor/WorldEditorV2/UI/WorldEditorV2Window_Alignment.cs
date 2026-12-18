@@ -12,6 +12,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 EditorGUILayout.HelpBox("Import both original sources first.", MessageType.Info);
                 return;
             }
+            if (!GeologySaved)
+            {
+                EditorGUILayout.HelpBox("Generate and save the geological model before building aligned fields.", MessageType.Info);
+                return;
+            }
             var d = _provider.Definition;
             DrawInspectorHeading("Grid alignment");
             DrawInspectorMetric("Target grid", $"{d.SourceWidth:N0} × {d.SourceHeight:N0}");

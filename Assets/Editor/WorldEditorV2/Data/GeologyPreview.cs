@@ -1,4 +1,5 @@
 using System;
+using Game.Editor.WorldEditorV2.Heightmaps;
 using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
@@ -27,46 +28,50 @@ namespace Game.Editor.WorldEditorV2.Data
                 : Color32.Lerp(MID, HIGH, 2f*t-1f);
         }
 
-        internal static Color32[][] Build(GeologyField field, ResampledHeightfields grid,
+        internal static Color32[][] Build(GeologyField field, HeightmapTileProvider source, ContinentMaskSource mask,
             Action<float> progress, out int width, out int depth, out int landCount)
         {
+            if (source == null) throw new ArgumentNullException(nameof(source));
+            if (mask == null) throw new ArgumentNullException(nameof(mask));
             var document = field.Document;
-            if (document.MinX != grid.MinX || document.MinZ != grid.MinZ
-                || document.Width != grid.Definition.Width || document.Depth != grid.Definition.Depth)
+            var world = source.Definition;
+            if (document.MinX != world.MinX || document.MinZ != world.MinZ
+                || document.Width != world.Width || document.Depth != world.Depth)
                 throw new ArgumentException("Geology preview footprint differs.");
             width = (int)Math.Clamp(Math.Ceiling(document.Width / SPACING) + 1d, 2d, MAX_AXIS);
             depth = (int)Math.Clamp(Math.Ceiling(document.Depth / SPACING) + 1d, 2d, MAX_AXIS);
             var pixels = new Color32[VIEW_COUNT][];
             for (var k = 0; k < pixels.Length; k++)
                 pixels[k] = new Color32[width * depth];
-            var heights = new float[ResampledHeightfields.BLOCK_SIZE];
-            var types = new byte[ResampledHeightfields.BLOCK_SIZE];
-            var scratch = new byte[ResampledHeightfields.BLOCK_SIZE * sizeof(float)];
             landCount = 0;
             for (var row = 0; row < depth; row++)
             {
                 if ((row & 15) == 0) progress?.Invoke(row / (float)depth);
                 var z = document.MinZ + row * document.Depth / (depth-1d);
-                var iz = (int)Math.Clamp(Math.Round((z-grid.MinZ)/grid.Spacing), 0d, grid.Depth-1d);
-                var start = -1;
+                var sourceZ = (int)Math.Clamp(Math.Floor(
+                    (z - world.MinZ) / world.Depth * (world.SourceHeight - 1) + .5d),
+                    0d, world.SourceHeight - 1d);
+                var mz = (int)((2L * sourceZ * (mask.Height - 1L)
+                    + world.SourceHeight - 1L) / (2L * (world.SourceHeight - 1L)));
                 for (var col = 0; col < width; col++)
                 {
                     var x = document.MinX + col * document.Width / (width-1d);
-                    var ix = (int)Math.Clamp(Math.Round((x-grid.MinX)/grid.Spacing), 0d, grid.Width-1d);
-                    var block = ix / ResampledHeightfields.BLOCK_SIZE * ResampledHeightfields.BLOCK_SIZE;
-                    if (block != start)
-                    {
-                        start = block;
-                        var count = Math.Min(ResampledHeightfields.BLOCK_SIZE, grid.Width-start);
-                        grid.ReadRegionInto(start, iz, count, 1, heights, types, scratch);
-                    }
+                    var sourceX = (int)Math.Clamp(Math.Floor(
+                        (x - world.MinX) / world.Width * (world.SourceWidth - 1) + .5d),
+                        0d, world.SourceWidth - 1d);
+                    var mx = (int)((2L * sourceX * (mask.Width - 1L)
+                        + world.SourceWidth - 1L) / (2L * (world.SourceWidth - 1L)));
                     var p = row*width+col;
-                    if (types[ix-start] != CoastlineConditionedFields.LAND)
+                    if (mask.GetSample(mx,mz) == 0)
                     {
                         for (var k = 0; k < pixels.Length; k++) pixels[k][p] = WATER;
                         continue;
                     }
-                    if (!field.TrySampleAt(x, heights[ix-start], z, out var s))
+                    var normalized = source.Sample(x, z);
+                    if (!float.IsFinite(normalized) || normalized < 0f || normalized > 1f)
+                        throw new InvalidOperationException("Invalid source elevation.");
+                    var height = world.MinHeight + normalized * ((double)world.MaxHeight - world.MinHeight);
+                    if (!field.TrySampleAt(x, height, z, out var s))
                         throw new InvalidOperationException("Geology preview sample unavailable.");
                     landCount++;
                     pixels[0][p] = Category(s.ProvinceID);
