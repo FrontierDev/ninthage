@@ -144,7 +144,8 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.LabelField(
                 "Coastal character uses elevation, relief, uphill gradient, shelter and painted preferences. "
                 + "The saved geological model subtly adjusts rocky and steep underwater shorefaces "
-                + "within the existing local width; it does not extend the shelf or generate marine erosion.",
+                + "within the existing local width; it does not extend the shelf or generate marine erosion. "
+                + "Morphology samples the provisional seabed; diagnostic views show dominant bedrock and blended competence at the final seabed.",
                 EditorStyles.wordWrappedLabel);
             EditorGUILayout.LabelField("Morphology estimates, not actual geology or measured bathymetry.", EditorStyles.wordWrappedMiniLabel);
             DrawInspectorHeading("Coastal character preferences");
@@ -164,6 +165,8 @@ namespace Game.Editor.WorldEditorV2.UI
             for (var kind = 1; kind <= 5; kind++)
                 DrawSidebarMarker(CoastlineProfiles.KindColour(kind), COAST_KIND_NAMES[kind], _inspectorContentWidth);
             if (_coastFields == null) return;
+            _coastGeologyView = EditorGUILayout.Popup("Coastline preview", _coastGeologyView,
+                new[] { "Bathymetry", "Submerged bedrock", "Seabed competence" });
             _showCoastProfiles = EditorGUILayout.ToggleLeft("Show applied character overlay", _showCoastProfiles);
         }
 

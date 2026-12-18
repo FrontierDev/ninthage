@@ -125,6 +125,10 @@ namespace Game.Editor.WorldEditorV2.UI
                     SetCoastDraft(_coastFields.Applied);
                     _appliedPreferenceVersion = _coastPreferences?.Version ?? 0;
                     _coastPreview = CreateCoastPreview(_coastFields);
+                    var geology = new GeologyField(_geologyApplied);
+                    _coastGeologyViews = new Texture2D[2];
+                    _coastGeologyViews[0] = CreateCoastPreview(_coastFields, geology: geology, geologyView: 1);
+                    _coastGeologyViews[1] = CreateCoastPreview(_coastFields, geology: geology, geologyView: 2);
                     _coastProfileOverlay = CreateCoastProfileOverlay(_coastProfiles, _coastFields.Plan);
                     if (_coastPreferences != null) UpdatePreferenceOverlay();
                 }, () => { ReleaseCoastProfiles(); ReleaseCoastline(); }))

@@ -34,6 +34,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
+        private Texture2D[] _coastGeologyViews;
+        private int _coastGeologyView;
         private bool _coastPending, _showCoastPreview = true;
         private float _coastSea, _coastFreeboard = 1f, _coastLandWidth = 256f,
             _coastOffshoreDepth = 50f, _coastShelfWidth = CoastalProfile.MAX_SHELF_WIDTH;
@@ -253,12 +255,18 @@ namespace Game.Editor.WorldEditorV2.UI
             _coastError = null;
             if (_coastPreview != null) DestroyImmediate(_coastPreview);
             _coastPreview = null;
+            if (_coastGeologyViews != null)
+                foreach (var texture in _coastGeologyViews)
+                    if (texture != null) DestroyImmediate(texture);
+            _coastGeologyViews = null;
+            _coastGeologyView = 0;
         }
 
         // Bounded, display-only shaded relief. Unlike the original heightmap shader,
         // water colour comes solely from the classified mask, not a height threshold.
         private static Texture2D CreateCoastPreview(CoastlineConditionedFields result,
-            DequantisedHeightfields reconstructed = null, ReconstructedHeightfields smoothBase = null)
+            DequantisedHeightfields reconstructed = null, ReconstructedHeightfields smoothBase = null,
+            GeologyField geology = null, int geologyView = 0)
         {
             var source = result.Source;
             float Elevation(int x, int z) => smoothBase != null ? smoothBase.GetElevation(x, z)
@@ -286,7 +294,21 @@ namespace Game.Editor.WorldEditorV2.UI
                     var y = Elevation(sx, sz);
                     Color color;
                     if (type == CoastlineConditionedFields.OCEAN)
-                        color = Color.Lerp(oceanNear, oceanDeep, Mathf.Clamp01((result.Applied.Sea - y) / result.PreviewDepth));
+                    {
+                        if (geologyView == 0)
+                            color = Color.Lerp(oceanNear, oceanDeep, Mathf.Clamp01((result.Applied.Sea - y) / result.PreviewDepth));
+                        else
+                        {
+                            var worldX = source.MinX + sx * source.SpacingX;
+                            var worldZ = source.MinZ + sz * source.SpacingZ;
+                            if (!geology.TrySampleAt(worldX, y, worldZ, out var rock))
+                                throw new InvalidDataException("Seabed geology diagnostic sample unavailable.");
+                            color = geologyView == 1
+                                ? (Color)GeologyPreview.RockColour(geology.Document.GetRock(rock.RockID))
+                                : Color.Lerp(new Color(.17f, .31f, .57f), new Color(.86f, .38f, .19f),
+                                    (float)Math.Clamp(rock.Material.Competence, 0d, 1d));
+                        }
+                    }
                     else if (type == CoastlineConditionedFields.INLAND_WATER)
                         color = lake;
                     else
@@ -345,6 +367,7 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 if (this == null || token != _actionToken) return;
                 Texture2D preview = null, overlay = null;
+                Texture2D[] geologyViews = null;
                 try
                 {
                     if (!_coastPending || !GeologySaved || _alignedFields != source || _coastPreferences != preferences
@@ -355,6 +378,9 @@ namespace Game.Editor.WorldEditorV2.UI
                     var geology = new GeologyField(rockDocument);
                     var result = CoastlineConditionedFields.Build(source, draft, profiles, geology, preferences);
                     preview = CreateCoastPreview(result);
+                    geologyViews = new Texture2D[2];
+                    geologyViews[0] = CreateCoastPreview(result, geology: geology, geologyView: 1);
+                    geologyViews[1] = CreateCoastPreview(result, geology: geology, geologyView: 2);
                     overlay = CreateCoastProfileOverlay(profiles, result.Plan);
                     Checkpoints.Save(WorldPipelineCheckpoints.COAST, writer =>
                     {
@@ -363,6 +389,8 @@ namespace Game.Editor.WorldEditorV2.UI
                         result.WriteCheckpoint(writer);
                     });
                     ReleaseCoastline();
+                    _coastGeologyViews = geologyViews;
+                    geologyViews = null;
                     if (_coastProfileOverlay != null) DestroyImmediate(_coastProfileOverlay);
                     _coastProfiles = profiles;
                     _coastFields = result;
@@ -379,6 +407,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     if (preview != null) DestroyImmediate(preview);
                     if (overlay != null) DestroyImmediate(overlay);
+                    if (geologyViews != null)
+                        foreach (var texture in geologyViews)
+                            if (texture != null) DestroyImmediate(texture);
                     _coastPending = false;
                     Repaint();
                 }
@@ -644,7 +675,10 @@ namespace Game.Editor.WorldEditorV2.UI
                             : TerrainFeatureStage ? TerrainFeatureMapPreview
                             : ResamplingStage ? ResamplingMapPreview
                             : ElevationStage ? ElevationMapPreview
-                            : DequantisationStage ? DequantisationMapPreview : ViewingCoast ? _coastPreview : null,
+                            : DequantisationStage ? DequantisationMapPreview : ViewingCoast
+                                ? (_coastGeologyView > 0 && _coastGeologyViews != null
+                                    ? _coastGeologyViews[_coastGeologyView - 1] : _coastPreview)
+                                : null,
                         HydrologyStage && ShowingMorphology && _showMorphologyAxes && ValleysCurrent ? _valleyOverlay
                             : ShowingCoastProfiles && !_paintPreferences ? _coastProfileOverlay : null,
                         CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay : null,

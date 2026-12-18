@@ -318,6 +318,18 @@ namespace Game.Editor.WorldEditorV2.Data
             return t * t * (3f - 2f * t);
         }
 
+        // A continuous material response, not a rock-ID or formation-name switch.
+        // Bedding contributes only where the sampled geological layer actually has it.
+        internal static float CoastalSusceptibility(GeologyField.Sample rock)
+        {
+            var m = rock.Material;
+            var bedding = rock.HasBedding
+                ? .15d * m.BeddingIntensity * Math.Sin(rock.Dip * Math.PI / 180d)
+                : 0d;
+            return (float)Math.Clamp(.50d * (1d - m.Competence)
+                + .30d * m.Weathering + .20d * m.Fracture + bedding, 0d, 1d);
+        }
+
         private sealed class ConnectedTerrainSearch
         {
             private const double CONTEXT_RADIUS = 2000d;
@@ -508,11 +520,12 @@ namespace Game.Editor.WorldEditorV2.Data
             // Height above sea, uphill gradient, relief, open-water fetch.
             public Vector4 Metrics;
             public float LandReach;
+            public float GeologyWeakness;
             // Distance-weighted broad and nearshore flatness.
             public Vector2 Flatness;
         }
 
-        private Signals Measure(int id, float sea, ConnectedTerrainSearch terrain)
+        private Signals Measure(int id, float sea, ConnectedTerrainSearch terrain, GeologyField geology)
         {
             var n = _nodes[id];
             var ocean = IsOcean(_classes, n.A) ? n.A : n.B;
@@ -544,12 +557,19 @@ namespace Game.Editor.WorldEditorV2.Data
                 reach += (float)inland.Length;
                 fetch += (float)seaward.Length;
             }
+            var landHeight = Source.GetElevation(lx, lz);
+            var worldX = Source.MinX + lx * Source.SpacingX;
+            var worldZ = Source.MinZ + lz * Source.SpacingZ;
+            if (!geology.TrySampleAt(worldX, landHeight - 1d, worldZ, out var rock))
+                throw new InvalidDataException("Saved geology does not cover the coastal land sample.");
+            var geologicalWeakness = CoastalSusceptibility(rock);
             return new Signals
             {
                 Metrics = new Vector4(Mathf.Max(0f, Source.GetElevation(lx, lz) - sea),
                     gradient / 5f, relief / 5f, fetch / 5f),
                 LandReach = reach / 5f,
-                Flatness = terrain.Measure(land)
+                Flatness = terrain.Measure(land),
+                GeologyWeakness = geologicalWeakness
             };
         }
 
@@ -560,6 +580,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var radius = chain.Closed ? Math.Min(400d, chain.Length * 0.5d) : 400d;
             var sum = raw[id].Metrics;
             var reach = raw[id].LandReach;
+            var geologicalWeakness = raw[id].GeologyWeakness;
             var flatness = raw[id].Flatness;
             var weight = 1f;
             if (radius <= 0d) return raw[id];
@@ -576,6 +597,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var a = 1f - Smooth((float)distance, 0f, (float)radius);
                     sum += raw[current].Metrics * a;
                     reach += raw[current].LandReach * a;
+                    geologicalWeakness += raw[current].GeologyWeakness * a;
                     flatness += raw[current].Flatness * a;
                     weight += a;
                     var node = _nodes[current];
@@ -587,7 +609,8 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 Metrics = sum / weight,
                 LandReach = reach / weight,
-                Flatness = flatness / weight
+                Flatness = flatness / weight,
+                GeologyWeakness = geologicalWeakness / weight
             };
         }
 
@@ -610,6 +633,14 @@ namespace Game.Editor.WorldEditorV2.Data
             var cliff = confidence * steep * (1f - shelter);
             var wetland = confidence * low * shelter;
             var inlet = confidence * steep * shelter;
+
+            // Weak rock makes a persistent steep cliff less likely.
+            // Do not infer sand or wetland sediment from sandstone or weak shale.
+            var weakness = Smooth(s.GeologyWeakness, .25f, .85f);
+            var cliffRetreat = .40f * weakness * cliff;
+            cliff -= cliffRetreat;
+            rocky += cliffRetreat * (1f - shelter);
+            inlet += cliffRetreat * shelter;
 
             if (preferences != null)
             {
@@ -677,7 +708,8 @@ namespace Game.Editor.WorldEditorV2.Data
             return counts;
         }
 
-        internal AutomaticPlan Analyse(float sea, CoastalProfile baseline, CoastalPreferenceField preferences = null)
+        internal AutomaticPlan Analyse(float sea, CoastalProfile baseline, GeologyField geology,
+            CoastalPreferenceField preferences = null)
         {
             var raw = new Signals[_nodes.Length];
             var values = new Vector4[_nodes.Length];
@@ -687,7 +719,7 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 if ((i & 255) == 0)
                     CoastlineConditionedFields.Progress("Measuring coastal relief and shelter", 0.3f * i / _nodes.Length);
-                raw[i] = Measure(i, sea, terrain);
+                raw[i] = Measure(i, sea, terrain, geology);
             }
             for (var i = 0; i < _nodes.Length; i++)
             {

@@ -334,7 +334,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var cuts = new double[length + 1];
                 WriteDistances(source, types, distance, true, work, input, output, sites, cuts);
                 WriteDistances(source, types, distance, false, work, input, output, sites, cuts);
-                var plan = profiles.Analyse(settings.Sea, baseline, preferences);
+                var plan = profiles.Analyse(settings.Sea, baseline, geology, preferences);
                 var local = profiles.Extend(baseline, plan, distance, work);
 
                 var elevation = new float[count];
@@ -362,10 +362,11 @@ namespace Game.Editor.WorldEditorV2.Data
                             var shelfWidth = Mathf.Lerp(parameters.w,
                                 .60f * parameters.w, inletStrength);
                             var position = Smooth01(d / shelfWidth);
-                            var shelf = Mathf.Lerp(near, parameters.z, position);
+                            var outer = Smooth01((d - shelfWidth) / shelfWidth);
+                            var baseShelf = Mathf.Lerp(near, parameters.z, position);
+                            var provisionalDepth = Mathf.Lerp(baseShelf, settings.DeepOceanDepth, outer);
+                            var shelf = baseShelf;
 
-                            // Rock resistance bends only the existing nearshore profile.
-                            // The sea-level intercept and both offshore depth anchors are fixed.
                             if (position > 0f && position < 1f)
                             {
                                 var rockInfluence = Smooth01((parameters.z - 30f) / 120f);
@@ -373,20 +374,25 @@ namespace Game.Editor.WorldEditorV2.Data
                                 {
                                     var worldX = source.MinX + x * source.SpacingX;
                                     var worldZ = source.MinZ + z * source.SpacingZ;
-                                    if (!geology.TrySampleAt(worldX, settings.Sea - 1d, worldZ, out var rock))
-                                        throw new InvalidDataException("Saved geology does not cover the ocean shoreface.");
+                                    var bedY = settings.Sea - provisionalDepth;
+                                    // Sample the candidate seabed and soften rapid layer/contact changes.
+                                    if (!geology.TrySampleAt(worldX, bedY - 4d, worldZ, out var below)
+                                        || !geology.TrySampleAt(worldX, bedY, worldZ, out var exposed)
+                                        || !geology.TrySampleAt(worldX, bedY + 4d, worldZ, out var above))
+                                        throw new InvalidDataException("Saved geology does not cover the ocean seabed.");
 
-                                    var resistance = (float)Math.Clamp(
-                                        .75d * rock.Material.Competence
-                                        + .25d * (1d - rock.Material.Weathering), 0d, 1d);
-                                    var correction = 8f * rockInfluence
-                                        * (2f * resistance - 1f)
-                                        * (4f * position * (1f - position));
-                                    shelf = Mathf.Clamp(shelf + correction, near, parameters.z);
+                                    var weakness = .25f * CoastlineProfiles.CoastalSusceptibility(below)
+                                        + .50f * CoastlineProfiles.CoastalSusceptibility(exposed)
+                                        + .25f * CoastlineProfiles.CoastalSusceptibility(above);
+                                    // Limit the midpoint vertical shift to 16 m while preserving endpoints.
+                                    var span = parameters.z - near;
+                                    var maximumBias = Mathf.Min(.75f, 64f / Mathf.Max(1f, span));
+                                    var bias = rockInfluence * maximumBias * (1f - 2f * weakness);
+                                    var shaped = Mathf.Clamp01(position + bias * position * (1f - position));
+                                    shelf = Mathf.Lerp(near, parameters.z, shaped);
                                 }
                             }
-                            var depth = Mathf.Lerp(shelf, settings.DeepOceanDepth,
-                                Smooth01((d - shelfWidth) / shelfWidth));
+                            var depth = Mathf.Lerp(shelf, settings.DeepOceanDepth, outer);
                             value = settings.Sea - depth;
                         }
                         else if (types[i] == LAND)
