@@ -24,6 +24,44 @@ namespace Game.Editor.WorldEditorV2.Data
             var formations = new GeologyDocument.Formation[library.FormationCount];
             for (var i=0;i<rocks.Length;i++) rocks[i]=library.GetRock(i);
             for (var i=0;i<formations.Length;i++) formations[i]=library.GetFormation(i);
+
+            // An explicit geology regeneration may carry the old saved default
+            // library forward. Replace only that exact volcanic preset; preserve
+            // any intentionally customized formation or rock library.
+            for (var i = 0; i < formations.Length; i++)
+            {
+                var formation = formations[i];
+                if (formation.Name != "Volcanic sequence"
+                    || formation.BeddingIntensity != .65f
+                    || formation.LayerCount != 3
+                    || rocks.Length <= 6
+                    || rocks[1].Name != "Basalt"
+                    || rocks[1].Colour != 0x995F52
+                    || rocks[1].Hydraulic != .30f
+                    || rocks[1].Wind != .25f
+                    || rocks[1].Weathering != .40f
+                    || rocks[1].Competence != .85f
+                    || rocks[1].Fracture != .70f
+                    || rocks[6].Name != "Shale"
+                    || rocks[6].Colour != 0x747A87
+                    || rocks[6].Hydraulic != .85f
+                    || rocks[6].Wind != .80f
+                    || rocks[6].Weathering != .85f
+                    || rocks[6].Competence != .25f
+                    || rocks[6].Fracture != .65f)
+                    continue;
+
+                var first = formation.GetLayer(0);
+                var second = formation.GetLayer(1);
+                var third = formation.GetLayer(2);
+                if (first.RockID != 1 || first.Thickness != 60f
+                    || second.RockID != 1 || second.Thickness != 20f
+                    || third.RockID != 6 || third.Thickness != 8f)
+                    continue;
+
+                formations[i] = GeologyDocument.CreateDefault(
+                    world, library.SourceKey, settings).GetFormation(1);
+            }
             
             // Summarise the ENTIRE assigned region, not only its anchor.
             var relief = new double[seeds.Length];

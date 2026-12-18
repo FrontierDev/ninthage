@@ -248,7 +248,7 @@ namespace Game.Editor.WorldEditorV2.Data
             Formation[] formations =
             {
                 new("Crystalline basement", 0f, new Layer[] { new(0, 100f) }),
-                new("Volcanic sequence", .65f, new Layer[] { new(1, 60f), new(1, 20f), new(6, 8f) }),
+                new("Volcanic sequence", .20f, new Layer[] { new(1, 320f), new(1, 160f), new(6, 12f) }),
                 new("Metamorphic belt", .8f, new Layer[] { new(2, 45f), new(3, 20f) }),
                 new("Carbonate sequence", .7f, new Layer[] { new(4, 55f), new(6, 10f) }),
                 new("Sandstone-shale sequence", 1f, new Layer[] { new(5, 35f), new(6, 15f) })
