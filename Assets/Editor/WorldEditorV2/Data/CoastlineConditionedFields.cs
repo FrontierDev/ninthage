@@ -327,7 +327,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 WriteDistances(source, types, distance, true, work, input, output, sites, cuts);
                 WriteDistances(source, types, distance, false, work, input, output, sites, cuts);
                 var plan = profiles.Analyse(settings.Sea, baseline, preferences);
-                var local = profiles.Extend(baseline, plan, distance);
+                var local = profiles.Extend(baseline, plan, distance, work);
 
                 var elevation = new float[count];
                 var min = float.PositiveInfinity;
@@ -350,7 +350,9 @@ namespace Game.Editor.WorldEditorV2.Data
                         if (types[i] == OCEAN)
                         {
                             var near = Mathf.Min(1f, parameters.z);
-                            var shelfWidth = parameters.w;
+                            var inletStrength = Mathf.Clamp01((float)work[i]);
+                            var shelfWidth = Mathf.Lerp(parameters.w,
+                                .60f * parameters.w, inletStrength);
                             var shelf = Mathf.Lerp(near, parameters.z, Smooth01(d / shelfWidth));
                             var depth = Mathf.Lerp(shelf, settings.DeepOceanDepth,
                                 Smooth01((d - shelfWidth) / shelfWidth));

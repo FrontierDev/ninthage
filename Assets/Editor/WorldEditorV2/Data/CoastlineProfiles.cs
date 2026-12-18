@@ -726,7 +726,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private struct WeightedProfile
         {
             public Vector4 Sum;
-            public float Weight;
+            public float Weight, InletWeight;
         }
 
         // Zero-padded sliding box, normalized by full kernel width. Use double
@@ -743,13 +743,14 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var line = 0; line < lines; line++)
             {
                 var start = alongX ? line * w : line;
-                double a = 0, b = 0, c = 0, d = 0, weight = 0;
+                double a = 0, b = 0, c = 0, d = 0, weight = 0, inlet = 0;
                 void Add(int j, double sign)
                 {
                     var p = source[start + j * stride];
                     a += sign * p.Sum.x; b += sign * p.Sum.y;
                     c += sign * p.Sum.z; d += sign * p.Sum.w;
                     weight += sign * p.Weight;
+                    inlet += sign * p.InletWeight;
                 }
                 for (var j = 0; j <= radius; j++) Add(j, 1d);
                 for (var j = 0; j < n; j++)
@@ -758,7 +759,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         Sum = new Vector4((float)(a * scale), (float)(b * scale),
                             (float)(c * scale), (float)(d * scale)),
-                        Weight = (float)(weight * scale)
+                        Weight = (float)(weight * scale),
+                        InletWeight = (float)(inlet * scale)
                     };
                     var remove = j - radius;
                     var add = j + radius + 1;
@@ -768,11 +770,13 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        internal Vector4[] Extend(CoastalProfile baseline, AutomaticPlan plan, float[] distance)
+        internal Vector4[] Extend(CoastalProfile baseline, AutomaticPlan plan,
+            float[] distance, double[] inletWeights)
         {
             var w = Source.Width;
             var h = Source.Depth;
             var count = _classes.Length;
+            Array.Clear(inletWeights, 0, count);
             var first = new WeightedProfile[count];
             var second = new WeightedProfile[count];
             var result = new Vector4[count];
@@ -787,6 +791,11 @@ namespace Game.Editor.WorldEditorV2.Data
                     var n = _nodes[i];
                     first[n.A].Sum += plan.Values[i]; first[n.A].Weight += 1f;
                     first[n.B].Sum += plan.Values[i]; first[n.B].Weight += 1f;
+                    if (plan.Kinds[i] == 5)
+                    {
+                        first[n.A].InletWeight += 1f;
+                        first[n.B].InletWeight += 1f;
+                    }
                 }
                 var rx = (int)Math.Min(w - 1d, Math.Ceiling(radii[scale] / Source.SpacingX));
                 var rz = (int)Math.Min(h - 1d, Math.Ceiling(radii[scale] / Source.SpacingZ));
@@ -806,6 +815,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     var sample = first[i];
                     var v = (sample.Sum + baseline.Values * prior) / (sample.Weight + prior);
                     result[i] += v * mix;
+                    inletWeights[i] += sample.InletWeight
+                        / (sample.Weight + prior) * mix;
                 }
             }
             return result;

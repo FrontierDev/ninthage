@@ -27,7 +27,7 @@ namespace Game.Editor.WorldEditorV2.Data
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
         // Slot 5 versions 1–3 were retired summit records; 4 is drainage.
-        private static readonly int[] VERSIONS = { 1, 3, 1, 1, 1, 5, 1, 2, 1, 1 };
+        private static readonly int[] VERSIONS = { 1, 4, 1, 1, 1, 5, 1, 2, 1, 1 };
         private const int MAX_FILES = 1000000;
         private readonly string _root;
         private readonly FileStream _lease;
