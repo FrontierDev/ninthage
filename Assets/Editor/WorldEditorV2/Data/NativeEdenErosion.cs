@@ -47,7 +47,12 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float SUMMIT_MIN_RELIEF_METRES = 96f;
         private const float SUMMIT_DONOR_RADIUS_METRES = 160f;
         private const float SUMMIT_MAX_CUT_METRES = 80f;
-        private const float SUMMIT_MAX_UPLIFT_METRES = 96f;
+        private const float SUMMIT_MAX_UPLIFT_METRES = 160f;
+        private const float SUMMIT_LOWLAND_MULTIPLIER = .15f;
+        private const float SUMMIT_ALTITUDE_START_METRES = 128f;
+        private const float SUMMIT_ALTITUDE_FULL_METRES = 1024f;
+        private const float SUMMIT_HYDRAULIC_RAMP_METRES = 48f;
+        private const float SUMMIT_HYDRAULIC_BONUS = .5f;
         internal int X { get; private set; }
         internal int Z { get; private set; }
         internal readonly int Side;
@@ -700,15 +705,45 @@ namespace Game.Editor.WorldEditorV2.Data
                 var radius = .5d * Math.Min(g.MaxX - g.MinX, g.MaxZ - g.MinZ);
                 var depth = Math.Clamp(inset / Math.Max(1d, radius), 0d, 1d);
                 var crest = Smooth01(depth);
-                return crest * crest * crest
+                return crest * crest * crest * crest * crest
                     * (_morphology.GetCell(index).Kind
                         == TerrainMorphology.Landform.RidgeOrSummit ? 1.10d : 1d);
+            }
+
+            internal double ReceiverWeightAt(int nativeX, int nativeZ, int cellsPerMorphology, int group)
+            {
+                if (cellsPerMorphology <= 0 || group <= 0)
+                    throw new ArgumentOutOfRangeException(nameof(cellsPerMorphology));
+
+                // The existing integer native->coarse lookup selects a whole 32 m cell;
+                // interpolate samples centred on the registered morphology cells instead.
+                var fx = Math.Clamp(nativeX / (double)cellsPerMorphology - .5d,
+                    0d, _morphology.Width - 1d);
+                var fz = Math.Clamp(nativeZ / (double)cellsPerMorphology - .5d,
+                    0d, _morphology.Depth - 1d);
+                var x0 = (int)Math.Floor(fx);
+                var z0 = (int)Math.Floor(fz);
+                var x1 = Math.Min(x0 + 1, _morphology.Width - 1);
+                var z1 = Math.Min(z0 + 1, _morphology.Depth - 1);
+                var tx = fx - x0;
+                var tz = fz - z0;
+
+                double At(int x, int z)
+                {
+                    var index = z * _morphology.Width + x;
+                    return GroupAt(index) == group ? ReceiverWeight(index) : 0d;
+                }
+
+                var top = At(x0, z0) * (1d - tx) + At(x1, z0) * tx;
+                var bottom = At(x0, z1) * (1d - tx) + At(x1, z1) * tx;
+                return top * (1d - tz) + bottom * tz;
             }
         }
 
         private void BuildMountainSummits()
         {
             var grid = Input.Grid;
+            var sea = grid.Input.Input.Input.Applied.Sea;
             var spacing = grid.Spacing;
             var morphology = Input.Input.Input.Input.Morphology;
             var k = morphology.CellSize / spacing;
@@ -817,6 +852,12 @@ namespace Game.Editor.WorldEditorV2.Data
                     var distance = _summitDistance[p];
                     double requested = 0d;
                     var budget = MAX_CLIFF_RESHAPE_METRES * _mobility[p];
+                    // Original refined elevation only: uplift must not amplify its own eligibility.
+                    var altitude = (double)h - sea;
+                    var altitudeMultiplier = SUMMIT_LOWLAND_MULTIPLIER
+                        + (1d - SUMMIT_LOWLAND_MULTIPLIER) * Smooth01(
+                            (altitude - SUMMIT_ALTITUDE_START_METRES)
+                            / (SUMMIT_ALTITUDE_FULL_METRES - SUMMIT_ALTITUDE_START_METRES));
 
                     if (group == 0 && _summitGroup[p] != 0
                         && float.IsFinite(distance) && distance < SUMMIT_DONOR_RADIUS_METRES
@@ -833,14 +874,16 @@ namespace Game.Editor.WorldEditorV2.Data
                         var response = Math.Clamp(.50d + .30d * (1d - rock.Competence)
                             + .10d * rock.Weathering + .10d * rock.Fracture, 0d, 1d);
                         requested = -Math.Min(budget, SUMMIT_MAX_CUT_METRES * response
+                            * altitudeMultiplier
                             * (1d - Smooth01(distance / SUMMIT_DONOR_RADIUS_METRES)));
                     }
                     else if (group != 0)
                     {
-                        // Global morphology-region extent, not the old 160–768 m rim ring.
                         _summitGroup[p] = group;
                         requested = Math.Min(budget,
-                            SUMMIT_MAX_UPLIFT_METRES * _summitRegions.ReceiverWeight(cell));
+                            SUMMIT_MAX_UPLIFT_METRES
+                            * _summitRegions.ReceiverWeightAt(X + x, Z + z, k, group)
+                            * altitudeMultiplier);
                     }
                     if (requested == 0d) { _summitGroup[p] = 0; continue; }
 
@@ -910,28 +953,47 @@ namespace Game.Editor.WorldEditorV2.Data
                     _nextHeights[p] = _cliffHeights[p];
                     _nextValid[p] = 1;
                     var s = sample.Bedrock;
-                    _hydraulicResponse[p] = s.Hydraulic;
+                    // Summit uplift is created BEFORE EDEN, so its exposed slopes
+                    // need stronger hydraulic weathering and less peak sharpening.
+                    // This never turns a zero material response into a nonzero one.
+                    var summitExposure = Smooth01(Math.Clamp(
+                        _summitDelta[p] / SUMMIT_HYDRAULIC_RAMP_METRES, 0d, 1d));
+                    var hydraulicMultiplier = 1d
+                        + SUMMIT_HYDRAULIC_BONUS * summitExposure;
+                    var cliffInfluence = Applied.TerraceStrength > 0f
+                        && float.IsFinite(_cliffDistance[p])
+                        ? Smooth01((CLIFF_RADIUS_METRES - _cliffDistance[p])
+                            / CLIFF_RADIUS_METRES)
+                        : 0d;
+                    var sharpenKeep = 1d - Math.Max(summitExposure,
+                        .75d * cliffInfluence);
+                    _hydraulicResponse[p] = (float)Math.Clamp(
+                        s.Hydraulic * hydraulicMultiplier, 0d, 1d);
                     _windResponse[p] = s.Wind;
                     _terraceResponse[p] = s.Terrace;
                     _smoothResponse[p] = s.Smooth;
-                    _sharpenResponse[p] = s.Sharpen;
+                    _sharpenResponse[p] = (float)(s.Sharpen * sharpenKeep);
                     _terraceTargets[p] = s.TerraceTarget;
                     if (_surfaceAware)
                     {
                         _regolithThickness[p] = sample.Thickness;
-                        _soilHydraulic[p] = sample.Hydraulic;
+                        _soilHydraulic[p] = (float)Math.Clamp(
+                            sample.Hydraulic * hydraulicMultiplier, 0d, 1d);
                         _soilWind[p] = sample.Wind;
                         _soilSmooth[p] = sample.Smooth;
                     }
 
-                    if (s.Hydraulic > 0f || _surfaceAware && sample.Hydraulic > 0f)
+                    if (_hydraulicResponse[p] > 0f
+                        || _surfaceAware && _soilHydraulic[p] > 0f)
                         _activeResponses |= HYDRAULIC_ACTIVE;
-                    if (s.Wind > 0f || _surfaceAware && sample.Wind > 0f)
+                    if (_windResponse[p] > 0f
+                        || _surfaceAware && _soilWind[p] > 0f)
                         _activeResponses |= WIND_ACTIVE;
-                    if (s.Terrace > 0f) _activeResponses |= TERRACE_ACTIVE;
-                    if (s.Smooth > 0f || _surfaceAware && sample.Smooth > 0f)
+                    if (_terraceResponse[p] > 0f) _activeResponses |= TERRACE_ACTIVE;
+                    if (_smoothResponse[p] > 0f
+                        || _surfaceAware && _soilSmooth[p] > 0f)
                         _activeResponses |= SMOOTH_ACTIVE;
-                    if (s.Sharpen > 0f) _activeResponses |= SHARPEN_ACTIVE;
+                    if (_sharpenResponse[p] > 0f) _activeResponses |= SHARPEN_ACTIVE;
                 }
             }
 
