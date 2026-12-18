@@ -141,7 +141,11 @@ namespace Game.Editor.WorldEditorV2.UI
                     EditorStyles.wordWrappedMiniLabel);
             }
             DrawInspectorHeading("Automatic coastal character");
-            EditorGUILayout.LabelField("Analyses elevation, relief, uphill gradient and shelter. Painted preferences blend with automatic coastal character, even where terrain analysis favours a different profile.", EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField(
+                "Coastal character uses elevation, relief, uphill gradient, shelter and painted preferences. "
+                + "The saved geological model subtly adjusts rocky and steep underwater shorefaces "
+                + "within the existing local width; it does not extend the shelf or generate marine erosion.",
+                EditorStyles.wordWrappedLabel);
             EditorGUILayout.LabelField("Morphology estimates, not actual geology or measured bathymetry.", EditorStyles.wordWrappedMiniLabel);
             DrawInspectorHeading("Coastal character preferences");
             using (new EditorGUI.DisabledScope(IsBusy || EditorApplication.isPlayingOrWillChangePlaymode))

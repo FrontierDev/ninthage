@@ -111,10 +111,13 @@ namespace Game.Editor.WorldEditorV2.UI
                     ReadState(path, reader => _alignedFields = AlignedHeightfields.ReadCheckpoint(_provider.Definition, reader));
                     _alignedMaskOverlay = CreateAlignedMaskOverlay(_alignedFields);
                 }, ReleaseAlignedFields)) return;
-                if (!RestoreStage(1, path =>
+                if (!RestoreStage(WorldPipelineCheckpoints.COAST, path =>
                 {
                     ReadState(path, reader =>
                     {
+                        var storedHash = WorldPipelineCheckpoints.ReadDerivedHeaderString(reader, 64);
+                        if (!GeologySaved || !string.Equals(storedHash, _geologyHash, StringComparison.Ordinal))
+                            throw new InvalidDataException("Coastline geology changed. Reapply coastline conditioning.");
                         _coastProfiles = CoastlineProfiles.ReadCheckpoint(_alignedFields, reader);
                         _coastPreferences = CoastalPreferenceField.ReadCheckpoint(_alignedFields, reader);
                         _coastFields = CoastlineConditionedFields.ReadCheckpoint(_alignedFields, _coastProfiles, reader);
@@ -124,7 +127,31 @@ namespace Game.Editor.WorldEditorV2.UI
                     _coastPreview = CreateCoastPreview(_coastFields);
                     _coastProfileOverlay = CreateCoastProfileOverlay(_coastProfiles, _coastFields.Plan);
                     if (_coastPreferences != null) UpdatePreferenceOverlay();
-                }, () => { ReleaseCoastProfiles(); ReleaseCoastline(); })) return;
+                }, () => { ReleaseCoastProfiles(); ReleaseCoastline(); }))
+                {
+                    try
+                    {
+                        var path = Checkpoints.OpenCoastlinePreferences(out var hasGeologyHash);
+                        if (path != null)
+                        {
+                            // Recover only the version-independent authoring prefix, not generated elevations.
+                            using var reader = new BinaryReader(File.OpenRead(Path.Combine(path, "state.bin")));
+                            if (hasGeologyHash)
+                                _ = WorldPipelineCheckpoints.ReadDerivedHeaderString(reader, 64);
+                            var recoveredProfiles = CoastlineProfiles.ReadCheckpoint(_alignedFields, reader);
+                            var recoveredPreferences = CoastalPreferenceField.ReadCheckpoint(_alignedFields, reader);
+                            _coastProfiles = recoveredProfiles;
+                            _coastPreferences = recoveredPreferences;
+                            if (_coastPreferences != null) UpdatePreferenceOverlay();
+                        }
+                    }
+                    catch (Exception exception)
+                    {
+                        ReleaseCoastProfiles();
+                        _checkpointStatus += " Coastal preferences not recovered: " + exception.Message;
+                    }
+                    return;
+                }
                 if (!RestoreStage(2, path =>
                 {
                     ReadState(path, reader => _dequantisedFields = DequantisedHeightfields.ReadCheckpoint(_coastFields, reader));

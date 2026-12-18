@@ -334,6 +334,8 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (IsBusy || !AlignmentComplete || !GeologySaved || CoastCurrent || EditorApplication.isPlayingOrWillChangePlaymode) return;
             var source = _alignedFields;
+            var rockDocument = _geologyApplied;
+            var geologyHash = _geologyHash;
             var draft = CoastDraft;
             var preferences = _coastPreferences;
             var preferenceVersion = preferences?.Version ?? 0;
@@ -346,13 +348,17 @@ namespace Game.Editor.WorldEditorV2.UI
                 try
                 {
                     if (!_coastPending || !GeologySaved || _alignedFields != source || _coastPreferences != preferences
-                        || (preferences?.Version ?? 0) != preferenceVersion || EditorApplication.isPlayingOrWillChangePlaymode) return;
+                        || (preferences?.Version ?? 0) != preferenceVersion || EditorApplication.isPlayingOrWillChangePlaymode
+                        || !ReferenceEquals(rockDocument, _geologyApplied)
+                        || !string.Equals(geologyHash, _geologyHash, StringComparison.Ordinal)) return;
                     var profiles = _coastProfiles ?? CoastlineProfiles.Build(source);
-                    var result = CoastlineConditionedFields.Build(source, draft, profiles, preferences);
+                    var geology = new GeologyField(rockDocument);
+                    var result = CoastlineConditionedFields.Build(source, draft, profiles, geology, preferences);
                     preview = CreateCoastPreview(result);
                     overlay = CreateCoastProfileOverlay(profiles, result.Plan);
                     Checkpoints.Save(WorldPipelineCheckpoints.COAST, writer =>
                     {
+                        writer.Write(geologyHash);
                         profiles.WriteCheckpoint(writer); CoastalPreferenceField.WriteCheckpoint(preferences, writer);
                         result.WriteCheckpoint(writer);
                     });

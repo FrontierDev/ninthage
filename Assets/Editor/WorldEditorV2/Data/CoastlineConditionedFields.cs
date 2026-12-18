@@ -291,8 +291,8 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         /// <summary>Builds a coastline-conditioned physical heightfield without modifying either source.</summary>
-        public static CoastlineConditionedFields Build(AlignedHeightfields source, Settings settings,
-            CoastlineProfiles profiles, CoastalPreferenceField preferences = null)
+        internal static CoastlineConditionedFields Build(AlignedHeightfields source, Settings settings,
+            CoastlineProfiles profiles, GeologyField geology, CoastalPreferenceField preferences = null)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
             settings.Validate();
@@ -300,6 +300,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new ArgumentException("Identify coastlines for the current aligned source first.");
             if (preferences != null && preferences.Source != source)
                 throw new ArgumentException("Coastal preferences belong to a different aligned source.");
+            var rockDocument = geology?.Document;
+            if (rockDocument == null || !rockDocument.HasRegions
+                || rockDocument.MinX != source.MinX || rockDocument.MinZ != source.MinZ
+                || Math.Abs(rockDocument.Width - source.SpacingX * (source.Width - 1d))
+                    > Math.Max(1d, rockDocument.Width) * 1e-10d
+                || Math.Abs(rockDocument.Depth - source.SpacingZ * (source.Depth - 1d))
+                    > Math.Max(1d, rockDocument.Depth) * 1e-10d)
+                throw new ArgumentException("Saved geology does not match the coastline source.", nameof(geology));
             var baseline = new CoastalProfile(settings.Freeboard, settings.LandWidth, settings.OffshoreDepth, settings.ShelfWidth);
             var w = source.Width;
             var h = source.Depth;
@@ -353,7 +361,30 @@ namespace Game.Editor.WorldEditorV2.Data
                             var inletStrength = Mathf.Clamp01((float)work[i]);
                             var shelfWidth = Mathf.Lerp(parameters.w,
                                 .60f * parameters.w, inletStrength);
-                            var shelf = Mathf.Lerp(near, parameters.z, Smooth01(d / shelfWidth));
+                            var position = Smooth01(d / shelfWidth);
+                            var shelf = Mathf.Lerp(near, parameters.z, position);
+
+                            // Rock resistance bends only the existing nearshore profile.
+                            // The sea-level intercept and both offshore depth anchors are fixed.
+                            if (position > 0f && position < 1f)
+                            {
+                                var rockInfluence = Smooth01((parameters.z - 30f) / 120f);
+                                if (rockInfluence > 0f)
+                                {
+                                    var worldX = source.MinX + x * source.SpacingX;
+                                    var worldZ = source.MinZ + z * source.SpacingZ;
+                                    if (!geology.TrySampleAt(worldX, settings.Sea - 1d, worldZ, out var rock))
+                                        throw new InvalidDataException("Saved geology does not cover the ocean shoreface.");
+
+                                    var resistance = (float)Math.Clamp(
+                                        .75d * rock.Material.Competence
+                                        + .25d * (1d - rock.Material.Weathering), 0d, 1d);
+                                    var correction = 8f * rockInfluence
+                                        * (2f * resistance - 1f)
+                                        * (4f * position * (1f - position));
+                                    shelf = Mathf.Clamp(shelf + correction, near, parameters.z);
+                                }
+                            }
                             var depth = Mathf.Lerp(shelf, settings.DeepOceanDepth,
                                 Smooth01((d - shelfWidth) / shelfWidth));
                             value = settings.Sea - depth;

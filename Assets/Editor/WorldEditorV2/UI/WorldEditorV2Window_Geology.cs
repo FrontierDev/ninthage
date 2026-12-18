@@ -113,7 +113,14 @@ namespace Game.Editor.WorldEditorV2.UI
                 _geologyBlocked = true;
                 _geologyError = e.Message;
             }
-            finally { if (_geologyBlocked || previousHash != _geologyHash) ReleaseWorldEden(); }
+            finally
+            {
+                if (_geologyBlocked || previousHash != _geologyHash)
+                {
+                    ReleaseCoastline();
+                    ReleaseWorldEden();
+                }
+            }
         }
 
         private void QueueGeology(Action work)
@@ -215,7 +222,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 var hash = GeologyStore.Save(document,_geologyHash);
                 _geologyApplied = document;
                 _geologyHash = hash;
-                if (previousHash != hash) ReleaseWorldEden();
+                if (previousHash != hash)
+                {
+                    ReleaseCoastline();
+                    ReleaseWorldEden();
+                }
             });
         }
         
