@@ -52,7 +52,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        private readonly float[] _elevation, _distance;
+        private readonly float[] _elevation, _distance, _lakeSurfaceLevel;
         private readonly byte[] _waterClass;
 
         /// <summary>Gets the exact aligned source of this result.</summary>
@@ -83,10 +83,12 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private CoastlineConditionedFields(AlignedHeightfields source, Settings settings,
             float[] elevation, float[] distance, byte[] waterClass, int ocean, int inland,
-            int raised, int low, float uplift, float min, float max, CoastlineProfiles.AutomaticPlan plan)
+            int raised, int low, float uplift, float min, float max, CoastlineProfiles.AutomaticPlan plan,
+            float[] lakeSurfaceLevel)
         {
             Source = source; Applied = settings;
             _elevation = elevation; _distance = distance; _waterClass = waterClass;
+            _lakeSurfaceLevel = lakeSurfaceLevel;
             OceanSamples = ocean; InlandWaterSamples = inland; RaisedLandSamples = raised;
             LowLandSamples = low; MaxLandUplift = uplift; MinElevation = min; MaxElevation = max;
             Plan = plan;
@@ -117,6 +119,7 @@ namespace Game.Editor.WorldEditorV2.Data
             writer.Write(MaxElevation);
             WorldPipelineCheckpoints.WriteFloats(writer, _elevation); WorldPipelineCheckpoints.WriteFloats(writer, _distance);
             writer.Write(_waterClass); CoastlineProfiles.WritePlan(writer, Plan);
+            WorldPipelineCheckpoints.WriteFloats(writer, _lakeSurfaceLevel);
         }
 
         internal static CoastlineConditionedFields ReadCheckpoint(AlignedHeightfields source, CoastlineProfiles profiles, BinaryReader reader)
@@ -126,7 +129,13 @@ namespace Game.Editor.WorldEditorV2.Data
             var uplift = reader.ReadSingle(); var min = reader.ReadSingle(); var max = reader.ReadSingle();
             var elevation = WorldPipelineCheckpoints.ReadFloats(reader, count); var distance = WorldPipelineCheckpoints.ReadFloats(reader, count);
             var water = WorldPipelineCheckpoints.ReadBytes(reader, count); var plan = profiles.ReadPlan(reader);
-            return new CoastlineConditionedFields(source, settings, elevation, distance, water, ocean, inland, raised, low, uplift, min, max, plan);
+            var lakeSurfaceLevel = WorldPipelineCheckpoints.ReadFloats(reader, count);
+            for (var i = 0; i < count; i++)
+            {
+                if (water[i] == INLAND_WATER ? !float.IsFinite(lakeSurfaceLevel[i]) : lakeSurfaceLevel[i] != 0f)
+                    throw new InvalidDataException("Invalid stored lake surface.");
+            }
+            return new CoastlineConditionedFields(source, settings, elevation, distance, water, ocean, inland, raised, low, uplift, min, max, plan, lakeSurfaceLevel);
         }
 
         private int Index(int x, int z)
@@ -144,6 +153,14 @@ namespace Game.Editor.WorldEditorV2.Data
 
         /// <summary>Gets the preserved land or classified water type.</summary>
         public byte GetWaterClass(int x, int z) => _waterClass[Index(x, z)];
+
+        /// <summary>Gets the single surface elevation assigned to the containing
+        /// enclosed lake; NaN for ocean and land.</summary>
+        public float GetLakeSurfaceLevel(int x, int z)
+        {
+            var i = Index(x, z);
+            return _waterClass[i] == INLAND_WATER ? _lakeSurfaceLevel[i] : float.NaN;
+        }
 
         /// <summary>Copies the three fields into distinct caller-owned buffers.</summary>
         public void CopyTo(float[] elevation, float[] distance, byte[] waterClass)
@@ -290,6 +307,120 @@ namespace Game.Editor.WorldEditorV2.Data
             return t * t * (3f - 2f * t);
         }
 
+        // Work is the no-longer-used inlet-weight/distance scratch after the output loop.
+        private static void CarveLakeBeds(AlignedHeightfields source, byte[] types,
+            GeologyField geology, float[] elevation, float[] lakeSurfaceLevel,
+            double[] work, double[] input, double[] output, int[] sites, double[] cuts)
+        {
+            var width = source.Width;
+            var height = source.Depth;
+            var count = elevation.Length;
+            var halfCell = .5d * Math.Min(source.SpacingX, source.SpacingZ);
+
+            // Squared physical distance to land, not to ocean or other lake cells.
+            for (var z = 0; z < height; z++)
+            {
+                if ((z & 31) == 0) Progress("Lake shoreline distance X", .90f + .025f * z / height);
+                var row = z * width;
+                for (var x = 0; x < width; x++)
+                    input[x] = types[row + x] == LAND ? 0d : double.PositiveInfinity;
+                TransformLine(input, output, width, source.SpacingX, sites, cuts);
+                Array.Copy(output, 0, work, row, width);
+            }
+            for (var x = 0; x < width; x++)
+            {
+                if ((x & 31) == 0) Progress("Lake shoreline distance Z", .925f + .025f * x / width);
+                for (var z = 0; z < height; z++) input[z] = work[z * width + x];
+                TransformLine(input, output, height, source.SpacingZ, sites, cuts);
+                for (var z = 0; z < height; z++)
+                {
+                    var p = z * width + x;
+                    if (types[p] == INLAND_WATER)
+                        work[p] = Math.Max(0d, Math.Sqrt(output[z]) - halfCell);
+                }
+            }
+
+            var visited = new byte[count];
+            var queue = new int[count];
+            for (var seed = 0; seed < count; seed++)
+            {
+                if (types[seed] != INLAND_WATER || visited[seed] != 0) continue;
+                var head = 0;
+                var tail = 1;
+                queue[0] = seed;
+                visited[seed] = 1;
+                var lakeLevel = float.PositiveInfinity;
+                var shoreMaximum = float.NegativeInfinity;
+                var inradius = 0d;
+
+                void Visit(int p)
+                {
+                    if (types[p] == LAND)
+                    {
+                        lakeLevel = Mathf.Min(lakeLevel, elevation[p]);
+                        shoreMaximum = Mathf.Max(shoreMaximum, elevation[p]);
+                    }
+                    else if (types[p] == INLAND_WATER && visited[p] == 0)
+                    {
+                        visited[p] = 1;
+                        queue[tail++] = p;
+                    }
+                }
+
+                // Match ClassifyOcean's four-cardinal connected-water definition.
+                while (head < tail)
+                {
+                    var p = queue[head++];
+                    var x = p % width;
+                    var z = p / width;
+                    inradius = Math.Max(inradius, work[p]);
+                    if (x > 0) Visit(p - 1);
+                    if (x + 1 < width) Visit(p + 1);
+                    if (z > 0) Visit(p - width);
+                    if (z + 1 < height) Visit(p + width);
+                }
+                if (!float.IsFinite(lakeLevel) || !float.IsFinite(shoreMaximum)
+                    || !double.IsFinite(inradius) || inradius <= 0d)
+                    throw new InvalidDataException("Enclosed lake has no finite land shoreline or interior distance.");
+
+                // The lowest conditioned shore is a conservative geometric surface estimate.
+                var reliefWeight = Smooth01(Mathf.Clamp01((shoreMaximum - lakeLevel) / 150f));
+                var radius = (float)inradius;
+                var shallowDepth = Mathf.Min(30f, .05f * radius);
+                var steepDepth = Mathf.Min(180f, .30f * radius);
+                var maximumDepth = Mathf.Max(.5f, Mathf.Lerp(shallowDepth, steepDepth, reliefWeight));
+                const float NEAR_DEPTH = .25f;
+                for (var j = 0; j < tail; j++)
+                {
+                    var p = queue[j];
+                    var x = p % width;
+                    var z = p / width;
+                    var t = Mathf.Clamp01((float)(work[p] / inradius));
+                    var shaped = t;
+                    if (t > 0f && t < 1f)
+                    {
+                        var provisional = Mathf.Lerp(NEAR_DEPTH, maximumDepth, Smooth01(t));
+                        var worldX = source.MinX + x * source.SpacingX;
+                        var worldZ = source.MinZ + z * source.SpacingZ;
+                        var bedY = lakeLevel - provisional;
+                        if (!geology.TrySampleAt(worldX, bedY - 4d, worldZ, out var below)
+                            || !geology.TrySampleAt(worldX, bedY, worldZ, out var exposed)
+                            || !geology.TrySampleAt(worldX, bedY + 4d, worldZ, out var above))
+                            throw new InvalidDataException("Saved geology does not cover the lakebed.");
+                        var weakness = .25f * CoastlineProfiles.CoastalSusceptibility(below)
+                            + .50f * CoastlineProfiles.CoastalSusceptibility(exposed)
+                            + .25f * CoastlineProfiles.CoastalSusceptibility(above);
+                        var bias = .18f * (1f - 2f * weakness);
+                        shaped = Mathf.Clamp01(t + bias * t * (1f - t));
+                    }
+                    var depth = Mathf.Lerp(NEAR_DEPTH, maximumDepth, Smooth01(shaped));
+                    lakeSurfaceLevel[p] = lakeLevel;
+                    elevation[p] = lakeLevel - depth;
+                }
+                Progress("Carving enclosed lake beds", .95f + .05f * seed / count);
+            }
+        }
+
         /// <summary>Builds a coastline-conditioned physical heightfield without modifying either source.</summary>
         internal static CoastlineConditionedFields Build(AlignedHeightfields source, Settings settings,
             CoastlineProfiles profiles, GeologyField geology, CoastalPreferenceField preferences = null)
@@ -338,6 +469,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var local = profiles.Extend(baseline, plan, distance, work);
 
                 var elevation = new float[count];
+                var lakeSurfaceLevel = new float[count];
                 var min = float.PositiveInfinity;
                 var max = float.NegativeInfinity;
                 var maxUplift = 0f;
@@ -347,7 +479,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var halfCell = (float)(0.5d * Math.Max(source.SpacingX, source.SpacingZ));
                 for (var z = 0; z < h; z++)
                 {
-                    if ((z & 31) == 0) Progress("Conditioning coastal elevations", 0.8f + 0.2f * z / h);
+                    if ((z & 31) == 0) Progress("Conditioning coastal elevations", 0.8f + 0.1f * z / h);
                     for (var x = 0; x < w; x++)
                     {
                         var i = z * w + x;
@@ -413,8 +545,17 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                 }
 
+                if (inland > 0)
+                    CarveLakeBeds(source, types, geology, elevation, lakeSurfaceLevel, work, input, output, sites, cuts);
+                min = float.PositiveInfinity;
+                max = float.NegativeInfinity;
+                for (var i = 0; i < count; i++)
+                {
+                    min = Mathf.Min(min, elevation[i]);
+                    max = Mathf.Max(max, elevation[i]);
+                }
                 return new CoastlineConditionedFields(source, settings, elevation, distance, types,
-                    ocean, inland, raised, low, maxUplift, min, max, plan);
+                    ocean, inland, raised, low, maxUplift, min, max, plan, lakeSurfaceLevel);
             }
             finally { EditorUtility.ClearProgressBar(); }
         }

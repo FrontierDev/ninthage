@@ -539,6 +539,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             private readonly int _width, _depth;
             private readonly float[] _height, _signed;
+            private readonly float[] _lakeLevel;
             private readonly byte[] _type, _interior;
             private readonly float _sea;
             private readonly bool _cubic;
@@ -552,6 +553,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 _cubic = cubic;
                 var count = checked(_width * _depth);
                 _height = new float[count];
+                _lakeLevel = new float[count];
+                var coast = input.Input.Input;
                 _type = new byte[count];
                 _signed = new float[count];
                 _interior = new byte[count];
@@ -563,6 +566,8 @@ namespace Game.Editor.WorldEditorV2.Data
                         var i = z * _width + x;
                         _height[i] = input.GetElevation(x, z);
                         _type[i] = input.GetWaterClass(x, z);
+                        if (_type[i] == LAKE)
+                            _lakeLevel[i] = coast.GetLakeSurfaceLevel(x, z);
                     }
                 }
                 BuildSignedDistance(source);
@@ -668,36 +673,49 @@ namespace Game.Editor.WorldEditorV2.Data
                     height = (float)linear;
                     return;
                 }
-                if (water != OCEAN)
+                // Preserve ocean/lake corner behaviour; only mixed lake/land uses the lake datum.
+                var lakeShore = water == LAKE && ta != OCEAN && tb != OCEAN && tc != OCEAN;
+                if (water != OCEAN && !lakeShore)
                 {
                     height = (float)linear;
                     return;
                 }
+                var datum = lakeShore
+                    ? ta == LAKE ? _lakeLevel[a] : tb == LAKE ? _lakeLevel[b] : _lakeLevel[c]
+                    : _sea;
+                if (lakeShore && (ta == LAKE && _lakeLevel[a] != datum
+                    || tb == LAKE && _lakeLevel[b] != datum
+                    || tc == LAKE && _lakeLevel[c] != datum))
+                {
+                    // Do not join two separate diagonal-only lake components.
+                    height = (float)linear;
+                    return;
+                }
 
-                // Both sides meet at the common sea datum on the shoreline.
+                // Both sides meet at the common water datum on the shoreline.
                 double weights = 0d, magnitude = 0d, offset = 0d;
                 if (ta == type)
                 {
                     weights += wa;
                     magnitude += wa * Math.Abs(da);
-                    offset += wa * ((double)_height[a] - _sea);
+                    offset += wa * ((double)_height[a] - datum);
                 }
                 if (tb == type)
                 {
                     weights += wb;
                     magnitude += wb * Math.Abs(db);
-                    offset += wb * ((double)_height[b] - _sea);
+                    offset += wb * ((double)_height[b] - datum);
                 }
                 if (tc == type)
                 {
                     weights += wc;
                     magnitude += wc * Math.Abs(dc);
-                    offset += wc * ((double)_height[c] - _sea);
+                    offset += wc * ((double)_height[c] - datum);
                 }
                 var value = weights > 0d && magnitude > 0d
-                    ? _sea + offset / weights * Math.Clamp(Math.Abs(distance) / magnitude, 0d, 1d)
-                    : _sea;
-                height = (float)(type == OCEAN ? Math.Min(value, _sea) : value);
+                    ? datum + offset / weights * Math.Clamp(Math.Abs(distance) / magnitude, 0d, 1d)
+                    : datum;
+                height = (float)(type == OCEAN || lakeShore && type == LAKE ? Math.Min(value, datum) : value);
             }
 
             public void Sample(double u, double v, out float height, out byte type, out bool mixed)

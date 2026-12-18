@@ -140,6 +140,13 @@ namespace Game.Editor.WorldEditorV2.UI
                     + "The authored nearshore width remains limited to 256 m.",
                     EditorStyles.wordWrappedMiniLabel);
             }
+            DrawInspectorHeading("Enclosed lake beds");
+            EditorGUILayout.LabelField(
+                "Each four-connected enclosed lake has one estimated water surface "
+                + "from its lowest adjacent land bank. Basin depth depends on lake "
+                + "width and shoreline relief; geology shapes underwater gradients. "
+                + "These lake depths do not use the open-ocean depth slider.",
+                EditorStyles.wordWrappedLabel);
             DrawInspectorHeading("Automatic coastal character");
             EditorGUILayout.LabelField(
                 "Coastal character uses elevation, relief, uphill gradient, shelter and painted preferences. "

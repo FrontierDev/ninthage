@@ -310,7 +310,24 @@ namespace Game.Editor.WorldEditorV2.UI
                         }
                     }
                     else if (type == CoastlineConditionedFields.INLAND_WATER)
-                        color = lake;
+                    {
+                        if (geologyView == 0)
+                        {
+                            var level = result.GetLakeSurfaceLevel(sx, sz);
+                            color = Color.Lerp(lake, new Color(.13f, .31f, .48f), Mathf.Clamp01((level - y) / 100f));
+                        }
+                        else
+                        {
+                            var worldX = source.MinX + sx * source.SpacingX;
+                            var worldZ = source.MinZ + sz * source.SpacingZ;
+                            if (!geology.TrySampleAt(worldX, y, worldZ, out var rock))
+                                throw new InvalidDataException("Lakebed geology diagnostic sample unavailable.");
+                            color = geologyView == 1
+                                ? (Color)GeologyPreview.RockColour(geology.Document.GetRock(rock.RockID))
+                                : Color.Lerp(new Color(.17f, .31f, .57f), new Color(.86f, .38f, .19f),
+                                    (float)Math.Clamp(rock.Material.Competence, 0d, 1d));
+                        }
+                    }
                     else
                     {
                         var l = Math.Max(0, sx - 1);
