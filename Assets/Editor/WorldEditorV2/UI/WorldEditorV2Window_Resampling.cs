@@ -73,7 +73,13 @@ namespace Game.Editor.WorldEditorV2.UI
                     else if (type == CoastlineConditionedFields.OCEAN)
                         color = Color.Lerp(oceanNear, oceanDeep, Mathf.Clamp01((coast.Applied.Sea - y) / coast.PreviewDepth));
                     else if (type == CoastlineConditionedFields.INLAND_WATER)
-                        color = lake;
+                    {
+                        var nx = (int)Math.Floor((double)x * (source.Width - 1) / (width - 1) + .5d);
+                        var nz = (int)Math.Floor((double)z * (source.Depth - 1) / (depth - 1) + .5d);
+                        var level = coast.GetLakeSurfaceLevel(nx, nz);
+                        color = Color.Lerp(lake, new Color(.13f, .31f, .48f),
+                            Mathf.Clamp01((level - y) / 100f));
+                    }
                     else
                     {
                         var l = Math.Max(0, x - 1);

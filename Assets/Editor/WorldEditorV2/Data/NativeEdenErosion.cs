@@ -13,27 +13,29 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             internal readonly int Seed, ParticlePercent;
             internal readonly float MaximumLowering, MaximumRaising;
-            internal readonly float HydraulicStrength, WindStrength, TerraceStrength, SmoothStrength, SharpenStrength;
+            internal readonly float HydraulicStrength, WindStrength, TerraceStrength, SmoothStrength, SharpenStrength, MarineStrength;
             internal Settings(int seed, int particlePercent, float maximumLowering, float maximumRaising,
-                float hydraulicStrength, float windStrength, float terraceStrength, float smoothStrength, float sharpenStrength)
+                float hydraulicStrength, float windStrength, float terraceStrength, float smoothStrength, float sharpenStrength, float marineStrength)
             {
                 if (particlePercent < 1 || particlePercent > 100 || !float.IsFinite(maximumLowering)
                     || maximumLowering < 0f || maximumLowering > 64f || !float.IsFinite(maximumRaising)
                     || maximumRaising < 0f || maximumRaising > 64f
                     || !Unit(hydraulicStrength) || !Unit(windStrength) || !Unit(terraceStrength)
-                    || !Unit(smoothStrength) || !Unit(sharpenStrength)) throw new ArgumentOutOfRangeException(nameof(particlePercent));
+                    || !Unit(smoothStrength) || !Unit(sharpenStrength) || !Unit(marineStrength)) throw new ArgumentOutOfRangeException(nameof(particlePercent));
                 Seed = seed; ParticlePercent = particlePercent;
                 MaximumLowering = maximumLowering; MaximumRaising = maximumRaising;
                 HydraulicStrength = hydraulicStrength; WindStrength = windStrength;
                 TerraceStrength = terraceStrength; SmoothStrength = smoothStrength; SharpenStrength = sharpenStrength;
+                MarineStrength = marineStrength;
             }
             private static bool Unit(float value) => float.IsFinite(value) && value >= 0f && value <= 1f;
-            internal static Settings Default => new(1, 10, 48f, 16f, 1f, 1f, 1f, 1f, 1f);
+            internal static Settings Default => new(1, 10, 48f, 16f, 1f, 1f, 1f, 1f, 1f, .35f);
         }
 
         internal const int MAX_RESOLUTION = 1025, BATCH = 256;
         private const int DISPATCH_GROUP = 4;
         internal const float MAX_CLIFF_RESHAPE_METRES = 192f;
+        internal const float MAX_MARINE_DISPLACEMENT_METRES = 8f;
         private const float CLIFF_EDGE_METRES = 32f;
         private const float CLIFF_RADIUS_METRES = 160f;
         private const float CLIFF_FULL_METRES = 128f;
@@ -74,6 +76,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly ComputeShader _shader;
         private readonly int _clear, _particles, _apply, _terrace, _smooth, _sharpen;
         private readonly int _terraceSoften;
+        private readonly int _marineFluxKernel, _marineApplyKernel;
         private EdenErosionSequence.Pass[] _passes;
         private readonly EdenErosionSequence.Pass[] _sequence, _diagnosticPasses;
         private readonly GeologyField _geology;
@@ -86,6 +89,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private float[] _terraceInfluence;
         private Vector2[] _response;
         private ComputeBuffer _responseBuffer;
+        private ComputeBuffer _marineFluxBuffer;
         private EdenMaterialResponse.SurfaceSample[] _cachedResponses, _nextResponses;
         private byte[] _cachedValid, _nextValid;
         private int _cachedX, _cachedZ;
@@ -142,7 +146,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (side < 2 || side > 513) throw new ArgumentOutOfRangeException(nameof(side));
             long capacity = (long)MAX_RESOLUTION * MAX_RESOLUTION;
             long samples = (long)side * side;
-            gpu = checked(36L * capacity + 8L * BATCH * DISPATCH_GROUP
+            gpu = checked(36L * capacity + 8L * samples + 8L * BATCH * DISPATCH_GROUP
                 + (surfaceAware ? 16L * capacity : 0L));
             total = checked(gpu + 32L * capacity + 8L * BATCH + 100L * samples
                 + 192L * samples + 9L * samples
@@ -156,7 +160,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             Input = input ?? throw new ArgumentNullException(nameof(input));
             Applied = new Settings(settings.Seed, settings.ParticlePercent, settings.MaximumLowering, settings.MaximumRaising,
-                settings.HydraulicStrength, settings.WindStrength, settings.TerraceStrength, settings.SmoothStrength, settings.SharpenStrength);
+                settings.HydraulicStrength, settings.WindStrength, settings.TerraceStrength, settings.SmoothStrength, settings.SharpenStrength, settings.MarineStrength);
             _guard = guard ?? throw new ArgumentNullException(nameof(guard));
             var grid = input.Grid;
             if (geology == null || !geology.HasRegions || climate == null || !climate.HasPrevailingWind || geology.SourceKey != climate.SourceKey
@@ -193,6 +197,8 @@ namespace Game.Editor.WorldEditorV2.Data
             _smooth = Kernel(_surfaceAware ? "SurfaceSmooth" : "Smooth");
             _sharpen = Kernel(_surfaceAware ? "SurfaceSharpen" : "Sharpen");
             _terraceSoften = Kernel("TerraceSoften");
+            _marineFluxKernel = Kernel("MarineFlux");
+            _marineApplyKernel = Kernel("MarineApply");
             foreach (var message in ShaderUtil.GetComputeShaderMessages(_shader))
                 if (message.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)
                     throw new InvalidOperationException("EDEN shader compilation failed: " + message.message);
@@ -251,6 +257,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 _startsBuffers = new ComputeBuffer[DISPATCH_GROUP];
                 for (var i = 0; i < DISPATCH_GROUP; i++) _startsBuffers[i] = Allocate(BATCH, 8);
                 _responseBuffer = Allocate(capacity, 8);
+                _marineFluxBuffer = Allocate(n, 8);
                 if (_surfaceAware) _surfaceResponseBuffer = Allocate(capacity, 16);
                 _guard.Check("EDEN GPU workspace");
             }
@@ -282,7 +289,10 @@ namespace Game.Editor.WorldEditorV2.Data
             get
             {
                 for (var p = 0; p < _mobility.Length; p++)
+                {
                     if (_lower[p] < _baseline[p] || _upper[p] > _baseline[p]) return true;
+                    if (Applied.MarineStrength > 0f && _types[p] == CoastlineConditionedFields.OCEAN) return true;
+                }
                 return false;
             }
         }
@@ -1019,9 +1029,70 @@ namespace Game.Editor.WorldEditorV2.Data
             return a * (1d - fz) + b * fz;
         }
 
+        private void PrepareMarine(EdenErosionSequence.Pass pass)
+        {
+            var grid = Input.Grid;
+            var sea = grid.Input.Input.Input.Applied.Sea;
+            var ocean = CoastlineConditionedFields.OCEAN;
+            _res = Side; _work = pass.Repetitions; _done = 0;
+            Array.Copy(_native, _previousPass, Side * Side);
+            for (var z = 0; z < Side; z++) for (var x = 0; x < Side; x++)
+            {
+                var p = z * Side + x;
+                var h = _native[p];
+                if (!float.IsFinite(h)) throw new InvalidOperationException("Invalid marine height.");
+                var initial = (h - _heightOrigin) / _heightScale;
+                var active = _types[p] == ocean && h <= sea - .05f
+                    && x >= 2 && z >= 2 && x + 2 < Side && z + 2 < Side
+                    && _types[p - 1] == ocean && _types[p + 1] == ocean
+                    && _types[p - Side] == ocean && _types[p + Side] == ocean;
+                _initial[p] = initial;
+                if (!active)
+                {
+                    _rules[p] = new Vector4(initial, initial, 0f, initial);
+                    _response[p] = Vector2.zero;
+                    continue;
+                }
+                var lo = _baseline[p] - MAX_MARINE_DISPLACEMENT_METRES;
+                var hi = Math.Min(_baseline[p] + MAX_MARINE_DISPLACEMENT_METRES, sea - .05f);
+                if (!float.IsFinite(lo) || !float.IsFinite(hi) || lo > h || hi < h)
+                    throw new InvalidOperationException("Invalid marine bounds.");
+                var worldX = grid.MinX + (X + x) * (double)grid.Spacing;
+                var worldZ = grid.MinZ + (Z + z) * (double)grid.Spacing;
+                if (!_geology.TrySampleAt(worldX, h, worldZ, out var rock))
+                    throw new InvalidOperationException("Saved geology does not cover the marine bed.");
+                var erodibility = CoastlineProfiles.CoastalSusceptibility(rock);
+                var wave = (float)Math.Exp(-Math.Max(0d, (double)sea - h) / 30d);
+                _rules[p] = new Vector4((lo - _heightOrigin) / _heightScale,
+                    (hi - _heightOrigin) / _heightScale, 1f, initial);
+                _response[p] = new Vector2(erodibility, wave);
+            }
+            _heightA.SetData(_initial, 0, 0, Side * Side);
+            _ruleBuffer.SetData(_rules, 0, 0, Side * Side);
+            _responseBuffer.SetData(_response, 0, 0, Side * Side);
+            _current = _heightA; _next = _heightB;
+            _shader.SetInt("_Width", Side); _shader.SetInt("_Depth", Side); _shader.SetInt("_Count", Side * Side);
+            _shader.SetFloat("_Spacing", grid.Spacing); _shader.SetFloat("_HeightScale", _heightScale);
+            _shader.SetFloat("_HeightOrigin", _heightOrigin); _shader.SetFloat("_MarineStrength", Applied.MarineStrength);
+            _guard.Check("after marine upload");
+            _phase = Phase.Dispatch;
+        }
+
         private void Prepare()
         {
             var pass = _passes[_passIndex];
+            if (pass.Operation == EdenErosionSequence.Kernel.Marine)
+            {
+                if (Applied.MarineStrength == 0f)
+                {
+                    _passIndex++;
+                    _res = _work = _done = 0;
+                    _phase = _passIndex == _passes.Length ? Phase.Complete : Phase.PreparePass;
+                    return;
+                }
+                PrepareMarine(pass);
+                return;
+            }
             var flag = pass.Operation switch
             {
                 EdenErosionSequence.Kernel.Hydraulic => HYDRAULIC_ACTIVE,
@@ -1157,6 +1228,23 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        private void DispatchMarine()
+        {
+            var groups = (Side + 7) / 8;
+            _shader.SetBuffer(_marineFluxKernel, "_Height", _current);
+            _shader.SetBuffer(_marineFluxKernel, "_Rules", _ruleBuffer);
+            _shader.SetBuffer(_marineFluxKernel, "_Response", _responseBuffer);
+            _shader.SetBuffer(_marineFluxKernel, "_MarineFlux", _marineFluxBuffer);
+            _shader.Dispatch(_marineFluxKernel, groups, groups, 1);
+            _shader.SetBuffer(_marineApplyKernel, "_Height", _current);
+            _shader.SetBuffer(_marineApplyKernel, "_Rules", _ruleBuffer);
+            _shader.SetBuffer(_marineApplyKernel, "_MarineFlux", _marineFluxBuffer);
+            _shader.SetBuffer(_marineApplyKernel, "_Next", _next);
+            _outstanding = _next;
+            _shader.Dispatch(_marineApplyKernel, groups, groups, 1);
+            _done++;
+        }
+
         private void Dispatch()
         {
             _guard.Check("before EDEN dispatch group");
@@ -1170,7 +1258,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
             for (var slot=0;slot<DISPATCH_GROUP && _done<_work;slot++)
             {
-                if (particle)
+                if (pass.Operation == EdenErosionSequence.Kernel.Marine) DispatchMarine();
+                else if (particle)
                 {
                     var batch=Math.Min(BATCH,_work-_done);
                     var range=(uint)(_res-2*radius-1);
@@ -1247,6 +1336,31 @@ namespace Game.Editor.WorldEditorV2.Data
                 var h = _values[i]; var r = _rules[i];
                 if (!float.IsFinite(h) || h < r.x || h > r.y || r.z == 0f && BitConverter.SingleToInt32Bits(h) != BitConverter.SingleToInt32Bits(_initial[i]))
                     throw new InvalidOperationException($"Invalid EDEN GPU value at {i}.");
+            }
+            if (_passes[_passIndex].Operation == EdenErosionSequence.Kernel.Marine)
+            {
+                var sea = Input.Grid.Input.Input.Input.Applied.Sea;
+                double net = 0d, absolute = 0d, magnitude = 1d;
+                for (var p = 0; p < Side * Side; p++)
+                {
+                    if (_rules[p].z == 0f) { _native[p] = _previousPass[p]; continue; }
+                    var change = (double)_values[p] - _initial[p];
+                    net += change;
+                    absolute += Math.Abs(change);
+                    magnitude = Math.Max(magnitude, Math.Max(Math.Abs(_values[p]), Math.Abs(_initial[p])));
+                    if (_values[p] == _initial[p]) { _native[p] = _previousPass[p]; continue; }
+                    var candidate = (float)((double)_previousPass[p] + ((double)_values[p] - _initial[p]) * _heightScale);
+                    var lower = _baseline[p] - MAX_MARINE_DISPLACEMENT_METRES;
+                    var upper = Math.Min(_baseline[p] + MAX_MARINE_DISPLACEMENT_METRES, sea - .05f);
+                    _native[p] = Mathf.Clamp(candidate, lower, upper);
+                }
+                var tolerance = absolute * 1e-5d + n * 1.1920928955078125e-7d * magnitude * 8d;
+                if (Math.Abs(net) > tolerance)
+                    throw new InvalidOperationException("Marine GPU transfer did not conserve seabed height.");
+                _guard.Check("after marine projection");
+                _passIndex++;
+                _phase = _passIndex == _passes.Length ? Phase.Complete : Phase.PreparePass;
+                return;
             }
             if (_diagnostic && _passIndex < 2)
             {
@@ -1400,10 +1514,11 @@ namespace Game.Editor.WorldEditorV2.Data
             if (destination == null || destination.Length < _native.Length)
                 throw new ArgumentException("Insufficient EDEN result storage.", nameof(destination));
             SuppressNarrowRockSpikes();
+            var sea = Input.Grid.Input.Input.Input.Applied.Sea;
             for (var i = 0; i < _native.Length; i++)
             {
                 var delta = (double)_native[i] - _baseline[i];
-                if (_mobility[i] == 0f)
+                if (_mobility[i] == 0f && (_types[i] != CoastlineConditionedFields.OCEAN || Applied.MarineStrength == 0f))
                 {
                     _fixedCount++;
                     if (BitConverter.SingleToInt32Bits(_native[i]) != BitConverter.SingleToInt32Bits(_baseline[i]))
@@ -1413,6 +1528,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     if (_lower[i] < _baseline[i] && _native[i] == _lower[i]) _lowerSaturated++;
                     if (_upper[i] > _baseline[i] && _native[i] == _upper[i]) _upperSaturated++;
+                }
+                if (_types[i] == CoastlineConditionedFields.OCEAN && _native[i] != _baseline[i])
+                {
+                    var magnitude = Math.Max(Math.Abs(_native[i]), Math.Abs(_baseline[i]));
+                    var ulp = Math.Max(float.Epsilon, (double)BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(magnitude) + 1) - magnitude);
+                    if (Math.Abs(delta) > MAX_MARINE_DISPLACEMENT_METRES + ulp || _native[i] > sea - .05f + ulp)
+                        throw new InvalidOperationException("Marine erosion exceeds ocean bounds.");
                 }
                 _absoluteChange += Math.Abs(delta); _maxLowering = Math.Max(_maxLowering, -delta); _maxRaising = Math.Max(_maxRaising, delta);
             }
@@ -1441,6 +1563,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             Release(ref _accum); Release(ref _ruleBuffer); Release(ref _heightB); Release(ref _heightA);
             Release(ref _responseBuffer);
+            Release(ref _marineFluxBuffer);
             Release(ref _surfaceResponseBuffer);
             _outstanding = _current = _next = null; _baseline = _native = _previousPass = _lower = _upper = _mobility = _initial = _values = _sync = null;
             _types = _hashScratch = _readScratch = _firstHash = null;

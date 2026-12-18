@@ -656,7 +656,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 var terrace = EditorGUILayout.Slider("Terrace strength", s.TerraceStrength, 0f, 1f);
                 var smooth = EditorGUILayout.Slider("Weathering / smooth", s.SmoothStrength, 0f, 1f);
                 var sharpen = EditorGUILayout.Slider("Sharpen strength", s.SharpenStrength, 0f, 1f);
-                _edenDraft = new WorldEdenErosion.Settings(new NativeEdenErosion.Settings(seed, percent, lower, raise, hydraulic, wind, terrace, smooth, sharpen));
+                var marine = EditorGUILayout.Slider("Marine erosion strength", s.MarineStrength, 0f, 1f);
+                EditorGUILayout.LabelField("Ocean only. Geology- and depth-weighted sediment redistribution and submarine slope relaxation; maximum ±8 m from the EDEN input. Land, inland lakes and immediate shoreline cells remain fixed. Zero disables marine erosion.", EditorStyles.wordWrappedMiniLabel);
+                _edenDraft = new WorldEdenErosion.Settings(new NativeEdenErosion.Settings(seed, percent, lower, raise, hydraulic, wind, terrace, smooth, sharpen, marine));
                 if (GUILayout.Button("Check memory availability"))
                 {
                     try { var m = ErosionMemoryGuard.Inspect(); _edenMemory = $"Commit headroom {m.Headroom / ErosionMemoryGuard.MIB:N0} MiB; available RAM {m.Available / ErosionMemoryGuard.MIB:N0} MiB."; }
@@ -684,7 +686,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         if (GUILayout.Button("Retry disk admission")) CheckEdenAdmission(_worldRefinement, layout);
                     EdenErosionSequence.Workload(_edenDraft.Solver.ParticlePercent, out var particles, out var dispatches);
                     DrawInspectorMetric("Upper-bound workload", $"{checked(particles * layout.Count):N0} particles; {checked(dispatches * layout.Count):N0} dispatches");
-                    DrawInspectorMetric("Sequence", "Terrace ×2, wind, hydraulic 257/513/1025, terrace ×3, sharpen ×2, edge-preserving weathering ×2, local terrace softening.");
+                    DrawInspectorMetric("Sequence", "Terrace ×2, wind, hydraulic 257/513/1025, terrace ×3, sharpen ×2, edge-preserving weathering ×2, local terrace softening, marine ×4.");
                 }
                 catch (Exception e) { EditorGUILayout.HelpBox(e.Message, MessageType.Warning); }
             }
@@ -753,7 +755,7 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 var applied = _worldEden.Applied;
                 var s = applied.Solver;
-                DrawInspectorMetric("Applied settings", $"Seed {s.Seed}; {s.ParticlePercent}%; lower / raise {s.MaximumLowering:F1} / {s.MaximumRaising:F1} m; hydraulic / wind / terrace / smooth / sharpen {s.HydraulicStrength:F2} / {s.WindStrength:F2} / {s.TerraceStrength:F2} / {s.SmoothStrength:F2} / {s.SharpenStrength:F2}");
+                DrawInspectorMetric("Applied settings", $"Seed {s.Seed}; {s.ParticlePercent}%; lower / raise {s.MaximumLowering:F1} / {s.MaximumRaising:F1} m; hydraulic / wind / terrace / smooth / sharpen / marine {s.HydraulicStrength:F2} / {s.WindStrength:F2} / {s.TerraceStrength:F2} / {s.SmoothStrength:F2} / {s.SharpenStrength:F2} / {s.MarineStrength:F2}");
                 _showEdenResult = GUILayout.Toolbar(_showEdenResult ? 1 : 0, new[] { "Refined input", "EDEN result" }) == 1;
                 using (new EditorGUI.DisabledScope(IsBusy || _edenSelection < 0))
                     if (GUILayout.Button("Inspect selected area in 3D"))
@@ -778,6 +780,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 var r = _worldEden;
                 DrawInspectorMetric("Generation", r.GenerationID);
                 DrawInspectorMetric("Changed land samples", $"{r.ChangedLandSamples:N0}");
+                DrawInspectorMetric("Changed ocean samples", $"{r.ChangedOceanSamples:N0}");
                 DrawInspectorMetric("Processed windows", $"{r.ProcessedWindows:N0} / {new WorldEdenErosion.WindowLayout(r.Input.Grid).Count:N0}");
                 DrawInspectorMetric("Mean / max lower / raise", $"{r.MeanAbsoluteDisplacement:F3} / {r.MaximumLowering:F3} / {r.MaximumRaising:F3} m");
                 DrawInspectorMetric("Build time / payload", $"{r.Seconds:F1}s / {r.Grid.PayloadBytes / (double)ErosionMemoryGuard.MIB:F1} MiB");

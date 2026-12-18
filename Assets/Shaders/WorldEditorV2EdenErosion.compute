@@ -9,6 +9,8 @@
 #pragma kernel SurfaceTerrace EDEN_SURFACE
 #pragma kernel SurfaceSmooth EDEN_SURFACE
 #pragma kernel SurfaceSharpen EDEN_SURFACE
+#pragma kernel MarineFlux
+#pragma kernel MarineApply
 
 StructuredBuffer<float> _Height;
 StructuredBuffer<float4> _Rules;
@@ -17,6 +19,7 @@ StructuredBuffer<float2> _Response;
 StructuredBuffer<float4> _SurfaceResponse;
 #endif
 RWStructuredBuffer<float> _Next;
+RWStructuredBuffer<float2> _MarineFlux;
 RWStructuredBuffer<int> _Accum;
 StructuredBuffer<int2> _Starts;
 
@@ -25,6 +28,7 @@ int _SmoothWidth;
 float _Spacing, _HeightScale, _HeightOrigin;
 float2 _WorldOrigin;
 float _SharpenStrength, _PeakMix;
+float _MarineStrength;
 static const float QUANT = 65536.0;
 static const int2 WIND_OFFSETS[9] = { int2(-1, -1), int2(0, -1), int2(1, -1), int2(-1, 0), int2(0, 0), int2(1, 0), int2(-1, 1), int2(0, 1), int2(1, 1) };
 static const float WIND_WEIGHTS[9] = { 0.07021170855, 0.1198588759, 0.07021170855, 0.1198588759, 0.2397177517, 0.1198588759, 0.07021170855, 0.1198588759, 0.07021170855 };
@@ -117,6 +121,42 @@ float Request(uint i, float requested)
     return (float)q / QUANT;
 }
 
+// Signed normalized-height flux from 'a' to 'b'.
+// The caller evaluates an east or north edge exactly once.
+float MarineEdge(uint a, uint b)
+{
+    float4 ar = _Rules[a];
+    float4 br = _Rules[b];
+    if (ar.z <= 0.0 || br.z <= 0.0) return 0.0;
+
+    float difference = _Height[a] - _Height[b];
+    if (abs(difference) <= 1e-8) return 0.0;
+
+    uint donor = difference > 0.0 ? a : b;
+    uint receiver = difference > 0.0 ? b : a;
+    float donorHeight = _Height[donor];
+    float receiverHeight = _Height[receiver];
+    float donorRoom = max(0.0, donorHeight - _Rules[donor].x);
+    float receiverRoom = max(0.0, _Rules[receiver].y - receiverHeight);
+
+    float erodibility = saturate(_Response[donor].x);
+    float wave = min(saturate(_Response[a].y), saturate(_Response[b].y));
+    float metres = abs(difference) * _HeightScale;
+    // Weak materials relax at lower slopes; competent rock resists failure.
+    float critical = _Spacing * lerp(0.20, 0.55, 1.0 - erodibility);
+    float slump = 0.12 * erodibility * max(0.0, metres - critical);
+    float abrasion = 0.08 * erodibility * wave * metres;
+    float requested = _MarineStrength * (slump + abrasion) / _HeightScale;
+
+    // Four cardinal edges share a donor's remaining lowering allowance
+    // and a receiver's remaining raising allowance. Every proposal uses
+    // the same immutable _Height snapshot, so no accumulated overshoot
+    // requires clipping in MarineApply.
+    float flux = min(max(0.0, requested),
+        min(0.25 * donorRoom, 0.25 * receiverRoom));
+    return difference > 0.0 ? flux : -flux;
+}
+
 [numthreads(256, 1, 1)]
 void Clear(uint3 id : SV_DispatchThreadID)
 {
@@ -200,6 +240,43 @@ void Apply(uint3 id : SV_DispatchThreadID)
     int q = _Accum[i];
     _Next[i] = Limit(i, _Height[i] + (float)q / QUANT);
     _Accum[i] = 0;
+}
+
+// Edge ownership: one float2 per pixel, x = east, y = north (+Z).
+// No interlocked accumulation and no non-deterministic write contention.
+[numthreads(8, 8, 1)]
+void MarineFlux(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
+    int2 p = int2(id.xy);
+    uint i = Index(p);
+    float2 flux = 0.0;
+    if (p.x + 1 < _Width)
+        flux.x = MarineEdge(i, Index(p + int2(1, 0)));
+    if (p.y + 1 < _Depth)
+        flux.y = MarineEdge(i, Index(p + int2(0, 1)));
+    _MarineFlux[i] = flux;
+}
+
+[numthreads(8, 8, 1)]
+void MarineApply(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= (uint)_Width || id.y >= (uint)_Depth) return;
+    int2 p = int2(id.xy);
+    uint i = Index(p);
+    float4 rule = _Rules[i];
+    if (rule.z <= 0.0)
+    {
+        _Next[i] = rule.w;
+        return;
+    }
+
+    float2 owned = _MarineFlux[i];
+    float incoming = 0.0;
+    if (p.x > 0) incoming += _MarineFlux[Index(p + int2(-1, 0))].x;
+    if (p.y > 0) incoming += _MarineFlux[Index(p + int2(0, -1))].y;
+    float value = _Height[i] + incoming - owned.x - owned.y;
+    _Next[i] = clamp(value, rule.x, rule.y);
 }
 
 void TerraceCore(uint3 id)

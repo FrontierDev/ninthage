@@ -243,7 +243,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (!double.IsFinite(w) || w <= 0d)
                         throw new InvalidDataException("Uncovered regional EDEN sample.");
                     var baseline = _baseline[p];
-                    var value = _types[p] != CoastlineConditionedFields.LAND
+                    var value = _types[p] == CoastlineConditionedFields.INLAND_WATER
                         ? baseline : (float)(baseline + _delta[p] / w);
                     Validate(value, baseline);
                     _result[p] = value;

@@ -4,7 +4,7 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal static class EdenErosionSequence
     {
-        internal enum Kernel { Hydraulic, Wind, Terrace, Smooth, Sharpen, TerraceSoften }
+        internal enum Kernel { Hydraulic, Wind, Terrace, Smooth, Sharpen, TerraceSoften, Marine }
 
         internal readonly struct Pass
         {
@@ -30,7 +30,8 @@ namespace Game.Editor.WorldEditorV2.Data
             new(Kernel.Terrace, repetitions: 3),
             new(Kernel.Sharpen, repetitions: 2, a: .85f, b: .7f),
             new(Kernel.Smooth, width: 1, repetitions: 2),
-            new(Kernel.TerraceSoften)
+            new(Kernel.TerraceSoften),
+            new(Kernel.Marine, repetitions: 4)
         };
 
         internal static ReadOnlySpan<Pass> Passes => PASSES;
@@ -48,7 +49,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var batches = (count + NativeEdenErosion.BATCH - 1) / NativeEdenErosion.BATCH;
                     dispatches += 1L + 2L * batches;
                 }
-                else dispatches += pass.Repetitions;
+                else dispatches += pass.Operation == Kernel.Marine ? 2L * pass.Repetitions : pass.Repetitions;
             }
         }
     }

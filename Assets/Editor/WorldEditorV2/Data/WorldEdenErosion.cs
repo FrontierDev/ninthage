@@ -14,7 +14,7 @@ namespace Game.Editor.WorldEditorV2.Data
             internal Settings(NativeEdenErosion.Settings solver)
             {
                 Solver = new NativeEdenErosion.Settings(solver.Seed, solver.ParticlePercent, solver.MaximumLowering, solver.MaximumRaising,
-                    solver.HydraulicStrength, solver.WindStrength, solver.TerraceStrength, solver.SmoothStrength, solver.SharpenStrength);
+                    solver.HydraulicStrength, solver.WindStrength, solver.TerraceStrength, solver.SmoothStrength, solver.SharpenStrength, solver.MarineStrength);
             }
             internal static Settings Default => new(NativeEdenErosion.Settings.Default);
         }
@@ -71,16 +71,18 @@ namespace Game.Editor.WorldEditorV2.Data
         internal Settings Applied { get; }
         internal ResampledHeightfields Grid { get; }
         internal long ChangedLandSamples { get; }
+        internal long ChangedOceanSamples { get; }
         internal long ProcessedWindows { get; }
         internal double MeanAbsoluteDisplacement { get; }
         internal float MaximumLowering { get; }
         internal float MaximumRaising { get; }
         internal double Seconds { get; }
         private WorldEdenErosion(WorldTerrainRefinement input, string parent, string id, Settings settings, ResampledHeightfields grid,
-            long changed, long processed, double mean, float lower, float raise, double seconds)
+            long changed, long processed, double mean, float lower, float raise, double seconds, long changedOcean)
         {
             Input = input; ParentKey = parent; GenerationID = id; Applied = settings; Grid = grid;
             ChangedLandSamples = changed; ProcessedWindows = processed;
+            ChangedOceanSamples = changedOcean;
             MeanAbsoluteDisplacement = mean; MaximumLowering = lower; MaximumRaising = raise; Seconds = seconds;
         }
         internal void ReadRegion(int x, int z, int width, int depth, float[] elevation, byte[] types) => Grid.ReadRegion(x, z, width, depth, elevation, types);
@@ -92,7 +94,8 @@ namespace Game.Editor.WorldEditorV2.Data
             writer.Write(Applied.Solver.MaximumLowering); writer.Write(Applied.Solver.MaximumRaising);
             writer.Write(Applied.Solver.HydraulicStrength); writer.Write(Applied.Solver.WindStrength); writer.Write(Applied.Solver.TerraceStrength);
             writer.Write(Applied.Solver.SmoothStrength); writer.Write(Applied.Solver.SharpenStrength);
-            writer.Write(ChangedLandSamples); writer.Write(ProcessedWindows);
+            writer.Write(Applied.Solver.MarineStrength);
+            writer.Write(ChangedLandSamples); writer.Write(ChangedOceanSamples); writer.Write(ProcessedWindows);
             writer.Write(MeanAbsoluteDisplacement); writer.Write(MaximumLowering); writer.Write(MaximumRaising); writer.Write(Seconds);
             Grid.WriteCheckpoint(writer, previewElevation, previewTypes);
         }
@@ -104,11 +107,11 @@ namespace Game.Editor.WorldEditorV2.Data
             try
             {
                 var solver = new NativeEdenErosion.Settings(reader.ReadInt32(), reader.ReadInt32(), reader.ReadSingle(), reader.ReadSingle(),
-                    reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                    reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
                 settings = new Settings(solver);
             }
             catch (ArgumentOutOfRangeException e) { throw new InvalidDataException("Invalid EDEN settings.", e); }
-            var changed = reader.ReadInt64(); var processed = reader.ReadInt64();
+            var changed = reader.ReadInt64(); var changedOcean = reader.ReadInt64(); var processed = reader.ReadInt64();
             var mean = reader.ReadDouble(); var lower = reader.ReadSingle(); var raise = reader.ReadSingle(); var seconds = reader.ReadDouble();
             var source = input.Grid; ResampledHeightfields grid = null;
             try
@@ -123,7 +126,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     || grid.PreviewWidth != source.PreviewWidth || grid.PreviewDepth != source.PreviewDepth || grid.LandSamples != source.LandSamples
                     || grid.OceanSamples != source.OceanSamples || grid.MixedSamples != source.MixedSamples || !float.IsFinite(grid.MinElevation)
                     || !float.IsFinite(grid.MaxElevation) || grid.MinElevation > grid.MaxElevation || changed < 0 || changed > grid.LandSamples
-                    || processed < 0 || processed > count
+                    || changedOcean < 0 || changedOcean > grid.OceanSamples || processed < 0 || processed > count
                     || !Valid(mean) || !Valid(lower) || !Valid(raise) || !Valid(seconds)
                     || lower > NativeEdenErosion.MAX_CLIFF_RESHAPE_METRES
                         + settings.Solver.MaximumLowering + tolerance
@@ -131,7 +134,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         + settings.Solver.MaximumRaising + tolerance
                     || mean > Math.Max(lower, raise) + tolerance)
                     throw new InvalidDataException("Invalid EDEN checkpoint metadata.");
-                return new WorldEdenErosion(input, parentKey, generationID, settings, grid, changed, processed, mean, lower, raise, seconds);
+                return new WorldEdenErosion(input, parentKey, generationID, settings, grid, changed, processed, mean, lower, raise, seconds, changedOcean);
             }
             catch { grid?.Dispose(); throw; }
         }
@@ -172,6 +175,7 @@ namespace Game.Editor.WorldEditorV2.Data
             private Phase _phase;
             private int _x, _z, _firstX, _lastX, _lastZ, _wx, _wz;
             private long _changed, _land, _processedWindows;
+            private long _changedOcean;
             private double _absolute, _lower, _raise;
             private int _createdBuffers;
             private long _gpuBytes;
@@ -464,13 +468,23 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var p = 0; p < n; p++)
                 {
                     var w = _blockWeight[p]; if (!double.IsFinite(w) || w <= 0d) throw new InvalidDataException("Uncovered EDEN sample.");
-                    var baseline = _writer.Heights[p]; var value = _writer.Types[p] != land || _blockDelta[p] == 0d
+                    var baseline = _writer.Heights[p]; var type = _writer.Types[p];
+                    var value = type == CoastlineConditionedFields.INLAND_WATER || _blockDelta[p] == 0d
                         ? baseline : (float)(baseline + _blockDelta[p] / w);
                     Validate(value, baseline); var delta = (double)value - baseline;
-                    if (_writer.Types[p] == land)
+                    if (type == land)
                     {
                         _land++; _absolute += Math.Abs(delta); if (Math.Abs(delta) > .001d) _changed++;
                         _lower = Math.Max(_lower, -delta); _raise = Math.Max(_raise, delta);
+                    }
+                    else if (type == CoastlineConditionedFields.OCEAN && value != baseline)
+                    {
+                        if (Math.Abs(delta) > .001d) _changedOcean++;
+                        var magnitude = Math.Max(Math.Abs(value), Math.Abs(baseline));
+                        var ulp = Math.Max(float.Epsilon, (double)BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(magnitude) + 1) - magnitude);
+                        if (Math.Abs(delta) > NativeEdenErosion.MAX_MARINE_DISPLACEMENT_METRES + ulp
+                            || value > _input.Grid.Input.Input.Input.Applied.Sea - .05f + ulp)
+                            throw new InvalidDataException("Stitched marine erosion exceeds ocean bounds.");
                     }
                     _writer.Heights[p] = value;
                 }
@@ -486,7 +500,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     _watch.Stop(); _finished = true;
                     return new WorldEdenErosion(_input, _parent, _id, _settings, grid, _changed, _processedWindows,
-                        _land == 0 ? 0d : _absolute / _land, (float)_lower, (float)_raise, _watch.Elapsed.TotalSeconds);
+                        _land == 0 ? 0d : _absolute / _land, (float)_lower, (float)_raise, _watch.Elapsed.TotalSeconds, _changedOcean);
                 }
                 catch { grid.Dispose(); throw; }
             }
