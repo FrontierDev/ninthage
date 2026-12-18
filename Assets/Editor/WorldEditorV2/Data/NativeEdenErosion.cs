@@ -39,6 +39,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float CLIFF_FULL_METRES = 128f;
         private const float CLIFF_EDGE_FADE_METRES = 32f;
         private const float CLIFF_CONTACT_CAPTURE_METRES = 18f;
+        private const float ROCK_SPIKE_PROBE_METRES = 48f;
+        private const float SANDSTONE_SPIKE_PROMINENCE_METRES = 24f;
+        private const float VOLCANIC_SPIKE_PROMINENCE_METRES = 40f;
         private const float SUMMIT_PROBE_METRES = 128f;
         private const float SUMMIT_NEAR_PROBE_METRES = 32f;
         private const float SUMMIT_NEAR_DROP_METRES = 16f;
@@ -1311,11 +1314,92 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidOperationException("EDEN second-half memory or handle growth exceeded its limit.");
             return _phase == Phase.Complete;
         }
+
+        private void SuppressNarrowRockSpikes()
+        {
+            var grid = Input.Grid;
+            var radius = Math.Max(1, (int)Math.Ceiling(
+                ROCK_SPIKE_PROBE_METRES / grid.Spacing));
+            var land = CoastlineConditionedFields.LAND;
+
+            // Immutable final GPU result: a corrected neighbor must never affect
+            // the next sample's decision or make results traversal-order-dependent.
+            Array.Copy(_native, _cliffHorizontal, _native.Length);
+
+            for (var z = radius; z < Side - radius; z++)
+            {
+                if ((z & 31) == 0) _guard.Check("EDEN rock spike suppression");
+                for (var x = radius; x < Side - radius; x++)
+                {
+                    var p = z * Side + x;
+                    if (_types[p] != land || _mobility[p] == 0f) continue;
+
+                    var west = p - radius;
+                    var east = p + radius;
+                    var north = p - radius * Side;
+                    var south = p + radius * Side;
+                    var northWest = north - radius;
+                    var northEast = north + radius;
+                    var southWest = south - radius;
+                    var southEast = south + radius;
+
+                    // Do not sample across water, fixed geometry or the window edge.
+                    if (_types[west] != land || _mobility[west] == 0f
+                        || _types[east] != land || _mobility[east] == 0f
+                        || _types[north] != land || _mobility[north] == 0f
+                        || _types[south] != land || _mobility[south] == 0f
+                        || _types[northWest] != land || _mobility[northWest] == 0f
+                        || _types[northEast] != land || _mobility[northEast] == 0f
+                        || _types[southWest] != land || _mobility[southWest] == 0f
+                        || _types[southEast] != land || _mobility[southEast] == 0f)
+                        continue;
+
+                    // Opposite pairs reproduce an ordinary linear slope at the
+                    // center. The largest of four paired supports preserves a ridge
+                    // or cliff with an aligned, laterally supported high crest.
+                    var support = Math.Max(
+                        Math.Max(
+                            .5d * (_cliffHorizontal[west] + _cliffHorizontal[east]),
+                            .5d * (_cliffHorizontal[north] + _cliffHorizontal[south])),
+                        Math.Max(
+                            .5d * (_cliffHorizontal[northWest] + _cliffHorizontal[southEast]),
+                            .5d * (_cliffHorizontal[northEast] + _cliffHorizontal[southWest])));
+
+                    var height = _cliffHorizontal[p];
+                    if (height <= support + SANDSTONE_SPIKE_PROMINENCE_METRES)
+                        continue;
+
+                    var worldX = grid.MinX + (X + x) * (double)grid.Spacing;
+                    var worldZ = grid.MinZ + (Z + z) * (double)grid.Spacing;
+                    if (!_geology.TrySampleAt(worldX, height, worldZ, out var sample))
+                        throw new InvalidOperationException(
+                            "Saved geology does not cover movable EDEN terrain.");
+
+                    var formation = _geology.Document.GetFormation(sample.FormationID);
+                    var allowedProminence = formation.Name switch
+                    {
+                        "Sandstone-shale sequence" => SANDSTONE_SPIKE_PROMINENCE_METRES,
+                        "Volcanic sequence" => VOLCANIC_SPIKE_PROMINENCE_METRES,
+                        _ => 0f
+                    };
+                    if (allowedProminence == 0f
+                        || height <= support + allowedProminence)
+                        continue;
+
+                    // A downward-only final correction, bounded by the existing
+                    // node-specific EDEN lower/upper limits.
+                    var target = Math.Min((double)height, support + allowedProminence);
+                    _native[p] = (float)Math.Clamp(target, _lower[p], _upper[p]);
+                }
+            }
+        }
+
         internal void CopyResult(float[] destination)
         {
             if (_disposed || _phase != Phase.Complete || _diagnostic) throw new InvalidOperationException("EDEN result is unavailable.");
             if (destination == null || destination.Length < _native.Length)
                 throw new ArgumentException("Insufficient EDEN result storage.", nameof(destination));
+            SuppressNarrowRockSpikes();
             for (var i = 0; i < _native.Length; i++)
             {
                 var delta = (double)_native[i] - _baseline[i];
