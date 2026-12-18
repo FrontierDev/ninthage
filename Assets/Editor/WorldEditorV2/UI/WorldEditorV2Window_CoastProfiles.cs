@@ -135,7 +135,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 EditorGUILayout.LabelField("Local shelf width (m)");
                 _coastShelfWidth = EditorGUILayout.Slider(_coastShelfWidth, 64f, CoastalProfile.MAX_SHELF_WIDTH);
                 EditorGUILayout.LabelField(
-                    "Shelf depth at one local width; open-ocean depth at two local widths. Automatic coastal profiles use their own blended widths. Local shelf widths are limited to 256 m.",
+                    "Shelf depth at one local width; intermediate shelf break at six local widths; "
+                    + "open-ocean reference depth at sixteen local widths. "
+                    + "Automatic coastal profiles use spatially blended widths. "
+                    + "Nearshore widths remain limited to 256 m.",
                     EditorStyles.wordWrappedMiniLabel);
             }
             DrawInspectorHeading("Automatic coastal character");
