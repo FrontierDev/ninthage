@@ -132,12 +132,14 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void QueueResampling()
         {
-            if (IsBusy || !ElevationCurrent || ResamplingCurrent
+            if (IsBusy || !ElevationCurrent || !GeologySaved || ResamplingCurrent
                 || EditorApplication.isPlayingOrWillChangePlaymode) return;
             var input = _reconstructedFields;
             var definition = _provider.Definition;
             var spacing = _resamplingSpacing;
             var cubic = _resamplingMethod == 1;
+            var geology = _geologyApplied;
+            var geologyHash = _geologyHash;
             var token = ++_actionToken;
             _resamplingPending = true;
             _viewport?.CancelInteraction();
@@ -150,9 +152,13 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     if (!_resamplingPending || !ElevationCurrent || !ReferenceEquals(_reconstructedFields, input)
                         || spacing != _resamplingSpacing || cubic != (_resamplingMethod == 1)
+                        || !GeologySaved || !ReferenceEquals(_geologyApplied, geology)
+                        || !string.Equals(_geologyHash, geologyHash, StringComparison.Ordinal)
                         || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     using var checkpoint = Checkpoints.Begin(WorldPipelineCheckpoints.RESAMPLE);
-                    result = ResampledHeightfields.Build(input, definition, spacing, cubic, out var heights, out var types, checkpoint.DirectoryPath);
+                    result = ResampledHeightfields.Build(input, definition,
+                        spacing, cubic, new GeologyField(geology),
+                        out var heights, out var types, checkpoint.DirectoryPath);
                     preview = CreateResampledPreview(result, heights, types, 1);
                     water = CreateResampledPreview(result, heights, types, 2);
                     blocks = CreateResampledPreview(result, heights, types, 3);
@@ -283,7 +289,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Mixed-cell samples", $"{result.MixedSamples:N0}");
             DrawInspectorMetric("Bed range", $"{result.MinElevation:F1}–{result.MaxElevation:F1} m");
             DrawInspectorMetric("Preview grid", $"{result.PreviewWidth:N0} × {result.PreviewDepth:N0}");
-            EditorGUILayout.LabelField("Counts describe target samples, not exact areas. Source endpoints, tile boundaries and block reads use one canonical grid. No additional relief has been generated.",
+            EditorGUILayout.LabelField("Counts describe target samples, not exact areas. Source endpoints, tile boundaries and block reads use one canonical grid. Geology-oriented rolling relief is generated on eligible interior lowlands before drainage and erosion; ocean, lakes and shoreline samples are unchanged.",
                 EditorStyles.wordWrappedLabel);
             DrawInspectorHeading("Map preview");
             DrawResamplingViewDescription();

@@ -1,0 +1,318 @@
+using System;
+using System.Collections.Generic;
+
+namespace Game.Editor.WorldEditorV2.Data
+{
+    // Only ResampledHeightfields.Build owns this session-local worker.
+    internal sealed class PreHydrologyRelief
+    {
+        private const byte LAND = CoastlineConditionedFields.LAND;
+        private readonly int _width, _depth;
+        private readonly float[] _weight, _axisX, _axisZ;
+        private readonly int[] _islandAt;
+        private readonly IslandProfile[] _islands;
+
+        private readonly struct IslandProfile
+        {
+            internal readonly bool Eligible;
+            internal readonly double CenterX, CenterZ;
+            internal readonly double AxisX, AxisZ;
+            internal readonly double LongRadius, ShortRadius;
+            internal readonly double Amplitude;
+
+            internal IslandProfile(bool eligible, double cx, double cz,
+                double ax, double az, double longRadius, double shortRadius,
+                double amplitude)
+            {
+                Eligible = eligible;
+                CenterX = cx; CenterZ = cz;
+                AxisX = ax; AxisZ = az;
+                LongRadius = longRadius; ShortRadius = shortRadius;
+                Amplitude = amplitude;
+            }
+        }
+
+        internal PreHydrologyRelief(ReconstructedHeightfields input, GeologyField geology)
+        {
+            if (input == null || geology?.Document == null)
+                throw new ArgumentException("Saved landform source and geology required.");
+            var source = input.Source;
+            var document = geology.Document;
+            if (document.MinX != source.MinX || document.MinZ != source.MinZ
+                || Math.Abs(document.Width - source.SpacingX * (source.Width - 1d)) > 1e-5
+                || Math.Abs(document.Depth - source.SpacingZ * (source.Depth - 1d)) > 1e-5)
+                throw new ArgumentException("Landform geology footprint differs.");
+
+            _width = source.Width;
+            _depth = source.Depth;
+            var n = checked(_width * _depth);
+            _weight = new float[n];
+            _axisX = new float[n];
+            _axisZ = new float[n];
+            var sea = input.Input.Input.Applied.Sea;
+            for (var z = 0; z < _depth; z++)
+            for (var x = 0; x < _width; x++)
+            {
+                var i = z * _width + x;
+                if (input.GetWaterClass(x, z) != LAND) continue;
+                var h = input.GetElevation(x, z);
+                var min = h;
+                var max = h;
+                for (var dz = -3; dz <= 3; dz++)
+                for (var dx = -3; dx <= 3; dx++)
+                {
+                    var xx = x + dx;
+                    var zz = z + dz;
+                    if ((uint)xx >= (uint)_width || (uint)zz >= (uint)_depth
+                        || input.GetWaterClass(xx, zz) != LAND) continue;
+                    var other = input.GetElevation(xx, zz);
+                    min = Math.Min(min, other);
+                    max = Math.Max(max, other);
+                }
+                var altitude = h - sea;
+                var altitudeWeight = Smooth((altitude - 15d) / 25d)
+                    * (1d - Smooth((altitude - 140d) / 100d));
+                var flatness = 1d - Smooth(((double)max - min - 5d) / 13d);
+                var w = altitudeWeight * flatness;
+                if (w <= 0d) continue;
+                var worldX = source.MinX + x * source.SpacingX;
+                var worldZ = source.MinZ + z * source.SpacingZ;
+                if (!geology.TrySampleAt(worldX, h, worldZ, out var rock))
+                    throw new InvalidOperationException("Saved geology does not cover landform elevation.");
+                var angle = rock.DipAzimuth * Math.PI / 180d;
+                _axisX[i] = (float)Math.Cos(angle);
+                _axisZ[i] = (float)Math.Sin(angle);
+                _weight[i] = (float)(w * (.7d + .3d * rock.Material.Competence));
+            }
+            _islandAt = new int[n];
+            _islands = IdentifyIslands(input, geology);
+        }
+
+        private IslandProfile[] IdentifyIslands(
+            ReconstructedHeightfields input, GeologyField geology)
+        {
+            var source = input.Source;
+            var total = _width * _depth;
+            var queue = new int[total];
+            var profiles = new List<IslandProfile> { default };
+            const byte ocean = CoastlineConditionedFields.OCEAN;
+
+            for (var seed = 0; seed < total; seed++)
+            {
+                var sx = seed % _width;
+                var sz = seed / _width;
+                if (input.GetWaterClass(sx, sz) != LAND
+                    || _islandAt[seed] != 0) continue;
+
+                var id = profiles.Count;
+                var head = 0;
+                var tail = 1;
+                queue[0] = seed;
+                _islandAt[seed] = id;
+                var edge = false;
+                var oceanShore = false;
+                double sumX = 0d, sumZ = 0d;
+                double sumXX = 0d, sumZZ = 0d, sumXZ = 0d;
+                var min = float.PositiveInfinity;
+                var max = float.NegativeInfinity;
+
+                while (head < tail)
+                {
+                    var p = queue[head++];
+                    var x = p % _width;
+                    var z = p / _width;
+                    var h = input.GetElevation(x, z);
+                    sumX += x; sumZ += z;
+                    sumXX += (double)x * x;
+                    sumZZ += (double)z * z;
+                    sumXZ += (double)x * z;
+                    min = Math.Min(min, h);
+                    max = Math.Max(max, h);
+                    if (x == 0 || x == _width - 1
+                        || z == 0 || z == _depth - 1) edge = true;
+
+                    void Visit(int xx, int zz)
+                    {
+                        if ((uint)xx >= (uint)_width
+                            || (uint)zz >= (uint)_depth) return;
+                        var next = zz * _width + xx;
+                        var type = input.GetWaterClass(xx, zz);
+                        if (type == ocean) oceanShore = true;
+                        if (type != LAND || _islandAt[next] != 0) return;
+                        _islandAt[next] = id;
+                        queue[tail++] = next;
+                    }
+
+                    Visit(x - 1, z);
+                    Visit(x + 1, z);
+                    Visit(x, z - 1);
+                    Visit(x, z + 1);
+                }
+
+                var count = (double)tail;
+                var area = count * source.SpacingX * source.SpacingZ;
+                var radius = Math.Sqrt(area / Math.PI);
+                var cx = sumX / count;
+                var cz = sumZ / count;
+                var vx = Math.Max(0d, sumXX / count - cx * cx)
+                    * source.SpacingX * source.SpacingX;
+                var vz = Math.Max(0d, sumZZ / count - cz * cz)
+                    * source.SpacingZ * source.SpacingZ;
+                var cov = (sumXZ / count - cx * cz)
+                    * source.SpacingX * source.SpacingZ;
+                var trace = vx + vz;
+                var root = Math.Sqrt(Math.Max(0d,
+                    (vx - vz) * (vx - vz) + 4d * cov * cov));
+                var major = Math.Sqrt(Math.Max(0d, .5d * (trace + root)));
+                var minor = Math.Sqrt(Math.Max(0d, .5d * (trace - root)));
+                var angle = .5d * Math.Atan2(2d * cov, vx - vz);
+                var worldX = source.MinX + cx * source.SpacingX;
+                var worldZ = source.MinZ + cz * source.SpacingZ;
+                var meanHeight = .5d * (min + max);
+
+                // Candidate only when surrounded by ocean and deficient in relief.
+                var eligible = !edge && oceanShore && radius >= 160d;
+                var reliefWeight = 1d - Smooth(((double)max - min - 24d) / 96d);
+                var competence = 1d;
+                if (eligible)
+                {
+                    if (!geology.TrySampleAt(worldX, meanHeight, worldZ, out var rock))
+                        throw new InvalidOperationException(
+                            "Saved geology does not cover island summit.");
+                    competence = .65d + .35d * rock.Material.Competence;
+                    // Near-circular islands use the geological bedding orientation
+                    // instead of an unstable covariance principal axis.
+                    if (major <= minor * 1.15d)
+                        angle = rock.DipAzimuth * Math.PI / 180d;
+                }
+                var amplitude = Math.Min(80d, .10d * radius)
+                    * reliefWeight * competence;
+                profiles.Add(new IslandProfile(
+                    eligible && amplitude > 0d, worldX, worldZ,
+                    Math.Cos(angle), Math.Sin(angle),
+                    Math.Max(160d, 2d * major),
+                    Math.Max(100d, 2d * minor), amplitude));
+            }
+
+            return profiles.ToArray();
+        }
+
+        private double IslandLift(int id, double worldX,
+            double worldZ, double landDistance)
+        {
+            if (id <= 0 || id >= _islands.Length) return 0d;
+            var island = _islands[id];
+            if (!island.Eligible || landDistance <= 64d) return 0d;
+
+            var dx = worldX - island.CenterX;
+            var dz = worldZ - island.CenterZ;
+            var along = dx * island.AxisX + dz * island.AxisZ;
+            var across = -dx * island.AxisZ + dz * island.AxisX;
+            var longR = island.LongRadius;
+            var shortR = island.ShortRadius;
+
+            // One summit on smaller islands, two offset ridge crests on larger
+            // islands. Peaks form from the island's geometric principal axis,
+            // not its global coordinate axes or a radial cone.
+            double Peak(double offset)
+            {
+                var u = (along - offset) / (.48d * longR);
+                var v = across / (.55d * shortR);
+                return Math.Exp(-(u * u + v * v));
+            }
+
+            var ridge = longR < 600d
+                ? Peak(0d)
+                : Math.Max(Peak(-.34d * longR), Peak(.34d * longR));
+
+            // EDEN SummitRegions.ReceiverWeight also uses Smooth01(inset)^5.
+            // Here landDistance is from ResamplingSurface's existing water EDT,
+            // so island cliffs, shorelines and lake edges remain fixed.
+            var inset = Smooth((landDistance - 64d) / 128d);
+            var crest = inset * inset * inset * inset * inset;
+            return island.Amplitude * crest * ridge;
+        }
+
+        private static double Smooth(double t)
+        {
+            t = Math.Clamp(t, 0d, 1d);
+            return t * t * (3d - 2d * t);
+        }
+
+        // One coordinate-stable 2D noise value, with C1 cell boundaries.
+        private static double Value(long x, long z, ulong seed)
+        {
+            unchecked
+            {
+                var h = (ulong)x * 0x9E3779B185EBCA87UL
+                    ^ (ulong)z * 0xC2B2AE3D27D4EB4FUL ^ seed;
+                h ^= h >> 33;
+                h *= 0xFF51AFD7ED558CCDUL;
+                h ^= h >> 33;
+                h *= 0xC4CEB9FE1A85EC53UL;
+                h ^= h >> 33;
+                return (h & 0xFFFFFFUL) / 8388607.5d - 1d;
+            }
+        }
+
+        private static double Noise(double x, double z, double scale, ulong seed)
+        {
+            var fx = x / scale;
+            var fz = z / scale;
+            var ix = (long)Math.Floor(fx);
+            var iz = (long)Math.Floor(fz);
+            var tx = Smooth(fx - ix);
+            var tz = Smooth(fz - iz);
+            var a = Value(ix, iz, seed) * (1d - tx)
+                + Value(ix + 1, iz, seed) * tx;
+            var b = Value(ix, iz + 1, seed) * (1d - tx)
+                + Value(ix + 1, iz + 1, seed) * tx;
+            return a * (1d - tz) + b * tz;
+        }
+
+        private static double Bilinear(float[] values, int width,
+            int x, int z, double fx, double fz)
+        {
+            var a = values[z * width + x] * (1d - fx)
+                + values[z * width + x + 1] * fx;
+            var b = values[(z + 1) * width + x] * (1d - fx)
+                + values[(z + 1) * width + x + 1] * fx;
+            return a * (1d - fz) + b * fz;
+        }
+
+        internal float Apply(double u, double v, double worldX,
+            double worldZ, double landDistance, float height)
+        {
+            if (landDistance <= 64d) return height;
+            var x = Math.Min(_width - 2, (int)Math.Floor(u));
+            var z = Math.Min(_depth - 2, (int)Math.Floor(v));
+            var fx = Math.Clamp(u - x, 0d, 1d);
+            var fz = Math.Clamp(v - z, 0d, 1d);
+            var nearestX = Math.Clamp((int)Math.Floor(u + .5d), 0, _width - 1);
+            var nearestZ = Math.Clamp((int)Math.Floor(v + .5d), 0, _depth - 1);
+            var region = _islandAt[nearestZ * _width + nearestX];
+            if (region > 0 && _islands[region].Eligible)
+            {
+                var uplift = IslandLift(region, worldX, worldZ, landDistance);
+                return height + (float)uplift;
+            }
+            if (landDistance <= 128d) return height;
+            var eligibility = Bilinear(_weight, _width, x, z, fx, fz);
+            if (eligibility <= 0d) return height;
+
+            var ax = Bilinear(_axisX, _width, x, z, fx, fz);
+            var az = Bilinear(_axisZ, _width, x, z, fx, fz);
+            var length = Math.Sqrt(ax * ax + az * az);
+            if (length < 1e-4d) { ax = 1d; az = 0d; }
+            else { ax /= length; az /= length; }
+            var along = worldX * ax + worldZ * az;
+            var across = -worldX * az + worldZ * ax;
+            var broad = Noise(along, across * .7d, 900d, 19UL);
+            var medium = Noise(along, across * .8d, 320d, 37UL);
+            var shape = Math.Max(0d, .60d * broad + .40d * medium);
+            var fade = Smooth((landDistance - 128d) / 256d);
+            var lift = Math.Min(12d, 12d * eligibility * fade * shape * shape);
+            return height + (float)lift;
+        }
+    }
+}

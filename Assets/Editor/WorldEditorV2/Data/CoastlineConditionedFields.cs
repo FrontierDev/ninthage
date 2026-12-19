@@ -307,6 +307,22 @@ namespace Game.Editor.WorldEditorV2.Data
             return t * t * (3f - 2f * t);
         }
 
+        // Metres from the real ocean shoreline, not from the first ocean sample.
+        private static float OceanShorefaceDepth(float offshore, float localDepth, float width)
+        {
+            var swimWidth = Mathf.Min(10f, .25f * width);
+            var dropWidth = Mathf.Min(50f, .75f * width);
+            var swimDepth = Mathf.Min(2.5f, .25f * localDepth);
+            var dropDepth = .65f * localDepth;
+            if (offshore <= swimWidth)
+                return swimDepth * offshore / swimWidth;
+            if (offshore <= dropWidth)
+                return Mathf.Lerp(swimDepth, dropDepth,
+                    Smooth01((offshore - swimWidth) / (dropWidth - swimWidth)));
+            return Mathf.Lerp(dropDepth, localDepth,
+                Smooth01((offshore - dropWidth) / (width - dropWidth)));
+        }
+
         // Work is the no-longer-used inlet-weight/distance scratch after the output loop.
         private static void CarveLakeBeds(AlignedHeightfields source, byte[] types,
             GeologyField geology, float[] elevation, float[] lakeSurfaceLevel,
@@ -489,23 +505,24 @@ namespace Game.Editor.WorldEditorV2.Data
                         var parameters = local[i];
                         if (types[i] == OCEAN)
                         {
-                            var near = Mathf.Min(1f, parameters.z);
+                            // WriteDistances already removed half a native cell.
+                            var offshore = Mathf.Abs(distance[i]);
                             var inletStrength = Mathf.Clamp01((float)work[i]);
                             var shelfWidth = Mathf.Lerp(parameters.w,
                                 .60f * parameters.w, inletStrength);
-                            var position = Smooth01(d / shelfWidth);
-                            var outer = Smooth01((d - shelfWidth) / shelfWidth);
-                            var baseShelf = Mathf.Lerp(near, parameters.z, position);
-                            var provisionalDepth = Mathf.Lerp(baseShelf, settings.DeepOceanDepth, outer);
-                            var shelf = baseShelf;
+                            var swimWidth = Mathf.Min(10f, .25f * shelfWidth);
+                            var shelf = OceanShorefaceDepth(offshore, parameters.z, shelfWidth);
+                            var outer = Smooth01((offshore - shelfWidth) / shelfWidth);
 
-                            if (position > 0f && position < 1f)
+                            // Geology does not change the entry or the local/deep anchors.
+                            if (offshore > swimWidth && offshore < shelfWidth)
                             {
                                 var rockInfluence = Smooth01((parameters.z - 30f) / 120f);
                                 if (rockInfluence > 0f)
                                 {
                                     var worldX = source.MinX + x * source.SpacingX;
                                     var worldZ = source.MinZ + z * source.SpacingZ;
+                                    var provisionalDepth = Mathf.Lerp(shelf, settings.DeepOceanDepth, outer);
                                     var bedY = settings.Sea - provisionalDepth;
                                     // Sample the candidate seabed and soften rapid layer/contact changes.
                                     if (!geology.TrySampleAt(worldX, bedY - 4d, worldZ, out var below)
@@ -516,12 +533,13 @@ namespace Game.Editor.WorldEditorV2.Data
                                     var weakness = .25f * CoastlineProfiles.CoastalSusceptibility(below)
                                         + .50f * CoastlineProfiles.CoastalSusceptibility(exposed)
                                         + .25f * CoastlineProfiles.CoastalSusceptibility(above);
-                                    // Limit the midpoint vertical shift to 16 m while preserving endpoints.
-                                    var span = parameters.z - near;
+                                    var position = Smooth01((offshore - swimWidth) / (shelfWidth - swimWidth));
+                                    var span = parameters.z - Mathf.Min(1f, parameters.z);
                                     var maximumBias = Mathf.Min(.75f, 64f / Mathf.Max(1f, span));
                                     var bias = rockInfluence * maximumBias * (1f - 2f * weakness);
-                                    var shaped = Mathf.Clamp01(position + bias * position * (1f - position));
-                                    shelf = Mathf.Lerp(near, parameters.z, shaped);
+                                    var correction = span * bias * position * (1f - position);
+                                    shelf = Mathf.Clamp(shelf + correction,
+                                        OceanShorefaceDepth(swimWidth, parameters.z, shelfWidth), parameters.z);
                                 }
                             }
                             var depth = Mathf.Lerp(shelf, settings.DeepOceanDepth, outer);

@@ -27,7 +27,7 @@ namespace Game.Editor.WorldEditorV2.Data
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
         // Slot 5 versions 1–3 were retired summit records; 4 is drainage.
-        private static readonly int[] VERSIONS = { 1, 7, 1, 1, 1, 5, 1, 2, 1, 1 };
+        private static readonly int[] VERSIONS = { 1, 8, 1, 1, 4, 5, 1, 2, 1, 1 };
         private const int MAX_FILES = 1000000;
         private readonly string _root;
         private readonly FileStream _lease;
@@ -388,7 +388,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (_prefix != COAST || _entries.Count <= COAST) return null;
             var entry = _entries[COAST];
             if (entry.Version != 4 && entry.Version != 5
-                && entry.Version != 6 && entry.Version != VERSIONS[COAST]) return null;
+                && entry.Version != 6 && entry.Version != 7 && entry.Version != VERSIONS[COAST]) return null;
             var directory = StagePath(COAST, entry.ID);
             VerifyDirectory(directory, entry.Digest);
             hasGeologyHash = entry.Version >= 5;

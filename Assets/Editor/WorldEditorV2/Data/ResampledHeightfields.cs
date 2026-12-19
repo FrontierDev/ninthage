@@ -438,8 +438,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
 
         /// <summary>Builds a complete unpublished disk result and bounded preview samples.</summary>
-        public static ResampledHeightfields Build(ReconstructedHeightfields input,
-            WorldAuthoringDefinition definition, int spacing, bool cubic,
+        internal static ResampledHeightfields Build(ReconstructedHeightfields input,
+            WorldAuthoringDefinition definition, int spacing, bool cubic, GeologyField geology,
             out float[] previewElevation, out byte[] previewTypes, string checkpointDirectory = null)
         {
             if (input == null) throw new ArgumentNullException(nameof(input));
@@ -476,6 +476,7 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 Directory.CreateDirectory(directory);
                 var sampler = new ResamplingSurface(input, cubic);
+                var relief = new PreHydrologyRelief(input, geology);
                 var bxCount = (width - 1) / BLOCK_SIZE + 1;
                 var bzCount = (depth - 1) / BLOCK_SIZE + 1;
                 var elevation = new float[BLOCK_SIZE * BLOCK_SIZE];
@@ -504,6 +505,15 @@ namespace Game.Editor.WorldEditorV2.Data
                                 var u = (double)(sx + x) * (source.Width - 1) / (width - 1);
                                 var i = z * bw + x;
                                 sampler.Sample(u, v, out var height, out var type, out var isMixed);
+                                if (type == LAND)
+                                {
+                                    var worldX = definition.MinX
+                                        + (sx + x) * definition.Width / (width - 1d);
+                                    var worldZ = definition.MinZ
+                                        + (sz + z) * definition.Depth / (depth - 1d);
+                                    height = relief.Apply(u, v, worldX, worldZ,
+                                        sampler.LandDistance(u, v), height);
+                                }
                                 elevation[i] = height;
                                 types[i] = type;
                                 if (type == LAND)
@@ -589,6 +599,18 @@ namespace Game.Editor.WorldEditorV2.Data
             private int Index(int x, int z)
                 => Math.Clamp(z, 0, _depth - 1) * _width + Math.Clamp(x, 0, _width - 1);
 
+            internal double LandDistance(double u, double v)
+            {
+                var x = Math.Min(_width - 2, (int)Math.Floor(u));
+                var z = Math.Min(_depth - 2, (int)Math.Floor(v));
+                var fx = Math.Clamp(u - x, 0d, 1d);
+                var fz = Math.Clamp(v - z, 0d, 1d);
+                return Bilinear(_signed[z * _width + x],
+                    _signed[z * _width + x + 1],
+                    _signed[(z + 1) * _width + x],
+                    _signed[(z + 1) * _width + x + 1], fx, fz);
+            }
+
             private void BuildSignedDistance(AlignedHeightfields source)
             {
                 var length = Math.Max(_width, _depth);
@@ -654,8 +676,24 @@ namespace Game.Editor.WorldEditorV2.Data
             private static bool OceanLake(byte a, byte b)
                 => (a == OCEAN && b == LAKE) || (a == LAKE && b == OCEAN);
 
+            private float RefineOceanSurf(float height, double signedDistance)
+            {
+                var offshore = -signedDistance;
+                if (offshore <= 0d || offshore >= 20d) return height;
+                var depth = Math.Max(0d, (double)_sea - height);
+                var target = .25d * offshore;
+                if (depth <= target) return height;
+                var slope = depth / Math.Max(1d, offshore);
+                var gentle = Math.Clamp((.60d - slope) / .20d, 0d, 1d);
+                gentle = gentle * gentle * (3d - 2d * gentle);
+                var fade = offshore <= 10d ? 1d : Math.Clamp((20d - offshore) / 10d, 0d, 1d);
+                fade = fade * fade * (3d - 2d * fade);
+                var adjusted = depth - (depth - target) * gentle * fade;
+                return (float)(_sea - adjusted);
+            }
+
             private void Triangle(int a, int b, int c, double wa, double wb, double wc,
-                out float height, out byte type)
+                out float height, out byte type, out double signedDistance)
             {
                 var ta = _type[a];
                 var tb = _type[b];
@@ -664,6 +702,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var db = _signed[b];
                 var dc = _signed[c];
                 var distance = wa * da + wb * db + wc * dc;
+                signedDistance = distance;
                 var water = ta != LAND ? ta : tb != LAND ? tb : tc;
                 type = distance >= 0d ? LAND : water;
                 var linear = wa * _height[a] + wb * _height[b] + wc * _height[c];
@@ -740,6 +779,11 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (!_cubic || type != LAND)
                     {
                         height = (float)linear;
+                        if (type == OCEAN)
+                        {
+                            var signed = Bilinear(_signed[a], _signed[b], _signed[c], _signed[d], fx, fz);
+                            height = RefineOceanSurf(height, signed);
+                        }
                         return;
                     }
                     // Continuous weight shared by adjacent cells; zero on
@@ -762,20 +806,22 @@ namespace Game.Editor.WorldEditorV2.Data
                 // ocean/lake diagonal. Native ocean/lake are not cardinal neighbours.
                 var flip = OceanLake(ta, td)
                     || (tb == LAND && tc == LAND && ta != LAND && td != LAND);
+                double shoreDistance;
                 if (!flip)
                 {
                     if (fz <= fx)
-                        Triangle(a, b, d, 1d - fx, fx - fz, fz, out height, out type);
+                        Triangle(a, b, d, 1d - fx, fx - fz, fz, out height, out type, out shoreDistance);
                     else
-                        Triangle(a, c, d, 1d - fz, fz - fx, fx, out height, out type);
+                        Triangle(a, c, d, 1d - fz, fz - fx, fx, out height, out type, out shoreDistance);
                 }
                 else
                 {
                     if (fx + fz <= 1d)
-                        Triangle(a, b, c, 1d - fx - fz, fx, fz, out height, out type);
+                        Triangle(a, b, c, 1d - fx - fz, fx, fz, out height, out type, out shoreDistance);
                     else
-                        Triangle(b, c, d, 1d - fz, 1d - fx, fx + fz - 1d, out height, out type);
+                        Triangle(b, c, d, 1d - fz, 1d - fx, fx + fz - 1d, out height, out type, out shoreDistance);
                 }
+                if (type == OCEAN) height = RefineOceanSurf(height, shoreDistance);
             }
         }
     }

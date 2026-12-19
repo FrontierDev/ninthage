@@ -135,9 +135,13 @@ namespace Game.Editor.WorldEditorV2.UI
                 EditorGUILayout.LabelField("Local shelf width (m)");
                 _coastShelfWidth = EditorGUILayout.Slider(_coastShelfWidth, 64f, CoastalProfile.MAX_SHELF_WIDTH);
                 EditorGUILayout.LabelField(
-                    "Local shelf depth at one effective width; open-ocean depth at two effective widths. "
-                    + "Steep inlets shorten the local width by up to 40% using blended coastal character. "
-                    + "The authored nearshore width remains limited to 256 m.",
+                    "Shallow shore entry reaches swimming depth by roughly 10 m offshore. "
+                    + "The main initial descent ends at up to 50 m (sooner on steep coasts); "
+                    + "the local shelf continues to its existing effective width. "
+                    + "Steep inlets shorten that width by up to 40%. "
+                    + "The global deep-ocean target still lies at two effective widths. "
+                    + "Native conditioning supplies the main profile; resampling refines "
+                    + "only the first 20 m of gently sloped ocean shores.",
                     EditorStyles.wordWrappedMiniLabel);
             }
             DrawInspectorHeading("Enclosed lake beds");
