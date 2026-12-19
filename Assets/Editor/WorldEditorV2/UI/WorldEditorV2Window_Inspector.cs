@@ -8,7 +8,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private static readonly string[] IMPORT_OPERATIONS = { "1. Heightmap", "2. Continent mask", "3. Environmental data" };
         private static readonly string[] RECONSTRUCTION_OPERATIONS =
         {
-            "1. Coastline conditioning", "2. Dequantisation", "3. Elevation reconstruction", "4. Resampling"
+            "1. Coastline conditioning", "2. Dequantisation", "3. Elevation reconstruction", "4. Resampling", "5. Landform enhancement"
         };
         private static readonly string[] INSPECTOR_TABS = { "Controls", "Diagnostics" };
 
@@ -174,7 +174,7 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 PipelineStage.Import => EnvironmentStage ? null : _maskError,
                 PipelineStage.Align => _alignmentError,
-                PipelineStage.Reconstruct => ResamplingStage ? _resamplingError
+                PipelineStage.Reconstruct => LandformStage ? _landformError : ResamplingStage ? _resamplingError
                     : ElevationStage ? _reconstructionError
                     : DequantisationStage ? _dequantisationError : _coastError,
                 PipelineStage.TerrainFeatures => _featureError,
@@ -195,6 +195,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 EditorGUILayout.HelpBox("Elevation reconstruction draft changed. Previous applied result retained until Apply.", MessageType.Warning);
             if (ResamplingStage && _reconstructedFields != null && !ElevationCurrent)
                 EditorGUILayout.HelpBox("Elevation reconstruction draft changed. Reapply operation 3 before resampling.", MessageType.Warning);
+            if (LandformStage && _landformFields != null && !LandformCurrent)
+                EditorGUILayout.HelpBox("Landform draft changed. Previous applied result retained until Apply.", MessageType.Warning);
             if (ResamplingStage && _resampledFields != null && !ResamplingCurrent)
                 EditorGUILayout.HelpBox("Resampling draft changed. Previous applied result retained until Apply.", MessageType.Warning);
 

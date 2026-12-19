@@ -15,7 +15,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private float[] _profileOriginal, _profileBase;
 
         private bool HasFeatureDraft => _featureEditing || _featureTool != FeatureTool.Select;
-        private bool CanInspectFeatureResult => TerrainFeatureStage && ResamplingCurrent
+        private bool CanInspectFeatureResult => TerrainFeatureStage && LandformCurrent
             && _featureDocument != null && !IsBusy && !HasFeatureDraft
             && !EditorApplication.isPlayingOrWillChangePlaymode;
 
@@ -95,7 +95,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 _featureInspectionError = "Profile endpoints must be distinct.";
                 return;
             }
-            var input = _resampledFields;
+            var input = _landformFields;
             var provider = _provider;
             var n = (int)Math.Min(1025d, Math.Max(2d, Math.Ceiling(length / input.Spacing) + 1d));
             var token = ++_actionToken;
@@ -107,8 +107,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (this == null || token != _actionToken) return;
                 try
                 {
-                    if (!_featureInspectionPending || !ReferenceEquals(_resampledFields, input)
-                        || !ResamplingCurrent || !ReferenceEquals(_provider, provider)
+                    if (!_featureInspectionPending || !ReferenceEquals(_landformFields, input)
+                        || !LandformCurrent || !ReferenceEquals(_provider, provider)
                         || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     var definition = provider.Definition;
                     var elevationRange = (double)definition.MaxHeight - definition.MinHeight;
@@ -162,7 +162,7 @@ namespace Game.Editor.WorldEditorV2.UI
             Range(_profileBase);
             if (max - min < 1f) { min -= 0.5f; max += 0.5f; }
             DrawInspectorMetric("Profile interval", $"{length / (n - 1):F1} m");
-            if (!ResamplingCurrent) EditorGUILayout.HelpBox("Profile belongs to the stale resampled result.", MessageType.Warning);
+            if (!LandformCurrent) EditorGUILayout.HelpBox("Profile belongs to the stale landform result.", MessageType.Warning);
             var rect = GUILayoutUtility.GetRect(1f, 180f, GUILayout.ExpandWidth(true));
             if (Event.current.type == EventType.Repaint)
             {

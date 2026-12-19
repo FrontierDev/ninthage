@@ -9,7 +9,10 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal sealed class WorldPipelineCheckpoints : IDisposable
     {
-        internal const int ALIGN = 0, COAST = 1, DEQUANT = 2, RECONSTRUCT = 3, RESAMPLE = 4, HYDROLOGY = 5, INVENTORY = 6, TREATMENTS = 7, LOCAL_CONDITIONING = 8, RUNOFF = 9;
+        internal const int ALIGN = 0, COAST = 1, DEQUANT = 2,
+            RECONSTRUCT = 3, RESAMPLE = 4, LANDFORMS = 5,
+            HYDROLOGY = 6, INVENTORY = 7, TREATMENTS = 8,
+            LOCAL_CONDITIONING = 9, RUNOFF = 10;
         internal enum DerivedStage { Valleys, Morphology, Coastal, Contours, Expansion, Terraces }
         private static readonly string[] DERIVED_FILES =
         {
@@ -19,7 +22,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private static readonly int[] DERIVED_VERSIONS = { 1, 7, 4, 3, 3, 7 };
         private const long MAX_DERIVED_BYTES = 16L * 1024L * 1024L * 1024L;
         private const long DERIVED_FREE_SPACE_RESERVE = 1024L * 1024L * 1024L;
-        private const int FORMAT = 1;
+        private const int FORMAT = 2;
         private const int REFINEMENT_VERSION = 1;
         private const string REFINEMENT_POINTER = "refinement.bin";
         private const int EDEN_VERSION = 20;
@@ -27,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.Data
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
         // Slot 5 versions 1–3 were retired summit records; 4 is drainage.
-        private static readonly int[] VERSIONS = { 1, 8, 1, 1, 5, 5, 1, 2, 1, 1 };
+        private static readonly int[] VERSIONS = { 1, 8, 1, 1, 6, 1, 5, 1, 2, 1, 1 };
         private const int MAX_FILES = 1000000;
         private readonly string _root;
         private readonly FileStream _lease;
@@ -80,9 +83,12 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 var index = Path.Combine(_root, "index.bin");
                 if (!File.Exists(index)) return;
+                var migrate = false;
                 ReadFile(index, reader =>
                 {
-                    if (reader.ReadInt32() != FORMAT) throw new InvalidDataException("Checkpoint index format changed.");
+                    var format = reader.ReadInt32();
+                    if (format != 1 && format != FORMAT) throw new InvalidDataException("Checkpoint index format changed.");
+                    migrate = format == 1;
                     var count = reader.ReadInt32();
                     if (count < 0 || count > VERSIONS.Length)
                         throw new InvalidDataException("Invalid checkpoint count.");
@@ -91,6 +97,11 @@ namespace Game.Editor.WorldEditorV2.Data
                         var id = reader.ReadString(); var version = reader.ReadInt32(); var digest = reader.ReadString();
                         if (!Guid.TryParseExact(id, "N", out _) || digest.Length != 64)
                             throw new InvalidDataException("Invalid checkpoint identity.");
+                        if (migrate && i >= LANDFORMS)
+                        {
+                            if (i == LANDFORMS && version >= 1 && version <= 3) RetiredFeatureKey = id;
+                            continue;
+                        }
                         if (i == HYDROLOGY && version >= 1 && version <= 3)
                         {
                             RetiredFeatureKey = id;
@@ -101,6 +112,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     // FORMAT 1 reserved approval flag: obsolete summit approval.
                     reader.ReadBoolean();
                 });
+                if (migrate) WriteIndex(_entries);
             }
             catch (Exception exception)
             {
@@ -443,7 +455,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal string TreatmentIdentity(ResampledHeightfields grid)
             => HashText($"{Path.GetFileName(_root)}:{grid.Width}:{grid.Depth}:{grid.Spacing}:"
-                + DataKey(RESAMPLE) + ":" + DataKey(HYDROLOGY));
+                + DataKey(RESAMPLE) + ":" + DataKey(LANDFORMS) + ":" + DataKey(HYDROLOGY));
 
         internal void Accept(int stage)
         {
@@ -758,9 +770,18 @@ namespace Game.Editor.WorldEditorV2.Data
                         && ValidID(name.Substring(2)) && path != keepRefinement
                         && (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0)
                     { DeleteOwnedDirectory(path); continue; }
-                    if (name.Length != 35 || name[0] != 's' || name[1] < '0' || name[1] > '9'
-                        || name[2] != '_' || !Guid.TryParseExact(name.Substring(3), "N", out _)
-                        || keep.Contains(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
+                    if (!name.StartsWith("s", StringComparison.Ordinal)
+                        || keep.Contains(path)
+                        || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                        continue;
+                    var underscore = name.IndexOf('_', 1);
+                    if (underscore < 2
+                        || !int.TryParse(name.Substring(1, underscore - 1),
+                            out var stage)
+                        || stage < 0 || stage >= VERSIONS.Length
+                        || !Guid.TryParseExact(name.Substring(underscore + 1),
+                            "N", out _))
+                        continue;
                     DeleteOwnedDirectory(path);
                 }
             }

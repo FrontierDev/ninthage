@@ -439,7 +439,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         /// <summary>Builds a complete unpublished disk result and bounded preview samples.</summary>
         internal static ResampledHeightfields Build(ReconstructedHeightfields input,
-            WorldAuthoringDefinition definition, int spacing, bool cubic, GeologyField geology,
+            WorldAuthoringDefinition definition, int spacing, bool cubic,
             out float[] previewElevation, out byte[] previewTypes, string checkpointDirectory = null)
         {
             if (input == null) throw new ArgumentNullException(nameof(input));
@@ -476,7 +476,6 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 Directory.CreateDirectory(directory);
                 var sampler = new ResamplingSurface(input, cubic);
-                var relief = new PreHydrologyRelief(input, geology);
                 var bxCount = (width - 1) / BLOCK_SIZE + 1;
                 var bzCount = (depth - 1) / BLOCK_SIZE + 1;
                 var elevation = new float[BLOCK_SIZE * BLOCK_SIZE];
@@ -505,15 +504,6 @@ namespace Game.Editor.WorldEditorV2.Data
                                 var u = (double)(sx + x) * (source.Width - 1) / (width - 1);
                                 var i = z * bw + x;
                                 sampler.Sample(u, v, out var height, out var type, out var isMixed);
-                                if (type == LAND)
-                                {
-                                    var worldX = definition.MinX
-                                        + (sx + x) * definition.Width / (width - 1d);
-                                    var worldZ = definition.MinZ
-                                        + (sz + z) * definition.Depth / (depth - 1d);
-                                    height = relief.Apply(u, v, worldX, worldZ,
-                                        sampler.LandDistance(u, v), height);
-                                }
                                 elevation[i] = height;
                                 types[i] = type;
                                 if (type == LAND)
@@ -545,7 +535,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // Target blocks never affect coordinates, interpolation stencil or ties.
-        private sealed class ResamplingSurface
+        internal sealed class ResamplingSurface
         {
             private readonly int _width, _depth;
             private readonly float[] _height, _signed;

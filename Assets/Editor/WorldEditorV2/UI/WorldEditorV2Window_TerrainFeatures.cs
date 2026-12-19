@@ -21,7 +21,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private string _featureName = "";
         private int _featureVertex;
         private bool _featureEditing;
-        private static readonly string[] FEATURE_MAP_VIEWS = { "Resampled base", "Original heightmap" };
+        private static readonly string[] FEATURE_MAP_VIEWS = { "Applied landforms", "Original heightmap" };
         private static readonly string[] FEATURE_FILTERS = { "All types", "Generic points", "Generic paths", "Generic polygons",
             "River sources", "River confluences", "River mouths", "River corridors", "Lakes", "Lake outlets", "Closed basins", "Drainage breaches" };
         private static readonly string[] HYDROLOGICAL_CREATION_TYPES = { "River source", "River confluence", "River mouth",
@@ -33,11 +33,11 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _featureListScroll;
         private bool TerrainFeatureStage => _selectedStage == PipelineStage.TerrainFeatures;
         private bool CanEditTerrainFeatures => TerrainFeatureStage && _featureDocument != null
-            && ResamplingCurrent && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode;
+            && LandformCurrent && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode;
         private Texture2D TerrainFeatureMapPreview => _featureMapView == 1 ? null
             : HydrologyCurrent && _drainageViews != null && _featureDrainageBackground > 0
                 ? _drainageViews[_featureDrainageBackground - 1]
-            : _resampledPreview != null ? _resampledPreview
+            : _landformPreview != null ? _landformPreview : _resampledPreview != null ? _resampledPreview
             : _reconstructedPreview != null ? _reconstructedPreview
             : _dequantisedPreview != null ? _dequantisedPreview : _coastPreview;
 
@@ -658,7 +658,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawTerrainFeatureControls()
         {
             DrawFeatureMapControls();
-            if (!ResamplingCurrent)
+            if (!LandformCurrent)
                 EditorGUILayout.HelpBox("Apply the current Reconstruction operations before editing features.", MessageType.Info);
             if (_featureDocument == null)
             {

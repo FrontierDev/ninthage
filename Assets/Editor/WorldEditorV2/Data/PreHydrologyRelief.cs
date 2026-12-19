@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Collections.Generic;
 
 namespace Game.Editor.WorldEditorV2.Data
@@ -7,11 +8,76 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class PreHydrologyRelief
     {
         private const byte LAND = CoastlineConditionedFields.LAND;
+        private readonly Settings _settings;
+        private readonly float _sea;
+        private readonly float[] _secondaryWeight;
         private readonly int _width, _depth;
         private readonly float[] _weight, _axisX, _axisZ;
         private readonly float[] _coastalRidge;
         private readonly int[] _islandAt;
         private readonly IslandProfile[] _islands;
+
+        internal readonly struct Settings : IEquatable<Settings>
+        {
+            internal readonly float PrimaryRelief, SecondaryRelief, RollingRelief,
+                LowlandRelief, SecondaryScale, RollingScale, CoastalFade;
+
+            internal static Settings Default => new(80f, 25f, 7f, 12f,
+                360f, 140f, 96f);
+
+            internal Settings(float primary, float secondary, float rolling,
+                float lowland, float secondaryScale, float rollingScale,
+                float coastalFade)
+            {
+                if (!Range(primary, 0f, 120f)
+                    || !Range(secondary, 0f, 40f)
+                    || !Range(rolling, 0f, 15f)
+                    || !Range(lowland, 0f, 24f)
+                    || !Range(secondaryScale, 150f, 900f)
+                    || !Range(rollingScale, 64f, 320f)
+                    || !Range(coastalFade, 48f, 192f))
+                    throw new ArgumentOutOfRangeException(nameof(primary),
+                        "Invalid landform enhancement settings.");
+                PrimaryRelief = primary; SecondaryRelief = secondary;
+                RollingRelief = rolling; LowlandRelief = lowland;
+                SecondaryScale = secondaryScale; RollingScale = rollingScale;
+                CoastalFade = coastalFade;
+            }
+
+            private static bool Range(float value, float min, float max)
+                => float.IsFinite(value) && value >= min && value <= max;
+
+            internal void WriteCheckpoint(BinaryWriter writer)
+            {
+                writer.Write(PrimaryRelief); writer.Write(SecondaryRelief);
+                writer.Write(RollingRelief); writer.Write(LowlandRelief);
+                writer.Write(SecondaryScale); writer.Write(RollingScale);
+                writer.Write(CoastalFade);
+            }
+
+            internal static Settings ReadCheckpoint(BinaryReader reader)
+                => new(reader.ReadSingle(), reader.ReadSingle(),
+                    reader.ReadSingle(), reader.ReadSingle(),
+                    reader.ReadSingle(), reader.ReadSingle(),
+                    reader.ReadSingle());
+
+            public bool Equals(Settings other)
+                => PrimaryRelief == other.PrimaryRelief
+                    && SecondaryRelief == other.SecondaryRelief
+                    && RollingRelief == other.RollingRelief
+                    && LowlandRelief == other.LowlandRelief
+                    && SecondaryScale == other.SecondaryScale
+                    && RollingScale == other.RollingScale
+                    && CoastalFade == other.CoastalFade;
+
+            public override bool Equals(object obj)
+                => obj is Settings other && Equals(other);
+
+            public override int GetHashCode()
+                => HashCode.Combine(PrimaryRelief, SecondaryRelief,
+                    RollingRelief, LowlandRelief, SecondaryScale,
+                    RollingScale, CoastalFade);
+        }
 
         private readonly struct IslandProfile
         {
@@ -33,7 +99,8 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        internal PreHydrologyRelief(ReconstructedHeightfields input, GeologyField geology)
+        internal PreHydrologyRelief(ReconstructedHeightfields input,
+            GeologyField geology, Settings settings)
         {
             if (input == null || geology?.Document == null)
                 throw new ArgumentException("Saved landform source and geology required.");
@@ -44,13 +111,16 @@ namespace Game.Editor.WorldEditorV2.Data
                 || Math.Abs(document.Depth - source.SpacingZ * (source.Depth - 1d)) > 1e-5)
                 throw new ArgumentException("Landform geology footprint differs.");
 
+            _settings = settings;
             _width = source.Width;
             _depth = source.Depth;
             var n = checked(_width * _depth);
             _weight = new float[n];
+            _secondaryWeight = new float[n];
             _axisX = new float[n];
             _axisZ = new float[n];
             var sea = input.Input.Input.Applied.Sea;
+            _sea = sea;
             for (var z = 0; z < _depth; z++)
             for (var x = 0; x < _width; x++)
             {
@@ -70,20 +140,28 @@ namespace Game.Editor.WorldEditorV2.Data
                     min = Math.Min(min, other);
                     max = Math.Max(max, other);
                 }
-                var altitude = h - sea;
+                var altitude = (double)h - sea;
+                var relief = (double)max - min;
                 var altitudeWeight = Smooth((altitude - 15d) / 25d)
                     * (1d - Smooth((altitude - 140d) / 100d));
-                var flatness = 1d - Smooth(((double)max - min - 5d) / 13d);
-                var w = altitudeWeight * flatness;
-                if (w <= 0d) continue;
+                var flatness = 1d - Smooth((relief - 5d) / 13d);
+                var lowlandWeight = altitudeWeight * flatness;
+                var secondaryWeight = Smooth((altitude - 3d) / 12d)
+                    * (1d - Smooth((relief - 20d) / 80d));
+                if (lowlandWeight <= 0d && secondaryWeight <= 0d) continue;
+
                 var worldX = source.MinX + x * source.SpacingX;
                 var worldZ = source.MinZ + z * source.SpacingZ;
                 if (!geology.TrySampleAt(worldX, h, worldZ, out var rock))
-                    throw new InvalidOperationException("Saved geology does not cover landform elevation.");
+                    throw new InvalidOperationException(
+                        "Saved geology does not cover landform elevation.");
                 var angle = rock.DipAzimuth * Math.PI / 180d;
                 _axisX[i] = (float)Math.Cos(angle);
                 _axisZ[i] = (float)Math.Sin(angle);
-                _weight[i] = (float)(w * (.7d + .3d * rock.Material.Competence));
+                var competence = .65d + .35d * rock.Material.Competence;
+                _weight[i] = (float)(lowlandWeight
+                    * (.7d + .3d * rock.Material.Competence));
+                _secondaryWeight[i] = (float)(secondaryWeight * competence);
             }
             _islandAt = new int[n];
             _islands = IdentifyIslands(input, geology);
@@ -380,7 +458,6 @@ namespace Game.Editor.WorldEditorV2.Data
             double worldZ, double landDistance, float height)
         {
             if (landDistance <= 24d) return height;
-
             var x = Math.Min(_width - 2, (int)Math.Floor(u));
             var z = Math.Min(_depth - 2, (int)Math.Floor(v));
             var fx = Math.Clamp(u - x, 0d, 1d);
@@ -392,19 +469,18 @@ namespace Game.Editor.WorldEditorV2.Data
             var region = _islandAt[nearestZ * _width + nearestX];
             var compactIsland = region > 0 && _islands[region].Eligible;
 
+            // Preserve original whole-island and ocean-flanked summit geometry.
             var coastal = Bilinear(_coastalRidge, _width, x, z, fx, fz)
-                * Smooth((landDistance - 24d) / 96d);
-            if (compactIsland || coastal > 0d)
-            {
-                var summit = compactIsland
-                    ? IslandLift(region, worldX, worldZ, landDistance)
-                    : 0d;
-                var uplift = Math.Min(80d, Math.Max(summit, coastal));
-                return height + (float)uplift;
-            }
-            if (landDistance <= 128d) return height;
-            var eligibility = Bilinear(_weight, _width, x, z, fx, fz);
-            if (eligibility <= 0d) return height;
+                * Smooth((landDistance - 24d) / _settings.CoastalFade);
+            var summit = compactIsland
+                ? IslandLift(region, worldX, worldZ, landDistance) : 0d;
+            var primary = Math.Min(_settings.PrimaryRelief,
+                Math.Max(summit, coastal) * _settings.PrimaryRelief / 80d);
+
+            var lowland = 0d;
+            var lowlandWeight = Bilinear(_weight, _width, x, z, fx, fz);
+            var secondaryWeight = Bilinear(_secondaryWeight,
+                _width, x, z, fx, fz);
 
             var ax = Bilinear(_axisX, _width, x, z, fx, fz);
             var az = Bilinear(_axisZ, _width, x, z, fx, fz);
@@ -413,13 +489,43 @@ namespace Game.Editor.WorldEditorV2.Data
             else { ax /= length; az /= length; }
             var along = worldX * ax + worldZ * az;
             var across = -worldX * az + worldZ * ax;
-            var broad = Noise(along, across * .7d, 900d, 19UL);
-            var medium = Noise(along, across * .8d, 320d, 37UL);
-            var shape = Math.Max(0d, .60d * broad + .40d * medium);
-            var fade = Smooth((landDistance - 128d) / 256d);
-            var lift = Math.Min(12d,
-                12d * eligibility * fade * shape * shape);
-            return height + (float)lift;
+
+            if (landDistance > 128d && lowlandWeight > 0d)
+            {
+                var broad = Noise(along, across * .7d, 900d, 19UL);
+                var medium = Noise(along, across * .8d, 320d, 37UL);
+                var shape = Math.Max(0d, .60d * broad + .40d * medium);
+                var fade = Smooth((landDistance - 128d) / 256d);
+                lowland = _settings.LowlandRelief
+                    * lowlandWeight * fade * shape * shape;
+            }
+
+            // Island interiors and coastal plains share secondary shaping.
+            // On continents this attenuates from 384m to 768m inland.
+            var coastalReach = 1d - Smooth((landDistance - 384d) / 384d);
+            var reach = compactIsland ? 1d : coastalReach;
+            var eligibility = Math.Clamp(secondaryWeight * reach, 0d, 1d);
+            var shore = Smooth((landDistance - 24d) / _settings.CoastalFade);
+            var secondary = _settings.SecondaryRelief * eligibility * shore
+                * (.65d * Noise(along, across * .7d,
+                    _settings.SecondaryScale, 71UL)
+                + .35d * Noise(along, across * .85d,
+                    _settings.SecondaryScale * .5d, 83UL));
+            var rolling = _settings.RollingRelief * eligibility * shore
+                * Noise(along, across * .9d, _settings.RollingScale, 97UL);
+
+            // The primary summit or lowland lift is the BASE, not their sum.
+            // Secondary/rolling noise can make saddles and shallow depressions.
+            var delta = Math.Max(primary, lowland) + secondary + rolling;
+            if (delta == 0d) return height;
+            var maxUp = Math.Max(_settings.PrimaryRelief,
+                _settings.LowlandRelief)
+                + _settings.SecondaryRelief + _settings.RollingRelief;
+            var maxDown = _settings.SecondaryRelief + _settings.RollingRelief;
+            delta = Math.Clamp(delta, -maxDown, maxUp);
+            var sea = _sea; // new private readonly float _sea; assigned from input sea
+            var floor = Math.Min((double)height, sea + .5d);
+            return (float)Math.Max(floor, (double)height + delta);
         }
     }
 }

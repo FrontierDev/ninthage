@@ -20,16 +20,16 @@ namespace Game.Editor.WorldEditorV2.UI
         private float _drainageBase;
 
         private bool HydrologyStage => _selectedStage == PipelineStage.Hydrology;
-        private bool HydrologyCurrent => ResamplingCurrent && _drainageFields != null
-            && ReferenceEquals(_drainageFields.Input, _resampledFields);
+        private bool HydrologyCurrent => LandformCurrent && _drainageFields != null
+            && ReferenceEquals(_drainageFields.Input, _landformFields);
         private Texture2D HydrologyMapPreview => ShowingMorphology ? _conditioningViews[0]
             : ShowingValleys ? _conditioningViews[0]
             : ShowingRunoffMap ? _runoffViews[_runoffView]
             : ShowingConditionedMap ? _conditioningViews[_conditioningView]
             : ShowingTreatmentMap ? _treatmentPreview
             : _drainageViews != null && _hydrologyView > 0
-            ? _drainageViews[_hydrologyView - 1] : _resampledPreview != null ? _resampledPreview : _reconstructedPreview;
-        private bool CanInspectHydrology => HydrologyStage && _drainageFields != null && !IsBusy
+            ? _drainageViews[_hydrologyView - 1] : _landformPreview != null ? _landformPreview : _resampledPreview != null ? _resampledPreview : _reconstructedPreview;
+        private bool CanInspectHydrology => HydrologyStage && HydrologyCurrent && !IsBusy
             && !EditorApplication.isPlayingOrWillChangePlaymode;
 
         private static void DestroyDrainageViews(Texture2D[] views)
@@ -77,9 +77,9 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void QueueHydrology()
         {
-            if (IsBusy || !ResamplingCurrent || EditorApplication.isPlayingOrWillChangePlaymode
-                || DrainageFields.AdmissionError(_resampledFields) != null) return;
-            var input = _resampledFields;
+            if (IsBusy || !LandformCurrent || EditorApplication.isPlayingOrWillChangePlaymode
+                || DrainageFields.AdmissionError(_landformFields) != null) return;
+            var input = _landformFields;
             var token = ++_actionToken;
             _hydrologyPending = true;
             _viewport?.CancelInteraction();
@@ -89,7 +89,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 Texture2D[] views = null;
                 try
                 {
-                    if (!_hydrologyPending || !ResamplingCurrent || !ReferenceEquals(_resampledFields, input)
+                    if (!_hydrologyPending || !LandformCurrent || !ReferenceEquals(_landformFields, input)
                         || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     using var checkpoint = Checkpoints.Begin(WorldPipelineCheckpoints.HYDROLOGY);
                     var result = DrainageFields.Build(input, checkpoint.DirectoryPath, out var pixels);
@@ -365,16 +365,16 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             HydrologyCaption("Analyse drainage, build the inventory, then propose treatments. No elevations or water classes are changed.");
             DrawInspectorHeading("1. Drainage");
-            var admission = DrainageFields.AdmissionError(_resampledFields);
+            var admission = DrainageFields.AdmissionError(_landformFields);
             DrawInspectorMetric("State", _drainageFields == null ? "Not analysed" : HydrologyCurrent ? "Current" : "Stale");
-            if (!ResamplingCurrent) HydrologyCaption("Apply current resampling settings first.");
+            if (!LandformCurrent) HydrologyCaption("Apply current landform enhancement after resampling.");
             if (admission != null) EditorGUILayout.HelpBox(admission, MessageType.Warning);
-            if (_resampledFields != null)
+            if (_landformFields != null)
             {
-                DrawInspectorMetric("Canonical samples", _resampledFields.SampleCount.ToString("N0"));
-                DrawInspectorMetric("Estimated working set", $"{DrainageFields.EstimatedWorkingBytes(_resampledFields) / (1024d * 1024d * 1024d):F2} GiB");
+                DrawInspectorMetric("Canonical samples", _landformFields.SampleCount.ToString("N0"));
+                DrawInspectorMetric("Estimated working set", $"{DrainageFields.EstimatedWorkingBytes(_landformFields) / (1024d * 1024d * 1024d):F2} GiB");
             }
-            using (new EditorGUI.DisabledScope(IsBusy || !ResamplingCurrent || admission != null
+            using (new EditorGUI.DisabledScope(IsBusy || !LandformCurrent || admission != null
                 || _checkpoints == null || EditorApplication.isPlayingOrWillChangePlaymode))
                 if (HydrologyButton(_drainageFields == null ? "Analyse drainage" : "Reanalyse drainage")) QueueHydrology();
 

@@ -32,6 +32,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawResamplingControls();
                 return;
             }
+            if (_reconstructionOperation == 4)
+            {
+                DrawLandformControls();
+                return;
+            }
             if (_reconstructionOperation != 0)
             {
                 EditorGUILayout.HelpBox("This reconstruction operation has not been implemented.", MessageType.Info);
@@ -64,6 +69,11 @@ namespace Game.Editor.WorldEditorV2.UI
             if (_reconstructionOperation == 3)
             {
                 DrawResamplingDiagnostics();
+                return;
+            }
+            if (_reconstructionOperation == 4)
+            {
+                DrawLandformDiagnostics();
                 return;
             }
             if (_reconstructionOperation != 0)

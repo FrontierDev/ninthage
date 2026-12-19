@@ -54,6 +54,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OpenPipelineCheckpoints()
         {
             ClosePipelineCheckpoints();
+            _landformDraft = PreHydrologyRelief.Settings.Default;
             _edenDraft = WorldEdenErosion.Settings.Default; _edenSelection = -1;
             var refinementDefaults = NativeTerrainRefinement.Settings.Default;
             _refinementStrength = refinementDefaults.Strength; _refinementRadius = refinementDefaults.Radius;
@@ -179,16 +180,44 @@ namespace Game.Editor.WorldEditorV2.UI
                     {
                         _resampledFields = ResampledHeightfields.ReadCheckpoint(_reconstructedFields, _provider.Definition,
                             path, reader, out var heights, out var types);
+                        _resampledOverviewElevation = heights;
                         _resampledPreview = CreateResampledPreview(_resampledFields, heights, types, 1);
                         _resampledWater = CreateResampledPreview(_resampledFields, heights, types, 2);
                         _resampledBlocks = CreateResampledPreview(_resampledFields, heights, types, 3);
                     });
                     _resamplingSpacing = _resampledFields.Spacing; _resamplingMethod = _resampledFields.Cubic ? 1 : 0;
                 }, ReleaseResampling)) return;
+                if (!RestoreStage(WorldPipelineCheckpoints.LANDFORMS, path =>
+                {
+                    ReadState(path, reader =>
+                    {
+                        var settings = PreHydrologyRelief.Settings
+                            .ReadCheckpoint(reader);
+                        var grid = ResampledHeightfields.ReadCheckpoint(
+                            _reconstructedFields, _provider.Definition,
+                            path, reader, out var heights, out var types);
+                        if (grid.Width != _resampledFields.Width
+                            || grid.Depth != _resampledFields.Depth
+                            || grid.Spacing != _resampledFields.Spacing
+                            || grid.Cubic != _resampledFields.Cubic)
+                            throw new InvalidDataException(
+                                "Landform checkpoint grid differs from resampling.");
+                        _landformFields = grid;
+                        _landformApplied = settings;
+                        _landformDraft = settings;
+                        _landformPreview = CreateResampledPreview(
+                            grid, heights, types, 1);
+                        _landformWater = CreateResampledPreview(
+                            grid, heights, types, 2);
+                        _landformDifference = CreateLandformDifference(
+                            _resampledOverviewElevation, heights,
+                            grid.PreviewWidth, grid.PreviewDepth);
+                    });
+                }, ReleaseLandforms)) return;
                 if (!RestoreStage(WorldPipelineCheckpoints.HYDROLOGY, path =>
                 {
                     ReadState(path, reader => _drainageFields = DrainageFields.ReadCheckpoint(
-                        _resampledFields, path, reader));
+                        _landformFields, path, reader));
                     _drainageViews = CreateDrainageViews(_drainageFields, _drainageFields.ReadOverview());
                     _hydrologyView = 1;
                 }, ReleaseHydrology)) return;
@@ -236,7 +265,7 @@ namespace Game.Editor.WorldEditorV2.UI
             finally
             {
                 RestoreCheckpointView();
-                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Math.Min(Checkpoints.Count, 9)}/9 checkpoints restored.";
+                if (string.IsNullOrEmpty(_checkpointStatus)) _checkpointStatus = $"{Math.Min(Checkpoints.Count, 10)}/10 checkpoints restored.";
             }
         }
 
@@ -437,7 +466,7 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 Checkpoints.SaveView(writer =>
                 {
-                    writer.Write(3); writer.Write(Checkpoints.AlignmentKey); writer.Write(Checkpoints.LastTerrainKey);
+                    writer.Write(4); writer.Write(Checkpoints.AlignmentKey); writer.Write(Checkpoints.LastTerrainKey);
                     writer.Write((int)_selectedStage); writer.Write(_reconstructionOperation); writer.Write(_inspectorTab);
                     _viewport.WriteCheckpointView(writer);
                     CoastlineConditionedFields.WriteSettings(writer, CoastDraft);
@@ -465,6 +494,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     writer.Write(Checkpoints.LastTerrainKey);
                     foreach (var id in _derivedIDs) writer.Write(id ?? "");
                     writer.Write(_coastalSandy); writer.Write(_coastalSheltered); writer.Write(_coastalRocky); writer.Write(_coastalInland);
+                    _landformDraft.WriteCheckpoint(writer);
                 });
             }
             catch (Exception exception) { Debug.LogWarning("Could not save terrain editor view: " + exception.Message); }
@@ -477,7 +507,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 Checkpoints.ReadView(reader =>
                 {
                     var version = reader.ReadInt32();
-                    if (version != 1 && version != 2 && version != 3) throw new InvalidDataException("Unknown terrain view format.");
+                    if (version != 1 && version != 2 && version != 3 && version != 4) throw new InvalidDataException("Unknown terrain view format.");
                     var alignment = reader.ReadString(); var last = reader.ReadString();
                     var stage = reader.ReadInt32(); var operation = reader.ReadInt32(); var tab = reader.ReadInt32();
                     var x = reader.ReadDouble(); var z = reader.ReadDouble(); var metres = reader.ReadDouble();
@@ -507,6 +537,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         var coastalDraft = version >= 3
                             ? new CoastalMorphology.Settings(reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32())
                             : CoastalMorphology.DEFAULT_SETTINGS;
+                        if (version >= 4) _landformDraft = PreHydrologyRelief.Settings.ReadCheckpoint(reader);
                         bool Match(int i) => string.Equals(ids[i], _derivedIDs[i] ?? "", StringComparison.Ordinal);
                         if (terrain == Checkpoints.LastTerrainKey)
                         {
@@ -600,7 +631,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (reader.BaseStream.Position != reader.BaseStream.Length) throw new InvalidDataException("Invalid saved view.");
                     _viewport.RestoreCheckpointView(x, z, metres); _needsFrame = false;
                     if ((uint)stage < (uint)STAGE_NAMES.Length) _selectedStage = (PipelineStage)stage;
-                    _reconstructionOperation = Mathf.Clamp(operation, 0, 3); _inspectorTab = Mathf.Clamp(tab, 0, 1);
+                    _reconstructionOperation = Mathf.Clamp(operation, 0, 4); _inspectorTab = Mathf.Clamp(tab, 0, 1);
                     _dequantisationView = Mathf.Clamp(dv, 0, 3); _elevationView = Mathf.Clamp(ev, 0, 2);
                     _resamplingView = Mathf.Clamp(rv, 0, 3); _featureMapView = fv == 1 ? 1 : 0;
                     if (last == Checkpoints.LastTerrainKey || Checkpoints.Count == 5
@@ -627,7 +658,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void CheckpointPublished()
         {
-            _checkpointStatus = $"{Math.Min(Checkpoints.Count, 9)}/9 terrain checkpoints saved.";
+            _checkpointStatus = $"{Math.Min(Checkpoints.Count, 10)}/10 terrain checkpoints saved.";
             Checkpoints.Prune();
         }
 

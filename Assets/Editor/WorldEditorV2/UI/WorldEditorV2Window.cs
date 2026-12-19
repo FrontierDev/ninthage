@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending || _refinementPending || _edenPending || _geologyPending;
+            || _resamplingPending || _landformPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending || _refinementPending || _edenPending || _geologyPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -91,10 +91,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Align: return !GeologySaved ? StageState.Locked
                     : AlignmentComplete ? StageState.Complete : StageState.Ready;
                 case PipelineStage.Reconstruct: return !AlignmentComplete || !GeologySaved ? StageState.Locked
-                    : ResamplingCurrent ? StageState.Complete : StageState.Ready;
-                case PipelineStage.TerrainFeatures: return !ResamplingCurrent ? StageState.Locked
+                    : LandformCurrent ? StageState.Complete : StageState.Ready;
+                case PipelineStage.TerrainFeatures: return !LandformCurrent ? StageState.Locked
                     : _featureDocument != null ? StageState.Complete : StageState.Ready;
-                case PipelineStage.Hydrology: return !ResamplingCurrent ? StageState.Locked
+                case PipelineStage.Hydrology: return !LandformCurrent ? StageState.Locked
                     : HydrologyCurrent ? StageState.Complete : StageState.Ready;
                 case PipelineStage.Refinement: return RefinementCurrent ? StageState.Complete : RefinementParentKey != null ? StageState.Ready : StageState.Locked;
                 case PipelineStage.Geology: return !ImportComplete ? StageState.Locked : GeologySaved ? StageState.Complete : StageState.Ready;
@@ -192,6 +192,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _dequantisationPending = false;
             _reconstructionPending = false;
             _resamplingPending = false;
+            _landformPending = false;
             _featureInspectionPending = false;
             _hydrologyPending = false;
             _inventoryPending = false;
@@ -622,7 +623,7 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             DrawShellHeader();
             if (!CoastProfileStage || IsBusy || EditorApplication.isPlayingOrWillChangePlaymode) _viewport?.CancelBrush();
-            if (TerrainFeatureStage && (_featureDocument == null || !ResamplingCurrent
+            if (TerrainFeatureStage && (_featureDocument == null || !LandformCurrent
                 || EditorApplication.isPlayingOrWillChangePlaymode)
                 && (_featureEditing || _featureTool != FeatureTool.Select))
                 CancelFeatureDraft();
@@ -690,6 +691,7 @@ namespace Game.Editor.WorldEditorV2.UI
                             : EnvironmentStage ? EnvironmentMapPreview
                             : HydrologyStage ? HydrologyMapPreview
                             : TerrainFeatureStage ? TerrainFeatureMapPreview
+                            : LandformStage ? LandformMapPreview
                             : ResamplingStage ? ResamplingMapPreview
                             : ElevationStage ? ElevationMapPreview
                             : DequantisationStage ? DequantisationMapPreview : ViewingCoast
@@ -799,6 +801,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawSidebarMarker(ResamplingCurrent ? complete : needed,
                     ResamplingCurrent ? "Resampling: Applied" : _resampledFields != null
                         ? "Resampling: Draft changed" : "Resampling: Required", width);
+                DrawSidebarMarker(LandformCurrent ? complete : needed,
+                    LandformCurrent ? "Landforms: Applied" : _landformFields != null
+                        ? "Landforms: Draft changed" : "Landforms: Required", width);
             }
             GUILayout.Space(12f);
             DrawSidebarHeading("Map navigation", width);
@@ -858,7 +863,7 @@ namespace Game.Editor.WorldEditorV2.UI
             using (new EditorGUI.DisabledScope(_provider == null || IsBusy))
             {
                 _showHeightmap = EditorGUILayout.ToggleLeft("Heightmap", _showHeightmap, GUILayout.Width(width));
-                using (new EditorGUI.DisabledScope(ViewingDerivedMap))
+                using (new EditorGUI.DisabledScope(ViewingDerivedMap || LandformStage && LandformMapPreview != null))
                 {
                     _hillshade = EditorGUILayout.ToggleLeft("Hillshade", _hillshade, GUILayout.Width(width));
                     GUILayout.Space(6f);
@@ -870,8 +875,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (EditorGUI.EndChangeCheck() && float.IsFinite(sea)) _seaLevel = sea;
                     if (_preview != null && !_preview.IsBuilt && GUILayout.Button("Build / Retry preview", GUILayout.Width(width))) QueueBuild();
                 }
-                if (ViewingDerivedMap)
-                    DrawSidebarText(DequantisationStage || ElevationStage || ResamplingStage || TerrainFeatureStage || HydrologyStage
+                if (ViewingDerivedMap || LandformStage && LandformMapPreview != null)
+                    DrawSidebarText(DequantisationStage || ElevationStage || ResamplingStage || LandformStage || TerrainFeatureStage || HydrologyStage
                         ? "Derived view uses fixed shading or diagnostic colours."
                         : "Conditioned view uses fixed shaded relief. Switch to original for original-map controls.", width);
             }
