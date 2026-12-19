@@ -9,6 +9,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const byte LAND = CoastlineConditionedFields.LAND;
         private readonly int _width, _depth;
         private readonly float[] _weight, _axisX, _axisZ;
+        private readonly float[] _coastalRidge;
         private readonly int[] _islandAt;
         private readonly IslandProfile[] _islands;
 
@@ -86,6 +87,101 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             _islandAt = new int[n];
             _islands = IdentifyIslands(input, geology);
+            _coastalRidge = BuildCoastalRidges(input, geology);
+        }
+
+        private static double FirstOcean(ReconstructedHeightfields input,
+            int x, int z, int dx, int dz, double step)
+        {
+            var source = input.Source;
+            var steps = (int)Math.Ceiling(768d / step);
+            for (var k = 1; k <= steps; k++)
+            {
+                var xx = x + k * dx;
+                var zz = z + k * dz;
+                if ((uint)xx >= (uint)source.Width
+                    || (uint)zz >= (uint)source.Depth)
+                    return -1d;
+                var type = input.GetWaterClass(xx, zz);
+                if (type == CoastlineConditionedFields.OCEAN)
+                    return (k - .5d) * step;
+                if (type != LAND)
+                    return -1d;
+            }
+            return -1d;
+        }
+
+        private float[] BuildCoastalRidges(
+            ReconstructedHeightfields input, GeologyField geology)
+        {
+            var source = input.Source;
+            var coast = input.Input.Input;
+            var sea = coast.Applied.Sea;
+            var ridge = new float[_width * _depth];
+
+            for (var z = 0; z < _depth; z++)
+            for (var x = 0; x < _width; x++)
+            {
+                if (input.GetWaterClass(x, z) != LAND) continue;
+                var h = input.GetElevation(x, z);
+                var offshore = (double)coast.GetCoastalDistance(x, z);
+                if (h <= sea + 2f || offshore <= 24d || offshore > 768d)
+                    continue;
+
+                var minimum = h;
+                var maximum = h;
+                for (var dz = -3; dz <= 3; dz++)
+                for (var dx = -3; dx <= 3; dx++)
+                {
+                    var xx = x + dx;
+                    var zz = z + dz;
+                    if ((uint)xx >= (uint)_width
+                        || (uint)zz >= (uint)_depth
+                        || input.GetWaterClass(xx, zz) != LAND) continue;
+                    var other = input.GetElevation(xx, zz);
+                    minimum = Math.Min(minimum, other);
+                    maximum = Math.Max(maximum, other);
+                }
+                var flatness = 1d - Smooth(
+                    ((double)maximum - minimum - 12d) / 48d);
+                if (flatness <= 0d) continue;
+
+                double best = 0d;
+                void Consider(int dx, int dz)
+                {
+                    var step = Math.Sqrt(
+                        dx * dx * source.SpacingX * source.SpacingX
+                        + dz * dz * source.SpacingZ * source.SpacingZ);
+                    var a = FirstOcean(input, x, z, dx, dz, step);
+                    if (a < 0d) return;
+                    var b = FirstOcean(input, x, z, -dx, -dz, step);
+                    if (b < 0d) return;
+                    var span = a + b;
+                    if (span < 96d || span > 1536d) return;
+                    var balance = 1d - Math.Abs(a - b) / span;
+                    var proposed = Math.Min(80d, .18d * span)
+                        * balance * balance;
+                    best = Math.Max(best, proposed);
+                }
+
+                Consider(1, 0);
+                Consider(0, 1);
+                Consider(1, 1);
+                Consider(1, -1);
+                if (best <= 0d) continue;
+
+                var worldX = source.MinX + x * source.SpacingX;
+                var worldZ = source.MinZ + z * source.SpacingZ;
+                if (!geology.TrySampleAt(worldX, h, worldZ, out var rock))
+                    throw new InvalidOperationException(
+                        "Saved geology does not cover coastal ridge.");
+                var competence = .65d + .35d * rock.Material.Competence;
+                var variation = .85d + .15d
+                    * Noise(worldX, worldZ, 360d, 53UL);
+                ridge[z * _width + x] = (float)(
+                    best * flatness * competence * variation);
+            }
+            return ridge;
         }
 
         private IslandProfile[] IdentifyIslands(
@@ -283,17 +379,27 @@ namespace Game.Editor.WorldEditorV2.Data
         internal float Apply(double u, double v, double worldX,
             double worldZ, double landDistance, float height)
         {
-            if (landDistance <= 64d) return height;
+            if (landDistance <= 24d) return height;
+
             var x = Math.Min(_width - 2, (int)Math.Floor(u));
             var z = Math.Min(_depth - 2, (int)Math.Floor(v));
             var fx = Math.Clamp(u - x, 0d, 1d);
             var fz = Math.Clamp(v - z, 0d, 1d);
-            var nearestX = Math.Clamp((int)Math.Floor(u + .5d), 0, _width - 1);
-            var nearestZ = Math.Clamp((int)Math.Floor(v + .5d), 0, _depth - 1);
+            var nearestX = Math.Clamp((int)Math.Floor(u + .5d),
+                0, _width - 1);
+            var nearestZ = Math.Clamp((int)Math.Floor(v + .5d),
+                0, _depth - 1);
             var region = _islandAt[nearestZ * _width + nearestX];
-            if (region > 0 && _islands[region].Eligible)
+            var compactIsland = region > 0 && _islands[region].Eligible;
+
+            var coastal = Bilinear(_coastalRidge, _width, x, z, fx, fz)
+                * Smooth((landDistance - 24d) / 96d);
+            if (compactIsland || coastal > 0d)
             {
-                var uplift = IslandLift(region, worldX, worldZ, landDistance);
+                var summit = compactIsland
+                    ? IslandLift(region, worldX, worldZ, landDistance)
+                    : 0d;
+                var uplift = Math.Min(80d, Math.Max(summit, coastal));
                 return height + (float)uplift;
             }
             if (landDistance <= 128d) return height;
@@ -311,7 +417,8 @@ namespace Game.Editor.WorldEditorV2.Data
             var medium = Noise(along, across * .8d, 320d, 37UL);
             var shape = Math.Max(0d, .60d * broad + .40d * medium);
             var fade = Smooth((landDistance - 128d) / 256d);
-            var lift = Math.Min(12d, 12d * eligibility * fade * shape * shape);
+            var lift = Math.Min(12d,
+                12d * eligibility * fade * shape * shape);
             return height + (float)lift;
         }
     }
