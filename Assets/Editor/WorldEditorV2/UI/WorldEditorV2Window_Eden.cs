@@ -627,7 +627,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 && AppliedEnvironment != null && AppliedEnvironment.HasPrevailingWind
                 && AppliedEnvironmentKey != null ? "Saved Azgaar bands" : "Import required");
             DrawInspectorMetric("EDEN generation", EdenCurrent ? _worldEden.GenerationID : "Not saved");
-            EditorGUILayout.LabelField("Uses SAVED geology, climate and prevailing winds. Local erosion and weathering vary continuously with material and climate; geological terracing retains its contact response. Save environmental or geological edits before rebuilding.", EditorStyles.wordWrappedLabel);
+            EditorGUILayout.LabelField("Uses SAVED geology, climate and prevailing winds. Local erosion, terrace relaxation and weathering vary continuously with material and climate. Save environmental or geological edits before rebuilding.", EditorStyles.wordWrappedLabel);
             EditorGUILayout.LabelField("EDEN calibrates built-in limestone hydraulic, sandstone wind and shale weathering responses; saved geology is unchanged.", EditorStyles.wordWrappedLabel);
             if (EdenParentKey == null)
                 EditorGUILayout.HelpBox(!RefinementCurrent ? "Complete geometric refinement first."
@@ -649,9 +649,9 @@ namespace Game.Editor.WorldEditorV2.UI
                     + "retain their geological profile; qualifying high plateau shoulders can lose "
                     + "material that is deposited onto nearby gentle summit surfaces. This native "
                     + "transfer conserves local material and shares the existing 192 m reshaping "
-                    + "allowance. Terrain terracing follows significant resistant-over-weak geological "
-                    + "contacts on steep movable land. Unbedded rock retains geology-dependent cliff "
-                    + "weathering without imposed elevation bands. It does not control summit uplift.",
+                    + "allowance. Terrain terracing relaxes steep terrain toward its neighbouring "
+                    + "surface heights, with strength influenced by geological material and climate. "
+                    + "It does not impose geological contact levels or control summit uplift.",
                     EditorStyles.wordWrappedMiniLabel);
                 var hydraulic = EditorGUILayout.Slider("Hydraulic strength", s.HydraulicStrength, 0f, 1f);
                 var wind = EditorGUILayout.Slider("Wind strength", s.WindStrength, 0f, 1f);

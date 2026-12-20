@@ -17,8 +17,6 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal const float MAX_REGOLITH_THICKNESS = 12f;
         internal const float COVER_TRANSITION = 2f;
-        private const float MIN_TERRACE_LAYER_THICKNESS = 24f;
-        private const double MIN_TERRACE_COMPETENCE_CONTRAST = .20d;
 
         /// <summary>Initial finite surface layer in metres and the two material response end members.</summary>
         internal readonly struct SurfaceSample
@@ -93,67 +91,6 @@ namespace Game.Editor.WorldEditorV2.Data
             NativeEdenErosion.Settings settings, double x, float height, double z)
             => SurfaceAt(geology, climate, settings, x, height, z, 0d).Bedrock;
 
-        private static bool TryTerraceContactTarget(
-            GeologyField geology, GeologyField.Sample sample,
-            double height, out double target)
-        {
-            target = height;
-            if (!sample.HasBedding || sample.Material.BeddingIntensity <= 0d)
-                return false;
-
-            var document = geology.Document;
-            var formation = document.GetFormation(sample.FormationID);
-            if (formation.LayerCount < 2) return false;
-
-            var province = document.GetProvince(sample.ProvinceID);
-            var cosDip = Math.Cos(province.Dip * Math.PI / 180d);
-            var coordinate = sample.StratigraphicCoordinate;
-            var period = formation.Period;
-            var bestDistance = double.PositiveInfinity;
-            var bestHeight = height;
-            double boundary = 0d;
-
-            for (var i = 0; i < formation.LayerCount; i++)
-            {
-                var upper = formation.GetLayer(i);
-                var lower = formation.GetLayer(
-                    (i + formation.LayerCount - 1) % formation.LayerCount);
-                var competenceContrast = (double)document.GetRock(upper.RockID).Competence
-                    - document.GetRock(lower.RockID).Competence;
-
-                // Only a substantial resistant bed above weaker rock
-                // can define a visible erosion bench.
-                if (upper.Thickness >= MIN_TERRACE_LAYER_THICKNESS
-                    && competenceContrast >= MIN_TERRACE_COMPETENCE_CONTRAST)
-                {
-                    var cycle = Math.Floor((coordinate - boundary) / period);
-                    var below = boundary + cycle * period;
-                    var above = below + period;
-                    var nearestContact = coordinate - below <= above - coordinate
-                        ? below : above;
-                    var candidate = height + (nearestContact - coordinate) / cosDip;
-                    var distance = Math.Abs(candidate - height);
-
-                    // Equal-distance ties select the lower elevation.
-                    if (distance < bestDistance
-                        || distance == bestDistance && candidate < bestHeight)
-                    {
-                        bestDistance = distance;
-                        bestHeight = candidate;
-                    }
-                }
-
-                boundary += upper.Thickness;
-            }
-
-            if (double.IsPositiveInfinity(bestDistance)) return false;
-
-            // Bedding determines how strongly the selected contact defines
-            // a bench; existing terrace strength still governs actual erosion.
-            target = height + (bestHeight - height) * sample.Material.BeddingIntensity;
-            return true;
-        }
-
         internal static SurfaceSample SurfaceAt(GeologyField geology, AzgaarEnvironmentalFields climate,
             NativeEdenErosion.Settings settings, double x, float height, double z, double slopeDegrees)
         {
@@ -192,21 +129,14 @@ namespace Game.Editor.WorldEditorV2.Data
             var wind = Unit(settings.WindStrength * Enhanced(material.Wind * windClimate));
             var smooth = Unit(settings.SmoothStrength * material.Weathering * weatherClimate);
             var sharpen = Unit(settings.SharpenStrength * material.Competence * sharpenClimate);
-            // Existing rock and climate controls determine terrace susceptibility.
-            // Geological contacts, rather than fixed elevation bands, define
-            // where an actual bench may be created.
+            // Geological material and climate control the strength of
+            // slope relaxation; bedding contacts never define height targets.
             var cliffSusceptibility = Unit(.65d * material.Weathering
                 + .25d * material.Fracture
                 + .10d * (1d - material.Competence));
             var terrace = Unit(settings.TerraceStrength
                 * Enhanced(cliffSusceptibility) * weatherClimate);
             var target = (double)height;
-            if (settings.TerraceStrength == 0f
-                || !TryTerraceContactTarget(geology, g, height, out target))
-            {
-                target = height;
-                terrace = 0d;
-            }
             if (!double.IsFinite(hydraulic) || !double.IsFinite(wind)
                 || !double.IsFinite(smooth) || !double.IsFinite(sharpen)
                 || !double.IsFinite(terrace) || !double.IsFinite(target))
