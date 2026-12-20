@@ -931,17 +931,95 @@ namespace Game.Editor.WorldEditorV2.Data
                         throw new InvalidOperationException("Nonfinite EDEN summit reconstruction.");
                     var delta = (double)value - h;
                     if (delta == 0d) { _summitGroup[p] = 0; continue; }
-                    _summitHeights[p] = value;
                     _summitDelta[p] = (float)delta;
-                    if (delta < 0d) SummitCutVolume -= delta * spacing * (double)spacing;
-                    else SummitFillVolume += delta * spacing * (double)spacing;
-                    _lower[p] = (float)Math.Min(_lower[p],
-                        value - Applied.MaximumLowering * _mobility[p]);
-                    _upper[p] = (float)Math.Max(_upper[p],
-                        value + Applied.MaximumRaising * _mobility[p]);
-                    if (!float.IsFinite(_lower[p]) || !float.IsFinite(_upper[p]))
-                        throw new InvalidOperationException("Invalid EDEN summit bounds.");
                 }
+            }
+
+            // Convert signed raw summit displacement to two nonnegative
+            // fields. Their minimum-cone envelopes cannot increase a proposed
+            // cut or raise, and zeros remain exact zero anchors.
+            for (var p = 0; p < n; p++)
+            {
+                var delta = _summitDelta[p];
+                _summitHeights[p] = Math.Max(0f, delta);
+                _cliffHorizontal[p] = Math.Max(0f, -delta);
+            }
+
+            // At an 8 m native grid: 1.4 m per field per cardinal edge.
+            // The signed difference of two such fields is bounded by
+            // 2 * 1.4 m / 8 m = 0.35 m/m.
+            const double maxSummitDeltaGradient = .35d;
+            var step = (float)(maxSummitDeltaGradient * spacing * .5d);
+
+            void LimitSummitDisplacement(int p, int q)
+            {
+                _summitHeights[p] = Math.Min(_summitHeights[p],
+                    _summitHeights[q] + step);
+                _cliffHorizontal[p] = Math.Min(_cliffHorizontal[p],
+                    _cliffHorizontal[q] + step);
+            }
+
+            // Exact separable L1 min-plus envelope:
+            // horizontal forward/reverse, then vertical forward/reverse.
+            // Do not smooth the base elevation or create values on zero nodes.
+            for (var z = 0; z < Side; z++)
+            {
+                if ((z & 31) == 0) _guard.Check("EDEN summit displacement X");
+                var row = z * Side;
+                for (var x = 1; x < Side; x++)
+                    LimitSummitDisplacement(row + x, row + x - 1);
+                for (var x = Side - 2; x >= 0; x--)
+                    LimitSummitDisplacement(row + x, row + x + 1);
+            }
+            for (var x = 0; x < Side; x++)
+            {
+                if ((x & 31) == 0) _guard.Check("EDEN summit displacement Z");
+                for (var z = 1; z < Side; z++)
+                {
+                    var p = z * Side + x;
+                    LimitSummitDisplacement(p, p - Side);
+                }
+                for (var z = Side - 2; z >= 0; z--)
+                {
+                    var p = z * Side + x;
+                    LimitSummitDisplacement(p, p + Side);
+                }
+            }
+
+            // Publish only the bounded displacement and rebuild the
+            // original summit envelope and volume statistics from it.
+            for (var p = 0; p < n; p++)
+            {
+                var baseline = _baseline[p];
+                var delta = _summitHeights[p] - _cliffHorizontal[p];
+                var bound = MAX_CLIFF_RESHAPE_METRES * _mobility[p];
+                var value = (float)Math.Clamp((double)baseline + delta,
+                    (double)baseline - bound, (double)baseline + bound);
+                if (!float.IsFinite(value))
+                    throw new InvalidOperationException(
+                        "Nonfinite EDEN bounded summit height.");
+
+                _summitHeights[p] = value;
+                _summitDelta[p] = value - baseline;
+                if (_summitDelta[p] == 0f)
+                {
+                    _summitGroup[p] = 0;
+                    continue;
+                }
+
+                var change = (double)_summitDelta[p];
+                if (change < 0d)
+                    SummitCutVolume -= change * spacing * (double)spacing;
+                else
+                    SummitFillVolume += change * spacing * (double)spacing;
+
+                _lower[p] = (float)Math.Min(_lower[p],
+                    value - Applied.MaximumLowering * _mobility[p]);
+                _upper[p] = (float)Math.Max(_upper[p],
+                    value + Applied.MaximumRaising * _mobility[p]);
+                if (!float.IsFinite(_lower[p]) || !float.IsFinite(_upper[p]))
+                    throw new InvalidOperationException(
+                        "Invalid bounded EDEN summit limits.");
             }
         }
 
