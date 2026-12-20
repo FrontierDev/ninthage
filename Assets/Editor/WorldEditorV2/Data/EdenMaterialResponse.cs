@@ -134,8 +134,10 @@ namespace Game.Editor.WorldEditorV2.Data
             var cliffSusceptibility = Unit(.65d * material.Weathering
                 + .25d * material.Fracture
                 + .10d * (1d - material.Competence));
+            const double TERRACE_RESPONSE_FLOOR = .5d;
             var terrace = Unit(settings.TerraceStrength
-                * Enhanced(cliffSusceptibility) * weatherClimate);
+                * (TERRACE_RESPONSE_FLOOR
+                    + (1d - TERRACE_RESPONSE_FLOOR) * Enhanced(cliffSusceptibility) * weatherClimate));
             var target = (double)height;
             if (!double.IsFinite(hydraulic) || !double.IsFinite(wind)
                 || !double.IsFinite(smooth) || !double.IsFinite(sharpen)

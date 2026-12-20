@@ -20,14 +20,18 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        // Each Terrace entry is one relaxation step; repetitions inside an entry do not accumulate.
         private static readonly Pass[] PASSES =
         {
-            new(Kernel.Terrace, repetitions: 2),
+            new(Kernel.Terrace), new(Kernel.Terrace), new(Kernel.Terrace), new(Kernel.Terrace),
+            new(Kernel.Terrace), new(Kernel.Terrace), new(Kernel.Terrace), new(Kernel.Terrace),
             new(Kernel.Wind, resolution: 257, count: 60000),
             new(Kernel.Hydraulic, resolution: 257, count: 100000),
             new(Kernel.Hydraulic, resolution: 513, count: 200000),
             new(Kernel.Hydraulic, resolution: 1025, count: 400000),
-            new(Kernel.Terrace, repetitions: 3),
+            new(Kernel.Terrace), new(Kernel.Terrace), new(Kernel.Terrace), new(Kernel.Terrace),
+            new(Kernel.Terrace), new(Kernel.Terrace), new(Kernel.Terrace), new(Kernel.Terrace),
+            new(Kernel.Terrace), new(Kernel.Terrace), new(Kernel.Terrace), new(Kernel.Terrace),
             new(Kernel.Sharpen, repetitions: 2, a: .85f, b: .7f),
             new(Kernel.Smooth, width: 1, repetitions: 2),
             new(Kernel.TerraceSoften),

@@ -645,8 +645,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 var lower = EditorGUILayout.Slider("Maximum lowering (m)", s.MaximumLowering, 0f, 64f);
                 var raise = EditorGUILayout.Slider("Maximum raising (m)", s.MaximumRaising, 0f, 64f);
                 EditorGUILayout.LabelField(
-                    "Maximum lowering/raising govern ordinary EDEN erosion. Massive rock cliffs "
-                    + "retain their geological profile; qualifying high plateau shoulders can lose "
+                    "Maximum lowering/raising govern ordinary EDEN erosion. Qualifying high plateau shoulders can lose "
                     + "material that is deposited onto nearby gentle summit surfaces. This native "
                     + "transfer conserves local material and shares the existing 192 m reshaping "
                     + "allowance. Terrain terracing relaxes steep terrain toward its neighbouring "

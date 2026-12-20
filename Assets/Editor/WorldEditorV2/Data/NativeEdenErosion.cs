@@ -36,7 +36,10 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int DISPATCH_GROUP = 4;
         internal const float MAX_CLIFF_RESHAPE_METRES = 192f;
         internal const float MAX_MARINE_DISPLACEMENT_METRES = 8f;
-        private const float CLIFF_EDGE_METRES = 32f;
+        private const float CLIFF_EDGE_METRES = 16f;
+        private const double CLIFF_RESPONSE_FLOOR = .35d;
+        private const double CLIFF_PLAYABLE_REDUCTION = .50d;
+        private const double BENCH_TERRACE_REDUCTION = .30d;
         private const float CLIFF_RADIUS_METRES = 160f;
         private const float CLIFF_FULL_METRES = 128f;
         private const float CLIFF_EDGE_FADE_METRES = 32f;
@@ -589,9 +592,10 @@ namespace Game.Editor.WorldEditorV2.Data
                         .65d * (1d - rock.Competence)
                         + .20d * rock.Weathering
                         + .15d * rock.Fracture, 0d, 1d);
+                    var response = CLIFF_RESPONSE_FLOOR + (1d - CLIFF_RESPONSE_FLOOR) * susceptibility;
                     var candidate = h + (blurred - h)
-                        * influence * susceptibility * susceptibility
-                        * (1d - .90d * _playableSurface[p]);
+                        * influence * response
+                        * (1d - CLIFF_PLAYABLE_REDUCTION * _playableSurface[p]);
 
                     var bound = MAX_CLIFF_RESHAPE_METRES * _mobility[p];
                     var seeded = (float)Math.Clamp(candidate,
@@ -1140,7 +1144,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     _hydraulicResponse[p] = (float)(Math.Clamp(
                         s.Hydraulic * hydraulicMultiplier, 0d, 1d) * keepErosion);
                     _windResponse[p] = (float)(s.Wind * keepErosion);
-                    _terraceResponse[p] = (float)(s.Terrace * keepRelaxation
+                    var keepTerrace = 1d - BENCH_TERRACE_REDUCTION * _benchProtection[p];
+                    _terraceResponse[p] = (float)(s.Terrace * keepTerrace
                         * Smooth01((riserSlope - RISER_RELAX_START_DEGREES) / RISER_RELAX_RANGE_DEGREES));
                     _smoothResponse[p] = (float)(s.Smooth * keepRelaxation);
                     _sharpenResponse[p] = (float)(s.Sharpen * sharpenKeep);
