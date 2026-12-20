@@ -792,10 +792,10 @@ namespace Game.Editor.WorldEditorV2.Data
                         == TerrainMorphology.Landform.RidgeOrSummit ? 1.10d : 1d);
             }
 
-            internal double ReceiverWeightAt(int nativeX, int nativeZ, int cellsPerMorphology, int group)
+            private double InterpolateMorphology(int nativeX, int nativeZ, int cellsPerMorphology,
+                Func<int, int, double> sample)
             {
-                if (cellsPerMorphology <= 0 || group <= 0)
-                    throw new ArgumentOutOfRangeException(nameof(cellsPerMorphology));
+                if (cellsPerMorphology <= 0) throw new ArgumentOutOfRangeException(nameof(cellsPerMorphology));
 
                 // The existing integer native->coarse lookup selects a whole 32 m cell;
                 // interpolate samples centred on the registered morphology cells instead.
@@ -809,16 +809,26 @@ namespace Game.Editor.WorldEditorV2.Data
                 var z1 = Math.Min(z0 + 1, _morphology.Depth - 1);
                 var tx = fx - x0;
                 var tz = fz - z0;
+                var top = sample(x0, z0) * (1d - tx) + sample(x1, z0) * tx;
+                var bottom = sample(x0, z1) * (1d - tx) + sample(x1, z1) * tx;
+                return top * (1d - tz) + bottom * tz;
+            }
 
-                double At(int x, int z)
+            internal double ReceiverWeightAt(int nativeX, int nativeZ, int cellsPerMorphology, int group)
+            {
+                if (group <= 0) throw new ArgumentOutOfRangeException(nameof(group));
+                return InterpolateMorphology(nativeX, nativeZ, cellsPerMorphology, (x, z) =>
                 {
                     var index = z * _morphology.Width + x;
                     return GroupAt(index) == group ? ReceiverWeight(index) : 0d;
-                }
+                });
+            }
 
-                var top = At(x0, z0) * (1d - tx) + At(x1, z0) * tx;
-                var bottom = At(x0, z1) * (1d - tx) + At(x1, z1) * tx;
-                return top * (1d - tz) + bottom * tz;
+            internal double MembershipAt(int nativeX, int nativeZ, int cellsPerMorphology, int group)
+            {
+                if (group <= 0) throw new ArgumentOutOfRangeException(nameof(group));
+                return InterpolateMorphology(nativeX, nativeZ, cellsPerMorphology,
+                    (x, z) => GroupAt(z * _morphology.Width + x) == group ? 1d : 0d);
             }
         }
 
@@ -925,13 +935,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var p = z * Side + x;
                     if (_types[p] != land || _mobility[p] == 0f) continue;
-                    var cell = Math.Min(morphology.Depth - 1, (Z + z) / k)
-                        * morphology.Width
-                        + Math.Min(morphology.Width - 1, (X + x) / k);
-                    var group = _summitRegions.GroupAt(cell);
                     var h = _baseline[p];
                     var rim = _summitRimHeight[p];
                     var distance = _summitDistance[p];
+                    var nearestGroup = _summitGroup[p];
                     double requested = 0d;
                     var budget = MAX_CLIFF_RESHAPE_METRES * _mobility[p];
                     // Original refined elevation only: uplift must not amplify its own eligibility.
@@ -941,36 +948,37 @@ namespace Game.Editor.WorldEditorV2.Data
                             (altitude - SUMMIT_ALTITUDE_START_METRES)
                             / (SUMMIT_ALTITUDE_FULL_METRES - SUMMIT_ALTITUDE_START_METRES));
 
-                    if (group == 0 && _summitGroup[p] != 0
-                        && float.IsFinite(distance) && distance < SUMMIT_DONOR_RADIUS_METRES
-                        && h >= rim - 96d && h <= rim + 16d)
+                    if (nearestGroup != 0)
                     {
-                        var donorSlope = DonorSlopeAt(x, z, spacing);
-                        var slopeGate = Smooth01((donorSlope
-                            - (SUMMIT_DONOR_SLOPE_DEGREES - SUMMIT_DONOR_SLOPE_BAND_DEGREES))
-                            / SUMMIT_DONOR_SLOPE_BAND_DEGREES);
-                        if (slopeGate > 0d)
+                        var membership = _summitRegions.MembershipAt(X + x, Z + z, k, nearestGroup);
+                        double upliftRequested = 0d, donorRequested = 0d;
+                        if (membership > 0d)
+                            upliftRequested = Math.Min(budget, SUMMIT_MAX_UPLIFT_METRES
+                                * _summitRegions.ReceiverWeightAt(X + x, Z + z, k, nearestGroup)
+                                * altitudeMultiplier);
+                        if (membership < 1d && float.IsFinite(distance) && distance < SUMMIT_DONOR_RADIUS_METRES
+                            && h >= rim - 96d && h <= rim + 16d)
                         {
-                            var wx = grid.MinX + (X + x) * (double)spacing;
-                            var wz = grid.MinZ + (Z + z) * (double)spacing;
-                            if (!_geology.TrySampleAt(wx, h, wz, out var sample))
-                                throw new InvalidOperationException(
-                                    "Saved geology does not cover movable EDEN terrain.");
-                            var rock = sample.Material;
-                            var response = Math.Clamp(.50d + .30d * (1d - rock.Competence)
-                                + .10d * rock.Weathering + .10d * rock.Fracture, 0d, 1d);
-                            requested = -Math.Min(budget, SUMMIT_MAX_CUT_METRES * response * slopeGate
-                                * altitudeMultiplier
-                                * (1d - Smooth01(distance / SUMMIT_DONOR_RADIUS_METRES)));
+                            var donorSlope = DonorSlopeAt(x, z, spacing);
+                            var slopeGate = Smooth01((donorSlope
+                                - (SUMMIT_DONOR_SLOPE_DEGREES - SUMMIT_DONOR_SLOPE_BAND_DEGREES))
+                                / SUMMIT_DONOR_SLOPE_BAND_DEGREES);
+                            if (slopeGate > 0d)
+                            {
+                                var wx = grid.MinX + (X + x) * (double)spacing;
+                                var wz = grid.MinZ + (Z + z) * (double)spacing;
+                                if (!_geology.TrySampleAt(wx, h, wz, out var sample))
+                                    throw new InvalidOperationException(
+                                        "Saved geology does not cover movable EDEN terrain.");
+                                var rock = sample.Material;
+                                var response = Math.Clamp(.50d + .30d * (1d - rock.Competence)
+                                    + .10d * rock.Weathering + .10d * rock.Fracture, 0d, 1d);
+                                donorRequested = -Math.Min(budget, SUMMIT_MAX_CUT_METRES * response * slopeGate
+                                    * altitudeMultiplier * (1d - Smooth01(distance / SUMMIT_DONOR_RADIUS_METRES)));
+                            }
                         }
-                    }
-                    else if (group != 0)
-                    {
-                        _summitGroup[p] = group;
-                        requested = Math.Min(budget,
-                            SUMMIT_MAX_UPLIFT_METRES
-                            * _summitRegions.ReceiverWeightAt(X + x, Z + z, k, group)
-                            * altitudeMultiplier);
+                        requested = membership * upliftRequested + (1d - membership) * donorRequested;
+                        _summitGroup[p] = membership > 0d ? nearestGroup : 0;
                     }
                     if (requested == 0d) { _summitGroup[p] = 0; continue; }
 
