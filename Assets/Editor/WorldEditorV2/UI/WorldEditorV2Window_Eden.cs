@@ -649,7 +649,9 @@ namespace Game.Editor.WorldEditorV2.UI
                     + "retain their geological profile; qualifying high plateau shoulders can lose "
                     + "material that is deposited onto nearby gentle summit surfaces. This native "
                     + "transfer conserves local material and shares the existing 192 m reshaping "
-                    + "allowance. Terrain terracing creates irregular elevation-based benches on steep movable land; geological layering changes erosion resistance but never defines geometric terrace levels. It does not control summit uplift.",
+                    + "allowance. Terrain terracing follows significant resistant-over-weak geological "
+                    + "contacts on steep movable land. Unbedded rock retains geology-dependent cliff "
+                    + "weathering without imposed elevation bands. It does not control summit uplift.",
                     EditorStyles.wordWrappedMiniLabel);
                 var hydraulic = EditorGUILayout.Slider("Hydraulic strength", s.HydraulicStrength, 0f, 1f);
                 var wind = EditorGUILayout.Slider("Wind strength", s.WindStrength, 0f, 1f);

@@ -278,7 +278,6 @@ namespace Game.Editor.WorldEditorV2.Data
             BuildErosionBounds();
             BuildMountainSummits();
             BuildCliffTerraces();
-            BuildTerraceWarp();
             BuildMaterialResponses();
             _phase = Phase.Ready;
             _guard.Check("EDEN region prepared");
@@ -358,41 +357,6 @@ namespace Game.Editor.WorldEditorV2.Data
                     ? h : (float)(h + Applied.MaximumRaising * amount);
                 if (!float.IsFinite(_lower[p]) || !float.IsFinite(_upper[p]))
                     throw new InvalidOperationException("Invalid EDEN bounds.");
-            }
-        }
-
-        private void BuildTerraceWarp()
-        {
-            if (Applied.TerraceStrength == 0f) return;
-
-            var grid = Input.Grid;
-            for (var j = 0; j < Side; j++)
-            {
-                if ((j & 31) == 0)
-                    _guard.Check("EDEN terrace warp");
-                var worldZ = grid.MinZ + (Z + j) * (double)grid.Spacing;
-                for (var i = 0; i < Side; i++)
-                {
-                    var p = j * Side + i;
-                    if (_types[p] != CoastlineConditionedFields.LAND
-                        || _mobility[p] <= 0f)
-                    {
-                        _cliffHorizontal[p] = 0f;
-                        continue;
-                    }
-
-                    var worldX = grid.MinX
-                        + (X + i) * (double)grid.Spacing;
-                    var broad = Math.Clamp((double)Mathf.PerlinNoise(
-                        (float)(worldX / 240d + 17.25d),
-                        (float)(worldZ / 240d + 79.75d)), 0d, 1d);
-                    var fine = Math.Clamp((double)Mathf.PerlinNoise(
-                        (float)(worldX / 90d - 31.5d),
-                        (float)(worldZ / 90d + 11.25d)), 0d, 1d);
-                    _cliffHorizontal[p] = (float)(
-                        6d * (broad - .5d)
-                        + 2d * (fine - .5d));
-                }
             }
         }
 
@@ -1089,7 +1053,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     _terraceResponse[p] = s.Terrace;
                     _smoothResponse[p] = s.Smooth;
                     _sharpenResponse[p] = (float)(s.Sharpen * sharpenKeep);
-                    _terraceTargets[p] = _cliffHeights[p];
+                    _terraceTargets[p] = s.TerraceTarget;
                     if (_surfaceAware)
                     {
                         _regolithThickness[p] = sample.Thickness;
@@ -1278,25 +1242,6 @@ namespace Game.Editor.WorldEditorV2.Data
                         : new Vector4(lo, hi, mobility, initial);
                     var strength = mobility == 0f ? 0f : _res == Side ? response[p]
                         : (float)Math.Clamp(Bilinear(response, Side, u, v), 0d, 1d);
-                    if (terrace)
-                    {
-                        // Metre-valued, current-surface terrace coordinate.
-                        // Spatial phase distortion is world-anchored and already
-                        // computed once for this region.
-                        const double terraceSpacing = 15d;
-                        var warp = (double)_cliffHorizontal[p];
-                        var phase = ((double)_native[p] + warp)
-                            / terraceSpacing;
-                        var band = Math.Floor(phase);
-                        var fraction = phase - band;
-
-                        // Continuous steps: broad benches with a bounded ramp,
-                        // no jumps at integer-band boundaries. The .28/.72
-                        // thresholds leave 56% of each band as flat shoulders.
-                        var transition = Smooth01((fraction - .28d) / .44d);
-                        var target = (band + transition) * terraceSpacing - warp;
-                        _terraceTargets[p] = (float)target;
-                    }
                     var secondary = terrace
                         ? (float)((Math.Clamp((double)_terraceTargets[p], _lower[p], _upper[p])
                             - _heightOrigin) / _heightScale)
