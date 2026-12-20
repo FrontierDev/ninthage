@@ -48,6 +48,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float SUMMIT_NEAR_DROP_METRES = 16f;
         private const float SUMMIT_BROAD_SLOPE_DEGREES = 24f;
         private const float SUMMIT_DONOR_SLOPE_DEGREES = 18f;
+        private const float SUMMIT_DONOR_SLOPE_BAND_DEGREES = 8f;
         private const float SUMMIT_MIN_RELIEF_METRES = 96f;
         private const float SUMMIT_DONOR_RADIUS_METRES = 160f;
         private const float SUMMIT_MAX_CUT_METRES = 80f;
@@ -942,21 +943,26 @@ namespace Game.Editor.WorldEditorV2.Data
 
                     if (group == 0 && _summitGroup[p] != 0
                         && float.IsFinite(distance) && distance < SUMMIT_DONOR_RADIUS_METRES
-                        && h >= rim - 96d && h <= rim + 16d
-                        && EdenMaterialResponse.NativeSlopeAt(
-                            _baseline, Side, x, z, spacing) >= SUMMIT_DONOR_SLOPE_DEGREES)
+                        && h >= rim - 96d && h <= rim + 16d)
                     {
-                        var wx = grid.MinX + (X + x) * (double)spacing;
-                        var wz = grid.MinZ + (Z + z) * (double)spacing;
-                        if (!_geology.TrySampleAt(wx, h, wz, out var sample))
-                            throw new InvalidOperationException(
-                                "Saved geology does not cover movable EDEN terrain.");
-                        var rock = sample.Material;
-                        var response = Math.Clamp(.50d + .30d * (1d - rock.Competence)
-                            + .10d * rock.Weathering + .10d * rock.Fracture, 0d, 1d);
-                        requested = -Math.Min(budget, SUMMIT_MAX_CUT_METRES * response
-                            * altitudeMultiplier
-                            * (1d - Smooth01(distance / SUMMIT_DONOR_RADIUS_METRES)));
+                        var donorSlope = DonorSlopeAt(x, z, spacing);
+                        var slopeGate = Smooth01((donorSlope
+                            - (SUMMIT_DONOR_SLOPE_DEGREES - SUMMIT_DONOR_SLOPE_BAND_DEGREES))
+                            / SUMMIT_DONOR_SLOPE_BAND_DEGREES);
+                        if (slopeGate > 0d)
+                        {
+                            var wx = grid.MinX + (X + x) * (double)spacing;
+                            var wz = grid.MinZ + (Z + z) * (double)spacing;
+                            if (!_geology.TrySampleAt(wx, h, wz, out var sample))
+                                throw new InvalidOperationException(
+                                    "Saved geology does not cover movable EDEN terrain.");
+                            var rock = sample.Material;
+                            var response = Math.Clamp(.50d + .30d * (1d - rock.Competence)
+                                + .10d * rock.Weathering + .10d * rock.Fracture, 0d, 1d);
+                            requested = -Math.Min(budget, SUMMIT_MAX_CUT_METRES * response * slopeGate
+                                * altitudeMultiplier
+                                * (1d - Smooth01(distance / SUMMIT_DONOR_RADIUS_METRES)));
+                        }
                     }
                     else if (group != 0)
                     {
@@ -1064,6 +1070,22 @@ namespace Game.Editor.WorldEditorV2.Data
                     throw new InvalidOperationException(
                         "Invalid bounded EDEN summit limits.");
             }
+        }
+
+        private double DonorSlopeAt(int x, int z, int spacing)
+        {
+            double sum = 0d;
+            var count = 0;
+            for (var dz = -1; dz <= 1; dz++)
+            for (var dx = -1; dx <= 1; dx++)
+            {
+                var sx = x + dx;
+                var sz = z + dz;
+                if ((uint)sx >= (uint)Side || (uint)sz >= (uint)Side) continue;
+                sum += EdenMaterialResponse.NativeSlopeAt(_baseline, Side, sx, sz, spacing);
+                count++;
+            }
+            return count > 0 ? sum / count : 0d;
         }
 
         private void BuildBenchProtection()
