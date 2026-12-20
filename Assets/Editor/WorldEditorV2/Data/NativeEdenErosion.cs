@@ -49,6 +49,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float SUMMIT_BROAD_SLOPE_DEGREES = 24f;
         private const float SUMMIT_DONOR_SLOPE_DEGREES = 18f;
         private const float SUMMIT_DONOR_SLOPE_BAND_DEGREES = 8f;
+        private const float SUMMIT_CREST_ROUND_METRES = 16f;
         private const float SUMMIT_MIN_RELIEF_METRES = 96f;
         private const float SUMMIT_DONOR_RADIUS_METRES = 160f;
         private const float SUMMIT_MAX_CUT_METRES = 80f;
@@ -59,7 +60,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float SUMMIT_HYDRAULIC_RAMP_METRES = 48f;
         private const float SUMMIT_HYDRAULIC_BONUS = .5f;
         private const float BENCH_COLLAR_METRES = 32f;
-        private const float BENCH_BOUND_REDUCTION = .90f;
+        private const float BENCH_BOUND_REDUCTION = 0f;
         private const float RISER_RELAX_START_DEGREES = 36f;
         private const float RISER_RELAX_RANGE_DEGREES = 14f;
         internal int X { get; private set; }
@@ -71,7 +72,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal int CreatedBuffers { get; private set; }
         internal long GpuBytes { get; private set; }
         internal bool SynchronizationFailed { get; private set; }
-        internal string ProgressText => _phase == Phase.Idle || _phase == Phase.Ready ? _phase.ToString()
+        internal string ProgressText => _phase == Phase.Idle || _phase == Phase.Ready || _passes.Length == 0 ? _phase.ToString()
             : $"Pass {_passIndex + 1}/{_passes.Length}: {_passes[Math.Min(_passIndex, _passes.Length - 1)].Operation}, {_res} samples, {_done}/{_work}; {_watch.Elapsed.TotalSeconds:F1}s";
         internal string DiagnosticReport { get; private set; }
         private enum Phase { Idle, Ready, PreparePass, Dispatch, ProjectPass, Complete }
@@ -786,7 +787,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     Math.Min(z - g.MinZ, g.MaxZ - z));
                 var radius = .5d * Math.Min(g.MaxX - g.MinX, g.MaxZ - g.MinZ);
                 var depth = Math.Clamp(inset / Math.Max(1d, radius), 0d, 1d);
-                var crest = Smooth01(depth);
+                var crest = 1.0d;
                 return crest
                     * (_morphology.GetCell(index).Kind
                         == TerrainMorphology.Landform.RidgeOrSummit ? 1.10d : 1d);
@@ -1007,41 +1008,84 @@ namespace Game.Editor.WorldEditorV2.Data
             // Limit the NEW displacement, not the underlying terrain slope.
             const double maxSummitDeltaGradient = 2.50d;
             var step = (float)(maxSummitDeltaGradient * spacing * .5d);
+            var diagonalStep = (float)(step * Math.Sqrt(2d));
+            var roundRadius = Math.Max(1, (int)Math.Round(SUMMIT_CREST_ROUND_METRES / spacing));
 
-            void LimitSummitDisplacement(int p, int q)
+            void RelaxDisplacement(float[] f, int p, int q, float cost)
             {
-                _summitHeights[p] = Math.Min(_summitHeights[p],
-                    _summitHeights[q] + step);
-                _cliffHorizontal[p] = Math.Min(_cliffHorizontal[p],
-                    _cliffHorizontal[q] + step);
+                f[p] = Math.Min(f[p], f[q] + cost);
             }
 
-            // Exact separable L1 min-plus envelope:
-            // horizontal forward/reverse, then vertical forward/reverse.
+            // Octagonal chamfer min-plus envelope (direction-independent slope).
             // Do not smooth the base elevation or create values on zero nodes.
-            for (var z = 0; z < Side; z++)
+            void LimitSummitDisplacement(float[] f)
             {
-                if ((z & 31) == 0) _guard.Check("EDEN summit displacement X");
-                var row = z * Side;
-                for (var x = 1; x < Side; x++)
-                    LimitSummitDisplacement(row + x, row + x - 1);
-                for (var x = Side - 2; x >= 0; x--)
-                    LimitSummitDisplacement(row + x, row + x + 1);
+                for (var z = 0; z < Side; z++)
+                {
+                    if ((z & 31) == 0) _guard.Check("EDEN summit displacement");
+                    for (var x = 0; x < Side; x++)
+                    {
+                        var p = z * Side + x;
+                        if (x > 0) RelaxDisplacement(f, p, p - 1, step);
+                        if (z > 0)
+                        {
+                            RelaxDisplacement(f, p, p - Side, step);
+                            if (x > 0) RelaxDisplacement(f, p, p - Side - 1, diagonalStep);
+                            if (x + 1 < Side) RelaxDisplacement(f, p, p - Side + 1, diagonalStep);
+                        }
+                    }
+                }
+                for (var z = Side - 1; z >= 0; z--)
+                {
+                    if ((z & 31) == 0) _guard.Check("EDEN summit displacement");
+                    for (var x = Side - 1; x >= 0; x--)
+                    {
+                        var p = z * Side + x;
+                        if (x + 1 < Side) RelaxDisplacement(f, p, p + 1, step);
+                        if (z + 1 < Side)
+                        {
+                            RelaxDisplacement(f, p, p + Side, step);
+                            if (x + 1 < Side) RelaxDisplacement(f, p, p + Side + 1, diagonalStep);
+                            if (x > 0) RelaxDisplacement(f, p, p + Side - 1, diagonalStep);
+                        }
+                    }
+                }
             }
-            for (var x = 0; x < Side; x++)
+
+            void BoxMean(float[] source, float[] target, bool horizontal)
             {
-                if ((x & 31) == 0) _guard.Check("EDEN summit displacement Z");
-                for (var z = 1; z < Side; z++)
+                for (var z = 0; z < Side; z++)
                 {
-                    var p = z * Side + x;
-                    LimitSummitDisplacement(p, p - Side);
-                }
-                for (var z = Side - 2; z >= 0; z--)
-                {
-                    var p = z * Side + x;
-                    LimitSummitDisplacement(p, p + Side);
+                    if ((z & 31) == 0) _guard.Check("EDEN summit crest rounding");
+                    for (var x = 0; x < Side; x++)
+                    {
+                        var lo = Math.Max(0, (horizontal ? x : z) - roundRadius);
+                        var hi = Math.Min(Side - 1, (horizontal ? x : z) + roundRadius);
+                        double sum = 0d;
+                        for (var q = lo; q <= hi; q++)
+                            sum += horizontal ? source[z * Side + q] : source[q * Side + x];
+                        target[z * Side + x] = (float)(sum / (hi - lo + 1));
+                    }
                 }
             }
+
+            // Round convex crests: the minimum of an s-Lipschitz field and its
+            // (also s-Lipschitz) box mean keeps the gradient cap and exact zeros.
+            void RoundSummitCrests(float[] f)
+            {
+                Array.Copy(f, _summitDistance, n);
+                for (var pass = 0; pass < 2; pass++)
+                {
+                    BoxMean(_summitDistance, _summitRimHeight, true);
+                    BoxMean(_summitRimHeight, _summitDistance, false);
+                }
+                for (var p = 0; p < n; p++) f[p] = Math.Min(f[p], _summitDistance[p]);
+            }
+
+            LimitSummitDisplacement(_summitHeights);
+            LimitSummitDisplacement(_cliffHorizontal);
+            RoundSummitCrests(_summitHeights);
+            RoundSummitCrests(_cliffHorizontal);
 
             // Publish only the bounded displacement and rebuild the
             // original summit envelope and volume statistics from it.
