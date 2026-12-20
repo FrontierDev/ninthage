@@ -278,6 +278,7 @@ namespace Game.Editor.WorldEditorV2.Data
             BuildErosionBounds();
             BuildMountainSummits();
             BuildCliffTerraces();
+            BuildTerraceWarp();
             BuildMaterialResponses();
             _phase = Phase.Ready;
             _guard.Check("EDEN region prepared");
@@ -357,6 +358,41 @@ namespace Game.Editor.WorldEditorV2.Data
                     ? h : (float)(h + Applied.MaximumRaising * amount);
                 if (!float.IsFinite(_lower[p]) || !float.IsFinite(_upper[p]))
                     throw new InvalidOperationException("Invalid EDEN bounds.");
+            }
+        }
+
+        private void BuildTerraceWarp()
+        {
+            if (Applied.TerraceStrength == 0f) return;
+
+            var grid = Input.Grid;
+            for (var j = 0; j < Side; j++)
+            {
+                if ((j & 31) == 0)
+                    _guard.Check("EDEN terrace warp");
+                var worldZ = grid.MinZ + (Z + j) * (double)grid.Spacing;
+                for (var i = 0; i < Side; i++)
+                {
+                    var p = j * Side + i;
+                    if (_types[p] != CoastlineConditionedFields.LAND
+                        || _mobility[p] <= 0f)
+                    {
+                        _cliffHorizontal[p] = 0f;
+                        continue;
+                    }
+
+                    var worldX = grid.MinX
+                        + (X + i) * (double)grid.Spacing;
+                    var broad = Math.Clamp((double)Mathf.PerlinNoise(
+                        (float)(worldX / 240d + 17.25d),
+                        (float)(worldZ / 240d + 79.75d)), 0d, 1d);
+                    var fine = Math.Clamp((double)Mathf.PerlinNoise(
+                        (float)(worldX / 90d - 31.5d),
+                        (float)(worldZ / 90d + 11.25d)), 0d, 1d);
+                    _cliffHorizontal[p] = (float)(
+                        6d * (broad - .5d)
+                        + 2d * (fine - .5d));
+                }
             }
         }
 
@@ -1166,40 +1202,22 @@ namespace Game.Editor.WorldEditorV2.Data
                         : (float)Math.Clamp(Bilinear(response, Side, u, v), 0d, 1d);
                     if (terrace)
                     {
-                        // The terrace kernel already enforces native resolution,
-                        // so p, i and j index the current full-resolution surface.
-                        var sum = 4d * _native[p];
-                        var weight = 4d;
-                        if (mobility > 0f)
-                        {
-                            if (i > 0 && _types[p - 1] == CoastlineConditionedFields.LAND
-                                && _mobility[p - 1] > 0f)
-                            {
-                                sum += _native[p - 1];
-                                weight++;
-                            }
-                            if (i + 1 < Side
-                                && _types[p + 1] == CoastlineConditionedFields.LAND
-                                && _mobility[p + 1] > 0f)
-                            {
-                                sum += _native[p + 1];
-                                weight++;
-                            }
-                            if (j > 0 && _types[p - Side] == CoastlineConditionedFields.LAND
-                                && _mobility[p - Side] > 0f)
-                            {
-                                sum += _native[p - Side];
-                                weight++;
-                            }
-                            if (j + 1 < Side
-                                && _types[p + Side] == CoastlineConditionedFields.LAND
-                                && _mobility[p + Side] > 0f)
-                            {
-                                sum += _native[p + Side];
-                                weight++;
-                            }
-                        }
-                        _terraceTargets[p] = (float)(sum / weight);
+                        // Metre-valued, current-surface terrace coordinate.
+                        // Spatial phase distortion is world-anchored and already
+                        // computed once for this region.
+                        const double terraceSpacing = 15d;
+                        var warp = (double)_cliffHorizontal[p];
+                        var phase = ((double)_native[p] + warp)
+                            / terraceSpacing;
+                        var band = Math.Floor(phase);
+                        var fraction = phase - band;
+
+                        // Continuous steps: broad benches with a bounded ramp,
+                        // no jumps at integer-band boundaries. The .28/.72
+                        // thresholds leave 56% of each band as flat shoulders.
+                        var transition = Smooth01((fraction - .28d) / .44d);
+                        var target = (band + transition) * terraceSpacing - warp;
+                        _terraceTargets[p] = (float)target;
                     }
                     var secondary = terrace
                         ? (float)((Math.Clamp((double)_terraceTargets[p], _lower[p], _upper[p])

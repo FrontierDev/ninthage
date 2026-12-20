@@ -68,6 +68,12 @@ float Perlin(float2 UV)
     return Out;
 }
 
+float Hash01(float2 value)
+{
+    return frac(sin(dot(value, float2(127.1, 311.7)))
+        * 43758.5453);
+}
+
 // Returns float3(gradientX, gradientY, height).
 float3 CalculateHeightAndGradient(float posX, float posY)
 {
@@ -168,6 +174,18 @@ void ParticlesCore(uint3 id)
     if (id.x >= (uint)_ParticleCount) return;
     int radius = _Wind != 0 ? 2 : 3;
     float2 pos = (float2)_Starts[id.x];
+    if (_Wind == 0)
+    {
+        // CPU starts remain integer nodes; give hydraulic droplets
+        // stable independent positions within those selected cells.
+        float2 key = pos + float2(
+            (float)id.x * 0.75487766,
+            (float)id.x * 0.56984029);
+        float2 jitter = float2(
+            Hash01(key + float2(11.0, 53.0)),
+            Hash01(key + float2(97.0, 29.0)));
+        pos += 0.15 + 0.70 * jitter;
+    }
     if (!Safe(pos, radius)) return;
     float2 dir = 0.0;
     float speed = 1.0, fluid = 1.0, sediment = 0.0;
@@ -190,7 +208,39 @@ void ParticlesCore(uint3 id)
                 float2(wp.x * 4.0 + 5000.0, wp.y * 4.0))) - 0.5);
             force = -along * (travel + lateral * across);
         }
-        dir = dir * 0.05 - force * 0.95;
+        if (_Wind == 0)
+        {
+            // Terrain gradient is in normalised-height units.
+            // Normalise before mixing with previous unit motion.
+            float2 downhill = -force;
+            float gradientLength = length(downhill);
+            if (gradientLength > 1e-6)
+            {
+                downhill /= gradientLength;
+
+                // World-anchored, bounded sideways drift: no
+                // per-window/random per-step phase discontinuities.
+                float2 worldCell = pos + _WorldOrigin / _Spacing;
+                float lateral = 0.40 * (
+                    saturate(Perlin(
+                        worldCell * 1.5 + float2(17.0, 83.0)))
+                    - 0.5);
+                float2 across = float2(-downhill.y, downhill.x);
+                float2 desired = normalize(downhill + lateral * across);
+                dir = 0.20 * dir + 0.80 * desired;
+            }
+            else
+            {
+                // Preserve inertia on level samples rather than
+                // inventing a downhill direction.
+                dir *= 0.20;
+            }
+        }
+        else
+        {
+            // Preserve the previous wind trajectory byte-for-byte.
+            dir = dir * 0.05 - force * 0.95;
+        }
         dir /= max(0.01, length(dir));
         float2 next = pos + dir;
         if (all(dir == 0.0) || !Safe(next, radius)) break;
