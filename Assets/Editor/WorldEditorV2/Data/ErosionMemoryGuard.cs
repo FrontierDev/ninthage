@@ -10,7 +10,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const string SAFETY_FAULT = "NinthAge.WorldEditorV2.ErosionSafetyFault";
         internal const long MIB = 1024L * 1024L;
         internal const long GIB = 1024L * MIB;
-        internal const long MIN_COMMIT = 4 * GIB;
+        internal const long MIN_COMMIT = 1 * GIB;
         internal const long MAX_GROWTH = GIB;
         internal const long RESERVE = 512 * MIB;
         internal const long MAX_WORKSPACE = 320 * MIB;
@@ -131,7 +131,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (workspaceBytes < 0 || workspaceBytes > MAX_WORKSPACE
                     || gpuBytes < 0 || gpuBytes > gpuLimit
                     || (gpuBytes > 0 && !SystemInfo.supportsComputeShaders)
-                    || Last.Headroom < MIN_COMMIT + RESERVE)
+                    || Last.Headroom < MIN_COMMIT + RESERVE + workspaceBytes)
                     throw new InvalidOperationException(
                         "Erosion memory admission refused. " + Report());
             }
