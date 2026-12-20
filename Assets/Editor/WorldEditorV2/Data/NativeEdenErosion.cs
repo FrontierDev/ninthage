@@ -47,7 +47,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float SUMMIT_BROAD_SLOPE_DEGREES = 24f;
         private const float SUMMIT_DONOR_SLOPE_DEGREES = 18f;
         private const float SUMMIT_DONOR_SLOPE_BAND_DEGREES = 8f;
-        private const float SUMMIT_SMOOTH_METRES = 128f; // Gaussian sigma of the summit displacement
+        private const float SUMMIT_SMOOTH_METRES = 96f; // Gaussian sigma of the summit displacement
+        private const float SUMMIT_NET_UPLIFT_RATIO = 3f; // uplift volume may be up to 3x the donor volume
         private const float SUMMIT_MIN_RELIEF_METRES = 96f;
         private const float SUMMIT_DONOR_RADIUS_METRES = 160f;
         private const float SUMMIT_MAX_CUT_METRES = 80f;
@@ -57,8 +58,10 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float SUMMIT_ALTITUDE_FULL_METRES = 1024f;
         private const float SUMMIT_HYDRAULIC_RAMP_METRES = 48f;
         private const float SUMMIT_HYDRAULIC_BONUS = .5f;
-        private const float BENCH_COLLAR_METRES = 32f;
-        private const float BENCH_BOUND_REDUCTION = 0f;
+        private const float BENCH_COLLAR_METRES = 64f;
+        private const float BENCH_BOUND_REDUCTION = .90f;
+        private const float BENCH_EROSION_REDUCTION = .95f;
+        private const float BENCH_RELAXATION_REDUCTION = .95f;
         private const float RISER_RELAX_START_DEGREES = 36f;
         private const float RISER_RELAX_RANGE_DEGREES = 14f;
         internal int X { get; private set; }
@@ -965,10 +968,11 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 if (owner[i] == 0 || _summitField[i] == 0f) continue;
                 var (p, nn) = totals[owner[i]];
-                var transfer = Math.Min(p, nn);
+                var upliftVolume = Math.Min(p, SUMMIT_NET_UPLIFT_RATIO * nn);
+                var cutVolume = Math.Min(nn, upliftVolume);
                 _summitField[i] = (float)(_summitField[i] * (_summitField[i] > 0f
-                    ? p > 0d ? transfer / p : 1d
-                    : nn > 0d ? transfer / nn : 1d));
+                    ? p > 0d ? upliftVolume / p : 1d
+                    : nn > 0d ? cutVolume / nn : 1d));
             }
 
             var sigma = SUMMIT_SMOOTH_METRES / cellSize;
@@ -1116,8 +1120,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     var s = sample.Bedrock;
                     // Existing geological and climate differences remain authoritative.
                     // This reduces erosion of broad gameplay surfaces without freezing them.
-                    var keepErosion = 1d - .80d * _benchProtection[p];
-                    var keepRelaxation = 1d - .85d * _benchProtection[p];
+                    var keepErosion = 1d - BENCH_EROSION_REDUCTION * _benchProtection[p];
+                    var keepRelaxation = 1d - BENCH_RELAXATION_REDUCTION * _benchProtection[p];
                     var riserSlope = EdenMaterialResponse.NativeSlopeAt(_cliffHeights, Side, i, j, grid.Spacing);
                     // Summit uplift is created BEFORE EDEN, so its exposed slopes
                     // need stronger hydraulic weathering and less peak sharpening.
