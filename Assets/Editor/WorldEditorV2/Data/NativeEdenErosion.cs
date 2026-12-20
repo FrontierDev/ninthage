@@ -57,6 +57,10 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float SUMMIT_ALTITUDE_FULL_METRES = 1024f;
         private const float SUMMIT_HYDRAULIC_RAMP_METRES = 48f;
         private const float SUMMIT_HYDRAULIC_BONUS = .5f;
+        private const float BENCH_COLLAR_METRES = 32f;
+        private const float BENCH_BOUND_REDUCTION = .90f;
+        private const float RISER_RELAX_START_DEGREES = 36f;
+        private const float RISER_RELAX_RANGE_DEGREES = 14f;
         internal int X { get; private set; }
         internal int Z { get; private set; }
         internal readonly int Side;
@@ -86,7 +90,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private ComputeBuffer _surfaceResponseBuffer;
         private float[] _hydraulicResponse, _windResponse, _terraceResponse, _smoothResponse, _sharpenResponse, _terraceTargets;
         private float[] _terraceInfluence;
-        private float[] _playableSurface;
+        private float[] _playableSurface, _benchProtection;
         private Vector2[] _response;
         private ComputeBuffer _responseBuffer;
         private ComputeBuffer _marineFluxBuffer;
@@ -220,7 +224,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 _hydraulicResponse = new float[n]; _windResponse = new float[n]; _terraceResponse = new float[n];
                 _smoothResponse = new float[n]; _sharpenResponse = new float[n]; _terraceTargets = new float[n];
                 _terraceInfluence = new float[n];
-                _playableSurface = new float[n];
+                _playableSurface = new float[n]; _benchProtection = new float[n];
                 _cachedResponses = new EdenMaterialResponse.SurfaceSample[n];
                 _nextResponses = new EdenMaterialResponse.SurfaceSample[n];
                 _cliffHorizontal = new float[n];
@@ -281,6 +285,7 @@ namespace Game.Editor.WorldEditorV2.Data
             BuildMountainSummits();
             BuildPlayableSurfaceMask();
             BuildCliffTerraces();
+            BuildBenchProtection();
             BuildMaterialResponses();
             _phase = Phase.Ready;
             _guard.Check("EDEN region prepared");
@@ -1061,6 +1066,68 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        private void BuildBenchProtection()
+        {
+            var land = CoastlineConditionedFields.LAND;
+            var spacing = Input.Grid.Spacing;
+            var axis = spacing / BENCH_COLLAR_METRES;
+            var diagonal = (float)(spacing * Math.Sqrt(2d) / BENCH_COLLAR_METRES);
+            for (var p = 0; p < _benchProtection.Length; p++)
+                _benchProtection[p] = _types[p] == land && _mobility[p] > 0f ? _playableSurface[p] : 0f;
+
+            for (var z = 0; z < Side; z++)
+            {
+                if ((z & 31) == 0) _guard.Check("EDEN bench protection");
+                for (var x = 0; x < Side; x++)
+                {
+                    var p = z * Side + x;
+                    if (_types[p] != land || _mobility[p] <= 0f) continue;
+                    var v = _benchProtection[p];
+                    if (x > 0) v = BenchSpread(v, p - 1, axis);
+                    if (z > 0)
+                    {
+                        v = BenchSpread(v, p - Side, axis);
+                        if (x > 0) v = BenchSpread(v, p - Side - 1, diagonal);
+                        if (x + 1 < Side) v = BenchSpread(v, p - Side + 1, diagonal);
+                    }
+                    _benchProtection[p] = v;
+                }
+            }
+            for (var z = Side - 1; z >= 0; z--)
+            {
+                if ((z & 31) == 0) _guard.Check("EDEN bench protection");
+                for (var x = Side - 1; x >= 0; x--)
+                {
+                    var p = z * Side + x;
+                    if (_types[p] != land || _mobility[p] <= 0f) continue;
+                    var v = _benchProtection[p];
+                    if (x + 1 < Side) v = BenchSpread(v, p + 1, axis);
+                    if (z + 1 < Side)
+                    {
+                        v = BenchSpread(v, p + Side, axis);
+                        if (x + 1 < Side) v = BenchSpread(v, p + Side + 1, diagonal);
+                        if (x > 0) v = BenchSpread(v, p + Side - 1, diagonal);
+                    }
+                    _benchProtection[p] = v;
+                }
+            }
+
+            for (var p = 0; p < _benchProtection.Length; p++)
+            {
+                if (_mobility[p] <= 0f || _benchProtection[p] <= 0f) continue;
+                var room = 1d - BENCH_BOUND_REDUCTION * _benchProtection[p];
+                double centre = _cliffHeights[p];
+                _lower[p] = (float)(centre - (centre - _lower[p]) * room);
+                _upper[p] = (float)(centre + (_upper[p] - centre) * room);
+            }
+        }
+
+        private float BenchSpread(float own, int neighbour, float decay)
+        {
+            if (_types[neighbour] != CoastlineConditionedFields.LAND || _mobility[neighbour] <= 0f) return own;
+            return Math.Max(own, _benchProtection[neighbour] - decay);
+        }
+
         private void BuildMaterialResponses()
         {
             var grid = Input.Grid;
@@ -1109,8 +1176,9 @@ namespace Game.Editor.WorldEditorV2.Data
                     var s = sample.Bedrock;
                     // Existing geological and climate differences remain authoritative.
                     // This reduces erosion of broad gameplay surfaces without freezing them.
-                    var keepErosion = 1d - .80d * _playableSurface[p];
-                    var keepRelaxation = 1d - .85d * _playableSurface[p];
+                    var keepErosion = 1d - .80d * _benchProtection[p];
+                    var keepRelaxation = 1d - .85d * _benchProtection[p];
+                    var riserSlope = EdenMaterialResponse.NativeSlopeAt(_cliffHeights, Side, i, j, grid.Spacing);
                     // Summit uplift is created BEFORE EDEN, so its exposed slopes
                     // need stronger hydraulic weathering and less peak sharpening.
                     // This never turns a zero material response into a nonzero one.
@@ -1128,7 +1196,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     _hydraulicResponse[p] = (float)(Math.Clamp(
                         s.Hydraulic * hydraulicMultiplier, 0d, 1d) * keepErosion);
                     _windResponse[p] = (float)(s.Wind * keepErosion);
-                    _terraceResponse[p] = (float)(s.Terrace * keepRelaxation);
+                    _terraceResponse[p] = (float)(s.Terrace * keepRelaxation
+                        * Smooth01((riserSlope - RISER_RELAX_START_DEGREES) / RISER_RELAX_RANGE_DEGREES));
                     _smoothResponse[p] = (float)(s.Smooth * keepRelaxation);
                     _sharpenResponse[p] = (float)(s.Sharpen * sharpenKeep);
                     _terraceTargets[p] = _cliffHeights[p];
@@ -1752,7 +1821,7 @@ namespace Game.Editor.WorldEditorV2.Data
             _rules = null; _starts = null; _intSync = null;
             _response = null; _hydraulicResponse = _windResponse = _terraceResponse = _smoothResponse = _sharpenResponse = _terraceTargets = null;
             _terraceInfluence = null;
-            _playableSurface = null;
+            _playableSurface = _benchProtection = null;
             _surfaceResponse = null;
             _regolithThickness = _soilHydraulic = _soilWind = _soilSmooth = null;
             _cachedResponses = _nextResponses = null; _cachedValid = _nextValid = null;
