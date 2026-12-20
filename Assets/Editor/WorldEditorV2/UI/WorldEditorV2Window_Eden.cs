@@ -649,11 +649,11 @@ namespace Game.Editor.WorldEditorV2.UI
                     + "retain their geological profile; qualifying high plateau shoulders can lose "
                     + "material that is deposited onto nearby gentle summit surfaces. This native "
                     + "transfer conserves local material and shares the existing 192 m reshaping "
-                    + "allowance. Geological Terrace strength does not control summit uplift.",
+                    + "allowance. Cliff weathering relaxes steep terrain using local surface slopes and material resistance; it does not control separate summit uplift or construct geological layer steps.",
                     EditorStyles.wordWrappedMiniLabel);
                 var hydraulic = EditorGUILayout.Slider("Hydraulic strength", s.HydraulicStrength, 0f, 1f);
                 var wind = EditorGUILayout.Slider("Wind strength", s.WindStrength, 0f, 1f);
-                var terrace = EditorGUILayout.Slider("Terrace strength", s.TerraceStrength, 0f, 1f);
+                var terrace = EditorGUILayout.Slider("Cliff weathering", s.TerraceStrength, 0f, 1f);
                 var smooth = EditorGUILayout.Slider("Weathering / smooth", s.SmoothStrength, 0f, 1f);
                 var sharpen = EditorGUILayout.Slider("Sharpen strength", s.SharpenStrength, 0f, 1f);
                 var marine = EditorGUILayout.Slider("Marine erosion strength", s.MarineStrength, 0f, 1f);
@@ -686,7 +686,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         if (GUILayout.Button("Retry disk admission")) CheckEdenAdmission(_worldRefinement, layout);
                     EdenErosionSequence.Workload(_edenDraft.Solver.ParticlePercent, out var particles, out var dispatches);
                     DrawInspectorMetric("Upper-bound workload", $"{checked(particles * layout.Count):N0} particles; {checked(dispatches * layout.Count):N0} dispatches");
-                    DrawInspectorMetric("Sequence", "Terrace ×2, wind, hydraulic 257/513/1025, terrace ×3, sharpen ×2, edge-preserving weathering ×2, local terrace softening, marine ×4.");
+                    DrawInspectorMetric("Sequence", "Cliff relaxation ×2, wind, hydraulic 257/513/1025, cliff relaxation ×3, sharpen ×2, edge-preserving weathering ×2, local softening, marine ×4.");
                 }
                 catch (Exception e) { EditorGUILayout.HelpBox(e.Message, MessageType.Warning); }
             }
@@ -755,7 +755,7 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 var applied = _worldEden.Applied;
                 var s = applied.Solver;
-                DrawInspectorMetric("Applied settings", $"Seed {s.Seed}; {s.ParticlePercent}%; lower / raise {s.MaximumLowering:F1} / {s.MaximumRaising:F1} m; hydraulic / wind / terrace / smooth / sharpen / marine {s.HydraulicStrength:F2} / {s.WindStrength:F2} / {s.TerraceStrength:F2} / {s.SmoothStrength:F2} / {s.SharpenStrength:F2} / {s.MarineStrength:F2}");
+                DrawInspectorMetric("Applied settings", $"Seed {s.Seed}; {s.ParticlePercent}%; lower / raise {s.MaximumLowering:F1} / {s.MaximumRaising:F1} m; hydraulic / wind / cliff weathering / smooth / sharpen / marine {s.HydraulicStrength:F2} / {s.WindStrength:F2} / {s.TerraceStrength:F2} / {s.SmoothStrength:F2} / {s.SharpenStrength:F2} / {s.MarineStrength:F2}");
                 _showEdenResult = GUILayout.Toolbar(_showEdenResult ? 1 : 0, new[] { "Refined input", "EDEN result" }) == 1;
                 using (new EditorGUI.DisabledScope(IsBusy || _edenSelection < 0))
                     if (GUILayout.Button("Inspect selected area in 3D"))

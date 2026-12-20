@@ -40,7 +40,6 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float CLIFF_RADIUS_METRES = 160f;
         private const float CLIFF_FULL_METRES = 128f;
         private const float CLIFF_EDGE_FADE_METRES = 32f;
-        private const float CLIFF_CONTACT_CAPTURE_METRES = 18f;
         private const float ROCK_SPIKE_PROBE_METRES = 48f;
         private const float SANDSTONE_SPIKE_PROMINENCE_METRES = 24f;
         private const float VOLCANIC_SPIKE_PROMINENCE_METRES = 40f;
@@ -520,16 +519,6 @@ namespace Game.Editor.WorldEditorV2.Data
                     var candidate = h + (blurred - h)
                         * influence * susceptibility * susceptibility;
 
-                    if (geology.HasBedding)
-                    {
-                        var contact = EdenMaterialResponse.At(_geology, _climate,
-                            Applied, wx, (float)candidate, wz);
-                        var offset = (double)contact.TerraceTarget - candidate;
-                        if (contact.Terrace > 0f
-                            && Math.Abs(offset) <= CLIFF_CONTACT_CAPTURE_METRES)
-                            candidate += offset * contact.Terrace * spatial;
-                    }
-
                     var bound = MAX_CLIFF_RESHAPE_METRES * _mobility[p];
                     var seeded = (float)Math.Clamp(candidate,
                         _baseline[p] - bound, _baseline[p] + bound);
@@ -986,7 +975,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     _terraceResponse[p] = s.Terrace;
                     _smoothResponse[p] = s.Smooth;
                     _sharpenResponse[p] = (float)(s.Sharpen * sharpenKeep);
-                    _terraceTargets[p] = s.TerraceTarget;
+                    _terraceTargets[p] = _cliffHeights[p];
                     if (_surfaceAware)
                     {
                         _regolithThickness[p] = sample.Thickness;
@@ -1175,6 +1164,43 @@ namespace Game.Editor.WorldEditorV2.Data
                         : new Vector4(lo, hi, mobility, initial);
                     var strength = mobility == 0f ? 0f : _res == Side ? response[p]
                         : (float)Math.Clamp(Bilinear(response, Side, u, v), 0d, 1d);
+                    if (terrace)
+                    {
+                        // The terrace kernel already enforces native resolution,
+                        // so p, i and j index the current full-resolution surface.
+                        var sum = 4d * _native[p];
+                        var weight = 4d;
+                        if (mobility > 0f)
+                        {
+                            if (i > 0 && _types[p - 1] == CoastlineConditionedFields.LAND
+                                && _mobility[p - 1] > 0f)
+                            {
+                                sum += _native[p - 1];
+                                weight++;
+                            }
+                            if (i + 1 < Side
+                                && _types[p + 1] == CoastlineConditionedFields.LAND
+                                && _mobility[p + 1] > 0f)
+                            {
+                                sum += _native[p + 1];
+                                weight++;
+                            }
+                            if (j > 0 && _types[p - Side] == CoastlineConditionedFields.LAND
+                                && _mobility[p - Side] > 0f)
+                            {
+                                sum += _native[p - Side];
+                                weight++;
+                            }
+                            if (j + 1 < Side
+                                && _types[p + Side] == CoastlineConditionedFields.LAND
+                                && _mobility[p + Side] > 0f)
+                            {
+                                sum += _native[p + Side];
+                                weight++;
+                            }
+                        }
+                        _terraceTargets[p] = (float)(sum / weight);
+                    }
                     var secondary = terrace
                         ? (float)((Math.Clamp((double)_terraceTargets[p], _lower[p], _upper[p])
                             - _heightOrigin) / _heightScale)

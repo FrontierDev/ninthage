@@ -260,7 +260,72 @@ namespace Game.Editor.WorldEditorV2.Data
                 ridge[z * _width + x] = (float)(
                     best * flatness * competence * variation);
             }
-            return ridge;
+            var taps = new[] { 1, 4, 6, 4, 1 };
+            var horizontal = new float[ridge.Length];
+            var filtered = new float[ridge.Length];
+
+            // Zero beyond the raster and at water nodes; fixed denominator
+            // ensures coastal candidate relief tapers rather than remaining flat.
+            for (var z = 0; z < _depth; z++)
+            for (var x = 0; x < _width; x++)
+            {
+                if (input.GetWaterClass(x, z) != LAND) continue;
+                double sum = 0d;
+                for (var k = -2; k <= 2; k++)
+                {
+                    var xx = x + k;
+                    if ((uint)xx >= (uint)_width
+                        || input.GetWaterClass(xx, z) != LAND) continue;
+                    sum += taps[k + 2] * ridge[z * _width + xx];
+                }
+                horizontal[z * _width + x] = (float)(sum / 16d);
+            }
+            for (var z = 0; z < _depth; z++)
+            for (var x = 0; x < _width; x++)
+            {
+                if (input.GetWaterClass(x, z) != LAND) continue;
+                double sum = 0d;
+                for (var k = -2; k <= 2; k++)
+                {
+                    var zz = z + k;
+                    if ((uint)zz >= (uint)_depth
+                        || input.GetWaterClass(x, zz) != LAND) continue;
+                    sum += taps[k + 2] * horizontal[zz * _width + x];
+                }
+                filtered[z * _width + x] = (float)(sum / 16d);
+            }
+
+            // Separable min-plus envelope: no adjacent native LAND or water
+            // samples can differ by more than 0.24 * their metric spacing.
+            // Unlike an iterative blur, four passes suffice for this L1 bound.
+            var stepX = (float)(.24d * source.SpacingX);
+            var stepZ = (float)(.24d * source.SpacingZ);
+            for (var z = 0; z < _depth; z++)
+            {
+                var row = z * _width;
+                for (var x = 1; x < _width; x++)
+                    filtered[row + x] = Math.Min(
+                        filtered[row + x], filtered[row + x - 1] + stepX);
+                for (var x = _width - 2; x >= 0; x--)
+                    filtered[row + x] = Math.Min(
+                        filtered[row + x], filtered[row + x + 1] + stepX);
+            }
+            for (var x = 0; x < _width; x++)
+            {
+                for (var z = 1; z < _depth; z++)
+                {
+                    var i = z * _width + x;
+                    filtered[i] = Math.Min(
+                        filtered[i], filtered[i - _width] + stepZ);
+                }
+                for (var z = _depth - 2; z >= 0; z--)
+                {
+                    var i = z * _width + x;
+                    filtered[i] = Math.Min(
+                        filtered[i], filtered[i + _width] + stepZ);
+                }
+            }
+            return filtered;
         }
 
         private IslandProfile[] IdentifyIslands(
@@ -445,6 +510,17 @@ namespace Game.Editor.WorldEditorV2.Data
             return a * (1d - tz) + b * tz;
         }
 
+        private static double DirectionalNoise(double worldX,
+            double worldZ, double scale, ulong seed,
+            double xWeight, double crossScale)
+        {
+            var alongX = Noise(worldX, worldZ * crossScale,
+                scale, seed);
+            var alongZ = Noise(worldX * crossScale, worldZ,
+                scale, seed);
+            return xWeight * alongX + (1d - xWeight) * alongZ;
+        }
+
         private static double Bilinear(float[] values, int width,
             int x, int z, double fx, double fz)
         {
@@ -488,13 +564,14 @@ namespace Game.Editor.WorldEditorV2.Data
             var length = Math.Sqrt(ax * ax + az * az);
             if (length < 1e-4d) { ax = 1d; az = 0d; }
             else { ax /= length; az /= length; }
-            var along = worldX * ax + worldZ * az;
-            var across = -worldX * az + worldZ * ax;
+            var xWeight = ax * ax;
 
             if (landDistance > 24d && lowlandWeight > 0d)
             {
-                var broad = Noise(along, across * .7d, 900d, 19UL);
-                var medium = Noise(along, across * .8d, 320d, 37UL);
+                var broad = DirectionalNoise(worldX, worldZ,
+                    900d, 19UL, xWeight, .7d);
+                var medium = DirectionalNoise(worldX, worldZ,
+                    320d, 37UL, xWeight, .8d);
 
                 // Lowland shoulders should exist across most suitable terrain,
                 // rather than only where the squared positive noise is large.
@@ -511,13 +588,16 @@ namespace Game.Editor.WorldEditorV2.Data
             // Shoreline attenuation remains independent below.
             var eligibility = Math.Clamp(secondaryWeight, 0d, 1d);
             var shore = Smooth((landDistance - 24d) / _settings.CoastalFade);
-            var secondary = _settings.SecondaryRelief * eligibility * shore
-                * (.65d * Noise(along, across * .7d,
-                    _settings.SecondaryScale, 71UL)
-                + .35d * Noise(along, across * .85d,
-                    _settings.SecondaryScale * .5d, 83UL));
+            var secondary = _settings.SecondaryRelief
+                * eligibility * shore
+                * (.65d * DirectionalNoise(worldX, worldZ,
+                    _settings.SecondaryScale, 71UL, xWeight, .7d)
+                + .35d * DirectionalNoise(worldX, worldZ,
+                    _settings.SecondaryScale * .5d, 83UL,
+                    xWeight, .85d));
             var rolling = _settings.RollingRelief * eligibility * shore
-                * Noise(along, across * .9d, _settings.RollingScale, 97UL);
+                * DirectionalNoise(worldX, worldZ,
+                    _settings.RollingScale, 97UL, xWeight, .9d);
 
             // The primary summit or lowland lift is the BASE, not their sum.
             // Secondary/rolling noise can make saddles and shallow depressions.
@@ -528,6 +608,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 + _settings.SecondaryRelief + _settings.RollingRelief;
             var maxDown = _settings.SecondaryRelief + _settings.RollingRelief;
             delta = Math.Clamp(delta, -maxDown, maxUp);
+            // Bound only generated relief relative to the first protected
+            // 24 m of LAND; retain all original cliffs and imported heights.
+            var shoreLimit = .35d * (landDistance - 24d);
+            delta = Math.Clamp(delta,
+                -Math.Min(maxDown, shoreLimit),
+                Math.Min(maxUp, shoreLimit));
             var sea = _sea; // new private readonly float _sea; assigned from input sea
             var floor = Math.Min((double)height, sea + .5d);
             return (float)Math.Max(floor, (double)height + delta);

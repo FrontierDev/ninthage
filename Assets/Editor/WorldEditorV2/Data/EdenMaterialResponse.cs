@@ -129,43 +129,14 @@ namespace Game.Editor.WorldEditorV2.Data
             var wind = Unit(settings.WindStrength * Enhanced(material.Wind * windClimate));
             var smooth = Unit(settings.SmoothStrength * material.Weathering * weatherClimate);
             var sharpen = Unit(settings.SharpenStrength * material.Competence * sharpenClimate);
-            double terrace = 0d;
-            double target = height;
-            if (g.HasBedding)
-            {
-                var p = geology.Document.GetProvince(g.ProvinceID);
-                var formation = geology.Document.GetFormation(g.FormationID);
-                var rock = geology.Document.GetRock(g.RockID);
-                var below = formation.GetLayer((g.LayerID + formation.LayerCount - 1) % formation.LayerCount);
-                var above = formation.GetLayer((g.LayerID + 1) % formation.LayerCount);
-
-                double Contrast(GeologyDocument.Layer other)
-                {
-                    if (other.RockID == g.RockID) return 0d;
-                    var adjacent = geology.Document.GetRock(other.RockID);
-                    return Unit(.6d * Math.Abs((double)rock.Competence - adjacent.Competence)
-                        + .4d * Math.Abs((double)rock.Hydraulic - adjacent.Hydraulic));
-                }
-
-                var lowerContrast = Contrast(below);
-                var upperContrast = Contrast(above);
-                if (lowerContrast > 0d || upperContrast > 0d)
-                {
-                    var down = g.LayerCoordinate;
-                    var up = g.NominalThickness - g.LayerCoordinate;
-                    // Select nearest mechanically distinct boundary. Identical
-                    // repeated layers (e.g. basalt/basalt) do not create ledges.
-                    var lower = lowerContrast > 0d && (upperContrast == 0d || down <= up);
-                    var contrast = lower ? lowerContrast : upperContrast;
-                    var offset = lower ? -down : up;
-                    var cosDip = Math.Cos(p.Dip * Math.PI / 180d);
-                    target = height + offset / cosDip;
-
-                    var local = Math.Min(1d, 1.5d * material.BeddingIntensity
-                        * (.45d + .55d * contrast));
-                    terrace = Unit(settings.TerraceStrength * local);
-                }
-            }
+            // Geological material properties determine weathering susceptibility,
+            // but bedding phase, layer depth and dip never set a terrain target.
+            var cliffSusceptibility = Unit(.65d * material.Weathering
+                + .25d * material.Fracture
+                + .10d * (1d - material.Competence));
+            var terrace = Unit(settings.TerraceStrength
+                * Enhanced(cliffSusceptibility) * weatherClimate);
+            var target = (double)height;
             if (!double.IsFinite(hydraulic) || !double.IsFinite(wind)
                 || !double.IsFinite(smooth) || !double.IsFinite(sharpen)
                 || !double.IsFinite(terrace) || !double.IsFinite(target))
