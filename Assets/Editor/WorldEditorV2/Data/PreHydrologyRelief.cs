@@ -142,12 +142,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 var altitude = (double)h - sea;
                 var relief = (double)max - min;
-                var altitudeWeight = Smooth((altitude - 15d) / 25d)
-                    * (1d - Smooth((altitude - 140d) / 100d));
-                var flatness = 1d - Smooth((relief - 5d) / 13d);
+                var altitudeWeight = Smooth((altitude - 4d) / 16d)
+                    * (1d - Smooth((altitude - 180d) / 140d));
+                var flatness = 1d - Smooth((relief - 10d) / 40d);
                 var lowlandWeight = altitudeWeight * flatness;
-                var secondaryWeight = Smooth((altitude - 3d) / 12d)
-                    * (1d - Smooth((relief - 20d) / 80d));
+                var secondaryWeight = Smooth((altitude - 4d) / 12d)
+                    * (1d - Smooth((altitude - 220d) / 180d))
+                    * (1d - Smooth((relief - 40d) / 120d));
                 if (lowlandWeight <= 0d && secondaryWeight <= 0d) continue;
 
                 var worldX = source.MinX + x * source.SpacingX;
@@ -490,21 +491,25 @@ namespace Game.Editor.WorldEditorV2.Data
             var along = worldX * ax + worldZ * az;
             var across = -worldX * az + worldZ * ax;
 
-            if (landDistance > 128d && lowlandWeight > 0d)
+            if (landDistance > 24d && lowlandWeight > 0d)
             {
                 var broad = Noise(along, across * .7d, 900d, 19UL);
                 var medium = Noise(along, across * .8d, 320d, 37UL);
-                var shape = Math.Max(0d, .60d * broad + .40d * medium);
-                var fade = Smooth((landDistance - 128d) / 256d);
+
+                // Lowland shoulders should exist across most suitable terrain,
+                // rather than only where the squared positive noise is large.
+                var shape = Math.Clamp(
+                    .20d + .50d * broad + .30d * medium, 0d, 1d);
+                var fade = Smooth(
+                    (landDistance - 24d) / _settings.CoastalFade);
                 lowland = _settings.LowlandRelief
-                    * lowlandWeight * fade * shape * shape;
+                    * lowlandWeight * fade * shape;
             }
 
-            // Island interiors and coastal plains share secondary shaping.
-            // On continents this attenuates from 384m to 768m inland.
-            var coastalReach = 1d - Smooth((landDistance - 384d) / 384d);
-            var reach = compactIsland ? 1d : coastalReach;
-            var eligibility = Math.Clamp(secondaryWeight * reach, 0d, 1d);
+            // Secondary and rolling relief depend on local geology and relief,
+            // not arbitrary proximity to the ocean or island connectivity.
+            // Shoreline attenuation remains independent below.
+            var eligibility = Math.Clamp(secondaryWeight, 0d, 1d);
             var shore = Smooth((landDistance - 24d) / _settings.CoastalFade);
             var secondary = _settings.SecondaryRelief * eligibility * shore
                 * (.65d * Noise(along, across * .7d,
