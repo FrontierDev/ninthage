@@ -25,7 +25,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int FORMAT = 2;
         private const int REFINEMENT_VERSION = 1;
         private const string REFINEMENT_POINTER = "refinement.bin";
-        private const int EDEN_VERSION = 30;
+        private const int EDEN_VERSION = 31;
         private const string EDEN_POINTER = "eden.bin";
         // Increment the affected stage if its algorithm, record layout or
         // interpretation of its upstream result changes.
@@ -699,7 +699,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     && v != 7 && v != 8 && v != 9 && v != 10 && v != 11 && v != 12
                     && v != 13 && v != 14 && v != 15 && v != 16 && v != 17
                     && v != 18 && v != 19 && v != 20
-                    && v != 21 && v != 22 && v != 23 && v != 24 && v != 25 && v != 26 && v != 27 && v != 28 && v != 29 && v != EDEN_VERSION)
+                    && v != 21 && v != 22 && v != 23 && v != 24 && v != 25 && v != 26 && v != 27 && v != 28 && v != 29 && v != 30 && v != EDEN_VERSION)
                     throw new InvalidDataException("Unsupported EDEN pointer version.");
                 p = ReadDerivedHeaderString(reader, v == 1 ? 32 : 162);
                 i = ReadDerivedHeaderString(reader, 32); h = ReadDerivedHeaderString(reader, 64);

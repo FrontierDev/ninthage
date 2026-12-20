@@ -43,13 +43,11 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float ROCK_SPIKE_PROBE_METRES = 48f;
         private const float SANDSTONE_SPIKE_PROMINENCE_METRES = 24f;
         private const float VOLCANIC_SPIKE_PROMINENCE_METRES = 40f;
-        private const float SUMMIT_PROBE_METRES = 128f;
-        private const float SUMMIT_NEAR_PROBE_METRES = 32f;
         private const float SUMMIT_NEAR_DROP_METRES = 16f;
         private const float SUMMIT_BROAD_SLOPE_DEGREES = 24f;
         private const float SUMMIT_DONOR_SLOPE_DEGREES = 18f;
         private const float SUMMIT_DONOR_SLOPE_BAND_DEGREES = 8f;
-        private const float SUMMIT_CREST_ROUND_METRES = 16f;
+        private const float SUMMIT_SMOOTH_METRES = 128f; // Gaussian sigma of the summit displacement
         private const float SUMMIT_MIN_RELIEF_METRES = 96f;
         private const float SUMMIT_DONOR_RADIUS_METRES = 160f;
         private const float SUMMIT_MAX_CUT_METRES = 80f;
@@ -109,9 +107,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly float _heightOrigin, _heightScale;
         private float[] _baseline, _native, _previousPass, _lower, _upper, _mobility, _initial, _values, _sync;
         private float[] _cliffHorizontal, _cliffHeights, _cliffDistance;
-        private float[] _summitDistance, _summitRimHeight, _summitDelta;
+        private float[] _summitDelta;
         private float[] _summitHeights;
-        private int[] _summitGroup;
+        private float[] _summitField; // morphology Width*Depth, signed metres
         private readonly SummitRegions _summitRegions;
         internal double SummitCutVolume { get; private set; }
         internal double SummitFillVolume { get; private set; }
@@ -176,6 +174,7 @@ namespace Game.Editor.WorldEditorV2.Data
             _geology = new GeologyField(geology, calibrateErosion: true);
             _climate = climate;
             _summitRegions = new SummitRegions(input.Input.Input, _guard);
+            BuildSummitField();
             _surfaceAware = surfaceAware;
             var k = input.Input.Input.Input.Morphology.CellSize / grid.Spacing;
             if (side < 2 || side > 513 || side > grid.Width || side > grid.Depth || (side - 1) % k != 0)
@@ -232,10 +231,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 _cliffHorizontal = new float[n];
                 _cliffHeights = new float[n];
                 _cliffDistance = new float[n];
-                _summitDistance = new float[n];
-                _summitRimHeight = new float[n];
                 _summitDelta = new float[n];
-                _summitGroup = new int[n];
                 _summitHeights = new float[n];
                 _cachedHeights = new float[n];
                 _nextHeights = new float[n];
@@ -315,12 +311,6 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             if (_phase == Phase.Idle || _disposed) throw new InvalidOperationException();
             Array.Copy(_summitDelta, delta, _summitDelta.Length);
-        }
-
-        internal void CopySummitGroup(int[] group)
-        {
-            if (_phase == Phase.Idle || _disposed) throw new InvalidOperationException();
-            Array.Copy(_summitGroup, group, _summitGroup.Length);
         }
 
         internal void BeginSequence() => BeginPasses(_sequence, false);
@@ -787,326 +777,60 @@ namespace Game.Editor.WorldEditorV2.Data
                     Math.Min(z - g.MinZ, g.MaxZ - z));
                 var radius = .5d * Math.Min(g.MaxX - g.MinX, g.MaxZ - g.MinZ);
                 var depth = Math.Clamp(inset / Math.Max(1d, radius), 0d, 1d);
-                var crest = 1.0d;
+                var crest = Smooth01(depth);
                 return crest
                     * (_morphology.GetCell(index).Kind
                         == TerrainMorphology.Landform.RidgeOrSummit ? 1.10d : 1d);
-            }
-
-            private double InterpolateMorphology(int nativeX, int nativeZ, int cellsPerMorphology,
-                Func<int, int, double> sample)
-            {
-                if (cellsPerMorphology <= 0) throw new ArgumentOutOfRangeException(nameof(cellsPerMorphology));
-
-                // The existing integer native->coarse lookup selects a whole 32 m cell;
-                // interpolate samples centred on the registered morphology cells instead.
-                var fx = Math.Clamp(nativeX / (double)cellsPerMorphology - .5d,
-                    0d, _morphology.Width - 1d);
-                var fz = Math.Clamp(nativeZ / (double)cellsPerMorphology - .5d,
-                    0d, _morphology.Depth - 1d);
-                var x0 = (int)Math.Floor(fx);
-                var z0 = (int)Math.Floor(fz);
-                var x1 = Math.Min(x0 + 1, _morphology.Width - 1);
-                var z1 = Math.Min(z0 + 1, _morphology.Depth - 1);
-                var tx = fx - x0;
-                var tz = fz - z0;
-                var top = sample(x0, z0) * (1d - tx) + sample(x1, z0) * tx;
-                var bottom = sample(x0, z1) * (1d - tx) + sample(x1, z1) * tx;
-                return top * (1d - tz) + bottom * tz;
-            }
-
-            internal double ReceiverWeightAt(int nativeX, int nativeZ, int cellsPerMorphology, int group)
-            {
-                if (group <= 0) throw new ArgumentOutOfRangeException(nameof(group));
-                return InterpolateMorphology(nativeX, nativeZ, cellsPerMorphology, (x, z) =>
-                {
-                    var index = z * _morphology.Width + x;
-                    return GroupAt(index) == group ? ReceiverWeight(index) : 0d;
-                });
-            }
-
-            internal double MembershipAt(int nativeX, int nativeZ, int cellsPerMorphology, int group)
-            {
-                if (group <= 0) throw new ArgumentOutOfRangeException(nameof(group));
-                return InterpolateMorphology(nativeX, nativeZ, cellsPerMorphology,
-                    (x, z) => GroupAt(z * _morphology.Width + x) == group ? 1d : 0d);
             }
         }
 
         private void BuildMountainSummits()
         {
             var grid = Input.Grid;
-            var sea = grid.Input.Input.Input.Applied.Sea;
             var spacing = grid.Spacing;
             var morphology = Input.Input.Input.Input.Morphology;
             var k = morphology.CellSize / spacing;
             var land = CoastlineConditionedFields.LAND;
             var n = checked(Side * Side);
-            var near = Math.Max(1, (int)Math.Ceiling(SUMMIT_NEAR_PROBE_METRES / spacing));
-            var far = Math.Max(1, (int)Math.Ceiling(SUMMIT_PROBE_METRES / spacing));
             Array.Copy(_baseline, _summitHeights, n);
             Array.Clear(_summitDelta, 0, n);
-            Array.Clear(_summitGroup, 0, n);
             SummitCutVolume = SummitFillVolume = 0d;
 
-            var hasRim = false;
+            var fieldWidth = morphology.Width;
+            var fieldDepth = morphology.Depth;
             for (var z = 0; z < Side; z++)
             {
-                if ((z & 31) == 0) _guard.Check("EDEN highland rim");
-                for (var x = 0; x < Side; x++)
-                {
-                    var p = z * Side + x;
-                    _summitDistance[p] = float.PositiveInfinity;
-                    _summitRimHeight[p] = float.NaN;
-                    if (_types[p] != land || _mobility[p] == 0f) continue;
-                    var cell = Math.Min(morphology.Depth - 1, (Z + z) / k)
-                        * morphology.Width
-                        + Math.Min(morphology.Width - 1, (X + x) / k);
-                    var group = _summitRegions.GroupAt(cell);
-                    if (group == 0) continue;
-                    var h = _baseline[p];
-
-                    bool UpperRim(int dx, int dz)
-                    {
-                        var ax = x + dx * near;
-                        var az = z + dz * near;
-                        var bx = x + dx * far;
-                        var bz = z + dz * far;
-                        if ((uint)ax >= (uint)Side || (uint)az >= (uint)Side
-                            || (uint)bx >= (uint)Side || (uint)bz >= (uint)Side)
-                            return false;
-                        var a = az * Side + ax;
-                        var b = bz * Side + bx;
-                        if (_types[a] != land || _types[b] != land) return false;
-                        var farCell = Math.Min(morphology.Depth - 1, (Z + bz) / k)
-                            * morphology.Width
-                            + Math.Min(morphology.Width - 1, (X + bx) / k);
-                        return _summitRegions.GroupAt(farCell) != group
-                            && h - _baseline[a] >= SUMMIT_NEAR_DROP_METRES
-                            && h - _baseline[b] >= SUMMIT_MIN_RELIEF_METRES;
-                    }
-
-                    if (!UpperRim(-1, 0) && !UpperRim(1, 0)
-                        && !UpperRim(0, -1) && !UpperRim(0, 1)) continue;
-                    _summitDistance[p] = 0f;
-                    _summitRimHeight[p] = h;
-                    _summitGroup[p] = group;
-                    hasRim = true;
-                }
-            }
-
-            if (hasRim)
-            {
-                var diagonal = (float)(spacing * Math.Sqrt(2d));
-                void Relax(int p, int q, float length)
-                {
-                    if (_types[q] != land || !float.IsFinite(_summitDistance[q])) return;
-                    var value = _summitDistance[q] + length;
-                    if (value >= _summitDistance[p]) return;
-                    _summitDistance[p] = value;
-                    _summitRimHeight[p] = _summitRimHeight[q];
-                    _summitGroup[p] = _summitGroup[q];
-                }
-                for (var z = 0; z < Side; z++)
-                for (var x = 0; x < Side; x++)
-                {
-                    var p = z * Side + x;
-                    if (_types[p] != land) continue;
-                    if (x > 0) Relax(p, p - 1, spacing);
-                    if (z > 0) Relax(p, p - Side, spacing);
-                    if (x > 0 && z > 0) Relax(p, p - Side - 1, diagonal);
-                    if (x + 1 < Side && z > 0) Relax(p, p - Side + 1, diagonal);
-                }
-                for (var z = Side - 1; z >= 0; z--)
-                for (var x = Side - 1; x >= 0; x--)
-                {
-                    var p = z * Side + x;
-                    if (_types[p] != land) continue;
-                    if (x + 1 < Side) Relax(p, p + 1, spacing);
-                    if (z + 1 < Side) Relax(p, p + Side, spacing);
-                    if (x + 1 < Side && z + 1 < Side) Relax(p, p + Side + 1, diagonal);
-                    if (x > 0 && z + 1 < Side) Relax(p, p + Side - 1, diagonal);
-                }
-            }
-
-            for (var z = 0; z < Side; z++)
-            {
-                if ((z & 31) == 0) _guard.Check("EDEN summit redistribution");
+                if ((z & 31) == 0) _guard.Check("EDEN summit sampling");
                 for (var x = 0; x < Side; x++)
                 {
                     var p = z * Side + x;
                     if (_types[p] != land || _mobility[p] == 0f) continue;
+                    var fx = Math.Clamp((X + x) / (double)k - .5d, 0d, fieldWidth - 1d);
+                    var fz = Math.Clamp((Z + z) / (double)k - .5d, 0d, fieldDepth - 1d);
+                    var x0 = (int)Math.Floor(fx);
+                    var z0 = (int)Math.Floor(fz);
+                    var x1 = Math.Min(x0 + 1, fieldWidth - 1);
+                    var z1 = Math.Min(z0 + 1, fieldDepth - 1);
+                    var tx = fx - x0;
+                    var tz = fz - z0;
+                    var top = _summitField[z0 * fieldWidth + x0] * (1d - tx)
+                        + _summitField[z0 * fieldWidth + x1] * tx;
+                    var bottom = _summitField[z1 * fieldWidth + x0] * (1d - tx)
+                        + _summitField[z1 * fieldWidth + x1] * tx;
+                    var requested = top * (1d - tz) + bottom * tz;
                     var h = _baseline[p];
-                    var rim = _summitRimHeight[p];
-                    var distance = _summitDistance[p];
-                    var nearestGroup = _summitGroup[p];
-                    double requested = 0d;
                     var budget = MAX_CLIFF_RESHAPE_METRES * _mobility[p];
-                    // Original refined elevation only: uplift must not amplify its own eligibility.
-                    var altitude = (double)h - sea;
-                    var altitudeMultiplier = SUMMIT_LOWLAND_MULTIPLIER
-                        + (1d - SUMMIT_LOWLAND_MULTIPLIER) * Smooth01(
-                            (altitude - SUMMIT_ALTITUDE_START_METRES)
-                            / (SUMMIT_ALTITUDE_FULL_METRES - SUMMIT_ALTITUDE_START_METRES));
-
-                    if (nearestGroup != 0)
-                    {
-                        var membership = _summitRegions.MembershipAt(X + x, Z + z, k, nearestGroup);
-                        double upliftRequested = 0d, donorRequested = 0d;
-                        if (membership > 0d)
-                            upliftRequested = Math.Min(budget, SUMMIT_MAX_UPLIFT_METRES
-                                * _summitRegions.ReceiverWeightAt(X + x, Z + z, k, nearestGroup)
-                                * altitudeMultiplier);
-                        if (membership < 1d && float.IsFinite(distance) && distance < SUMMIT_DONOR_RADIUS_METRES
-                            && h >= rim - 96d && h <= rim + 16d)
-                        {
-                            var donorSlope = DonorSlopeAt(x, z, spacing);
-                            var slopeGate = Smooth01((donorSlope
-                                - (SUMMIT_DONOR_SLOPE_DEGREES - SUMMIT_DONOR_SLOPE_BAND_DEGREES))
-                                / SUMMIT_DONOR_SLOPE_BAND_DEGREES);
-                            if (slopeGate > 0d)
-                            {
-                                var wx = grid.MinX + (X + x) * (double)spacing;
-                                var wz = grid.MinZ + (Z + z) * (double)spacing;
-                                if (!_geology.TrySampleAt(wx, h, wz, out var sample))
-                                    throw new InvalidOperationException(
-                                        "Saved geology does not cover movable EDEN terrain.");
-                                var rock = sample.Material;
-                                var response = Math.Clamp(.50d + .30d * (1d - rock.Competence)
-                                    + .10d * rock.Weathering + .10d * rock.Fracture, 0d, 1d);
-                                donorRequested = -Math.Min(budget, SUMMIT_MAX_CUT_METRES * response * slopeGate
-                                    * altitudeMultiplier * (1d - Smooth01(distance / SUMMIT_DONOR_RADIUS_METRES)));
-                            }
-                        }
-                        requested = membership * upliftRequested + (1d - membership) * donorRequested;
-                        _summitGroup[p] = membership > 0d ? nearestGroup : 0;
-                    }
-                    if (requested == 0d) { _summitGroup[p] = 0; continue; }
-
-                    var value = (float)Math.Clamp((double)h + requested,
-                        h - budget, h + budget);
-                    if (!float.IsFinite(value))
-                        throw new InvalidOperationException("Nonfinite EDEN summit reconstruction.");
-                    var delta = (double)value - h;
-                    if (delta == 0d) { _summitGroup[p] = 0; continue; }
-                    _summitDelta[p] = (float)delta;
+                    _summitHeights[p] = (float)Math.Clamp(h + requested, h - budget, h + budget);
                 }
             }
-
-            // Convert signed raw summit displacement to two nonnegative
-            // fields. Their minimum-cone envelopes cannot increase a proposed
-            // cut or raise, and zeros remain exact zero anchors.
-            for (var p = 0; p < n; p++)
-            {
-                var delta = _summitDelta[p];
-                _summitHeights[p] = Math.Max(0f, delta);
-                _cliffHorizontal[p] = Math.Max(0f, -delta);
-            }
-
-            // The two min-cone envelopes each change by <= 1.25 m/m;
-            // their signed difference changes by <= 2.50 m/m.
-            // Limit the NEW displacement, not the underlying terrain slope.
-            const double maxSummitDeltaGradient = 2.50d;
-            var step = (float)(maxSummitDeltaGradient * spacing * .5d);
-            var diagonalStep = (float)(step * Math.Sqrt(2d));
-            var roundRadius = Math.Max(1, (int)Math.Round(SUMMIT_CREST_ROUND_METRES / spacing));
-
-            void RelaxDisplacement(float[] f, int p, int q, float cost)
-            {
-                f[p] = Math.Min(f[p], f[q] + cost);
-            }
-
-            // Octagonal chamfer min-plus envelope (direction-independent slope).
-            // Do not smooth the base elevation or create values on zero nodes.
-            void LimitSummitDisplacement(float[] f)
-            {
-                for (var z = 0; z < Side; z++)
-                {
-                    if ((z & 31) == 0) _guard.Check("EDEN summit displacement");
-                    for (var x = 0; x < Side; x++)
-                    {
-                        var p = z * Side + x;
-                        if (x > 0) RelaxDisplacement(f, p, p - 1, step);
-                        if (z > 0)
-                        {
-                            RelaxDisplacement(f, p, p - Side, step);
-                            if (x > 0) RelaxDisplacement(f, p, p - Side - 1, diagonalStep);
-                            if (x + 1 < Side) RelaxDisplacement(f, p, p - Side + 1, diagonalStep);
-                        }
-                    }
-                }
-                for (var z = Side - 1; z >= 0; z--)
-                {
-                    if ((z & 31) == 0) _guard.Check("EDEN summit displacement");
-                    for (var x = Side - 1; x >= 0; x--)
-                    {
-                        var p = z * Side + x;
-                        if (x + 1 < Side) RelaxDisplacement(f, p, p + 1, step);
-                        if (z + 1 < Side)
-                        {
-                            RelaxDisplacement(f, p, p + Side, step);
-                            if (x + 1 < Side) RelaxDisplacement(f, p, p + Side + 1, diagonalStep);
-                            if (x > 0) RelaxDisplacement(f, p, p + Side - 1, diagonalStep);
-                        }
-                    }
-                }
-            }
-
-            void BoxMean(float[] source, float[] target, bool horizontal)
-            {
-                for (var z = 0; z < Side; z++)
-                {
-                    if ((z & 31) == 0) _guard.Check("EDEN summit crest rounding");
-                    for (var x = 0; x < Side; x++)
-                    {
-                        var lo = Math.Max(0, (horizontal ? x : z) - roundRadius);
-                        var hi = Math.Min(Side - 1, (horizontal ? x : z) + roundRadius);
-                        double sum = 0d;
-                        for (var q = lo; q <= hi; q++)
-                            sum += horizontal ? source[z * Side + q] : source[q * Side + x];
-                        target[z * Side + x] = (float)(sum / (hi - lo + 1));
-                    }
-                }
-            }
-
-            // Round convex crests: the minimum of an s-Lipschitz field and its
-            // (also s-Lipschitz) box mean keeps the gradient cap and exact zeros.
-            void RoundSummitCrests(float[] f)
-            {
-                Array.Copy(f, _summitDistance, n);
-                for (var pass = 0; pass < 2; pass++)
-                {
-                    BoxMean(_summitDistance, _summitRimHeight, true);
-                    BoxMean(_summitRimHeight, _summitDistance, false);
-                }
-                for (var p = 0; p < n; p++) f[p] = Math.Min(f[p], _summitDistance[p]);
-            }
-
-            LimitSummitDisplacement(_summitHeights);
-            LimitSummitDisplacement(_cliffHorizontal);
-            RoundSummitCrests(_summitHeights);
-            RoundSummitCrests(_cliffHorizontal);
 
             // Publish only the bounded displacement and rebuild the
             // original summit envelope and volume statistics from it.
             for (var p = 0; p < n; p++)
             {
-                var baseline = _baseline[p];
-                var delta = _summitHeights[p] - _cliffHorizontal[p];
-                var bound = MAX_CLIFF_RESHAPE_METRES * _mobility[p];
-                var value = (float)Math.Clamp((double)baseline + delta,
-                    (double)baseline - bound, (double)baseline + bound);
-                if (!float.IsFinite(value))
-                    throw new InvalidOperationException(
-                        "Nonfinite EDEN bounded summit height.");
-
-                _summitHeights[p] = value;
-                _summitDelta[p] = value - baseline;
-                if (_summitDelta[p] == 0f)
-                {
-                    _summitGroup[p] = 0;
-                    continue;
-                }
+                var value = _summitHeights[p];
+                _summitDelta[p] = value - _baseline[p];
+                if (_summitDelta[p] == 0f) continue;
 
                 var change = (double)_summitDelta[p];
                 if (change < 0d)
@@ -1124,20 +848,162 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        private double DonorSlopeAt(int x, int z, int spacing)
+        // World-level summit displacement on the morphology grid: receivers and
+        // donors, balanced per group, then Gaussian smoothed. Windows only sample it.
+        private void BuildSummitField()
         {
-            double sum = 0d;
-            var count = 0;
-            for (var dz = -1; dz <= 1; dz++)
-            for (var dx = -1; dx <= 1; dx++)
+            var grid = Input.Grid;
+            var sea = grid.Input.Input.Input.Applied.Sea;
+            var morphology = Input.Input.Input.Input.Morphology;
+            var width = morphology.Width;
+            var depth = morphology.Depth;
+            var count = checked(width * depth);
+            var cellSize = (float)morphology.CellSize;
+            var diagonal = (float)(cellSize * Math.Sqrt(2d));
+            _summitField = new float[count];
+            var dist = new float[count];
+            var owner = new int[count];
+            var scratch = new float[count];
+            _guard.Check("EDEN summit field workspace");
+
+            double Altitude(float height) => SUMMIT_LOWLAND_MULTIPLIER
+                + (1d - SUMMIT_LOWLAND_MULTIPLIER) * Smooth01(
+                    (height - sea - SUMMIT_ALTITUDE_START_METRES)
+                    / (SUMMIT_ALTITUDE_FULL_METRES - SUMMIT_ALTITUDE_START_METRES));
+
+            for (var z = 0; z < depth; z++)
             {
-                var sx = x + dx;
-                var sz = z + dz;
-                if ((uint)sx >= (uint)Side || (uint)sz >= (uint)Side) continue;
-                sum += EdenMaterialResponse.NativeSlopeAt(_baseline, Side, sx, sz, spacing);
-                count++;
+                if ((z & 31) == 0) _guard.Check("EDEN summit receivers");
+                for (var x = 0; x < width; x++)
+                {
+                    var i = z * width + x;
+                    var group = _summitRegions.GroupAt(i);
+                    if (group != 0)
+                    {
+                        _summitField[i] = (float)(SUMMIT_MAX_UPLIFT_METRES
+                            * _summitRegions.ReceiverWeight(i)
+                            * Altitude(morphology.GetCell(i).MeanHeight));
+                        owner[i] = group;
+                        dist[i] = 0f;
+                    }
+                    else dist[i] = float.PositiveInfinity;
+                }
             }
-            return count > 0 ? sum / count : 0d;
+
+            void Relax(int p, int q, float length)
+            {
+                if (!morphology.GetCell(q).HasConnectedLand) return;
+                var value = dist[q] + length;
+                if (value >= dist[p]) return;
+                dist[p] = value;
+                owner[p] = owner[q];
+            }
+            for (var z = 0; z < depth; z++)
+            {
+                if ((z & 31) == 0) _guard.Check("EDEN summit nearest group");
+                for (var x = 0; x < width; x++)
+                {
+                    var p = z * width + x;
+                    if (!morphology.GetCell(p).HasConnectedLand) continue;
+                    if (x > 0) Relax(p, p - 1, cellSize);
+                    if (z > 0) Relax(p, p - width, cellSize);
+                    if (x > 0 && z > 0) Relax(p, p - width - 1, diagonal);
+                    if (x + 1 < width && z > 0) Relax(p, p - width + 1, diagonal);
+                }
+            }
+            for (var z = depth - 1; z >= 0; z--)
+            {
+                if ((z & 31) == 0) _guard.Check("EDEN summit nearest group");
+                for (var x = width - 1; x >= 0; x--)
+                {
+                    var p = z * width + x;
+                    if (!morphology.GetCell(p).HasConnectedLand) continue;
+                    if (x + 1 < width) Relax(p, p + 1, cellSize);
+                    if (z + 1 < depth) Relax(p, p + width, cellSize);
+                    if (x + 1 < width && z + 1 < depth) Relax(p, p + width + 1, diagonal);
+                    if (x > 0 && z + 1 < depth) Relax(p, p + width - 1, diagonal);
+                }
+            }
+
+            for (var z = 0; z < depth; z++)
+            {
+                if ((z & 31) == 0) _guard.Check("EDEN summit donors");
+                for (var x = 0; x < width; x++)
+                {
+                    var i = z * width + x;
+                    var cell = morphology.GetCell(i);
+                    if (_summitRegions.GroupAt(i) != 0 || !cell.HasConnectedLand || cell.IsMixed
+                        || owner[i] == 0 || dist[i] >= SUMMIT_DONOR_RADIUS_METRES) continue;
+                    var gate = Smooth01((cell.SlopeDegrees
+                        - (SUMMIT_DONOR_SLOPE_DEGREES - SUMMIT_DONOR_SLOPE_BAND_DEGREES))
+                        / SUMMIT_DONOR_SLOPE_BAND_DEGREES);
+                    if (gate == 0d) continue;
+                    var wx = grid.MinX + (x + .5d) * cellSize;
+                    var wz = grid.MinZ + (z + .5d) * cellSize;
+                    if (!_geology.TrySampleAt(wx, cell.MeanHeight, wz, out var sample))
+                        throw new InvalidOperationException(
+                            "Saved geology does not cover movable EDEN terrain.");
+                    var rock = sample.Material;
+                    var response = Math.Clamp(.50d + .30d * (1d - rock.Competence)
+                        + .10d * rock.Weathering + .10d * rock.Fracture, 0d, 1d);
+                    _summitField[i] = (float)(-SUMMIT_MAX_CUT_METRES * response * gate
+                        * Altitude(cell.MeanHeight)
+                        * (1d - Smooth01(dist[i] / SUMMIT_DONOR_RADIUS_METRES)));
+                }
+            }
+
+            var totals = new Dictionary<int, (double P, double N)>();
+            for (var i = 0; i < count; i++)
+            {
+                if (owner[i] == 0 || _summitField[i] == 0f) continue;
+                totals.TryGetValue(owner[i], out var total);
+                if (_summitField[i] > 0f) total.P += _summitField[i];
+                else total.N -= _summitField[i];
+                totals[owner[i]] = total;
+            }
+            for (var i = 0; i < count; i++)
+            {
+                if (owner[i] == 0 || _summitField[i] == 0f) continue;
+                var (p, nn) = totals[owner[i]];
+                var transfer = Math.Min(p, nn);
+                _summitField[i] = (float)(_summitField[i] * (_summitField[i] > 0f
+                    ? p > 0d ? transfer / p : 1d
+                    : nn > 0d ? transfer / nn : 1d));
+            }
+
+            var sigma = SUMMIT_SMOOTH_METRES / cellSize;
+            var radius = (int)Math.Ceiling(3d * sigma);
+            var weights = new double[2 * radius + 1];
+            var weightSum = 0d;
+            for (var j = -radius; j <= radius; j++)
+                weightSum += weights[j + radius] = Math.Exp(-j * (double)j / (2d * sigma * sigma));
+            for (var j = 0; j < weights.Length; j++) weights[j] /= weightSum;
+            for (var z = 0; z < depth; z++)
+            {
+                if ((z & 31) == 0) _guard.Check("EDEN summit smoothing");
+                for (var x = 0; x < width; x++)
+                {
+                    double sum = 0d;
+                    for (var j = -radius; j <= radius; j++)
+                        sum += weights[j + radius] * _summitField[z * width + Math.Clamp(x + j, 0, width - 1)];
+                    scratch[z * width + x] = (float)sum;
+                }
+            }
+            for (var z = 0; z < depth; z++)
+            {
+                if ((z & 31) == 0) _guard.Check("EDEN summit smoothing");
+                for (var x = 0; x < width; x++)
+                {
+                    double sum = 0d;
+                    for (var j = -radius; j <= radius; j++)
+                        sum += weights[j + radius] * scratch[Math.Clamp(z + j, 0, depth - 1) * width + x];
+                    _summitField[z * width + x] = (float)sum;
+                }
+            }
+            dist = null; owner = null; scratch = null;
+            for (var i = 0; i < count; i++)
+                if (!float.IsFinite(_summitField[i]))
+                    throw new InvalidOperationException("Nonfinite EDEN summit field.");
         }
 
         private void BuildBenchProtection()
@@ -1900,9 +1766,9 @@ namespace Game.Editor.WorldEditorV2.Data
             _regolithThickness = _soilHydraulic = _soilWind = _soilSmooth = null;
             _cachedResponses = _nextResponses = null; _cachedValid = _nextValid = null;
             _cliffHorizontal = _cliffHeights = _cliffDistance = null;
-            _summitDistance = _summitRimHeight = _summitDelta = null;
+            _summitDelta = null;
             _summitHeights = null;
-            _summitGroup = null;
+            _summitField = null;
             _cachedHeights = _nextHeights = null;
         }
         private void Release(ref ComputeBuffer buffer)
