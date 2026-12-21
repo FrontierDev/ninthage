@@ -29,11 +29,18 @@ float _Spacing, _HeightScale, _HeightOrigin;
 float2 _WorldOrigin;
 float _SharpenStrength, _PeakMix;
 float _MarineStrength;
-static const float QUANT = 65536.0;
+static const float QUANT = 1048576.0;
+// Droplet transport works in metres. Capacity is the sediment a droplet
+// can carry per metre of descent, with a floor so that level reaches
+// still carry a little material instead of dropping everything.
+static const float CAPACITY_PER_METRE = 2.0;
+static const float CAPACITY_FLOOR_METRES = 0.05;
+static const float EROSION_RATE = 0.30;
+static const float DEPOSITION_RATE = 0.30;
+static const float SPEED_GAIN = 0.40;
+static const float MAX_SPEED = 4.0;
 static const int2 WIND_OFFSETS[9] = { int2(-1, -1), int2(0, -1), int2(1, -1), int2(-1, 0), int2(0, 0), int2(1, 0), int2(-1, 1), int2(0, 1), int2(1, 1) };
 static const float WIND_WEIGHTS[9] = { 0.07021170855, 0.1198588759, 0.07021170855, 0.1198588759, 0.2397177517, 0.1198588759, 0.07021170855, 0.1198588759, 0.07021170855 };
-static const int2 HYDRAULIC_OFFSETS[25] = { int2(-2, -2), int2(-1, -2), int2(0, -2), int2(1, -2), int2(2, -2), int2(-2, -1), int2(-1, -1), int2(0, -1), int2(1, -1), int2(2, -1), int2(-2, 0), int2(-1, 0), int2(0, 0), int2(1, 0), int2(2, 0), int2(-2, 1), int2(-1, 1), int2(0, 1), int2(1, 1), int2(2, 1), int2(-2, 2), int2(-1, 2), int2(0, 2), int2(1, 2), int2(2, 2) };
-static const float HYDRAULIC_WEIGHTS[25] = { 0.006096923258, 0.02714668401, 0.03553547338, 0.02714668401, 0.006096923258, 0.02714668401, 0.05635166913, 0.07107094675, 0.05635166913, 0.02714668401, 0.03553547338, 0.07107094675, 0.1066064239, 0.07107094675, 0.03553547338, 0.02714668401, 0.05635166913, 0.07107094675, 0.05635166913, 0.02714668401, 0.006096923258, 0.02714668401, 0.03553547338, 0.02714668401, 0.006096923258 };
 
 uint Index(int2 p) { return (uint)(p.y * _Width + p.x); }
 int2 Bound(int2 p) { return clamp(p, int2(0, 0), int2(_Width - 1, _Depth - 1)); }
@@ -245,21 +252,37 @@ void ParticlesCore(uint3 id)
         float2 next = pos + dir;
         if (all(dir == 0.0) || !Safe(next, radius)) break;
         float dh = CalculateHeightAndGradient(next.x, next.y).z - hg.z;
-        float capacity = max(-dh * speed * fluid * 4.0, 0.01);
+        float dhMetres = dh * _HeightScale;
+        float capacity = _Wind != 0
+            ? max(-dh * speed * fluid * 4.0, 0.01)
+            : max(-dhMetres * speed * fluid * CAPACITY_PER_METRE, CAPACITY_FLOOR_METRES);
         if (sediment > capacity || dh > 0.0)
         {
-            float deposit = dh > 0.0 ? min(dh, sediment) : (sediment - capacity) * 0.3;
+            float deposit;
+            if (_Wind != 0)
+                deposit = dh > 0.0 ? min(dh, sediment) : (sediment - capacity) * 0.3;
+            else
+            {
+                deposit = dhMetres > 0.0
+                    ? min(dhMetres, sediment)
+                    : (sediment - capacity) * DEPOSITION_RATE;
+                deposit = max(0.0, deposit) / _HeightScale;
+            }
             deposit = clamp(deposit, 0.0, 1.0);
             float actual = 0.0;
             actual += Request(Index(p), deposit * (1 - offset.x) * (1 - offset.y));
             actual += Request(Index(p + int2(1, 0)), deposit * offset.x * (1 - offset.y));
             actual += Request(Index(p + int2(0, 1)), deposit * (1 - offset.x) * offset.y);
             actual += Request(Index(p + int2(1, 1)), deposit * offset.x * offset.y);
-            sediment = max(0.0, sediment - actual);
+            sediment = _Wind != 0
+                ? max(0.0, sediment - actual)
+                : max(0.0, sediment - actual * _HeightScale);
         }
         else
         {
-            float amount = clamp(min((capacity - sediment) * 0.3, -dh), 0.0, 1.0);
+            float amount = _Wind != 0
+                ? clamp(min((capacity - sediment) * 0.3, -dh), 0.0, 1.0)
+                : clamp(max(0.0, min((capacity - sediment) * EROSION_RATE, -dhMetres)) / _HeightScale, 0.0, 1.0);
             if (amount > 0.0)
             {
                 if (_Wind != 0)
@@ -271,12 +294,14 @@ void ParticlesCore(uint3 id)
                 else
                 {
                     [unroll]
-                    for (int k = 0; k < 25; k++)
-                        sediment += -Request(Index(p + HYDRAULIC_OFFSETS[k]), -amount * HYDRAULIC_WEIGHTS[k]);
+                    for (int k = 0; k < 9; k++)
+                        sediment += -Request(Index(p + WIND_OFFSETS[k]), -amount * WIND_WEIGHTS[k]) * _HeightScale;
                 }
             }
         }
-        speed = sqrt(max(0.0, speed * speed + dh * 4.0));
+        speed = _Wind != 0
+            ? sqrt(max(0.0, speed * speed + dh * 4.0))
+            : min(MAX_SPEED, sqrt(max(0.0, speed * speed - dhMetres * SPEED_GAIN)));
         fluid *= 0.99;
         pos = next;
     }
