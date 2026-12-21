@@ -41,6 +41,14 @@ namespace Game.Editor.WorldEditorV2.Data
         internal Protection ProtectionAt(int i)
             => (Protection)((_classProtection[i] & PROTECTION_MASK) >> PROTECTION_SHIFT);
 
+        // Broad-scale crest cells: RidgeOrSummit found only by the 512 m test.
+        // Not ridge-protected for terracing, but still summit ground for EDEN and floodplain erosion.
+        internal bool BroadCrestAt(int i)
+        {
+            var b = Input.Morphology.GetCell(i);
+            return b.Kind == TerrainMorphology.Landform.RidgeOrSummit && b.CrestScale != 0;
+        }
+
         internal static readonly Color32 PROTECTED = new(104, 67, 151, 255);
         internal static readonly Color32 GENTLE = new(47, 133, 69, 255);
         internal static readonly Color32 INTERIOR = new(173, 206, 132, 255);
@@ -211,7 +219,8 @@ namespace Game.Editor.WorldEditorV2.Data
             var flags = Protection.None;
             if (Input.IsPrimaryFloor(i) || Input.IsTributaryFloor(i))
                 flags |= Protection.Drainage;
-            if (b.Kind == TerrainMorphology.Landform.RidgeOrSummit || Input.RidgeAt(i) != 0)
+            if (b.Kind == TerrainMorphology.Landform.RidgeOrSummit && b.CrestScale == 0
+                || Input.RidgeAt(i) != 0)
                 flags |= Protection.Ridge;
 
             var coast = Input.Coast;

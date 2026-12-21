@@ -174,7 +174,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (mask[i] == 0 || labels[c] == 0 || !cell.HasConnectedLand
                         || cell.IsMixed || cell.LandUnits == 0 || !float.IsFinite(cell.MeanHeight)
                         || cell.Kind == TerrainMorphology.Landform.Uncertain
-                        || (expansion.ProtectionAt(i) & protection) != 0)
+                        || (expansion.ProtectionAt(i) & protection) != 0 || expansion.BroadCrestAt(i))
                         continue;
 
                     var count = 0;

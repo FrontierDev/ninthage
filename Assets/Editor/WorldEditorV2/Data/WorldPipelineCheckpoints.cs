@@ -19,7 +19,7 @@ namespace Game.Editor.WorldEditorV2.Data
             "derived-valleys.bin", "derived-morphology.bin", "derived-coastal.bin",
             "derived-contours.bin", "derived-expansion.bin", "derived-terraces.bin"
         };
-        private static readonly int[] DERIVED_VERSIONS = { 1, 7, 4, 3, 3, 7 };
+        private static readonly int[] DERIVED_VERSIONS = { 1, 7, 4, 4, 3, 9 };
         private const long MAX_DERIVED_BYTES = 16L * 1024L * 1024L * 1024L;
         private const long DERIVED_FREE_SPACE_RESERVE = 1024L * 1024L * 1024L;
         private const int FORMAT = 2;

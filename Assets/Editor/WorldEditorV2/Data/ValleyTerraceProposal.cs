@@ -410,7 +410,9 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             if (!double.IsFinite(distance) || distance <= 0d) return Math.Abs(d);
             var goal = Input.GradePercent / 100d * distance;
-            if (FloorAt(i) != 0 || FloorAt(j) != 0) return goal;
+            var fi = FloorAt(i);
+            var fj = FloorAt(j);
+            if (fi != 0 && fj != 0 || fi == COAST_FLOOR || fj == COAST_FLOOR) return goal;
             if ((gentle[i] | gentle[j]) != 0) return Math.Max(Math.Abs(d), goal);
             return Math.Max(Math.Abs(d), TransitionPercent / 100d * distance);
         }
@@ -1301,10 +1303,18 @@ namespace Game.Editor.WorldEditorV2.Data
             if (!a.HasConnectedLand || !float.IsFinite(a.MeanHeight)) return double.NaN;
             var count = 0;
             var grade = 0d;
+            var floorFacesOnly = false;
+            if (proposed && FloorAt(i) == VALLEY_FLOOR)
+                for (var dir = 0; dir < 4 && !floorFacesOnly; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    floorFacesOnly = Face(i, j, dir) && FloorAt(j) != 0;
+                }
             for (var dir = 0; dir < 4; dir++)
             {
                 var j = Neighbour(i, dir);
                 if (!Face(i, j, dir)) continue;
+                if (floorFacesOnly && FloorAt(j) == 0) continue;
                 var b = m.GetCell(j);
                 if (!float.IsFinite(b.MeanHeight)) continue;
                 var d = Distance(a, b);
