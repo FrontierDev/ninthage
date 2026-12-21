@@ -845,7 +845,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 || !float.IsFinite(_relative[i])) return false;
             var relief = Math.Max(12d, 1.5d * Morphology.Applied.MinimumRelief);
             if (_relative[i] < relief) return false;
-            if (CrestEvidence(i)) return true;
+            if (CrestEvidence(i) && b.CrestScale == 0) return true;
             // Broad elevation evidence, not just a local steep cell or arbitrary divide.
             var v = Morphology.GetScale(i, 1); // 512 m
             var u = Morphology.GetScale(i, 2); // 2048 m
