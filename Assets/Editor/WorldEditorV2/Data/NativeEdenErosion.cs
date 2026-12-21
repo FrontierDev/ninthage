@@ -64,6 +64,14 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float FLOOR_SLOPE_DEGREES = 8f;
         private const float FLOOR_MIN_WIDTH_METRES = 96f;
         private const float FLOOR_EDGE_METRES = 8f;
+        private const float BOUNDARY_REACH_METRES = 128f;
+        private const float BOUNDARY_SLOPE_START_DEGREES = 30f;
+        private const float BOUNDARY_SLOPE_RANGE_DEGREES = 10f;
+        private const float SCARP_HEIGHT_METRES = 12f;
+        private const float SCARP_RUN_METRES = 8f;
+        private const float SCARP_APRON_METRES = 40f;
+        private const float SCARP_START_SLOPE_DEGREES = 15f;
+        private const float SCARP_FULL_SLOPE_DEGREES = 25f;
         private const float BENCH_COLLAR_METRES = 64f;
         private const float BENCH_BOUND_REDUCTION = .90f;
         private const float BENCH_EROSION_REDUCTION = .95f;
@@ -99,7 +107,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private ComputeBuffer _surfaceResponseBuffer;
         private float[] _hydraulicResponse, _windResponse, _terraceResponse, _smoothResponse, _sharpenResponse, _terraceTargets;
         private float[] _terraceInfluence;
-        private float[] _playableSurface, _benchProtection;
+        private float[] _playableSurface, _benchProtection, _boundaryProtection;
         private Vector2[] _response;
         private ComputeBuffer _responseBuffer;
         private ComputeBuffer _marineFluxBuffer;
@@ -122,6 +130,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly SummitRegions _summitRegions;
         internal double SummitCutVolume { get; private set; }
         internal double SummitFillVolume { get; private set; }
+        internal double ScarpCutVolume { get; private set; }
         private float[] _cachedHeights, _nextHeights;
         private byte[] _types, _hashScratch, _readScratch;
         private Vector4[] _rules;
@@ -137,7 +146,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private double _absoluteChange, _maxLowering, _maxRaising;
         private int _fixedCount, _lowerSaturated, _upperSaturated;
         internal string ResultReport => $"Elapsed {_watch.Elapsed.TotalSeconds:F1}s; mean absolute displacement {_absoluteChange / (Side * (double)Side):F3} m; maximum lower / raise {_maxLowering:F3} / {_maxRaising:F3} m; fixed {_fixedCount:N0}; lower / upper bound reached {_lowerSaturated:N0} / {_upperSaturated:N0}."
-            + $" Summit material cut / fill {SummitCutVolume:F1} / {SummitFillVolume:F1} m³.";
+            + $" Summit material cut / fill {SummitCutVolume:F1} / {SummitFillVolume:F1} m³. Scarp material cut {ScarpCutVolume:F1} m³.";
 
         internal static void Region(WorldTerrainRefinement input, int cell, int extent, out int x, out int z, out int side)
         {
@@ -165,7 +174,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 + 192L * samples + 9L * samples
                 + 4096L + 2 * ErosionMemoryGuard.MIB + 4096L + 4L * samples + 64L
                 + 32L * samples + 20L * samples + 16L * samples
-                + (surfaceAware ? 16L * capacity + 16L * samples : 0L) + 16L * samples + 4L * samples);
+                + (surfaceAware ? 16L * capacity + 16L * samples : 0L) + 16L * samples + 4L * samples + 4L * samples);
         }
 
         internal NativeEdenErosion(WorldTerrainRefinement input, Settings settings, int side, ErosionMemoryGuard guard,
@@ -234,7 +243,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 _hydraulicResponse = new float[n]; _windResponse = new float[n]; _terraceResponse = new float[n];
                 _smoothResponse = new float[n]; _sharpenResponse = new float[n]; _terraceTargets = new float[n];
                 _terraceInfluence = new float[n];
-                _playableSurface = new float[n]; _benchProtection = new float[n];
+                _playableSurface = new float[n]; _benchProtection = new float[n]; _boundaryProtection = new float[n];
                 _cachedResponses = new EdenMaterialResponse.SurfaceSample[n];
                 _nextResponses = new EdenMaterialResponse.SurfaceSample[n];
                 _cliffHorizontal = new float[n];
@@ -291,6 +300,7 @@ namespace Game.Editor.WorldEditorV2.Data
             BuildErosionBounds();
             BuildMountainSummits();
             BuildPlayableSurfaceMask();
+            BuildBoundaryMask();
             BuildCliffTerraces();
             BuildBenchProtection();
             BuildMaterialResponses();
@@ -461,6 +471,99 @@ namespace Game.Editor.WorldEditorV2.Data
                     var floorSupport = float.IsFinite(_cliffHorizontal[p])
                         ? Smooth01((_cliffDistance[p] - FLOOR_EDGE_METRES) / FLOOR_EDGE_METRES) : 0d;
                     _playableSurface[p] = (float)Math.Max(support * gentle, floorSupport);
+                }
+            }
+        }
+
+        // Steep faces within BOUNDARY_REACH_METRES of a summit or ridge group are
+        // protected from cliff retreat and relaxation. _cliffHorizontal is scratch;
+        // BuildCliffTerraces rewrites it.
+        private void BuildBoundaryMask()
+        {
+            var grid = Input.Grid;
+            var morphology = Input.Input.Input.Input.Morphology;
+            var k = morphology.CellSize / grid.Spacing;
+            var land = CoastlineConditionedFields.LAND;
+            var spacing = grid.Spacing;
+
+            double HighlandAt(int cx, int cz)
+            {
+                var cellIndex = cz * morphology.Width + cx;
+                var cell = morphology.GetCell(cellIndex);
+                if (!cell.HasConnectedLand || cell.IsMixed) return 0d;
+                return _summitRegions.GroupAt(cellIndex) != 0
+                    || cell.Kind == TerrainMorphology.Landform.RidgeOrSummit ? 1d : 0d;
+            }
+
+            for (var j = 0; j < Side; j++)
+            {
+                if ((j & 31) == 0) _guard.Check("EDEN boundary sources");
+                var z = Math.Clamp((Z + j) / (double)k - .5d, 0d, morphology.Depth - 1d);
+                var z0 = (int)z;
+                var z1 = Math.Min(z0 + 1, morphology.Depth - 1);
+                var tz = z - z0;
+                for (var i = 0; i < Side; i++)
+                {
+                    var x = Math.Clamp((X + i) / (double)k - .5d, 0d, morphology.Width - 1d);
+                    var x0 = (int)x;
+                    var x1 = Math.Min(x0 + 1, morphology.Width - 1);
+                    var tx = x - x0;
+                    var top = HighlandAt(x0, z0) * (1d - tx) + HighlandAt(x1, z0) * tx;
+                    var bottom = HighlandAt(x0, z1) * (1d - tx) + HighlandAt(x1, z1) * tx;
+                    _cliffHorizontal[j * Side + i] = top * (1d - tz) + bottom * tz >= .5d
+                        ? 0f : float.PositiveInfinity;
+                }
+            }
+            ChamferSweeps(_cliffHorizontal, false);
+            BuildBoundaryScarps();
+
+            for (var j = 0; j < Side; j++)
+            {
+                if ((j & 31) == 0) _guard.Check("EDEN boundary mask");
+                for (var i = 0; i < Side; i++)
+                {
+                    var p = j * Side + i;
+                    _boundaryProtection[p] = 0f;
+                    if (_types[p] != land || _mobility[p] <= 0f) continue;
+                    var slope = EdenMaterialResponse.NativeSlopeAt(_summitHeights, Side, i, j, spacing);
+                    var near = 1d - Smooth01(_cliffHorizontal[p] / BOUNDARY_REACH_METRES);
+                    var steep = Smooth01((slope - BOUNDARY_SLOPE_START_DEGREES) / BOUNDARY_SLOPE_RANGE_DEGREES);
+                    _boundaryProtection[p] = (float)(near * steep * (1d - _playableSurface[p]));
+                }
+            }
+        }
+
+        // Lowers a narrow band just outside steep highland flanks into a scarp.
+        // _cliffDistance is scratch holding the unmodified heights for slope
+        // measurement; BuildCliffTerraces rewrites it.
+        private void BuildBoundaryScarps()
+        {
+            var grid = Input.Grid;
+            var spacing = grid.Spacing;
+            var land = CoastlineConditionedFields.LAND;
+            var n = Side * Side;
+            Array.Copy(_summitHeights, _cliffDistance, n);
+            ScarpCutVolume = 0d;
+            for (var j = 0; j < Side; j++)
+            {
+                if ((j & 31) == 0) _guard.Check("EDEN boundary scarps");
+                for (var i = 0; i < Side; i++)
+                {
+                    var p = j * Side + i;
+                    var d = _cliffHorizontal[p];
+                    if (_types[p] != land || _mobility[p] <= 0f
+                        || !(d > 0f && d < SCARP_RUN_METRES + SCARP_APRON_METRES)) continue;
+                    var slope = EdenMaterialResponse.NativeSlopeAt(_cliffDistance, Side, i, j, spacing);
+                    var steep = Smooth01((slope - SCARP_START_SLOPE_DEGREES)
+                        / (SCARP_FULL_SLOPE_DEGREES - SCARP_START_SLOPE_DEGREES));
+                    var profile = d <= SCARP_RUN_METRES ? Smooth01(d / SCARP_RUN_METRES)
+                        : 1d - Smooth01((d - SCARP_RUN_METRES) / SCARP_APRON_METRES);
+                    var cut = SCARP_HEIGHT_METRES * profile * steep * (1d - _playableSurface[p]) * _mobility[p];
+                    if (cut <= 0d) continue;
+                    _summitHeights[p] -= (float)cut;
+                    _lower[p] = (float)Math.Min(_lower[p],
+                        _summitHeights[p] - Applied.MaximumLowering * _mobility[p]);
+                    ScarpCutVolume += cut * spacing * (double)spacing;
                 }
             }
         }
@@ -669,7 +772,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     var response = CLIFF_RESPONSE_FLOOR + (1d - CLIFF_RESPONSE_FLOOR) * susceptibility;
                     var candidate = h + (blurred - h)
                         * influence * response
-                        * (1d - CLIFF_PLAYABLE_REDUCTION * _playableSurface[p]);
+                        * (1d - CLIFF_PLAYABLE_REDUCTION * _playableSurface[p])
+                        * (1d - _boundaryProtection[p]);
 
                     var bound = MAX_CLIFF_RESHAPE_METRES * _mobility[p];
                     var seeded = (float)Math.Clamp(candidate,
@@ -1219,9 +1323,10 @@ namespace Game.Editor.WorldEditorV2.Data
                         s.Hydraulic * hydraulicMultiplier, 0d, 1d) * keepErosion);
                     _windResponse[p] = (float)(s.Wind * keepErosion);
                     var keepTerrace = 1d - BENCH_TERRACE_REDUCTION * _benchProtection[p];
-                    _terraceResponse[p] = (float)(s.Terrace * keepTerrace
+                    var keepBoundary = 1d - _boundaryProtection[p];
+                    _terraceResponse[p] = (float)(s.Terrace * keepTerrace * keepBoundary
                         * Smooth01((riserSlope - RISER_RELAX_START_DEGREES) / RISER_RELAX_RANGE_DEGREES));
-                    _smoothResponse[p] = (float)(s.Smooth * keepRelaxation);
+                    _smoothResponse[p] = (float)(s.Smooth * keepRelaxation * keepBoundary);
                     _sharpenResponse[p] = (float)(s.Sharpen * sharpenKeep);
                     _terraceTargets[p] = _cliffHeights[p];
                     if (_surfaceAware)
@@ -1844,7 +1949,7 @@ namespace Game.Editor.WorldEditorV2.Data
             _rules = null; _starts = null; _intSync = null;
             _response = null; _hydraulicResponse = _windResponse = _terraceResponse = _smoothResponse = _sharpenResponse = _terraceTargets = null;
             _terraceInfluence = null;
-            _playableSurface = _benchProtection = null;
+            _playableSurface = _benchProtection = _boundaryProtection = null;
             _surfaceResponse = null;
             _regolithThickness = _soilHydraulic = _soilWind = _soilSmooth = null;
             _cachedResponses = _nextResponses = null; _cachedValid = _nextValid = null;
