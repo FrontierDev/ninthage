@@ -61,6 +61,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float SUMMIT_ALTITUDE_FULL_METRES = 1024f;
         private const float SUMMIT_HYDRAULIC_RAMP_METRES = 48f;
         private const float SUMMIT_HYDRAULIC_BONUS = .5f;
+        private const float FLOOR_SLOPE_DEGREES = 8f;
+        private const float FLOOR_MIN_WIDTH_METRES = 96f;
+        private const float FLOOR_EDGE_METRES = 8f;
         private const float BENCH_COLLAR_METRES = 64f;
         private const float BENCH_BOUND_REDUCTION = .90f;
         private const float BENCH_EROSION_REDUCTION = .95f;
@@ -375,6 +378,30 @@ namespace Game.Editor.WorldEditorV2.Data
             var k = morphology.CellSize / grid.Spacing;
             var land = CoastlineConditionedFields.LAND;
 
+            // Broad flat floors at native resolution: gentle ground whose interior
+            // is at least FLOOR_MIN_WIDTH_METRES across is fully protected.
+            // _cliffDistance and _cliffHorizontal are scratch; BuildCliffTerraces rewrites them.
+            var spacing = grid.Spacing;
+            for (var j = 0; j < Side; j++)
+            {
+                if ((j & 31) == 0) _guard.Check("EDEN native floor detection");
+                for (var i = 0; i < Side; i++)
+                {
+                    var p = j * Side + i;
+                    var gentleGround = _types[p] == land && _mobility[p] > 0f
+                        && EdenMaterialResponse.NativeSlopeAt(_summitHeights, Side, i, j, spacing)
+                            < FLOOR_SLOPE_DEGREES;
+                    _cliffDistance[p] = !gentleGround ? 0f
+                        : i == 0 || j == 0 || i == Side - 1 || j == Side - 1 ? spacing
+                        : float.PositiveInfinity;
+                }
+            }
+            ChamferSweeps(_cliffDistance, false);
+            for (var p = 0; p < _cliffHorizontal.Length; p++)
+                _cliffHorizontal[p] = _cliffDistance[p] >= FLOOR_MIN_WIDTH_METRES * .5f
+                    ? 0f : float.PositiveInfinity;
+            ChamferSweeps(_cliffHorizontal, true);
+
             double SupportAt(int cx, int cz)
             {
                 var cellIndex = cz * morphology.Width + cx;
@@ -391,9 +418,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (!proposal.WidthAfterAt(cellIndex) && !natural && !summit)
                     return 0d;
 
-                // Permit substantially more incision on registered drainage cells.
-                return contours.IsPrimaryFloor(cellIndex)
-                    || contours.IsTributaryFloor(cellIndex) ? .35d : 1d;
+                // Registered drainage floors are the broad flat playable zones; they are
+                // no longer given reduced protection.
+                return 1d;
             }
 
             for (var j = 0; j < Side; j++)
@@ -431,7 +458,54 @@ namespace Game.Editor.WorldEditorV2.Data
                     // Gentle interiors are protected; shoulders fade smoothly
                     // to zero preservation as their native slope approaches 22°.
                     var gentle = 1d - Smooth01((slope - 6d) / 16d);
-                    _playableSurface[p] = (float)(support * gentle);
+                    var floorSupport = float.IsFinite(_cliffHorizontal[p])
+                        ? Smooth01((_cliffDistance[p] - FLOOR_EDGE_METRES) / FLOOR_EDGE_METRES) : 0d;
+                    _playableSurface[p] = (float)Math.Max(support * gentle, floorSupport);
+                }
+            }
+        }
+
+        // Two-sweep 8-neighbour chamfer distance. When restricted, only samples with
+        // a nonzero _cliffDistance (gentle ground) receive or pass on distance.
+        private void ChamferSweeps(float[] d, bool restrictToGentle)
+        {
+            var spacing = (float)Input.Grid.Spacing;
+            var diagonal = (float)(spacing * Math.Sqrt(2d));
+            void Relax(int p, int q, float length)
+            {
+                var value = d[q] + length;
+                if (value < d[p]) d[p] = value;
+            }
+            for (var z = 0; z < Side; z++)
+            {
+                if ((z & 31) == 0) _guard.Check("EDEN native floor distance");
+                for (var x = 0; x < Side; x++)
+                {
+                    var p = z * Side + x;
+                    if (restrictToGentle && _cliffDistance[p] == 0f) continue;
+                    if (x > 0) Relax(p, p - 1, spacing);
+                    if (z > 0)
+                    {
+                        Relax(p, p - Side, spacing);
+                        if (x > 0) Relax(p, p - Side - 1, diagonal);
+                        if (x + 1 < Side) Relax(p, p - Side + 1, diagonal);
+                    }
+                }
+            }
+            for (var z = Side - 1; z >= 0; z--)
+            {
+                if ((z & 31) == 0) _guard.Check("EDEN native floor distance");
+                for (var x = Side - 1; x >= 0; x--)
+                {
+                    var p = z * Side + x;
+                    if (restrictToGentle && _cliffDistance[p] == 0f) continue;
+                    if (x + 1 < Side) Relax(p, p + 1, spacing);
+                    if (z + 1 < Side)
+                    {
+                        Relax(p, p + Side, spacing);
+                        if (x + 1 < Side) Relax(p, p + Side + 1, diagonal);
+                        if (x > 0) Relax(p, p + Side - 1, diagonal);
+                    }
                 }
             }
         }
