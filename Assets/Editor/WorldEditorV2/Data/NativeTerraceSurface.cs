@@ -6,7 +6,8 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class NativeTerraceSurface
     {
         private const int FIT_ITERATIONS = 64, SOLVER_HALO = 2 * FIT_ITERATIONS, CORE_SIZE = 513;
-        private const double TRANSITION_TAPER = 32d;
+        private const double TRANSITION_TAPER = 16d;
+        private const double RISER_METRES = 16d, PAD_LEVEL_TOLERANCE = 1d;
         private const double FLOOR_SLOPE_WEIGHT = 32d, EXISTING_GENTLE_WEIGHT = 8d, TRANSITION_SLOPE_WEIGHT = 4d;
         private const double BEND_WEIGHT = 4d;
         private const double FIT_STEP = 1d / (1d + 18d * FLOOR_SLOPE_WEIGHT + 32d * BEND_WEIGHT);
@@ -74,24 +75,43 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         private void Prepare(int gx, int gz, float height, byte type, CellWindow cells,
-            out double preferred, out double lower, out double floorBlend)
+            out double preferred, out double lower, out double floorBlend, out double riserWeight)
         {
-            var h = (double)height; preferred = lower = h; floorBlend = 0d;
+            var h = (double)height; preferred = lower = h; floorBlend = riserWeight = 0d;
             if (type != CoastlineConditionedFields.LAND) return;
             var m = Morphology; var spacing = Grid.Spacing; var k = m.CellSize / spacing;
             var ownerX = Math.Min(gx / k, m.Width - 1); var ownerZ = Math.Min(gz / k, m.Depth - 1);
-            var x0 = gx % k == 0 && gx > 0 ? Math.Min(gx / k - 1, ownerX) : ownerX;
-            var z0 = gz % k == 0 && gz > 0 ? Math.Min(gz / k - 1, ownerZ) : ownerZ;
-            var datum = double.NegativeInfinity;
-            for (var z = z0; z <= ownerZ; z++)
-            for (var x = x0; x <= ownerX; x++)
-            {
-                var cell = cells.At(x, z);
-                if (cell.Cap == 0d) return;
-                datum = Math.Max(datum, cell.Datum);
-            }
             var worldX = gx * (double)spacing; var worldZ = gz * (double)spacing;
-            var cap = (double)Input.MaximumCut; var taper = 1d; var size = m.CellSize;
+            var size = m.CellSize;
+            var qx = worldX / size - .5d; var qz = worldZ / size - .5d;
+            var bx = (int)Math.Floor(qx); var bz = (int)Math.Floor(qz);
+            Span<double> wx = stackalloc double[4]; Span<double> wz = stackalloc double[4];
+            CubicWeights(qx - bx, wx); CubicWeights(qz - bz, wz);
+            double sum = 0d, cut = 0d, floor = 0d, editable = 0d, datum = 0d, datumWeight = 0d;
+            Span<double> padDistance = stackalloc double[16]; Span<double> padLevels = stackalloc double[16];
+            var padCount = 0;
+            for (var iz = 0; iz < 4; iz++)
+            for (var ix = 0; ix < 4; ix++)
+            {
+                var cx = Math.Clamp(bx - 1 + ix, 0, m.Width - 1); var cz = Math.Clamp(bz - 1 + iz, 0, m.Depth - 1);
+                var cell = cells.At(cx, cz);
+                if (!cell.Valid) continue;
+                var weight = wx[ix] * wz[iz]; sum += weight;
+                cut += weight * cell.Cut;
+                if (cell.Floor)
+                {
+                    floor += weight;
+                    var fx = (cx + .5d) * size - worldX; var fz = (cz + .5d) * size - worldZ;
+                    padDistance[padCount] = Math.Sqrt(fx * fx + fz * fz); padLevels[padCount++] = cell.Proposed;
+                }
+                if (cell.Cap > 0d) editable += weight;
+                if (double.IsFinite(cell.Datum)) { datum += weight * cell.Datum; datumWeight += weight; }
+            }
+            if (sum <= 0d) return;
+            var e = Smooth01(Math.Clamp(editable / sum, 0d, 1d));
+            if (e <= 0d) return;
+            datum = datumWeight > 0d ? datum / datumWeight : h;
+            var cap = (double)Input.MaximumCut; var taper = Math.Min(1d, e);
             var searchRadius = Math.Max(2, (int)Math.Ceiling(TRANSITION_TAPER / size) + 1);
             for (var z = Math.Max(0, ownerZ - searchRadius); z <= Math.Min(m.Depth - 1, ownerZ + searchRadius); z++)
             for (var x = Math.Max(0, ownerX - searchRadius); x <= Math.Min(m.Width - 1, ownerX + searchRadius); x++)
@@ -106,24 +126,25 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             lower = h - Math.Min(cap, Math.Max(0d, h - datum));
             if (lower == h) return;
-            var qx = worldX / size - .5d; var qz = worldZ / size - .5d;
-            var bx = (int)Math.Floor(qx); var bz = (int)Math.Floor(qz);
-            Span<double> wx = stackalloc double[4]; Span<double> wz = stackalloc double[4];
-            CubicWeights(qx - bx, wx); CubicWeights(qz - bz, wz);
-            double sum = 0d, mean = 0d, cut = 0d, floor = 0d;
-            for (var iz = 0; iz < 4; iz++)
-            for (var ix = 0; ix < 4; ix++)
+            var padLevel = h; var riser = 0d;
+            if (padCount > 0)
             {
-                var cell = cells.At(Math.Clamp(bx - 1 + ix, 0, m.Width - 1), Math.Clamp(bz - 1 + iz, 0, m.Depth - 1));
-                if (!cell.Valid) continue;
-                var weight = wx[ix] * wz[iz]; sum += weight;
-                mean += weight * cell.Proposed; cut += weight * cell.Cut;
-                if (cell.Floor) floor += weight;
+                var a = 0;
+                for (var q = 1; q < padCount; q++) if (padDistance[q] < padDistance[a]) a = q;
+                var b = -1;
+                for (var q = 0; q < padCount; q++)
+                    if (Math.Abs(padLevels[q] - padLevels[a]) >= PAD_LEVEL_TOLERANCE && (b < 0 || padDistance[q] < padDistance[b])) b = q;
+                padLevel = padLevels[a];
+                if (b >= 0)
+                {
+                    var s = Smooth01(Math.Clamp(.5d + (padDistance[a] - padDistance[b]) / (2d * RISER_METRES), 0d, 1d));
+                    padLevel = Lerp(padLevels[a], padLevels[b], s); riser = 1d - Math.Abs(2d * s - 1d);
+                }
             }
-            if (sum <= 0d) throw new InvalidOperationException("Native terrace fit has no valid coarse elevation evidence.");
-            var f = Smooth01(floor / sum); var target = Lerp(h - cut / sum, mean / sum, f);
+            var f = Smooth01(floor / sum); var target = Lerp(h - cut / sum, padLevel, f);
             preferred = Math.Clamp(h + taper * (target - h), lower, h);
             floorBlend = taper * f;
+            riserWeight = taper * riser;
         }
 
         private static void AccumulateSlope(double[] h, double[] gradient, int right, int leg1, int leg2, double limit, double weight)
@@ -135,8 +156,9 @@ namespace Game.Editor.WorldEditorV2.Data
             gradient[leg1] += gx; gradient[leg2] += gz; gradient[right] -= gx + gz;
         }
 
-        private static void AccumulateBend(double[] h, float[] original, double[] floorBlend, double[] gradient, int left, int centre, int right)
+        private static void AccumulateBend(double[] h, float[] original, double[] floorBlend, double[] riser, double[] gradient, int left, int centre, int right)
         {
+            if (Math.Max(riser[left], Math.Max(riser[right], riser[centre])) > 0d) return;
             var f = Math.Min(floorBlend[left], Math.Min(floorBlend[centre], floorBlend[right]));
             var r = (h[left] - 2d * h[centre] + h[right])
                 - (1d - f) * ((double)original[left] - 2d * original[centre] + original[right]);
@@ -154,7 +176,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var source = new float[count]; var classes = new byte[count];
             grid.ReadRegion(px, pz, w, d, source, classes);
             var cells = new CellWindow(this, px, pz, w, d, progress);
-            var lower = new double[count]; var preferred = new double[count]; var blend = new double[count];
+            var lower = new double[count]; var preferred = new double[count]; var blend = new double[count]; var riser = new double[count];
             var current = new double[count]; var next = new double[count]; var gradient = new double[count];
             var movable = false;
             for (var j = 0; j < d; j++)
@@ -163,7 +185,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var i = 0; i < w; i++)
                 {
                     var p = j * w + i;
-                    Prepare(px + i, pz + j, source[p], classes[p], cells, out preferred[p], out lower[p], out blend[p]);
+                    Prepare(px + i, pz + j, source[p], classes[p], cells, out preferred[p], out lower[p], out blend[p], out riser[p]);
                     current[p] = preferred[p];
                     if (lower[p] != source[p]) movable = true;
                 }
@@ -215,7 +237,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         var c = j * w + i; var a = c - 1; var b = c + 1;
                         if (classes[a] == land && classes[c] == land && classes[b] == land
                             && (lower[a] != source[a] || lower[c] != source[c] || lower[b] != source[b]))
-                            AccumulateBend(current, source, blend, gradient, a, c, b);
+                            AccumulateBend(current, source, blend, riser, gradient, a, c, b);
                     }
                     for (var j = 1; j < d - 1; j++)
                     for (var i = 0; i < w; i++)
@@ -223,7 +245,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         var c = j * w + i; var a = c - w; var b = c + w;
                         if (classes[a] == land && classes[c] == land && classes[b] == land
                             && (lower[a] != source[a] || lower[c] != source[c] || lower[b] != source[b]))
-                            AccumulateBend(current, source, blend, gradient, a, c, b);
+                            AccumulateBend(current, source, blend, riser, gradient, a, c, b);
                     }
                     for (var p = 0; p < count; p++)
                         next[p] = lower[p] == source[p] ? source[p] : Math.Clamp(current[p] - FIT_STEP * gradient[p], lower[p], source[p]);
