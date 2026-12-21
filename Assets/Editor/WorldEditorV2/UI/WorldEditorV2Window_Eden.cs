@@ -55,6 +55,36 @@ namespace Game.Editor.WorldEditorV2.UI
             && AppliedEnvironment != null && AppliedEnvironment.HasPrevailingWind && AppliedEnvironmentKey != null
             && _geologyApplied.SourceKey == AppliedEnvironment.SourceKey
             ? _worldRefinement.GenerationID + ":" + _geologyHash + ":" + AppliedEnvironmentKey : null;
+
+        private static string EdenSequenceText()
+        {
+            var passes = EdenErosionSequence.Passes;
+            var text = new System.Text.StringBuilder();
+            for (var i = 0; i < passes.Length;)
+            {
+                var operation = passes[i].Operation;
+                var count = 0;
+                var resolutions = new System.Collections.Generic.List<int>();
+                for (; i < passes.Length && passes[i].Operation == operation; i++)
+                {
+                    count += passes[i].Repetitions;
+                    if (passes[i].Resolution > 0) resolutions.Add(passes[i].Resolution);
+                }
+                var name = operation switch
+                {
+                    EdenErosionSequence.Kernel.Terrace => "terrain terracing",
+                    EdenErosionSequence.Kernel.Smooth => "edge-preserving weathering",
+                    EdenErosionSequence.Kernel.TerraceSoften => "local terrace softening",
+                    _ => operation.ToString().ToLowerInvariant()
+                };
+                if (text.Length > 0) text.Append(", ");
+                text.Append(name);
+                if (resolutions.Count > 0) text.Append(' ').Append(string.Join("/", resolutions));
+                else if (count > 1) text.Append(" ×").Append(count);
+            }
+            return text.Append('.').ToString();
+        }
+
         private void EnsureEdenDocumentsUnchanged()
         {
             if (EdenParentKey == null || _geologyKey == null || _environmentPath == null)
@@ -321,6 +351,11 @@ namespace Game.Editor.WorldEditorV2.UI
                     }
                     if ((_edenRun?.SynchronizationFailed ?? false) || (_edenBuild?.SynchronizationFailed ?? false) || (_edenTestBuild?.SynchronizationFailed ?? false) || _edenGuard.RuntimeFault)
                     { SessionState.SetBool(ErosionMemoryGuard.SAFETY_FAULT, true); failed = true; error ??= "EDEN safety fault; restart the editor."; }
+                    else if (_edenGuard.PressureFault)
+                    {
+                        failed = true;
+                        error ??= "EDEN stopped on low memory. Retry when memory frees up; no editor restart is needed.";
+                    }
                     _edenReport += $"\nAfter: {_edenGuard.Report()} GPU {(_edenRun?.GpuBytes ?? _edenBuild?.GpuBytes ?? _edenTestBuild?.GpuBytes ?? 0) / (double)ErosionMemoryGuard.MIB:F1} MiB, buffers {_edenRun?.CreatedBuffers ?? _edenBuild?.CreatedBuffers ?? _edenTestBuild?.CreatedBuffers ?? 0}.";
                 }
                 if (failed) ClearEdenGate(); _edenError = error;
@@ -687,7 +722,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         if (GUILayout.Button("Retry disk admission")) CheckEdenAdmission(_worldRefinement, layout);
                     EdenErosionSequence.Workload(_edenDraft.Solver.ParticlePercent, out var particles, out var dispatches);
                     DrawInspectorMetric("Upper-bound workload", $"{checked(particles * layout.Count):N0} particles; {checked(dispatches * layout.Count):N0} dispatches");
-                    DrawInspectorMetric("Sequence", "Terrain terracing ×2, wind, hydraulic 257/513/1025, terrain terracing ×3, sharpen ×2, edge-preserving weathering ×2, local terrace softening, marine ×4.");
+                    DrawInspectorMetric("Sequence", EdenSequenceText());
                 }
                 catch (Exception e) { EditorGUILayout.HelpBox(e.Message, MessageType.Warning); }
             }

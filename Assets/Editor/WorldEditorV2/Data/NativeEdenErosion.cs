@@ -36,9 +36,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int DISPATCH_GROUP = 4;
         internal const float MAX_CLIFF_RESHAPE_METRES = 192f;
         internal const float MAX_MARINE_DISPLACEMENT_METRES = 8f;
-        private const float CLIFF_EDGE_METRES = 16f;
-        private const double CLIFF_RESPONSE_FLOOR = .35d;
-        private const double CLIFF_PLAYABLE_REDUCTION = .50d;
+        private const float CLIFF_EDGE_METRES = 32f;
+        private const double CLIFF_RESPONSE_FLOOR = .15d;
+        private const double CLIFF_PLAYABLE_REDUCTION = .90d;
         private const double BENCH_TERRACE_REDUCTION = .30d;
         private const float CLIFF_RADIUS_METRES = 160f;
         private const float CLIFF_FULL_METRES = 128f;

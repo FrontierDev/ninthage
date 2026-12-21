@@ -77,6 +77,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long MinHeadroom { get; private set; }
         internal long MinAvailable { get; private set; }
         internal bool RuntimeFault { get; private set; }
+        internal bool PressureFault { get; private set; }
         internal long Growth => Math.Max(0L, PeakPrivate - Baseline.Private);
 
         private static Sample Read(Process process)
@@ -149,11 +150,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 PeakHandles = Math.Max(PeakHandles, Last.Handles);
                 MinHeadroom = Math.Min(MinHeadroom, Last.Headroom);
                 MinAvailable = Math.Min(MinAvailable, Last.Available);
-                if (Last.Headroom < MIN_COMMIT || Growth > MAX_GROWTH)
-                    throw new InvalidOperationException(
-                        $"Erosion memory limit reached during {phase}. " + Report());
             }
             catch { RuntimeFault = true; throw; }
+            if (Last.Headroom < MIN_COMMIT || Growth > MAX_GROWTH)
+            {
+                PressureFault = true;
+                throw new InvalidOperationException(
+                    $"Erosion memory limit reached during {phase}. " + Report());
+            }
         }
 
         internal string Report() =>
