@@ -14,9 +14,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int WIDTH_INCREMENT_METRES = 32;
         private const double GENTLE_ADJUSTMENT = 5d;
         private const double FLOOR_GRADE_PERCENT = .5d;
-        private const double FLOOR_STEP_METRES = 8d;
         private const int MAX_TRIAL_RELAXATIONS = 8192;
-        private const int MAX_PRUNE_PASSES = 16;
         private const double CURVE_LATERAL = 64d, CURVE_STEP = 48d, CURVE_TARGET = 32d;
         private const double CURVE_MIN_DEFICIT = 16d, CURVE_TRACE = 128d, CURVE_REACH = 256d;
         private const double CURVE_MAX_EXTRA_CUT = 16d;
@@ -413,11 +411,8 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             if (!double.IsFinite(distance) || distance <= 0d) return Math.Abs(d);
             var goal = Input.GradePercent / 100d * distance;
-            var floorI = FloorAt(i);
-            var floorJ = FloorAt(j);
-            if (floorI == VALLEY_FLOOR && floorJ == VALLEY_FLOOR)
+            if (FloorAt(i) != 0 || FloorAt(j) != 0)
                 return FLOOR_GRADE_PERCENT / 100d * distance;
-            if (floorI == COAST_FLOOR || floorJ == COAST_FLOOR) return goal;
             if ((gentle[i] | gentle[j]) != 0) return Math.Max(Math.Abs(d), goal);
             return Math.Max(Math.Abs(d), TransitionPercent / 100d * distance);
         }
@@ -453,12 +448,6 @@ namespace Game.Editor.WorldEditorV2.Data
             var work = 0;
             var failure = FitReason.Accepted;
             SetFloor(k, CoastalReachAt(k) ? COAST_FLOOR : VALLEY_FLOOR);
-            var stepFloor = original[k] - FLOOR_STEP_METRES;
-            if (stepFloor > envelope[k])
-            {
-                if (stamp[k] != generation) { stamp[k] = generation; changed.Add(k); saved.Add(envelope[k]); }
-                envelope[k] = stepFloor;
-            }
             void Enqueue(int i)
             {
                 if (queued[i] != 0) return;
@@ -1123,7 +1112,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private void ApplySurface(float[] original, double[] lower, byte[] gentle, byte[] candidate)
         {
-            var m = Input.Input.Morphology; var n = _cut.Length;
+            var m = Input.Input.Morphology; var t = Input.Input; var n = _cut.Length;
             var upper = new double[n];
             void Refit(double[] bounds = null)
             {
@@ -1145,62 +1134,30 @@ namespace Game.Editor.WorldEditorV2.Data
                 MeasureWidth(true, 2);
                 MeasureWidth(true, 4, true);
             }
-            bool Prune(bool wholeComponent)
+            bool Prune(bool wholeRegion)
             {
-                var removed = false;
-                var unsupported = new bool[n];
-                var any = false;
+                var regions = new System.Collections.Generic.HashSet<int>(); var removed = false;
                 for (var i = 0; i < n; i++)
                 {
                     if ((i & 65535) == 0) Progress("Identify narrow surface requests", .67d);
-                    if (FloorAt(i) == VALLEY_FLOOR && (!WidthAfterAt(i) || (WidthBitsAt(i) & 4) == 0))
-                    { unsupported[i] = true; any = true; }
+                    if (FloorAt(i) == VALLEY_FLOOR && (!WidthAfterAt(i) || (WidthBitsAt(i) & 4) == 0)) regions.Add(t.WatershedAt(i));
                 }
-                if (!any) return false;
-                if (!wholeComponent)
+                if (regions.Count == 0) return false;
+                for (var i = 0; i < n; i++)
                 {
-                    for (var i = 0; i < n; i++)
-                    {
-                        if ((i & 65535) == 0) Progress("Remove narrow surface requests", .67d);
-                        if (!unsupported[i]) continue;
-                        SetFloor(i, 0); SetReason(i, FitReason.Narrow); removed = true;
-                    }
-                    return removed;
-                }
-                var seen = new bool[n];
-                var component = new System.Collections.Generic.List<int>();
-                var stack = new System.Collections.Generic.Stack<int>();
-                for (var seed = 0; seed < n; seed++)
-                {
-                    if ((seed & 65535) == 0) Progress("Remove narrow surface requests", .67d);
-                    if (seen[seed] || FloorAt(seed) != VALLEY_FLOOR) continue;
-                    component.Clear();
-                    seen[seed] = true; stack.Push(seed);
-                    var narrow = false;
-                    while (stack.Count > 0)
-                    {
-                        var i = stack.Pop();
-                        component.Add(i);
-                        narrow |= unsupported[i];
-                        for (var dir = 0; dir < 4; dir++)
-                        {
-                            var j = Neighbour(i, dir);
-                            if (!Face(i, j, dir) || seen[j] || FloorAt(j) != VALLEY_FLOOR) continue;
-                            seen[j] = true; stack.Push(j);
-                        }
-                    }
-                    if (!narrow) continue;
-                    foreach (var i in component)
+                    if ((i & 65535) == 0) Progress("Remove narrow surface requests", .67d);
+                    if (FloorAt(i) == VALLEY_FLOOR && (wholeRegion ? regions.Contains(t.WatershedAt(i)) : !WidthAfterAt(i) || (WidthBitsAt(i) & 4) == 0))
                     { SetFloor(i, 0); SetReason(i, FitReason.Narrow); removed = true; }
                 }
                 return removed;
             }
             MeasureWidth(false, 1); Refit(); MeasureAfter();
-            for (var pass = 0; pass < MAX_PRUNE_PASSES; pass++)
+            for (var pass = 0; pass < 3; pass++)
             {
-                if (!Prune(pass >= 2)) break;
+                if (!Prune(pass == 2)) break;
                 Refit(); MeasureAfter();
             }
+            if (Prune(true)) { Refit(); MeasureAfter(); }
             if (Prune(true))
             {
                 FitUnresolved = true;
@@ -1346,12 +1303,10 @@ namespace Game.Editor.WorldEditorV2.Data
             if (!a.HasConnectedLand || !float.IsFinite(a.MeanHeight)) return double.NaN;
             var count = 0;
             var grade = 0d;
-            var floorOnly = proposed && FloorAt(i) == VALLEY_FLOOR;
             for (var dir = 0; dir < 4; dir++)
             {
                 var j = Neighbour(i, dir);
                 if (!Face(i, j, dir)) continue;
-                if (floorOnly && FloorAt(j) != VALLEY_FLOOR) continue;
                 var b = m.GetCell(j);
                 if (!float.IsFinite(b.MeanHeight)) continue;
                 var d = Distance(a, b);
@@ -1376,6 +1331,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var gentle = new byte[n];
             var distance = new int[n];
             var queue = new System.Collections.Generic.Queue<int>(Math.Min(n, 4096));
+            Array.Fill(distance, -1);
             var start = proposed ? .70d : .58d;
             var goal = Input.GradePercent / 100d;
             long gentleUnits = 0;
@@ -1391,69 +1347,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 gentle[i] = 1;
                 gentleUnits += b.LandUnits;
             }
-            // Chamfer opening: 3 units per orthogonal step, 4 per diagonal
-            // step, so one cell is 3 units and width is the same in every
-            // direction. Erode from margins, then dilate back from the cores.
-            const int INF = int.MaxValue;
-            int StepTarget(int i, int dx, int dz)
-            {
-                if (dx == 0 || dz == 0)
-                {
-                    var dir = dx > 0 ? 0 : dz > 0 ? 1 : dx < 0 ? 2 : 3;
-                    var j = Neighbour(i, dir);
-                    return j >= 0 && WidthFace(i, j, dir) && gentle[j] != 0 ? j : -1;
-                }
-                var dirX = dx > 0 ? 0 : 2;
-                var dirZ = dz > 0 ? 1 : 3;
-                var ax = Neighbour(i, dirX);
-                var az = Neighbour(i, dirZ);
-                if (ax >= 0 && WidthFace(i, ax, dirX) && gentle[ax] != 0)
-                {
-                    var d = Neighbour(ax, dirZ);
-                    if (d >= 0 && WidthFace(ax, d, dirZ) && gentle[d] != 0) return d;
-                }
-                if (az >= 0 && WidthFace(i, az, dirZ) && gentle[az] != 0)
-                {
-                    var d = Neighbour(az, dirX);
-                    if (d >= 0 && WidthFace(az, d, dirX) && gentle[d] != 0) return d;
-                }
-                return -1;
-            }
-            bool RelaxFrom(int[] field, int i, int dx, int dz)
-            {
-                var j = StepTarget(i, dx, dz);
-                if (j < 0 || field[j] == INF) return false;
-                var candidate = field[j] + (dx == 0 || dz == 0 ? 3 : 4);
-                if (candidate >= field[i]) return false;
-                field[i] = candidate;
-                return true;
-            }
-            void Sweep(int[] field)
-            {
-                var changed = true;
-                while (changed)
-                {
-                    changed = false;
-                    for (var i = 0; i < n; i++)
-                    {
-                        if ((i & 65535) == 0) Progress("Measure interior support distance", start + .04d);
-                        if (gentle[i] == 0) continue;
-                        changed |= RelaxFrom(field, i, -1, 0);
-                        changed |= RelaxFrom(field, i, 0, -1);
-                        changed |= RelaxFrom(field, i, -1, -1);
-                        changed |= RelaxFrom(field, i, 1, -1);
-                    }
-                    for (var i = n - 1; i >= 0; i--)
-                    {
-                        if (gentle[i] == 0) continue;
-                        changed |= RelaxFrom(field, i, 1, 0);
-                        changed |= RelaxFrom(field, i, 0, 1);
-                        changed |= RelaxFrom(field, i, 1, 1);
-                        changed |= RelaxFrom(field, i, -1, 1);
-                    }
-                }
-            }
-            Array.Fill(distance, INF);
+            // Conservative discrete opening: erode by graph distance from
+            // all non-gentle/disconnected/world-edge faces, then dilate back
+            // within gentle land by the same radius. No square seed patches.
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Locate gentle-region margins", start + .03d);
@@ -1462,26 +1358,54 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var j = Neighbour(i, dir);
                     if (WidthFace(i, j, dir) && gentle[j] != 0) continue;
-                    distance[i] = 3;
+                    distance[i] = 0;
+                    queue.Enqueue(i);
                     break;
                 }
             }
-            Sweep(distance);
-            var dilation = new int[n];
-            Array.Fill(dilation, INF);
-            var coreLimit = 3L * MinimumWidth;
-            var reach = 3L * Math.Max(0, MinimumWidth / 2 - m.CellSize);
+            var radius = (int)(((long)MinimumWidth + 2 * m.CellSize - 1) / (2 * m.CellSize));
+            var head = 0;
+            while (queue.Count > 0)
+            {
+                if ((head & 65535) == 0) Progress("Measure interior support distance", start + .04d);
+                var i = queue.Dequeue();
+                head++;
+                if (distance[i] >= radius) continue;
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    if (!WidthFace(i, j, dir) || gentle[j] == 0 || distance[j] >= 0) continue;
+                    distance[j] = distance[i] + 1;
+                    queue.Enqueue(j);
+                }
+            }
+            queue.Clear();
             for (var i = 0; i < n; i++)
             {
                 if ((i & 65535) == 0) Progress("Register width-supported cores", start + .06d);
-                if (gentle[i] != 0 && 2L * distance[i] * m.CellSize >= coreLimit) dilation[i] = 0;
-            }
-            Sweep(dilation);
-            for (var i = 0; i < n; i++)
-            {
-                if ((i & 65535) == 0) Progress("Recover connected supported gentle land", start + .07d);
-                if (gentle[i] != 0 && dilation[i] != INF && (long)dilation[i] * m.CellSize <= reach)
+                if (gentle[i] != 0 && (distance[i] < 0 || distance[i] >= radius))
+                {
+                    queue.Enqueue(i);
                     SetWidthBits(i, (byte)(WidthBitsAt(i) | bit));
+                    distance[i] = 0;
+                }
+                else distance[i] = -1;
+            }
+            head = 0;
+            while (queue.Count > 0)
+            {
+                if ((head & 65535) == 0) Progress("Recover connected supported gentle land", start + .07d);
+                var i = queue.Dequeue();
+                head++;
+                if (distance[i] >= radius) continue;
+                for (var dir = 0; dir < 4; dir++)
+                {
+                    var j = Neighbour(i, dir);
+                    if (!WidthFace(i, j, dir) || gentle[j] == 0 || distance[j] >= 0) continue;
+                    distance[j] = distance[i] + 1;
+                    SetWidthBits(j, (byte)(WidthBitsAt(j) | bit));
+                    queue.Enqueue(j);
+                }
             }
             // Label supported connected regions, not arbitrary terrace seeds.
             long units = 0, largest = 0;
