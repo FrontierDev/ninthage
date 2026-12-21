@@ -13,7 +13,6 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const int DEFAULT_WIDTH = 256;
         private const int WIDTH_INCREMENT_METRES = 32;
         private const double GENTLE_ADJUSTMENT = 5d;
-        private const double FLOOR_GRADE_PERCENT = .5d;
         private const int MAX_TRIAL_RELAXATIONS = 8192;
         private const double CURVE_LATERAL = 64d, CURVE_STEP = 48d, CURVE_TARGET = 32d;
         private const double CURVE_MIN_DEFICIT = 16d, CURVE_TRACE = 128d, CURVE_REACH = 256d;
@@ -411,8 +410,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             if (!double.IsFinite(distance) || distance <= 0d) return Math.Abs(d);
             var goal = Input.GradePercent / 100d * distance;
-            if (FloorAt(i) != 0 || FloorAt(j) != 0)
-                return FLOOR_GRADE_PERCENT / 100d * distance;
+            if (FloorAt(i) != 0 || FloorAt(j) != 0) return goal;
             if ((gentle[i] | gentle[j]) != 0) return Math.Max(Math.Abs(d), goal);
             return Math.Max(Math.Abs(d), TransitionPercent / 100d * distance);
         }
