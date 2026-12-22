@@ -74,7 +74,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly int _width, _depth, _count;
         private readonly List<ZoneDocument.Zone> _zones = new();
         private readonly ZoneReport[] _reports;
-        private readonly int[] _seedNodes;
+        private readonly int[] _markerNodes;
+        private uint[] _seeds;
         private readonly int[] _nodeX;
         private readonly float[] _tileElevation = new float[(ResampledHeightfields.BLOCK_SIZE + 2) * (ResampledHeightfields.BLOCK_SIZE + 2)];
         private readonly byte[] _tileTypes = new byte[(ResampledHeightfields.BLOCK_SIZE + 2) * (ResampledHeightfields.BLOCK_SIZE + 2)];
@@ -118,8 +119,8 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var zone in document.Zones)
                 if (zone.Placed) _zones.Add(zone);
             _reports = new ZoneReport[_zones.Count];
+            _markerNodes = new int[_zones.Count];
             for (var k = 0; k < _reports.Length; k++) _reports[k] = new ZoneReport { ZoneID = _zones[k].ID };
-            _seedNodes = new int[_zones.Count];
             _nodeX = new int[eroded.Width];
             for (var x = 0; x < _nodeX.Length; x++)
                 _nodeX[x] = Mathf.Clamp((int)Math.Round((eroded.MinX + x * (double)eroded.Spacing - document.MinX) / document.SpacingX), 0, _width - 1);
@@ -257,13 +258,18 @@ namespace Game.Editor.WorldEditorV2.Data
                             if (d < best) { best = d; seed = index; }
                         }
                 }
-                _seedNodes[k] = -1;
                 if (seed < 0 || seeds[seed] != 0) continue;
                 seeds[seed] = zone.ID;
-                _seedNodes[k] = seed;
+                _markerNodes[k] = seed;
                 _reports[k].Valid = true;
                 _reports[k].Snapped = seed != original;
             }
+
+            // Hand-painted nodes are fixed sources for their zone and win over a marker seed on the same node.
+            var locks = _document.Locks; var painted = _document.Nodes;
+            for (var i = 0; i < _count; i++)
+                if (locks[i] != 0 && painted[i].r != 0) seeds[i] = painted[i].r;
+            _seeds = seeds;
 
             _heightBuffer = Buffer(_count, sizeof(float)); _heightBuffer.SetData(height);
             _slopeBuffer = Buffer(_count, sizeof(float)); _slopeBuffer.SetData(_slope);
@@ -295,6 +301,10 @@ namespace Game.Editor.WorldEditorV2.Data
             _shader.SetBuffer(_kBoundary, "_Boundary", _boundaryBuffer);
             Dispatch(_kBoundary);
             ReleaseTerrainBuffers();
+
+            // Hand-erased nodes are blocked: never assigned and never crossed. A marker seed stays a source.
+            for (var i = 0; i < _count; i++)
+                if (locks[i] != 0 && painted[i].r == 0 && seeds[i] == 0) _water[i] = 1u;
             _waterBuffer = Buffer(_count, sizeof(uint)); _waterBuffer.SetData(_water);
 
             var initial = new Vector4[_count];
@@ -397,8 +407,11 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < _count; i++) label[i] = (byte)raw[i];
             Dispose();
 
+            ClipToExtent(label);
             Reconnect(label);
             FillSmallWater(label);
+            for (var i = 0; i < _count; i++)
+                if (_document.Locks[i] != 0) label[i] = _document.Nodes[i].r;
             var counts = new int[256];
             foreach (var value in label) counts[value]++;
             for (var k = 0; k < _reports.Length; k++) _reports[k].Nodes = counts[_reports[k].ZoneID];
@@ -431,6 +444,24 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        // A zone stops at its extent: straight-line metres from its marker. The maximum extent means no limit.
+        private void ClipToExtent(byte[] label)
+        {
+            var index = new int[256];
+            Array.Fill(index, -1);
+            for (var k = 0; k < _zones.Count; k++)
+                if (_reports[k].Valid && _zones[k].Reach < ZoneDocument.MAX_REACH) index[_zones[k].ID] = k;
+            var locks = _document.Locks;
+            for (var i = 0; i < _count; i++)
+            {
+                var k = index[label[i]];
+                if (k < 0 || locks[i] != 0) continue;
+                var dx = (i % _width - _markerNodes[k] % _width) * _document.SpacingX;
+                var dz = (i / _width - _markerNodes[k] / _width) * _document.SpacingZ;
+                if (Math.Sqrt(dx * dx + dz * dz) > _zones[k].Reach) label[i] = 0;
+            }
+        }
+
         // Pieces of a zone that are not connected to its seed take the label they share the most edges with.
         private void Reconnect(byte[] label)
         {
@@ -440,9 +471,9 @@ namespace Game.Editor.WorldEditorV2.Data
             while (true)
             {
                 Array.Clear(visited, 0, _count);
-                foreach (var seed in _seedNodes)
+                for (var seed = 0; seed < _count; seed++)
                 {
-                    if (seed < 0 || label[seed] == 0 || visited[seed]) continue;
+                    if (_seeds[seed] == 0 || label[seed] == 0 || visited[seed]) continue;
                     var id = label[seed];
                     Flood(seed, visited, members, c => label[c] == id);
                 }

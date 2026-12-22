@@ -11,7 +11,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const int MAX_NAME_LENGTH = 48;
         internal const int TARGET_CELL_METRES = 32;
         internal const int MAX_GRID_SIDE = 4096;
-        internal const float MIN_REACH = 500f, MAX_REACH = 30000f, DEFAULT_REACH = 6000f;
+        internal const float MIN_REACH = 500f, MAX_REACH = 30000f, DEFAULT_REACH = 30000f;
 
         private readonly List<Zone> _zones = new();
         private readonly List<Subzone> _subzones = new();

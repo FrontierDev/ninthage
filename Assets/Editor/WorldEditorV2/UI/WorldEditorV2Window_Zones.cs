@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Game.Editor.WorldEditorV2.Data;
 using UnityEditor;
 using UnityEngine;
@@ -154,6 +155,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (!_zoneDocument.Paint(x, z, _zoneBrushRadius, ZoneBrushMode, _zoneSelected,
                     _zoneSelectedSub, _zoneBrushValue, out var x0, out var z0, out var x1, out var z1)) return;
                 UpdateZoneOverlay(x0, z0, x1, z1);
+                if (_zoneEstimate != null) DiscardZoneEstimate();
                 _zoneStatus = null;
                 Repaint();
             }
@@ -247,9 +249,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 using (new Handles.DrawingScope(fill)) Handles.DrawAAConvexPolygon(diamond);
                 using (new Handles.DrawingScope(Color.white))
                     Handles.DrawAAPolyLine(2f, diamond[0], diamond[1], diamond[2], diamond[3], diamond[0]);
-                if (selected && !_showZoneLabels)
-                    DrawShadowedLabel(new Rect(p.x + size + 2f, p.y - 10f, 200f, 20f), zone.Name,
-                        new GUIStyle(_zoneZoneStyle) { alignment = TextAnchor.MiddleLeft });
+                DrawShadowedLabel(new Rect(p.x - 100f, p.y - size - 22f, 200f, 20f), zone.Name, _zoneZoneStyle);
             }
         }
 
@@ -392,6 +392,41 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUI.DrawRect(rect, colour);
         }
 
+        private void ImportAzgaarStates()
+        {
+            var document = _zoneDocument;
+            var path = EditorUtility.OpenFilePanel("Azgaar full JSON", Path.GetDirectoryName(_provider.SourcePath), "json");
+            if (string.IsNullOrEmpty(path)) return;
+            try
+            {
+                var capitals = AzgaarStateImport.Read(path, AppliedEnvironment, _provider.Definition);
+                var moves = new List<(ZoneDocument.Zone Zone, AzgaarStateImport.Capital Capital)>();
+                var creations = new List<AzgaarStateImport.Capital>();
+                var outside = 0; var overLimit = 0;
+                var room = ZoneDocument.MAX_ID - document.Zones.Count;
+                foreach (var capital in capitals)
+                {
+                    if (!capital.InsideWorld) { outside++; continue; }
+                    ZoneDocument.Zone match = null;
+                    foreach (var zone in document.Zones)
+                        if (string.Equals(zone.Name.Trim(), capital.StateName.Trim(), StringComparison.OrdinalIgnoreCase)) { match = zone; break; }
+                    if (match != null) moves.Add((match, capital));
+                    else if (creations.Count < room) creations.Add(capital);
+                    else overLimit++;
+                }
+                var counts = $"Move {moves.Count} existing zone markers.\nCreate {creations.Count} new zones.\n"
+                    + $"Skip {outside} outside the world and {overLimit} over the 255-zone limit.";
+                if (!EditorUtility.DisplayDialog("Import Azgaar states", $"{capitals.Count} states found.\n{counts}", "Import", "Cancel")) return;
+                foreach (var move in moves) document.MoveZone(move.Zone, move.Capital.X, move.Capital.Z);
+                foreach (var capital in creations) document.AddZone(capital.StateName, capital.X, capital.Z);
+                DiscardZoneEstimate();
+                _zoneSelected = _zoneSelectedSub = 0;
+                _zoneError = null;
+                _zoneStatus = $"Imported Azgaar states: {counts.Replace("\n", " ")}";
+            }
+            catch (Exception exception) { _zoneError = exception.Message; }
+        }
+
         private void DiscardZoneEstimate()
         {
             _zoneEstimate = null;
@@ -426,6 +461,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     pixels[i].a = 110;
                     if (ZoneEdge(proposed, i % document.Width, i / document.Width, document.Width, document.Depth))
                         pixels[i] = ZoneOutline(pixels[i]);
+                    if (_zoneView == 3 && document.Locks[i] != 0)
+                        pixels[i] = Color32.Lerp(pixels[i], new Color32(255, 255, 255, 200), 0.5f);
                 }
             }
             var overlay = new Texture2D(document.Width, document.Depth, TextureFormat.RGBA32, false, true)
@@ -652,11 +689,29 @@ namespace Game.Editor.WorldEditorV2.UI
                     _zoneSelected = _zoneSelectedSub = 0;
                     return;
                 }
+            using (new EditorGUI.DisabledScope(document.Zones.Count == 0))
+                if (HydrologyButton("Delete all zones") && EditorUtility.DisplayDialog("Delete all zones",
+                    "Delete every zone, all subzones and all painting?", "Delete all", "Cancel"))
+                {
+                    DisarmZoneTool();
+                    foreach (var id in document.Zones.Select(zone => (int)zone.ID).ToList()) document.RemoveZone(id);
+                    DiscardZoneEstimate();
+                    RefreshZoneOverlay();
+                    _zoneSelected = _zoneSelectedSub = 0;
+                    return;
+                }
+            using (new EditorGUI.DisabledScope(IsBusy || AppliedEnvironment == null))
+                if (HydrologyButton("Import Azgaar states…")) ImportAzgaarStates();
+            if (AppliedEnvironment == null) HydrologyCaption("Import the Azgaar environment (Import stage, step 3) first.");
+            HydrologyCaption("Optional. Creates a zone for each Azgaar state, or moves the zone of the same name, with its marker on the state's capital. Nothing is painted.");
             if (selected != null)
             {
                 HydrologyCaption("Name");
                 var name = EditorGUILayout.DelayedTextField(selected.Name, GUILayout.Width(_inspectorContentWidth));
                 if (name != selected.Name) document.Rename(selected, name);
+                var extent = HydrologySlider("Extent (m)", selected.Reach, ZoneDocument.MIN_REACH, ZoneDocument.MAX_REACH);
+                if (extent != selected.Reach) { document.SetReach(selected, extent); DiscardZoneEstimate(); }
+                HydrologyCaption("Furthest straight-line distance the estimate may reach from the marker. The maximum means no limit.");
                 DrawInspectorMetric("Marker", selected.Placed ? $"{selected.MarkerX:F0}, {selected.MarkerZ:F0}" : "Not placed");
             }
 
