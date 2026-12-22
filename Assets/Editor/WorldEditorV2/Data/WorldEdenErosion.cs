@@ -182,7 +182,8 @@ namespace Game.Editor.WorldEditorV2.Data
             internal bool SynchronizationFailed => _syncFailed || (_regional?.SynchronizationFailed ?? false);
 
             internal BuildOperation(WorldTerrainRefinement input, Settings settings, string parentKey, string generationID,
-                string directory, ErosionMemoryGuard guard, GeologyDocument geology, AzgaarEnvironmentalFields climate)
+                string directory, ErosionMemoryGuard guard, GeologyDocument geology, AzgaarEnvironmentalFields climate,
+                EdenSummitContext context)
             {
                 _input = input; _settings = settings; _parent = parentKey; _id = generationID;
                 _directory = directory; _work = Path.Combine(directory, "work"); _guard = guard;
@@ -194,7 +195,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     _windowBytes = new byte[4 * n]; _io = new byte[4096]; _row = new float[_layout.Side];
                     _blockDelta = new double[1024 * 1024]; _blockWeight = new double[1024 * 1024];
                     _guard.Check("EDEN world CPU workspace");
-                    _regional = new NativeEdenErosion(input, settings.Solver, _layout.Side, guard, geology, climate,
+                    _regional = new NativeEdenErosion(input, settings.Solver, _layout.Side, guard, geology, climate, context,
                         surfaceAware: true);
                     Directory.CreateDirectory(_work);
                 }

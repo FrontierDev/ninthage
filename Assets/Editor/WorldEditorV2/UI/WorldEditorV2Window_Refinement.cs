@@ -66,7 +66,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 ReadState(directory, reader => result = WorldTerrainRefinement.ReadCheckpoint(_terraces, parent, id, directory, reader, out heights, out types));
                 preview = CreateResampledPreview(result.Grid, heights, types, 1);
                 ReleaseWorldRefinement();
-                _worldRefinement = result; _refinementPreview = preview; result = null; preview = null;
+                _worldRefinement = result; _refinementPreview = preview; result = null; preview = null; _edenContext = null;
                 var applied = _worldRefinement.Applied;
                 _refinementStrength = applied.Strength; _refinementRadius = applied.Radius; _refinementDisplacement = applied.MaximumDisplacement;
                 _refinementStatus = "Restored";
@@ -113,7 +113,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         ClearGeologyViews();
                         ReleaseWorldEden();
                         var old = _worldRefinement; var oldPreview = _refinementPreview;
-                        _worldRefinement = result; _refinementPreview = preview; result = null; preview = null;
+                        _worldRefinement = result; _refinementPreview = preview; result = null; preview = null; _edenContext = null;
                         _refinementError = null; _refinementStatus = "Saved";
                         old?.Dispose(); if (oldPreview != null) DestroyImmediate(oldPreview);
                     }

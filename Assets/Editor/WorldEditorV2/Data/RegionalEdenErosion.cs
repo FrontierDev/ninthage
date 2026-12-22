@@ -127,7 +127,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
             internal BuildOperation(WorldTerrainRefinement input, WorldEdenErosion.Settings settings,
                 string parent, Selection selection, ErosionMemoryGuard guard,
-                GeologyDocument geology, AzgaarEnvironmentalFields climate)
+                GeologyDocument geology, AzgaarEnvironmentalFields climate, EdenSummitContext context)
             {
                 _input = input; _settings = settings; _parent = parent;
                 _selection = selection; _guard = guard;
@@ -145,7 +145,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     input.Grid.ReadRegionInto(selection.X, selection.Z, selection.Side,
                         selection.Side, _baseline, _types, scratch);
                     _regional = new NativeEdenErosion(input, settings.Solver, selection.Layout.Side,
-                        guard, geology, climate, surfaceAware: true);
+                        guard, geology, climate, context, surfaceAware: true);
                 }
                 catch
                 {

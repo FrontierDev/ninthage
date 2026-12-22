@@ -383,14 +383,14 @@ namespace Game.Editor.WorldEditorV2.Data
             return direction;
         }
 
-        private uint ChannelThreshold()
+        internal uint ChannelThreshold()
         {
             var g = Morphology.Input.Grid;
             return (uint)Math.Ceiling(Math.Min(MIN_CHANNEL_AREA, Network.MinimumArea) * 1000000d
                 / (g.Spacing * (double)g.Spacing / 4d));
         }
 
-        private static bool Channel(byte d, uint area, uint threshold)
+        internal static bool Channel(byte d, uint area, uint threshold)
             => d <= DrainageFields.EDGE_OUTLET && area >= threshold;
 
         private static int Root(int[] parent, int id)

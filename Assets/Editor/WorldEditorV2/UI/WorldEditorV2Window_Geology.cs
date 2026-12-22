@@ -82,7 +82,7 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             ReleaseGeologyStructure();
             ClearGeologyViews();
-            _geologyApplied = _geologyDraft = null;
+            _geologyApplied = _geologyDraft = null; _edenContext = null;
             _geologyKey = _geologyHash = _geologyError = null;
             _geologyBlocked = _geologyPending = false;
             _geologySettings = GeologyDocument.Settings.Default;
@@ -102,7 +102,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 ClearGeologyViews();
                 _geologyKey = key;
                 _geologyHash = hash;
-                _geologyApplied = _geologyDraft = document;
+                _geologyApplied = _geologyDraft = document; _edenContext = null;
                 _geologySettings = document != null ? document.Applied : GeologyDocument.Settings.Default;
                 _geologyBlocked = false;
                 _geologyError = null;
@@ -220,7 +220,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     throw new InvalidOperationException("World source changed. Reload the world.");
                 var previousHash = _geologyHash;
                 var hash = GeologyStore.Save(document,_geologyHash);
-                _geologyApplied = document;
+                _geologyApplied = document; _edenContext = null;
                 _geologyHash = hash;
                 if (previousHash != hash)
                 {
