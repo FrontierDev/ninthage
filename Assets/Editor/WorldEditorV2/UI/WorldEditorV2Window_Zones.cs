@@ -246,6 +246,17 @@ namespace Game.Editor.WorldEditorV2.UI
                 using (new Handles.DrawingScope(fill)) Handles.DrawAAConvexPolygon(diamond);
                 using (new Handles.DrawingScope(Color.white))
                     Handles.DrawAAPolyLine(2f, diamond[0], diamond[1], diamond[2], diamond[3], diamond[0]);
+                if (selected)
+                {
+                    var rim = toGUI(zone.MarkerX + zone.Reach, zone.MarkerZ) - p;
+                    var radius = Mathf.Abs(rim.x);
+                    if (radius >= 4f)
+                    {
+                        var ring = (Color)ZoneDocument.DisplayColour(zone.ID, 0);
+                        ring.a = 200f / 255f;
+                        using (new Handles.DrawingScope(ring)) Handles.DrawWireDisc(p, Vector3.forward, radius);
+                    }
+                }
                 if (selected && !_showZoneLabels)
                     DrawShadowedLabel(new Rect(p.x + size + 2f, p.y - 10f, 200f, 20f), zone.Name,
                         new GUIStyle(_zoneZoneStyle) { alignment = TextAnchor.MiddleLeft });

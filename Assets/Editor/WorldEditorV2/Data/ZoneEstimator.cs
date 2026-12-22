@@ -175,8 +175,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 var entry = heap.Pop();
                 if (owner[entry.Cell] >= 0) continue;
                 owner[entry.Cell] = entry.Marker;
-                var reach = markers[entry.Marker].Reach;
-                var sx = seeds[entry.Marker] % width; var sz = seeds[entry.Marker] / width;
                 var cx = entry.Cell % width; var cz = entry.Cell / width;
                 for (var dz = -1; dz <= 1; dz++)
                     for (var dx = -1; dx <= 1; dx++)
@@ -187,8 +185,6 @@ namespace Game.Editor.WorldEditorV2.Data
                         var next = z * width + x;
                         if (water[next] || owner[next] >= 0) continue;
                         var step = 0.5f * (cost[entry.Cell] + cost[next]) * (dx != 0 && dz != 0 ? DIAGONAL : 1f);
-                        var ex = x - sx; var ez = z - sz;
-                        if (Math.Sqrt(ex * ex + ez * ez) * cellSize > reach) { reports[entry.Marker].ReachLimited = true; continue; }
                         var passed = crossed[entry.Cell] + (barrier[next] ? 1 : 0);
                         if (passed > settings.BarrierTolerance) { reports[entry.Marker].BarrierLimited = true; continue; }
                         var total = entry.Distance + step;
@@ -198,9 +194,28 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
             }
 
+            // Phase 2: clip each zone to its reach and keep only the part connected to its seed.
             var label = new byte[count];
             for (var i = 0; i < count; i++)
-                if (owner[i] >= 0) label[i] = markers[owner[i]].ID;
+            {
+                var m = owner[i];
+                if (m < 0) continue;
+                var ex = i % width - seeds[m] % width; var ez = i / width - seeds[m] / width;
+                if (Math.Sqrt(ex * ex + ez * ez) * cellSize <= markers[m].Reach) label[i] = markers[m].ID;
+                else reports[m].ReachLimited = true;
+            }
+            var connected = new bool[count];
+            var visited = new bool[count];
+            var members = new List<int>();
+            for (var m = 0; m < markers.Count; m++)
+            {
+                var id = markers[m].ID;
+                if (seeds[m] < 0 || label[seeds[m]] != id || visited[seeds[m]]) continue;
+                Flood(seeds[m], width, depth, visited, members, c => label[c] == id);
+                foreach (var c in members) connected[c] = true;
+            }
+            for (var i = 0; i < count; i++)
+                if (!connected[i]) label[i] = 0;
 
             var before = (byte[])label.Clone();
             if (settings.SmoothingCells > 0)
