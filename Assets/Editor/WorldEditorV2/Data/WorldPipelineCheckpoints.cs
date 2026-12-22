@@ -23,7 +23,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const long MAX_DERIVED_BYTES = 16L * 1024L * 1024L * 1024L;
         private const long DERIVED_FREE_SPACE_RESERVE = 1024L * 1024L * 1024L;
         private const int FORMAT = 2;
-        private const int REFINEMENT_VERSION = 3;
+        private const int REFINEMENT_VERSION = 4;
         private const string REFINEMENT_POINTER = "refinement.bin";
         private const int EDEN_VERSION = 36;
         private const string EDEN_POINTER = "eden.bin";

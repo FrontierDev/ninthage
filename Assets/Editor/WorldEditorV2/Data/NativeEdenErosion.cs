@@ -1015,7 +1015,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var i = z * width + x;
                     var cell = morphology.GetCell(i);
-                    if (_summitRegions.GroupAt(i) != 0 || !cell.HasConnectedLand || cell.IsMixed
+                    if (_summitRegions.GroupAt(i) != 0 || !cell.HasConnectedLand || cell.IsMixed || cell.LandUnits == 0
+                        || !float.IsFinite(cell.MeanHeight) || !float.IsFinite(cell.SlopeDegrees)
                         || owner[i] == 0 || dist[i] >= SUMMIT_DONOR_RADIUS_METRES) continue;
                     var gate = Smooth01((cell.SlopeDegrees
                         - (SUMMIT_DONOR_SLOPE_DEGREES - SUMMIT_DONOR_SLOPE_BAND_DEGREES))
@@ -1029,6 +1030,9 @@ namespace Game.Editor.WorldEditorV2.Data
                     var rock = sample.Material;
                     var response = Math.Clamp(.50d + .30d * (1d - rock.Competence)
                         + .10d * rock.Weathering + .10d * rock.Fracture, 0d, 1d);
+                    if (!double.IsFinite(response))
+                        throw new InvalidOperationException(
+                            "Saved geology returned a nonfinite material for EDEN summit donors.");
                     _summitField[i] = (float)(-SUMMIT_MAX_CUT_METRES * response * gate
                         * Altitude(cell.MeanHeight)
                         * (1d - Smooth01(dist[i] / SUMMIT_DONOR_RADIUS_METRES)));

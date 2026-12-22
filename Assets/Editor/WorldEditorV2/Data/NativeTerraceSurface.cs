@@ -17,6 +17,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const double TERRACE_WARP_WAVELENGTH = 256d;  // contour warp wavelength
         private const double TERRACE_MIN_GRADE = .05d, TERRACE_FULL_GRADE = .08d;  // below: valley floor pads
         private const double TERRACE_FADE_GRADE = .55d, TERRACE_MAX_GRADE = .70d;  // above: leave steep ground
+        private const double TERRACE_EDGE_WARP_METRES = 24d;
+        private const double TERRACE_CUT_METRES = TERRACE_STEP_METRES + 2d * TERRACE_WARP_METRES;
 
         internal ValleyTerraceProposal Input { get; }
         internal ResampledHeightfields Grid => Input.Input.Input.Morphology.Input.Grid;
@@ -32,10 +34,10 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private readonly struct FitCell
         {
-            internal readonly double Original, Proposed, Cut, Cap, Datum;
+            internal readonly double Original, Proposed, Cut, Cap, Datum, Terrace;
             internal readonly bool Valid, Floor;
-            internal FitCell(double original, double cut, double cap, double datum, bool valid, bool floor)
-            { Original = original; Proposed = original - cut; Cut = cut; Cap = cap; Datum = datum; Valid = valid; Floor = floor; }
+            internal FitCell(double original, double cut, double cap, double datum, bool valid, bool floor, double terrace)
+            { Original = original; Proposed = original - cut; Cut = cut; Cap = cap; Datum = datum; Valid = valid; Floor = floor; Terrace = terrace; }
         }
 
         private sealed class CellWindow
@@ -59,8 +61,12 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         var i = cz * m.Width + cx; var b = m.GetCell(i);
                         var valid = b.HasConnectedLand && !b.IsMixed && b.LandUnits > 0 && float.IsFinite(b.MeanHeight);
+                        var e = surface.Input.Input; var kind = e.ClassAt(i);
+                        var terrace = valid && e.ProtectionAt(i) == ValleyExpansionPotential.Protection.None
+                            && kind != ValleyExpansionPotential.Classification.Water
+                            && kind != ValleyExpansionPotential.Classification.Unresolved ? 1d : 0d;
                         _cells[(cz - _z) * _width + cx - _x] = new FitCell(b.MeanHeight, surface.Input.CutAt(i),
-                            surface.Input.NativeCutCapAt(i), surface.Input.DatumAt(i), valid, surface.IsNativeFloorAt(i));
+                            surface.Input.NativeCutCapAt(i), surface.Input.DatumAt(i), valid, surface.IsNativeFloorAt(i), terrace);
                     }
                 }
             }
@@ -111,6 +117,37 @@ namespace Game.Editor.WorldEditorV2.Data
             w[0] = u * u * u / 6d; w[1] = (3d * t3 - 6d * t2 + 4d) / 6d;
             w[2] = (-3d * t3 + 3d * t2 + 3d * t + 1d) / 6d; w[3] = t3 / 6d;
         }
+
+        // Cubic B-spline of a per-cell value over the 4x4 stencil around a native sample,
+        // sampled at an optionally warped position, as Prepare samples Proposed.
+        private double SampleCells(int gx, int gz, CellWindow cells, double offsetX, double offsetZ, bool datum)
+        {
+            var m = Morphology; var size = m.CellSize;
+            var qx = (gx * (double)Grid.Spacing + offsetX) / size - .5d;
+            var qz = (gz * (double)Grid.Spacing + offsetZ) / size - .5d;
+            var bx = (int)Math.Floor(qx); var bz = (int)Math.Floor(qz);
+            Span<double> wx = stackalloc double[4]; Span<double> wz = stackalloc double[4];
+            CubicWeights(qx - bx, wx); CubicWeights(qz - bz, wz);
+            double sum = 0d, value = 0d;
+            for (var iz = 0; iz < 4; iz++)
+            for (var ix = 0; ix < 4; ix++)
+            {
+                var cell = cells.At(Math.Clamp(bx - 1 + ix, 0, m.Width - 1), Math.Clamp(bz - 1 + iz, 0, m.Depth - 1));
+                var weight = wx[ix] * wz[iz]; sum += weight;
+                value += weight * (datum ? cell.Datum : cell.Terrace);
+            }
+            return sum > 0d ? value / sum : 0d;
+        }
+
+        private double TerraceEligibility(int gx, int gz, CellWindow cells)
+        {
+            var spacing = (double)Grid.Spacing;
+            var ox = TERRACE_EDGE_WARP_METRES * ValueNoise(gx * spacing / TERRACE_WARP_WAVELENGTH + 17.3d, gz * spacing / TERRACE_WARP_WAVELENGTH);
+            var oz = TERRACE_EDGE_WARP_METRES * ValueNoise(gx * spacing / TERRACE_WARP_WAVELENGTH, gz * spacing / TERRACE_WARP_WAVELENGTH + 41.9d);
+            return SampleCells(gx, gz, cells, ox, oz, false);
+        }
+
+        private double SmoothDatum(int gx, int gz, CellWindow cells) => SampleCells(gx, gz, cells, 0d, 0d, true);
 
         private void Prepare(int gx, int gz, float height, byte type, CellWindow cells,
             out double preferred, out double lower, out double floorBlend, out double padLevel)
@@ -243,14 +280,19 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var p = j * w + i;
                     Prepare(px + i, pz + j, source[p], classes[p], cells, out preferred[p], out lower[p], out blend[p], out padLevel[p]);
-                    if (classes[p] == CoastlineConditionedFields.LAND && lower[p] < source[p])
+                    if (classes[p] == CoastlineConditionedFields.LAND)
                     {
                         var g = grade[p];
-                        var tw = double.IsNaN(g) ? 0d
+                        var gradeWeight = double.IsNaN(g) ? 0d
                             : Smooth01((g - TERRACE_MIN_GRADE) / (TERRACE_FULL_GRADE - TERRACE_MIN_GRADE))
                               * (1d - Smooth01((g - TERRACE_FADE_GRADE) / (TERRACE_MAX_GRADE - TERRACE_FADE_GRADE)));
+                        var tw = gradeWeight > 0d
+                            ? Smooth01((TerraceEligibility(px + i, pz + j, cells) - .25d) / .5d) * gradeWeight : 0d;
                         if (tw > 0d)
                         {
+                            var datum = SmoothDatum(px + i, pz + j, cells);
+                            var terraceLower = Math.Max(source[p] - TERRACE_CUT_METRES, Math.Min(source[p], datum));
+                            lower[p] = Math.Min(lower[p], terraceLower);
                             var target = Math.Clamp(TerraceTarget(source[p], smooth[p], g, px + i, pz + j, spacing, out var rise), lower[p], source[p]);
                             preferred[p] = Lerp(preferred[p], target, tw);
                             blend[p] = Math.Max(blend[p], tw);
@@ -276,7 +318,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var land = CoastlineConditionedFields.LAND;
                 var goal = Input.Input.GradePercent / 100d * grid.Spacing;
                 var transition = Input.TransitionPercent / 100d * grid.Spacing;
-                void RegisterTriangle(int t, int right, int leg1, int leg2, bool floor)
+                void RegisterTriangle(int t, int right, int leg1, int leg2, bool floor, bool riser)
                 {
                     if (classes[right] != land || classes[leg1] != land || classes[leg2] != land
                         || lower[right] == source[right] && lower[leg1] == source[leg1] && lower[leg2] == source[leg2]) return;
@@ -284,7 +326,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var norm = Math.Sqrt(dx * dx + dz * dz);
                     if (floor) { limits[t] = goal; weights[t] = 1; }
                     else if (norm <= goal) { limits[t] = goal; weights[t] = 2; }
-                    else { limits[t] = Math.Max(norm, transition); weights[t] = 3; }
+                    else { limits[t] = Math.Max(norm, riser ? TERRACE_RISER_GRADE * grid.Spacing : transition); weights[t] = 3; }
                 }
                 for (var j = 0; j < d - 1; j++)
                 {
@@ -294,8 +336,10 @@ namespace Game.Editor.WorldEditorV2.Data
                         var a = j * w + i; var b = a + 1; var c = a + w; var e = c + 1;
                         var floor = nativeFloor[a] && nativeFloor[b] && nativeFloor[c];
                         var floor2 = nativeFloor[e] && nativeFloor[c] && nativeFloor[b];
+                        var riser = terrace[a] >= .5d && terrace[b] >= .5d && terrace[c] >= .5d;
+                        var riser2 = terrace[e] >= .5d && terrace[c] >= .5d && terrace[b] >= .5d;
                         var t = 2 * (j * quadWidth + i);
-                        RegisterTriangle(t, a, b, c, floor); RegisterTriangle(t + 1, e, c, b, floor2);
+                        RegisterTriangle(t, a, b, c, floor, riser); RegisterTriangle(t + 1, e, c, b, floor2, riser2);
                     }
                 }
                 for (var iteration = 0; iteration < FIT_ITERATIONS; iteration++)
