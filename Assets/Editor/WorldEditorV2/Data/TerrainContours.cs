@@ -80,7 +80,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal long UnresolvedPositionUnits { get; private set; }
         internal int UpperSeeds { get; private set; }
         private const float WALL_POSITION = 0.25f;
-        internal const float FLOODPLAIN_POSITION = 0.10f;
+        internal const float FLOODPLAIN_POSITION = 0.05f;
 
         private readonly int[] _upper;
         private readonly float[] _position;

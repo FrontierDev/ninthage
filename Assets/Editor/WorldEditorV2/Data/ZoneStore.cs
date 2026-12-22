@@ -9,7 +9,7 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal static class ZoneStore
     {
-        private const int FORMAT = 1;
+        private const int FORMAT = 2;
         private const int MAX_BYTES = 128 * 1024 * 1024;
 
         internal static string StorePath(string sourceKey)
@@ -112,11 +112,22 @@ namespace Game.Editor.WorldEditorV2.Data
                 w.Write(end - i); w.Write(node.r); w.Write(node.g); w.Write(node.b); w.Write(node.a);
                 i = end;
             }
+            w.Write(d.Markers.Count);
+            foreach (var marker in d.Markers) { w.Write(marker.ZoneID); w.Write(marker.X); w.Write(marker.Z); w.Write(marker.Reach); }
+            var locks = d.Locks;
+            for (var i = 0; i < locks.Length;)
+            {
+                var end = i + 1;
+                while (end < locks.Length && locks[end] == locks[i]) end++;
+                w.Write(end - i); w.Write(locks[i]);
+                i = end;
+            }
         }
 
         private static ZoneDocument Read(BinaryReader r, WorldAuthoringDefinition world, string sourceKey)
         {
-            if (r.ReadInt32() != FORMAT || r.ReadString() != sourceKey
+            var format = r.ReadInt32();
+            if (format < 1 || format > FORMAT || r.ReadString() != sourceKey
                 || r.ReadDouble() != world.MinX || r.ReadDouble() != world.MinZ
                 || r.ReadDouble() != world.Width || r.ReadDouble() != world.Depth)
                 throw new InvalidDataException("Zone source, footprint or format differs.");
@@ -167,8 +178,35 @@ namespace Game.Editor.WorldEditorV2.Data
                     throw new InvalidDataException("Zone raster names an unknown zone or subzone.");
                 for (var end = i + run; i < end; i++) nodes[i] = colour;
             }
-            var document = new ZoneDocument(sourceKey, world.MinX, world.MinZ, world.Width, world.Depth, nodes);
+            var locks = new byte[nodes.Length];
+            var markers = new List<(byte Zone, double X, double Z, float Reach)>();
+            if (format >= 2)
+            {
+                var markerCount = r.ReadInt32();
+                if (markerCount < 0 || markerCount > ZoneDocument.MAX_MARKERS)
+                    throw new InvalidDataException("Invalid zone marker count.");
+                for (var i = 0; i < markerCount; i++)
+                {
+                    var zoneID = r.ReadByte();
+                    var x = r.ReadDouble(); var z = r.ReadDouble(); var reach = r.ReadSingle();
+                    if (!seenZones[zoneID] || !double.IsFinite(x) || !double.IsFinite(z)
+                        || x < world.MinX || x > world.MinX + world.Width || z < world.MinZ || z > world.MinZ + world.Depth
+                        || !float.IsFinite(reach) || reach < ZoneDocument.MIN_REACH || reach > ZoneDocument.MAX_REACH)
+                        throw new InvalidDataException("Invalid zone marker.");
+                    markers.Add((zoneID, x, z, reach));
+                }
+                for (var i = 0; i < locks.Length;)
+                {
+                    var run = r.ReadInt32();
+                    var value = r.ReadByte();
+                    if (run <= 0 || run > locks.Length - i || value > 1)
+                        throw new InvalidDataException("Invalid zone lock run.");
+                    for (var end = i + run; i < end; i++) locks[i] = value;
+                }
+            }
+            var document = new ZoneDocument(sourceKey, world.MinX, world.MinZ, world.Width, world.Depth, nodes, locks);
             document.Restore(zones, subzones);
+            foreach (var m in markers) document.SetReach(document.AddMarker(m.Zone, m.X, m.Z), m.Reach);
             return document;
         }
     }

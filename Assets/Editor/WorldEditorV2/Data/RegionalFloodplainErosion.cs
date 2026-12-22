@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using UnityEditor;
 
@@ -9,13 +8,14 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class RegionalFloodplainErosion
     {
         private const int HALO_METRES = 320, PROFILE_PASSES = 4;
-        private const double FLOOD_HEIGHT_METRES = 6d;      // HAND at which floodplain fades out
-        private const double FLOOR_RISE_GRADE = .01d;       // cross-valley rise away from the channel
-        private const double TARGET_SMOOTH_METRES = 16d;    // Gaussian sigma of the floor target
-        private const double CHANNEL_DEPTH_METRES = 1.5d;   // extra incision on the channel line
-        private const double CHANNEL_HALF_WIDTH_MIN = 6d, CHANNEL_HALF_WIDTH_MAX = 24d;
+        private const double FLOOR_SPREAD_METRES = 96d;     // how far the river level spreads across the valley
+        private const double FLOOD_HEIGHT_METRES = 8d;      // land up to this height above the floor is floodplain
+        private const double FLOOR_OFFSET_METRES = .5d;     // floodplain floor sits this far above the river profile
+        private const double EDGE_HEIGHT_FRACTION = .2d;    // the top 20 % of FLOOD_HEIGHT becomes the bank
+        private const double EDGE_SMOOTH_METRES = 8d;       // Gaussian sigma that rounds the edge outline
         private const double MAX_CUT = 32d, MAX_GRADE = .04d;
-        private const double MEANDER_WAVELENGTH = 11d, MEANDER_AMPLITUDE = 1.5d;
+        private const double RELIEF_SCALE_METRES = 48d;   // features smaller than this are kept as relief
+        private const double RELIEF_KEEP = 1d;            // 1 = keep all local relief, 0 = flatten
 
         internal WorldEdenErosion Input { get; }
         internal int Cell { get; }
@@ -68,29 +68,6 @@ namespace Game.Editor.WorldEditorV2.Data
             return t * t * (3d - 2d * t);
         }
 
-        private static double LatticeNoise(int x, int z)
-        {
-            unchecked
-            {
-                var hash = (uint)x * 374761393u + (uint)z * 668265263u;
-                hash = (hash ^ (hash >> 13)) * 1274126177u;
-                hash ^= hash >> 16;
-                return (hash & 0xFFFFFFu) / (double)0x7FFFFF - 1d;
-            }
-        }
-
-        private static double Hash01(int x, int z) => .5d * (LatticeNoise(x, z) + 1d) * .999999d;
-
-        // Deterministic smooth value noise in [-1, 1].
-        private static double ValueNoise(double x, double z)
-        {
-            var x0 = (int)Math.Floor(x); var z0 = (int)Math.Floor(z);
-            var tx = Smooth01(x - x0); var tz = Smooth01(z - z0);
-            double Lerp(double a, double b, double t) => a + (b - a) * t;
-            return Lerp(Lerp(LatticeNoise(x0, z0), LatticeNoise(x0 + 1, z0), tx),
-                Lerp(LatticeNoise(x0, z0 + 1), LatticeNoise(x0 + 1, z0 + 1), tx), tz);
-        }
-
         private static void CubicWeights(double t, Span<double> w)
         {
             var t2 = t * t; var t3 = t2 * t; var u = 1d - t;
@@ -108,7 +85,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var padded = selection.Side + 2L * haloCells * k;
             // Global mask and BFS; bounded padded data, queues, block scratch,
             // coarse fields and transient preview meshes.
-            return checked(5L * m.Width * m.Depth + 160L * padded * padded
+            return checked(5L * m.Width * m.Depth + 136L * padded * padded
                 + 200L * selection.Side * selection.Side + 16L * ErosionMemoryGuard.MIB);
         }
 
@@ -262,46 +239,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 return (uint)x < (uint)w && (uint)z < (uint)d ? z * w + x : -1;
             }
 
-            double StepMetres(int p, int r)
-                => (p % w == r % w || p / w == r / w) ? spacing : spacing * Math.Sqrt(2d);
-
-            // Native channel reference (HAND): follow the saved receivers to the first channel sample.
-            // reference: -2 unresolved, -1 none.
-            var reference = new int[n];
-            Array.Fill(reference, -2);
-            var pathMetres = new double[n];
-            var stack = new int[n];
-            for (var start = 0; start < n; start++)
-            {
-                if ((start & 65535) == 0) Progress(guard, "Find nearest drainage channel", .64d + .06d * start / n);
-                if (reference[start] != -2) continue;
-                if (types[start] != land) { reference[start] = -1; continue; }
-                var depth = 0;
-                var p = start;
-                int resolved;
-                double metres;
-                while (true)
-                {
-                    if (reference[p] != -2) { resolved = reference[p]; metres = pathMetres[p]; break; }
-                    if (channel[p]) { reference[p] = p; pathMetres[p] = 0d; resolved = p; metres = 0d; break; }
-                    stack[depth++] = p;
-                    var r = Receiver(p);
-                    if (r < 0 || types[r] != land) { resolved = -1; metres = 0d; break; }
-                    p = r;
-                }
-                while (depth > 0)
-                {
-                    var q = stack[--depth];
-                    if (resolved >= 0)
-                    {
-                        metres += StepMetres(q, Receiver(q));
-                        if (metres > HALO_METRES) { resolved = -1; }
-                    }
-                    reference[q] = resolved;
-                    pathMetres[q] = metres;
-                }
-            }
-
             // Smoothed river profile along the channel network.
             var level = new double[n];
             var down = new int[n];
@@ -346,216 +283,91 @@ namespace Game.Editor.WorldEditorV2.Data
                 } while (lowered);
             }
 
-            double HalfWidth(int c) => Math.Clamp(CHANNEL_HALF_WIDTH_MIN
-                + 6d * Math.Sqrt(area[c] * spacing * spacing / 4d / 1e6d),
-                CHANNEL_HALF_WIDTH_MIN, CHANNEL_HALF_WIDTH_MAX);
-
-            // Channel reaches: start at a channel sample with no or several channel donors and follow
-            // receivers to the next such sample (shared as the end point so confluences join), water or the halo edge.
-            Array.Clear(upCount, 0, n);
-            foreach (var c in members)
-                if (down[c] >= 0) upCount[down[c]]++;
-            var pointX = new List<double>();
-            var pointZ = new List<double>();
-            var pointHalf = new List<double>();
-
-            bool MeanderValid(double px, double pz)
+            // Separable Gaussian of num and den in place, over the halo.
+            void Blur(double[] num, double[] den, double sigmaMetres, string message, double from)
             {
-                var ix = (int)Math.Round(px / spacing); var iz = (int)Math.Round(pz / spacing);
-                if ((uint)ix >= (uint)w || (uint)iz >= (uint)d) return false;
-                var q = iz * w + ix;
-                return types[q] == land && reference[q] >= 0
-                    && heights[q] - level[reference[q]] <= .5d * FLOOD_HEIGHT_METRES;
-            }
-
-            void AddReach(List<(double X, double Z)> line, double half, int startX, int startZ)
-            {
-                var pts = line;
-                for (var it = 0; it < 3 && pts.Count > 2; it++)
+                var sigma = sigmaMetres / spacing;
+                var radius = (int)Math.Ceiling(3d * sigma);
+                var kernel = new double[radius + 1];
+                for (var j = 0; j <= radius; j++) kernel[j] = Math.Exp(-j * (double)j / (2d * sigma * sigma));
+                var tmpNum = new double[n];
+                var tmpDen = new double[n];
+                for (var z = 0; z < d; z++)
                 {
-                    var cut = new List<(double X, double Z)> { pts[0] };
-                    for (var i = 0; i + 1 < pts.Count; i++)
+                    if ((z & 31) == 0) Progress(guard, message, from + .02d * z / d);
+                    for (var x = 0; x < w; x++)
                     {
-                        var a = pts[i]; var b = pts[i + 1];
-                        cut.Add((.75d * a.X + .25d * b.X, .75d * a.Z + .25d * b.Z));
-                        cut.Add((.25d * a.X + .75d * b.X, .25d * a.Z + .75d * b.Z));
-                    }
-                    cut.Add(pts[pts.Count - 1]);
-                    pts = cut;
-                }
-                var cum = new double[pts.Count];
-                for (var i = 1; i < pts.Count; i++)
-                    cum[i] = cum[i - 1] + Math.Sqrt((pts[i].X - pts[i - 1].X) * (pts[i].X - pts[i - 1].X)
-                        + (pts[i].Z - pts[i - 1].Z) * (pts[i].Z - pts[i - 1].Z));
-                var total = cum[pts.Count - 1];
-                var segments = Math.Max(1, (int)Math.Ceiling(total / spacing));
-                var count = total > 0d ? segments + 1 : 1;
-                var cx = new double[count]; var cz = new double[count]; var s = new double[count];
-                for (var i = 0; i < count; i++)
-                {
-                    s[i] = count == 1 ? 0d : total * i / segments;
-                    var j = 0;
-                    while (j + 2 < pts.Count && cum[j + 1] < s[i]) j++;
-                    var t = pts.Count == 1 || cum[j + 1] == cum[j] ? 0d : Math.Clamp((s[i] - cum[j]) / (cum[j + 1] - cum[j]), 0d, 1d);
-                    var next = Math.Min(j + 1, pts.Count - 1);
-                    cx[i] = pts[j].X + (pts[next].X - pts[j].X) * t;
-                    cz[i] = pts[j].Z + (pts[next].Z - pts[j].Z) * t;
-                }
-                var nx = new double[count]; var nz = new double[count];
-                for (var i = 0; i < count; i++)
-                {
-                    var tx = cx[Math.Min(i + 1, count - 1)] - cx[Math.Max(i - 1, 0)];
-                    var tz = cz[Math.Min(i + 1, count - 1)] - cz[Math.Max(i - 1, 0)];
-                    var len = Math.Sqrt(tx * tx + tz * tz);
-                    if (len == 0d) { tx = 1d; tz = 0d; len = 1d; }
-                    nx[i] = -tz / len; nz[i] = tx / len;
-                }
-
-                var width = 2d * half;
-                var lambda = MEANDER_WAVELENGTH * width;
-                var phase = 2d * Math.PI * Hash01(startX, startZ);
-                var seed = 64d * Hash01(startZ, startX);
-                var px = new double[count]; var pz = new double[count];
-                var amplitude = MEANDER_AMPLITUDE * width;
-                for (var attempt = 0; attempt <= 4; attempt++)
-                {
-                    var amp = attempt < 4 && total > 0d ? amplitude / (1 << attempt) : 0d;
-                    var valid = true;
-                    for (var i = 0; i < count && valid; i++)
-                    {
-                        var o = amp == 0d ? 0d : amp * (1d + .35d * ValueNoise(s[i] / lambda, seed))
-                            * Math.Sin(2d * Math.PI * s[i] / lambda + phase)
-                            * Smooth01(s[i] / lambda) * Smooth01((total - s[i]) / lambda);
-                        px[i] = cx[i] + o * nx[i]; pz[i] = cz[i] + o * nz[i];
-                        valid = amp == 0d || MeanderValid(px[i], pz[i]);
-                    }
-                    if (valid) break;
-                }
-                for (var i = 0; i < count; i++) { pointX.Add(px[i]); pointZ.Add(pz[i]); pointHalf.Add(half); }
-            }
-
-            var raw = new List<(double X, double Z)>();
-            for (var j = 0; j < channels; j++)
-            {
-                var first = members[j];
-                if (upCount[first] == 1) continue;
-                if ((j & 4095) == 0) Progress(guard, "Trace channel centrelines", .73d + .02d * j / channels);
-                raw.Clear();
-                var cur = first;
-                while (true)
-                {
-                    raw.Add((cur % w * spacing, cur / w * spacing));
-                    var nxt = down[cur];
-                    if (nxt < 0) break;
-                    if (upCount[nxt] != 1) { raw.Add((nxt % w * spacing, nxt / w * spacing)); cur = nxt; break; }
-                    cur = nxt;
-                }
-                AddReach(raw, HalfWidth(cur), x0 + first % w, z0 + first / w);
-            }
-
-            // Rasterise: nearest centreline point within the maximum half width, via 32 m bins.
-            const double BIN = 32d;
-            var binsX = (int)(w * spacing / BIN) + 2; var binsZ = (int)(d * spacing / BIN) + 2;
-            var binStart = new int[binsX * binsZ + 1];
-            int Bin(double px, double pz)
-                => Math.Clamp((int)(pz / BIN), 0, binsZ - 1) * binsX + Math.Clamp((int)(px / BIN), 0, binsX - 1);
-            for (var i = 0; i < pointX.Count; i++) binStart[Bin(pointX[i], pointZ[i]) + 1]++;
-            for (var i = 0; i < binsX * binsZ; i++) binStart[i + 1] += binStart[i];
-            var fill = (int[])binStart.Clone();
-            var binItems = new int[pointX.Count];
-            for (var i = 0; i < pointX.Count; i++) binItems[fill[Bin(pointX[i], pointZ[i])]++] = i;
-            var channelDistance = new double[n];
-            var channelHalfWidth = new double[n];
-            Array.Fill(channelDistance, double.PositiveInfinity);
-            for (var z = 0; z < d; z++)
-            {
-                if ((z & 31) == 0) Progress(guard, "Rasterise channel centrelines", .75d + .02d * z / d);
-                var bz = Math.Min((int)(z * spacing / BIN), binsZ - 1);
-                for (var x = 0; x < w; x++)
-                {
-                    var p = z * w + x;
-                    if (types[p] != land) continue;
-                    var bx = Math.Min((int)(x * spacing / BIN), binsX - 1);
-                    var best = CHANNEL_HALF_WIDTH_MAX * CHANNEL_HALF_WIDTH_MAX;
-                    var found = -1;
-                    for (var iz = Math.Max(0, bz - 1); iz <= Math.Min(binsZ - 1, bz + 1); iz++)
-                    for (var ix = Math.Max(0, bx - 1); ix <= Math.Min(binsX - 1, bx + 1); ix++)
-                        for (var j = binStart[iz * binsX + ix]; j < binStart[iz * binsX + ix + 1]; j++)
+                        double sn = 0d, sd = 0d;
+                        for (var j = Math.Max(-radius, -x); j <= Math.Min(radius, w - 1 - x); j++)
                         {
-                            var item = binItems[j];
-                            var dx = pointX[item] - x * spacing; var dz = pointZ[item] - z * spacing;
-                            var dist = dx * dx + dz * dz;
-                            if (dist > best) continue;
-                            best = dist; found = item;
+                            var q = z * w + x + j;
+                            sn += kernel[Math.Abs(j)] * num[q]; sd += kernel[Math.Abs(j)] * den[q];
                         }
-                    if (found < 0) continue;
-                    channelDistance[p] = Math.Sqrt(best);
-                    channelHalfWidth[p] = pointHalf[found];
+                        tmpNum[z * w + x] = sn; tmpDen[z * w + x] = sd;
+                    }
+                }
+                for (var z = 0; z < d; z++)
+                {
+                    if ((z & 31) == 0) Progress(guard, message, from + .02d * (1d + (double)z / d));
+                    for (var x = 0; x < w; x++)
+                    {
+                        double sn = 0d, sd = 0d;
+                        for (var j = Math.Max(-radius, -z); j <= Math.Min(radius, d - 1 - z); j++)
+                        {
+                            var q = (z + j) * w + x;
+                            sn += kernel[Math.Abs(j)] * tmpNum[q]; sd += kernel[Math.Abs(j)] * tmpDen[q];
+                        }
+                        num[z * w + x] = sn; den[z * w + x] = sd;
+                    }
                 }
             }
 
-            // Target floor and weight. The floor term is blurred; the channel cut is subtracted afterwards.
+            // Smooth valley floor: the river profile spread across the valley, with no flow lines.
+            var smoothTarget = new double[n];
+            var floorDen = new double[n];
+            for (var p = 0; p < n; p++)
+            {
+                smoothTarget[p] = channel[p] ? level[p] : 0d;
+                floorDen[p] = channel[p] ? 1d : 0d;
+            }
+            Blur(smoothTarget, floorDen, FLOOR_SPREAD_METRES, "Spread river level across the valley", .73d);
+            for (var p = 0; p < n; p++)
+                smoothTarget[p] = floorDen[p] > 1e-4d
+                    ? smoothTarget[p] / floorDen[p] + FLOOR_OFFSET_METRES : double.NaN;
+
+            // Floodplain membership by height above the smooth floor, with a bank at the top.
+            var member = new double[n];
+            var ones = new double[n];
+            Array.Fill(ones, 1d);
+            var bankStart = FLOOD_HEIGHT_METRES * (1d - EDGE_HEIGHT_FRACTION);
+            for (var p = 0; p < n; p++)
+            {
+                if (types[p] != land || eligibleWeight[p] <= 0d || !double.IsFinite(smoothTarget[p])) continue;
+                var hand = heights[p] - smoothTarget[p];
+                var inside = hand <= bankStart ? 1d
+                    : hand >= FLOOD_HEIGHT_METRES ? 0d
+                    : 1d - Smooth01((hand - bankStart) / (FLOOD_HEIGHT_METRES * EDGE_HEIGHT_FRACTION));
+                member[p] = inside * eligibleWeight[p];
+            }
+            // Round the outline without softening the bank, never beyond eligible ground.
+            Blur(member, ones, EDGE_SMOOTH_METRES, "Round floodplain outline", .79d);
             var weightField = new double[n];
-            var targetField = new double[n];
-            var cutField = new double[n];
             for (var p = 0; p < n; p++)
-            {
-                if ((p & 65535) == 0) Progress(guard, "Fit floodplain floor", .77d + .02d * p / n);
-                var c = reference[p];
-                if (c < 0 || eligibleWeight[p] == 0d) continue;
-                var hand = heights[p] - level[c];
-                var channelCut = double.IsFinite(channelDistance[p])
-                    ? CHANNEL_DEPTH_METRES * (1d - Smooth01(channelDistance[p] / channelHalfWidth[p])) : 0d;
-                if (hand > FLOOD_HEIGHT_METRES && channelCut <= 0d) continue;
-                var weight = hand > FLOOD_HEIGHT_METRES ? 0d : eligibleWeight[p]
-                    * (1d - Smooth01((hand - .6d * FLOOD_HEIGHT_METRES) / (.4d * FLOOD_HEIGHT_METRES)));
-                if (channelCut > 0d) weight = Math.Max(weight, eligibleWeight[p]);
-                weightField[p] = weight;
-                cutField[p] = channelCut;
-                targetField[p] = level[c] + FLOOR_RISE_GRADE * pathMetres[p];
-            }
+                if (types[p] == land && eligibleWeight[p] > 0d && double.IsFinite(smoothTarget[p]))
+                    weightField[p] = Smooth01((member[p] / ones[p] - .3d) / .4d);
 
-            // Weighted separable Gaussian of the target, normalised by the blurred weight.
-            var sigma = TARGET_SMOOTH_METRES / spacing;
-            var radius = (int)Math.Ceiling(3d * sigma);
-            var kernel = new double[radius + 1];
-            for (var j = 0; j <= radius; j++) kernel[j] = Math.Exp(-j * (double)j / (2d * sigma * sigma));
-            var num = new double[n];
-            var den = new double[n];
-            var tmpNum = new double[n];
-            var tmpDen = new double[n];
-            for (var p = 0; p < n; p++) { num[p] = weightField[p] * targetField[p]; den[p] = weightField[p]; }
-            for (var z = 0; z < d; z++)
-            {
-                if ((z & 31) == 0) Progress(guard, "Smooth floodplain floor", .77d + .04d * z / d);
-                for (var x = 0; x < w; x++)
-                {
-                    double sn = 0d, sd = 0d;
-                    for (var j = Math.Max(-radius, -x); j <= Math.Min(radius, w - 1 - x); j++)
-                    {
-                        var q = z * w + x + j;
-                        sn += kernel[Math.Abs(j)] * num[q]; sd += kernel[Math.Abs(j)] * den[q];
-                    }
-                    tmpNum[z * w + x] = sn; tmpDen[z * w + x] = sd;
-                }
-            }
-            for (var z = 0; z < d; z++)
-            {
-                if ((z & 31) == 0) Progress(guard, "Smooth floodplain floor", .81d + .04d * z / d);
-                for (var x = 0; x < w; x++)
-                {
-                    double sn = 0d, sd = 0d;
-                    for (var j = Math.Max(-radius, -z); j <= Math.Min(radius, d - 1 - z); j++)
-                    {
-                        var q = (z + j) * w + x;
-                        sn += kernel[Math.Abs(j)] * tmpNum[q]; sd += kernel[Math.Abs(j)] * tmpDen[q];
-                    }
-                    num[z * w + x] = sn; den[z * w + x] = sd;
-                }
-            }
-            var smoothTarget = num;
+            // Keep local relief: lower the ground as a whole (its smooth base) to the floor.
+            var reliefBase = new double[n];
+            var reliefWeight = new double[n];
             for (var p = 0; p < n; p++)
-                if (weightField[p] > 0d) smoothTarget[p] = num[p] / den[p] - cutField[p];
+            {
+                reliefBase[p] = weightField[p] * heights[p];
+                reliefWeight[p] = weightField[p];
+            }
+            Blur(reliefBase, reliefWeight, RELIEF_SCALE_METRES, "Separate floodplain relief", .81d);
+            for (var p = 0; p < n; p++)
+                if (weightField[p] > 0d)
+                    smoothTarget[p] += RELIEF_KEEP * (heights[p] - reliefBase[p] / reliefWeight[p]);
 
             int Owner(int x, int z)
                 => Math.Min(z / k, cd - 1) * cw + Math.Min(x / k, cw - 1);
