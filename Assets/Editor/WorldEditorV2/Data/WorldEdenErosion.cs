@@ -141,7 +141,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal static void EstimateWorkspace(ResampledHeightfields grid, WindowLayout layout, out long total, out long gpu)
         {
-            NativeEdenErosion.EstimateWorkspace(layout.Side, out var native, out gpu);
+            NativeEdenErosion.EstimateWorkspace(layout.Side, out var native, out gpu, surfaceAware: true);
             long n = (long)layout.Side * layout.Side;
             total = checked(native + 12L * n + 4L * layout.Side + 4096L
                 + 8L * n + 20L * layout.Side + 4L * n + 4L * layout.Side
@@ -194,7 +194,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     _windowBytes = new byte[4 * n]; _io = new byte[4096]; _row = new float[_layout.Side];
                     _blockDelta = new double[1024 * 1024]; _blockWeight = new double[1024 * 1024];
                     _guard.Check("EDEN world CPU workspace");
-                    _regional = new NativeEdenErosion(input, settings.Solver, _layout.Side, guard, geology, climate);
+                    _regional = new NativeEdenErosion(input, settings.Solver, _layout.Side, guard, geology, climate,
+                        surfaceAware: true);
                     Directory.CreateDirectory(_work);
                 }
                 catch

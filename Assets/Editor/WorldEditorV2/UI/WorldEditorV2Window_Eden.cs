@@ -773,14 +773,14 @@ namespace Game.Editor.WorldEditorV2.UI
                 using (new EditorGUI.DisabledScope(IsBusy))
                     if (GUILayout.Button("Inspect last regional test in 3D")) InspectEdenTest();
             }
-            EditorGUILayout.LabelField("Regional tests use the surface-aware material model with the existing EDEN sequence and overlap blending. "
-                + "The saved world EDEN result and world rebuild still use the legacy bedrock model until this trial is accepted.",
+            EditorGUILayout.LabelField("Regional tests and the world rebuild use the same surface-aware material model and EDEN sequence. "
+                + "Regional tests add overlap blending over the contributing windows only.",
                 EditorStyles.wordWrappedMiniLabel);
             DrawFloodplainErosionControls(test);
 
             using (new EditorGUI.DisabledScope(IsBusy || !valid || !diskValid || SessionState.GetBool(ErosionMemoryGuard.SAFETY_FAULT, false)))
             {
-                if (GUILayout.Button("Apply / Rebuild world EDEN erosion (legacy)")) StartEden();
+                if (GUILayout.Button("Apply / Rebuild world EDEN erosion")) StartEden();
             }
             if (_edenPending)
             {

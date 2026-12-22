@@ -282,12 +282,14 @@ namespace Game.Editor.WorldEditorV2.Data
                     Prepare(px + i, pz + j, source[p], classes[p], cells, out preferred[p], out lower[p], out blend[p], out padLevel[p]);
                     if (classes[p] == CoastlineConditionedFields.LAND)
                     {
+                        var pad = blend[p];
                         var g = grade[p];
                         var gradeWeight = double.IsNaN(g) ? 0d
                             : Smooth01((g - TERRACE_MIN_GRADE) / (TERRACE_FULL_GRADE - TERRACE_MIN_GRADE))
                               * (1d - Smooth01((g - TERRACE_FADE_GRADE) / (TERRACE_MAX_GRADE - TERRACE_FADE_GRADE)));
-                        var tw = gradeWeight > 0d
-                            ? Smooth01((TerraceEligibility(px + i, pz + j, cells) - .25d) / .5d) * gradeWeight : 0d;
+                        var tw = gradeWeight > 0d && pad < .5d
+                            ? Smooth01((TerraceEligibility(px + i, pz + j, cells) - .25d) / .5d) * gradeWeight
+                              * (1d - Smooth01(pad / .5d)) : 0d;
                         if (tw > 0d)
                         {
                             var datum = SmoothDatum(px + i, pz + j, cells);
