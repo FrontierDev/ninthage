@@ -35,6 +35,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool _zoneEstimatePending;
         private float _zoneBarrierStrength = 1f;
         private int _zoneSmoothing = 2;
+        private int _zoneBarrierTolerance = 4;
         private ZoneEstimator.Result _zoneEstimate;
         private Texture2D _zoneEstimateOverlay;
         private int _zoneEstimateToken;
@@ -98,29 +99,47 @@ namespace Game.Editor.WorldEditorV2.UI
             if (document.Width > SystemInfo.maxTextureSize || document.Depth > SystemInfo.maxTextureSize)
                 throw new NotSupportedException("Zone overlay exceeds graphics device texture limit.");
             var pixels = new Color32[document.Nodes.Length];
-            for (var i = 0; i < pixels.Length; i++) pixels[i] = ZoneNodeColour(document.Nodes[i], document.Locks[i]);
+            for (var i = 0; i < pixels.Length; i++) pixels[i] = ZoneNodeColour(document.Nodes, document.Locks, i % document.Width, i / document.Width, document.Width, document.Depth);
             _zoneOverlay = new Texture2D(document.Width, document.Depth, TextureFormat.RGBA32, false, true)
             { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
             _zoneOverlay.SetPixels32(pixels);
             _zoneOverlay.Apply(false, false);
         }
 
-        private Color32 ZoneNodeColour(Color32 node, byte locked)
-            => _zoneView == 3 ? (locked != 0 ? new Color32(255, 255, 255, 150) : default)
-                : _zoneView == 1 ? ZoneDocument.DisplayColour(node.b, 0)
-                : _zoneView == 2 ? ZoneDocument.DisplayColour(node.a, 0)
-                : ZoneDocument.DisplayColour(node.r, node.g);
+        private Color32 ZoneNodeColour(Color32[] nodes, byte[] locks, int x, int z, int width, int depth)
+        {
+            var index = z * width + x;
+            var node = nodes[index];
+            if (_zoneView == 3) return locks[index] != 0 ? new Color32(255, 255, 255, 150) : default;
+            if (_zoneView == 1) return ZoneDocument.DisplayColour(node.b, 0);
+            if (_zoneView == 2) return ZoneDocument.DisplayColour(node.a, 0);
+            var colour = ZoneDocument.DisplayColour(node.r, node.g);
+            return ZoneEdge(nodes, x, z, width, depth) ? ZoneOutline(colour) : colour;
+        }
+
+        // An edge node has a zone and a 4-neighbour inside the grid with a different zone.
+        private static bool ZoneEdge(Color32[] nodes, int x, int z, int width, int depth)
+        {
+            var r = nodes[z * width + x].r;
+            if (r == 0) return false;
+            return x > 0 && nodes[z * width + x - 1].r != r || x < width - 1 && nodes[z * width + x + 1].r != r
+                || z > 0 && nodes[(z - 1) * width + x].r != r || z < depth - 1 && nodes[(z + 1) * width + x].r != r;
+        }
+
+        private static Color32 ZoneOutline(Color32 colour)
+            => new Color32((byte)(colour.r * 0.6f), (byte)(colour.g * 0.6f), (byte)(colour.b * 0.6f), 255);
 
         private void UpdateZoneOverlay(int x0, int z0, int x1, int z1)
         {
             var document = _zoneDocument;
+            x0 = Math.Max(0, x0 - 1); z0 = Math.Max(0, z0 - 1);
+            x1 = Math.Min(document.Width - 1, x1 + 1); z1 = Math.Min(document.Depth - 1, z1 + 1);
             var width = x1 - x0 + 1; var height = z1 - z0 + 1;
             if (_zoneBlock == null || _zoneBlock.Length != width * height) _zoneBlock = new Color32[width * height];
             for (var z = z0; z <= z1; z++)
                 for (var x = x0; x <= x1; x++)
                 {
-                    var node = document.Nodes[z * document.Width + x];
-                    _zoneBlock[(z - z0) * width + x - x0] = ZoneNodeColour(node, document.Locks[z * document.Width + x]);
+                    _zoneBlock[(z - z0) * width + x - x0] = ZoneNodeColour(document.Nodes, document.Locks, x, z, document.Width, document.Depth);
                 }
             _zoneOverlay.SetPixels32(x0, z0, width, height, _zoneBlock);
             _zoneOverlay.Apply(false, false);
@@ -385,7 +404,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!ZoneEstimateReady || IsBusy || EditorApplication.isPlayingOrWillChangePlaymode) return;
             var document = _zoneDocument;
             var morphology = _morphology;
-            var settings = new ZoneEstimator.Settings(_zoneBarrierStrength, _zoneSmoothing);
+            var settings = new ZoneEstimator.Settings(_zoneBarrierStrength, _zoneSmoothing, _zoneBarrierTolerance);
             var version = document.Version;
             var token = ++_zoneEstimateToken;
             _zoneEstimatePending = true;
@@ -399,12 +418,16 @@ namespace Game.Editor.WorldEditorV2.UI
                         || !ReferenceEquals(morphology, _morphology) || document.Version != version
                         || EditorApplication.isPlayingOrWillChangePlaymode) return;
                     var result = ZoneEstimator.Estimate(morphology, document, settings);
-                    var pixels = new Color32[result.Zones.Length];
+                    var proposed = new Color32[result.Zones.Length];
+                    for (var i = 0; i < proposed.Length; i++) proposed[i].r = result.Zones[i];
+                    var pixels = new Color32[proposed.Length];
                     for (var i = 0; i < pixels.Length; i++)
                     {
-                        if (result.Zones[i] == 0) continue;
-                        pixels[i] = ZoneDocument.DisplayColour(result.Zones[i], 0);
+                        if (proposed[i].r == 0) continue;
+                        pixels[i] = ZoneDocument.DisplayColour(proposed[i].r, 0);
                         pixels[i].a = 110;
+                        if (ZoneEdge(proposed, i % document.Width, i / document.Width, document.Width, document.Depth))
+                            pixels[i] = ZoneOutline(pixels[i]);
                     }
                     var overlay = new Texture2D(document.Width, document.Depth, TextureFormat.RGBA32, false, true)
                     { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
@@ -575,6 +598,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (name != selected.Name) document.Rename(selected, name);
                 var reach = HydrologySlider("Reach (m)", selected.Reach, ZoneDocument.MIN_REACH, ZoneDocument.MAX_REACH);
                 if (reach != selected.Reach) { document.SetReach(selected, reach); DiscardZoneEstimate(); }
+                HydrologyCaption("Furthest straight-line distance from the marker.");
                 DrawInspectorMetric("Marker", selected.Placed ? $"{selected.MarkerX:F0}, {selected.MarkerZ:F0}" : "Not placed");
             }
 
@@ -584,10 +608,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 : !AnyPlacedZone(document) ? "Place a zone first"
                 : _zoneEstimate != null ? "Estimate ready — not applied" : "Ready");
             var barrier = HydrologySlider("Barrier strength", _zoneBarrierStrength, 0.25f, 4f);
+            var tolerance = HydrologyIntSlider("Barrier tolerance (cells)", _zoneBarrierTolerance, 0, 12);
             var smoothing = HydrologyIntSlider("Smoothing (cells)", _zoneSmoothing, 0, 4);
-            if (barrier != _zoneBarrierStrength || smoothing != _zoneSmoothing)
+            if (barrier != _zoneBarrierStrength || smoothing != _zoneSmoothing || tolerance != _zoneBarrierTolerance)
             {
-                _zoneBarrierStrength = barrier; _zoneSmoothing = smoothing;
+                _zoneBarrierStrength = barrier; _zoneSmoothing = smoothing; _zoneBarrierTolerance = tolerance;
                 DiscardZoneEstimate();
             }
             using (new EditorGUI.DisabledScope(!ZoneEstimateReady || IsBusy))
@@ -603,8 +628,11 @@ namespace Game.Editor.WorldEditorV2.UI
                     var zone = document.FindZone(report.ZoneID);
                     var km2 = report.Nodes * document.SpacingX * document.SpacingZ / 1000000d;
                     var status = !report.Valid ? "Invalid: no land near marker"
-                        : report.Snapped ? "Moved to nearest land"
+                        : report.Nodes == 0 ? "Too small: marker sits in a narrow or enclosed spot — move it into open ground"
+                        : report.BarrierLimited && report.ReachLimited ? "Stopped at reach and at a ridge or cliff band"
+                        : report.BarrierLimited ? "Stopped at a ridge or cliff band"
                         : report.ReachLimited ? "Stopped at reach — raise reach to extend"
+                        : report.Snapped ? "Moved to nearest land"
                         : "Bounded by terrain or neighbouring zones";
                     DrawInspectorMetric(zone?.Name, $"{km2:F2} km² — {status}");
                 }

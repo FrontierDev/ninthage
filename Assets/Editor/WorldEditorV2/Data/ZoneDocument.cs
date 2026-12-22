@@ -327,12 +327,16 @@ namespace Game.Editor.WorldEditorV2.Data
             return counts;
         }
 
+        private static readonly float[] ZONE_HUES = { 0.00f, 0.07f, 0.13f, 0.50f, 0.58f, 0.65f, 0.72f, 0.79f, 0.86f, 0.93f };
+
         internal static Color32 DisplayColour(int zoneID, int subzoneID)
         {
             if (zoneID == 0) return default;
-            var hue = Mathf.Repeat(zoneID * 0.61803398f, 1f);
-            var value = subzoneID == 0 ? 0.9f : 0.55f + 0.4f * Mathf.Repeat(subzoneID * 0.61803398f, 1f);
-            Color32 colour = Color.HSVToRGB(hue, 0.65f, value);
+            var hue = ZONE_HUES[(zoneID - 1) % 10];
+            var ring = (zoneID - 1) / 10;
+            var value = subzoneID == 0 ? Mathf.Clamp(0.95f - 0.25f * (ring % 3), 0.45f, 0.95f)
+                : 0.45f + 0.5f * Mathf.Repeat(subzoneID * 0.61803398f, 1f);
+            Color32 colour = Color.HSVToRGB(hue, 0.80f, value);
             colour.a = 150;
             return colour;
         }

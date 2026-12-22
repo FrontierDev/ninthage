@@ -17,16 +17,19 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float STEEP_MULTIPLIER = 12f;
         private const float RIDGE_MULTIPLIER = 30f;
         private const float SLOPE_REFERENCE_DEGREES = 30f;
+        private const int SEED_PROTECT_CELLS = 2;
 
         internal readonly struct Settings
         {
             internal readonly float BarrierStrength;   // multiplies the Steep and Ridge costs; 0.25..4, default 1
             internal readonly int SmoothingCells;      // mode-filter radius in morphology cells; 0..4, default 2
+            internal readonly int BarrierTolerance;    // barrier cells a zone may cross on its best path; 0..12, default 4
 
-            internal Settings(float barrierStrength, int smoothingCells)
+            internal Settings(float barrierStrength, int smoothingCells, int barrierTolerance)
             {
                 BarrierStrength = Mathf.Clamp(barrierStrength, 0.25f, 4f);
                 SmoothingCells = Mathf.Clamp(smoothingCells, 0, 4);
+                BarrierTolerance = Mathf.Clamp(barrierTolerance, 0, 12);
             }
         }
 
@@ -35,7 +38,8 @@ namespace Game.Editor.WorldEditorV2.Data
             internal byte ZoneID;
             internal bool Valid;          // false when no non-water cell lies within SNAP_CELLS of the marker
             internal bool Snapped;        // true when the seed moved to a different cell
-            internal bool ReachLimited;   // true when the search stopped at least once because the reach was used up
+            internal bool ReachLimited;   // true when the search stopped at least once because a cell lay beyond the reach distance
+            internal bool BarrierLimited; // true when the search stopped at least once because a path would cross too many barrier cells
             internal int Nodes;           // document nodes settled by this marker that kept their label after clean-up
         }
 
@@ -112,11 +116,13 @@ namespace Game.Editor.WorldEditorV2.Data
             var cellSize = (float)morphology.CellSize;
 
             var water = new bool[count];
+            var barrier = new bool[count];
             var cost = new float[count];
             for (var i = 0; i < count; i++)
             {
                 var cell = morphology.GetCell(i);
                 water[i] = cell.Kind == TerrainMorphology.Landform.Water;
+                barrier[i] = cell.Kind == TerrainMorphology.Landform.SteepSlope || cell.Kind == TerrainMorphology.Landform.RidgeOrSummit;
                 if (water[i]) continue;
                 var ratio = cell.SlopeDegrees / SLOPE_REFERENCE_DEGREES;
                 cost[i] = cellSize * Multiplier(cell.Kind, settings.BarrierStrength) * (1f + ratio * ratio);
@@ -125,6 +131,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var reports = new ZoneReport[markers.Count];
             var seeds = new int[markers.Count];
             var distance = new float[count];
+            var crossed = new byte[count];
             var owner = new short[count];
             var pending = new short[count];
             Array.Fill(distance, float.PositiveInfinity);
@@ -169,6 +176,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (owner[entry.Cell] >= 0) continue;
                 owner[entry.Cell] = entry.Marker;
                 var reach = markers[entry.Marker].Reach;
+                var sx = seeds[entry.Marker] % width; var sz = seeds[entry.Marker] / width;
                 var cx = entry.Cell % width; var cz = entry.Cell / width;
                 for (var dz = -1; dz <= 1; dz++)
                     for (var dx = -1; dx <= 1; dx++)
@@ -179,10 +187,13 @@ namespace Game.Editor.WorldEditorV2.Data
                         var next = z * width + x;
                         if (water[next] || owner[next] >= 0) continue;
                         var step = 0.5f * (cost[entry.Cell] + cost[next]) * (dx != 0 && dz != 0 ? DIAGONAL : 1f);
+                        var ex = x - sx; var ez = z - sz;
+                        if (Math.Sqrt(ex * ex + ez * ez) * cellSize > reach) { reports[entry.Marker].ReachLimited = true; continue; }
+                        var passed = crossed[entry.Cell] + (barrier[next] ? 1 : 0);
+                        if (passed > settings.BarrierTolerance) { reports[entry.Marker].BarrierLimited = true; continue; }
                         var total = entry.Distance + step;
-                        if (total > reach) { reports[entry.Marker].ReachLimited = true; continue; }
                         if (total > distance[next] || total == distance[next] && entry.Marker >= pending[next]) continue;
-                        distance[next] = total; pending[next] = entry.Marker;
+                        distance[next] = total; pending[next] = entry.Marker; crossed[next] = (byte)passed;
                         heap.Push(new Entry { Distance = total, Cell = next, Marker = entry.Marker });
                     }
             }
@@ -191,7 +202,12 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < count; i++)
                 if (owner[i] >= 0) label[i] = markers[owner[i]].ID;
 
-            if (settings.SmoothingCells > 0) label = Smooth(label, water, width, depth, settings.SmoothingCells);
+            var before = (byte[])label.Clone();
+            if (settings.SmoothingCells > 0)
+            {
+                label = Smooth(label, water, width, depth, settings.SmoothingCells);
+                RestoreSeedAreas(label, before, seeds, water, width, depth);
+            }
             RemoveIslands(label, seeds, width, depth);
             FillHoles(label, water, width, depth);
 
@@ -256,6 +272,22 @@ namespace Game.Editor.WorldEditorV2.Data
                             votes[label[z * width + x]] = 0;
                 }
             return result;
+        }
+
+        // Smoothing may not delete the cells around a marker: restore the pre-smoothing label near each seed.
+        private static void RestoreSeedAreas(byte[] label, byte[] before, int[] seeds, bool[] water, int width, int depth)
+        {
+            foreach (var seed in seeds)
+            {
+                if (seed < 0 || before[seed] == 0) continue;
+                var sx = seed % width; var sz = seed / width;
+                for (var z = Math.Max(0, sz - SEED_PROTECT_CELLS); z <= Math.Min(depth - 1, sz + SEED_PROTECT_CELLS); z++)
+                    for (var x = Math.Max(0, sx - SEED_PROTECT_CELLS); x <= Math.Min(width - 1, sx + SEED_PROTECT_CELLS); x++)
+                    {
+                        var c = z * width + x;
+                        if (!water[c] && before[c] == before[seed]) label[c] = before[c];
+                    }
+            }
         }
 
         // Visits the 8-connected component of cells that satisfy the predicate, starting at start.
