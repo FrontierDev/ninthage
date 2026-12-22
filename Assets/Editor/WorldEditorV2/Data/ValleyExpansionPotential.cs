@@ -217,8 +217,6 @@ namespace Game.Editor.WorldEditorV2.Data
         private Protection GetProtection(int i, TerrainMorphology.Cell b)
         {
             var flags = Protection.None;
-            if (Input.IsPrimaryFloor(i) || Input.IsTributaryFloor(i))
-                flags |= Protection.Drainage;
             if (b.Kind == TerrainMorphology.Landform.RidgeOrSummit && b.CrestScale == 0
                 || Input.RidgeAt(i) != 0)
                 flags |= Protection.Ridge;

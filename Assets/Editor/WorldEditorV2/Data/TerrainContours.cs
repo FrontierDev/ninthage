@@ -876,23 +876,38 @@ namespace Game.Editor.WorldEditorV2.Data
                 if ((i & 65535) == 0) Progress("Register enclosing uplands", 0.65d);
                 if (!UplandSeed(i)) continue;
                 _upper[i] = i + 1;
-                queue.Enqueue(i);
                 UpperSeeds++;
             }
-            var head = 0;
-            while (queue.Count > 0)
+            // Each cell's upper reference is the top of its own slope: follow the steepest
+            // higher neighbour inside the region until a seed or a regional local top.
+            var path = new List<int>();
+            for (var i = 0; i < n; i++)
             {
-                if ((head & 65535) == 0) Progress("Associate terrain with enclosing uplands", 0.68d);
-                var i = queue.Dequeue();
-                head++;
-                for (var dir = 0; dir < 4; dir++)
+                if ((i & 65535) == 0) Progress("Associate terrain with enclosing uplands", 0.68d);
+                if (_upper[i] != 0 || _labels[i] == 0) continue;
+                var start = Morphology.GetCell(i);
+                if (!start.HasConnectedLand || !float.IsFinite(start.MeanHeight)) continue;
+                path.Clear();
+                var c = i;
+                while (_upper[c] == 0)
                 {
-                    var j = Neighbour(i, dir);
-                    if (!SameRegionFace(i, j, dir) || _upper[j] != 0) continue;
-                    _upper[j] = _upper[i];
-                    queue.Enqueue(j);
+                    path.Add(c);
+                    var best = -1;
+                    var bestHeight = (double)Morphology.GetCell(c).MeanHeight;
+                    for (var dir = 0; dir < 4; dir++)
+                    {
+                        var j = Neighbour(c, dir);
+                        if (!SameRegionFace(c, j, dir)) continue;
+                        var h = (double)Morphology.GetCell(j).MeanHeight;
+                        if (float.IsFinite((float)h) && h > bestHeight) { best = j; bestHeight = h; }
+                    }
+                    if (best < 0) { _upper[c] = c + 1; break; }
+                    c = best;
                 }
+                var top = _upper[c];
+                for (var p = 0; p < path.Count; p++) _upper[path[p]] = top;
             }
+            var head = 0;
             var minimumRelief = Math.Max(12d, 1.5d * Morphology.Applied.MinimumRelief);
             var mismatch = Math.Max(8d, Morphology.Applied.MinimumRelief);
             for (var i = 0; i < n; i++)

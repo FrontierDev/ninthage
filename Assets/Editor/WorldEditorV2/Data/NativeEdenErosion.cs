@@ -828,8 +828,9 @@ namespace Game.Editor.WorldEditorV2.Data
                     && c.Kind != TerrainMorphology.Landform.RollingSlope)
                     return false;
                 var flags = _expansion.ProtectionAt(i);
-                if ((flags & (ValleyExpansionPotential.Protection.Drainage
-                    | ValleyExpansionPotential.Protection.Shoreline)) != 0) return false;
+                var contours = _expansion.Input;
+                if (contours.IsPrimaryFloor(i) || contours.IsTributaryFloor(i)
+                    || (flags & ValleyExpansionPotential.Protection.Shoreline) != 0) return false;
                 var position = _expansion.Input.ValleyPositionAt(i);
                 return (flags & (ValleyExpansionPotential.Protection.Ridge
                     | ValleyExpansionPotential.Protection.Upland)) != 0
