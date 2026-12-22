@@ -12,6 +12,8 @@ namespace Game.Editor.WorldEditorV2.Data
     internal static class AzgaarStateImport
     {
         private const int MAX_BYTES = 64 * 1024 * 1024;
+        private const int MAX_VERTICES = 786432, MAX_CELLS = 262144;
+        private const long RASTER_BUDGET = 150000000L;
 
         internal readonly struct Capital
         {
@@ -30,40 +32,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal static IReadOnlyList<Capital> Read(string path, AzgaarEnvironmentalFields environment, WorldAuthoringDefinition world)
         {
-            JToken info = null, states = null, burgs = null;
-            try
-            {
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                if (stream.Length <= 0L || stream.Length > MAX_BYTES)
-                    throw new InvalidDataException("Azgaar JSON must be no larger than 64 MiB.");
-                string digest;
-                using (var sha = SHA256.Create()) digest = Hex(sha.ComputeHash(stream));
-                if (digest != environment.JsonDigest)
-                    throw new InvalidDataException("This is not the Azgaar file used for the environment import. Re-import the environment or pick that file.");
-                stream.Position = 0;
-                using var text = new StreamReader(stream, Encoding.UTF8, true);
-                using var reader = new JsonTextReader(text) { DateParseHandling = DateParseHandling.None, MaxDepth = 128 };
-                if (!reader.Read() || reader.TokenType != JsonToken.StartObject) throw new InvalidDataException("Expected JSON object.");
-                while (reader.Read() && reader.TokenType != JsonToken.EndObject)
-                {
-                    var key = (string)reader.Value;
-                    if (!reader.Read()) throw new EndOfStreamException();
-                    if (key == "info") info = ReadToken(reader);
-                    else if (key == "pack") ReadPack(reader, ref states, ref burgs);
-                    else reader.Skip();
-                }
-                if (reader.TokenType != JsonToken.EndObject) throw new EndOfStreamException();
-                if (reader.Read()) throw new InvalidDataException("Unexpected trailing JSON.");
-            }
-            catch (JsonException exception)
-            {
-                throw new InvalidDataException("The Azgaar file is not valid JSON: " + exception.Message);
-            }
-
-            if (info?["width"]?.Type != JTokenType.Integer || info["height"]?.Type != JTokenType.Integer
-                || info["width"].Value<int>() != environment.MapWidth || info["height"].Value<int>() != environment.MapHeight)
-                throw new InvalidDataException("The Azgaar map size does not match the environment import.");
-            if (states is not JArray stateArray || burgs is not JArray burgArray)
+            var sections = ReadSections(path, environment, "states", "burgs");
+            if (sections[1] is not JArray stateArray || sections[2] is not JArray burgArray)
                 throw new InvalidDataException("The Azgaar file has no states or burgs. Export the full JSON from Azgaar.");
 
             var mapping = environment.Mapping;
@@ -100,19 +70,146 @@ namespace Game.Editor.WorldEditorV2.Data
             return result;
         }
 
+        // Azgaar state ID per zone node (row-major, Width * Depth); 0 = neutral, water or outside the map.
+        internal static ushort[] ReadStateNodes(string path, AzgaarEnvironmentalFields environment,
+            WorldAuthoringDefinition world, ZoneDocument document, out int unknownStates)
+        {
+            var sections = ReadSections(path, environment, "vertices", "cells", "states");
+            if (sections[1] is not JArray vertices || sections[2] is not JArray cells || sections[3] is not JArray stateArray)
+                throw new InvalidDataException("The Azgaar file has no states or cells. Export the full JSON from Azgaar.");
+            if (vertices.Count == 0 || vertices.Count > MAX_VERTICES || cells.Count == 0 || cells.Count > MAX_CELLS)
+                throw new InvalidDataException("Unsupported Azgaar vertex or cell count.");
+
+            var active = new HashSet<int>();
+            foreach (var state in stateArray)
+                if (state is JObject s && TryInteger(s["i"], out var id) && id > 0 && id <= ushort.MaxValue
+                    && !(s["removed"]?.Type == JTokenType.Boolean && s["removed"].Value<bool>()))
+                    active.Add(id);
+
+            var width = environment.MapWidth; var height = environment.MapHeight;
+            var mapping = environment.Mapping;
+            var nodeX = new double[vertices.Count];
+            var nodeZ = new double[vertices.Count];
+            for (var i = 0; i < vertices.Count; i++)
+            {
+                if (vertices[i] is not JObject vertex || !TryInteger(vertex["i"], out var index) || index != i
+                    || vertex["p"] is not JArray p || p.Count != 2 || !TryNumber(p[0], out var x) || !TryNumber(p[1], out var y))
+                    throw new InvalidDataException("Invalid Azgaar vertex.");
+                if (x < -width || x > 2d * width || y < -height || y > 2d * height)
+                    throw new InvalidDataException("Vertex outside supported extent.");
+                var u = (x - mapping.Left) / (mapping.Right - mapping.Left);
+                var t = (y - mapping.Top) / (mapping.Bottom - mapping.Top);
+                var v = mapping.NorthAtMaxZ ? 1d - t : t;
+                nodeX[i] = (world.MinX + u * world.Width - document.MinX) / document.SpacingX;
+                nodeZ[i] = (world.MinZ + v * world.Depth - document.MinZ) / document.SpacingZ;
+            }
+
+            var nodes = new ushort[document.Width * document.Depth];
+            var polygon = new (double X, double Z)[256];
+            var intersections = new double[256];
+            long work = 0L;
+            unknownStates = 0;
+            for (var i = 0; i < cells.Count; i++)
+            {
+                if (cells[i] is not JObject cell || !TryInteger(cell["i"], out var index) || index != i
+                    || cell["v"] is not JArray refs || refs.Count < 3 || refs.Count > polygon.Length
+                    || !TryInteger(cell["state"], out var stateID))
+                    throw new InvalidDataException("Invalid Azgaar cell.");
+                var top = double.PositiveInfinity; var bottom = double.NegativeInfinity;
+                for (var k = 0; k < refs.Count; k++)
+                {
+                    if (!TryInteger(refs[k], out var reference) || reference < 0 || reference >= vertices.Count)
+                        throw new InvalidDataException("Invalid Azgaar vertex reference.");
+                    polygon[k] = (nodeX[reference], nodeZ[reference]);
+                    top = Math.Min(top, nodeZ[reference]); bottom = Math.Max(bottom, nodeZ[reference]);
+                }
+                if (stateID <= 0) continue;
+                if (!active.Contains(stateID)) { unknownStates++; continue; }
+
+                var first = Math.Clamp((int)Math.Ceiling(top), 0, document.Depth);
+                var end = Math.Clamp((int)Math.Ceiling(bottom), 0, document.Depth);
+                work += (long)(end - first) * refs.Count;
+                if (work > RASTER_BUDGET) throw new InvalidDataException("State raster work limit exceeded.");
+                for (var row = first; row < end; row++)
+                {
+                    var count = 0;
+                    for (var k = 0; k < refs.Count; k++)
+                    {
+                        var a = polygon[k]; var b = polygon[(k + 1) % refs.Count];
+                        if ((a.Z > row) == (b.Z > row)) continue;
+                        intersections[count++] = a.X + (b.X - a.X) * (row - a.Z) / (b.Z - a.Z);
+                    }
+                    if ((count & 1) != 0) throw new InvalidDataException("Invalid polygon scanline.");
+                    Array.Sort(intersections, 0, count);
+                    for (var k = 0; k < count; k += 2)
+                    {
+                        var left = Math.Clamp((int)Math.Ceiling(intersections[k]), 0, document.Width);
+                        var right = Math.Clamp((int)Math.Ceiling(intersections[k + 1]), 0, document.Width);
+                        work += right - left;
+                        if (work > RASTER_BUDGET) throw new InvalidDataException("State raster work limit exceeded.");
+                        for (var col = left; col < right; col++)
+                        {
+                            var at = row * document.Width + col;
+                            if (nodes[at] == 0) nodes[at] = (ushort)stateID;
+                        }
+                    }
+                }
+            }
+            return nodes;
+        }
+
+        // Checks the file against the environment import and returns info followed by the requested pack sections (null when absent).
+        private static JToken[] ReadSections(string path, AzgaarEnvironmentalFields environment, params string[] packKeys)
+        {
+            var sections = new JToken[packKeys.Length + 1];
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (stream.Length <= 0L || stream.Length > MAX_BYTES)
+                    throw new InvalidDataException("Azgaar JSON must be no larger than 64 MiB.");
+                string digest;
+                using (var sha = SHA256.Create()) digest = Hex(sha.ComputeHash(stream));
+                if (digest != environment.JsonDigest)
+                    throw new InvalidDataException("This is not the Azgaar file used for the environment import. Re-import the environment or pick that file.");
+                stream.Position = 0;
+                using var text = new StreamReader(stream, Encoding.UTF8, true);
+                using var reader = new JsonTextReader(text) { DateParseHandling = DateParseHandling.None, MaxDepth = 128 };
+                if (!reader.Read() || reader.TokenType != JsonToken.StartObject) throw new InvalidDataException("Expected JSON object.");
+                while (reader.Read() && reader.TokenType != JsonToken.EndObject)
+                {
+                    var key = (string)reader.Value;
+                    if (!reader.Read()) throw new EndOfStreamException();
+                    if (key == "info") sections[0] = ReadToken(reader);
+                    else if (key == "pack") ReadPack(reader, packKeys, sections);
+                    else reader.Skip();
+                }
+                if (reader.TokenType != JsonToken.EndObject) throw new EndOfStreamException();
+                if (reader.Read()) throw new InvalidDataException("Unexpected trailing JSON.");
+            }
+            catch (JsonException exception)
+            {
+                throw new InvalidDataException("The Azgaar file is not valid JSON: " + exception.Message);
+            }
+            var info = sections[0];
+            if (info?["width"]?.Type != JTokenType.Integer || info["height"]?.Type != JTokenType.Integer
+                || info["width"].Value<int>() != environment.MapWidth || info["height"].Value<int>() != environment.MapHeight)
+                throw new InvalidDataException("The Azgaar map size does not match the environment import.");
+            return sections;
+        }
+
         private static JToken ReadToken(JsonTextReader reader)
             => JToken.ReadFrom(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
 
-        // Loads only pack.states and pack.burgs.
-        private static void ReadPack(JsonTextReader reader, ref JToken states, ref JToken burgs)
+        // Loads only the requested pack sections into sections[1..].
+        private static void ReadPack(JsonTextReader reader, string[] packKeys, JToken[] sections)
         {
             if (reader.TokenType != JsonToken.StartObject) { reader.Skip(); return; }
             while (reader.Read() && reader.TokenType != JsonToken.EndObject)
             {
                 var key = (string)reader.Value;
                 if (!reader.Read()) throw new EndOfStreamException();
-                if (key == "states") states = ReadToken(reader);
-                else if (key == "burgs") burgs = ReadToken(reader);
+                var index = Array.IndexOf(packKeys, key);
+                if (index >= 0) sections[index + 1] = ReadToken(reader);
                 else reader.Skip();
             }
             if (reader.TokenType != JsonToken.EndObject) throw new EndOfStreamException();

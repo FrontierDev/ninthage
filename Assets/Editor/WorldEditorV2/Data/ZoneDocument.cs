@@ -11,7 +11,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const int MAX_NAME_LENGTH = 48;
         internal const int TARGET_CELL_METRES = 32;
         internal const int MAX_GRID_SIDE = 4096;
-        internal const float MIN_REACH = 500f, MAX_REACH = 30000f, DEFAULT_REACH = 30000f;
+        internal const float MAX_PRIORITY = 4f;
 
         private readonly List<Zone> _zones = new();
         private readonly List<Subzone> _subzones = new();
@@ -24,14 +24,14 @@ namespace Game.Editor.WorldEditorV2.Data
             public string Name { get; internal set; }
             public double MarkerX { get; internal set; }
             public double MarkerZ { get; internal set; }
-            public float Reach { get; internal set; }
+            public float Priority { get; internal set; }
             public bool Placed => !double.IsNaN(MarkerX);
 
-            internal Zone(byte id, string name, double markerX, double markerZ, float reach)
+            internal Zone(byte id, string name, double markerX, double markerZ, float priority)
             {
                 ID = id;
                 Name = CleanName(name);
-                MarkerX = markerX; MarkerZ = markerZ; Reach = reach;
+                MarkerX = markerX; MarkerZ = markerZ; Priority = priority;
             }
         }
 
@@ -119,7 +119,7 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var id = 1; id <= MAX_ID; id++)
             {
                 if (FindZone(id) != null) continue;
-                var zone = new Zone((byte)id, name, x, z, DEFAULT_REACH);
+                var zone = new Zone((byte)id, name, x, z, 0f);
                 _zones.Add(zone);
                 Version++;
                 return zone;
@@ -269,11 +269,11 @@ namespace Game.Editor.WorldEditorV2.Data
             Version++;
         }
 
-        internal void SetReach(Zone zone, float reach)
+        internal void SetPriority(Zone zone, float priority)
         {
-            reach = Mathf.Clamp(reach, MIN_REACH, MAX_REACH);
-            if (zone.Reach == reach) return;
-            zone.Reach = reach;
+            priority = Mathf.Clamp(priority, 0f, MAX_PRIORITY);
+            if (zone.Priority == priority) return;
+            zone.Priority = priority;
             Version++;
         }
 
@@ -345,7 +345,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             _zones.Clear();
             _subzones.Clear();
-            foreach (var zone in zones) _zones.Add(new Zone(zone.ID, zone.Name, zone.MarkerX, zone.MarkerZ, zone.Reach));
+            foreach (var zone in zones) _zones.Add(new Zone(zone.ID, zone.Name, zone.MarkerX, zone.MarkerZ, zone.Priority));
             foreach (var s in subzones)
                 _subzones.Add(new Subzone(s.ZoneID, s.ID, s.Name, s.MusicID, s.EnvironmentID));
             Version++;

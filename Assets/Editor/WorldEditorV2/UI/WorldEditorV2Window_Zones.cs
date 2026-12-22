@@ -416,13 +416,41 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
                 var counts = $"Move {moves.Count} existing zone markers.\nCreate {creations.Count} new zones.\n"
                     + $"Skip {outside} outside the world and {overLimit} over the 255-zone limit.";
-                if (!EditorUtility.DisplayDialog("Import Azgaar states", $"{capitals.Count} states found.\n{counts}", "Import", "Cancel")) return;
-                foreach (var move in moves) document.MoveZone(move.Zone, move.Capital.X, move.Capital.Z);
-                foreach (var capital in creations) document.AddZone(capital.StateName, capital.X, capital.Z);
+                var choice = EditorUtility.DisplayDialogComplex("Import Azgaar states",
+                    $"{capitals.Count} states found.\n{counts}\n"
+                    + "Markers and borders also paints each state's Azgaar territory as its zone, replacing unlocked zone painting. Hand-edited nodes are kept.",
+                    "Markers and borders", "Cancel", "Markers only");
+                if (choice == 1) return;
+                var zoneOfState = new Dictionary<int, byte>();
+                foreach (var move in moves)
+                {
+                    document.MoveZone(move.Zone, move.Capital.X, move.Capital.Z);
+                    zoneOfState[move.Capital.StateID] = move.Zone.ID;
+                }
+                foreach (var capital in creations)
+                    zoneOfState[capital.StateID] = document.AddZone(capital.StateName, capital.X, capital.Z).ID;
                 DiscardZoneEstimate();
                 _zoneSelected = _zoneSelectedSub = 0;
                 _zoneError = null;
                 _zoneStatus = $"Imported Azgaar states: {counts.Replace("\n", " ")}";
+                if (choice != 0) return;
+
+                var stateNodes = AzgaarStateImport.ReadStateNodes(path, AppliedEnvironment, _provider.Definition, document, out var unknown);
+                var zones = new byte[stateNodes.Length];
+                for (var i = 0; i < zones.Length; i++)
+                    zones[i] = zoneOfState.TryGetValue(stateNodes[i], out var zoneID) ? zoneID : (byte)0;
+                var kept = 0;
+                for (var i = 0; i < zones.Length; i++)
+                    if (document.Locks[i] != 0 && zones[i] != document.Nodes[i].r) kept++;
+                var before = (Color32[])document.Nodes.Clone();
+                var painted = 0;
+                if (document.ApplyEstimate(zones, out var x0, out var z0, out var x1, out var z1))
+                {
+                    UpdateZoneOverlay(x0, z0, x1, z1);
+                    for (var i = 0; i < before.Length; i++)
+                        if (before[i].r != document.Nodes[i].r) painted++;
+                }
+                _zoneStatus += $" {painted:N0} nodes painted from Azgaar borders, {kept:N0} locked nodes kept, {unknown:N0} cells with unknown states ignored.";
             }
             catch (Exception exception) { _zoneError = exception.Message; }
         }
@@ -464,6 +492,9 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (_zoneView == 3 && document.Locks[i] != 0)
                         pixels[i] = Color32.Lerp(pixels[i], new Color32(255, 255, 255, 200), 0.5f);
                 }
+                if (_zoneEstimate.BandEdge != null)
+                    for (var i = 0; i < pixels.Length; i++)
+                        if (_zoneEstimate.BandEdge[i]) pixels[i] = new Color32(160, 160, 160, 200);
             }
             var overlay = new Texture2D(document.Width, document.Depth, TextureFormat.RGBA32, false, true)
             { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
@@ -473,13 +504,13 @@ namespace Game.Editor.WorldEditorV2.UI
             _zoneEstimateOverlay = overlay;
         }
 
-        private void StartZoneSolver()
+        private void StartZoneSolver(bool refine = false)
         {
-            if (!ZoneEstimateReady || IsBusy || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (!ZoneEstimateReady || refine && ZoneSolver.AdmissionError(_zoneDocument, true) != null || IsBusy || EditorApplication.isPlayingOrWillChangePlaymode) return;
             try
             {
                 DiscardZoneEstimate();
-                _zoneSolver = new ZoneSolver(_worldEden.Grid, _zoneDocument, _zoneSolverSettings);
+                _zoneSolver = new ZoneSolver(_worldEden.Grid, _zoneDocument, _zoneSolverSettings, refine);
                 _zoneSolverDocument = _zoneDocument;
                 _zoneSolverVersion = _zoneDocument.Version;
                 _zoneEstimatePending = true;
@@ -709,9 +740,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 HydrologyCaption("Name");
                 var name = EditorGUILayout.DelayedTextField(selected.Name, GUILayout.Width(_inspectorContentWidth));
                 if (name != selected.Name) document.Rename(selected, name);
-                var extent = HydrologySlider("Extent (m)", selected.Reach, ZoneDocument.MIN_REACH, ZoneDocument.MAX_REACH);
-                if (extent != selected.Reach) { document.SetReach(selected, extent); DiscardZoneEstimate(); }
-                HydrologyCaption("Furthest straight-line distance the estimate may reach from the marker. The maximum means no limit.");
+                var priority = HydrologySlider("Priority", selected.Priority, 0f, ZoneDocument.MAX_PRIORITY);
+                if (priority != selected.Priority) { document.SetPriority(selected, priority); DiscardZoneEstimate(); }
+                HydrologyCaption("When zones compete, a higher priority makes ground cheaper for this zone, so its border pushes into its neighbours' land. 0 is neutral.");
                 DrawInspectorMetric("Marker", selected.Placed ? $"{selected.MarkerX:F0}, {selected.MarkerZ:F0}" : "Not placed");
             }
 
@@ -723,14 +754,20 @@ namespace Game.Editor.WorldEditorV2.UI
             var barrier = HydrologySlider("Barrier weight", _zoneSolverSettings.BarrierWeight, 0f, 200f);
             var ridge = HydrologySlider("Ridge sensitivity", _zoneSolverSettings.RidgeSensitivity, 0.5f, 2f);
             var smoothness = HydrologySlider("Boundary smoothness", _zoneSolverSettings.Smoothness, 0f, 4f);
+            var bandKm = HydrologySlider("Border search width (km)", _zoneSolverSettings.BorderBand / 1000f, 0.25f, 8f);
             if (barrier != _zoneSolverSettings.BarrierWeight || ridge != _zoneSolverSettings.RidgeSensitivity
-                || smoothness != _zoneSolverSettings.Smoothness)
+                || smoothness != _zoneSolverSettings.Smoothness || bandKm != _zoneSolverSettings.BorderBand / 1000f)
             {
-                _zoneSolverSettings = new ZoneSolver.Settings(barrier, ridge, smoothness);
+                _zoneSolverSettings = new ZoneSolver.Settings(barrier, ridge, smoothness, bandKm * 1000f);
                 DiscardZoneEstimate();
             }
             using (new EditorGUI.DisabledScope(!ZoneEstimateReady || IsBusy))
                 if (HydrologyButton("Estimate zones")) StartZoneSolver();
+            var refineError = ZoneSolver.AdmissionError(document, true);
+            using (new EditorGUI.DisabledScope(!ZoneEstimateReady || refineError != null || IsBusy))
+                if (HydrologyButton("Refine borders to terrain")) StartZoneSolver(true);
+            if (ZoneEstimateReady && refineError != null) HydrologyCaption(refineError);
+            HydrologyCaption("Keeps each zone's interior and moves its borders up to the search width onto the nearest ridge, summit line or cliff. Use after importing Azgaar borders or painting rough zones. Hand-edited nodes are kept.");
             using (new EditorGUI.DisabledScope(_zoneEstimate == null || IsBusy))
             {
                 if (HydrologyButton("Apply estimate")) ApplyZoneEstimate();

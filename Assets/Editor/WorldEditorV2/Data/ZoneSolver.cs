@@ -29,12 +29,14 @@ namespace Game.Editor.WorldEditorV2.Data
             internal readonly float BarrierWeight;     // 0..200, default 40
             internal readonly float RidgeSensitivity;  // 0.5..2, default 1
             internal readonly float Smoothness;        // 0..4, default 1
+            internal readonly float BorderBand;        // metres, 250..8000, default 2000; how far refine may move a border
 
-            internal Settings(float barrierWeight, float ridgeSensitivity, float smoothness)
+            internal Settings(float barrierWeight, float ridgeSensitivity, float smoothness, float borderBand = 2000f)
             {
                 BarrierWeight = Mathf.Clamp(barrierWeight, 0f, 200f);
                 RidgeSensitivity = Mathf.Clamp(ridgeSensitivity, 0.5f, 2f);
                 Smoothness = Mathf.Clamp(smoothness, 0f, 4f);
+                BorderBand = Mathf.Clamp(borderBand, 250f, 8000f);
             }
 
             internal static Settings Default => new Settings(40f, 1f, 1f);
@@ -56,10 +58,12 @@ namespace Game.Editor.WorldEditorV2.Data
             internal int RelaxIterations { get; }
             internal int RegulariseRounds { get; }
             internal bool Converged { get; }
+            internal bool[] BandEdge { get; }   // refine only: nodes on the inner edge of the border search band, else null
 
             internal Result(byte[] zones, float[] boundary, IReadOnlyList<ZoneReport> reports,
-                int relaxIterations, int regulariseRounds, bool converged)
+                int relaxIterations, int regulariseRounds, bool converged, bool[] bandEdge)
             {
+                BandEdge = bandEdge;
                 Zones = zones; Boundary = boundary; Reports = reports;
                 RelaxIterations = relaxIterations; RegulariseRounds = regulariseRounds; Converged = converged;
             }
@@ -70,11 +74,12 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly ResampledHeightfields _eroded;
         private readonly ZoneDocument _document;
         private readonly Settings _settings;
+        private readonly bool _refine;
+        private bool[] _bandEdge, _neutral;
         private readonly ComputeShader _shader;
         private readonly int _width, _depth, _count;
         private readonly List<ZoneDocument.Zone> _zones = new();
         private readonly ZoneReport[] _reports;
-        private readonly int[] _markerNodes;
         private uint[] _seeds;
         private readonly int[] _nodeX;
         private readonly float[] _tileElevation = new float[(ResampledHeightfields.BLOCK_SIZE + 2) * (ResampledHeightfields.BLOCK_SIZE + 2)];
@@ -97,10 +102,17 @@ namespace Game.Editor.WorldEditorV2.Data
         private bool _disposed;
         private int _kStatsX, _kStatsZ, _kBoundary, _kRelax, _kRegularise;
 
-        internal static string AdmissionError(ZoneDocument document)
+        internal static string AdmissionError(ZoneDocument document, bool refine = false)
         {
             if (!SystemInfo.supportsComputeShaders) return "Compute shaders are not supported on this device.";
             if (AssetDatabase.LoadAssetAtPath<ComputeShader>(SHADER_PATH) == null) return "Zone solver shader is missing.";
+            if (refine)
+            {
+                var painted = false;
+                foreach (var node in document.Nodes)
+                    if (node.r != 0 && document.FindZone(node.r) != null) { painted = true; break; }
+                if (!painted) return "No zones are painted yet. Paint zones or import Azgaar borders first.";
+            }
             var needed = (long)document.Width * document.Depth * 64L;
             var available = (long)SystemInfo.graphicsMemorySize * 1024L * 1024L;
             return needed > available / 2
@@ -108,9 +120,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 : null;
         }
 
-        internal ZoneSolver(ResampledHeightfields eroded, ZoneDocument document, Settings settings)
+        internal ZoneSolver(ResampledHeightfields eroded, ZoneDocument document, Settings settings, bool refine = false)
         {
-            _eroded = eroded; _document = document; _settings = settings;
+            _eroded = eroded; _document = document; _settings = settings; _refine = refine;
             _shader = AssetDatabase.LoadAssetAtPath<ComputeShader>(SHADER_PATH);
             _kStatsX = _shader.FindKernel("StatsX"); _kStatsZ = _shader.FindKernel("StatsZ");
             _kBoundary = _shader.FindKernel("Boundary"); _kRelax = _shader.FindKernel("Relax");
@@ -119,7 +131,6 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var zone in document.Zones)
                 if (zone.Placed) _zones.Add(zone);
             _reports = new ZoneReport[_zones.Count];
-            _markerNodes = new int[_zones.Count];
             for (var k = 0; k < _reports.Length; k++) _reports[k] = new ZoneReport { ZoneID = _zones[k].ID };
             _nodeX = new int[eroded.Width];
             for (var x = 0; x < _nodeX.Length; x++)
@@ -238,9 +249,16 @@ namespace Game.Editor.WorldEditorV2.Data
                 _water[i] = _landCount[i] * 2 < _totalCount[i] ? 1u : 0u;
             }
             var seeds = new uint[_count];
+            bool[] hasInterior = null;
+            if (_refine)
+            {
+                hasInterior = new bool[256];
+                SeedInteriors(seeds, hasInterior);
+            }
             for (var k = 0; k < _zones.Count; k++)
             {
                 var zone = _zones[k];
+                if (hasInterior != null && hasInterior[zone.ID]) { _reports[k].Valid = true; continue; }
                 var ox = Mathf.Clamp((int)Math.Round((zone.MarkerX - _document.MinX) / _document.SpacingX), 0, _width - 1);
                 var oz = Mathf.Clamp((int)Math.Round((zone.MarkerZ - _document.MinZ) / _document.SpacingZ), 0, _depth - 1);
                 var original = oz * _width + ox;
@@ -260,7 +278,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 if (seed < 0 || seeds[seed] != 0) continue;
                 seeds[seed] = zone.ID;
-                _markerNodes[k] = seed;
                 _reports[k].Valid = true;
                 _reports[k].Snapped = seed != original;
             }
@@ -290,6 +307,9 @@ namespace Game.Editor.WorldEditorV2.Data
             _shader.SetFloat("_BarrierWeight", _settings.BarrierWeight);
             _shader.SetFloat("_DataWeight", DATA_WEIGHT);
             _shader.SetFloat("_Smoothness", _settings.Smoothness);
+            var priority = new float[256];
+            foreach (var zone in _document.Zones) priority[zone.ID] = zone.Priority;
+            _shader.SetFloats("_ZonePriority", priority);
 
             BoxSums(SMALL_RADIUS_NODES, _smallBuffer);
             BoxSums(LARGE_RADIUS_NODES, _largeBuffer);
@@ -305,6 +325,9 @@ namespace Game.Editor.WorldEditorV2.Data
             // Hand-erased nodes are blocked: never assigned and never crossed. A marker seed stays a source.
             for (var i = 0; i < _count; i++)
                 if (locks[i] != 0 && painted[i].r == 0 && seeds[i] == 0) _water[i] = 1u;
+            if (_neutral != null)
+                for (var i = 0; i < _count; i++)
+                    if (_neutral[i] && seeds[i] == 0) _water[i] = 1u;
             _waterBuffer = Buffer(_count, sizeof(uint)); _waterBuffer.SetData(_water);
 
             var initial = new Vector4[_count];
@@ -316,6 +339,79 @@ namespace Game.Editor.WorldEditorV2.Data
             _states[0].SetData(initial);
             _changedBuffer = Buffer(1, sizeof(uint));
             _stage = Stage.Relax;
+        }
+
+        // Refine mode: zones keep their interior (nodes at least BorderBand from any border) as fixed seeds,
+        // unassigned land beyond the band is blocked, and only the band around each border is solved.
+        private void SeedInteriors(uint[] seeds, bool[] hasInterior)
+        {
+            var known = new bool[256];
+            foreach (var zone in _document.Zones) known[zone.ID] = true;
+            var nodes = _document.Nodes; var locks = _document.Locks;
+            var prior = new byte[_count];
+            for (var i = 0; i < _count; i++) prior[i] = known[nodes[i].r] ? nodes[i].r : (byte)0;
+            var distance = BorderDistance(prior);
+            var band = _settings.BorderBand;
+            _bandEdge = new bool[_count];
+            _neutral = new bool[_count];
+            for (var z = 0; z < _depth; z++)
+                for (var x = 0; x < _width; x++)
+                {
+                    var i = z * _width + x;
+                    if (distance[i] < band)
+                    {
+                        _bandEdge[i] = x > 0 && distance[i - 1] >= band || x < _width - 1 && distance[i + 1] >= band
+                            || z > 0 && distance[i - _width] >= band || z < _depth - 1 && distance[i + _width] >= band;
+                        continue;
+                    }
+                    if (_water[i] != 0 || locks[i] != 0 && nodes[i].r == 0) continue;
+                    if (prior[i] != 0) { seeds[i] = prior[i]; hasInterior[prior[i]] = true; }
+                    else _neutral[i] = true;
+                }
+        }
+
+        // Two-pass chamfer distance in metres from every node to the nearest node with a differently labelled 4-neighbour.
+        private float[] BorderDistance(byte[] prior)
+        {
+            var orthogonal = (float)Math.Min(_document.SpacingX, _document.SpacingZ);
+            var diagonal = orthogonal * 1.41421356f;
+            var distance = new float[_count];
+            Array.Fill(distance, float.PositiveInfinity);
+            for (var z = 0; z < _depth; z++)
+                for (var x = 0; x < _width; x++)
+                {
+                    var i = z * _width + x; var p = prior[i];
+                    if (x > 0 && prior[i - 1] != p || x < _width - 1 && prior[i + 1] != p
+                        || z > 0 && prior[i - _width] != p || z < _depth - 1 && prior[i + _width] != p)
+                        distance[i] = 0f;
+                }
+            for (var z = 0; z < _depth; z++)
+                for (var x = 0; x < _width; x++)
+                {
+                    var i = z * _width + x; var best = distance[i];
+                    if (x > 0) best = Math.Min(best, distance[i - 1] + orthogonal);
+                    if (z > 0)
+                    {
+                        best = Math.Min(best, distance[i - _width] + orthogonal);
+                        if (x > 0) best = Math.Min(best, distance[i - _width - 1] + diagonal);
+                        if (x < _width - 1) best = Math.Min(best, distance[i - _width + 1] + diagonal);
+                    }
+                    distance[i] = best;
+                }
+            for (var z = _depth - 1; z >= 0; z--)
+                for (var x = _width - 1; x >= 0; x--)
+                {
+                    var i = z * _width + x; var best = distance[i];
+                    if (x < _width - 1) best = Math.Min(best, distance[i + 1] + orthogonal);
+                    if (z < _depth - 1)
+                    {
+                        best = Math.Min(best, distance[i + _width] + orthogonal);
+                        if (x < _width - 1) best = Math.Min(best, distance[i + _width + 1] + diagonal);
+                        if (x > 0) best = Math.Min(best, distance[i + _width - 1] + diagonal);
+                    }
+                    distance[i] = best;
+                }
+            return distance;
         }
 
         private void BoxSums(int radius, ComputeBuffer output)
@@ -407,7 +503,6 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < _count; i++) label[i] = (byte)raw[i];
             Dispose();
 
-            ClipToExtent(label);
             Reconnect(label);
             FillSmallWater(label);
             for (var i = 0; i < _count; i++)
@@ -416,7 +511,7 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var value in label) counts[value]++;
             for (var k = 0; k < _reports.Length; k++) _reports[k].Nodes = counts[_reports[k].ZoneID];
             _result = new Result(label, boundary, _reports, _relaxIterations, _regulariseRounds,
-                _relaxConverged && _regulariseConverged);
+                _relaxConverged && _regulariseConverged, _bandEdge);
             _stage = Stage.Done;
         }
 
@@ -441,24 +536,6 @@ namespace Game.Editor.WorldEditorV2.Data
                     visited[next] = true;
                     members.Add(next);
                 }
-            }
-        }
-
-        // A zone stops at its extent: straight-line metres from its marker. The maximum extent means no limit.
-        private void ClipToExtent(byte[] label)
-        {
-            var index = new int[256];
-            Array.Fill(index, -1);
-            for (var k = 0; k < _zones.Count; k++)
-                if (_reports[k].Valid && _zones[k].Reach < ZoneDocument.MAX_REACH) index[_zones[k].ID] = k;
-            var locks = _document.Locks;
-            for (var i = 0; i < _count; i++)
-            {
-                var k = index[label[i]];
-                if (k < 0 || locks[i] != 0) continue;
-                var dx = (i % _width - _markerNodes[k] % _width) * _document.SpacingX;
-                var dz = (i / _width - _markerNodes[k] / _width) * _document.SpacingZ;
-                if (Math.Sqrt(dx * dx + dz * dz) > _zones[k].Reach) label[i] = 0;
             }
         }
 

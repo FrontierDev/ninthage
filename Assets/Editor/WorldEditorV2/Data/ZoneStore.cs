@@ -9,7 +9,7 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal static class ZoneStore
     {
-        private const int FORMAT = 3;
+        private const int FORMAT = 4;
         private const int MAX_LEGACY_MARKERS = 1024;
         private const int MAX_BYTES = 128 * 1024 * 1024;
 
@@ -94,8 +94,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private static bool InFootprint(WorldAuthoringDefinition world, double x, double z)
             => x >= world.MinX && x <= world.MinX + world.Width && z >= world.MinZ && z <= world.MinZ + world.Depth;
 
-        private static bool ValidReach(float reach)
-            => float.IsFinite(reach) && reach >= ZoneDocument.MIN_REACH && reach <= ZoneDocument.MAX_REACH;
+        private static bool ValidPriority(float priority)
+            => float.IsFinite(priority) && priority >= 0f && priority <= ZoneDocument.MAX_PRIORITY;
 
         private static void Write(BinaryWriter w, ZoneDocument d)
         {
@@ -106,7 +106,8 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var zone in d.Zones)
             {
                 w.Write(zone.ID); w.Write(zone.Name); w.Write(zone.Placed);
-                if (zone.Placed) { w.Write(zone.MarkerX); w.Write(zone.MarkerZ); w.Write(zone.Reach); }
+                if (zone.Placed) { w.Write(zone.MarkerX); w.Write(zone.MarkerZ); }
+                w.Write(zone.Priority);
             }
             w.Write(d.Subzones.Count);
             foreach (var s in d.Subzones)
@@ -157,14 +158,20 @@ namespace Game.Editor.WorldEditorV2.Data
                     throw new InvalidDataException("Invalid zone.");
                 seenZones[id] = true;
                 double markerX = double.NaN, markerZ = double.NaN;
-                var reach = ZoneDocument.DEFAULT_REACH;
+                var priority = 0f;
                 if (format >= 3 && r.ReadBoolean())
                 {
-                    markerX = r.ReadDouble(); markerZ = r.ReadDouble(); reach = r.ReadSingle();
-                    if (!InFootprint(world, markerX, markerZ) || !ValidReach(reach))
+                    markerX = r.ReadDouble(); markerZ = r.ReadDouble();
+                    if (format == 3) _ = r.ReadSingle();   // the retired per-zone reach
+                    if (!InFootprint(world, markerX, markerZ))
                         throw new InvalidDataException("Invalid zone marker.");
                 }
-                zones.Add(new ZoneDocument.Zone(id, name, markerX, markerZ, reach));
+                if (format >= 4)
+                {
+                    priority = r.ReadSingle();
+                    if (!ValidPriority(priority)) throw new InvalidDataException("Invalid zone priority.");
+                }
+                zones.Add(new ZoneDocument.Zone(id, name, markerX, markerZ, priority));
             }
             var subzones = new List<ZoneDocument.Subzone>();
             var subzoneCount = r.ReadInt32();
@@ -205,12 +212,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var i = 0; i < markerCount; i++)
                 {
                     var zoneID = r.ReadByte();
-                    var x = r.ReadDouble(); var z = r.ReadDouble(); var reach = r.ReadSingle();
-                    if (!seenZones[zoneID] || !InFootprint(world, x, z) || !ValidReach(reach))
+                    var x = r.ReadDouble(); var z = r.ReadDouble(); _ = r.ReadSingle();
+                    if (!seenZones[zoneID] || !InFootprint(world, x, z))
                         throw new InvalidDataException("Invalid zone marker.");
                     var zone = zones.Find(candidate => candidate.ID == zoneID);
                     if (zone.Placed) { dropped++; continue; }
-                    zone.MarkerX = x; zone.MarkerZ = z; zone.Reach = reach;
+                    zone.MarkerX = x; zone.MarkerZ = z;
                 }
                 if (dropped > 0) Debug.LogWarning($"Zone document dropped {dropped} extra markers; each zone keeps its first.");
             }
