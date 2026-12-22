@@ -20,7 +20,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private float _zoneBrushRadius = 512f;
         private Texture2D _zoneOverlay;
         private Color32[] _zoneBlock;
-        private static readonly string[] ZONE_VIEWS = { "Zone / subzone", "Music ID", "Environment ID", "Hand-edited nodes" };
+        private static readonly string[] ZONE_VIEWS = { "Zone / subzone", "Music ID", "Environment ID", "Hand-edited nodes", "Boundary strength (last estimate)" };
         private int _zoneView;
         private bool _showZoneLabels = true;
         private readonly List<(string Name, bool IsZone, double X, double Z)> _zoneLabels = new();
@@ -33,14 +33,14 @@ namespace Game.Editor.WorldEditorV2.UI
         private ZoneDocument _zoneLockDocument;
         private int _zoneLockVersion = -1, _zoneLockCount;
         private bool _zoneEstimatePending;
-        private float _zoneBarrierStrength = 1f;
-        private int _zoneSmoothing = 2;
-        private int _zoneBarrierTolerance = 4;
-        private ZoneEstimator.Result _zoneEstimate;
+        private ZoneSolver _zoneSolver;
+        private ZoneSolver.Result _zoneEstimate;
+        private ZoneSolver.Settings _zoneSolverSettings = ZoneSolver.Settings.Default;
+        private ZoneDocument _zoneSolverDocument;
+        private int _zoneSolverVersion;
         private Texture2D _zoneEstimateOverlay;
-        private int _zoneEstimateToken;
-        private bool ZoneEstimateReady => ZoneStage && _zoneDocument != null && EdenCurrent && MorphologyCurrent
-            && _morphology != null && AnyPlacedZone(_zoneDocument);
+        private bool ZoneEstimateReady => ZoneStage && _zoneDocument != null && EdenCurrent
+            && AnyPlacedZone(_zoneDocument) && ZoneSolver.AdmissionError(_zoneDocument) == null;
 
         private bool ZoneStage => _selectedStage == PipelineStage.Zones;
         private bool ZoneDirty => _zoneDocument != null && _zoneDocument.Version != _zoneSavedVersion;
@@ -52,6 +52,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseZones()
         {
+            CancelZoneSolver();
             if (_zoneOverlay != null) DestroyImmediate(_zoneOverlay);
             _zoneOverlay = null; _zoneBlock = null;
             _zoneTool = ZoneTool.None;
@@ -246,17 +247,6 @@ namespace Game.Editor.WorldEditorV2.UI
                 using (new Handles.DrawingScope(fill)) Handles.DrawAAConvexPolygon(diamond);
                 using (new Handles.DrawingScope(Color.white))
                     Handles.DrawAAPolyLine(2f, diamond[0], diamond[1], diamond[2], diamond[3], diamond[0]);
-                if (selected)
-                {
-                    var rim = toGUI(zone.MarkerX + zone.Reach, zone.MarkerZ) - p;
-                    var radius = Mathf.Abs(rim.x);
-                    if (radius >= 4f)
-                    {
-                        var ring = (Color)ZoneDocument.DisplayColour(zone.ID, 0);
-                        ring.a = 200f / 255f;
-                        using (new Handles.DrawingScope(ring)) Handles.DrawWireDisc(p, Vector3.forward, radius);
-                    }
-                }
                 if (selected && !_showZoneLabels)
                     DrawShadowedLabel(new Rect(p.x + size + 2f, p.y - 10f, 200f, 20f), zone.Name,
                         new GUIStyle(_zoneZoneStyle) { alignment = TextAnchor.MiddleLeft });
@@ -404,54 +394,114 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DiscardZoneEstimate()
         {
-            _zoneEstimateToken++;
             _zoneEstimate = null;
             if (_zoneEstimateOverlay != null) DestroyImmediate(_zoneEstimateOverlay);
             _zoneEstimateOverlay = null;
+            if (_zoneView == 4) _zoneView = 0;
         }
 
-        private void QueueZoneEstimate()
+        // The estimate preview: the proposed zones with outlines, or the grey boundary strength of the last run.
+        private void RebuildZoneEstimateOverlay()
+        {
+            var document = _zoneDocument;
+            var pixels = new Color32[document.Nodes.Length];
+            if (_zoneView == 4)
+            {
+                for (var i = 0; i < pixels.Length; i++)
+                {
+                    var strength = _zoneEstimate.Boundary[i];
+                    if (strength < 0f) continue;
+                    var value = (byte)Mathf.RoundToInt(Mathf.Clamp01(strength) * 255f);
+                    pixels[i] = new Color32(value, value, value, 180);
+                }
+            }
+            else
+            {
+                var proposed = new Color32[pixels.Length];
+                for (var i = 0; i < proposed.Length; i++) proposed[i].r = _zoneEstimate.Zones[i];
+                for (var i = 0; i < pixels.Length; i++)
+                {
+                    if (proposed[i].r == 0) continue;
+                    pixels[i] = ZoneDocument.DisplayColour(proposed[i].r, 0);
+                    pixels[i].a = 110;
+                    if (ZoneEdge(proposed, i % document.Width, i / document.Width, document.Width, document.Depth))
+                        pixels[i] = ZoneOutline(pixels[i]);
+                }
+            }
+            var overlay = new Texture2D(document.Width, document.Depth, TextureFormat.RGBA32, false, true)
+            { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            overlay.SetPixels32(pixels);
+            overlay.Apply(false, false);
+            if (_zoneEstimateOverlay != null) DestroyImmediate(_zoneEstimateOverlay);
+            _zoneEstimateOverlay = overlay;
+        }
+
+        private void StartZoneSolver()
         {
             if (!ZoneEstimateReady || IsBusy || EditorApplication.isPlayingOrWillChangePlaymode) return;
-            var document = _zoneDocument;
-            var morphology = _morphology;
-            var settings = new ZoneEstimator.Settings(_zoneBarrierStrength, _zoneSmoothing, _zoneBarrierTolerance);
-            var version = document.Version;
-            var token = ++_zoneEstimateToken;
-            _zoneEstimatePending = true;
-            _viewport?.CancelInteraction();
-            EditorApplication.delayCall += () =>
+            try
             {
-                if (this == null) return;
-                try
+                DiscardZoneEstimate();
+                _zoneSolver = new ZoneSolver(_worldEden.Grid, _zoneDocument, _zoneSolverSettings);
+                _zoneSolverDocument = _zoneDocument;
+                _zoneSolverVersion = _zoneDocument.Version;
+                _zoneEstimatePending = true;
+                _viewport?.CancelInteraction();
+                EditorApplication.update += TickZoneSolver;
+                EditorApplication.playModeStateChanged += CancelZoneSolverForPlayMode;
+                AssemblyReloadEvents.beforeAssemblyReload += CancelZoneSolver;
+            }
+            catch (Exception exception)
+            {
+                _zoneError = exception.Message;
+                CancelZoneSolver();
+            }
+        }
+
+        private void TickZoneSolver()
+        {
+            try
+            {
+                if (!ZoneStage || !EdenCurrent || EditorApplication.isPlayingOrWillChangePlaymode
+                    || !ReferenceEquals(_zoneSolverDocument, _zoneDocument) || _zoneDocument.Version != _zoneSolverVersion)
                 {
-                    if (!_zoneEstimatePending || token != _zoneEstimateToken || !ReferenceEquals(document, _zoneDocument)
-                        || !ReferenceEquals(morphology, _morphology) || document.Version != version
-                        || EditorApplication.isPlayingOrWillChangePlaymode) return;
-                    var result = ZoneEstimator.Estimate(morphology, document, settings);
-                    var proposed = new Color32[result.Zones.Length];
-                    for (var i = 0; i < proposed.Length; i++) proposed[i].r = result.Zones[i];
-                    var pixels = new Color32[proposed.Length];
-                    for (var i = 0; i < pixels.Length; i++)
-                    {
-                        if (proposed[i].r == 0) continue;
-                        pixels[i] = ZoneDocument.DisplayColour(proposed[i].r, 0);
-                        pixels[i].a = 110;
-                        if (ZoneEdge(proposed, i % document.Width, i / document.Width, document.Width, document.Depth))
-                            pixels[i] = ZoneOutline(pixels[i]);
-                    }
-                    var overlay = new Texture2D(document.Width, document.Depth, TextureFormat.RGBA32, false, true)
-                    { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
-                    overlay.SetPixels32(pixels);
-                    overlay.Apply(false, false);
-                    if (_zoneEstimateOverlay != null) DestroyImmediate(_zoneEstimateOverlay);
+                    CancelZoneSolver();
+                    return;
+                }
+                if (_zoneSolver.Step())
+                {
+                    var result = _zoneSolver.Finish();
+                    CancelZoneSolver();
                     _zoneEstimate = result;
-                    _zoneEstimateOverlay = overlay;
+                    RebuildZoneEstimateOverlay();
                     _zoneError = null;
                 }
-                catch (Exception exception) { _zoneError = exception.Message; }
-                finally { _zoneEstimatePending = false; Repaint(); }
-            };
+                else EditorUtility.DisplayProgressBar("Zone solver", _zoneSolver.Phase, _zoneSolver.Progress);
+            }
+            catch (Exception exception)
+            {
+                _zoneError = exception.Message;
+                CancelZoneSolver();
+            }
+            Repaint();
+        }
+
+        private void CancelZoneSolverForPlayMode(PlayModeStateChange state)
+        {
+            if (state == PlayModeStateChange.ExitingEditMode) CancelZoneSolver();
+        }
+
+        private void CancelZoneSolver()
+        {
+            EditorApplication.update -= TickZoneSolver;
+            EditorApplication.playModeStateChanged -= CancelZoneSolverForPlayMode;
+            AssemblyReloadEvents.beforeAssemblyReload -= CancelZoneSolver;
+            _zoneSolver?.Dispose();
+            _zoneSolver = null;
+            _zoneSolverDocument = null;
+            if (!_zoneEstimatePending) return;
+            _zoneEstimatePending = false;
+            EditorUtility.ClearProgressBar();
         }
 
         private void ApplyZoneEstimate()
@@ -607,46 +657,42 @@ namespace Game.Editor.WorldEditorV2.UI
                 HydrologyCaption("Name");
                 var name = EditorGUILayout.DelayedTextField(selected.Name, GUILayout.Width(_inspectorContentWidth));
                 if (name != selected.Name) document.Rename(selected, name);
-                var reach = HydrologySlider("Reach (m)", selected.Reach, ZoneDocument.MIN_REACH, ZoneDocument.MAX_REACH);
-                if (reach != selected.Reach) { document.SetReach(selected, reach); DiscardZoneEstimate(); }
-                HydrologyCaption("Furthest straight-line distance from the marker.");
                 DrawInspectorMetric("Marker", selected.Placed ? $"{selected.MarkerX:F0}, {selected.MarkerZ:F0}" : "Not placed");
             }
 
             DrawInspectorHeading("2. Estimate");
-            DrawInspectorMetric("State", _zoneEstimatePending ? "Estimating…"
-                : !MorphologyCurrent ? "Needs morphology (Hydrology stage)"
+            DrawInspectorMetric("State", _zoneEstimatePending ? "Running: " + _zoneSolver?.Phase
+                : !EdenCurrent ? "Needs erosion result"
                 : !AnyPlacedZone(document) ? "Place a zone first"
-                : _zoneEstimate != null ? "Estimate ready — not applied" : "Ready");
-            var barrier = HydrologySlider("Barrier strength", _zoneBarrierStrength, 0.25f, 4f);
-            var tolerance = HydrologyIntSlider("Barrier tolerance (cells)", _zoneBarrierTolerance, 0, 12);
-            var smoothing = HydrologyIntSlider("Smoothing (cells)", _zoneSmoothing, 0, 4);
-            if (barrier != _zoneBarrierStrength || smoothing != _zoneSmoothing || tolerance != _zoneBarrierTolerance)
+                : ZoneSolver.AdmissionError(document) ?? (_zoneEstimate != null ? "Estimate ready — not applied" : "Ready"));
+            var barrier = HydrologySlider("Barrier weight", _zoneSolverSettings.BarrierWeight, 0f, 200f);
+            var ridge = HydrologySlider("Ridge sensitivity", _zoneSolverSettings.RidgeSensitivity, 0.5f, 2f);
+            var smoothness = HydrologySlider("Boundary smoothness", _zoneSolverSettings.Smoothness, 0f, 4f);
+            if (barrier != _zoneSolverSettings.BarrierWeight || ridge != _zoneSolverSettings.RidgeSensitivity
+                || smoothness != _zoneSolverSettings.Smoothness)
             {
-                _zoneBarrierStrength = barrier; _zoneSmoothing = smoothing; _zoneBarrierTolerance = tolerance;
+                _zoneSolverSettings = new ZoneSolver.Settings(barrier, ridge, smoothness);
                 DiscardZoneEstimate();
             }
             using (new EditorGUI.DisabledScope(!ZoneEstimateReady || IsBusy))
-                if (HydrologyButton("Estimate zones")) QueueZoneEstimate();
+                if (HydrologyButton("Estimate zones")) StartZoneSolver();
             using (new EditorGUI.DisabledScope(_zoneEstimate == null || IsBusy))
             {
                 if (HydrologyButton("Apply estimate")) ApplyZoneEstimate();
                 if (HydrologyButton("Discard estimate")) DiscardZoneEstimate();
             }
             if (_zoneEstimate != null)
+            {
+                DrawInspectorMetric("Iterations", $"{_zoneEstimate.RelaxIterations} relax, {_zoneEstimate.RegulariseRounds} smoothing — "
+                    + (_zoneEstimate.Converged ? "converged" : "stopped at the cap, not fully converged"));
                 foreach (var report in _zoneEstimate.Reports)
                 {
                     var zone = document.FindZone(report.ZoneID);
-                    var km2 = report.Nodes * document.SpacingX * document.SpacingZ / 1000000d;
-                    var status = !report.Valid ? "Invalid: no land near marker"
-                        : report.Nodes == 0 ? "Too small: marker sits in a narrow or enclosed spot — move it into open ground"
-                        : report.BarrierLimited && report.ReachLimited ? "Stopped at reach and at a ridge or cliff band"
-                        : report.BarrierLimited ? "Stopped at a ridge or cliff band"
-                        : report.ReachLimited ? "Stopped at reach — raise reach to extend"
-                        : report.Snapped ? "Moved to nearest land"
-                        : "Bounded by terrain or neighbouring zones";
-                    DrawInspectorMetric(zone?.Name, $"{km2:F2} km² — {status}");
+                    var km2 = $"{report.Nodes * document.SpacingX * document.SpacingZ / 1000000d:F2} km²";
+                    var status = !report.Valid ? "Invalid: no land near marker" : report.Snapped ? "Moved to nearest land" : null;
+                    DrawInspectorMetric(zone?.Name, status == null ? km2 : $"{km2} — {status}");
                 }
+            }
 
             DrawInspectorHeading("3. Refine boundaries");
             HydrologyCaption("Fix edges by hand. Hand-edited ground is kept when you estimate again.");
@@ -741,9 +787,15 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorHeading("1. Display");
             _showZones = EditorGUILayout.ToggleLeft("Show zone overlay", _showZones, GUILayout.Width(_inspectorContentWidth));
             _showZoneLabels = EditorGUILayout.ToggleLeft("Show labels", _showZoneLabels, GUILayout.Width(_inspectorContentWidth));
-            var view = HydrologyPopup("Channel", _zoneView, ZONE_VIEWS);
-            if (view != _zoneView) { _zoneView = view; RefreshZoneOverlay(); }
+            var view = HydrologyPopup("Channel", _zoneView, _zoneEstimate != null ? ZONE_VIEWS : ZONE_VIEWS[..4]);
+            if (view != _zoneView)
+            {
+                _zoneView = view;
+                if (_zoneEstimate != null) RebuildZoneEstimateOverlay();
+                if (view != 4) RefreshZoneOverlay();
+            }
             if (_zoneView == 3) DrawZoneLegendRow(Color.white, "Hand-edited nodes");
+            else if (_zoneView == 4) DrawZoneLegendRow(Color.white, "Boundary strength (white = 1)");
             else if (_zoneView == 0)
                 foreach (var zone in document.Zones) DrawZoneLegendRow(ZoneDocument.DisplayColour(zone.ID, 0), zone.Name);
             else

@@ -188,7 +188,7 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             CancelEden("Window closed"); ClearEdenGate();
             _geologyPending = false;
-            _zoneEstimatePending = false;
+            CancelZoneSolver();
             _zoneTool = ZoneTool.None;
             EditorApplication.playModeStateChanged -= ErosionPlayModeChanged;
             _refinementPending = false;
