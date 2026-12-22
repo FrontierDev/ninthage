@@ -579,7 +579,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 || Input.Input.WatershedAt(i) == 0) return false;
             if (CoastalReachAt(i)) return !CoastalDivide(i);
             var kind = Input.ClassAt(i);
-            return !IsShore(i) && !AtAuthoringDivide(i)
+            return !IsShore(i)
                 && (kind == ValleyExpansionPotential.Classification.Interior
                     || kind == ValleyExpansionPotential.Classification.Candidate
                     || kind == ValleyExpansionPotential.Classification.Priority

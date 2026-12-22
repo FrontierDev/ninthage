@@ -751,7 +751,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     g.MaxZ = Math.Max(g.MaxZ, z);
                     var flags = _expansion.ProtectionAt(i);
                     g.HasProtection |= (flags & (ValleyExpansionPotential.Protection.Ridge
-                        | ValleyExpansionPotential.Protection.Upland)) != 0 || _expansion.BroadCrestAt(i);
+                        | ValleyExpansionPotential.Protection.Upland)) != 0 || _expansion.SummitGroundAt(i);
                     _groups[id] = g;
                 }
 
@@ -834,7 +834,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var position = _expansion.Input.ValleyPositionAt(i);
                 return (flags & (ValleyExpansionPotential.Protection.Ridge
                     | ValleyExpansionPotential.Protection.Upland)) != 0
-                    || _expansion.BroadCrestAt(i)
+                    || _expansion.SummitGroundAt(i)
                     || float.IsFinite(position)
                         && position >= _expansion.UplandPosition - .08f;
             }

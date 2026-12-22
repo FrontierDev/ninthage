@@ -10,6 +10,13 @@ namespace Game.Editor.WorldEditorV2.Data
         private const double FLOOR_SLOPE_WEIGHT = 32d, EXISTING_GENTLE_WEIGHT = 8d, TRANSITION_SLOPE_WEIGHT = 4d;
         private const double BEND_WEIGHT = 4d;
         private const double FIT_STEP = 1d / (1d + 18d * FLOOR_SLOPE_WEIGHT + 32d * BEND_WEIGHT);
+        private const double TERRACE_STEP_METRES = 8d;        // bench-to-bench height
+        private const double TERRACE_RISER_GRADE = .90d;      // riser steepness, about 42 degrees
+        private const double TERRACE_SMOOTH_METRES = 48d;     // contour smoothing radius
+        private const double TERRACE_WARP_METRES = 2.5d;      // vertical contour warp amplitude
+        private const double TERRACE_WARP_WAVELENGTH = 256d;  // contour warp wavelength
+        private const double TERRACE_MIN_GRADE = .05d, TERRACE_FULL_GRADE = .08d;  // below: valley floor pads
+        private const double TERRACE_FADE_GRADE = .55d, TERRACE_MAX_GRADE = .70d;  // above: leave steep ground
 
         internal ValleyTerraceProposal Input { get; }
         internal ResampledHeightfields Grid => Input.Input.Input.Morphology.Input.Grid;
@@ -66,6 +73,38 @@ namespace Game.Editor.WorldEditorV2.Data
             return t * t * (3d - 2d * t);
         }
         private static double Lerp(double a, double b, double t) => a + (b - a) * t;
+
+        private static double LatticeNoise(int x, int z)
+        {
+            unchecked
+            {
+                var hash = (uint)x * 374761393u + (uint)z * 668265263u;
+                hash = (hash ^ (hash >> 13)) * 1274126177u;
+                hash ^= hash >> 16;
+                return (hash & 0xFFFFFFu) / (double)0x7FFFFF - 1d;
+            }
+        }
+
+        // Deterministic smooth value noise in [-1, 1].
+        private static double ValueNoise(double x, double z)
+        {
+            var x0 = (int)Math.Floor(x); var z0 = (int)Math.Floor(z);
+            var tx = Smooth01(x - x0); var tz = Smooth01(z - z0);
+            return Lerp(Lerp(LatticeNoise(x0, z0), LatticeNoise(x0 + 1, z0), tx),
+                Lerp(LatticeNoise(x0, z0 + 1), LatticeNoise(x0 + 1, z0 + 1), tx), tz);
+        }
+
+        private static double TerraceTarget(double h, double smooth, double grade, int gx, int gz, double spacing, out double rise)
+        {
+            var warp = TERRACE_WARP_METRES * ValueNoise(gx * spacing / TERRACE_WARP_WAVELENGTH,
+                gz * spacing / TERRACE_WARP_WAVELENGTH);
+            var q = (smooth + warp) / TERRACE_STEP_METRES;
+            var level = Math.Floor(q);
+            var t = q - level;                                               // 0 at bench foot, 1 at next bench
+            var share = Math.Clamp(grade / TERRACE_RISER_GRADE, .05d, 1d);   // riser share of each step
+            rise = t <= 1d - share ? 0d : Smooth01((t - (1d - share)) / share);
+            return Math.Min(h, (level + rise) * TERRACE_STEP_METRES - warp);
+        }
         private static void CubicWeights(double t, Span<double> w)
         {
             var t2 = t * t; var t3 = t2 * t; var u = 1d - t;
@@ -74,9 +113,9 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         private void Prepare(int gx, int gz, float height, byte type, CellWindow cells,
-            out double preferred, out double lower, out double floorBlend)
+            out double preferred, out double lower, out double floorBlend, out double padLevel)
         {
-            var h = (double)height; preferred = lower = h; floorBlend = 0d;
+            var h = (double)height; preferred = lower = h; floorBlend = 0d; padLevel = double.NaN;
             if (type != CoastlineConditionedFields.LAND) return;
             var m = Morphology; var spacing = Grid.Spacing; var k = m.CellSize / spacing;
             var ownerX = Math.Min(gx / k, m.Width - 1); var ownerZ = Math.Min(gz / k, m.Depth - 1);
@@ -110,7 +149,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var bx = (int)Math.Floor(qx); var bz = (int)Math.Floor(qz);
             Span<double> wx = stackalloc double[4]; Span<double> wz = stackalloc double[4];
             CubicWeights(qx - bx, wx); CubicWeights(qz - bz, wz);
-            double sum = 0d, mean = 0d, cut = 0d, floor = 0d;
+            double sum = 0d, mean = 0d, cut = 0d, floor = 0d, floorMean = 0d;
             for (var iz = 0; iz < 4; iz++)
             for (var ix = 0; ix < 4; ix++)
             {
@@ -118,10 +157,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (!cell.Valid) continue;
                 var weight = wx[ix] * wz[iz]; sum += weight;
                 mean += weight * cell.Proposed; cut += weight * cell.Cut;
-                if (cell.Floor) floor += weight;
+                if (cell.Floor) { floor += weight; floorMean += weight * cell.Proposed; }
             }
             if (sum <= 0d) throw new InvalidOperationException("Native terrace fit has no valid coarse elevation evidence.");
-            var f = Smooth01(floor / sum); var target = Lerp(h - cut / sum, mean / sum, f);
+            padLevel = floor > 0d ? floorMean / floor : double.NaN;
+            var level = double.IsNaN(padLevel) ? mean / sum : padLevel;
+            var f = Smooth01(floor / sum); var target = Lerp(h - cut / sum, level, f);
             preferred = Math.Clamp(h + taper * (target - h), lower, h);
             floorBlend = taper * f;
         }
@@ -153,8 +194,46 @@ namespace Game.Editor.WorldEditorV2.Data
             var w = endX - px; var d = endZ - pz; var count = checked(w * d);
             var source = new float[count]; var classes = new byte[count];
             grid.ReadRegion(px, pz, w, d, source, classes);
+            var spacing = (double)grid.Spacing;
+            var smooth = new double[count]; var grade = new double[count];
+            var terrace = new double[count]; var bench = new bool[count];
+            {
+                var radius = Math.Max(1, (int)Math.Round(TERRACE_SMOOTH_METRES / spacing));
+                var rowSum = new double[count]; var rowCount = new int[count];
+                for (var j = 0; j < d; j++)
+                for (var i = 0; i < w; i++)
+                {
+                    double sum = 0d; var n = 0;
+                    for (var k = Math.Max(0, i - radius); k <= Math.Min(w - 1, i + radius); k++)
+                    {
+                        var q = j * w + k;
+                        if (classes[q] != CoastlineConditionedFields.LAND) continue;
+                        sum += source[q]; n++;
+                    }
+                    rowSum[j * w + i] = sum; rowCount[j * w + i] = n;
+                }
+                for (var j = 0; j < d; j++)
+                for (var i = 0; i < w; i++)
+                {
+                    var p = j * w + i;
+                    if (classes[p] != CoastlineConditionedFields.LAND) { smooth[p] = double.NaN; continue; }
+                    double sum = 0d; var n = 0;
+                    for (var k = Math.Max(0, j - radius); k <= Math.Min(d - 1, j + radius); k++)
+                    { sum += rowSum[k * w + i]; n += rowCount[k * w + i]; }
+                    smooth[p] = n > 0 ? sum / n : double.NaN;
+                }
+                for (var j = 0; j < d; j++)
+                for (var i = 0; i < w; i++)
+                {
+                    var p = j * w + i;
+                    if (i == 0 || j == 0 || i == w - 1 || j == d - 1) { grade[p] = double.NaN; continue; }
+                    var gx = (smooth[p + 1] - smooth[p - 1]) / (2d * spacing);
+                    var gz = (smooth[p + w] - smooth[p - w]) / (2d * spacing);
+                    grade[p] = Math.Sqrt(gx * gx + gz * gz);   // NaN where a neighbour is not land
+                }
+            }
             var cells = new CellWindow(this, px, pz, w, d, progress);
-            var lower = new double[count]; var preferred = new double[count]; var blend = new double[count];
+            var lower = new double[count]; var preferred = new double[count]; var blend = new double[count]; var padLevel = new double[count];
             var current = new double[count]; var next = new double[count]; var gradient = new double[count];
             var movable = false;
             for (var j = 0; j < d; j++)
@@ -163,16 +242,38 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var i = 0; i < w; i++)
                 {
                     var p = j * w + i;
-                    Prepare(px + i, pz + j, source[p], classes[p], cells, out preferred[p], out lower[p], out blend[p]);
+                    Prepare(px + i, pz + j, source[p], classes[p], cells, out preferred[p], out lower[p], out blend[p], out padLevel[p]);
+                    if (classes[p] == CoastlineConditionedFields.LAND && lower[p] < source[p])
+                    {
+                        var g = grade[p];
+                        var tw = double.IsNaN(g) ? 0d
+                            : Smooth01((g - TERRACE_MIN_GRADE) / (TERRACE_FULL_GRADE - TERRACE_MIN_GRADE))
+                              * (1d - Smooth01((g - TERRACE_FADE_GRADE) / (TERRACE_MAX_GRADE - TERRACE_FADE_GRADE)));
+                        if (tw > 0d)
+                        {
+                            var target = Math.Clamp(TerraceTarget(source[p], smooth[p], g, px + i, pz + j, spacing, out var rise), lower[p], source[p]);
+                            preferred[p] = Lerp(preferred[p], target, tw);
+                            blend[p] = Math.Max(blend[p], tw);
+                            terrace[p] = tw;
+                            bench[p] = rise == 0d && target > lower[p];
+                        }
+                    }
                     current[p] = preferred[p];
                     if (lower[p] != source[p]) movable = true;
                 }
             }
+            const double PAD_TOLERANCE = .5d;
+            var nativeFloor = new bool[count];
+            for (var p = 0; p < count; p++)
+                nativeFloor[p] = blend[p] >= .5d && !double.IsNaN(padLevel[p])
+                    && source[p] >= padLevel[p] - PAD_TOLERANCE      // not below the pad: cutting cannot raise ground
+                    && lower[p] <= padLevel[p] + PAD_TOLERANCE      // pad level reachable within the cut cap
+                    || terrace[p] >= .5d && bench[p];
             if (movable)
             {
                 var quadWidth = w - 1; var triangleCount = checked(2 * quadWidth * (d - 1));
                 var limits = new double[triangleCount]; var weights = new byte[triangleCount];
-                var land = CoastlineConditionedFields.LAND; var k = Morphology.CellSize / grid.Spacing;
+                var land = CoastlineConditionedFields.LAND;
                 var goal = Input.Input.GradePercent / 100d * grid.Spacing;
                 var transition = Input.TransitionPercent / 100d * grid.Spacing;
                 void RegisterTriangle(int t, int right, int leg1, int leg2, bool floor)
@@ -191,9 +292,10 @@ namespace Game.Editor.WorldEditorV2.Data
                     for (var i = 0; i < w - 1; i++)
                     {
                         var a = j * w + i; var b = a + 1; var c = a + w; var e = c + 1;
-                        var floor = cells.At((px + i) / k, (pz + j) / k).Floor;
+                        var floor = nativeFloor[a] && nativeFloor[b] && nativeFloor[c];
+                        var floor2 = nativeFloor[e] && nativeFloor[c] && nativeFloor[b];
                         var t = 2 * (j * quadWidth + i);
-                        RegisterTriangle(t, a, b, c, floor); RegisterTriangle(t + 1, e, c, b, floor);
+                        RegisterTriangle(t, a, b, c, floor); RegisterTriangle(t + 1, e, c, b, floor2);
                     }
                 }
                 for (var iteration = 0; iteration < FIT_ITERATIONS; iteration++)

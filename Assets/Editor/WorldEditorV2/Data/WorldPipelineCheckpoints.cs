@@ -19,11 +19,11 @@ namespace Game.Editor.WorldEditorV2.Data
             "derived-valleys.bin", "derived-morphology.bin", "derived-coastal.bin",
             "derived-contours.bin", "derived-expansion.bin", "derived-terraces.bin"
         };
-        private static readonly int[] DERIVED_VERSIONS = { 1, 7, 4, 4, 5, 9 };
+        private static readonly int[] DERIVED_VERSIONS = { 1, 7, 4, 4, 6, 10 };
         private const long MAX_DERIVED_BYTES = 16L * 1024L * 1024L * 1024L;
         private const long DERIVED_FREE_SPACE_RESERVE = 1024L * 1024L * 1024L;
         private const int FORMAT = 2;
-        private const int REFINEMENT_VERSION = 1;
+        private const int REFINEMENT_VERSION = 3;
         private const string REFINEMENT_POINTER = "refinement.bin";
         private const int EDEN_VERSION = 36;
         private const string EDEN_POINTER = "eden.bin";
