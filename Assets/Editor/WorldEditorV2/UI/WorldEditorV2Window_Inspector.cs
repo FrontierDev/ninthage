@@ -182,6 +182,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 PipelineStage.Refinement => _refinementError,
                 PipelineStage.Erosion => _edenError,
                 PipelineStage.Geology => _geologyError,
+                PipelineStage.Zones => _zoneError,
                 _ => null
             };
             if (!string.IsNullOrEmpty(stageError)) EditorGUILayout.HelpBox(stageError, MessageType.Error);
@@ -221,6 +222,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     case PipelineStage.Refinement: DrawRefinementControls(); break;
                     case PipelineStage.Erosion: DrawEdenControls(); break;
                     case PipelineStage.Geology: DrawGeologyControls(); break;
+                    case PipelineStage.Zones: DrawZoneControls(); break;
                     default:
                         EditorGUILayout.HelpBox(GetStageState(_selectedStage) == StageState.Locked
                             ? "Complete the preceding stages first." : "This stage has not been implemented.", MessageType.Info);
@@ -242,6 +244,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Refinement: DrawRefinementDiagnostics(); return;
                 case PipelineStage.Erosion: DrawEdenDiagnostics(); return;
                 case PipelineStage.Geology: DrawGeologyDiagnostics(); return;
+                case PipelineStage.Zones: DrawZoneDiagnostics(); return;
                 default:
                     EditorGUILayout.HelpBox("No result for this stage.", MessageType.Info);
                     break;
