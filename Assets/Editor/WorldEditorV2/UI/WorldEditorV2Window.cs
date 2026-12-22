@@ -119,6 +119,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void SelectStage(PipelineStage stage)
         {
             if (IsBusy || _selectedStage == stage) return;
+            DisarmZoneTool();
             _viewport?.CancelInteraction();
             _profilePlacement = 0;
             CancelFeatureDraft();
@@ -188,6 +189,7 @@ namespace Game.Editor.WorldEditorV2.UI
             CancelEden("Window closed"); ClearEdenGate();
             _geologyPending = false;
             _zoneEstimatePending = false;
+            _zoneTool = ZoneTool.None;
             EditorApplication.playModeStateChanged -= ErosionPlayModeChanged;
             _refinementPending = false;
             _importPending = false;
@@ -714,7 +716,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         : CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
                             ? (Action<double, double>)PaintCoastalPreference : null,
                         ZoneStage ? _zoneBrushRadius : _preferenceRadius,
-                        ZoneStage && _zoneTool != ZoneTool.None ? (Action<double, double, double>)ZoneMapClick
+                        ZoneStage && !ZonePaintTool ? (Action<double, double, double>)ZoneMapClick
                             : GeologyStage && (_showGeologyStructure ? StructureCurrent : GeologyPreviewCurrent) && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode && _inspectorTab == 0
                             ? (Action<double, double, double>)GeologyClick
                             : ErosionStage && EdenParentKey != null && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode && _inspectorTab == 0

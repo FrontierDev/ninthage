@@ -9,7 +9,8 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal static class ZoneStore
     {
-        private const int FORMAT = 2;
+        private const int FORMAT = 3;
+        private const int MAX_LEGACY_MARKERS = 1024;
         private const int MAX_BYTES = 128 * 1024 * 1024;
 
         internal static string StorePath(string sourceKey)
@@ -90,13 +91,23 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        private static bool InFootprint(WorldAuthoringDefinition world, double x, double z)
+            => x >= world.MinX && x <= world.MinX + world.Width && z >= world.MinZ && z <= world.MinZ + world.Depth;
+
+        private static bool ValidReach(float reach)
+            => float.IsFinite(reach) && reach >= ZoneDocument.MIN_REACH && reach <= ZoneDocument.MAX_REACH;
+
         private static void Write(BinaryWriter w, ZoneDocument d)
         {
             w.Write(FORMAT); w.Write(d.SourceKey);
             w.Write(d.MinX); w.Write(d.MinZ); w.Write(d.WorldWidth); w.Write(d.WorldDepth);
             w.Write(d.Width); w.Write(d.Depth);
             w.Write(d.Zones.Count);
-            foreach (var zone in d.Zones) { w.Write(zone.ID); w.Write(zone.Name); }
+            foreach (var zone in d.Zones)
+            {
+                w.Write(zone.ID); w.Write(zone.Name); w.Write(zone.Placed);
+                if (zone.Placed) { w.Write(zone.MarkerX); w.Write(zone.MarkerZ); w.Write(zone.Reach); }
+            }
             w.Write(d.Subzones.Count);
             foreach (var s in d.Subzones)
             {
@@ -112,8 +123,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 w.Write(end - i); w.Write(node.r); w.Write(node.g); w.Write(node.b); w.Write(node.a);
                 i = end;
             }
-            w.Write(d.Markers.Count);
-            foreach (var marker in d.Markers) { w.Write(marker.ZoneID); w.Write(marker.X); w.Write(marker.Z); w.Write(marker.Reach); }
             var locks = d.Locks;
             for (var i = 0; i < locks.Length;)
             {
@@ -147,7 +156,15 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (id == 0 || seenZones[id] || name.Length > ZoneDocument.MAX_NAME_LENGTH)
                     throw new InvalidDataException("Invalid zone.");
                 seenZones[id] = true;
-                zones.Add(new ZoneDocument.Zone(id, name));
+                double markerX = double.NaN, markerZ = double.NaN;
+                var reach = ZoneDocument.DEFAULT_REACH;
+                if (format >= 3 && r.ReadBoolean())
+                {
+                    markerX = r.ReadDouble(); markerZ = r.ReadDouble(); reach = r.ReadSingle();
+                    if (!InFootprint(world, markerX, markerZ) || !ValidReach(reach))
+                        throw new InvalidDataException("Invalid zone marker.");
+                }
+                zones.Add(new ZoneDocument.Zone(id, name, markerX, markerZ, reach));
             }
             var subzones = new List<ZoneDocument.Subzone>();
             var subzoneCount = r.ReadInt32();
@@ -179,22 +196,26 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var end = i + run; i < end; i++) nodes[i] = colour;
             }
             var locks = new byte[nodes.Length];
-            var markers = new List<(byte Zone, double X, double Z, float Reach)>();
-            if (format >= 2)
+            if (format == 2)
             {
                 var markerCount = r.ReadInt32();
-                if (markerCount < 0 || markerCount > ZoneDocument.MAX_MARKERS)
+                if (markerCount < 0 || markerCount > MAX_LEGACY_MARKERS)
                     throw new InvalidDataException("Invalid zone marker count.");
+                var dropped = 0;
                 for (var i = 0; i < markerCount; i++)
                 {
                     var zoneID = r.ReadByte();
                     var x = r.ReadDouble(); var z = r.ReadDouble(); var reach = r.ReadSingle();
-                    if (!seenZones[zoneID] || !double.IsFinite(x) || !double.IsFinite(z)
-                        || x < world.MinX || x > world.MinX + world.Width || z < world.MinZ || z > world.MinZ + world.Depth
-                        || !float.IsFinite(reach) || reach < ZoneDocument.MIN_REACH || reach > ZoneDocument.MAX_REACH)
+                    if (!seenZones[zoneID] || !InFootprint(world, x, z) || !ValidReach(reach))
                         throw new InvalidDataException("Invalid zone marker.");
-                    markers.Add((zoneID, x, z, reach));
+                    var zone = zones.Find(candidate => candidate.ID == zoneID);
+                    if (zone.Placed) { dropped++; continue; }
+                    zone.MarkerX = x; zone.MarkerZ = z; zone.Reach = reach;
                 }
+                if (dropped > 0) Debug.LogWarning($"Zone document dropped {dropped} extra markers; each zone keeps its first.");
+            }
+            if (format >= 2)
+            {
                 for (var i = 0; i < locks.Length;)
                 {
                     var run = r.ReadInt32();
@@ -206,7 +227,6 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             var document = new ZoneDocument(sourceKey, world.MinX, world.MinZ, world.Width, world.Depth, nodes, locks);
             document.Restore(zones, subzones);
-            foreach (var m in markers) document.SetReach(document.AddMarker(m.Zone, m.X, m.Z), m.Reach);
             return document;
         }
     }

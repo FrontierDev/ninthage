@@ -11,12 +11,10 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const int MAX_NAME_LENGTH = 48;
         internal const int TARGET_CELL_METRES = 32;
         internal const int MAX_GRID_SIDE = 4096;
-        internal const int MAX_MARKERS = 1024;
         internal const float MIN_REACH = 500f, MAX_REACH = 30000f, DEFAULT_REACH = 6000f;
 
         private readonly List<Zone> _zones = new();
         private readonly List<Subzone> _subzones = new();
-        private readonly List<Marker> _markers = new();
 
         internal enum PaintMode { Subzone = 0, Zone = 1, Music = 2, Environment = 3, Erase = 4 }
 
@@ -24,24 +22,16 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             internal byte ID { get; }
             public string Name { get; internal set; }
+            public double MarkerX { get; internal set; }
+            public double MarkerZ { get; internal set; }
+            public float Reach { get; internal set; }
+            public bool Placed => !double.IsNaN(MarkerX);
 
-            internal Zone(byte id, string name)
+            internal Zone(byte id, string name, double markerX, double markerZ, float reach)
             {
                 ID = id;
                 Name = CleanName(name);
-            }
-        }
-
-        internal sealed class Marker
-        {
-            internal byte ZoneID { get; }
-            public double X { get; internal set; }
-            public double Z { get; internal set; }
-            public float Reach { get; internal set; }
-
-            internal Marker(byte zoneID, double x, double z, float reach)
-            {
-                ZoneID = zoneID; X = x; Z = z; Reach = reach;
+                MarkerX = markerX; MarkerZ = markerZ; Reach = reach;
             }
         }
 
@@ -99,7 +89,6 @@ namespace Game.Editor.WorldEditorV2.Data
         internal int Version { get; private set; }
         internal IReadOnlyList<Zone> Zones => _zones;
         internal IReadOnlyList<Subzone> Subzones => _subzones;
-        internal IReadOnlyList<Marker> Markers => _markers;
         internal Color32[] Nodes { get; }
         internal byte[] Locks { get; }
 
@@ -124,12 +113,13 @@ namespace Game.Editor.WorldEditorV2.Data
             return null;
         }
 
-        internal Zone AddZone(string name)
+        internal Zone AddZone(string name, double x, double z)
         {
+            if (!InFootprint(x, z)) throw new ArgumentException("Zone marker is outside the world footprint.");
             for (var id = 1; id <= MAX_ID; id++)
             {
                 if (FindZone(id) != null) continue;
-                var zone = new Zone((byte)id, name);
+                var zone = new Zone((byte)id, name, x, z, DEFAULT_REACH);
                 _zones.Add(zone);
                 Version++;
                 return zone;
@@ -158,7 +148,6 @@ namespace Game.Editor.WorldEditorV2.Data
             if (zone == null) return;
             _zones.Remove(zone);
             _subzones.RemoveAll(s => s.ZoneID == zoneID);
-            _markers.RemoveAll(m => m.ZoneID == zoneID);
             for (var i = 0; i < Nodes.Length; i++)
             {
                 if (Nodes[i].r != zoneID) continue;
@@ -273,35 +262,19 @@ namespace Game.Editor.WorldEditorV2.Data
         private bool InFootprint(double x, double z)
             => x >= MinX && x <= MinX + WorldWidth && z >= MinZ && z <= MinZ + WorldDepth;
 
-        internal Marker AddMarker(int zoneID, double x, double z)
+        internal void MoveZone(Zone zone, double x, double z)
         {
-            if (FindZone(zoneID) == null) throw new ArgumentException("Unknown zone.", nameof(zoneID));
-            if (!InFootprint(x, z)) throw new ArgumentException("Marker is outside the world footprint.");
-            if (_markers.Count >= MAX_MARKERS) return null;
-            var marker = new Marker((byte)zoneID, x, z, DEFAULT_REACH);
-            _markers.Add(marker);
-            Version++;
-            return marker;
-        }
-
-        internal void MoveMarker(Marker marker, double x, double z)
-        {
-            if (!InFootprint(x, z) || marker.X == x && marker.Z == z) return;
-            marker.X = x; marker.Z = z;
+            if (!InFootprint(x, z) || zone.MarkerX == x && zone.MarkerZ == z) return;
+            zone.MarkerX = x; zone.MarkerZ = z;
             Version++;
         }
 
-        internal void SetReach(Marker marker, float reach)
+        internal void SetReach(Zone zone, float reach)
         {
             reach = Mathf.Clamp(reach, MIN_REACH, MAX_REACH);
-            if (marker.Reach == reach) return;
-            marker.Reach = reach;
+            if (zone.Reach == reach) return;
+            zone.Reach = reach;
             Version++;
-        }
-
-        internal void RemoveMarker(Marker marker)
-        {
-            if (_markers.Remove(marker)) Version++;
         }
 
         internal bool ClearLocks()
@@ -319,8 +292,6 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal bool ApplyEstimate(byte[] zones, out int x0, out int z0, out int x1, out int z1)
         {
-            var hasMarker = new bool[MAX_ID + 1];
-            foreach (var marker in _markers) hasMarker[marker.ZoneID] = true;
             x0 = z0 = x1 = z1 = 0;
             var changed = false;
             for (var i = 0; i < Nodes.Length; i++)
@@ -332,7 +303,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (node.r == zones[i]) continue;
                     node.r = zones[i]; node.g = 0;
                 }
-                else if (node.r != 0 && hasMarker[node.r]) { node.r = 0; node.g = 0; }
+                else if (node.r != 0 && FindZone(node.r) is { Placed: true }) { node.r = 0; node.g = 0; }
                 else continue;
                 Nodes[i] = node;
                 var x = i % Width; var z = i / Width;
@@ -370,7 +341,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             _zones.Clear();
             _subzones.Clear();
-            foreach (var zone in zones) _zones.Add(new Zone(zone.ID, zone.Name));
+            foreach (var zone in zones) _zones.Add(new Zone(zone.ID, zone.Name, zone.MarkerX, zone.MarkerZ, zone.Reach));
             foreach (var s in subzones)
                 _subzones.Add(new Subzone(s.ZoneID, s.ID, s.Name, s.MusicID, s.EnvironmentID));
             Version++;

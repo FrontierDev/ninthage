@@ -30,8 +30,9 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        internal sealed class MarkerReport
+        internal sealed class ZoneReport
         {
+            internal byte ZoneID;
             internal bool Valid;          // false when no non-water cell lies within SNAP_CELLS of the marker
             internal bool Snapped;        // true when the seed moved to a different cell
             internal bool ReachLimited;   // true when the search stopped at least once because the reach was used up
@@ -41,11 +42,11 @@ namespace Game.Editor.WorldEditorV2.Data
         internal sealed class Result
         {
             internal byte[] Zones { get; }
-            internal IReadOnlyList<MarkerReport> Markers { get; }
+            internal IReadOnlyList<ZoneReport> Reports { get; }
 
-            internal Result(byte[] zones, IReadOnlyList<MarkerReport> markers)
+            internal Result(byte[] zones, IReadOnlyList<ZoneReport> reports)
             {
-                Zones = zones; Markers = markers;
+                Zones = zones; Reports = reports;
             }
         }
 
@@ -105,7 +106,9 @@ namespace Game.Editor.WorldEditorV2.Data
             var width = morphology.Width;
             var depth = morphology.Depth;
             var count = width * depth;
-            var markers = document.Markers;
+            var markers = new List<ZoneDocument.Zone>();
+            foreach (var zone in document.Zones)
+                if (zone.Placed) markers.Add(zone);
             var cellSize = (float)morphology.CellSize;
 
             var water = new bool[count];
@@ -119,7 +122,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 cost[i] = cellSize * Multiplier(cell.Kind, settings.BarrierStrength) * (1f + ratio * ratio);
             }
 
-            var reports = new MarkerReport[markers.Count];
+            var reports = new ZoneReport[markers.Count];
             var seeds = new int[markers.Count];
             var distance = new float[count];
             var owner = new short[count];
@@ -130,9 +133,9 @@ namespace Game.Editor.WorldEditorV2.Data
             var heap = new Heap();
             for (var m = 0; m < markers.Count; m++)
             {
-                reports[m] = new MarkerReport();
+                reports[m] = new ZoneReport { ZoneID = markers[m].ID };
                 seeds[m] = -1;
-                var original = morphology.CellAt(markers[m].X, markers[m].Z);
+                var original = morphology.CellAt(markers[m].MarkerX, markers[m].MarkerZ);
                 if (original < 0) continue;
                 var seed = original;
                 if (water[original])
@@ -186,7 +189,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
             var label = new byte[count];
             for (var i = 0; i < count; i++)
-                if (owner[i] >= 0) label[i] = markers[owner[i]].ZoneID;
+                if (owner[i] >= 0) label[i] = markers[owner[i]].ID;
 
             if (settings.SmoothingCells > 0) label = Smooth(label, water, width, depth, settings.SmoothingCells);
             RemoveIslands(label, seeds, width, depth);
@@ -199,7 +202,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var cell = morphology.CellAt(document.MinX + ix * document.SpacingX, document.MinZ + iz * document.SpacingZ);
                     if (cell < 0) continue;
                     nodes[iz * document.Width + ix] = label[cell];
-                    if (owner[cell] >= 0 && label[cell] == markers[owner[cell]].ZoneID) reports[owner[cell]].Nodes++;
+                    if (owner[cell] >= 0 && label[cell] == markers[owner[cell]].ID) reports[owner[cell]].Nodes++;
                 }
             return new Result(nodes, reports);
         }

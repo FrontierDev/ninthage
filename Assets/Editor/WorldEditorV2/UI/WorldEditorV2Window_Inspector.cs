@@ -104,6 +104,20 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (_inspectorTab != previousTab) ResetInspectorScroll();
                     DrawGeologyHeader(width);
                 }
+                else if (ZoneStage)
+                {
+                    if (_inspectorTab != previousTab) { ResetInspectorScroll(); DisarmZoneTool(); }
+                    if (_inspectorTab == 0)
+                    {
+                        var page = GUILayout.Toolbar(_zonePage, ZONE_PAGES, GUILayout.Width(width));
+                        if (page != _zonePage)
+                        {
+                            _zonePage = page;
+                            ResetInspectorScroll();
+                            DisarmZoneTool();
+                        }
+                    }
+                }
             }
         }
 
