@@ -1,0 +1,139 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d72689977c1e40f692c39f67cd8aa08c, type: 3}
+  m_Name: Palette
+  m_EditorClassIdentifier: Game.Client::Game.Client.Rendering.TerrainMaterialPalette
+  _albedoHeight: {fileID: 18700000, guid: 7d702b58c096a0d4f8cf6bb5f13d86e7, type: 3}
+  _normalSurface: {fileID: 18700000, guid: bb70fcfe11cda0147a1ee94f1a5556e9, type: 3}
+  _materialGuids:
+  - 107535eeca293b4498dface162bc81c1
+  - 1b5c21f88fe7c114e83f0058cdb64b91
+  - 220171f7331f21e4ba02fac15ef07a24
+  - 2e7da2a5c1517b04dacccf9465d5c12e
+  - 4208e83c50e991d46a803e6f9f4d097c
+  - 46fe29a6b02c0fd48af72cfc5ee2f22c
+  - 47262f17a36dece438f721421074771a
+  - 4b19a75c995f8384188de448eefc7782
+  - 4d9584005ddb77047aa04c877a85d00e
+  - 61522b4d39500804084475f790d6e56f
+  - 66edb5f5b45ca4d4192de5ee0df7ed07
+  - 6978a288dda220940a03cc04cb4111d9
+  - 8e7f0488d0f1d3246874fe8175c675b2
+  - 904d8e89a6c5ed3428ca7e2776abb58b
+  - 93ec3f352a915e14ab033cebc8e79807
+  - 949833983cf86e748a3f9d504a2c23da
+  - a623aebb8f54247419bddae1ee588b17
+  - b33b98b01de20a44db7914a37847e497
+  - e9d3dc14d28bd4649aa4be4046ff9ebf
+  - f06c72b3b4c4efe4c81ff81e1ce74f80
+  _properties:
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  - _tileSize: 4
+    _normalStrength: 1
+    _metallic: 0
+    _heightContrast: 0.5
+    _tintVariation: 0.1
+  _contentHash: c7764eab2f331d70d9c5b31c8b3fe84b40588c96d584744dfa6dec0ea87493e4

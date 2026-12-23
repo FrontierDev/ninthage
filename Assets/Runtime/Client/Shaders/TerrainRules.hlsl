@@ -208,6 +208,7 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
 
     uint candidateIDs[NA_RULE_CANDIDATES];
     float candidateWeights[NA_RULE_CANDIDATES];
+    for (uint z = 0; z < NA_RULE_CANDIDATES; z++) { candidateIDs[z] = 0; candidateWeights[z] = 0.0; }
     uint candidates = 0;
     float2 patchUV = positionWS.xz / max(r4.y, 1.0);
     for (uint c = 0; c < NA_RULE_SLOTS; c++)
