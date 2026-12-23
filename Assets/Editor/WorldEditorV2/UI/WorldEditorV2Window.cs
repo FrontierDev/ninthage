@@ -30,7 +30,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2 _leftScroll;
         private bool IsBusy => _importPending || _previewBuildPending || _maskImportPending
             || _alignmentPending || _coastPending || _dequantisationPending || _reconstructionPending
-            || _resamplingPending || _landformPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending || _refinementPending || _edenPending || _geologyPending || _zoneEstimatePending;
+            || _resamplingPending || _landformPending || _featureInspectionPending || _hydrologyPending || _inventoryPending || _treatmentPending || _conditioningPending || _environmentPending || _runoffPending || _valleysPending || _morphologyPending || _refinementPending || _edenPending || _geologyPending;
         private AlignedHeightfields _alignedFields;
         private CoastlineConditionedFields _coastFields;
         private Texture2D _coastPreview;
@@ -188,7 +188,6 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             CancelEden("Window closed"); ClearEdenGate();
             _geologyPending = false;
-            CancelZoneSolver();
             _zoneTool = ZoneTool.None;
             EditorApplication.playModeStateChanged -= ErosionPlayModeChanged;
             _refinementPending = false;
@@ -711,7 +710,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         HydrologyStage && ShowingMorphology && _showMorphologyAxes && ValleysCurrent ? _valleyOverlay
                             : ShowingCoastProfiles && !_paintPreferences ? _coastProfileOverlay : null,
                         CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay
-                        : ZoneStage && _showZones ? (_zoneEstimate != null ? _zoneEstimateOverlay : _zoneOverlay) : null,
+                        : ZoneStage && _showZones ? _zoneOverlay : null,
                         ZoneStage ? (ZonePaintReady ? (Action<double, double>)PaintZone : null)
                         : CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
                             ? (Action<double, double>)PaintCoastalPreference : null,

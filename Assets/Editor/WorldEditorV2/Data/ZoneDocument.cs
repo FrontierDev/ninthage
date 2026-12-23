@@ -52,10 +52,10 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         internal ZoneDocument(WorldAuthoringDefinition world, string sourceKey)
-            : this(sourceKey, world.MinX, world.MinZ, world.Width, world.Depth, null, null) { }
+            : this(sourceKey, world.MinX, world.MinZ, world.Width, world.Depth, null) { }
 
         internal ZoneDocument(string sourceKey, double minX, double minZ, double worldWidth, double worldDepth,
-            Color32[] nodes, byte[] locks)
+            Color32[] nodes)
         {
             if (!GeologyDocument.ValidSourceKey(sourceKey)
                 || !double.IsFinite(minX) || !double.IsFinite(minZ)
@@ -69,10 +69,7 @@ namespace Game.Editor.WorldEditorV2.Data
             Depth = NodeCount(worldDepth);
             if (nodes != null && nodes.Length != Width * Depth)
                 throw new ArgumentException("Zone raster does not match the world footprint.", nameof(nodes));
-            if (locks != null && locks.Length != Width * Depth)
-                throw new ArgumentException("Zone lock plane does not match the world footprint.", nameof(locks));
             Nodes = nodes ?? new Color32[Width * Depth];
-            Locks = locks ?? new byte[Width * Depth];
         }
 
         internal string SourceKey { get; }
@@ -88,7 +85,6 @@ namespace Game.Editor.WorldEditorV2.Data
         internal IReadOnlyList<Zone> Zones => _zones;
         internal IReadOnlyList<Subzone> Subzones => _subzones;
         internal Color32[] Nodes { get; }
-        internal byte[] Locks { get; }
 
         internal static int NodeCount(double extent)
         {
@@ -200,21 +196,6 @@ namespace Game.Editor.WorldEditorV2.Data
             return true;
         }
 
-        // Replaces every zone, subzone and node zone/subzone with the given labels; names[i] names label i + 1.
-        internal void ReplaceZones(byte[] labels, IReadOnlyList<(string Name, double X, double Z)> zones)
-        {
-            _zones.Clear();
-            _subzones.Clear();
-            for (var i = 0; i < zones.Count; i++) _zones.Add(new Zone((byte)(i + 1), zones[i].Name, zones[i].X, zones[i].Z));
-            for (var i = 0; i < Nodes.Length; i++)
-            {
-                Nodes[i].r = labels[i];
-                Nodes[i].g = 0;
-            }
-            Array.Clear(Locks, 0, Locks.Length);
-            Version++;
-        }
-
         internal void RemoveSubzone(int zoneID, int id)
         {
             var subzone = FindSubzone(zoneID, id);
@@ -290,7 +271,6 @@ namespace Game.Editor.WorldEditorV2.Data
                     };
                     if (next.r == node.r && next.g == node.g && next.b == node.b && next.a == node.a) continue;
                     Nodes[index] = next;
-                    if (mode != PaintMode.Music && mode != PaintMode.Environment) Locks[index] = 1;
                     changed = true;
                 }
             }
@@ -301,12 +281,6 @@ namespace Game.Editor.WorldEditorV2.Data
         internal bool ClearPainting()
         {
             var changed = false;
-            for (var i = 0; i < Locks.Length; i++)
-            {
-                if (Locks[i] == 0) continue;
-                Locks[i] = 0;
-                changed = true;
-            }
             for (var i = 0; i < Nodes.Length; i++)
             {
                 var node = Nodes[i];
@@ -326,43 +300,6 @@ namespace Game.Editor.WorldEditorV2.Data
             if (!InFootprint(x, z) || zone.MarkerX == x && zone.MarkerZ == z) return;
             zone.MarkerX = x; zone.MarkerZ = z;
             Version++;
-        }
-
-        internal bool ClearLocks()
-        {
-            var changed = false;
-            for (var i = 0; i < Locks.Length; i++)
-            {
-                if (Locks[i] == 0) continue;
-                Locks[i] = 0;
-                changed = true;
-            }
-            if (changed) Version++;
-            return changed;
-        }
-
-        internal bool ApplyEstimate(byte[] zones, out int x0, out int z0, out int x1, out int z1)
-        {
-            x0 = z0 = x1 = z1 = 0;
-            var changed = false;
-            for (var i = 0; i < Nodes.Length; i++)
-            {
-                if (Locks[i] != 0) continue;
-                var node = Nodes[i];
-                if (zones[i] != 0)
-                {
-                    if (node.r == zones[i]) continue;
-                    node.r = zones[i]; node.g = 0;
-                }
-                else if (node.r != 0 && FindZone(node.r) is { Placed: true }) { node.r = 0; node.g = 0; }
-                else continue;
-                Nodes[i] = node;
-                var x = i % Width; var z = i / Width;
-                if (!changed) { x0 = x1 = x; z0 = z1 = z; changed = true; }
-                else { x0 = Math.Min(x0, x); x1 = Math.Max(x1, x); z0 = Math.Min(z0, z); z1 = Math.Max(z1, z); }
-            }
-            if (changed) Version++;
-            return changed;
         }
 
         internal Dictionary<int, int> CountNodes()

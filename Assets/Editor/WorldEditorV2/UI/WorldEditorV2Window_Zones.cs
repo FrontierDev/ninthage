@@ -25,7 +25,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool _zoneOverlayOpacityDirty;
         private Texture2D _zoneOverlay;
         private Color32[] _zoneBlock;
-        private static readonly string[] ZONE_VIEWS = { "Zone / subzone", "Music ID", "Environment ID", "Hand-edited nodes", "Boundary strength (last estimate)", "Walkable ground" };
+        private static readonly string[] ZONE_VIEWS = { "Zone / subzone", "Music ID", "Environment ID" };
         private int _zoneView;
         private bool _showZoneLabels = true;
         private readonly List<(string Name, bool IsZone, double X, double Z)> _zoneLabels = new();
@@ -35,25 +35,9 @@ namespace Game.Editor.WorldEditorV2.UI
         private GUIStyle _zoneZoneStyle, _zoneSubzoneStyle, _zoneAreaStyle;
         private enum ZoneTool { None, PlaceZone, MoveMarker, PaintZone, EraseZone, PaintSubzone, PaintMusic, PaintEnvironment }
         private ZoneTool _zoneTool;
-        private ZoneDocument _zoneLockDocument;
-        private int _zoneLockVersion = -1, _zoneLockCount;
-        private bool _zoneEstimatePending;
-        private bool _showZoneSolverSettings, _showZoneReport, _showZoneLegend = true;
+        private bool _showZoneLegend = true;
         private Vector2 _zoneListScroll, _subzoneListScroll, _zoneLegendScroll;
         private string _zoneFilter = "";
-        private int _zoneGenerateMode;
-        private ZoneSolver _zoneSolver;
-        private WalkableZoning _walkableJob;
-        private WalkableZoning.Result _zoneWalkable;
-        private WalkableZoning.Settings _walkableSettings = WalkableZoning.Settings.Default;
-        private ZoneSolver.Result _zoneEstimate;
-        private ZoneSolver.Settings _zoneSolverSettings = ZoneSolver.Settings.Default;
-        private ZoneDocument _zoneSolverDocument;
-        private int _zoneSolverVersion;
-        private Texture2D _zoneEstimateOverlay;
-        private Color32[] _zoneEstimateProposed, _zoneEstimatePixels;
-        private bool ZoneEstimateReady => ZoneStage && _zoneDocument != null && EdenCurrent
-            && AnyPlacedZone(_zoneDocument) && ZoneSolver.AdmissionError(_zoneDocument) == null;
 
         private bool ZoneStage => _selectedStage == PipelineStage.Zones;
         private bool ZoneDirty => _zoneDocument != null && _zoneDocument.Version != _zoneSavedVersion;
@@ -65,11 +49,9 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseZones()
         {
-            CancelZoneSolver();
             if (_zoneOverlay != null) DestroyImmediate(_zoneOverlay);
             _zoneOverlay = null; _zoneBlock = null;
             _zoneTool = ZoneTool.None;
-            DiscardZoneEstimate();
             _zoneDocument = null;
             _zoneError = _zoneStatus = null;
             _zoneBlocked = _zoneSaved = false;
@@ -89,7 +71,6 @@ namespace Game.Editor.WorldEditorV2.UI
                 _zoneSaved = saved != null;
                 _zoneDocument = saved ?? new ZoneDocument(_provider.Definition, key);
                 _zoneSavedVersion = _zoneDocument.Version;
-                _zoneGenerateMode = HasZonePainting(_zoneDocument) ? 2 : 0;
                 _zoneOverlayOpacity = Mathf.Clamp01(EditorPrefs.GetFloat("WorldEditorV2.ZoneOverlayOpacity", 0.6f));
             }
             catch (Exception exception)
@@ -109,6 +90,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void RebuildZoneOverlay()
         {
+            if (_zoneView < 0 || _zoneView >= ZONE_VIEWS.Length) _zoneView = 0;
             if (_zoneOverlay != null) DestroyImmediate(_zoneOverlay);
             _zoneOverlay = null;
             if (_zoneDocument == null) return;
@@ -116,7 +98,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (document.Width > SystemInfo.maxTextureSize || document.Depth > SystemInfo.maxTextureSize)
                 throw new NotSupportedException("Zone overlay exceeds graphics device texture limit.");
             var pixels = new Color32[document.Nodes.Length];
-            for (var i = 0; i < pixels.Length; i++) pixels[i] = ZoneNodeColour(document.Nodes, document.Locks, i % document.Width, i / document.Width, document.Width, document.Depth);
+            for (var i = 0; i < pixels.Length; i++) pixels[i] = ZoneNodeColour(document.Nodes, i % document.Width, i / document.Width, document.Width, document.Depth);
             _zoneOverlay = new Texture2D(document.Width, document.Depth, TextureFormat.RGBA32, false, true)
             { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
             _zoneOverlay.SetPixels32(pixels);
@@ -125,11 +107,10 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private byte ZoneFill(byte baseAlpha) => (byte)Mathf.Clamp(Mathf.RoundToInt(baseAlpha * _zoneOverlayOpacity / 0.6f), 0, 255);
 
-        private Color32 ZoneNodeColour(Color32[] nodes, byte[] locks, int x, int z, int width, int depth)
+        private Color32 ZoneNodeColour(Color32[] nodes, int x, int z, int width, int depth)
         {
             var index = z * width + x;
             var node = nodes[index];
-            if (_zoneView == 3) return locks[index] != 0 ? new Color32(255, 255, 255, ZoneFill(150)) : default;
             Color32 colour;
             if (_zoneView == 1) colour = ZoneDocument.DisplayColour(node.b, 0);
             else if (_zoneView == 2) colour = ZoneDocument.DisplayColour(node.a, 0);
@@ -164,7 +145,7 @@ namespace Game.Editor.WorldEditorV2.UI
             for (var z = z0; z <= z1; z++)
                 for (var x = x0; x <= x1; x++)
                 {
-                    _zoneBlock[(z - z0) * width + x - x0] = ZoneNodeColour(document.Nodes, document.Locks, x, z, document.Width, document.Depth);
+                    _zoneBlock[(z - z0) * width + x - x0] = ZoneNodeColour(document.Nodes, x, z, document.Width, document.Depth);
                 }
             _zoneOverlay.SetPixels32(x0, z0, width, height, _zoneBlock);
             _zoneOverlay.Apply(false, false);
@@ -178,7 +159,6 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (!_zoneDocument.Paint(x, z, _zoneBrushRadius, ZoneBrushMode, _zoneSelected,
                     _zoneSelectedSub, _zoneBrushValue, out var x0, out var z0, out var x1, out var z1)) return;
                 UpdateZoneOverlay(x0, z0, x1, z1);
-                if (_zoneEstimate != null) PaintIntoZoneEstimate(x0, z0, x1, z1);
                 _zoneStatus = null;
                 Repaint();
             }
@@ -237,13 +217,6 @@ namespace Game.Editor.WorldEditorV2.UI
             if (_showZones) DrawZoneMarkers(toGUI);
         }
 
-        private static bool AnyPlacedZone(ZoneDocument document)
-        {
-            foreach (var zone in document.Zones)
-                if (zone.Placed) return true;
-            return false;
-        }
-
         private static void DrawShadowedLabel(Rect rect, string text, GUIStyle style)
         {
             var colour = style.normal.textColor;
@@ -296,14 +269,12 @@ namespace Game.Editor.WorldEditorV2.UI
                         if (added == null) _zoneError = "All 255 zone IDs are in use.";
                         else { _zoneError = null; SelectOnlyZone(added.ID); }
                         _zoneTool = ZoneTool.None;
-                        DiscardZoneEstimate();
                         break;
                     case ZoneTool.MoveMarker:
                         var moving = _zoneDocument.FindZone(_zoneSelected);
                         if (moving == null) return;
                         _zoneDocument.MoveZone(moving, x, z);
                         _zoneTool = ZoneTool.None;
-                        DiscardZoneEstimate();
                         break;
                     default:
                         var best = 12d * metresPerPoint; best *= best;
@@ -428,403 +399,6 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUI.DrawRect(rect, colour);
         }
 
-        private void ImportAzgaarStates()
-        {
-            var document = _zoneDocument;
-            var path = EditorUtility.OpenFilePanel("Azgaar full JSON", Path.GetDirectoryName(_provider.SourcePath), "json");
-            if (string.IsNullOrEmpty(path)) return;
-            try
-            {
-                var capitals = AzgaarStateImport.Read(path, AppliedEnvironment, _provider.Definition);
-                var moves = new List<(ZoneDocument.Zone Zone, AzgaarStateImport.Capital Capital)>();
-                var creations = new List<AzgaarStateImport.Capital>();
-                var outside = 0; var overLimit = 0;
-                var room = ZoneDocument.MAX_ID - document.Zones.Count;
-                foreach (var capital in capitals)
-                {
-                    if (!capital.InsideWorld) { outside++; continue; }
-                    ZoneDocument.Zone match = null;
-                    foreach (var zone in document.Zones)
-                        if (string.Equals(zone.Name.Trim(), capital.StateName.Trim(), StringComparison.OrdinalIgnoreCase)) { match = zone; break; }
-                    if (match != null) moves.Add((match, capital));
-                    else if (creations.Count < room) creations.Add(capital);
-                    else overLimit++;
-                }
-                var counts = $"Move {moves.Count} existing zone markers.\nCreate {creations.Count} new zones.\n"
-                    + $"Skip {outside} outside the world and {overLimit} over the 255-zone limit.";
-                var choice = EditorUtility.DisplayDialogComplex("Import Azgaar states",
-                    $"{capitals.Count} states found.\n{counts}\n"
-                    + "Markers and borders also paints each state's Azgaar territory as its zone, replacing unlocked zone painting. Hand-edited nodes are kept.",
-                    "Markers and borders", "Cancel", "Markers only");
-                if (choice == 1) return;
-                var zoneOfState = new Dictionary<int, byte>();
-                foreach (var move in moves)
-                {
-                    document.MoveZone(move.Zone, move.Capital.X, move.Capital.Z);
-                    zoneOfState[move.Capital.StateID] = move.Zone.ID;
-                }
-                foreach (var capital in creations)
-                    zoneOfState[capital.StateID] = document.AddZone(capital.StateName, capital.X, capital.Z).ID;
-                DiscardZoneEstimate();
-                SelectOnlyZone(0);
-                _zoneError = null;
-                _zoneStatus = $"Imported Azgaar states: {counts.Replace("\n", " ")}";
-                if (choice != 0) return;
-
-                var stateNodes = AzgaarStateImport.ReadStateNodes(path, AppliedEnvironment, _provider.Definition, document, out var unknown);
-                var zones = new byte[stateNodes.Length];
-                for (var i = 0; i < zones.Length; i++)
-                    zones[i] = zoneOfState.TryGetValue(stateNodes[i], out var zoneID) ? zoneID : (byte)0;
-                var kept = 0;
-                for (var i = 0; i < zones.Length; i++)
-                    if (document.Locks[i] != 0 && zones[i] != document.Nodes[i].r) kept++;
-                var before = (Color32[])document.Nodes.Clone();
-                var painted = 0;
-                if (document.ApplyEstimate(zones, out var x0, out var z0, out var x1, out var z1))
-                {
-                    UpdateZoneOverlay(x0, z0, x1, z1);
-                    for (var i = 0; i < before.Length; i++)
-                        if (before[i].r != document.Nodes[i].r) painted++;
-                }
-                _zoneStatus += $" {painted:N0} nodes painted from Azgaar borders, {kept:N0} locked nodes kept, {unknown:N0} cells with unknown states ignored.";
-            }
-            catch (Exception exception) { _zoneError = exception.Message; }
-        }
-
-        private void DiscardZoneEstimate()
-        {
-            _zoneEstimate = null;
-            _zoneWalkable = null;
-            if (_zoneEstimateOverlay != null) DestroyImmediate(_zoneEstimateOverlay);
-            _zoneEstimateOverlay = null;
-            _zoneEstimateProposed = _zoneEstimatePixels = null;
-            if (_zoneView >= 4) _zoneView = 0;
-        }
-
-        private Color32 ZoneEstimatePixel(Color32[] proposed, int i)
-        {
-            var document = _zoneDocument;
-            if (_zoneEstimate.BandEdge != null && _zoneEstimate.BandEdge[i]) return new Color32(160, 160, 160, 200);
-            if (proposed[i].r == 0) return default;
-            var pixel = ZoneDocument.DisplayColour(proposed[i].r, 0);
-            pixel.a = ZoneFill(110);
-            if (_zoneWalkable != null && !_zoneWalkable.Walkable[i])
-                pixel = Color32.Lerp(pixel, new Color32(0, 0, 0, pixel.a), 0.6f);
-            if (ZoneEdge(proposed, i % document.Width, i / document.Width, document.Width, document.Depth))
-                return ZoneOutline(pixel);
-            if (_zoneView == 3 && document.Locks[i] != 0)
-                return Color32.Lerp(pixel, new Color32(255, 255, 255, ZoneFill(200)), 0.5f);
-            return pixel;
-        }
-
-        // Painting keeps the unapplied estimate: hand-edited nodes take their painted zone in the preview,
-        // exactly as Apply would leave them.
-        private void PaintIntoZoneEstimate(int x0, int z0, int x1, int z1)
-        {
-            if (_zoneWalkable != null) return;
-            var document = _zoneDocument;
-            var zones = _zoneEstimate.Zones;
-            var changed = false;
-            for (var z = z0; z <= z1; z++)
-                for (var x = x0; x <= x1; x++)
-                {
-                    var i = z * document.Width + x;
-                    var painted = document.Nodes[i].r;
-                    if (document.Locks[i] == 0 || zones[i] == painted) continue;
-                    foreach (var report in _zoneEstimate.Reports)
-                    {
-                        if (report.ZoneID == zones[i]) report.Nodes--;
-                        if (report.ZoneID == painted) report.Nodes++;
-                    }
-                    zones[i] = painted;
-                    if (_zoneEstimateProposed != null) _zoneEstimateProposed[i].r = painted;
-                    changed = true;
-                }
-            if (!changed || _zoneView >= 4) return;
-            var rx0 = Math.Max(0, x0 - 1); var rz0 = Math.Max(0, z0 - 1);
-            var rx1 = Math.Min(document.Width - 1, x1 + 1); var rz1 = Math.Min(document.Depth - 1, z1 + 1);
-            var width = rx1 - rx0 + 1;
-            var block = new Color32[width * (rz1 - rz0 + 1)];
-            for (var z = rz0; z <= rz1; z++)
-                for (var x = rx0; x <= rx1; x++)
-                {
-                    var i = z * document.Width + x;
-                    _zoneEstimatePixels[i] = ZoneEstimatePixel(_zoneEstimateProposed, i);
-                    block[(z - rz0) * width + x - rx0] = _zoneEstimatePixels[i];
-                }
-            _zoneEstimateOverlay.SetPixels32(rx0, rz0, width, rz1 - rz0 + 1, block);
-            _zoneEstimateOverlay.Apply(false, false);
-        }
-
-        // The estimate preview: the proposed zones with outlines, or the grey boundary strength of the last run.
-        private void RebuildZoneEstimateOverlay()
-        {
-            var document = _zoneDocument;
-            var pixels = new Color32[document.Nodes.Length];
-            if (_zoneView == 5)
-            {
-                for (var i = 0; i < pixels.Length; i++)
-                {
-                    if (_zoneWalkable.Labels[i] == 0) continue;
-                    pixels[i] = _zoneWalkable.Walkable[i] ? new Color32(110, 150, 125, ZoneFill(180)) : new Color32(25, 25, 30, ZoneFill(180));
-                }
-            }
-            else if (_zoneView == 4)
-            {
-                for (var i = 0; i < pixels.Length; i++)
-                {
-                    var strength = _zoneEstimate.Boundary[i];
-                    if (strength < 0f) continue;
-                    var value = (byte)Mathf.RoundToInt(Mathf.Clamp01(strength) * 255f);
-                    pixels[i] = new Color32(value, value, value, ZoneFill(180));
-                }
-            }
-            else
-            {
-                var proposed = new Color32[pixels.Length];
-                for (var i = 0; i < proposed.Length; i++) proposed[i].r = _zoneEstimate.Zones[i];
-                _zoneEstimateProposed = proposed;
-                for (var i = 0; i < pixels.Length; i++) pixels[i] = ZoneEstimatePixel(proposed, i);
-            }
-            var overlay = new Texture2D(document.Width, document.Depth, TextureFormat.RGBA32, false, true)
-            { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
-            overlay.SetPixels32(pixels);
-            overlay.Apply(false, false);
-            if (_zoneEstimateOverlay != null) DestroyImmediate(_zoneEstimateOverlay);
-            _zoneEstimateOverlay = overlay;
-            _zoneEstimatePixels = pixels;
-        }
-
-        private void StartZoneSolver(bool refine = false)
-        {
-            if (!ZoneEstimateReady || refine && ZoneSolver.AdmissionError(_zoneDocument, true) != null || IsBusy || EditorApplication.isPlayingOrWillChangePlaymode) return;
-            try
-            {
-                DiscardZoneEstimate();
-                _zoneSolver = new ZoneSolver(_worldEden.Grid, _zoneDocument, _zoneSolverSettings, refine);
-                _zoneSolverDocument = _zoneDocument;
-                _zoneSolverVersion = _zoneDocument.Version;
-                _zoneEstimatePending = true;
-                _viewport?.CancelInteraction();
-                EditorApplication.update += TickZoneSolver;
-                EditorApplication.playModeStateChanged += CancelZoneSolverForPlayMode;
-                AssemblyReloadEvents.beforeAssemblyReload += CancelZoneSolver;
-            }
-            catch (Exception exception)
-            {
-                _zoneError = exception.Message;
-                CancelZoneSolver();
-            }
-        }
-
-        private void TickZoneSolver()
-        {
-            try
-            {
-                if (!ZoneStage || !EdenCurrent || EditorApplication.isPlayingOrWillChangePlaymode
-                    || !ReferenceEquals(_zoneSolverDocument, _zoneDocument) || _zoneDocument.Version != _zoneSolverVersion)
-                {
-                    CancelZoneSolver();
-                    return;
-                }
-                if (_zoneSolver.Step())
-                {
-                    var result = _zoneSolver.Finish();
-                    CancelZoneSolver();
-                    _zoneEstimate = result;
-                    RebuildZoneEstimateOverlay();
-                    _zoneError = null;
-                }
-                else EditorUtility.DisplayProgressBar("Zone solver", _zoneSolver.Phase, _zoneSolver.Progress);
-            }
-            catch (Exception exception)
-            {
-                _zoneError = exception.Message;
-                CancelZoneSolver();
-            }
-            Repaint();
-        }
-
-        private void StartWalkableZoning()
-        {
-            if (!ZoneStage || !EdenCurrent || IsBusy || EditorApplication.isPlayingOrWillChangePlaymode) return;
-            try
-            {
-                DiscardZoneEstimate();
-                _walkableJob = new WalkableZoning(_worldEden.Grid, _zoneDocument, _walkableSettings);
-                _zoneSolverDocument = _zoneDocument;
-                _zoneSolverVersion = _zoneDocument.Version;
-                _zoneEstimatePending = true;
-                _viewport?.CancelInteraction();
-                EditorApplication.update += TickWalkableZoning;
-                EditorApplication.playModeStateChanged += CancelZoneSolverForPlayMode;
-                AssemblyReloadEvents.beforeAssemblyReload += CancelZoneSolver;
-            }
-            catch (Exception exception)
-            {
-                _zoneError = exception.Message;
-                CancelZoneSolver();
-            }
-        }
-
-        private void TickWalkableZoning()
-        {
-            try
-            {
-                if (!ZoneStage || !EdenCurrent || EditorApplication.isPlayingOrWillChangePlaymode
-                    || !ReferenceEquals(_zoneSolverDocument, _zoneDocument) || _zoneDocument.Version != _zoneSolverVersion)
-                {
-                    CancelZoneSolver();
-                    return;
-                }
-                if (_walkableJob.Step())
-                {
-                    var result = _walkableJob.Finish();
-                    CancelZoneSolver();
-                    var zones = new byte[result.Labels.Length];
-                    for (var i = 0; i < zones.Length; i++) zones[i] = (byte)result.Labels[i];
-                    var reports = new List<ZoneSolver.ZoneReport>();
-                    for (var k = 0; k < result.Regions.Count; k++)
-                        reports.Add(new ZoneSolver.ZoneReport { ZoneID = (byte)(k + 1), Valid = true, Nodes = result.Regions[k].Nodes });
-                    _zoneEstimate = new ZoneSolver.Result(zones, null, reports, 0, 0, true, null);
-                    _zoneWalkable = result;
-                    RebuildZoneEstimateOverlay();
-                    _zoneError = null;
-                }
-                else EditorUtility.DisplayProgressBar("Walkable zones", _walkableJob.Phase, _walkableJob.Progress);
-            }
-            catch (Exception exception)
-            {
-                _zoneError = exception.Message;
-                CancelZoneSolver();
-            }
-            Repaint();
-        }
-
-        // Replaces every zone with the generated ones. A new zone keeps the name of the first existing zone whose marker lies inside it.
-        private void ApplyWalkableZones()
-        {
-            var document = _zoneDocument;
-            var result = _zoneWalkable;
-            var regions = result.Regions;
-            if (!EditorUtility.DisplayDialog("Replace zones",
-                $"Replace all {document.Zones.Count} zones, their subzones and hand edits with {regions.Count} generated zones? Use Revert to saved to undo.",
-                "Replace", "Cancel")) return;
-            DisarmZoneTool();
-            var names = new string[regions.Count];
-            foreach (var zone in document.Zones)
-            {
-                if (!zone.Placed) continue;
-                var x = Mathf.Clamp((int)Math.Round((zone.MarkerX - document.MinX) / document.SpacingX), 0, document.Width - 1);
-                var z = Mathf.Clamp((int)Math.Round((zone.MarkerZ - document.MinZ) / document.SpacingZ), 0, document.Depth - 1);
-                var label = result.Labels[z * document.Width + x];
-                if (label > 0 && names[label - 1] == null) names[label - 1] = zone.Name;
-            }
-            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var name in names) if (name != null) used.Add(name);
-            var created = new List<(string Name, double X, double Z)>(regions.Count);
-            for (var k = 0; k < regions.Count; k++)
-            {
-                var name = names[k];
-                if (name == null)
-                {
-                    var suffix = k + 1;
-                    while (!used.Add("Zone " + suffix)) suffix++;
-                    name = "Zone " + suffix;
-                }
-                var peak = regions[k].PeakNode;
-                created.Add((name, document.MinX + peak % document.Width * document.SpacingX,
-                    document.MinZ + peak / document.Width * document.SpacingZ));
-            }
-            var labels = new byte[result.Labels.Length];
-            for (var i = 0; i < labels.Length; i++) labels[i] = (byte)result.Labels[i];
-            var replaced = document.Zones.Count;
-            document.ReplaceZones(labels, created);
-            DiscardZoneEstimate();
-            RefreshZoneOverlay();
-            SelectOnlyZone(0);
-            _zoneError = null;
-            _zoneStatus = $"Replaced {replaced} zones with {created.Count} generated from walkable ground.";
-        }
-
-        private void DrawWalkableSettings()
-        {
-            var s = _walkableSettings;
-            var slope = HydrologySlider("Max walkable slope (°)", s.MaxSlope, 20f, 60f);
-            HydrologyCaption("45° matches the NavMesh agent");
-            var split = HydrologySlider("Split at passes narrower than (%)", s.SplitRatio * 100f, 30f, 90f);
-            var area = HydrologySlider("Minimum zone area (km²)", s.MinZoneArea, 0.5f, 100f);
-            if (slope != s.MaxSlope || split != s.SplitRatio * 100f || area != s.MinZoneArea)
-            {
-                _walkableSettings = new WalkableZoning.Settings(slope, split / 100f, area);
-                DiscardZoneEstimate();
-            }
-            if (HydrologyButton("Reset to defaults"))
-            {
-                _walkableSettings = WalkableZoning.Settings.Default;
-                DiscardZoneEstimate();
-            }
-        }
-
-        private void DrawWalkableReport(ZoneDocument document)
-        {
-            var smallest = long.MaxValue; var largest = 0L;
-            foreach (var region in _zoneWalkable.Regions)
-            {
-                smallest = Math.Min(smallest, region.Nodes);
-                largest = Math.Max(largest, region.Nodes);
-            }
-            DrawInspectorMetric("Zones", _zoneWalkable.Regions.Count.ToString());
-            if (_zoneWalkable.Regions.Count > 0)
-            {
-                DrawInspectorMetric("Smallest", ZoneArea(smallest, document));
-                DrawInspectorMetric("Largest", ZoneArea(largest, document));
-            }
-            if (_zoneWalkable.Note != null) HydrologyCaption(_zoneWalkable.Note);
-        }
-
-        private void CancelZoneSolverForPlayMode(PlayModeStateChange state)
-        {
-            if (state == PlayModeStateChange.ExitingEditMode) CancelZoneSolver();
-        }
-
-        private void CancelZoneSolver()
-        {
-            EditorApplication.update -= TickZoneSolver;
-            EditorApplication.update -= TickWalkableZoning;
-            _walkableJob = null;
-            EditorApplication.playModeStateChanged -= CancelZoneSolverForPlayMode;
-            AssemblyReloadEvents.beforeAssemblyReload -= CancelZoneSolver;
-            _zoneSolver?.Dispose();
-            _zoneSolver = null;
-            _zoneSolverDocument = null;
-            if (!_zoneEstimatePending) return;
-            _zoneEstimatePending = false;
-            EditorUtility.ClearProgressBar();
-        }
-
-        private void ApplyZoneEstimate()
-        {
-            if (_zoneWalkable != null) { ApplyWalkableZones(); return; }
-            var document = _zoneDocument;
-            var zones = _zoneEstimate.Zones;
-            var kept = 0;
-            for (var i = 0; i < zones.Length; i++)
-                if (document.Locks[i] != 0 && zones[i] != document.Nodes[i].r && (zones[i] != 0 || document.FindZone(document.Nodes[i].r) is { Placed: true }))
-                    kept++;
-            var before = (Color32[])document.Nodes.Clone();
-            var changedNodes = 0;
-            if (document.ApplyEstimate(zones, out var x0, out var z0, out var x1, out var z1))
-            {
-                UpdateZoneOverlay(x0, z0, x1, z1);
-                for (var i = 0; i < before.Length; i++)
-                    if (before[i].r != document.Nodes[i].r) changedNodes++;
-            }
-            DiscardZoneEstimate();
-            _zoneError = null;
-            _zoneStatus = $"Applied estimate: {changedNodes:N0} nodes changed, {kept:N0} locked nodes kept.";
-        }
-
         private bool ZonePaintTool => _zoneTool >= ZoneTool.PaintZone;
 
         private ZoneDocument.PaintMode ZoneBrushMode => _zoneTool switch
@@ -918,35 +492,6 @@ namespace Game.Editor.WorldEditorV2.UI
             return open;
         }
 
-        // Relabels the unapplied estimate the same way, so merging moves no border in the preview.
-        private void MergeZoneEstimate(int keepID, HashSet<int> sources)
-        {
-            var zones = _zoneEstimate.Zones;
-            for (var i = 0; i < zones.Length; i++)
-                if (sources.Contains(zones[i])) zones[i] = (byte)keepID;
-            var reports = new List<ZoneSolver.ZoneReport>();
-            ZoneSolver.ZoneReport kept = null;
-            foreach (var report in _zoneEstimate.Reports)
-            {
-                if (report.ZoneID == keepID)
-                {
-                    kept = new ZoneSolver.ZoneReport
-                    {
-                        ZoneID = report.ZoneID, Valid = report.Valid, Snapped = report.Snapped,
-                        NarrowOnly = report.NarrowOnly, Nodes = report.Nodes
-                    };
-                    reports.Add(kept);
-                }
-                else if (!sources.Contains(report.ZoneID)) reports.Add(report);
-            }
-            if (kept != null)
-                foreach (var report in _zoneEstimate.Reports)
-                    if (sources.Contains(report.ZoneID)) { kept.Nodes += report.Nodes; kept.Valid |= report.Valid; }
-            _zoneEstimate = new ZoneSolver.Result(zones, _zoneEstimate.Boundary, reports, _zoneEstimate.RelaxIterations,
-                _zoneEstimate.RegulariseRounds, _zoneEstimate.Converged, _zoneEstimate.BandEdge);
-            RebuildZoneEstimateOverlay();
-        }
-
         // Returns true when the document changed and the page must be redrawn.
         private bool DrawZoneMergeCard(ZoneDocument document, long[] totals)
         {
@@ -990,19 +535,13 @@ namespace Game.Editor.WorldEditorV2.UI
                         "Merge", "Cancel"))
                     {
                         DisarmZoneTool();
-                        var sources = new HashSet<int>();
-                        foreach (var id in _zoneMultiSelection)
-                            if (id != keep.ID && document.FindZone(id) != null) sources.Add(id);
                         if (!document.MergeZones(keep.ID, _zoneMultiSelection.ToArray(), out var error)) _zoneError = error;
                         else
                         {
                             _zoneError = null;
-                            var hadEstimate = _zoneEstimate != null && _zoneWalkable == null;
-                            if (hadEstimate) MergeZoneEstimate(keep.ID, sources);
                             RefreshZoneOverlay();
                             SelectOnlyZone(keep.ID);
-                            _zoneStatus = $"Merged {count} zones into {keep.Name}."
-                                + (hadEstimate ? " The unapplied estimate was kept and merged too." : "");
+                            _zoneStatus = $"Merged {count} zones into {keep.Name}.";
                             merged = true;
                         }
                     }
@@ -1131,7 +670,6 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 _zoneOverlayOpacityDirty = false;
                 RefreshZoneOverlay();
-                if (_zoneEstimate != null) RebuildZoneEstimateOverlay();
             }
 
             if (_zoneTool != ZoneTool.None)
@@ -1146,40 +684,21 @@ namespace Game.Editor.WorldEditorV2.UI
             return false;
         }
 
-        private static bool HasZonePainting(ZoneDocument document)
-        {
-            foreach (var node in document.Nodes)
-                if (node.r != 0) return true;
-            return false;
-        }
-
         private void DrawZonesPage(ZoneDocument document)
         {
             RefreshZoneCounts(document);
-            DrawInspectorHeading("1. Start");
-            var half = (_inspectorContentWidth - 4f) / 2f;
-            bool import;
-            EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
-            using (new EditorGUI.DisabledScope(IsBusy || AppliedEnvironment == null))
-                import = GUILayout.Button("Import Azgaar states…", GUILayout.Width(half));
-            GUILayout.Space(4f);
+            DrawInspectorHeading("1. Zones");
             var addArmed = _zoneTool == ZoneTool.PlaceZone;
             using (new EditorGUI.DisabledScope(document.Zones.Count >= ZoneDocument.MAX_ID))
             {
-                var addOn = GUILayout.Toggle(addArmed, "Add zone on map", "Button", GUILayout.Width(half));
+                var addOn = GUILayout.Toggle(addArmed, "Add zone on map", "Button", GUILayout.Width(_inspectorContentWidth));
                 if (addOn != addArmed)
                 {
                     _zoneTool = addOn ? ZoneTool.PlaceZone : ZoneTool.None;
                     _viewport?.CancelInteraction();
                 }
             }
-            EditorGUILayout.EndHorizontal();
-            if (import) ImportAzgaarStates();
-            if (AppliedEnvironment == null) HydrologyCaption("Import the Azgaar environment (Import stage, step 3) to import states.");
-            else if (document.Zones.Count == 0)
-                HydrologyCaption("Import states from Azgaar (markers on capitals, optionally their borders), or click the map to add zones one by one.");
-
-            DrawInspectorHeading("2. Zones");
+            if (document.Zones.Count == 0) HydrologyCaption("Click the map to add a zone, then paint its area below.");
             if (_zoneAreaStyle == null) _zoneAreaStyle = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleRight };
             var filtering = document.Zones.Count > 12;
             if (filtering)
@@ -1246,112 +765,17 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     DisarmZoneTool();
                     document.RemoveZone(selected.ID);
-                    DiscardZoneEstimate();
                     RefreshZoneOverlay();
                     SelectOnlyZone(0);
                     return;
                 }
             }
 
-            DrawInspectorHeading("3. Generate borders");
-            _zoneGenerateMode = GUILayout.Toolbar(_zoneGenerateMode, new[] { "From walkable ground", "From markers", "Refine current borders" },
-                GUILayout.Width(_inspectorContentWidth));
-            var walkable = _zoneGenerateMode == 0;
-            var refine = _zoneGenerateMode == 2;
-            HydrologyCaption(walkable
-                ? "Builds zones from ground players can walk on (slopes up to the limit). Cliffs, steep faces and water become borders; large walkable areas split at narrow passes. Replaces all zones."
-                : refine
-                ? "Keeps each zone's interior and moves its borders up to the search width onto the nearest ridge, summit line or cliff. Use after importing Azgaar borders or painting rough zones. Hand-edited nodes are kept."
-                : "Grows every zone from its marker; borders settle on ridges, summit lines and cliffs. Hand-edited ground is kept.");
-            if (walkable)
-            {
-                DrawInspectorMetric("State", _zoneEstimatePending ? "Running: " + _walkableJob?.Phase
-                    : !EdenCurrent ? "Needs erosion result"
-                    : _zoneEstimate != null ? "Estimate ready — not applied" : "Ready");
-                using (new EditorGUI.DisabledScope(!ZoneStage || !EdenCurrent || IsBusy))
-                    if (HydrologyButton("Generate zones")) StartWalkableZoning();
-                if (ZoneFoldout(ref _showZoneSolverSettings, "Solver settings")) DrawWalkableSettings();
-            }
-            else
-            {
-            DrawInspectorMetric("State", _zoneEstimatePending ? "Running: " + _zoneSolver?.Phase
-                : !EdenCurrent ? "Needs erosion result"
-                : !AnyPlacedZone(document) ? "Place a zone first"
-                : ZoneSolver.AdmissionError(document) ?? (_zoneEstimate != null ? "Estimate ready — not applied" : "Ready"));
-            var refineError = ZoneSolver.AdmissionError(document, true);
-            if (refine && ZoneEstimateReady && refineError != null) HydrologyCaption(refineError);
-            using (new EditorGUI.DisabledScope(!ZoneEstimateReady || refine && refineError != null || IsBusy))
-                if (HydrologyButton(refine ? "Refine borders to terrain" : "Estimate zones")) StartZoneSolver(refine);
-
-            if (ZoneFoldout(ref _showZoneSolverSettings, "Solver settings"))
-            {
-                var barrier = HydrologySlider("Barrier weight", _zoneSolverSettings.BarrierWeight, 0f, 200f);
-                var ridge = HydrologySlider("Ridge sensitivity", _zoneSolverSettings.RidgeSensitivity, 0.5f, 2f);
-                var smoothness = HydrologySlider("Boundary smoothness", _zoneSolverSettings.Smoothness, 0f, 4f);
-                var bandKm = _zoneSolverSettings.BorderBand / 1000f;
-                var stiffness = _zoneSolverSettings.Stiffness;
-                var gapArea = _zoneSolverSettings.MaxGapArea;
-                if (refine)
-                {
-                    bandKm = HydrologySlider("Border search width (km)", bandKm, 0.25f, 4f);
-                    stiffness = HydrologySlider("Border stiffness", stiffness, 0f, 50f);
-                    HydrologyCaption("How strongly borders keep their imported position. Higher keeps the Azgaar shape; lower lets borders travel further to reach a ridge or cliff. Takes effect with the shader update.");
-                    gapArea = HydrologySlider("Fill gaps up to (km²)", gapArea, 0f, 200f);
-                    HydrologyCaption("Unassigned pockets up to this size are filled by the surrounding zones. Larger neutral areas only change near their edges.");
-                }
-                if (barrier != _zoneSolverSettings.BarrierWeight || ridge != _zoneSolverSettings.RidgeSensitivity
-                    || smoothness != _zoneSolverSettings.Smoothness || bandKm != _zoneSolverSettings.BorderBand / 1000f
-                    || stiffness != _zoneSolverSettings.Stiffness || gapArea != _zoneSolverSettings.MaxGapArea)
-                {
-                    _zoneSolverSettings = new ZoneSolver.Settings(barrier, ridge, smoothness, bandKm * 1000f, stiffness, gapArea);
-                    DiscardZoneEstimate();
-                }
-                if (HydrologyButton("Reset to defaults"))
-                {
-                    _zoneSolverSettings = ZoneSolver.Settings.Default;
-                    DiscardZoneEstimate();
-                }
-            }
-            }
-
-            if (_zoneEstimate != null)
-            {
-                EditorGUILayout.HelpBox("Previewing estimate. Not applied yet.", MessageType.Info);
-                var apply = ZoneButtonRow("Apply estimate", !IsBusy, "Discard", !IsBusy, out var discard);
-                if (apply) ApplyZoneEstimate();
-                else if (discard) DiscardZoneEstimate();
-            }
-            if (_zoneEstimate != null)
-            {
-                if (_zoneWalkable != null) DrawWalkableReport(document);
-                else DrawInspectorMetric("Iterations", $"{_zoneEstimate.RelaxIterations} relax, {_zoneEstimate.RegulariseRounds} smoothing — "
-                    + (_zoneEstimate.Converged ? "converged" : "stopped at the cap, not fully converged"));
-                if (_zoneWalkable == null) foreach (var report in _zoneEstimate.Reports)
-                {
-                    if (report.NarrowOnly)
-                        DrawInspectorMetric(document.FindZone(report.ZoneID)?.Name, "Narrow: kept from its thickest part");
-                    if (report.Valid && !report.Snapped) continue;
-                    DrawInspectorMetric("⚠ " + document.FindZone(report.ZoneID)?.Name,
-                        !report.Valid ? (_zoneEstimate.BandEdge != null ? "Invalid: no imported land" : "Invalid: no land near marker") : "Moved to nearest land");
-                }
-                if (ZoneFoldout(ref _showZoneReport, $"Zone areas ({_zoneEstimate.Reports.Count})"))
-                    foreach (var report in _zoneEstimate.Reports)
-                        DrawInspectorMetric(_zoneWalkable != null ? "Zone " + report.ZoneID : document.FindZone(report.ZoneID)?.Name,
-                            $"{report.Nodes * document.SpacingX * document.SpacingZ / 1000000d:F2} km²");
-            }
-
-            DrawInspectorHeading("4. Fine-tune by hand");
-            HydrologyCaption("Paint or erase to correct borders. Hand-edited ground is kept by every later estimate or refine.");
+            DrawInspectorHeading("2. Paint");
+            HydrologyCaption("Paint the selected zone's area, or erase painting.");
             DrawZoneToolRow(("Paint zone", ZoneTool.PaintZone, selected != null && !multiple), ("Erase", ZoneTool.EraseZone, true));
-            if (selected == null || multiple) HydrologyCaption("Select one zone to paint it.");
+            if (selected == null || multiple) HydrologyCaption("Select a zone to paint it.");
             _zoneBrushRadius = HydrologySlider("Brush radius (m)", _zoneBrushRadius, 32f, 8192f);
-            if (GUIUtility.hotControl == 0 && (!ReferenceEquals(_zoneLockDocument, document) || _zoneLockVersion != document.Version))
-            {
-                _zoneLockDocument = document; _zoneLockVersion = document.Version;
-                _zoneLockCount = 0;
-                foreach (var value in document.Locks) _zoneLockCount += value;
-            }
-            DrawInspectorMetric("Hand-edited nodes", $"{_zoneLockCount:N0}");
         }
 
         private void DrawSubzonesPage(ZoneDocument document)
@@ -1447,35 +871,23 @@ namespace Game.Editor.WorldEditorV2.UI
             if (_zoneTool == ZoneTool.PaintMusic || _zoneTool == ZoneTool.PaintEnvironment)
                 _zoneBrushValue = HydrologyIntSlider("Value", _zoneBrushValue, 0, ZoneDocument.MAX_ID);
             _zoneBrushRadius = HydrologySlider("Brush radius (m)", _zoneBrushRadius, 32f, 8192f);
-            HydrologyCaption("Subzones are never estimated; paint them by hand.");
+            HydrologyCaption("Paint subzones by hand.");
         }
 
         private void DrawZoneReviewPage(ZoneDocument document)
         {
             DrawInspectorHeading("1. Display");
             _showZoneLabels = EditorGUILayout.ToggleLeft("Show labels", _showZoneLabels, GUILayout.Width(_inspectorContentWidth));
-            var options = _zoneEstimate?.Boundary != null ? ZONE_VIEWS[..5]
-                : _zoneWalkable != null ? new[] { ZONE_VIEWS[0], ZONE_VIEWS[1], ZONE_VIEWS[2], ZONE_VIEWS[3], ZONE_VIEWS[5] }
-                : ZONE_VIEWS[..4];
-            var chosen = HydrologyPopup("Channel", _zoneView == 5 ? 4 : _zoneView, options);
-            var view = _zoneWalkable != null && chosen == 4 ? 5 : chosen;
+            var view = HydrologyPopup("Channel", _zoneView, ZONE_VIEWS);
             if (view != _zoneView)
             {
                 _zoneView = view;
-                if (_zoneEstimate != null) RebuildZoneEstimateOverlay();
-                if (view < 4) RefreshZoneOverlay();
+                RefreshZoneOverlay();
             }
             if (ZoneFoldout(ref _showZoneLegend, "Legend"))
             {
                 var legend = new List<(Color Colour, string Label)>();
-                if (_zoneView == 3) legend.Add((Color.white, "Hand-edited nodes"));
-                else if (_zoneView == 4) legend.Add((Color.white, "Boundary strength (white = 1)"));
-                else if (_zoneView == 5)
-                {
-                    legend.Add((new Color32(110, 150, 125, 255), "Walkable"));
-                    legend.Add((new Color32(25, 25, 30, 255), "Not walkable"));
-                }
-                else if (_zoneView == 0)
+                if (_zoneView == 0)
                     foreach (var zone in document.Zones) legend.Add((ZoneDocument.DisplayColour(zone.ID, 0), zone.Name));
                 else
                 {
@@ -1504,10 +916,6 @@ namespace Game.Editor.WorldEditorV2.UI
             GUI.backgroundColor = new Color(1f, 0.7f, 0.7f);
             try
             {
-                if (HydrologyButton("Clear hand-edit locks")
-                    && EditorUtility.DisplayDialog("Clear hand-edit locks", "Allow later estimates to overwrite hand-set nodes?", "Clear", "Cancel")
-                    && document.ClearLocks())
-                    RefreshZoneOverlay();
                 if (HydrologyButton("Clear all painting")
                     && EditorUtility.DisplayDialog("Clear all painting", "Clear every painted node?", "Clear", "Cancel")
                     && document.ClearPainting())
@@ -1518,7 +926,6 @@ namespace Game.Editor.WorldEditorV2.UI
                     {
                         DisarmZoneTool();
                         foreach (var id in document.Zones.Select(zone => (int)zone.ID).ToList()) document.RemoveZone(id);
-                        DiscardZoneEstimate();
                         RefreshZoneOverlay();
                         SelectOnlyZone(0);
                     }

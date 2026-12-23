@@ -9,7 +9,7 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal static class ZoneStore
     {
-        private const int FORMAT = 5;
+        private const int FORMAT = 6;
         private const int MAX_LEGACY_MARKERS = 1024;
         private const int MAX_BYTES = 128 * 1024 * 1024;
 
@@ -120,14 +120,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 w.Write(end - i); w.Write(node.r); w.Write(node.g); w.Write(node.b); w.Write(node.a);
                 i = end;
             }
-            var locks = d.Locks;
-            for (var i = 0; i < locks.Length;)
-            {
-                var end = i + 1;
-                while (end < locks.Length && locks[end] == locks[i]) end++;
-                w.Write(end - i); w.Write(locks[i]);
-                i = end;
-            }
         }
 
         private static ZoneDocument Read(BinaryReader r, WorldAuthoringDefinition world, string sourceKey)
@@ -193,7 +185,6 @@ namespace Game.Editor.WorldEditorV2.Data
                     throw new InvalidDataException("Zone raster names an unknown zone or subzone.");
                 for (var end = i + run; i < end; i++) nodes[i] = colour;
             }
-            var locks = new byte[nodes.Length];
             if (format == 2)
             {
                 var markerCount = r.ReadInt32();
@@ -212,18 +203,19 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 if (dropped > 0) Debug.LogWarning($"Zone document dropped {dropped} extra markers; each zone keeps its first.");
             }
-            if (format >= 2)
+            if (format >= 2 && format <= 5)
             {
-                for (var i = 0; i < locks.Length;)
+                // The retired hand-edit lock runs: validated, then discarded.
+                for (var i = 0; i < nodes.Length;)
                 {
                     var run = r.ReadInt32();
                     var value = r.ReadByte();
-                    if (run <= 0 || run > locks.Length - i || value > 1)
+                    if (run <= 0 || run > nodes.Length - i || value > 1)
                         throw new InvalidDataException("Invalid zone lock run.");
-                    for (var end = i + run; i < end; i++) locks[i] = value;
+                    i += run;
                 }
             }
-            var document = new ZoneDocument(sourceKey, world.MinX, world.MinZ, world.Width, world.Depth, nodes, locks);
+            var document = new ZoneDocument(sourceKey, world.MinX, world.MinZ, world.Width, world.Depth, nodes);
             document.Restore(zones, subzones);
             return document;
         }
