@@ -14,6 +14,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private string _zoneError, _zoneStatus;
         private bool _zoneBlocked, _zoneSaved;
         private int _zoneSavedVersion, _zoneSelected, _zoneSelectedSub;
+        private readonly List<int> _zoneMultiSelection = new();
+        private int _zoneMergeKeep;
         private static readonly string[] ZONE_PAGES = { "Zones", "Subzones", "Review" };
         private int _zonePage;
         private bool _showZones = true;
@@ -68,6 +70,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _zoneError = _zoneStatus = null;
             _zoneBlocked = _zoneSaved = false;
             _zoneSavedVersion = _zoneSelected = _zoneSelectedSub = 0;
+            _zoneMultiSelection.Clear();
             hasUnsavedChanges = false;
         }
 
@@ -253,7 +256,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (!zone.Placed) continue;
                 var p = toGUI(zone.MarkerX, zone.MarkerZ);
                 if (!float.IsFinite(p.x) || !float.IsFinite(p.y)) continue;
-                var selected = zone.ID == _zoneSelected;
+                var selected = _zoneMultiSelection.Contains(zone.ID);
                 var size = selected ? 12f : 8f;
                 var diamond = new[]
                 {
@@ -265,6 +268,13 @@ namespace Game.Editor.WorldEditorV2.UI
                 using (new Handles.DrawingScope(fill)) Handles.DrawAAConvexPolygon(diamond);
                 using (new Handles.DrawingScope(Color.white))
                     Handles.DrawAAPolyLine(2f, diamond[0], diamond[1], diamond[2], diamond[3], diamond[0]);
+                if (zone.ID == _zoneSelected)
+                {
+                    var o = size + 2f;
+                    using (new Handles.DrawingScope(Color.white))
+                        Handles.DrawAAPolyLine(2f, new Vector3(p.x, p.y - o), new Vector3(p.x + o, p.y),
+                            new Vector3(p.x, p.y + o), new Vector3(p.x - o, p.y), new Vector3(p.x, p.y - o));
+                }
                 DrawShadowedLabel(new Rect(p.x - 100f, p.y - size - 22f, 200f, 20f), zone.Name, _zoneZoneStyle);
             }
         }
@@ -280,7 +290,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     case ZoneTool.PlaceZone:
                         var added = _zoneDocument.AddZone("Zone " + (_zoneDocument.Zones.Count + 1), x, z);
                         if (added == null) _zoneError = "All 255 zone IDs are in use.";
-                        else { _zoneError = null; _zoneSelected = added.ID; _zoneSelectedSub = 0; }
+                        else { _zoneError = null; SelectOnlyZone(added.ID); }
                         _zoneTool = ZoneTool.None;
                         DiscardZoneEstimate();
                         break;
@@ -293,12 +303,18 @@ namespace Game.Editor.WorldEditorV2.UI
                         break;
                     default:
                         var best = 12d * metresPerPoint; best *= best;
+                        var hit = 0;
                         foreach (var zone in _zoneDocument.Zones)
                         {
                             if (!zone.Placed) continue;
                             var distance = (zone.MarkerX - x) * (zone.MarkerX - x) + (zone.MarkerZ - z) * (zone.MarkerZ - z);
                             if (distance > best) continue;
-                            best = distance; _zoneSelected = zone.ID; _zoneSelectedSub = 0;
+                            best = distance; hit = zone.ID;
+                        }
+                        if (hit != 0)
+                        {
+                            if (EditorGUI.actionKey || Event.current != null && Event.current.shift) ToggleZone(hit);
+                            else SelectOnlyZone(hit);
                         }
                         break;
                 }
@@ -446,7 +462,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 foreach (var capital in creations)
                     zoneOfState[capital.StateID] = document.AddZone(capital.StateName, capital.X, capital.Z).ID;
                 DiscardZoneEstimate();
-                _zoneSelected = _zoneSelectedSub = 0;
+                SelectOnlyZone(0);
                 _zoneError = null;
                 _zoneStatus = $"Imported Azgaar states: {counts.Replace("\n", " ")}";
                 if (choice != 0) return;
@@ -620,6 +636,41 @@ namespace Game.Editor.WorldEditorV2.UI
             _ => ZoneDocument.PaintMode.Environment
         };
 
+        // Selection: _zoneSelected is the primary zone and is always in _zoneMultiSelection when that is not empty.
+        private void SelectOnlyZone(int id)
+        {
+            _zoneMultiSelection.Clear();
+            if (id != 0) _zoneMultiSelection.Add(id);
+            _zoneSelected = id;
+            _zoneSelectedSub = 0;
+            _zoneMergeKeep = 0;
+        }
+
+        private void ToggleZone(int id)
+        {
+            if (!_zoneMultiSelection.Remove(id))
+            {
+                _zoneMultiSelection.Add(id);
+                _zoneSelected = id;
+            }
+            else if (_zoneSelected == id)
+                _zoneSelected = _zoneMultiSelection.Count > 0 ? _zoneMultiSelection[_zoneMultiSelection.Count - 1] : 0;
+            _zoneSelectedSub = 0;
+            _zoneMergeKeep = 0;
+        }
+
+        private void SelectZoneRange(List<ZoneDocument.Zone> rows, int id)
+        {
+            var from = rows.FindIndex(zone => zone.ID == _zoneSelected);
+            var to = rows.FindIndex(zone => zone.ID == id);
+            if (from < 0) from = to;
+            for (var i = Math.Min(from, to); i <= Math.Max(from, to); i++)
+                if (!_zoneMultiSelection.Contains(rows[i].ID)) _zoneMultiSelection.Add(rows[i].ID);
+            _zoneSelected = id;
+            _zoneSelectedSub = 0;
+            _zoneMergeKeep = 0;
+        }
+
         private void DisarmZoneTool()
         {
             _zoneTool = ZoneTool.None;
@@ -665,6 +716,68 @@ namespace Game.Editor.WorldEditorV2.UI
             var rect = GUILayoutUtility.GetRect(_inspectorContentWidth, EditorGUIUtility.singleLineHeight, GUILayout.ExpandWidth(false));
             open = EditorGUI.Foldout(rect, open, label, true);
             return open;
+        }
+
+        // Returns true when the document changed and the page must be redrawn.
+        private bool DrawZoneMergeCard(ZoneDocument document, long[] totals)
+        {
+            var count = _zoneMultiSelection.Count;
+            var outer = _inspectorContentWidth;
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.Width(outer));
+            _inspectorContentWidth = outer - 14f;
+            HydrologyCaption($"{count} zones selected. Ctrl/Cmd-click to add or remove, Shift-click for a range.");
+            for (var i = 0; i < Math.Min(count, 8); i++)
+            {
+                EditorGUILayout.BeginHorizontal();
+                DrawZoneSwatch(_zoneMultiSelection[i], 0);
+                GUILayout.Label(document.FindZone(_zoneMultiSelection[i]).Name);
+                EditorGUILayout.EndHorizontal();
+            }
+            if (count > 8) HydrologyCaption($"and {count - 8} more");
+
+            if (!_zoneMultiSelection.Contains(_zoneMergeKeep))
+            {
+                _zoneMergeKeep = _zoneSelected;
+                foreach (var id in _zoneMultiSelection)
+                    if (totals[id] > totals[_zoneMergeKeep]) _zoneMergeKeep = id;
+            }
+            var names = new string[count];
+            var index = 0;
+            for (var i = 0; i < count; i++)
+            {
+                names[i] = document.FindZone(_zoneMultiSelection[i]).Name;
+                if (_zoneMultiSelection[i] == _zoneMergeKeep) index = i;
+            }
+            var chosen = HydrologyPopup("Keep name and marker of", index, names);
+            if (chosen != index) _zoneMergeKeep = _zoneMultiSelection[chosen];
+
+            var merged = false;
+            using (new EditorGUI.DisabledScope(IsBusy || EditorApplication.isPlayingOrWillChangePlaymode))
+                if (HydrologyButton($"Merge {count} zones"))
+                {
+                    var keep = document.FindZone(_zoneMergeKeep);
+                    if (EditorUtility.DisplayDialog("Merge zones",
+                        $"Merge {count} zones into \"{keep.Name}\"? Their painting and subzones move to it and the other zones are deleted. Use Revert to saved to undo.",
+                        "Merge", "Cancel"))
+                    {
+                        DisarmZoneTool();
+                        if (!document.MergeZones(keep.ID, _zoneMultiSelection.ToArray(), out var error)) _zoneError = error;
+                        else
+                        {
+                            _zoneError = null;
+                            DiscardZoneEstimate();
+                            RefreshZoneOverlay();
+                            SelectOnlyZone(keep.ID);
+                            _zoneStatus = $"Merged {count} zones into {keep.Name}.";
+                            merged = true;
+                        }
+                    }
+                }
+            var clear = GUILayout.Button("Clear selection", EditorStyles.miniButton, GUILayout.Width(110f));
+            _inspectorContentWidth = outer;
+            EditorGUILayout.EndVertical();
+            if (clear) SelectOnlyZone(0);
+            return merged || clear;
         }
 
         private string ZoneToolCaption(ZoneDocument document)
@@ -723,7 +836,12 @@ namespace Game.Editor.WorldEditorV2.UI
             }
 
             var document = _zoneDocument;
-            if (_zoneSelected != 0 && document.FindZone(_zoneSelected) == null) _zoneSelected = _zoneSelectedSub = 0;
+            _zoneMultiSelection.RemoveAll(id => document.FindZone(id) == null);
+            if (_zoneSelected != 0 && !_zoneMultiSelection.Contains(_zoneSelected))
+            {
+                _zoneSelected = _zoneMultiSelection.Count > 0 ? _zoneMultiSelection[_zoneMultiSelection.Count - 1] : 0;
+                _zoneSelectedSub = 0;
+            }
             if (_zoneSelectedSub != 0 && document.FindSubzone(_zoneSelected, _zoneSelectedSub) == null) _zoneSelectedSub = 0;
 
             using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
@@ -836,15 +954,16 @@ namespace Game.Editor.WorldEditorV2.UI
                 _zoneFilter = EditorGUILayout.TextField(_zoneFilter ?? "", GUILayout.Width(_inspectorContentWidth));
             }
             var filter = filtering ? _zoneFilter.Trim() : "";
+            var totals = new long[256];
+            if (_zoneCounts != null)
+                foreach (var pair in _zoneCounts) totals[pair.Key / 256] += pair.Value;
+            var ctrl = EditorGUI.actionKey; var shift = Event.current.shift;
             var rows = new List<ZoneDocument.Zone>();
             foreach (var zone in document.Zones)
                 if (filter.Length == 0 || zone.Name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0) rows.Add(zone);
             if (rows.Count == 0) HydrologyCaption(document.Zones.Count == 0 ? "No zones yet." : "No zone matches the filter.");
             else
             {
-                var totals = new long[256];
-                if (_zoneCounts != null)
-                    foreach (var pair in _zoneCounts) totals[pair.Key / 256] += pair.Value;
                 const float swatch = 16f, area = 84f, gap = 12f, scrollbar = 18f;
                 var nameWidth = Mathf.Max(40f, _inspectorContentWidth - scrollbar - swatch - area - gap);
                 _zoneListScroll = EditorGUILayout.BeginScrollView(_zoneListScroll, GUILayout.Width(_inspectorContentWidth),
@@ -853,16 +972,27 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth - scrollbar), GUILayout.ExpandWidth(false));
                     DrawZoneSwatch(zone.ID, 0);
-                    var on = GUILayout.Toggle(_zoneSelected == zone.ID, zone.Name, "Button", GUILayout.Width(nameWidth));
-                    if (on && _zoneSelected != zone.ID) { _zoneSelected = zone.ID; _zoneSelectedSub = 0; }
+                    var inSelection = _zoneMultiSelection.Contains(zone.ID);
+                    if (GUILayout.Toggle(inSelection, zone.Name, "Button", GUILayout.Width(nameWidth)) != inSelection)
+                    {
+                        if (ctrl) ToggleZone(zone.ID);
+                        else if (shift) SelectZoneRange(rows, zone.ID);
+                        else SelectOnlyZone(zone.ID);
+                    }
                     GUILayout.Label(zone.Placed ? ZoneArea(totals[zone.ID], document) : "Not placed", _zoneAreaStyle, GUILayout.Width(area));
                     EditorGUILayout.EndHorizontal();
                 }
                 EditorGUILayout.EndScrollView();
             }
 
+            if (_zoneMultiSelection.Count > 1 && (_zoneTool == ZoneTool.MoveMarker || _zoneTool == ZoneTool.PaintZone)) DisarmZoneTool();
+            var multiple = _zoneMultiSelection.Count >= 2;
             var selected = document.FindZone(_zoneSelected);
-            if (selected == null) HydrologyCaption("Select a zone in the list or click its marker.");
+            if (multiple)
+            {
+                if (DrawZoneMergeCard(document, totals)) return;
+            }
+            else if (selected == null) HydrologyCaption("Select a zone in the list or click its marker.");
             else
             {
                 var delete = false;
@@ -884,7 +1014,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     document.RemoveZone(selected.ID);
                     DiscardZoneEstimate();
                     RefreshZoneOverlay();
-                    _zoneSelected = _zoneSelectedSub = 0;
+                    SelectOnlyZone(0);
                     return;
                 }
             }
@@ -963,8 +1093,8 @@ namespace Game.Editor.WorldEditorV2.UI
 
             DrawInspectorHeading("4. Fine-tune by hand");
             HydrologyCaption("Paint or erase to correct borders. Hand-edited ground is kept by every later estimate or refine.");
-            DrawZoneToolRow(("Paint zone", ZoneTool.PaintZone, selected != null), ("Erase", ZoneTool.EraseZone, true));
-            if (selected == null) HydrologyCaption("Select a zone to paint it.");
+            DrawZoneToolRow(("Paint zone", ZoneTool.PaintZone, selected != null && !multiple), ("Erase", ZoneTool.EraseZone, true));
+            if (selected == null || multiple) HydrologyCaption("Select one zone to paint it.");
             _zoneBrushRadius = HydrologySlider("Brush radius (m)", _zoneBrushRadius, 32f, 8192f);
             if (GUIUtility.hotControl == 0 && (!ReferenceEquals(_zoneLockDocument, document) || _zoneLockVersion != document.Version))
             {
@@ -982,7 +1112,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 HydrologyCaption("Add a zone first.");
                 return;
             }
-            if (document.FindZone(_zoneSelected) == null) _zoneSelected = document.Zones[0].ID;
+            if (document.FindZone(_zoneSelected) == null) SelectOnlyZone(document.Zones[0].ID);
             var names = new string[document.Zones.Count];
             var index = 0;
             for (var i = 0; i < names.Length; i++)
@@ -991,7 +1121,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (document.Zones[i].ID == _zoneSelected) index = i;
             }
             var chosen = HydrologyPopup("Zone", index, names);
-            if (chosen != index) { _zoneSelected = document.Zones[chosen].ID; _zoneSelectedSub = 0; }
+            if (chosen != index) SelectOnlyZone(document.Zones[chosen].ID);
+            else if (_zoneMultiSelection.Count != 1) SelectOnlyZone(_zoneSelected);
             var zone = document.FindZone(_zoneSelected);
 
             DrawInspectorHeading("1. Subzones");
@@ -1131,7 +1262,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         foreach (var id in document.Zones.Select(zone => (int)zone.ID).ToList()) document.RemoveZone(id);
                         DiscardZoneEstimate();
                         RefreshZoneOverlay();
-                        _zoneSelected = _zoneSelectedSub = 0;
+                        SelectOnlyZone(0);
                     }
             }
             finally { GUI.backgroundColor = tint; }

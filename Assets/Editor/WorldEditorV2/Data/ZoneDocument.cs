@@ -154,6 +154,52 @@ namespace Game.Editor.WorldEditorV2.Data
             Version++;
         }
 
+        // Folds every zone in sourceIDs into keepID. Returns false, changing nothing, when keepID is unknown,
+        // sourceIDs is empty after removing keepID and unknown IDs, or the kept zone would need more than MAX_ID subzones.
+        internal bool MergeZones(int keepID, IReadOnlyCollection<int> sourceIDs, out string error)
+        {
+            error = null;
+            if (FindZone(keepID) == null) { error = "The zone to keep no longer exists."; return false; }
+            var requested = new HashSet<int>(sourceIDs);
+            var sources = new List<int>();
+            foreach (var zone in _zones)
+                if (zone.ID != keepID && requested.Contains(zone.ID)) sources.Add(zone.ID);
+            if (sources.Count == 0) { error = "Select at least two zones."; return false; }
+
+            var used = new bool[MAX_ID + 1];
+            var total = 0;
+            foreach (var subzone in _subzones)
+            {
+                if (subzone.ZoneID == keepID) { used[subzone.ID] = true; total++; }
+                else if (sources.Contains(subzone.ZoneID)) total++;
+            }
+            if (total > MAX_ID) { error = "The merged zone would have more than 255 subzones."; return false; }
+
+            var remap = new byte[(MAX_ID + 1) * (MAX_ID + 1)];
+            foreach (var source in sources)
+                for (var i = 0; i < _subzones.Count; i++)
+                {
+                    var subzone = _subzones[i];
+                    if (subzone.ZoneID != source) continue;
+                    var id = 1;
+                    while (used[id]) id++;
+                    used[id] = true;
+                    remap[source * (MAX_ID + 1) + subzone.ID] = (byte)id;
+                    _subzones[i] = new Subzone((byte)keepID, (byte)id, subzone.Name, subzone.MusicID, subzone.EnvironmentID);
+                }
+
+            for (var i = 0; i < Nodes.Length; i++)
+            {
+                var r = Nodes[i].r;
+                if (r == 0 || !sources.Contains(r)) continue;
+                if (Nodes[i].g != 0) Nodes[i].g = remap[r * (MAX_ID + 1) + Nodes[i].g];
+                Nodes[i].r = (byte)keepID;
+            }
+            _zones.RemoveAll(zone => sources.Contains(zone.ID));
+            Version++;
+            return true;
+        }
+
         internal void RemoveSubzone(int zoneID, int id)
         {
             var subzone = FindSubzone(zoneID, id);
