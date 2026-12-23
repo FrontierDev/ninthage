@@ -60,10 +60,15 @@ namespace Game.Client
                 || _remoteActorPositions.ContainsKey(actor);
         }
 
+        // Terrain painting reads absolute world positions as positionWS + this offset.
+        private void ApplyWorldOffset()
+            => Shader.SetGlobalVector("_NAWorldOffset", new Vector4(OriginChunk.x * _chunkSize, 0f, OriginChunk.y * _chunkSize, 0f));
+
         private void Awake()
         {
             _instance = this;
             _chunkSize = Game.Shared.GameConfigurationManager.Config.ChunkSize;
+            ApplyWorldOffset();
             _initialized = true;
             ActorEndpoint.onClientAcceptedPositionChanged += OnClientAcceptedPositionChanged;
             ActorEndpoint.onActorDespawned += OnActorDespawned;
@@ -144,6 +149,7 @@ namespace Game.Client
                 rootCount += ShiftAllSceneRoots(globalActors, shift);
 
             OriginChunk = newChunk;
+            ApplyWorldOffset();
 
             if (hasPlayerActor)
             {

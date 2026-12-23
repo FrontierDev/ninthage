@@ -1,0 +1,638 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using Game.Client.Rendering;
+using UnityEditor;
+using UnityEditor.AddressableAssets;
+using UnityEditor.AddressableAssets.Settings;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace Game.Editor.WorldEditorV2.Data
+{
+    /// <summary>Exports the eroded heightfield and its baked paint maps to one Unity Terrain scene per 256 m chunk.</summary>
+    internal sealed class TerrainChunkExport
+    {
+        internal const string SCENE_FOLDER = "Assets/Scenes/terrain";
+        internal const string DATA_FOLDER = SCENE_FOLDER + "/TerrainData";
+        internal const string MANIFEST_PATH = SCENE_FOLDER + "/TerrainExport.manifest.json";
+        internal const string PAINT_FOLDER = "Assets/Generated/TerrainPaint";
+        internal const string TABLES_PATH = PAINT_FOLDER + "/TerrainPaintTables.asset";
+        internal const string MATERIAL_PATH = PAINT_FOLDER + "/TerrainArray.mat";
+        internal const string TERRAIN_SHADER = "Ninth Age/Terrain Array";
+        internal const int HEIGHTMAP_RESOLUTION = 257;
+        internal const int CHUNK_METRES = 256;
+        internal const int HEIGHT_MARGIN_METRES = 32;
+        internal const int EXPORT_VERSION = 1;
+        internal const string ADDRESSABLE_GROUP = "World_Scenes";
+        internal const string TERRAIN_OBJECT_NAME = "Terrain";
+        internal const int GROUPING_ID = 1;
+        private const int MANIFEST_SAVE_INTERVAL = 16;
+        private const int ID_MAP_SIDE = 33;
+        private const int ID_MAP_MARGIN_METRES = 128;
+        private const float BASEMAP_DISTANCE = 100000f;
+        private const string FIELDS_NAME = "Fields", IDS_NAME = "IDs";
+
+        internal enum TileStatus { New, OutOfDate, UpToDate, HandEdited, Ocean }
+
+        internal struct Counts
+        {
+            internal int Land, New, OutOfDate, UpToDate, HandEdited, Ocean, MapsOutOfDate;
+        }
+
+        internal struct Report
+        {
+            internal int Written, Unchanged, KeptHandEdited, Ocean, StaleRemoved, MapsRefreshed;
+            internal double Seconds;
+            internal bool Cancelled;
+        }
+
+        /// <summary>A current rule bake with its palette and the saved paint rules.</summary>
+        internal sealed class PaintInputs
+        {
+            internal TerrainRuleData Data;
+            internal TerrainMaterialPalette Palette;
+            internal TerrainTextureDocument.PaintRules Rules;
+        }
+
+        [Serializable]
+        private sealed class Entry
+        {
+            public int x, y;
+            public string sourceHash, heightsHash, mapsKey;
+        }
+
+        [Serializable]
+        private sealed class Manifest
+        {
+            public int version;
+            public int spacing;
+            public float heightMin, heightMax;
+            public string edenGenerationID;
+            public List<Entry> tiles = new();
+        }
+
+        private struct Pending
+        {
+            internal int X, Y;
+            internal bool Painted;
+            internal string SourceHash;    // null when the heights were kept
+        }
+
+        private readonly ResampledHeightfields _grid;
+        private readonly PaintInputs _paint;
+        private readonly Vector2Int _minChunk;
+        private readonly int _spacing, _n, _m;
+        private readonly Manifest _manifest;
+        private readonly Dictionary<(int, int), Entry> _entries = new();
+        private readonly float[] _elevation, _margin;
+        private readonly byte[] _types, _scratch, _marginBytes, _heightsBytes;
+
+        /// <summary>Gets the lowest terrain height (Y position) shared by every tile.</summary>
+        internal float HeightMin { get; }
+        /// <summary>Gets the terrain size Y shared by every tile.</summary>
+        internal float HeightMax { get; }
+        internal int TilesX { get; }
+        internal int TilesZ { get; }
+        internal int ManifestTileCount => _manifest.tiles.Count;
+        internal Vector2Int MinChunk => _minChunk;
+
+        internal TerrainChunkExport(ResampledHeightfields grid, string edenGenerationID, PaintInputs paint = null)
+        {
+            _grid = grid;
+            _paint = paint;
+            _minChunk = grid.Definition.MinChunk;
+            _spacing = grid.Spacing;
+            _n = CHUNK_METRES / _spacing;
+            _m = _n + 4;
+            TilesX = (grid.Width - 1) / _n;
+            TilesZ = (grid.Depth - 1) / _n;
+            _elevation = new float[_m * _m];
+            _margin = new float[_m * _m];
+            _types = new byte[_m * _m];
+            _scratch = new byte[ResampledHeightfields.BLOCK_SIZE * 4];
+            _marginBytes = new byte[_m * _m * sizeof(float)];
+            _heightsBytes = new byte[HEIGHTMAP_RESOLUTION * HEIGHTMAP_RESOLUTION * sizeof(float)];
+
+            _manifest = File.Exists(MANIFEST_PATH) ? JsonUtility.FromJson<Manifest>(File.ReadAllText(MANIFEST_PATH)) : new Manifest();
+            foreach (var entry in _manifest.tiles) _entries[(entry.x, entry.y)] = entry;
+            _manifest.edenGenerationID = edenGenerationID;
+            if (_manifest.heightMin <= grid.MinElevation && _manifest.heightMax >= grid.MaxElevation && _manifest.heightMax > _manifest.heightMin)
+            {
+                HeightMin = _manifest.heightMin;
+                HeightMax = _manifest.heightMax;
+            }
+            else
+            {
+                HeightMin = Mathf.Floor(grid.MinElevation) - HEIGHT_MARGIN_METRES;
+                HeightMax = Mathf.Ceil(grid.MaxElevation) + HEIGHT_MARGIN_METRES;
+            }
+        }
+
+        internal static string ScenePath(int x, int y) => $"{SCENE_FOLDER}/World_{x}_{y}.unity";
+        internal static string DataPath(int x, int y) => $"{DATA_FOLDER}/TerrainData_{x}_{y}.asset";
+
+        /// <summary>Gets the total size of the exported TerrainData assets.</summary>
+        internal static long DataBytesOnDisk()
+        {
+            if (!Directory.Exists(DATA_FOLDER)) return 0L;
+            long total = 0L;
+            foreach (var file in Directory.GetFiles(DATA_FOLDER, "*.asset")) total += new FileInfo(file).Length;
+            return total;
+        }
+
+        /// <summary>The paint rules packed as the Paint page and the shader read them (_NATerrainRules0..4).</summary>
+        internal static Vector4[] PackRules(TerrainTextureDocument.PaintRules r) => new[]
+        {
+            new Vector4(r.RockSlopeStart, r.RockSlopeFull, r.RidgeRockSlopeStart, r.ScreeSlopeMin),
+            new Vector4(r.ScreeSlopeMax, r.ScreeDepositMetres, r.DirtSlopeStart, r.DirtSlopeFull),
+            new Vector4(r.DirtErodedMetres, r.MudSlopeMax, r.MudFlowKm2, r.GravelFlowKm2),
+            new Vector4(r.GravelSlopeMin, r.ShoreMetres, r.BarDepositMetres, r.SnowLineMetres),
+            new Vector4(r.SnowTemperatureC, r.VariantPatchMetres, r.RegionBorderMetres, 0f)
+        };
+
+        /// <summary>Creates or updates the global paint tables asset from a current bake and the saved rules.</summary>
+        internal static TerrainPaintTables WriteTablesAsset(PaintInputs paint)
+        {
+            EnsureFolder(PAINT_FOLDER);
+            var tables = AssetDatabase.LoadAssetAtPath<TerrainPaintTables>(TABLES_PATH);
+            var created = tables == null;
+            if (created) tables = ScriptableObject.CreateInstance<TerrainPaintTables>();
+            tables.EditorAssign(paint.Data.RegionTable, paint.Data.RockTable, PackRules(paint.Rules), paint.Palette, paint.Data.TablesKey);
+            if (created) AssetDatabase.CreateAsset(tables, TABLES_PATH);
+            else EditorUtility.SetDirty(tables);
+            AssetDatabase.SaveAssets();
+            return tables;
+        }
+
+        private static Material EnsureMaterial()
+        {
+            EnsureFolder(PAINT_FOLDER);
+            var material = AssetDatabase.LoadAssetAtPath<Material>(MATERIAL_PATH);
+            if (material != null) return material;
+            var shader = Shader.Find(TERRAIN_SHADER) ?? throw new InvalidOperationException($"The shader '{TERRAIN_SHADER}' was not found.");
+            material = new Material(shader);
+            AssetDatabase.CreateAsset(material, MATERIAL_PATH);
+            return material;
+        }
+
+        /// <summary>Counts the non-ocean chunks in a tile rectangle; returns -1 when cancelled.</summary>
+        internal int CountLand(int tx0, int tz0, int width, int depth)
+        {
+            var land = 0;
+            var done = 0;
+            var total = width * depth;
+            for (var tz = tz0; tz < tz0 + depth; tz++)
+                for (var tx = tx0; tx < tx0 + width; tx++)
+                {
+                    if (!Prepare(tx, tz)) land++;
+                    if (++done % 32 == 0 && EditorUtility.DisplayCancelableProgressBar("Counting land chunks", $"{done:N0} / {total:N0}", (float)done / total))
+                    {
+                        EditorUtility.ClearProgressBar();
+                        return -1;
+                    }
+                }
+            EditorUtility.ClearProgressBar();
+            return land;
+        }
+
+        /// <summary>Tallies the tile statuses of a tile rectangle; returns false when cancelled.</summary>
+        internal bool Count(int tx0, int tz0, int width, int depth, out Counts counts)
+        {
+            counts = default;
+            var done = 0;
+            var total = width * depth;
+            for (var tz = tz0; tz < tz0 + depth; tz++)
+                for (var tx = tx0; tx < tx0 + width; tx++)
+                {
+                    switch (Evaluate(tx, tz, out _, out var mapsStale))
+                    {
+                        case TileStatus.Ocean: counts.Ocean++; break;
+                        case TileStatus.New: counts.New++; break;
+                        case TileStatus.OutOfDate: counts.OutOfDate++; break;
+                        case TileStatus.UpToDate: counts.UpToDate++; break;
+                        case TileStatus.HandEdited: counts.HandEdited++; break;
+                    }
+                    if (mapsStale) counts.MapsOutOfDate++;
+                    if (++done % 32 == 0 && EditorUtility.DisplayCancelableProgressBar("Checking tiles", $"{done:N0} / {total:N0}", (float)done / total))
+                    {
+                        EditorUtility.ClearProgressBar();
+                        return false;
+                    }
+                }
+            EditorUtility.ClearProgressBar();
+            counts.Land = width * depth - counts.Ocean;
+            return true;
+        }
+
+        /// <summary>
+        /// Writes every tile of a tile rectangle that needs it. Pass one writes the TerrainData assets and paint maps; pass two,
+        /// once those assets are imported, writes the scenes that reference them. Hand-edited tiles keep their heights but
+        /// get current paint maps.
+        /// </summary>
+        internal Report Export(int tx0, int tz0, int width, int depth, bool overwriteHandEdited, string groundLayerName)
+        {
+            var report = new Report();
+            var layer = LayerMask.NameToLayer(groundLayerName);
+            if (layer < 0) layer = LayerMask.NameToLayer(TERRAIN_OBJECT_NAME);
+            if (layer < 0) throw new InvalidOperationException($"The layer '{groundLayerName}' is not defined in the project.");
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+            {
+                report.Cancelled = true;
+                return report;
+            }
+
+            var started = EditorApplication.timeSinceStartup;
+            EnsureFolder(DATA_FOLDER);
+            if (_paint != null)
+            {
+                WriteTablesAsset(_paint);
+                EnsureMaterial();
+            }
+            var pending = new List<Pending>();
+            var total = width * depth;
+            var done = 0;
+            try
+            {
+                AssetDatabase.StartAssetEditing();
+                try
+                {
+                    for (var tz = tz0; tz < tz0 + depth && !report.Cancelled; tz++)
+                        for (var tx = tx0; tx < tx0 + width; tx++)
+                        {
+                            if (EditorUtility.DisplayCancelableProgressBar("Exporting terrain data", $"{done:N0} / {total:N0}", (float)done / total))
+                            {
+                                report.Cancelled = true;
+                                break;
+                            }
+                            done++;
+                            var status = Evaluate(tx, tz, out var sourceHash, out var mapsStale);
+                            if (status == TileStatus.Ocean) { report.Ocean++; continue; }
+                            var writeHeights = status == TileStatus.New || status == TileStatus.OutOfDate
+                                || status == TileStatus.HandEdited && overwriteHandEdited;
+                            if (status == TileStatus.HandEdited && !overwriteHandEdited) report.KeptHandEdited++;
+                            if (!writeHeights && !mapsStale)
+                            {
+                                if (status == TileStatus.UpToDate) report.Unchanged++;
+                                continue;
+                            }
+                            int x = _minChunk.x + tx, y = _minChunk.y + tz;
+                            var painted = WriteData(x, y, tx, tz, writeHeights);
+                            pending.Add(new Pending { X = x, Y = y, Painted = painted, SourceHash = writeHeights ? sourceHash : null });
+                            if (writeHeights) report.Written++;
+                            if (painted) report.MapsRefreshed++;
+                        }
+                }
+                finally { AssetDatabase.StopAssetEditing(); }
+
+                var scenes = 0;
+                AssetDatabase.StartAssetEditing();
+                try
+                {
+                    foreach (var tile in pending)
+                    {
+                        EditorUtility.DisplayProgressBar("Exporting terrain scenes", $"{scenes:N0} / {pending.Count:N0}", (float)scenes / pending.Count);
+                        WriteScene(tile, layer);
+                        if (++scenes % MANIFEST_SAVE_INTERVAL == 0) SaveManifest();
+                    }
+                }
+                finally { AssetDatabase.StopAssetEditing(); }
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+                SaveManifest();
+                report.StaleRemoved = RegisterAddressables(pending);
+                report.Seconds = EditorApplication.timeSinceStartup - started;
+            }
+            return report;
+        }
+
+        private TileStatus Evaluate(int tx, int tz, out string sourceHash, out bool mapsStale)
+        {
+            sourceHash = null;
+            mapsStale = false;
+            if (Prepare(tx, tz)) return TileStatus.Ocean;
+            sourceHash = SourceHash();
+            int x = _minChunk.x + tx, y = _minChunk.y + tz;
+            _entries.TryGetValue((x, y), out var entry);
+            mapsStale = _paint != null && (entry == null || entry.mapsKey != _paint.Data.InputKey);
+            var data = AssetDatabase.LoadAssetAtPath<TerrainData>(DataPath(x, y));
+            if (data == null) return TileStatus.New;
+            if (entry == null || HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION)) != entry.heightsHash)
+                return TileStatus.HandEdited;
+            return entry.sourceHash == sourceHash && File.Exists(ScenePath(x, y)) ? TileStatus.UpToDate : TileStatus.OutOfDate;
+        }
+
+        // Reads the tile's samples with a clamped margin into _margin; returns true when the tile is open sea.
+        private bool Prepare(int tx, int tz)
+        {
+            int bx0 = tx * _n - 1, bz0 = tz * _n - 1;
+            int rx0 = Math.Max(0, bx0), rz0 = Math.Max(0, bz0);
+            int rx1 = Math.Min(_grid.Width - 1, bx0 + _m - 1), rz1 = Math.Min(_grid.Depth - 1, bz0 + _m - 1);
+            int rw = rx1 - rx0 + 1, rd = rz1 - rz0 + 1;
+            _grid.ReadRegionInto(rx0, rz0, rw, rd, _elevation, _types, _scratch);
+            var ocean = true;
+            for (var a = 0; a < _m; a++)
+            {
+                var row = (Math.Clamp(bz0 + a, 0, _grid.Depth - 1) - rz0) * rw;
+                for (var b = 0; b < _m; b++)
+                {
+                    var i = row + Math.Clamp(bx0 + b, 0, _grid.Width - 1) - rx0;
+                    _margin[a * _m + b] = _elevation[i];
+                    if (a >= 1 && a <= _n + 1 && b >= 1 && b <= _n + 1 && _types[i] != CoastlineConditionedFields.OCEAN) ocean = false;
+                }
+            }
+            return ocean;
+        }
+
+        private string SourceHash()
+        {
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            sha.AppendData(BitConverter.GetBytes(EXPORT_VERSION));
+            sha.AppendData(BitConverter.GetBytes(_spacing));
+            sha.AppendData(BitConverter.GetBytes(HeightMin));
+            sha.AppendData(BitConverter.GetBytes(HeightMax));
+            Buffer.BlockCopy(_margin, 0, _marginBytes, 0, _marginBytes.Length);
+            sha.AppendData(_marginBytes);
+            return Hex(sha.GetHashAndReset());
+        }
+
+        private static string Hex(byte[] hash) => BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+
+        private string HeightsHash(float[,] heights)
+        {
+            Buffer.BlockCopy(heights, 0, _heightsBytes, 0, _heightsBytes.Length);
+            using var sha = SHA256.Create();
+            return Hex(sha.ComputeHash(_heightsBytes));
+        }
+
+        // Separable Catmull-Rom of the margin samples, normalised to the shared height range; heights[row = Z, column = X].
+        private float[,] Heights()
+        {
+            const int R = HEIGHTMAP_RESOLUTION;
+            var rows = new float[_m * R];
+            for (var a = 0; a < _m; a++)
+                for (var j = 0; j < R; j++)
+                {
+                    var i0 = j / _spacing + 1;
+                    var t = j % _spacing / (float)_spacing;
+                    var o = a * _m + i0;
+                    rows[a * R + j] = t == 0f ? _margin[o] : CatmullRom(_margin[o - 1], _margin[o], _margin[o + 1], _margin[o + 2], t);
+                }
+            var range = HeightMax - HeightMin;
+            var heights = new float[R, R];
+            for (var k = 0; k < R; k++)
+            {
+                var a0 = k / _spacing + 1;
+                var t = k % _spacing / (float)_spacing;
+                for (var j = 0; j < R; j++)
+                {
+                    var v = t == 0f ? rows[a0 * R + j]
+                        : CatmullRom(rows[(a0 - 1) * R + j], rows[a0 * R + j], rows[(a0 + 1) * R + j], rows[(a0 + 2) * R + j], t);
+                    heights[k, j] = (v - HeightMin) / range;
+                }
+            }
+            return heights;
+        }
+
+        private static float CatmullRom(float p0, float p1, float p2, float p3, float t)
+            => 0.5f * (2f * p1 + (p2 - p0) * t + (2f * p0 - 5f * p1 + 4f * p2 - p3) * t * t + (3f * (p1 - p2) + p3 - p0) * t * t * t);
+
+        private Entry EntryFor(int x, int y)
+        {
+            if (_entries.TryGetValue((x, y), out var entry)) return entry;
+            entry = new Entry { x = x, y = y };
+            _entries[(x, y)] = entry;
+            _manifest.tiles.Add(entry);
+            return entry;
+        }
+
+        // Pass one: the TerrainData asset (heights unless they are kept) and its paint maps. Returns whether the tile is painted.
+        private bool WriteData(int x, int y, int tx, int tz, bool writeHeights)
+        {
+            var dataPath = DataPath(x, y);
+            var data = AssetDatabase.LoadAssetAtPath<TerrainData>(dataPath);
+            if (data == null)
+            {
+                data = new TerrainData();
+                AssetDatabase.CreateAsset(data, dataPath);
+            }
+            if (writeHeights)
+            {
+                data.heightmapResolution = HEIGHTMAP_RESOLUTION;
+                data.size = new Vector3(CHUNK_METRES, HeightMax - HeightMin, CHUNK_METRES);
+                data.alphamapResolution = 16;
+                data.baseMapResolution = 16;
+                data.terrainLayers = Array.Empty<TerrainLayer>();
+                data.SetHeights(0, 0, Heights());
+                EditorUtility.SetDirty(data);
+                EntryFor(x, y).heightsHash = HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION));
+            }
+            return WriteMaps(data, dataPath, tx, tz);
+        }
+
+        // Replaces the tile's Fields and IDs sub-assets; false (and none left) when there is no bake or the tile has no bake file.
+        private bool WriteMaps(TerrainData data, string dataPath, int tx, int tz)
+        {
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(dataPath))
+                if (asset is Texture2D existing && (existing.name == FIELDS_NAME || existing.name == IDS_NAME))
+                {
+                    AssetDatabase.RemoveObjectFromAsset(existing);
+                    UnityEngine.Object.DestroyImmediate(existing, true);
+                }
+            if (_paint == null) return false;
+
+            var side = _paint.Data.FieldSide;
+            var fields = new byte[side * side * 4];
+            var own = new ushort[TerrainRuleBake.ID_SIDE * TerrainRuleBake.ID_SIDE * 4];
+            if (!_paint.Data.TryReadTile(tx, tz, fields, own)) return false;
+
+            var fieldTexture = new Texture2D(side, side, TextureFormat.RGBA32, false, true)
+            {
+                name = FIELDS_NAME, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
+            };
+            fieldTexture.SetPixelData(fields, 0);
+            fieldTexture.Apply(false, false);
+
+            var idTexture = new Texture2D(ID_MAP_SIDE, ID_MAP_SIDE, TextureFormat.RGBAFloat, false, true)
+            {
+                name = IDS_NAME, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp
+            };
+            idTexture.SetPixelData(BuildIdMap(tx, tz, own), 0);
+            idTexture.Apply(false, false);
+
+            AssetDatabase.AddObjectToAsset(fieldTexture, data);
+            AssetDatabase.AddObjectToAsset(idTexture, data);
+            EditorUtility.SetDirty(data);
+            return true;
+        }
+
+        // 33 x 33 IDs: texel (i, j) covers world (tileMin - 128 + 16 i, tileMin - 128 + 16 j). The tile's own 17 x 17 IDs sit at
+        // 8..24; the margin comes from the surrounding bake tiles, or repeats this tile's nearest edge texel where one is missing.
+        private float[] BuildIdMap(int tx, int tz, ushort[] own)
+        {
+            const int S = TerrainRuleBake.ID_SIDE;
+            const int OWN_START = ID_MAP_MARGIN_METRES / TerrainRuleBake.ID_SPACING;
+            var neighbours = new ushort[9][];
+            var read = new bool[9];
+            ushort[] Neighbour(int dx, int dz)
+            {
+                var slot = (dz + 1) * 3 + dx + 1;
+                if (dx == 0 && dz == 0) return own;
+                if (!read[slot])
+                {
+                    read[slot] = true;
+                    int nx = tx + dx, nz = tz + dz;
+                    if (nx >= 0 && nz >= 0 && nx < _paint.Data.TilesX && nz < _paint.Data.TilesZ)
+                    {
+                        var ids = new ushort[own.Length];
+                        if (_paint.Data.TryReadTile(nx, nz, new byte[_paint.Data.FieldSide * _paint.Data.FieldSide * 4], ids)) neighbours[slot] = ids;
+                    }
+                }
+                return neighbours[slot];
+            }
+
+            var pixels = new float[ID_MAP_SIDE * ID_MAP_SIDE * 4];
+            for (var j = 0; j < ID_MAP_SIDE; j++)
+            {
+                int cz = j - OWN_START, dz = cz < 0 ? -1 : cz >= S ? 1 : 0;
+                for (var i = 0; i < ID_MAP_SIDE; i++)
+                {
+                    int cx = i - OWN_START, dx = cx < 0 ? -1 : cx >= S ? 1 : 0;
+                    var source = Neighbour(dx, dz);
+                    int lx, lz;
+                    if (source != null) { lx = cx - dx * (S - 1); lz = cz - dz * (S - 1); }
+                    else { source = own; lx = Math.Clamp(cx, 0, S - 1); lz = Math.Clamp(cz, 0, S - 1); }
+                    var from = (lz * S + lx) * 4;
+                    var to = (j * ID_MAP_SIDE + i) * 4;
+                    for (var c = 0; c < 4; c++) pixels[to + c] = source[from + c];
+                }
+            }
+            return pixels;
+        }
+
+        // Pass two: the scene, once the TerrainData and its sub-assets exist as imported assets.
+        private void WriteScene(Pending tile, int layer)
+        {
+            int x = tile.X, y = tile.Y;
+            var dataPath = DataPath(x, y);
+            var data = AssetDatabase.LoadAssetAtPath<TerrainData>(dataPath);
+            var scenePath = ScenePath(x, y);
+            var open = SceneManager.GetSceneByPath(scenePath);
+            var wasOpen = open.IsValid() && open.isLoaded;
+            var scene = wasOpen ? open
+                : File.Exists(scenePath) ? EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive)
+                : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+
+            GameObject terrainObject = null;
+            foreach (var root in scene.GetRootGameObjects())
+                if (root.name == TERRAIN_OBJECT_NAME && root.GetComponent<Terrain>() != null) { terrainObject = root; break; }
+            if (terrainObject == null)
+            {
+                terrainObject = Terrain.CreateTerrainGameObject(data);
+                terrainObject.name = TERRAIN_OBJECT_NAME;
+                SceneManager.MoveGameObjectToScene(terrainObject, scene);
+            }
+            terrainObject.layer = layer;
+            terrainObject.transform.position = new Vector3((x - 0.5f) * CHUNK_METRES, HeightMin, (y - 0.5f) * CHUNK_METRES);
+            var terrain = terrainObject.GetComponent<Terrain>();
+            terrain.terrainData = data;
+            var terrainCollider = terrainObject.GetComponent<TerrainCollider>();
+            if (terrainCollider == null) terrainCollider = terrainObject.AddComponent<TerrainCollider>();
+            terrainCollider.terrainData = data;
+            terrain.groupingID = GROUPING_ID;
+            terrain.allowAutoConnect = true;
+            terrain.drawInstanced = true;
+            ApplyPaint(terrainObject, terrain, tile, dataPath);
+
+            EditorSceneManager.SaveScene(scene, scenePath);
+            if (!wasOpen) EditorSceneManager.CloseScene(scene, true);
+
+            var entry = EntryFor(x, y);
+            if (tile.SourceHash != null) entry.sourceHash = tile.SourceHash;
+            entry.mapsKey = _paint != null ? _paint.Data.InputKey : "";
+        }
+
+        // A painted tile gets the array material and its maps; a tile without a bake stays on the default material and draws grey.
+        private void ApplyPaint(GameObject terrainObject, Terrain terrain, Pending tile, string dataPath)
+        {
+            var paintComponent = terrainObject.GetComponent<TerrainTilePaint>();
+            if (!tile.Painted)
+            {
+                if (paintComponent != null) UnityEngine.Object.DestroyImmediate(paintComponent);
+                terrain.materialTemplate = null;
+                return;
+            }
+            Texture2D fields = null, ids = null;
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(dataPath))
+                if (asset is Texture2D texture)
+                {
+                    if (texture.name == FIELDS_NAME) fields = texture;
+                    else if (texture.name == IDS_NAME) ids = texture;
+                }
+            if (paintComponent == null) paintComponent = terrainObject.AddComponent<TerrainTilePaint>();
+            terrain.materialTemplate = AssetDatabase.LoadAssetAtPath<Material>(MATERIAL_PATH);
+            terrain.basemapDistance = BASEMAP_DISTANCE;
+
+            var spacing = _paint.Data.Spacing;
+            float minX = tile.X * (float)CHUNK_METRES - CHUNK_METRES / 2f, minZ = tile.Y * (float)CHUNK_METRES - CHUNK_METRES / 2f;
+            paintComponent.EditorAssign(fields, ids,
+                new Vector4(minX, minZ, spacing, _paint.Data.FieldSide),
+                new Vector4(minX - ID_MAP_MARGIN_METRES, minZ - ID_MAP_MARGIN_METRES, TerrainRuleBake.ID_SPACING, ID_MAP_SIDE),
+                AssetDatabase.LoadAssetAtPath<TerrainPaintTables>(TABLES_PATH));
+        }
+
+        private void SaveManifest()
+        {
+            _manifest.version = EXPORT_VERSION;
+            _manifest.spacing = _spacing;
+            _manifest.heightMin = HeightMin;
+            _manifest.heightMax = HeightMax;
+            File.WriteAllText(MANIFEST_PATH, JsonUtility.ToJson(_manifest, true));
+        }
+
+        // Runs after the scene batch so every written scene has its GUID; returns the stale entries removed.
+        private static int RegisterAddressables(List<Pending> tiles)
+        {
+            if (tiles.Count == 0) return 0;
+            var settings = AddressableAssetSettingsDefaultObject.Settings
+                ?? throw new InvalidOperationException("The Addressables settings are not set up.");
+            var group = settings.FindGroup(ADDRESSABLE_GROUP)
+                ?? throw new InvalidOperationException($"The Addressables group '{ADDRESSABLE_GROUP}' does not exist.");
+            var byAddress = new Dictionary<string, List<AddressableAssetEntry>>();
+            foreach (var other in settings.groups)
+            {
+                if (other == null) continue;
+                foreach (var existing in other.entries)
+                {
+                    if (!byAddress.TryGetValue(existing.address, out var list)) byAddress[existing.address] = list = new List<AddressableAssetEntry>();
+                    list.Add(existing);
+                }
+            }
+            var removed = 0;
+            foreach (var tile in tiles)
+            {
+                var guid = AssetDatabase.AssetPathToGUID(ScenePath(tile.X, tile.Y));
+                if (string.IsNullOrEmpty(guid)) continue;
+                var address = $"World_{tile.X}_{tile.Y}";
+                settings.CreateOrMoveEntry(guid, group, false, false).SetAddress(address, false);
+                if (!byAddress.TryGetValue(address, out var duplicates)) continue;
+                foreach (var duplicate in duplicates)
+                    if (duplicate.guid != guid && settings.RemoveAssetEntry(duplicate.guid, false)) removed++;
+            }
+            settings.SetDirty(AddressableAssetSettings.ModificationEvent.BatchModification, null, true, true);
+            return removed;
+        }
+
+        private static void EnsureFolder(string path)
+        {
+            if (AssetDatabase.IsValidFolder(path)) return;
+            var parent = Path.GetDirectoryName(path).Replace('\\', '/');
+            EnsureFolder(parent);
+            AssetDatabase.CreateFolder(parent, Path.GetFileName(path));
+        }
+    }
+}

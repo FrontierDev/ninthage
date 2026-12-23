@@ -255,6 +255,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     case PipelineStage.Geology: DrawGeologyControls(); break;
                     case PipelineStage.Zones: DrawZoneControls(); break;
                     case PipelineStage.Texturing: DrawTextureControls(); break;
+                    case PipelineStage.Final: DrawExportControls(); break;
                     default:
                         EditorGUILayout.HelpBox(GetStageState(_selectedStage) == StageState.Locked
                             ? "Complete the preceding stages first." : "This stage has not been implemented.", MessageType.Info);
@@ -278,6 +279,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Geology: DrawGeologyDiagnostics(); return;
                 case PipelineStage.Zones: DrawZoneDiagnostics(); return;
                 case PipelineStage.Texturing: DrawTextureDiagnostics(); return;
+                case PipelineStage.Final: DrawExportDiagnostics(); return;
                 default:
                     EditorGUILayout.HelpBox("No result for this stage.", MessageType.Info);
                     break;

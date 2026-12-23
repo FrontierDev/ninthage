@@ -104,6 +104,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Zones: return !EdenCurrent ? StageState.Locked : _zoneBlocked ? StageState.Required
                     : _zoneDocument == null ? StageState.Locked
                     : _zoneSaved && _zoneDocument.Zones.Count > 0 ? StageState.Complete : StageState.Ready;
+                case PipelineStage.Final: return EdenCurrent ? StageState.Ready : StageState.Locked;
                 case PipelineStage.Texturing: return !GeologySaved || !EnvironmentSaved || !EdenCurrent ? StageState.Locked
                     : _textureBlocked ? StageState.Required
                     : _textureDocument == null ? StageState.Locked
@@ -702,7 +703,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         HydrologyStage && ShowingMorphology ? MorphologyOverlay
                             : HydrologyStage && ShowingValleys ? ValleyOverlay
                             : _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
-                        GeologyStage ? GeologyMapPreview : TextureStage ? ZoneBasePreview : ZoneStage ? ZoneBasePreview : ErosionStage ? EdenMapPreview
+                        GeologyStage ? GeologyMapPreview : FinalStage ? EdenMapPreview : TextureStage ? ZoneBasePreview : ZoneStage ? ZoneBasePreview : ErosionStage ? EdenMapPreview
                             : RefinementStage ? RefinementMapPreview
                             : EnvironmentStage ? EnvironmentMapPreview
                             : HydrologyStage ? HydrologyMapPreview
@@ -722,7 +723,8 @@ namespace Game.Editor.WorldEditorV2.UI
                         : CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
                             ? (Action<double, double>)PaintCoastalPreference : null,
                         ZoneStage ? _zoneBrushRadius : _preferenceRadius,
-                        TextureStage ? (TextureClickReady ? (Action<double, double, double>)TextureMapClick : null)
+                        FinalStage ? (ExportClickReady ? (Action<double, double, double>)ExportMapClick : null)
+                            : TextureStage ? (TextureClickReady ? (Action<double, double, double>)TextureMapClick : null)
                             : ZoneStage && !ZonePaintTool ? (Action<double, double, double>)ZoneMapClick
                             : GeologyStage && (_showGeologyStructure ? StructureCurrent : GeologyPreviewCurrent) && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode && _inspectorTab == 0
                             ? (Action<double, double, double>)GeologyClick
@@ -736,7 +738,8 @@ namespace Game.Editor.WorldEditorV2.UI
                                 ? (Action<double, double, double>)FeatureProfileClick
                                 : CanEditTerrainFeatures && _showTerrainFeatures && _inspectorTab == 0
                                     ? (Action<double, double, double>)FeatureMapClick : null,
-                        TextureStage ? (Action<Func<double, double, Vector2>>)DrawTextureOverlay
+                        FinalStage ? (Action<Func<double, double, Vector2>>)DrawExportOverlay
+                            : TextureStage ? (Action<Func<double, double, Vector2>>)DrawTextureOverlay
                             : ZoneStage ? (Action<Func<double, double, Vector2>>)DrawZoneOverlay
                             : GeologyStage ? (Action<Func<double, double, Vector2>>)DrawGeologyOverlay
                             : EnvironmentStage ? (Action<Func<double, double, Vector2>>)DrawEnvironmentOverlay
