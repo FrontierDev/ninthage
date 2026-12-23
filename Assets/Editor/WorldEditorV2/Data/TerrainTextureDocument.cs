@@ -7,10 +7,10 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class TerrainTextureDocument
     {
         internal enum RockSurface : byte { RockFace = 0, Scree = 1 }
-        internal enum GroundCover : byte { Grass = 0, Dirt = 1, ForestFloor = 2, Sand = 3, Gravel = 4, Mud = 5 }
+        internal enum GroundCover : byte { Grass = 0, Dirt = 1, ForestFloor = 2, Sand = 3, Gravel = 4, Mud = 5, Snow = 6, Ice = 7 }
         internal static readonly string[] ROCK_SURFACE_NAMES = { "Rock face", "Scree" };
-        internal static readonly string[] GROUND_COVER_NAMES = { "Grass", "Dirt", "Forest floor", "Sand", "Gravel", "Mud" };
-        internal const int ROCK_SURFACES = 2, GROUND_COVERS = 6;
+        internal static readonly string[] GROUND_COVER_NAMES = { "Grass", "Dirt", "Forest floor", "Sand", "Gravel", "Mud", "Snow", "Ice" };
+        internal const int ROCK_SURFACES = 2, GROUND_COVERS = 8;
         internal const int MAX_VARIANTS = 8;
 
         internal readonly struct SlotVariant : IEquatable<SlotVariant>
@@ -23,12 +23,91 @@ namespace Game.Editor.WorldEditorV2.Data
             public override int GetHashCode() => HashCode.Combine(MaterialGuid, Weight);
         }
 
+        // Slider values for the painting rules. The constructor input and ToArray() use the declaration order of the fields below.
+        internal readonly struct PaintRules : IEquatable<PaintRules>
+        {
+            internal const int COUNT = 19;
+            private static readonly float[] MIN = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.001f, 0.001f, 0, 0, 0, -500, -40, 4, 0 };
+            private static readonly float[] MAX = { 90, 90, 90, 90, 90, 4, 90, 90, 4, 30, 100, 100, 30, 255, 4, 9000, 20, 400, 256 };
+            private static readonly float[] DEFAULTS = { 35, 50, 25, 25, 40, 0.2f, 25, 35, 1, 4, 0.5f, 2, 2, 40, 0.5f, 1800, -2, 40, 48 };
+
+            // degrees
+            internal readonly float RockSlopeStart, RockSlopeFull;
+            internal readonly float RidgeRockSlopeStart;
+            internal readonly float ScreeSlopeMin, ScreeSlopeMax;
+            internal readonly float ScreeDepositMetres;
+            internal readonly float DirtSlopeStart, DirtSlopeFull;
+            internal readonly float DirtErodedMetres;
+            internal readonly float MudSlopeMax;
+            internal readonly float MudFlowKm2;
+            internal readonly float GravelFlowKm2;
+            internal readonly float GravelSlopeMin;
+            internal readonly float ShoreMetres;
+            internal readonly float BarDepositMetres;
+            internal readonly float SnowLineMetres;
+            internal readonly float SnowTemperatureC;
+            internal readonly float VariantPatchMetres;
+            internal readonly float RegionBorderMetres;
+
+            // Clamps every value to its range. Each Full/Max is forced to at least its Start/Min + 0.5, so a Start/Min stops at 89.5.
+            internal PaintRules(ReadOnlySpan<float> values)
+            {
+                if (values.Length != COUNT) throw new ArgumentException("Wrong number of painting rule values.", nameof(values));
+                Span<float> v = stackalloc float[COUNT];
+                for (var i = 0; i < COUNT; i++)
+                {
+                    if (!float.IsFinite(values[i])) throw new ArgumentException("Painting rule values must be finite.", nameof(values));
+                    v[i] = Math.Clamp(values[i], MIN[i], MAX[i]);
+                }
+                foreach (var start in new[] { 0, 3, 6 })
+                {
+                    v[start] = Math.Min(v[start], 89.5f);
+                    v[start + 1] = Math.Max(v[start + 1], v[start] + 0.5f);
+                }
+                RockSlopeStart = v[0]; RockSlopeFull = v[1];
+                RidgeRockSlopeStart = v[2];
+                ScreeSlopeMin = v[3]; ScreeSlopeMax = v[4];
+                ScreeDepositMetres = v[5];
+                DirtSlopeStart = v[6]; DirtSlopeFull = v[7];
+                DirtErodedMetres = v[8];
+                MudSlopeMax = v[9];
+                MudFlowKm2 = v[10];
+                GravelFlowKm2 = v[11];
+                GravelSlopeMin = v[12];
+                ShoreMetres = v[13];
+                BarDepositMetres = v[14];
+                SnowLineMetres = v[15];
+                SnowTemperatureC = v[16];
+                VariantPatchMetres = v[17];
+                RegionBorderMetres = v[18];
+            }
+
+            internal static PaintRules Default => new PaintRules(DEFAULTS);
+
+            internal float[] ToArray() => new[]
+            {
+                RockSlopeStart, RockSlopeFull, RidgeRockSlopeStart, ScreeSlopeMin, ScreeSlopeMax, ScreeDepositMetres,
+                DirtSlopeStart, DirtSlopeFull, DirtErodedMetres, MudSlopeMax, MudFlowKm2, GravelFlowKm2, GravelSlopeMin,
+                ShoreMetres, BarDepositMetres, SnowLineMetres, SnowTemperatureC, VariantPatchMetres, RegionBorderMetres
+            };
+
+            public bool Equals(PaintRules other) => ToArray().AsSpan().SequenceEqual(other.ToArray());
+            public override bool Equals(object obj) => obj is PaintRules other && Equals(other);
+            public override int GetHashCode()
+            {
+                var hash = new HashCode();
+                foreach (var value in ToArray()) hash.Add(value);
+                return hash.ToHashCode();
+            }
+        }
+
         // Each value holds ROCK_SURFACES or GROUND_COVERS slots, each a variant list; an empty list = not assigned / no override.
         // An entry is removed when all of its GUIDs are "".
         private readonly Dictionary<string, SlotVariant[][]> _rockSlots = new(StringComparer.Ordinal);
         private readonly Dictionary<(int Province, string Rock), SlotVariant[][]> _provinceSlots = new();
         private readonly Dictionary<ushort, SlotVariant[][]> _biomeSlots = new();
         private readonly Dictionary<ushort, SlotVariant[][]> _regionSlots = new();
+        private readonly Dictionary<ushort, GroundCover> _mainCovers = new();   // only biomes whose main cover differs from the default
 
         internal TerrainTextureDocument(string sourceKey)
         {
@@ -45,6 +124,8 @@ namespace Game.Editor.WorldEditorV2.Data
         internal BiomeRegionGrid Regions { get; private set; }
         internal string RegionEnvironmentHash { get; private set; }
         internal IReadOnlyDictionary<ushort, SlotVariant[][]> RegionSlots => _regionSlots;
+        internal IReadOnlyDictionary<ushort, GroundCover> MainCovers => _mainCovers;   // read by the store
+        internal PaintRules Rules { get; private set; } = PaintRules.Default;
 
         // A document rebuilt from a file starts at version 0.
         internal void ResetVersion() => Version = 0;
@@ -79,6 +160,54 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal bool SetBiomeSlot(ushort biomeID, GroundCover cover, IReadOnlyList<SlotVariant> variants)
             => Put(_biomeSlots, biomeID, (int)cover, GROUND_COVERS, variants);
+
+        internal static GroundCover DefaultMainCover(string biomeName)
+        {
+            if (string.IsNullOrEmpty(biomeName)) return GroundCover.Grass;
+            if (string.Equals(biomeName, "Hot desert", StringComparison.OrdinalIgnoreCase)) return GroundCover.Sand;
+            if (string.Equals(biomeName, "Cold desert", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(biomeName, "Tundra", StringComparison.OrdinalIgnoreCase)) return GroundCover.Gravel;
+            if (string.Equals(biomeName, "Glacier", StringComparison.OrdinalIgnoreCase)) return GroundCover.Snow;
+            if (string.Equals(biomeName, "Wetland", StringComparison.OrdinalIgnoreCase)) return GroundCover.Mud;
+            if (biomeName.IndexOf("forest", StringComparison.OrdinalIgnoreCase) >= 0
+                || biomeName.IndexOf("Taiga", StringComparison.OrdinalIgnoreCase) >= 0) return GroundCover.ForestFloor;
+            return GroundCover.Grass;
+        }
+
+        internal GroundCover MainCover(ushort biomeID, string biomeName)
+            => _mainCovers.TryGetValue(biomeID, out var cover) ? cover : DefaultMainCover(biomeName);
+
+        // The entry is removed when the cover equals the default for the name.
+        internal bool SetMainCover(ushort biomeID, string biomeName, GroundCover cover)
+        {
+            if ((int)cover >= GROUND_COVERS) throw new ArgumentOutOfRangeException(nameof(cover));
+            if (cover == DefaultMainCover(biomeName))
+            {
+                if (!_mainCovers.Remove(biomeID)) return false;
+            }
+            else
+            {
+                if (_mainCovers.TryGetValue(biomeID, out var current) && current == cover) return false;
+                _mainCovers[biomeID] = cover;
+            }
+            Version++;
+            return true;
+        }
+
+        // For the store: a file holds only the entries that differed from the default, and no environment names are known there.
+        internal void RestoreMainCover(ushort biomeID, GroundCover cover)
+        {
+            if ((int)cover >= GROUND_COVERS) throw new ArgumentOutOfRangeException(nameof(cover));
+            _mainCovers.Add(biomeID, cover);
+        }
+
+        internal bool SetRules(PaintRules rules)
+        {
+            if (Rules.Equals(rules)) return false;
+            Rules = rules;
+            Version++;
+            return true;
+        }
 
         internal bool ReplaceRegions(BiomeRegionGrid grid, string environmentHash)
         {

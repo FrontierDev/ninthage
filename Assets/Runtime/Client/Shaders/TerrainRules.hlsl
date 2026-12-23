@@ -1,0 +1,279 @@
+#ifndef NINTH_AGE_TERRAIN_RULES_INCLUDED
+#define NINTH_AGE_TERRAIN_RULES_INCLUDED
+
+// Fixed painting rules for the ground. Callers decode the baked tile data and pass it in; this file reads no textures.
+// Slots: 0 Rock face, 1 Scree, then 2 + GroundCover: 2 Grass, 3 Dirt, 4 Forest floor, 5 Sand, 6 Gravel, 7 Mud, 8 Snow, 9 Ice.
+
+StructuredBuffer<uint> _NATerrainRegionTable;   // 65 uints per region, row 0 empty
+StructuredBuffer<uint> _NATerrainRockTable;     // 16 uints per rock entry, row 0 empty
+float4 _NATerrainRules0;  // RockSlopeStart, RockSlopeFull, RidgeRockSlopeStart, ScreeSlopeMin
+float4 _NATerrainRules1;  // ScreeSlopeMax, ScreeDepositMetres, DirtSlopeStart, DirtSlopeFull
+float4 _NATerrainRules2;  // DirtErodedMetres, MudSlopeMax, MudFlowKm2, GravelFlowKm2
+float4 _NATerrainRules3;  // GravelSlopeMin, ShoreMetres, BarDepositMetres, SnowLineMetres
+float4 _NATerrainRules4;  // SnowTemperatureC, VariantPatchMetres, RegionBorderMetres, unused
+
+#define NA_RULE_SLOTS 10
+#define NA_RULE_MISSING 0xFFFF            // material id meaning "nothing assigned" (drawn magenta)
+#define NA_RULE_REGION_STRIDE 65
+#define NA_RULE_ROCK_STRIDE 16
+#define NA_RULE_VARIANTS 8
+#define NA_RULE_CANDIDATES 24
+
+struct NATerrainRuleFields { float logArea; float deposition; float waterDistance; float ridge; };
+struct NATerrainRuleIDs    { uint region; uint rockLow; uint rockHigh; float boundaryHeight; bool hasBoundary; };
+struct NATerrainRuleResult
+{
+    uint  materials[3];   // palette IDs, NA_RULE_MISSING when unused or missing
+    float weights[3];     // sum to 1 over used entries
+    float slotScores[NA_RULE_SLOTS];
+    uint  dominantSlot;
+};
+
+// Inverse of the 3.4an.11 field encodings: area is log10 of square metres / 8, deposition is 128 + d * 31.75,
+// distance is metres, ridge strength is already 0..1.
+NATerrainRuleFields NADecodeRuleFields(float4 rgba)
+{
+    NATerrainRuleFields f;
+    f.logArea = rgba.r * 8.0;
+    f.deposition = (rgba.g * 255.0 - 128.0) / 31.75;
+    f.waterDistance = rgba.b * 255.0;
+    f.ridge = rgba.a;
+    return f;
+}
+
+NATerrainRuleIDs NADecodeRuleIDs(uint4 raw)
+{
+    NATerrainRuleIDs ids;
+    ids.region = raw.x;
+    ids.rockLow = raw.y;
+    ids.rockHigh = raw.z;
+    ids.boundaryHeight = raw.w / 10.0 - 1000.0;
+    ids.hasBoundary = raw.w != 0;
+    return ids;
+}
+
+uint NARuleHash(uint x)
+{
+    x ^= x >> 16; x *= 0x7feb352dU;
+    x ^= x >> 15; x *= 0x846ca68bU;
+    x ^= x >> 16;
+    return x;
+}
+
+float NARuleHash01(uint x) { return (NARuleHash(x) >> 8) * (1.0 / 16777216.0); }
+
+float NARuleLattice(int2 cell, uint seed)
+{
+    return NARuleHash01(NARuleHash((uint)cell.x * 0x9E3779B1U + seed * 0x85EBCA6BU) ^ ((uint)cell.y * 0xC2B2AE35U));
+}
+
+// Value noise in [0, 1) with smoothstep-faded cells.
+float NARuleValueNoise(float2 p, uint seed)
+{
+    float2 cell = floor(p);
+    float2 f = p - cell;
+    float2 u = f * f * (3.0 - 2.0 * f);
+    int2 c = (int2)cell;
+    float a = NARuleLattice(c, seed);
+    float b = NARuleLattice(c + int2(1, 0), seed);
+    float d = NARuleLattice(c + int2(0, 1), seed);
+    float e = NARuleLattice(c + int2(1, 1), seed);
+    return lerp(lerp(a, b, u.x), lerp(d, e, u.x), u.y);
+}
+
+// Smoothstep that tolerates equal edges.
+float NARuleSS(float a, float b, float x)
+{
+    float t = saturate((x - a) / max(b - a, 1e-4));
+    return t * t * (3.0 - 2.0 * t);
+}
+
+float2 NARuleBorderJitter(float2 positionXZ)
+{
+    float border = _NATerrainRules4.z;
+    float2 q = positionXZ / max(border * 2.0, 1.0);
+    return float2(NARuleValueNoise(q, 101u) - 0.5, NARuleValueNoise(q + 17.31, 202u) - 0.5) * border;
+}
+
+float NARuleSlopeDegrees(float3 normalWS) { return degrees(acos(saturate(normalWS.y))); }
+
+// The rock entry below or above the boundary height; the change dithers within 0.5 m of it.
+uint NARuleRockEntry(float3 positionWS, NATerrainRuleIDs ids)
+{
+    if (!ids.hasBoundary) return ids.rockLow;
+    float d = positionWS.y - ids.boundaryHeight;
+    if (d <= -0.5) return ids.rockLow;
+    if (d >= 0.5) return ids.rockHigh;
+    float h = NARuleHash01(asuint(positionWS.x) * 73856093U ^ asuint(positionWS.y) * 19349663U ^ asuint(positionWS.z) * 83492791U);
+    return h < d + 0.5 ? ids.rockHigh : ids.rockLow;
+}
+
+uint NARuleVariantWord(uint slot, uint variant, uint regionBase, uint rockBase)
+{
+    return slot < 2
+        ? _NATerrainRockTable[rockBase + slot * NA_RULE_VARIANTS + variant]
+        : _NATerrainRegionTable[regionBase + 1 + (slot - 2) * NA_RULE_VARIANTS + variant];
+}
+
+// Fallback chains, four per slot: a slot number, 20 for "the main cover", 255 for the end.
+static const uint NA_RULE_CHAINS[40] =
+{
+    1, 6, 3, 20,        // rock face -> scree -> gravel -> dirt -> main
+    6, 3, 20, 255,      // scree
+    20, 255, 255, 255,  // grass
+    20, 255, 255, 255,  // dirt
+    20, 255, 255, 255,  // forest floor
+    6, 3, 20, 255,      // sand
+    3, 20, 255, 255,    // gravel
+    3, 20, 255, 255,    // mud
+    9, 20, 255, 255,    // snow -> ice -> main
+    8, 20, 255, 255     // ice -> snow -> main
+};
+
+// The slot that receives a slot's score: the first filled slot along its chain, or NA_RULE_SLOTS when none is filled.
+uint NARuleTarget(uint slot, uint filled, uint mainSlot)
+{
+    if (filled & (1u << slot)) return slot;
+    for (uint i = 0; i < 4; i++)
+    {
+        uint c = NA_RULE_CHAINS[slot * 4 + i];
+        if (c == 255) break;
+        uint t = c == 20 ? mainSlot : c;
+        if (filled & (1u << t)) return t;
+    }
+    return NA_RULE_SLOTS;
+}
+
+void NARuleAccumulate(inout uint ids[NA_RULE_CANDIDATES], inout float weights[NA_RULE_CANDIDATES], inout uint count, uint id, float w)
+{
+    if (w <= 0.0) return;
+    for (uint i = 0; i < count; i++)
+        if (ids[i] == id) { weights[i] += w; return; }
+    ids[count] = id;
+    weights[count] = w;
+    count++;
+}
+
+NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
+    NATerrainRuleFields f, NATerrainRuleIDs ids, uint maxMaterials)
+{
+    float4 r0 = _NATerrainRules0, r1 = _NATerrainRules1, r2 = _NATerrainRules2, r3 = _NATerrainRules3, r4 = _NATerrainRules4;
+    float s = NARuleSlopeDegrees(normalWS);
+
+    uint regionBase = ids.region * NA_RULE_REGION_STRIDE;
+    uint header = _NATerrainRegionTable[regionBase];
+    uint mainSlot = 2 + min(header & 0xFFu, 7u);
+    uint temperatureByte = (header >> 8) & 0xFFu;
+    float temperature = temperatureByte == 0 ? 100.0 : (float)temperatureByte - 128.0;   // no header: treat as warm
+    uint rockBase = NARuleRockEntry(positionWS, ids) * NA_RULE_ROCK_STRIDE;
+
+    float rock = max(NARuleSS(r0.x, r0.y, s), f.ridge * NARuleSS(r0.z, r0.z + 10.0, s));
+    float scree = NARuleSS(r0.w, r0.w + 5.0, s) * (1.0 - NARuleSS(r1.x - 5.0, r1.x, s))
+        * NARuleSS(r1.y, r1.y + 0.2, f.deposition) * (1.0 - rock);
+    float soil = saturate(1.0 - rock - scree);
+
+    float logMud = log10(max(r2.z, 1e-6) * 1e6), logGravel = log10(max(r2.w, 1e-6) * 1e6);
+    float mudFlow = NARuleSS(logMud - 0.3, logMud + 0.3, f.logArea);
+    float gravelFlow = NARuleSS(logGravel - 0.3, logGravel + 0.3, f.logArea);
+    float mud = (1.0 - NARuleSS(r2.y, r2.y + 2.0, s)) * mudFlow;
+    float sand = max((1.0 - NARuleSS(0.75 * r3.y, r3.y, f.waterDistance)) * (1.0 - NARuleSS(8.0, 12.0, s)),
+        NARuleSS(r3.z, r3.z + 0.2, f.deposition) * mudFlow);
+    float gravel = max(gravelFlow * NARuleSS(r3.x, r3.x + 2.0, s), f.ridge * NARuleSS(15.0, 25.0, s));
+    float dirt = max(NARuleSS(r1.z, r1.w, s), NARuleSS(r2.x, r2.x + 0.5, -f.deposition));
+    float cold = max(NARuleSS(r3.w - 50.0, r3.w + 50.0, positionWS.y), step(temperature, r4.x));
+    float ice = cold * (1.0 - NARuleSS(5.0, 10.0, s)) * step(temperature, r4.x - 10.0);
+    float snow = saturate(cold - ice);
+    float soilSum = mud + sand + gravel + dirt + ice + snow;
+
+    float scores[NA_RULE_SLOTS];
+    for (uint k = 0; k < NA_RULE_SLOTS; k++) scores[k] = 0.0;
+    scores[0] = rock;
+    scores[1] = scree;
+    scores[3] = soil * dirt;
+    scores[5] = soil * sand;
+    scores[6] = soil * gravel;
+    scores[7] = soil * mud;
+    scores[8] = soil * snow;
+    scores[9] = soil * ice;
+    scores[mainSlot] += soil * saturate(1.0 - soilSum);   // the main cover takes what the other soil scores leave
+
+    uint filled = 0;
+    for (uint slot = 0; slot < NA_RULE_SLOTS; slot++)
+        if (NARuleVariantWord(slot, 0, regionBase, rockBase) != 0) filled |= 1u << slot;
+
+    NATerrainRuleResult result = (NATerrainRuleResult)0;
+    float after[NA_RULE_SLOTS + 1];
+    for (uint a = 0; a < NA_RULE_SLOTS + 1; a++) after[a] = 0.0;
+    for (uint b = 0; b < NA_RULE_SLOTS; b++) after[NARuleTarget(b, filled, mainSlot)] += scores[b];
+
+    uint candidateIDs[NA_RULE_CANDIDATES];
+    float candidateWeights[NA_RULE_CANDIDATES];
+    uint candidates = 0;
+    float2 patchUV = positionWS.xz / max(r4.y, 1.0);
+    for (uint c = 0; c < NA_RULE_SLOTS; c++)
+    {
+        result.slotScores[c] = after[c];
+        float score = after[c];
+        if (score <= 0.01) continue;
+        uint count = 0;
+        float total = 0.0;
+        for (uint v = 0; v < NA_RULE_VARIANTS; v++)
+        {
+            uint word = NARuleVariantWord(c, v, regionBase, rockBase);
+            if (word == 0) break;
+            count++;
+            total += (word >> 8) & 0xFFu;
+        }
+        float n = NARuleValueNoise(patchUV, c + 1);
+        float cumulative = 0.0, lower = 0.0, upper = 1.0;
+        uint pick = count - 1;
+        for (uint p = 0; p < count; p++)
+        {
+            float previous = cumulative;
+            cumulative += ((NARuleVariantWord(c, p, regionBase, rockBase) >> 8) & 0xFFu) / total;
+            if (n < cumulative) { pick = p; lower = previous; upper = cumulative; break; }
+            lower = previous; upper = 1.0;
+        }
+        uint other = pick;
+        float share = 1.0;
+        if (pick > 0 && n - lower < 0.08) { other = pick - 1; share = 0.5 + (n - lower) / 0.16; }
+        else if (pick + 1 < count && upper - n < 0.08) { other = pick + 1; share = 0.5 + (upper - n) / 0.16; }
+        NARuleAccumulate(candidateIDs, candidateWeights, candidates,
+            NARuleVariantWord(c, pick, regionBase, rockBase) & 0xFFu, score * share);
+        if (other != pick)
+            NARuleAccumulate(candidateIDs, candidateWeights, candidates,
+                NARuleVariantWord(c, other, regionBase, rockBase) & 0xFFu, score * (1.0 - share));
+    }
+    if (after[NA_RULE_SLOTS] > 0.01)
+        NARuleAccumulate(candidateIDs, candidateWeights, candidates, NA_RULE_MISSING, after[NA_RULE_SLOTS]);
+
+    uint dominant = 0;
+    for (uint d = 1; d < NA_RULE_SLOTS; d++)
+        if (after[d] > after[dominant]) dominant = d;
+    result.dominantSlot = dominant;
+
+    // Keep the largest few candidates and renormalise them.
+    uint keep = clamp(maxMaterials, 1u, 3u);
+    uint taken = 0;
+    float sum = 0.0;
+    for (uint m = 0; m < 3; m++) { result.materials[m] = NA_RULE_MISSING; result.weights[m] = 0.0; }
+    for (uint t = 0; t < keep; t++)
+    {
+        int best = -1;
+        float bestWeight = 0.0;
+        for (uint i = 0; i < candidates; i++)
+            if ((taken & (1u << i)) == 0 && candidateWeights[i] > bestWeight) { best = (int)i; bestWeight = candidateWeights[i]; }
+        if (best < 0) break;
+        taken |= 1u << best;
+        result.materials[t] = candidateIDs[best];
+        result.weights[t] = bestWeight;
+        sum += bestWeight;
+    }
+    if (sum > 0.0)
+        for (uint w = 0; w < 3; w++) result.weights[w] /= sum;
+    else
+        result.weights[0] = 1.0;
+    return result;
+}
+
+#endif

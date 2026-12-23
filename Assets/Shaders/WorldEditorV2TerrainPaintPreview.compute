@@ -1,0 +1,196 @@
+#pragma kernel Preview
+#pragma kernel AverageColours
+#pragma kernel Sample
+
+#include "../Runtime/Client/Shaders/TerrainRules.hlsl"
+
+#define TILE_METRES 256.0
+#define ID_SPACING 16.0
+#define ID_SIDE 17
+
+StructuredBuffer<int> _TileIndex;        // TilesX * TilesZ, -1 when the tile has no file
+StructuredBuffer<uint> _TileFields;      // r | g<<8 | b<<16 | a<<24 per texel, FieldSide^2 per tile
+StructuredBuffer<uint2> _TileIDs;        // (r | g<<16, b | a<<16), 17^2 per tile
+StructuredBuffer<float> _Heights;        // eroded heights of the preview rectangle at the heightfield spacing
+StructuredBuffer<float4> _MaterialColours;
+Texture2DArray _AlbedoHeight;
+SamplerState sampler_AlbedoHeight;
+StructuredBuffer<float> _MaterialTileSize;
+
+float4 _World;      // MinX, MinZ, Spacing, FieldSide
+int4 _Tiles;        // TilesX, TilesZ, 0, 0
+float4 _Rect;       // world x0, z0, metres per pixel, 0
+int4 _HeightRect;   // sample x0, z0, width, depth
+int _Mode;          // 0 slot colours, 1 material colours, 2 albedo
+int4 _SamplePixel;
+int _MaterialCount;
+
+RWTexture2D<float4> _Output;
+RWStructuredBuffer<float4> _MaterialColoursOut;
+RWStructuredBuffer<float> _SampleOut;
+
+static const float3 SLOT_COLOURS[NA_RULE_SLOTS] =
+{
+    float3(120, 120, 125) / 255.0,   // rock face
+    float3(160, 150, 135) / 255.0,   // scree
+    float3(90, 160, 70) / 255.0,     // grass
+    float3(130, 95, 60) / 255.0,     // dirt
+    float3(50, 95, 45) / 255.0,      // forest floor
+    float3(225, 205, 140) / 255.0,   // sand
+    float3(150, 150, 150) / 255.0,   // gravel
+    float3(70, 55, 40) / 255.0,      // mud
+    float3(245, 248, 255) / 255.0,   // snow
+    float3(170, 215, 240) / 255.0    // ice
+};
+
+bool FindTile(float2 xz, out int2 tile, out int index)
+{
+    tile = (int2)floor((xz - _World.xy) / TILE_METRES);
+    index = -1;
+    if (tile.x < 0 || tile.y < 0 || tile.x >= _Tiles.x || tile.y >= _Tiles.y) return false;
+    index = _TileIndex[tile.y * _Tiles.x + tile.x];
+    return index >= 0;
+}
+
+float4 LoadField(int index, int i, int j)
+{
+    int side = (int)_World.w;
+    uint packed = _TileFields[index * side * side + clamp(j, 0, side - 1) * side + clamp(i, 0, side - 1)];
+    return float4(packed & 0xFFu, (packed >> 8) & 0xFFu, (packed >> 16) & 0xFFu, packed >> 24) / 255.0;
+}
+
+// Bilinear field texels; water is decided by the nearest texel, whose distance is 0 only for ocean and lake samples.
+float4 SampleFields(int index, int2 tile, float2 xz, out bool water)
+{
+    float2 t = (xz - _World.xy - tile * TILE_METRES) / _World.z;
+    int2 i0 = (int2)floor(t);
+    float2 f = t - i0;
+    float4 a = lerp(LoadField(index, i0.x, i0.y), LoadField(index, i0.x + 1, i0.y), f.x);
+    float4 b = lerp(LoadField(index, i0.x, i0.y + 1), LoadField(index, i0.x + 1, i0.y + 1), f.x);
+    int2 n = (int2)floor(t + 0.5);
+    water = LoadField(index, n.x, n.y).b == 0.0;
+    return lerp(a, b, f.y);
+}
+
+uint4 LoadIDs(int index, int2 tile, float2 xz)
+{
+    int2 c = clamp((int2)floor((xz - _World.xy - tile * TILE_METRES) / ID_SPACING + 0.5), 0, ID_SIDE - 1);
+    uint2 v = _TileIDs[index * ID_SIDE * ID_SIDE + c.y * ID_SIDE + c.x];
+    return uint4(v.x & 0xFFFFu, v.x >> 16, v.y & 0xFFFFu, v.y >> 16);
+}
+
+float LoadHeight(int sx, int sz)
+{
+    int x = clamp(sx - _HeightRect.x, 0, _HeightRect.z - 1);
+    int z = clamp(sz - _HeightRect.y, 0, _HeightRect.w - 1);
+    return _Heights[z * _HeightRect.z + x];
+}
+
+float SampleHeight(float2 xz)
+{
+    float2 s = (xz - _World.xy) / _World.z;
+    int2 i0 = (int2)floor(s);
+    float2 f = s - i0;
+    return lerp(lerp(LoadHeight(i0.x, i0.y), LoadHeight(i0.x + 1, i0.y), f.x),
+                lerp(LoadHeight(i0.x, i0.y + 1), LoadHeight(i0.x + 1, i0.y + 1), f.x), f.y);
+}
+
+// Evaluates the rules for one output pixel; false for pixels with no tile or on water.
+bool EvaluatePixel(int2 pixel, out NATerrainRuleResult result, out float slopeDegrees,
+    out uint region, out uint rockEntry, out float2 xz)
+{
+    result = (NATerrainRuleResult)0;
+    slopeDegrees = 0.0; region = 0; rockEntry = 0;
+    xz = _Rect.xy + (pixel + 0.5) * _Rect.z;
+    int2 tile; int index;
+    if (!FindTile(xz, tile, index)) return false;
+    bool water;
+    float4 rgba = SampleFields(index, tile, xz, water);
+    if (water) return false;
+
+    float2 jittered = xz + NARuleBorderJitter(xz);
+    int2 idTile = tile; int idIndex = index;
+    int2 jitterTile; int jitterIndex;
+    if (FindTile(jittered, jitterTile, jitterIndex)) { idTile = jitterTile; idIndex = jitterIndex; }
+    NATerrainRuleIDs ids = NADecodeRuleIDs(LoadIDs(idIndex, idTile, jittered));
+
+    float spacing = _World.z;
+    float3 position = float3(xz.x, SampleHeight(xz), xz.y);
+    float3 normal = normalize(float3(
+        SampleHeight(xz - float2(spacing, 0)) - SampleHeight(xz + float2(spacing, 0)),
+        2.0 * spacing,
+        SampleHeight(xz - float2(0, spacing)) - SampleHeight(xz + float2(0, spacing))));
+    result = NAEvaluateTerrainRules(position, normal, NADecodeRuleFields(rgba), ids, 3);
+    slopeDegrees = NARuleSlopeDegrees(normal);
+    region = ids.region;
+    rockEntry = NARuleRockEntry(position, ids);
+    return true;
+}
+
+[numthreads(8, 8, 1)]
+void Preview(uint3 id : SV_DispatchThreadID)
+{
+    uint width, height;
+    _Output.GetDimensions(width, height);
+    if (id.x >= width || id.y >= height) return;
+
+    NATerrainRuleResult result; float slope; uint region, rockEntry; float2 xz;
+    if (!EvaluatePixel((int2)id.xy, result, slope, region, rockEntry, xz))
+    {
+        _Output[id.xy] = 0.0;
+        return;
+    }
+
+    float3 colour = 0.0;
+    if (_Mode == 0)
+        colour = SLOT_COLOURS[result.dominantSlot];
+    else
+    {
+        uint w, h, elements, levels;
+        _AlbedoHeight.GetDimensions(0, w, h, elements, levels);
+        for (uint k = 0; k < 3; k++)
+        {
+            uint material = result.materials[k];
+            if (result.weights[k] <= 0.0) continue;
+            float3 sampled = float3(1, 0, 1);   // missing materials draw magenta
+            if (material != NA_RULE_MISSING)
+            {
+                if (_Mode == 1) sampled = _MaterialColours[material].rgb;
+                else
+                {
+                    float tileSize = max(_MaterialTileSize[material], 0.01);
+                    float lod = clamp(log2(max(_Rect.z * w / tileSize, 1e-3)), 0.0, (float)levels - 1.0);
+                    sampled = _AlbedoHeight.SampleLevel(sampler_AlbedoHeight, float3(xz / tileSize, material), lod).rgb;
+                }
+            }
+            colour += result.weights[k] * sampled;
+        }
+    }
+    _Output[id.xy] = float4(colour, 1.0);
+}
+
+[numthreads(64, 1, 1)]
+void AverageColours(uint3 id : SV_DispatchThreadID)
+{
+    if ((int)id.x >= _MaterialCount) return;
+    _MaterialColoursOut[id.x] = float4(_AlbedoHeight.SampleLevel(sampler_AlbedoHeight, float3(0.5, 0.5, id.x), 16).rgb, 1.0);
+}
+
+[numthreads(1, 1, 1)]
+void Sample(uint3 id : SV_DispatchThreadID)
+{
+    NATerrainRuleResult result; float slope; uint region, rockEntry; float2 xz;
+    bool valid = EvaluatePixel(_SamplePixel.xy, result, slope, region, rockEntry, xz);
+    for (uint i = 0; i < 20; i++) _SampleOut[i] = 0.0;
+    if (!valid) return;
+    for (uint s = 0; s < NA_RULE_SLOTS; s++) _SampleOut[s] = result.slotScores[s];
+    _SampleOut[10] = result.dominantSlot;
+    for (uint m = 0; m < 3; m++)
+    {
+        _SampleOut[11 + m] = result.materials[m];
+        _SampleOut[14 + m] = result.weights[m];
+    }
+    _SampleOut[17] = slope;
+    _SampleOut[18] = region;
+    _SampleOut[19] = rockEntry;
+}

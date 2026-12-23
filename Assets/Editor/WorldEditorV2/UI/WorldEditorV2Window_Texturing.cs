@@ -10,14 +10,14 @@ namespace Game.Editor.WorldEditorV2.UI
 {
     public sealed partial class WorldEditorV2Window
     {
-        private static readonly string[] TEXTURE_PAGES = { "Geology", "Biomes" };
+        private static readonly string[] TEXTURE_PAGES = { "Geology", "Biomes", "Paint" };
         private static readonly string[] TEXTURE_BIOME_COLOURS = { "Biome", "Region", "Overrides" };
         private TerrainTextureDocument _textureDocument;
         private string _textureError, _textureStatus;
         private bool _textureBlocked, _textureSaved, _showTextureOverlay = true;
         private int _textureSavedVersion, _texturePage, _textureProvince = -1;
         private int _textureRock = -1;          // selected rock on the Geology page; -1 = none
-        private int _textureMapPage = 0;        // map view: 0 Geology, 1 Biomes
+        private int _textureMapPage = 0;        // map view: 0 Geology, 1 Biomes, 2 Paint
         private Texture2D _textureOverlay;
         private ushort _textureRegion, _textureBiome;
         private int _textureBiomeColour;
@@ -34,6 +34,9 @@ namespace Game.Editor.WorldEditorV2.UI
         private int _textureArrayPackable, _textureArrayGuids;
         private readonly List<TerrainMaterialArrayBuilder.Skipped> _textureArraySkipped = new();
         private readonly HashSet<string> _texturePending = new();   // slots showing an empty "Add variant" row
+        private string _ruleStatus = "Not baked", _ruleStatusKey, _ruleError;
+        private int _ruleLandTiles, _ruleRockEntries, _ruleMissing, _ruleStamp;
+        private long _ruleDiskBytes;
 
         private bool TextureStage => _selectedStage == PipelineStage.Texturing;
         private bool TextureDirty => _textureDocument != null && _textureDocument.Version != _textureSavedVersion;
@@ -44,6 +47,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void ReleaseTextures()
         {
+            ReleaseTexturePaint();
             if (_textureOverlay != null) DestroyImmediate(_textureOverlay);
             _textureOverlay = null;
             _textureDocument = null;
@@ -199,6 +203,11 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawTextureOverlay(Func<double, double, Vector2> toGUI)
         {
             if (Event.current.type != EventType.Repaint) return;
+            if (_textureMapPage == 2)
+            {
+                DrawTexturePaintOverlay(toGUI);
+                return;
+            }
             if (_textureMapPage == 1)
             {
                 var regions = _textureDocument?.Regions;
@@ -222,6 +231,11 @@ namespace Game.Editor.WorldEditorV2.UI
         private void TextureMapClick(double x, double z, double metresPerPoint)
         {
             if (!TextureClickReady) return;
+            if (_textureMapPage == 2)
+            {
+                TexturePaintClick(x, z);
+                return;
+            }
             if (_textureMapPage == 1)
             {
                 var regions = _textureDocument.Regions;
@@ -276,7 +290,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     && GUIUtility.hotControl == 0)
                     RefreshTextureOverlay();
                 if (_texturePage == 0) DrawTextureGeologyPage();
-                else DrawTextureBiomePage();
+                else if (_texturePage == 1) DrawTextureBiomePage();
+                else DrawTexturePaintPage();
             }
         }
 
@@ -663,6 +678,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
                 if (_textureBiome != biome.ID) continue;
                 var outer = BeginTextureCard(biome.Name);
+                var mainCover = EditorGUILayout.Popup("Main cover", (int)document.MainCover(biome.ID, biome.Name),
+                    TerrainTextureDocument.GROUND_COVER_NAMES, GUILayout.Width(_inspectorContentWidth));
+                document.SetMainCover(biome.ID, biome.Name, (TerrainTextureDocument.GroundCover)mainCover);
                 for (var c = 0; c < TerrainTextureDocument.GROUND_COVERS; c++)
                 {
                     var cover = (TerrainTextureDocument.GroundCover)c;
@@ -684,6 +702,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Biome", biomeName);
             DrawInspectorMetric("Region", "#" + region.ID);
             DrawInspectorMetric("Area", $"{region.Cells * regions.CellAreaM2 / 1e6:N1} km²");
+            HydrologyCaption($"Main cover: {TerrainTextureDocument.GROUND_COVER_NAMES[(int)document.MainCover(region.BiomeID, biomeName)]} (from {biomeName})");
             for (var c = 0; c < TerrainTextureDocument.GROUND_COVERS; c++)
             {
                 var cover = (TerrainTextureDocument.GroundCover)c;
@@ -751,6 +770,94 @@ namespace Game.Editor.WorldEditorV2.UI
             if (TextureDirty) HydrologyCaption("Save the texture assignments first.");
         }
 
+        // What the baker reads and the status check needs; null when all of it is present.
+        private string RuleInputsMissing(TerrainTextureDocument document)
+        {
+            if (document.Regions == null) return "Generate biome regions first.";
+            if (!EdenCurrent) return "Run EDEN erosion first.";
+            if (!HydrologyCurrent) return "Run Hydrology first.";
+            if (_geologyBlocked || _geologyApplied == null || _geologyField == null || _geologyHash == null) return "Save valid geology first.";
+            if (AppliedEnvironment == null) return "Apply the Azgaar environment first.";
+            return null;
+        }
+
+        private string RuleInputsBlocker(TerrainTextureDocument document)
+            => RuleInputsMissing(document)
+               ?? (TextureDirty ? "Save the texture assignments first."
+                   : _textureArrayStatus != "Up to date" ? "Build the material arrays first." : null);
+
+        // Cached by the inputs that decide the status; refreshed after every bake.
+        private void EnsureRuleStatus(TerrainTextureDocument document)
+        {
+            EnsureTextureArrayStatus();
+            var missing = RuleInputsMissing(document);
+            var palette = AssetDatabase.LoadAssetAtPath<TerrainMaterialPalette>(TerrainMaterialArrayBuilder.PalettePath(document.SourceKey));
+            var key = $"{document.Version}|{_worldEden?.GenerationID}|{_geologyHash}|{palette?.ContentHash}|{missing}|{_ruleStamp}";
+            if (_ruleStatusKey != null && GUIUtility.hotControl != 0) return;   // no rehashing while a slider is dragged
+            if (key == _ruleStatusKey) return;
+            _ruleStatusKey = key;
+            _ruleError = null;
+            _ruleLandTiles = _ruleRockEntries = _ruleMissing = 0;
+            _ruleDiskBytes = 0;
+            try
+            {
+                TerrainRuleBake.Describe(document.SourceKey, out _ruleLandTiles, out _ruleDiskBytes);
+                var data = TerrainRuleBake.Open(document.SourceKey);
+                if (data != null)
+                {
+                    _ruleRockEntries = data.RockTable.Length / TerrainRuleBake.ROCK_STRIDE - 1;
+                    _ruleMissing = data.MissingVariants;
+                }
+                if (missing != null || palette == null) { _ruleStatus = data == null ? "Not baked" : "Cannot check"; return; }
+                _ruleStatus = TerrainRuleBake.GetStatus(document.SourceKey,
+                    TerrainRuleBake.InputKey(_worldEden, _drainageFields, _geologyHash, document),
+                    TerrainRuleBake.TablesKey(document, palette.ContentHash)) switch
+                {
+                    TerrainRuleBake.BakeStatus.UpToDate => "Up to date",
+                    TerrainRuleBake.BakeStatus.TablesOutOfDate => "Tables out of date",
+                    TerrainRuleBake.BakeStatus.InputsOutOfDate => "Inputs out of date",
+                    _ => "Not baked"
+                };
+            }
+            catch (Exception exception) { _ruleError = exception.Message; _ruleStatus = "Not baked"; }
+        }
+
+        private void BakeRuleInputs(TerrainTextureDocument document)
+        {
+            var palette = AssetDatabase.LoadAssetAtPath<TerrainMaterialPalette>(TerrainMaterialArrayBuilder.PalettePath(document.SourceKey));
+            try
+            {
+                var result = TerrainRuleBake.Bake(_worldEden, _drainageFields, _geologyField, _geologyApplied, _geologyHash,
+                    AppliedEnvironment, document, palette,
+                    (fraction, text) => EditorUtility.DisplayCancelableProgressBar("Baking rule inputs", text, fraction));
+                _textureError = null;
+                _textureStatus = result.Cancelled ? "Bake cancelled."
+                    : result.TilesBuilt ? $"Baked {result.LandTiles:N0} land tiles and the tables in {result.Seconds:N1} s."
+                    : result.TablesBuilt ? $"Rebuilt the tables in {result.Seconds:N1} s."
+                    : "Rule inputs are already up to date.";
+            }
+            catch (Exception exception) { _textureError = exception.Message; }
+            finally { EditorUtility.ClearProgressBar(); }
+            _ruleStamp++;
+        }
+
+        private void DrawRuleInputsSection(TerrainTextureDocument document)
+        {
+            EnsureRuleStatus(document);
+            DrawInspectorHeading("Rule inputs");
+            DrawInspectorMetric("Status", _ruleStatus);
+            DrawInspectorMetric("Land tiles", _ruleLandTiles.ToString("N0"));
+            DrawInspectorMetric("Disk size", $"{_ruleDiskBytes / (1024.0 * 1024.0):N1} MB");
+            DrawInspectorMetric("Regions", document.Regions == null ? "None" : document.Regions.RegionCount.ToString("N0"));
+            DrawInspectorMetric("Rock entries", _ruleRockEntries.ToString("N0"));
+            DrawInspectorMetric("Variants missing from palette", _ruleMissing.ToString("N0"));
+            if (_ruleError != null) EditorGUILayout.HelpBox(_ruleError, MessageType.Error);
+            var blocker = RuleInputsBlocker(document);
+            using (new EditorGUI.DisabledScope(blocker != null || IsBusy || EditorApplication.isPlayingOrWillChangePlaymode))
+                if (HydrologyButton("Bake rule inputs")) BakeRuleInputs(document);
+            if (blocker != null) HydrologyCaption(blocker);
+        }
+
         private void DrawTextureDiagnostics()
         {
             var document = _textureDocument;
@@ -800,6 +907,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorMetric("Regions", regions == null ? "None" : regions.RegionCount + (TextureRegionsStale ? " (stale)" : ""));
             if (regions != null) DrawInspectorMetric("Region overrides", document.RegionSlots.Count.ToString());
             DrawTextureArraySection(document);
+            DrawRuleInputsSection(document);
         }
     }
 }

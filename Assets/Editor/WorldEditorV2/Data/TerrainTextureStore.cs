@@ -10,7 +10,8 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal static class TerrainTextureStore
     {
-        private const int FORMAT = 3;
+        private const int FORMAT = 4;
+        private const int LEGACY_FORMAT = 3, LEGACY_GROUND_COVERS = 6;   // format 3 has no Snow or Ice slots, main covers or rules
         private const int MAX_BYTES = 128 * 1024 * 1024;
 
         internal static string StorePath(string sourceKey)
@@ -89,7 +90,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        private static void Write(BinaryWriter w, TerrainTextureDocument d)
+        internal static void Write(BinaryWriter w, TerrainTextureDocument d)
         {
             w.Write(FORMAT); w.Write(d.SourceKey);
             w.Write(d.RockSlots.Count);
@@ -100,9 +101,16 @@ namespace Game.Editor.WorldEditorV2.Data
             { w.Write(pair.Key.Province); w.Write(pair.Key.Rock); WriteSlots(w, pair.Value); }
             w.Write(d.BiomeSlots.Count);
             foreach (var pair in d.BiomeSlots.OrderBy(p => p.Key)) { w.Write(pair.Key); WriteSlots(w, pair.Value); }
+            w.Write(d.MainCovers.Count);
+            foreach (var pair in d.MainCovers.OrderBy(p => p.Key)) { w.Write(pair.Key); w.Write((byte)pair.Value); }
             var grid = d.Regions;
             w.Write(grid != null);
-            if (grid == null) return;
+            if (grid != null) WriteRegions(w, d, grid);
+            foreach (var value in d.Rules.ToArray()) w.Write(value);
+        }
+
+        private static void WriteRegions(BinaryWriter w, TerrainTextureDocument d, BiomeRegionGrid grid)
+        {
             w.Write(grid.MinX); w.Write(grid.MinZ); w.Write(grid.WorldWidth); w.Write(grid.WorldDepth);
             w.Write(grid.Width); w.Write(grid.Depth); w.Write(grid.MinRegionKm2);
             var labels = grid.CopyLabels();
@@ -147,8 +155,9 @@ namespace Game.Editor.WorldEditorV2.Data
             var format = r.ReadInt32();
             if (format == 1 || format == 2)
                 throw new InvalidDataException("These texture assignments use TerrainLayers, which terrain materials replace. Discard them and assign terrain materials.");
-            if (format != FORMAT || r.ReadString() != sourceKey)
+            if (format != LEGACY_FORMAT && format != FORMAT || r.ReadString() != sourceKey)
                 throw new InvalidDataException("Terrain texture source or format differs.");
+            var coverSlots = format == LEGACY_FORMAT ? LEGACY_GROUND_COVERS : TerrainTextureDocument.GROUND_COVERS;
             var document = new TerrainTextureDocument(sourceKey);
             var rockCount = r.ReadInt32();
             if (rockCount < 0) throw new InvalidDataException("Invalid rock assignment count.");
@@ -175,8 +184,19 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < biomeCount; i++)
             {
                 var biome = r.ReadUInt16();
-                var slots = ReadSlots(r, TerrainTextureDocument.GROUND_COVERS);
+                var slots = ReadSlots(r, coverSlots);
                 if (!SetAll(slots, (slot, variants) => document.SetBiomeSlot(biome, (TerrainTextureDocument.GroundCover)slot, variants))) throw new InvalidDataException("Invalid biome assignment.");
+            }
+            if (format == FORMAT)
+            {
+                var mainCoverCount = r.ReadInt32();
+                if (mainCoverCount < 0) throw new InvalidDataException("Invalid main cover count.");
+                for (var i = 0; i < mainCoverCount; i++)
+                {
+                    var biome = r.ReadUInt16();
+                    if (document.MainCovers.ContainsKey(biome)) throw new InvalidDataException("Duplicate main cover.");
+                    document.RestoreMainCover(biome, (TerrainTextureDocument.GroundCover)r.ReadByte());
+                }
             }
             if (r.ReadBoolean())
             {
@@ -199,9 +219,15 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var i = 0; i < regionSetCount; i++)
                 {
                     var region = r.ReadUInt16();
-                    var slots = ReadSlots(r, TerrainTextureDocument.GROUND_COVERS);
+                    var slots = ReadSlots(r, coverSlots);
                     if (!SetAll(slots, (slot, variants) => document.SetRegionSlot(region, (TerrainTextureDocument.GroundCover)slot, variants))) throw new InvalidDataException("Invalid region assignment.");
                 }
+            }
+            if (format == FORMAT)
+            {
+                var values = new float[TerrainTextureDocument.PaintRules.COUNT];
+                for (var i = 0; i < values.Length; i++) values[i] = r.ReadSingle();
+                document.SetRules(new TerrainTextureDocument.PaintRules(values));
             }
             document.ResetVersion();
             return document;

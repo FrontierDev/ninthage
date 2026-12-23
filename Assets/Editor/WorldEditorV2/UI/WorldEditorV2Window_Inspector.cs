@@ -126,6 +126,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         var page = GUILayout.Toolbar(_texturePage, TEXTURE_PAGES, GUILayout.Width(width));
                         if (page != _texturePage)
                         {
+                            ReleaseTexturePaint();
                             _texturePage = page;
                             _textureMapPage = page;
                             ResetInspectorScroll();
