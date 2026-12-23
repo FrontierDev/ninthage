@@ -4,6 +4,7 @@ using UnityEngine.Rendering;
 namespace Game.Client.Rendering
 {
     /// <summary>Binds one terrain tile's baked paint maps and holds the shared paint globals while it is enabled.</summary>
+    [ExecuteAlways]
     [DisallowMultipleComponent]
     [RequireComponent(typeof(Terrain))]
     public sealed class TerrainTilePaint : MonoBehaviour
@@ -24,15 +25,22 @@ namespace Game.Client.Rendering
 
         private void OnEnable()
         {
-            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null || _tables == null) return;
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) return;
+            var terrain = GetComponent<Terrain>();
+            if (terrain.materialTemplate == null || _fields == null || _ids == null || _tables == null) return;
             TerrainPaintGlobals.Acquire(_tables);
             _acquired = true;
+            BindBlock(terrain);
+        }
+
+        private void BindBlock(Terrain terrain)
+        {
             _block ??= new MaterialPropertyBlock();
             _block.SetTexture(FIELDS, _fields);
             _block.SetTexture(IDS, _ids);
             _block.SetVector(ORIGIN, _origin);
             _block.SetVector(ID_ORIGIN, _idOrigin);
-            GetComponent<Terrain>().SetSplatMaterialPropertyBlock(_block);
+            terrain.SetSplatMaterialPropertyBlock(_block);
         }
 
         private void OnDisable()
@@ -43,6 +51,12 @@ namespace Game.Client.Rendering
         }
 
 #if UNITY_EDITOR
+        // Reassigning the maps in the Inspector updates the Scene view.
+        private void OnValidate()
+        {
+            if (_acquired && isActiveAndEnabled) BindBlock(GetComponent<Terrain>());
+        }
+
         public void EditorAssign(Texture2D fields, Texture2D ids, Vector4 origin, Vector4 idOrigin, TerrainPaintTables tables)
         {
             _fields = fields;

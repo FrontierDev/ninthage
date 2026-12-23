@@ -11,6 +11,7 @@
 TEXTURE2D_ARRAY(_NATerrainAlbedoHeight);     // albedo RGB (sRGB), height A
 TEXTURE2D_ARRAY(_NATerrainNormalSurface);    // normal X R, normal Y G, smoothness B, AO A (linear)
 SAMPLER(sampler_NATerrainAlbedoHeight);
+SAMPLER(sampler_NATerrainNormalSurface);
 StructuredBuffer<float4> _NATerrainMaterialProps;   // [2m] = (1 / tileSize, normalStrength, metallic, heightContrast), [2m + 1] = (tintVariation, 0, 0, 0)
 float4 _NAWorldOffset;                       // the floating origin: absolute position = positionWS + xyz
 
@@ -90,7 +91,7 @@ NATerrainLayer NASampleTerrainLayer(uint id, float3 positionWS, float2 absoluteX
 
     float2 topUV = p.xz * t;
     float2 topDX = dpdx.xz * t, topDY = dpdy.xz * t;
-    float4 normalSurfaceTop = SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainNormalSurface, sampler_NATerrainAlbedoHeight, topUV, id, topDX, topDY);
+    float4 normalSurfaceTop = SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainNormalSurface, sampler_NATerrainNormalSurface, topUV, id, topDX, topDY);
     float3 normal = topWeight * NAWhiteoutY(NAUnpackArrayNormal(normalSurfaceTop, props.y), n);
     float smoothness = topWeight * normalSurfaceTop.b;
     float occlusion = topWeight * normalSurfaceTop.a;
@@ -102,7 +103,7 @@ NATerrainLayer NASampleTerrainLayer(uint id, float3 positionWS, float2 absoluteX
     {
         float2 sideUV = (sideIsX ? p.zy : p.xy) * t;
         float2 sideDX = (sideIsX ? dpdx.zy : dpdx.xy) * t, sideDY = (sideIsX ? dpdy.zy : dpdy.xy) * t;
-        float4 normalSurfaceSide = SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainNormalSurface, sampler_NATerrainAlbedoHeight, sideUV, id, sideDX, sideDY);
+        float4 normalSurfaceSide = SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainNormalSurface, sampler_NATerrainNormalSurface, sideUV, id, sideDX, sideDY);
         float3 sideNormal = NAUnpackArrayNormal(normalSurfaceSide, props.y);
         normal += sideWeight * (sideIsX ? NAWhiteoutX(sideNormal, n) : NAWhiteoutZ(sideNormal, n));
         smoothness += sideWeight * normalSurfaceSide.b;
