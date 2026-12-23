@@ -58,14 +58,14 @@ namespace Game.Editor.WorldEditorV2.UI
         private float _minHeight, _maxHeight = 100f, _seaLevel, _contourInterval;
         private Rect _viewportRect;
 
-        private enum PipelineStage { Import = 0, Align = 1, Reconstruct = 2, TerrainFeatures = 3, Hydrology = 4, Erosion = 5, Refinement = 6, Final = 7, Geology = 8, Zones = 9 }
+        private enum PipelineStage { Import = 0, Align = 1, Reconstruct = 2, TerrainFeatures = 3, Hydrology = 4, Erosion = 5, Refinement = 6, Final = 7, Geology = 8, Zones = 9, Texturing = 10 }
         private enum StageState { Required, Ready, Complete, Locked, NotImplemented }
         private static readonly PipelineStage[] STAGE_ORDER = { PipelineStage.Import, PipelineStage.Geology, PipelineStage.Align, PipelineStage.Reconstruct,
-            PipelineStage.TerrainFeatures, PipelineStage.Hydrology, PipelineStage.Refinement, PipelineStage.Erosion, PipelineStage.Zones, PipelineStage.Final };
+            PipelineStage.TerrainFeatures, PipelineStage.Hydrology, PipelineStage.Refinement, PipelineStage.Erosion, PipelineStage.Zones, PipelineStage.Texturing, PipelineStage.Final };
 
         private static readonly string[] STAGE_NAMES =
         {
-            "Import", "Align fields", "Reconstruct", "Terrain features", "Hydrology", "Multiscale erosion", "Geometric refinement", "Final heightfield", "Geology", "Zones"
+            "Import", "Align fields", "Reconstruct", "Terrain features", "Hydrology", "Multiscale erosion", "Geometric refinement", "Final heightfield", "Geology", "Zones", "Texturing"
         };
         private static readonly string[] STAGE_DESCRIPTIONS =
         {
@@ -78,7 +78,8 @@ namespace Game.Editor.WorldEditorV2.UI
             "Apply bounded geometric refinement to the complete native terrace reconstruction.",
             "Inspect and approve the resulting heightfield, including eventual player-scale 3D preview.",
             "Generate and save subsurface geological provinces from the imported elevation raster before coastline conditioning.",
-            "Author gameplay zones and subzones, with music and environment profile IDs, on a painted raster saved independently of erosion."
+            "Author gameplay zones and subzones, with music and environment profile IDs, on a painted raster saved independently of erosion.",
+            "Assign terrain layers (albedo, normal and mask maps) to geology and biome regions. Authoring only; terrain is not painted yet."
         };
         [SerializeField] private PipelineStage _selectedStage;
         private bool ImportComplete => _provider != null && _mask != null;
@@ -103,6 +104,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Zones: return !EdenCurrent ? StageState.Locked : _zoneBlocked ? StageState.Required
                     : _zoneDocument == null ? StageState.Locked
                     : _zoneSaved && _zoneDocument.Zones.Count > 0 ? StageState.Complete : StageState.Ready;
+                case PipelineStage.Texturing: return !GeologySaved || !EnvironmentSaved || !EdenCurrent ? StageState.Locked
+                    : _textureBlocked ? StageState.Required
+                    : _textureDocument == null ? StageState.Locked
+                    : _textureSaved && !TextureDirty && _textureDocument.Sets.Count > 0 ? StageState.Complete : StageState.Ready;
                 default: return StageState.Locked;
             }
         }
@@ -219,6 +224,7 @@ namespace Game.Editor.WorldEditorV2.UI
             SaveCheckpointView();
             ReleaseGeology();
             ReleaseZones();
+            ReleaseTextures();
             ReleaseEnvironment();
             ReleaseTerrainFeatures();
             ReleaseMask();
@@ -252,6 +258,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 OpenEnvironment();
                 OpenGeology();
                 OpenZones();
+                OpenTextures();
                 OpenPipelineCheckpoints();
             }
             catch (Exception exception) { _error = exception.Message; }
@@ -643,7 +650,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var collapsed = width < 760f;
             var stacked = width < 560f;
             var inspectorWidth = stacked ? Mathf.Max(1f, width - 8f)
-                : (TerrainFeatureStage || HydrologyStage || EnvironmentStage || RefinementStage || ErosionStage || GeologyStage || ZoneStage) ? (compact ? 300f : 380f)
+                : (TerrainFeatureStage || HydrologyStage || EnvironmentStage || RefinementStage || ErosionStage || GeologyStage || ZoneStage || TextureStage) ? (compact ? 300f : 380f)
                 : compact ? 280f : 320f;
             if (collapsed)
             {
@@ -695,7 +702,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         HydrologyStage && ShowingMorphology ? MorphologyOverlay
                             : HydrologyStage && ShowingValleys ? ValleyOverlay
                             : _selectedStage == PipelineStage.Align && _showAlignedMask ? _alignedMaskOverlay : null,
-                        GeologyStage ? GeologyMapPreview : ZoneStage ? ZoneBasePreview : ErosionStage ? EdenMapPreview
+                        GeologyStage ? GeologyMapPreview : TextureStage ? ZoneBasePreview : ZoneStage ? ZoneBasePreview : ErosionStage ? EdenMapPreview
                             : RefinementStage ? RefinementMapPreview
                             : EnvironmentStage ? EnvironmentMapPreview
                             : HydrologyStage ? HydrologyMapPreview
@@ -710,12 +717,13 @@ namespace Game.Editor.WorldEditorV2.UI
                         HydrologyStage && ShowingMorphology && _showMorphologyAxes && ValleysCurrent ? _valleyOverlay
                             : ShowingCoastProfiles && !_paintPreferences ? _coastProfileOverlay : null,
                         CoastProfileStage && (_paintPreferences || _showPreferences) ? _preferenceOverlay
-                        : ZoneStage && _showZones ? _zoneOverlay : null,
+                        : ZoneStage && _showZones ? _zoneOverlay : TextureStage && _showTextureOverlay ? _textureOverlay : null,
                         ZoneStage ? (ZonePaintReady ? (Action<double, double>)PaintZone : null)
                         : CoastProfileStage && _paintPreferences && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode
                             ? (Action<double, double>)PaintCoastalPreference : null,
                         ZoneStage ? _zoneBrushRadius : _preferenceRadius,
-                        ZoneStage && !ZonePaintTool ? (Action<double, double, double>)ZoneMapClick
+                        TextureStage ? (TextureClickReady ? (Action<double, double, double>)TextureMapClick : null)
+                            : ZoneStage && !ZonePaintTool ? (Action<double, double, double>)ZoneMapClick
                             : GeologyStage && (_showGeologyStructure ? StructureCurrent : GeologyPreviewCurrent) && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode && _inspectorTab == 0
                             ? (Action<double, double, double>)GeologyClick
                             : ErosionStage && EdenParentKey != null && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode && _inspectorTab == 0
@@ -728,13 +736,14 @@ namespace Game.Editor.WorldEditorV2.UI
                                 ? (Action<double, double, double>)FeatureProfileClick
                                 : CanEditTerrainFeatures && _showTerrainFeatures && _inspectorTab == 0
                                     ? (Action<double, double, double>)FeatureMapClick : null,
-                        ZoneStage ? (Action<Func<double, double, Vector2>>)DrawZoneOverlay
+                        TextureStage ? (Action<Func<double, double, Vector2>>)DrawTextureOverlay
+                            : ZoneStage ? (Action<Func<double, double, Vector2>>)DrawZoneOverlay
                             : GeologyStage ? (Action<Func<double, double, Vector2>>)DrawGeologyOverlay
                             : EnvironmentStage ? (Action<Func<double, double, Vector2>>)DrawEnvironmentOverlay
                             : HydrologyStage ? (Action<Func<double, double, Vector2>>)DrawHydrologyOverlay
                             : TerrainFeatureStage
                                 ? (Action<Func<double, double, Vector2>>)DrawFeatureInspectionOverlay : null,
-                        ShowingRunoffMap || ShowingValleys || ShowingMorphology || GeologyStage || ZoneStage ? null : InventoryRegionalPreview, _inventoryRegionBounds)) Repaint();
+                        ShowingRunoffMap || ShowingValleys || ShowingMorphology || GeologyStage || ZoneStage || TextureStage ? null : InventoryRegionalPreview, _inventoryRegionBounds)) Repaint();
                 }
                 catch (Exception exception) { _error = exception.Message; }
             }
@@ -823,6 +832,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawSidebarMarker(_zoneSaved && !ZoneDirty ? complete : needed,
                     _zoneDocument.Zones.Count == 0 ? "Zones: None authored" : ZoneDirty ? "Zones: Unsaved changes"
                     : _zoneSaved ? "Zones: Saved" : "Zones: Not saved", width);
+            if (_textureDocument != null && GeologySaved && EnvironmentSaved && EdenCurrent)
+                DrawSidebarMarker(_textureSaved && !TextureDirty ? complete : needed,
+                    TextureDirty ? "Textures: Unsaved changes" : _textureSaved ? "Textures: Saved" : "Textures: Not saved", width);
             GUILayout.Space(12f);
             DrawSidebarHeading("Map navigation", width);
             using (new EditorGUI.DisabledScope(_viewport == null || IsBusy))

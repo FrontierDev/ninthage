@@ -167,12 +167,14 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void SyncZoneUnsaved()
         {
-            if (hasUnsavedChanges != ZoneDirty) hasUnsavedChanges = ZoneDirty;
+            var dirty = ZoneDirty || TextureDirty;
+            if (hasUnsavedChanges != dirty) hasUnsavedChanges = dirty;
         }
 
         public override void SaveChanges()
         {
             SaveZones();
+            SaveTextures();
             base.SaveChanges();
         }
 
