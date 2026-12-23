@@ -40,6 +40,21 @@ namespace Game.Editor.WorldEditorV2.Data
         internal float HeightContrast => _heightContrast;
         internal float TintVariation => _tintVariation;
 
+#if UNITY_EDITOR
+        // Sets only the map fields; every value keeps its current value.
+        internal void EditorAssignMaps(Texture2D albedo, Texture2D normal, NormalConvention convention,
+                                       Texture2D surface, SurfaceMapKind surfaceKind, Texture2D occlusion, Texture2D height)
+        {
+            _albedo = albedo;
+            _normal = normal;
+            _normalConvention = convention;
+            _surface = surface;
+            _surfaceKind = surfaceKind;
+            _occlusion = occlusion;
+            _height = height;
+        }
+#endif
+
         // Protects values edited in YAML.
         private void OnValidate()
         {
