@@ -34,6 +34,10 @@ namespace Game.Editor.WorldEditorV2.UI
         private ZoneDocument _zoneLockDocument;
         private int _zoneLockVersion = -1, _zoneLockCount;
         private bool _zoneEstimatePending;
+        private bool _showZoneSolverSettings, _showZoneReport, _showZoneLegend = true;
+        private Vector2 _zoneListScroll, _subzoneListScroll, _zoneLegendScroll;
+        private string _zoneFilter = "";
+        private int _zoneGenerateMode;
         private ZoneSolver _zoneSolver;
         private ZoneSolver.Result _zoneEstimate;
         private ZoneSolver.Settings _zoneSolverSettings = ZoneSolver.Settings.Default;
@@ -76,6 +80,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 _zoneSaved = saved != null;
                 _zoneDocument = saved ?? new ZoneDocument(_provider.Definition, key);
                 _zoneSavedVersion = _zoneDocument.Version;
+                _zoneGenerateMode = HasZonePainting(_zoneDocument) ? 1 : 0;
             }
             catch (Exception exception)
             {
@@ -610,16 +615,45 @@ namespace Game.Editor.WorldEditorV2.UI
             _viewport?.CancelInteraction();
         }
 
-        private void DrawZoneToolButton(string label, ZoneTool tool, bool enabled = true)
+        private bool ZoneButtonRow(string left, bool leftEnabled, string right, bool rightEnabled, out bool rightPressed)
         {
-            var armed = _zoneTool == tool;
-            using (new EditorGUI.DisabledScope(!enabled))
+            var width = (_inspectorContentWidth - 4f) / 2f;
+            bool leftPressed;
+            EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
+            using (new EditorGUI.DisabledScope(!leftEnabled)) leftPressed = GUILayout.Button(left, GUILayout.Width(width));
+            GUILayout.Space(4f);
+            using (new EditorGUI.DisabledScope(!rightEnabled)) rightPressed = GUILayout.Button(right, GUILayout.Width(width));
+            EditorGUILayout.EndHorizontal();
+            return leftPressed;
+        }
+
+        private void DrawZoneToolRow(params (string Label, ZoneTool Tool, bool Enabled)[] tools)
+        {
+            var width = (_inspectorContentWidth - 4f * (tools.Length - 1)) / tools.Length;
+            EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
+            for (var i = 0; i < tools.Length; i++)
             {
-                var on = GUILayout.Toggle(armed, label, "Button", GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
-                if (on == armed) return;
-                _zoneTool = on ? tool : ZoneTool.None;
-                _viewport?.CancelInteraction();
+                if (i > 0) GUILayout.Space(4f);
+                var armed = _zoneTool == tools[i].Tool;
+                using (new EditorGUI.DisabledScope(!tools[i].Enabled))
+                {
+                    var on = GUILayout.Toggle(armed, tools[i].Label, "Button", GUILayout.Width(width));
+                    if (on == armed) continue;
+                    _zoneTool = on ? tools[i].Tool : ZoneTool.None;
+                    _viewport?.CancelInteraction();
+                }
             }
+            EditorGUILayout.EndHorizontal();
+        }
+
+        private void DrawZoneToolButton(string label, ZoneTool tool, bool enabled = true)
+            => DrawZoneToolRow((label, tool, enabled));
+
+        private bool ZoneFoldout(ref bool open, string label)
+        {
+            var rect = GUILayoutUtility.GetRect(_inspectorContentWidth, EditorGUIUtility.singleLineHeight, GUILayout.ExpandWidth(false));
+            open = EditorGUI.Foldout(rect, open, label, true);
+            return open;
         }
 
         private string ZoneToolCaption(ZoneDocument document)
@@ -650,6 +684,12 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void DrawZoneControls()
         {
+            var keyEvent = Event.current;
+            if (keyEvent.type == EventType.KeyDown && keyEvent.keyCode == KeyCode.Escape && _zoneTool != ZoneTool.None)
+            {
+                DisarmZoneTool();
+                keyEvent.Use();
+            }
             if (_zoneBlocked)
             {
                 HydrologyCaption("The saved zone document could not be opened. Saving is disabled.");
@@ -677,41 +717,134 @@ namespace Game.Editor.WorldEditorV2.UI
 
             using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
             {
-                HydrologyCaption(ZoneToolCaption(document));
+                if (DrawZoneDocumentBar(document)) return;
                 if (_zonePage == 0) DrawZonesPage(document);
                 else if (_zonePage == 1) DrawSubzonesPage(document);
                 else DrawZoneReviewPage(document);
             }
         }
 
+        // Save state, Save / Revert, the active tool and the last status, on every page. Returns true after a revert.
+        private bool DrawZoneDocumentBar(ZoneDocument document)
+        {
+            const float button = 64f;
+            var reverted = false;
+            EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
+            GUILayout.Label(ZoneDirty ? "Unsaved changes" : _zoneSaved ? "Saved" : "Not yet saved",
+                GUILayout.Width(Mathf.Max(40f, _inspectorContentWidth - 2f * button - 8f)));
+            using (new EditorGUI.DisabledScope(!ZoneDirty))
+            {
+                if (GUILayout.Button("Save", EditorStyles.miniButton, GUILayout.Width(button))) SaveZones();
+                if (GUILayout.Button("Revert", EditorStyles.miniButton, GUILayout.Width(button))
+                    && EditorUtility.DisplayDialog("Revert zones", "Discard unsaved zone changes?", "Revert", "Cancel"))
+                {
+                    OpenZones();
+                    reverted = true;
+                }
+            }
+            EditorGUILayout.EndHorizontal();
+            if (reverted) return true;
+
+            if (_zoneTool != ZoneTool.None)
+            {
+                EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
+                EditorGUILayout.HelpBox(ZoneToolCaption(document), MessageType.None);
+                if (GUILayout.Button("Stop (Esc)", EditorStyles.miniButton, GUILayout.Width(button))) DisarmZoneTool();
+                EditorGUILayout.EndHorizontal();
+            }
+            else HydrologyCaption("Click a marker on the map to select its zone.");
+            if (!string.IsNullOrEmpty(_zoneStatus) && !ZoneDirty) HydrologyCaption(_zoneStatus);
+            return false;
+        }
+
+        private static bool HasZonePainting(ZoneDocument document)
+        {
+            foreach (var node in document.Nodes)
+                if (node.r != 0) return true;
+            return false;
+        }
+
         private void DrawZonesPage(ZoneDocument document)
         {
             RefreshZoneCounts(document);
-            DrawInspectorHeading("1. Zones");
-            if (_zoneAreaStyle == null) _zoneAreaStyle = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleRight };
-            const float swatch = 16f, area = 84f, gap = 12f;
-            var nameWidth = Mathf.Max(40f, _inspectorContentWidth - swatch - area - gap);
-            if (document.Zones.Count == 0) HydrologyCaption("No zones yet.");
-            foreach (var zone in document.Zones)
+            DrawInspectorHeading("1. Start");
+            var half = (_inspectorContentWidth - 4f) / 2f;
+            bool import;
+            EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
+            using (new EditorGUI.DisabledScope(IsBusy || AppliedEnvironment == null))
+                import = GUILayout.Button("Import Azgaar states…", GUILayout.Width(half));
+            GUILayout.Space(4f);
+            var addArmed = _zoneTool == ZoneTool.PlaceZone;
+            using (new EditorGUI.DisabledScope(document.Zones.Count >= ZoneDocument.MAX_ID))
             {
-                long nodes = 0;
+                var addOn = GUILayout.Toggle(addArmed, "Add zone on map", "Button", GUILayout.Width(half));
+                if (addOn != addArmed)
+                {
+                    _zoneTool = addOn ? ZoneTool.PlaceZone : ZoneTool.None;
+                    _viewport?.CancelInteraction();
+                }
+            }
+            EditorGUILayout.EndHorizontal();
+            if (import) ImportAzgaarStates();
+            if (AppliedEnvironment == null) HydrologyCaption("Import the Azgaar environment (Import stage, step 3) to import states.");
+            else if (document.Zones.Count == 0)
+                HydrologyCaption("Import states from Azgaar (markers on capitals, optionally their borders), or click the map to add zones one by one.");
+
+            DrawInspectorHeading("2. Zones");
+            if (_zoneAreaStyle == null) _zoneAreaStyle = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleRight };
+            var filtering = document.Zones.Count > 12;
+            if (filtering)
+            {
+                HydrologyCaption("Filter");
+                _zoneFilter = EditorGUILayout.TextField(_zoneFilter ?? "", GUILayout.Width(_inspectorContentWidth));
+            }
+            var filter = filtering ? _zoneFilter.Trim() : "";
+            var rows = new List<ZoneDocument.Zone>();
+            foreach (var zone in document.Zones)
+                if (filter.Length == 0 || zone.Name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0) rows.Add(zone);
+            if (rows.Count == 0) HydrologyCaption(document.Zones.Count == 0 ? "No zones yet." : "No zone matches the filter.");
+            else
+            {
+                var totals = new long[256];
                 if (_zoneCounts != null)
-                    foreach (var pair in _zoneCounts)
-                        if (pair.Key / 256 == zone.ID) nodes += pair.Value;
-                EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
-                DrawZoneSwatch(zone.ID, 0);
-                var on = GUILayout.Toggle(_zoneSelected == zone.ID, zone.Name, "Button", GUILayout.Width(nameWidth));
-                if (on && _zoneSelected != zone.ID) { _zoneSelected = zone.ID; _zoneSelectedSub = 0; }
-                GUILayout.Label(zone.Placed ? ZoneArea(nodes, document) : "Not placed", _zoneAreaStyle, GUILayout.Width(area));
-                EditorGUILayout.EndHorizontal();
+                    foreach (var pair in _zoneCounts) totals[pair.Key / 256] += pair.Value;
+                const float swatch = 16f, area = 84f, gap = 12f, scrollbar = 18f;
+                var nameWidth = Mathf.Max(40f, _inspectorContentWidth - scrollbar - swatch - area - gap);
+                _zoneListScroll = EditorGUILayout.BeginScrollView(_zoneListScroll, GUILayout.Width(_inspectorContentWidth),
+                    GUILayout.Height(Mathf.Min(rows.Count, 10) * 20f + 4f));
+                foreach (var zone in rows)
+                {
+                    EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth - scrollbar), GUILayout.ExpandWidth(false));
+                    DrawZoneSwatch(zone.ID, 0);
+                    var on = GUILayout.Toggle(_zoneSelected == zone.ID, zone.Name, "Button", GUILayout.Width(nameWidth));
+                    if (on && _zoneSelected != zone.ID) { _zoneSelected = zone.ID; _zoneSelectedSub = 0; }
+                    GUILayout.Label(zone.Placed ? ZoneArea(totals[zone.ID], document) : "Not placed", _zoneAreaStyle, GUILayout.Width(area));
+                    EditorGUILayout.EndHorizontal();
+                }
+                EditorGUILayout.EndScrollView();
             }
 
             var selected = document.FindZone(_zoneSelected);
-            DrawZoneToolButton("Add zone on map", ZoneTool.PlaceZone, document.Zones.Count < ZoneDocument.MAX_ID);
-            DrawZoneToolButton("Move marker", ZoneTool.MoveMarker, selected != null);
-            using (new EditorGUI.DisabledScope(selected == null))
-                if (HydrologyButton("Delete zone") && EditorUtility.DisplayDialog("Delete zone",
-                    "Delete this zone, its subzones and all painting that uses them?", "Delete", "Cancel"))
+            if (selected == null) HydrologyCaption("Select a zone in the list or click its marker.");
+            else
+            {
+                var delete = false;
+                var outer = _inspectorContentWidth;
+                EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.Width(outer));
+                _inspectorContentWidth = outer - 14f;
+                HydrologyCaption("Name");
+                var name = EditorGUILayout.DelayedTextField(selected.Name, GUILayout.Width(_inspectorContentWidth));
+                if (name != selected.Name) document.Rename(selected, name);
+                var priority = HydrologySlider("Priority", selected.Priority, 0f, ZoneDocument.MAX_PRIORITY);
+                if (priority != selected.Priority) { document.SetPriority(selected, priority); DiscardZoneEstimate(); }
+                HydrologyCaption("Higher priority pushes this zone's borders into its neighbours. 0 is neutral.");
+                DrawInspectorMetric("Marker", selected.Placed ? $"{selected.MarkerX:F0}, {selected.MarkerZ:F0}" : "Not placed");
+                DrawZoneToolRow(("Move marker", ZoneTool.MoveMarker, true), ("Paint", ZoneTool.PaintZone, true));
+                delete = HydrologyButton("Delete zone") && EditorUtility.DisplayDialog("Delete zone",
+                    "Delete this zone, its subzones and all painting that uses them?", "Delete", "Cancel");
+                _inspectorContentWidth = outer;
+                EditorGUILayout.EndVertical();
+                if (delete)
                 {
                     DisarmZoneTool();
                     document.RemoveZone(selected.ID);
@@ -720,58 +853,51 @@ namespace Game.Editor.WorldEditorV2.UI
                     _zoneSelected = _zoneSelectedSub = 0;
                     return;
                 }
-            using (new EditorGUI.DisabledScope(document.Zones.Count == 0))
-                if (HydrologyButton("Delete all zones") && EditorUtility.DisplayDialog("Delete all zones",
-                    "Delete every zone, all subzones and all painting?", "Delete all", "Cancel"))
-                {
-                    DisarmZoneTool();
-                    foreach (var id in document.Zones.Select(zone => (int)zone.ID).ToList()) document.RemoveZone(id);
-                    DiscardZoneEstimate();
-                    RefreshZoneOverlay();
-                    _zoneSelected = _zoneSelectedSub = 0;
-                    return;
-                }
-            using (new EditorGUI.DisabledScope(IsBusy || AppliedEnvironment == null))
-                if (HydrologyButton("Import Azgaar states…")) ImportAzgaarStates();
-            if (AppliedEnvironment == null) HydrologyCaption("Import the Azgaar environment (Import stage, step 3) first.");
-            HydrologyCaption("Optional. Creates a zone for each Azgaar state, or moves the zone of the same name, with its marker on the state's capital. Nothing is painted.");
-            if (selected != null)
-            {
-                HydrologyCaption("Name");
-                var name = EditorGUILayout.DelayedTextField(selected.Name, GUILayout.Width(_inspectorContentWidth));
-                if (name != selected.Name) document.Rename(selected, name);
-                var priority = HydrologySlider("Priority", selected.Priority, 0f, ZoneDocument.MAX_PRIORITY);
-                if (priority != selected.Priority) { document.SetPriority(selected, priority); DiscardZoneEstimate(); }
-                HydrologyCaption("When zones compete, a higher priority makes ground cheaper for this zone, so its border pushes into its neighbours' land. 0 is neutral.");
-                DrawInspectorMetric("Marker", selected.Placed ? $"{selected.MarkerX:F0}, {selected.MarkerZ:F0}" : "Not placed");
             }
 
-            DrawInspectorHeading("2. Estimate");
+            DrawInspectorHeading("3. Generate borders");
+            var modeChoice = GUILayout.Toolbar(_zoneGenerateMode, new[] { "From markers", "Refine current borders" },
+                GUILayout.Width(_inspectorContentWidth));
+            _zoneGenerateMode = modeChoice;
+            var refine = _zoneGenerateMode == 1;
+            HydrologyCaption(refine
+                ? "Keeps each zone's interior and moves its borders up to the search width onto the nearest ridge, summit line or cliff. Use after importing Azgaar borders or painting rough zones. Hand-edited nodes are kept."
+                : "Grows every zone from its marker; borders settle on ridges, summit lines and cliffs. Hand-edited ground is kept.");
             DrawInspectorMetric("State", _zoneEstimatePending ? "Running: " + _zoneSolver?.Phase
                 : !EdenCurrent ? "Needs erosion result"
                 : !AnyPlacedZone(document) ? "Place a zone first"
                 : ZoneSolver.AdmissionError(document) ?? (_zoneEstimate != null ? "Estimate ready — not applied" : "Ready"));
-            var barrier = HydrologySlider("Barrier weight", _zoneSolverSettings.BarrierWeight, 0f, 200f);
-            var ridge = HydrologySlider("Ridge sensitivity", _zoneSolverSettings.RidgeSensitivity, 0.5f, 2f);
-            var smoothness = HydrologySlider("Boundary smoothness", _zoneSolverSettings.Smoothness, 0f, 4f);
-            var bandKm = HydrologySlider("Border search width (km)", _zoneSolverSettings.BorderBand / 1000f, 0.25f, 8f);
-            if (barrier != _zoneSolverSettings.BarrierWeight || ridge != _zoneSolverSettings.RidgeSensitivity
-                || smoothness != _zoneSolverSettings.Smoothness || bandKm != _zoneSolverSettings.BorderBand / 1000f)
-            {
-                _zoneSolverSettings = new ZoneSolver.Settings(barrier, ridge, smoothness, bandKm * 1000f);
-                DiscardZoneEstimate();
-            }
-            using (new EditorGUI.DisabledScope(!ZoneEstimateReady || IsBusy))
-                if (HydrologyButton("Estimate zones")) StartZoneSolver();
             var refineError = ZoneSolver.AdmissionError(document, true);
-            using (new EditorGUI.DisabledScope(!ZoneEstimateReady || refineError != null || IsBusy))
-                if (HydrologyButton("Refine borders to terrain")) StartZoneSolver(true);
-            if (ZoneEstimateReady && refineError != null) HydrologyCaption(refineError);
-            HydrologyCaption("Keeps each zone's interior and moves its borders up to the search width onto the nearest ridge, summit line or cliff. Use after importing Azgaar borders or painting rough zones. Hand-edited nodes are kept.");
-            using (new EditorGUI.DisabledScope(_zoneEstimate == null || IsBusy))
+            if (refine && ZoneEstimateReady && refineError != null) HydrologyCaption(refineError);
+            using (new EditorGUI.DisabledScope(!ZoneEstimateReady || refine && refineError != null || IsBusy))
+                if (HydrologyButton(refine ? "Refine borders to terrain" : "Estimate zones")) StartZoneSolver(refine);
+
+            if (ZoneFoldout(ref _showZoneSolverSettings, "Solver settings"))
             {
-                if (HydrologyButton("Apply estimate")) ApplyZoneEstimate();
-                if (HydrologyButton("Discard estimate")) DiscardZoneEstimate();
+                var barrier = HydrologySlider("Barrier weight", _zoneSolverSettings.BarrierWeight, 0f, 200f);
+                var ridge = HydrologySlider("Ridge sensitivity", _zoneSolverSettings.RidgeSensitivity, 0.5f, 2f);
+                var smoothness = HydrologySlider("Boundary smoothness", _zoneSolverSettings.Smoothness, 0f, 4f);
+                var bandKm = _zoneSolverSettings.BorderBand / 1000f;
+                if (refine) bandKm = HydrologySlider("Border search width (km)", bandKm, 0.25f, 8f);
+                if (barrier != _zoneSolverSettings.BarrierWeight || ridge != _zoneSolverSettings.RidgeSensitivity
+                    || smoothness != _zoneSolverSettings.Smoothness || bandKm != _zoneSolverSettings.BorderBand / 1000f)
+                {
+                    _zoneSolverSettings = new ZoneSolver.Settings(barrier, ridge, smoothness, bandKm * 1000f);
+                    DiscardZoneEstimate();
+                }
+                if (HydrologyButton("Reset to defaults"))
+                {
+                    _zoneSolverSettings = ZoneSolver.Settings.Default;
+                    DiscardZoneEstimate();
+                }
+            }
+
+            if (_zoneEstimate != null)
+            {
+                EditorGUILayout.HelpBox("Previewing estimate. Not applied yet.", MessageType.Info);
+                var apply = ZoneButtonRow("Apply estimate", !IsBusy, "Discard", !IsBusy, out var discard);
+                if (apply) ApplyZoneEstimate();
+                else if (discard) DiscardZoneEstimate();
             }
             if (_zoneEstimate != null)
             {
@@ -779,17 +905,20 @@ namespace Game.Editor.WorldEditorV2.UI
                     + (_zoneEstimate.Converged ? "converged" : "stopped at the cap, not fully converged"));
                 foreach (var report in _zoneEstimate.Reports)
                 {
-                    var zone = document.FindZone(report.ZoneID);
-                    var km2 = $"{report.Nodes * document.SpacingX * document.SpacingZ / 1000000d:F2} km²";
-                    var status = !report.Valid ? "Invalid: no land near marker" : report.Snapped ? "Moved to nearest land" : null;
-                    DrawInspectorMetric(zone?.Name, status == null ? km2 : $"{km2} — {status}");
+                    if (report.Valid && !report.Snapped) continue;
+                    DrawInspectorMetric("⚠ " + document.FindZone(report.ZoneID)?.Name,
+                        !report.Valid ? "Invalid: no land near marker" : "Moved to nearest land");
                 }
+                if (ZoneFoldout(ref _showZoneReport, $"Zone areas ({_zoneEstimate.Reports.Count})"))
+                    foreach (var report in _zoneEstimate.Reports)
+                        DrawInspectorMetric(document.FindZone(report.ZoneID)?.Name,
+                            $"{report.Nodes * document.SpacingX * document.SpacingZ / 1000000d:F2} km²");
             }
 
-            DrawInspectorHeading("3. Refine boundaries");
-            HydrologyCaption("Fix edges by hand. Hand-edited ground is kept when you estimate again.");
-            DrawZoneToolButton("Paint zone", ZoneTool.PaintZone);
-            DrawZoneToolButton("Erase", ZoneTool.EraseZone);
+            DrawInspectorHeading("4. Fine-tune by hand");
+            HydrologyCaption("Paint or erase to correct borders. Hand-edited ground is kept by every later estimate or refine.");
+            DrawZoneToolRow(("Paint zone", ZoneTool.PaintZone, selected != null), ("Erase", ZoneTool.EraseZone, true));
+            if (selected == null) HydrologyCaption("Select a zone to paint it.");
             _zoneBrushRadius = HydrologySlider("Brush radius (m)", _zoneBrushRadius, 32f, 8192f);
             if (GUIUtility.hotControl == 0 && (!ReferenceEquals(_zoneLockDocument, document) || _zoneLockVersion != document.Version))
             {
@@ -798,10 +927,6 @@ namespace Game.Editor.WorldEditorV2.UI
                 foreach (var value in document.Locks) _zoneLockCount += value;
             }
             DrawInspectorMetric("Hand-edited nodes", $"{_zoneLockCount:N0}");
-            if (HydrologyButton("Clear hand-edit locks")
-                && EditorUtility.DisplayDialog("Clear hand-edit locks", "Allow later estimates to overwrite hand-set nodes?", "Clear", "Cancel")
-                && document.ClearLocks())
-                RefreshZoneOverlay();
         }
 
         private void DrawSubzonesPage(ZoneDocument document)
@@ -824,30 +949,56 @@ namespace Game.Editor.WorldEditorV2.UI
             var zone = document.FindZone(_zoneSelected);
 
             DrawInspectorHeading("1. Subzones");
-            const float swatch = 16f, field = 36f, select = 24f, delete = 22f, gap = 24f;
-            var nameWidth = Mathf.Max(40f, _inspectorContentWidth - swatch - 2f * field - select - delete - gap);
+            const float swatch = 16f, field = 36f, paint = 40f, delete = 22f, gap = 28f, scrollbar = 18f;
+            var nameWidth = Mathf.Max(40f, _inspectorContentWidth - scrollbar - swatch - 2f * field - paint - delete - gap);
             EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
             GUILayout.Space(swatch + 4f);
             GUILayout.Label("Name", EditorStyles.miniLabel, GUILayout.Width(nameWidth));
             GUILayout.Label("Music", EditorStyles.miniLabel, GUILayout.Width(field));
             GUILayout.Label("Env", EditorStyles.miniLabel, GUILayout.Width(field));
             EditorGUILayout.EndHorizontal();
-            var removeSubzone = 0;
+            var count = 0;
             foreach (var subzone in document.Subzones)
+                if (subzone.ZoneID == zone.ID) count++;
+            if (count == 0) HydrologyCaption("No subzones yet.");
+            var removeSubzone = 0;
+            if (count > 0)
             {
-                if (subzone.ZoneID != zone.ID) continue;
-                EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
-                DrawZoneSwatch(subzone.ZoneID, subzone.ID);
-                var name = EditorGUILayout.DelayedTextField(subzone.Name, GUILayout.Width(nameWidth));
-                if (name != subzone.Name) document.Rename(subzone, name);
-                var music = EditorGUILayout.IntField(subzone.MusicID, GUILayout.Width(field));
-                if (music != subzone.MusicID) document.SetMusic(subzone, music);
-                var environment = EditorGUILayout.IntField(subzone.EnvironmentID, GUILayout.Width(field));
-                if (environment != subzone.EnvironmentID) document.SetEnvironment(subzone, environment);
-                var on = GUILayout.Toggle(_zoneSelectedSub == subzone.ID, "●", "Button", GUILayout.Width(select));
-                if (on && _zoneSelectedSub != subzone.ID) _zoneSelectedSub = subzone.ID;
-                if (GUILayout.Button("X", GUILayout.Width(delete))) removeSubzone = subzone.ID;
-                EditorGUILayout.EndHorizontal();
+                _subzoneListScroll = EditorGUILayout.BeginScrollView(_subzoneListScroll, GUILayout.Width(_inspectorContentWidth),
+                    GUILayout.Height(Mathf.Min(count, 10) * 22f + 4f));
+                foreach (var subzone in document.Subzones)
+                {
+                    if (subzone.ZoneID != zone.ID) continue;
+                    EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth - scrollbar), GUILayout.ExpandWidth(false));
+                    var swatchRect = GUILayoutUtility.GetRect(swatch, swatch, GUILayout.Width(swatch), GUILayout.Height(swatch));
+                    if (_zoneSelectedSub == subzone.ID)
+                        EditorGUI.DrawRect(new Rect(swatchRect.x - 1f, swatchRect.y - 1f, swatchRect.width + 2f, swatchRect.height + 2f), Color.white);
+                    var colour = (Color)ZoneDocument.DisplayColour(subzone.ZoneID, subzone.ID);
+                    colour.a = 1f;
+                    EditorGUI.DrawRect(swatchRect, colour);
+                    if (Event.current.type == EventType.MouseDown && swatchRect.Contains(Event.current.mousePosition))
+                    {
+                        _zoneSelectedSub = subzone.ID;
+                        Event.current.Use();
+                    }
+                    var name = EditorGUILayout.DelayedTextField(subzone.Name, GUILayout.Width(nameWidth));
+                    if (name != subzone.Name) document.Rename(subzone, name);
+                    var music = EditorGUILayout.IntField(subzone.MusicID, GUILayout.Width(field));
+                    if (music != subzone.MusicID) document.SetMusic(subzone, music);
+                    var environment = EditorGUILayout.IntField(subzone.EnvironmentID, GUILayout.Width(field));
+                    if (environment != subzone.EnvironmentID) document.SetEnvironment(subzone, environment);
+                    var armed = _zoneTool == ZoneTool.PaintSubzone && _zoneSelectedSub == subzone.ID;
+                    var on = GUILayout.Toggle(armed, "Paint", "Button", GUILayout.Width(paint));
+                    if (on != armed)
+                    {
+                        _zoneSelectedSub = subzone.ID;
+                        _zoneTool = on ? ZoneTool.PaintSubzone : ZoneTool.None;
+                        _viewport?.CancelInteraction();
+                    }
+                    if (GUILayout.Button("✕", GUILayout.Width(delete))) removeSubzone = subzone.ID;
+                    EditorGUILayout.EndHorizontal();
+                }
+                EditorGUILayout.EndScrollView();
             }
             if (removeSubzone != 0 && EditorUtility.DisplayDialog("Delete subzone",
                 "Delete this subzone and all painting that uses it?", "Delete", "Cancel"))
@@ -864,14 +1015,13 @@ namespace Game.Editor.WorldEditorV2.UI
                 else { _zoneError = null; _zoneSelectedSub = added.ID; }
             }
 
-            DrawInspectorHeading("2. Paint subzones");
-            HydrologyCaption("Subzones are never estimated; paint them by hand.");
-            DrawZoneToolButton("Paint subzone", ZoneTool.PaintSubzone);
-            DrawZoneToolButton("Paint music ID only", ZoneTool.PaintMusic);
-            DrawZoneToolButton("Paint environment ID only", ZoneTool.PaintEnvironment);
+            DrawInspectorHeading("2. Paint");
+            DrawZoneToolRow(("Subzone", ZoneTool.PaintSubzone, document.FindSubzone(_zoneSelected, _zoneSelectedSub) != null),
+                ("Music ID", ZoneTool.PaintMusic, true), ("Environment ID", ZoneTool.PaintEnvironment, true));
             if (_zoneTool == ZoneTool.PaintMusic || _zoneTool == ZoneTool.PaintEnvironment)
                 _zoneBrushValue = HydrologyIntSlider("Value", _zoneBrushValue, 0, ZoneDocument.MAX_ID);
             _zoneBrushRadius = HydrologySlider("Brush radius (m)", _zoneBrushRadius, 32f, 8192f);
+            HydrologyCaption("Subzones are never estimated; paint them by hand.");
         }
 
         private void DrawZoneReviewPage(ZoneDocument document)
@@ -886,36 +1036,60 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (_zoneEstimate != null) RebuildZoneEstimateOverlay();
                 if (view != 4) RefreshZoneOverlay();
             }
-            if (_zoneView == 3) DrawZoneLegendRow(Color.white, "Hand-edited nodes");
-            else if (_zoneView == 4) DrawZoneLegendRow(Color.white, "Boundary strength (white = 1)");
-            else if (_zoneView == 0)
-                foreach (var zone in document.Zones) DrawZoneLegendRow(ZoneDocument.DisplayColour(zone.ID, 0), zone.Name);
-            else
+            if (ZoneFoldout(ref _showZoneLegend, "Legend"))
             {
-                var ids = new SortedSet<int>();
-                foreach (var subzone in document.Subzones)
-                    ids.Add(_zoneView == 1 ? subzone.MusicID : subzone.EnvironmentID);
-                ids.Remove(0);
-                foreach (var id in ids)
-                    DrawZoneLegendRow(ZoneDocument.DisplayColour(id, 0), (_zoneView == 1 ? "Music ID " : "Environment ID ") + id);
+                var legend = new List<(Color Colour, string Label)>();
+                if (_zoneView == 3) legend.Add((Color.white, "Hand-edited nodes"));
+                else if (_zoneView == 4) legend.Add((Color.white, "Boundary strength (white = 1)"));
+                else if (_zoneView == 0)
+                    foreach (var zone in document.Zones) legend.Add((ZoneDocument.DisplayColour(zone.ID, 0), zone.Name));
+                else
+                {
+                    var ids = new SortedSet<int>();
+                    foreach (var subzone in document.Subzones)
+                        ids.Add(_zoneView == 1 ? subzone.MusicID : subzone.EnvironmentID);
+                    ids.Remove(0);
+                    foreach (var id in ids)
+                        legend.Add((ZoneDocument.DisplayColour(id, 0), (_zoneView == 1 ? "Music ID " : "Environment ID ") + id));
+                }
+                var scrolling = legend.Count > 12;
+                if (scrolling)
+                    _zoneLegendScroll = EditorGUILayout.BeginScrollView(_zoneLegendScroll, GUILayout.Width(_inspectorContentWidth),
+                        GUILayout.Height(10 * 20f + 4f));
+                foreach (var entry in legend) DrawZoneLegendRow(entry.Colour, entry.Label);
+                if (scrolling) EditorGUILayout.EndScrollView();
             }
 
-            DrawInspectorHeading("2. Document");
-            DrawInspectorMetric("State", ZoneDirty ? "Unsaved changes" : _zoneSaved ? "Saved" : "Not yet saved");
-            if (!string.IsNullOrEmpty(_zoneStatus) && !ZoneDirty) HydrologyCaption(_zoneStatus);
-            using (new EditorGUI.DisabledScope(!ZoneDirty))
-                if (HydrologyButton("Save zones")) SaveZones();
-            using (new EditorGUI.DisabledScope(!ZoneDirty))
-                if (HydrologyButton("Revert to saved")
-                    && EditorUtility.DisplayDialog("Revert zones", "Discard unsaved zone changes?", "Revert", "Cancel"))
-                    OpenZones();
+            DrawInspectorHeading("2. Export");
             using (new EditorGUI.DisabledScope(!_zoneSaved || ZoneDirty))
                 if (HydrologyButton("Export RGBA raster (PNG)")) ExportZones();
-            EditorGUILayout.Space(12f);
-            if (HydrologyButton("Clear all painting")
-                && EditorUtility.DisplayDialog("Clear all painting", "Clear every painted node?", "Clear", "Cancel")
-                && document.ClearPainting())
-                RefreshZoneOverlay();
+
+            DrawInspectorHeading("3. Reset");
+            HydrologyCaption("These cannot be undone except by Revert to saved.");
+            var tint = GUI.backgroundColor;
+            GUI.backgroundColor = new Color(1f, 0.7f, 0.7f);
+            try
+            {
+                if (HydrologyButton("Clear hand-edit locks")
+                    && EditorUtility.DisplayDialog("Clear hand-edit locks", "Allow later estimates to overwrite hand-set nodes?", "Clear", "Cancel")
+                    && document.ClearLocks())
+                    RefreshZoneOverlay();
+                if (HydrologyButton("Clear all painting")
+                    && EditorUtility.DisplayDialog("Clear all painting", "Clear every painted node?", "Clear", "Cancel")
+                    && document.ClearPainting())
+                    RefreshZoneOverlay();
+                using (new EditorGUI.DisabledScope(document.Zones.Count == 0))
+                    if (HydrologyButton("Delete all zones") && EditorUtility.DisplayDialog("Delete all zones",
+                        "Delete every zone, all subzones and all painting?", "Delete all", "Cancel"))
+                    {
+                        DisarmZoneTool();
+                        foreach (var id in document.Zones.Select(zone => (int)zone.ID).ToList()) document.RemoveZone(id);
+                        DiscardZoneEstimate();
+                        RefreshZoneOverlay();
+                        _zoneSelected = _zoneSelectedSub = 0;
+                    }
+            }
+            finally { GUI.backgroundColor = tint; }
         }
 
         private void DrawZoneLegendRow(Color colour, string label)
