@@ -200,6 +200,21 @@ namespace Game.Editor.WorldEditorV2.Data
             return true;
         }
 
+        // Replaces every zone, subzone and node zone/subzone with the given labels; names[i] names label i + 1.
+        internal void ReplaceZones(byte[] labels, IReadOnlyList<(string Name, double X, double Z)> zones)
+        {
+            _zones.Clear();
+            _subzones.Clear();
+            for (var i = 0; i < zones.Count; i++) _zones.Add(new Zone((byte)(i + 1), zones[i].Name, zones[i].X, zones[i].Z));
+            for (var i = 0; i < Nodes.Length; i++)
+            {
+                Nodes[i].r = labels[i];
+                Nodes[i].g = 0;
+            }
+            Array.Clear(Locks, 0, Locks.Length);
+            Version++;
+        }
+
         internal void RemoveSubzone(int zoneID, int id)
         {
             var subzone = FindSubzone(zoneID, id);
