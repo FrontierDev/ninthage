@@ -10,7 +10,7 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal static class TerrainTextureStore
     {
-        private const int FORMAT = 1;
+        private const int FORMAT = 2;
         private const int MAX_BYTES = 128 * 1024 * 1024;
 
         internal static string StorePath(string sourceKey)
@@ -92,20 +92,14 @@ namespace Game.Editor.WorldEditorV2.Data
         private static void Write(BinaryWriter w, TerrainTextureDocument d)
         {
             w.Write(FORMAT); w.Write(d.SourceKey);
-            w.Write(d.Sets.Count);
-            foreach (var set in d.Sets)
-            {
-                w.Write(set.ID); w.Write(set.Name); w.Write(set.Slots.Count);
-                foreach (var slot in set.Slots) { w.Write(slot.Name); w.Write(slot.LayerGuid); }
-            }
-            w.Write(d.RockSets.Count);
-            foreach (var pair in d.RockSets.OrderBy(p => p.Key, StringComparer.Ordinal)) { w.Write(pair.Key); w.Write(pair.Value); }
+            w.Write(d.RockLayers.Count);
+            foreach (var pair in d.RockLayers.OrderBy(p => p.Key, StringComparer.Ordinal)) { w.Write(pair.Key); WriteGuids(w, pair.Value); }
             w.Write(d.ProvinceGeologyHash ?? "");
-            w.Write(d.ProvinceRockSets.Count);
-            foreach (var pair in d.ProvinceRockSets.OrderBy(p => p.Key.Province).ThenBy(p => p.Key.Rock, StringComparer.Ordinal))
-            { w.Write(pair.Key.Province); w.Write(pair.Key.Rock); w.Write(pair.Value); }
-            w.Write(d.BiomeSets.Count);
-            foreach (var pair in d.BiomeSets.OrderBy(p => p.Key)) { w.Write(pair.Key); w.Write(pair.Value); }
+            w.Write(d.ProvinceLayers.Count);
+            foreach (var pair in d.ProvinceLayers.OrderBy(p => p.Key.Province).ThenBy(p => p.Key.Rock, StringComparer.Ordinal))
+            { w.Write(pair.Key.Province); w.Write(pair.Key.Rock); WriteGuids(w, pair.Value); }
+            w.Write(d.BiomeLayers.Count);
+            foreach (var pair in d.BiomeLayers.OrderBy(p => p.Key)) { w.Write(pair.Key); WriteGuids(w, pair.Value); }
             var grid = d.Regions;
             w.Write(grid != null);
             if (grid == null) return;
@@ -123,40 +117,38 @@ namespace Game.Editor.WorldEditorV2.Data
                 w.Write(region.CentroidX); w.Write(region.CentroidZ);
             }
             w.Write(d.RegionEnvironmentHash);
-            w.Write(d.RegionSets.Count);
-            foreach (var pair in d.RegionSets.OrderBy(p => p.Key)) { w.Write(pair.Key); w.Write(pair.Value); }
+            w.Write(d.RegionLayers.Count);
+            foreach (var pair in d.RegionLayers.OrderBy(p => p.Key)) { w.Write(pair.Key); WriteGuids(w, pair.Value); }
+        }
+
+        private static void WriteGuids(BinaryWriter w, string[] guids)
+        {
+            foreach (var guid in guids) w.Write(guid);
+        }
+
+        private static string[] ReadGuids(BinaryReader r, int count)
+        {
+            var guids = new string[count];
+            for (var i = 0; i < count; i++) guids[i] = r.ReadString();
+            return guids;
         }
 
         private static TerrainTextureDocument Read(BinaryReader r, string sourceKey)
         {
-            if (r.ReadInt32() != FORMAT || r.ReadString() != sourceKey)
+            var format = r.ReadInt32();
+            if (format == 1)
+                throw new InvalidDataException("These texture assignments use the old texture-set format. Discard them and assign textures again.");
+            if (format != FORMAT || r.ReadString() != sourceKey)
                 throw new InvalidDataException("Terrain texture source or format differs.");
             var document = new TerrainTextureDocument(sourceKey);
-            var setCount = r.ReadInt32();
-            if (setCount < 0 || setCount > TerrainTextureDocument.MAX_SETS) throw new InvalidDataException("Invalid texture set count.");
-            var previous = 0;
-            for (var i = 0; i < setCount; i++)
-            {
-                var id = r.ReadByte();
-                if (id <= previous) throw new InvalidDataException("Texture sets are not in ascending order.");
-                previous = id;
-                document.AddSet(id, r.ReadString());
-                var slotCount = r.ReadInt32();
-                if (slotCount < 0 || slotCount > TerrainTextureDocument.MAX_SLOTS) throw new InvalidDataException("Invalid texture slot count.");
-                for (var s = 0; s < slotCount; s++)
-                {
-                    var slotName = r.ReadString();
-                    var guid = r.ReadString();
-                    document.AddSlot(id, slotName);
-                    document.SetSlotLayer(id, s, guid);
-                }
-            }
             var rockCount = r.ReadInt32();
             if (rockCount < 0) throw new InvalidDataException("Invalid rock assignment count.");
             for (var i = 0; i < rockCount; i++)
             {
-                var rock = r.ReadString(); var set = r.ReadByte();
-                if (set == 0 || !document.SetRockSet(rock, set)) throw new InvalidDataException("Invalid rock assignment.");
+                var rock = r.ReadString();
+                var guids = ReadGuids(r, TerrainTextureDocument.ROCK_SURFACES);
+                if (!SetAll(guids, (slot, guid) => document.SetRockLayer(rock, (TerrainTextureDocument.RockSurface)slot, guid)))
+                    throw new InvalidDataException("Invalid rock assignment.");
             }
             var hash = r.ReadString();
             var overrideCount = r.ReadInt32();
@@ -164,16 +156,18 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidDataException("Invalid province override header.");
             for (var i = 0; i < overrideCount; i++)
             {
-                var province = r.ReadInt32(); var rock = r.ReadString(); var set = r.ReadByte();
-                if (set == 0 || !document.SetProvinceRockSet(hash, province, rock, set))
+                var province = r.ReadInt32(); var rock = r.ReadString();
+                var guids = ReadGuids(r, TerrainTextureDocument.ROCK_SURFACES);
+                if (!SetAll(guids, (slot, guid) => document.SetProvinceLayer(hash, province, rock, (TerrainTextureDocument.RockSurface)slot, guid)))
                     throw new InvalidDataException("Invalid province override.");
             }
             var biomeCount = r.ReadInt32();
             if (biomeCount < 0) throw new InvalidDataException("Invalid biome assignment count.");
             for (var i = 0; i < biomeCount; i++)
             {
-                var biome = r.ReadUInt16(); var set = r.ReadByte();
-                if (set == 0 || !document.SetBiomeSet(biome, set)) throw new InvalidDataException("Invalid biome assignment.");
+                var biome = r.ReadUInt16();
+                var guids = ReadGuids(r, TerrainTextureDocument.GROUND_COVERS);
+                if (!SetAll(guids, (slot, guid) => document.SetBiomeLayer(biome, (TerrainTextureDocument.GroundCover)slot, guid))) throw new InvalidDataException("Invalid biome assignment.");
             }
             if (r.ReadBoolean())
             {
@@ -195,12 +189,26 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (regionSetCount < 0) throw new InvalidDataException("Invalid region assignment count.");
                 for (var i = 0; i < regionSetCount; i++)
                 {
-                    var region = r.ReadUInt16(); var set = r.ReadByte();
-                    if (set == 0 || !document.SetRegionSet(region, set)) throw new InvalidDataException("Invalid region assignment.");
+                    var region = r.ReadUInt16();
+                    var guids = ReadGuids(r, TerrainTextureDocument.GROUND_COVERS);
+                    if (!SetAll(guids, (slot, guid) => document.SetRegionLayer(region, (TerrainTextureDocument.GroundCover)slot, guid))) throw new InvalidDataException("Invalid region assignment.");
                 }
             }
             document.ResetVersion();
             return document;
+        }
+
+        // Applies every non-empty GUID; false when the entry is empty or an assignment changed nothing.
+        private static bool SetAll(string[] guids, Func<int, string, bool> set)
+        {
+            var any = false;
+            for (var slot = 0; slot < guids.Length; slot++)
+            {
+                if (guids[slot].Length == 0) continue;
+                if (!set(slot, guids[slot])) return false;
+                any = true;
+            }
+            return any;
         }
     }
 }

@@ -8,26 +8,22 @@ namespace Game.Editor.WorldEditorV2.UI
 {
     public sealed partial class WorldEditorV2Window
     {
-        private static readonly string[] TEXTURE_PAGES = { "Geology", "Biomes", "Texture sets" };
+        private static readonly string[] TEXTURE_PAGES = { "Geology", "Biomes" };
+        private static readonly string[] TEXTURE_BIOME_COLOURS = { "Biome", "Region", "Overrides" };
         private TerrainTextureDocument _textureDocument;
         private string _textureError, _textureStatus;
         private bool _textureBlocked, _textureSaved, _showTextureOverlay = true;
         private int _textureSavedVersion, _texturePage, _textureProvince = -1;
-        private byte _textureSet;              // selected set on the Texture sets page
-        private int _textureMapPage = 0;       // last map view: 0 Geology, 1 Biomes (Texture sets keeps it)
+        private int _textureRock = -1;          // selected rock on the Geology page; -1 = none
+        private int _textureMapPage = 0;        // map view: 0 Geology, 1 Biomes
         private Texture2D _textureOverlay;
-        private Vector2 _textureSetScroll;
-        private static readonly string[] TEXTURE_BIOME_COLOURS = { "Biome", "Region", "Texture set" };
         private ushort _textureRegion, _textureBiome;
         private int _textureBiomeColour;
         private BiomeRegionBuilder.Settings _textureRegionSettings = BiomeRegionBuilder.Settings.Default;
         private bool _showTextureRegionSettings;
-        private Vector2 _textureRegionScroll;
         private int _textureOverlayVersion;
-        private BiomeRegionGrid _textureBiomeCountGrid, _textureBiomeListGrid;
-        private ushort _textureBiomeListBiome;
+        private BiomeRegionGrid _textureBiomeCountGrid;
         private readonly Dictionary<ushort, int> _textureBiomeCounts = new();
-        private readonly List<ushort> _textureBiomeList = new();
         private GUIStyle _textureRegionLabel;
 
         private bool TextureStage => _selectedStage == PipelineStage.Texturing;
@@ -45,8 +41,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _textureError = _textureStatus = null;
             _textureBlocked = _textureSaved = false;
             _textureSavedVersion = 0;
-            _textureProvince = -1;
-            _textureSet = 0;
+            _textureProvince = _textureRock = -1;
             _textureRegion = _textureBiome = 0;
         }
 
@@ -102,20 +97,36 @@ namespace Game.Editor.WorldEditorV2.UI
                 return;
             }
             if (_textureMapPage != 0 || !GeologySaved) return;
-            var grid = _geologyApplied.Regions;
+            var geology = _geologyApplied;
+            var grid = geology.Regions;
             var width = grid.Width;
             var depth = grid.Depth;
+            var provinceColours = new Color32[geology.ProvinceCount];
+            var hasRock = new bool[geology.ProvinceCount];
+            for (var i = 0; i < provinceColours.Length; i++)
+            {
+                var formationID = geology.GetProvince(i).FormationID;
+                provinceColours[i] = GeologyPreview.Category(formationID);
+                if (_textureRock < 0) continue;
+                var formation = geology.GetFormation(formationID);
+                for (var layer = 0; layer < formation.LayerCount; layer++)
+                    if (formation.GetLayer(layer).RockID == _textureRock) hasRock[i] = true;
+            }
             var pixels = new Color32[width * depth];
             for (var z = 0; z < depth; z++)
                 for (var x = 0; x < width; x++)
                 {
                     var id = grid.IDAt(x, z);
-                    var colour = GeologyPreview.Category(id);
+                    var colour = provinceColours[id];
                     var edge = x > 0 && grid.IDAt(x - 1, z) != id || x < width - 1 && grid.IDAt(x + 1, z) != id
                         || z > 0 && grid.IDAt(x, z - 1) != id || z < depth - 1 && grid.IDAt(x, z + 1) != id;
                     if (edge)
                         colour = new Color32((byte)(colour.r * .45f), (byte)(colour.g * .45f), (byte)(colour.b * .45f), 255);
-                    else colour.a = (byte)(_textureProvince >= 0 && id != _textureProvince ? 70 : 150);
+                    else
+                    {
+                        var dim = _textureProvince >= 0 ? id != _textureProvince : _textureRock >= 0 && !hasRock[id];
+                        colour.a = (byte)(dim ? 70 : 150);
+                    }
                     pixels[z * width + x] = colour;
                 }
             _textureOverlay = MakeTextureOverlay(width, depth, pixels);
@@ -140,15 +151,13 @@ namespace Game.Editor.WorldEditorV2.UI
             if (regions == null || _textureBiomeColour == 0 && AppliedEnvironment == null) return;
             var document = _textureDocument;
             var colours = new Color32[regions.RegionCount + 1];
+            var biomes = new ushort[regions.RegionCount + 1];
             for (ushort id = 1; id <= regions.RegionCount; id++)
             {
-                if (_textureBiomeColour == 0) colours[id] = AppliedEnvironment.BiomeColour(regions.GetRegion(id).BiomeID);
+                biomes[id] = regions.GetRegion(id).BiomeID;
+                if (_textureBiomeColour == 0) colours[id] = AppliedEnvironment.BiomeColour(biomes[id]);
                 else if (_textureBiomeColour == 1) colours[id] = GeologyPreview.Category(id);
-                else
-                {
-                    var set = document.EffectiveRegionSet(id, out _);
-                    colours[id] = set == 0 ? new Color32(110, 110, 110, 255) : GeologyPreview.Category(set);
-                }
+                else colours[id] = document.RegionLayers.ContainsKey(id) ? new Color32(225, 170, 60, 255) : new Color32(110, 110, 110, 255);
             }
             var width = regions.Width;
             var depth = regions.Depth;
@@ -163,7 +172,11 @@ namespace Game.Editor.WorldEditorV2.UI
                         || z > 0 && regions.IDAt(x, z - 1) != id || z < depth - 1 && regions.IDAt(x, z + 1) != id;
                     if (edge)
                         colour = new Color32((byte)(colour.r * .45f), (byte)(colour.g * .45f), (byte)(colour.b * .45f), 255);
-                    else colour.a = (byte)(_textureRegion != 0 && id != _textureRegion ? 70 : 150);
+                    else
+                    {
+                        var dim = _textureRegion != 0 ? id != _textureRegion : _textureBiome != 0 && biomes[id] != _textureBiome;
+                        colour.a = (byte)(dim ? 70 : 150);
+                    }
                     pixels[z * width + x] = colour;
                 }
             _textureOverlay = MakeTextureOverlay(width, depth, pixels);
@@ -216,6 +229,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 selected = grid.IDAt(gx, gz);
             }
             _textureProvince = selected;
+            _textureRock = -1;
             RefreshTextureOverlay();
             Repaint();
         }
@@ -227,7 +241,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 HydrologyCaption("The saved texture file could not be opened. Saving is disabled.");
                 if (HydrologyButton("Discard saved textures and start empty")
                     && EditorUtility.DisplayDialog("Discard saved textures",
-                        "Discard the unreadable texture file and start with no texture sets?", "Discard", "Cancel"))
+                        "Discard the unreadable texture file and start with no texture assignments?", "Discard", "Cancel"))
                 {
                     var key = AzgaarEnvironmentalFields.TerrainKey(_provider.SourcePath);
                     ReleaseTextures();
@@ -244,12 +258,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (_textureMapPage == 1 && _textureBiomeColour == 2 && _textureDocument.Version != _textureOverlayVersion
                     && GUIUtility.hotControl == 0)
                     RefreshTextureOverlay();
-                switch (_texturePage)
-                {
-                    case 0: DrawTextureGeologyPage(); break;
-                    case 1: DrawTextureBiomePage(); break;
-                    default: DrawTextureSetsPage(); break;
-                }
+                if (_texturePage == 0) DrawTextureGeologyPage();
+                else DrawTextureBiomePage();
             }
         }
 
@@ -278,137 +288,69 @@ namespace Game.Editor.WorldEditorV2.UI
             return false;
         }
 
-        private byte DrawTextureSetPopup(string label, byte current, string defaultLabel, float width = 0f)
+        private static void DrawTextureThumbnail(Texture texture, float size)
         {
-            var document = _textureDocument;
-            var options = new string[document.Sets.Count + 1];
-            options[0] = defaultLabel;
-            var index = 0;
-            for (var i = 0; i < document.Sets.Count; i++)
-            {
-                options[i + 1] = document.Sets[i].ID + ": " + document.Sets[i].Name;
-                if (document.Sets[i].ID == current) index = i + 1;
-            }
-            var chosen = EditorGUILayout.Popup(label, index, options, GUILayout.Width(width > 0f ? width : _inspectorContentWidth));
-            return chosen == 0 ? (byte)0 : document.Sets[chosen - 1].ID;
-        }
-
-        private void DrawTextureSetPreview(byte setID)
-        {
-            var set = setID == 0 ? null : _textureDocument.FindSet(setID);
-            if (set == null)
-            {
-                HydrologyCaption("No texture set.");
-                return;
-            }
-            EditorGUILayout.LabelField(set.Name, EditorStyles.boldLabel, GUILayout.Width(_inspectorContentWidth));
-            foreach (var slot in set.Slots)
-            {
-                EditorGUILayout.LabelField(slot.Name, GUILayout.Width(_inspectorContentWidth));
-                if (slot.LayerGuid.Length == 0)
-                {
-                    HydrologyCaption("Unassigned");
-                    continue;
-                }
-                var layer = LoadLayer(slot.LayerGuid);
-                if (layer == null)
-                {
-                    HydrologyCaption("Missing asset (" + slot.LayerGuid + ")");
-                    continue;
-                }
-                EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
-                DrawTextureThumbnail("Albedo", layer.diffuseTexture);
-                DrawTextureThumbnail("Normal", layer.normalMapTexture);
-                DrawTextureThumbnail("Mask", layer.maskMapTexture);
-                EditorGUILayout.EndHorizontal();
-                HydrologyCaption($"Tile {layer.tileSize.x:0.#} × {layer.tileSize.y:0.#} m · normal ×{layer.normalScale:0.##}"
-                    + $" · metallic {layer.metallic:0.##} · smoothness {layer.smoothness:0.##}");
-            }
-        }
-
-        private static void DrawTextureThumbnail(string label, Texture texture)
-        {
-            EditorGUILayout.BeginVertical(GUILayout.Width(64f));
-            var rect = GUILayoutUtility.GetRect(64f, 64f, GUILayout.Width(64f), GUILayout.Height(64f));
+            var rect = GUILayoutUtility.GetRect(size, size, GUILayout.Width(size), GUILayout.Height(size));
             if (texture != null) EditorGUI.DrawPreviewTexture(rect, texture);
             else
             {
                 EditorGUI.DrawRect(rect, new Color(.3f, .3f, .3f));
                 GUI.Label(rect, "—", EditorStyles.centeredGreyMiniLabel);
             }
-            EditorGUILayout.LabelField(label, EditorStyles.miniLabel, GUILayout.Width(64f));
+        }
+
+        // Draws one fixed slot. inherited/inheritedFrom are null on a rock or biome card.
+        // Returns the GUID to store ("" clears), or null when unchanged.
+        private string DrawLayerSlot(string label, string own, string inherited, string inheritedFrom)
+        {
+            var overrideCard = inherited != null;
+            var useOwn = own.Length != 0;
+            var shown = useOwn ? own : inherited ?? "";
+            var layer = LoadLayer(shown);
+            string result = null;
+            EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
+            DrawTextureThumbnail(layer != null ? layer.diffuseTexture : null, 40f);
+            EditorGUILayout.LabelField(label, GUILayout.Width(90f));
+            var fieldWidth = Mathf.Max(40f, _inspectorContentWidth - 40f - 90f - (overrideCard && useOwn ? 50f : 0f) - 12f);
+            EditorGUI.BeginChangeCheck();
+            var picked = EditorGUILayout.ObjectField(layer, typeof(TerrainLayer), false, GUILayout.Width(fieldWidth)) as TerrainLayer;
+            if (EditorGUI.EndChangeCheck())
+            {
+                var guid = LayerGuid(picked);
+                result = overrideCard && guid == inherited ? "" : guid;
+            }
+            if (overrideCard && useOwn && GUILayout.Button("Reset", EditorStyles.miniButton, GUILayout.Width(46f))) result = "";
+            EditorGUILayout.EndHorizontal();
+            if (shown.Length == 0) HydrologyCaption("Not assigned");
+            else if (layer == null) HydrologyCaption("Missing asset");
+            else if (!useOwn && overrideCard) HydrologyCaption("From " + inheritedFrom);
+            else HydrologyCaption($"Tile {layer.tileSize.x:0.#} m · normal {(layer.normalMapTexture != null ? "✓" : "–")}"
+                + $" · mask {(layer.maskMapTexture != null ? "✓" : "–")}");
+            return result;
+        }
+
+        private float BeginTextureCard(string title)
+        {
+            var outer = _inspectorContentWidth;
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox, GUILayout.Width(outer), GUILayout.ExpandWidth(false));
+            _inspectorContentWidth = Mathf.Max(60f, outer - 14f);
+            EditorGUILayout.LabelField(title, EditorStyles.boldLabel, GUILayout.Width(_inspectorContentWidth));
+            return outer;
+        }
+
+        private void EndTextureCard(float outer)
+        {
+            _inspectorContentWidth = outer;
             EditorGUILayout.EndVertical();
         }
 
-        private void DrawTextureSetsPage()
+        // A full-width toggle button with a colour swatch. Returns true when clicked.
+        private bool DrawTextureSelectButton(Color32 swatch, string text, bool selected)
         {
-            var document = _textureDocument;
-            var width = _inspectorContentWidth;
-            DrawInspectorHeading("1. Texture sets");
-            var removeID = -1;
-            var rows = document.Sets.Count;
-            _textureSetScroll = EditorGUILayout.BeginScrollView(_textureSetScroll, GUILayout.Width(width),
-                GUILayout.Height(Mathf.Min(220f, rows * 22f + 4f)));
-            foreach (var set in document.Sets)
-            {
-                EditorGUILayout.BeginHorizontal();
-                var name = EditorGUILayout.DelayedTextField(set.Name, GUILayout.Width(Mathf.Max(40f, width - 130f)));
-                if (name != set.Name) document.RenameSet(set.ID, name);
-                GUILayout.Label(set.Slots.Count + " slots", EditorStyles.miniLabel, GUILayout.Width(50f));
-                var selected = GUILayout.Toggle(_textureSet == set.ID, "●", EditorStyles.miniButton, GUILayout.Width(22f));
-                if (selected) _textureSet = set.ID;
-                else if (_textureSet == set.ID) _textureSet = 0;
-                if (GUILayout.Button("X", EditorStyles.miniButton, GUILayout.Width(22f))
-                    && EditorUtility.DisplayDialog("Remove texture set",
-                        "Remove the set and every assignment that uses it?", "Remove", "Cancel"))
-                    removeID = set.ID;
-                EditorGUILayout.EndHorizontal();
-            }
-            EditorGUILayout.EndScrollView();
-            if (removeID >= 0)
-            {
-                document.RemoveSet((byte)removeID);
-                if (_textureSet == removeID) _textureSet = 0;
-            }
-            if (HydrologyButton("Add set"))
-            {
-                var added = document.AddSet("Set " + (document.Sets.Count + 1));
-                if (added == null) _textureError = "All 255 texture set IDs are in use.";
-                else { _textureSet = added.ID; _textureError = null; }
-            }
-
-            var current = _textureSet == 0 ? null : document.FindSet(_textureSet);
-            if (current != null)
-            {
-                DrawInspectorHeading("2. Slots of " + current.Name);
-                var moveIndex = -1;
-                var moveDelta = 0;
-                var removeSlot = -1;
-                var nameWidth = Mathf.Max(40f, width * .3f);
-                var fieldWidth = Mathf.Max(40f, width - nameWidth - 3f * 22f - 12f);
-                for (var i = 0; i < current.Slots.Count; i++)
-                {
-                    var slot = current.Slots[i];
-                    EditorGUILayout.BeginHorizontal();
-                    var slotName = EditorGUILayout.DelayedTextField(slot.Name, GUILayout.Width(nameWidth));
-                    if (slotName != slot.Name) document.RenameSlot(current.ID, i, slotName);
-                    EditorGUI.BeginChangeCheck();
-                    var layer = EditorGUILayout.ObjectField(LoadLayer(slot.LayerGuid), typeof(TerrainLayer), false,
-                        GUILayout.Width(fieldWidth)) as TerrainLayer;
-                    if (EditorGUI.EndChangeCheck()) document.SetSlotLayer(current.ID, i, LayerGuid(layer));
-                    if (GUILayout.Button("▲", EditorStyles.miniButton, GUILayout.Width(22f))) { moveIndex = i; moveDelta = -1; }
-                    if (GUILayout.Button("▼", EditorStyles.miniButton, GUILayout.Width(22f))) { moveIndex = i; moveDelta = 1; }
-                    if (GUILayout.Button("X", EditorStyles.miniButton, GUILayout.Width(22f))) removeSlot = i;
-                    EditorGUILayout.EndHorizontal();
-                }
-                if (moveIndex >= 0) document.MoveSlot(current.ID, moveIndex, moveDelta);
-                if (removeSlot >= 0) document.RemoveSlot(current.ID, removeSlot);
-                using (new EditorGUI.DisabledScope(current.Slots.Count >= TerrainTextureDocument.MAX_SLOTS))
-                    if (HydrologyButton("Add slot")) document.AddSlot(current.ID, "Slot " + (current.Slots.Count + 1));
-                DrawTextureSetPreview(current.ID);
-            }
-            HydrologyCaption("A slot is one terrain layer: albedo (smoothness in alpha), normal and mask maps, tiling and surface values. "
-                + "Name slots by use, such as Cliff, Scree, Grass, Dirt, Forest floor, Sand or Gravel.");
+            var clicked = GUILayout.Toggle(selected, "      " + text, GUI.skin.button, GUILayout.Width(_inspectorContentWidth)) != selected;
+            var rect = GUILayoutUtility.GetLastRect();
+            if (Event.current.type == EventType.Repaint) EditorGUI.DrawRect(new Rect(rect.x + 5f, rect.y + 4f, 12f, rect.height - 8f), swatch);
+            return clicked;
         }
 
         private void DrawTextureSwatchLabel(Color32 colour, string name)
@@ -421,6 +363,15 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.EndHorizontal();
         }
 
+        private static int CountAssigned(string[] layers)
+        {
+            var count = 0;
+            if (layers != null)
+                foreach (var guid in layers)
+                    if (guid.Length != 0) count++;
+            return count;
+        }
+
         private void DrawTextureGeologyPage()
         {
             if (!GeologySaved)
@@ -431,19 +382,33 @@ namespace Game.Editor.WorldEditorV2.UI
             var document = _textureDocument;
             var geology = _geologyApplied;
             if (_textureProvince >= geology.ProvinceCount) _textureProvince = -1;
+            if (_textureRock >= geology.RockCount) _textureRock = -1;
 
             DrawInspectorHeading("1. Rocks");
             for (var i = 0; i < geology.RockCount; i++)
             {
                 var rock = geology.GetRock(i);
-                DrawTextureSwatchLabel(GeologyPreview.RockColour(rock), rock.Name);
-                document.RockSets.TryGetValue(rock.Name, out var current);
-                var chosen = DrawTextureSetPopup("", current, "None");
-                if (chosen != current) document.SetRockSet(rock.Name, chosen);
+                document.RockLayers.TryGetValue(rock.Name, out var layers);
+                if (DrawTextureSelectButton(GeologyPreview.RockColour(rock),
+                        $"{rock.Name} · {CountAssigned(layers)}/{TerrainTextureDocument.ROCK_SURFACES}", _textureRock == i))
+                {
+                    _textureRock = _textureRock == i ? -1 : i;
+                    _textureProvince = -1;
+                    RefreshTextureOverlay();
+                }
+                if (_textureRock != i) continue;
+                var outer = BeginTextureCard(rock.Name);
+                for (var s = 0; s < TerrainTextureDocument.ROCK_SURFACES; s++)
+                {
+                    var surface = (TerrainTextureDocument.RockSurface)s;
+                    var picked = DrawLayerSlot(TerrainTextureDocument.ROCK_SURFACE_NAMES[s], document.RockLayer(rock.Name, surface), null, null);
+                    if (picked != null) document.SetRockLayer(rock.Name, surface, picked);
+                }
+                EndTextureCard(outer);
             }
 
             DrawInspectorHeading("2. Selected province");
-            if (document.ProvinceRockSets.Count > 0 && !string.Equals(document.ProvinceGeologyHash, _geologyHash, StringComparison.Ordinal))
+            if (document.ProvinceLayers.Count > 0 && !string.Equals(document.ProvinceGeologyHash, _geologyHash, StringComparison.Ordinal))
             {
                 HydrologyCaption("Province overrides were made for a different geology save and are ignored.");
                 if (HydrologyButton("Clear province overrides")
@@ -466,17 +431,16 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (!seen.Add(rockID)) continue;
                 var rock = geology.GetRock(rockID);
                 DrawTextureSwatchLabel(GeologyPreview.RockColour(rock), rock.Name);
-                var effective = document.EffectiveRockSet(_geologyHash, _textureProvince, rock.Name, out var overridden);
-                document.RockSets.TryGetValue(rock.Name, out var rockDefault);
-                var defaultName = rockDefault == 0 ? null : document.FindSet(rockDefault)?.Name;
-                var chosen = DrawTextureSetPopup("", overridden ? effective : (byte)0, "Rock default (" + (defaultName ?? "none") + ")");
-                if (chosen != (overridden ? effective : (byte)0))
+                for (var s = 0; s < TerrainTextureDocument.ROCK_SURFACES; s++)
                 {
-                    try { document.SetProvinceRockSet(_geologyHash, _textureProvince, rock.Name, chosen); }
+                    var surface = (TerrainTextureDocument.RockSurface)s;
+                    var effective = document.EffectiveRockLayer(_geologyHash, _textureProvince, rock.Name, surface, out var overridden);
+                    var picked = DrawLayerSlot(TerrainTextureDocument.ROCK_SURFACE_NAMES[s], overridden ? effective : "",
+                        document.RockLayer(rock.Name, surface), rock.Name);
+                    if (picked == null) continue;
+                    try { document.SetProvinceLayer(_geologyHash, _textureProvince, rock.Name, surface, picked); }
                     catch (InvalidOperationException exception) { _textureError = exception.Message; }
                 }
-                if (overridden) HydrologyCaption("Override");
-                DrawTextureSetPreview(effective);
             }
         }
 
@@ -484,9 +448,9 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (AppliedEnvironment == null || !EdenCurrent || _textureDocument == null) return;
             var document = _textureDocument;
-            if (document.RegionSets.Count > 0
+            if (document.RegionLayers.Count > 0
                 && !EditorUtility.DisplayDialog("Generate biome regions",
-                    $"Replace the biome regions and clear {document.RegionSets.Count} region assignments?", "Replace", "Cancel"))
+                    $"Replace the biome regions and clear {document.RegionLayers.Count} region assignments?", "Replace", "Cancel"))
                 return;
             try
             {
@@ -578,15 +542,24 @@ namespace Game.Editor.WorldEditorV2.UI
                 var biome = environment.GetBiome(i);
                 if (biome.ID == 0) continue;
                 var count = regions != null ? _textureBiomeCounts.GetValueOrDefault(biome.ID) : 0;
-                DrawTextureSwatchLabel(biome.Colour, $"{biome.Name} ({count} regions)");
-                EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth));
-                document.BiomeSets.TryGetValue(biome.ID, out var current);
-                var chosen = DrawTextureSetPopup("", current, "None", Mathf.Max(40f, _inspectorContentWidth - 58f));
-                if (chosen != current) document.SetBiomeSet(biome.ID, chosen);
-                if (GUILayout.Toggle(_textureBiome == biome.ID, "Select", EditorStyles.miniButton, GUILayout.Width(52f))) _textureBiome = biome.ID;
-                EditorGUILayout.EndHorizontal();
+                document.BiomeLayers.TryGetValue(biome.ID, out var layers);
+                if (DrawTextureSelectButton(biome.Colour,
+                        $"{biome.Name} · {count} regions · {CountAssigned(layers)}/{TerrainTextureDocument.GROUND_COVERS}", _textureBiome == biome.ID))
+                {
+                    _textureBiome = _textureBiome == biome.ID ? (ushort)0 : biome.ID;
+                    _textureRegion = 0;
+                    RefreshTextureOverlay();
+                }
+                if (_textureBiome != biome.ID) continue;
+                var outer = BeginTextureCard(biome.Name);
+                for (var c = 0; c < TerrainTextureDocument.GROUND_COVERS; c++)
+                {
+                    var cover = (TerrainTextureDocument.GroundCover)c;
+                    var picked = DrawLayerSlot(TerrainTextureDocument.GROUND_COVER_NAMES[c], document.BiomeLayer(biome.ID, cover), null, null);
+                    if (picked != null) document.SetBiomeLayer(biome.ID, cover, picked);
+                }
+                EndTextureCard(outer);
             }
-            if (regions != null && _textureBiome != 0) DrawTextureBiomeRegions(regions);
 
             DrawInspectorHeading("3. Selected region");
             if (regions == null || _textureRegion == 0)
@@ -595,52 +568,22 @@ namespace Game.Editor.WorldEditorV2.UI
                 return;
             }
             var region = regions.GetRegion(_textureRegion);
-            DrawInspectorMetric("Biome", environment.BiomeName(region.BiomeID));
+            var biomeName = environment.BiomeName(region.BiomeID);
+            DrawInspectorMetric("Biome", biomeName);
             DrawInspectorMetric("Region", "#" + region.ID);
             DrawInspectorMetric("Area", $"{region.Cells * regions.CellAreaM2 / 1e6:N1} km²");
-            var effective = document.EffectiveRegionSet(region.ID, out var overridden);
-            document.BiomeSets.TryGetValue(region.BiomeID, out var biomeDefault);
-            var defaultName = biomeDefault == 0 ? null : document.FindSet(biomeDefault)?.Name;
-            var overrideSet = overridden ? effective : (byte)0;
-            var picked = DrawTextureSetPopup("Texture set", overrideSet, "Biome default (" + (defaultName ?? "none") + ")");
-            if (picked != overrideSet) document.SetRegionSet(region.ID, picked);
-            if (overridden) HydrologyCaption("Override");
-            DrawTextureSetPreview(document.EffectiveRegionSet(region.ID, out _));
-            using (new EditorGUI.DisabledScope(!overridden))
-                if (HydrologyButton("Use biome default")) document.SetRegionSet(region.ID, 0);
-        }
-
-        private void DrawTextureBiomeRegions(BiomeRegionGrid regions)
-        {
-            if (!ReferenceEquals(_textureBiomeListGrid, regions) || _textureBiomeListBiome != _textureBiome)
+            for (var c = 0; c < TerrainTextureDocument.GROUND_COVERS; c++)
             {
-                _textureBiomeListGrid = regions;
-                _textureBiomeListBiome = _textureBiome;
-                _textureBiomeList.Clear();
-                for (ushort id = 1; id <= regions.RegionCount; id++)
-                    if (regions.GetRegion(id).BiomeID == _textureBiome) _textureBiomeList.Add(id);
+                var cover = (TerrainTextureDocument.GroundCover)c;
+                var effective = document.EffectiveRegionLayer(region.ID, cover, out var overridden);
+                var picked = DrawLayerSlot(TerrainTextureDocument.GROUND_COVER_NAMES[c], overridden ? effective : "",
+                    document.BiomeLayer(region.BiomeID, cover), biomeName);
+                if (picked != null) document.SetRegionLayer(region.ID, cover, picked);
             }
-            const float rowHeight = 20f;
-            var height = Mathf.Min(200f, _textureBiomeList.Count * rowHeight + 4f);
-            _textureRegionScroll = EditorGUILayout.BeginScrollView(_textureRegionScroll, GUILayout.Width(_inspectorContentWidth), GUILayout.Height(height));
-            var first = Mathf.Clamp((int)(_textureRegionScroll.y / rowHeight), 0, _textureBiomeList.Count);
-            var last = Mathf.Min(_textureBiomeList.Count, first + (int)(height / rowHeight) + 2);
-            GUILayout.Space(first * rowHeight);
-            for (var i = first; i < last; i++)
-            {
-                var region = regions.GetRegion(_textureBiomeList[i]);
-                var effective = _textureDocument.EffectiveRegionSet(region.ID, out var overridden);
-                var setName = overridden ? _textureDocument.FindSet(effective)?.Name ?? "biome default" : "biome default";
-                var text = $"#{region.ID} · {region.Cells * regions.CellAreaM2 / 1e6:N0} km² · {setName}";
-                if (GUILayout.Toggle(_textureRegion == region.ID, text, EditorStyles.miniButton, GUILayout.Height(rowHeight - 2f))
-                    && _textureRegion != region.ID)
-                {
-                    _textureRegion = region.ID;
-                    RefreshTextureOverlay();
-                }
-            }
-            GUILayout.Space((_textureBiomeList.Count - last) * rowHeight);
-            EditorGUILayout.EndScrollView();
+            using (new EditorGUI.DisabledScope(!document.RegionLayers.ContainsKey(region.ID)))
+                if (HydrologyButton("Use biome textures for all"))
+                    for (var c = 0; c < TerrainTextureDocument.GROUND_COVERS; c++)
+                        document.SetRegionLayer(region.ID, (TerrainTextureDocument.GroundCover)c, "");
         }
 
         private void DrawTextureDiagnostics()
@@ -654,48 +597,43 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             DrawInspectorMetric("Save path", TerrainTextureStore.StorePath(document.SourceKey));
             DrawInspectorMetric("State", TextureDirty ? "Unsaved changes" : _textureSaved ? "Saved" : "Not yet saved");
-            var slots = 0;
-            var unassigned = 0;
-            foreach (var set in document.Sets)
-                foreach (var slot in set.Slots)
-                {
-                    slots++;
-                    if (slot.LayerGuid.Length == 0 || LoadLayer(slot.LayerGuid) == null) unassigned++;
-                }
-            DrawInspectorMetric("Sets / slots / unassigned or missing", $"{document.Sets.Count} / {slots} / {unassigned}");
             if (GeologySaved)
             {
-                var names = new List<string>();
+                var assigned = 0;
+                var incomplete = new List<string>();
                 for (var i = 0; i < _geologyApplied.RockCount; i++)
                 {
                     var name = _geologyApplied.GetRock(i).Name;
-                    if (!document.RockSets.TryGetValue(name, out var id) || id == 0) names.Add(name);
+                    document.RockLayers.TryGetValue(name, out var layers);
+                    var count = CountAssigned(layers);
+                    assigned += count;
+                    if (count < TerrainTextureDocument.ROCK_SURFACES) incomplete.Add(name);
                 }
-                DrawInspectorMetric("Rocks without a set", names.Count == 0 ? "0" : names.Count + ": " + string.Join(", ", names));
+                DrawInspectorMetric("Rock slots assigned", $"{assigned}/{_geologyApplied.RockCount * TerrainTextureDocument.ROCK_SURFACES}"
+                    + (incomplete.Count == 0 ? "" : " · empty slot: " + string.Join(", ", incomplete)));
             }
-            var stale = document.ProvinceRockSets.Count > 0
+            var overrides = 0;
+            foreach (var layers in document.ProvinceLayers.Values) overrides += CountAssigned(layers);
+            var stale = document.ProvinceLayers.Count > 0
                 && !string.Equals(document.ProvinceGeologyHash, _geologyHash, StringComparison.Ordinal);
-            DrawInspectorMetric("Province overrides", document.ProvinceRockSets.Count + (stale ? " (stale)" : ""));
+            DrawInspectorMetric("Province overrides", overrides + (stale ? " (stale)" : ""));
             if (AppliedEnvironment != null)
             {
-                var unset = 0;
+                var biomes = 0;
+                var biomeAssigned = 0;
                 for (var i = 0; i < AppliedEnvironment.BiomeCount; i++)
                 {
                     var biome = AppliedEnvironment.GetBiome(i);
-                    if (biome.ID != 0 && (!document.BiomeSets.TryGetValue(biome.ID, out var set) || set == 0)) unset++;
+                    if (biome.ID == 0) continue;
+                    biomes++;
+                    document.BiomeLayers.TryGetValue(biome.ID, out var layers);
+                    biomeAssigned += CountAssigned(layers);
                 }
-                DrawInspectorMetric("Biomes without a set", unset.ToString());
+                DrawInspectorMetric("Biome slots assigned", $"{biomeAssigned}/{biomes * TerrainTextureDocument.GROUND_COVERS}");
             }
             var regions = document.Regions;
             DrawInspectorMetric("Regions", regions == null ? "None" : regions.RegionCount + (TextureRegionsStale ? " (stale)" : ""));
-            if (regions != null)
-            {
-                var none = 0;
-                for (ushort id = 1; id <= regions.RegionCount; id++)
-                    if (document.EffectiveRegionSet(id, out _) == 0) none++;
-                DrawInspectorMetric("Region overrides", document.RegionSets.Count.ToString());
-                DrawInspectorMetric("Regions without an effective set", none.ToString());
-            }
+            if (regions != null) DrawInspectorMetric("Region overrides", document.RegionLayers.Count.ToString());
         }
     }
 }

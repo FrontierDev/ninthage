@@ -107,7 +107,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Texturing: return !GeologySaved || !EnvironmentSaved || !EdenCurrent ? StageState.Locked
                     : _textureBlocked ? StageState.Required
                     : _textureDocument == null ? StageState.Locked
-                    : _textureSaved && !TextureDirty && _textureDocument.Sets.Count > 0 ? StageState.Complete : StageState.Ready;
+                    : _textureSaved && !TextureDirty && (_textureDocument.RockLayers.Count > 0 || _textureDocument.BiomeLayers.Count > 0 || _textureDocument.Regions != null) ? StageState.Complete : StageState.Ready;
                 default: return StageState.Locked;
             }
         }

@@ -127,7 +127,7 @@ namespace Game.Editor.WorldEditorV2.UI
                         if (page != _texturePage)
                         {
                             _texturePage = page;
-                            if (page < 2) _textureMapPage = page;
+                            _textureMapPage = page;
                             ResetInspectorScroll();
                             RefreshTextureOverlay();
                         }
