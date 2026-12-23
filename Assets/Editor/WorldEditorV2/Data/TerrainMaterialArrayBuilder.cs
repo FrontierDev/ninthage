@@ -247,8 +247,15 @@ namespace Game.Editor.WorldEditorV2.Data
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
             var importer = (TextureImporter)AssetImporter.GetAtPath(path);
             importer.textureShape = TextureImporterShape.Texture2DArray;
-            importer.flipbookColumns = columns;
-            importer.flipbookRows = rows;
+            // TextureImporter has no public flipbook properties; they are serialized under these names.
+            var serialized = new SerializedObject(importer);
+            var flipbookColumns = serialized.FindProperty("flipbookColumns");
+            var flipbookRows = serialized.FindProperty("flipbookRows");
+            if (flipbookColumns == null || flipbookRows == null)
+                throw new InvalidOperationException("This Unity version does not expose the texture array grid on the importer.");
+            flipbookColumns.intValue = columns;
+            flipbookRows.intValue = rows;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
             importer.sRGBTexture = srgb;
             importer.alphaSource = TextureImporterAlphaSource.FromInput;
             importer.mipmapEnabled = true;
