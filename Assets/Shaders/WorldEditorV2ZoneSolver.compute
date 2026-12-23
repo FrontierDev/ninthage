@@ -19,14 +19,13 @@ float _CliffHigh;
 float _BarrierWeight;
 float _DataWeight;
 float _Smoothness;
-
-// Per zone ID (packed four to a float4): crossing ground costs 1 / (1 + priority) as much for that zone.
-// Unset or 0 leaves the zone neutral, so callers that do not set it behave as before.
-float4 _ZonePriority[64];
+float _Drift;
+int _Refine;
 
 StructuredBuffer<float> _Height;
 StructuredBuffer<float> _NativeSlope;
 StructuredBuffer<uint> _Water;
+StructuredBuffer<uint> _Prior;
 StructuredBuffer<float4> _StatsIn;
 RWStructuredBuffer<float4> _StatsOut;
 StructuredBuffer<float4> _StatsSmall;
@@ -127,15 +126,17 @@ void Insert(inout float d1, inout uint l1, inout float d2, inout uint l2, float 
     }
 }
 
-float PriorityScale(uint zone)
+// Refine mode: a zone crosses its own imported land at barrier cost only, gaps at the normal cost,
+// and a neighbour's land at the normal cost plus _Drift.
+float LabelCost(uint k, uint label)
 {
-    return 1.0 / (1.0 + _ZonePriority[zone >> 2][zone & 3]);
-}
-
-float Cost(uint i)
-{
-    float b = _BoundaryIn[i];
-    return 1.0 + _BarrierWeight * b * b;
+    float b = _BoundaryIn[k];
+    float barrier = _BarrierWeight * b * b;
+    if (_Refine == 0) return 1.0 + barrier;
+    uint prior = _Prior[k];
+    if (prior == label) return barrier;
+    if (prior == 0) return 1.0 + barrier;
+    return 1.0 + _Drift + barrier;
 }
 
 [numthreads(8, 8, 1)]
@@ -167,7 +168,6 @@ void Relax(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    float ci = Cost(i);
     for (int dz = -1; dz <= 1; dz++)
         for (int dx = -1; dx <= 1; dx++)
         {
@@ -177,10 +177,10 @@ void Relax(uint3 id : SV_DispatchThreadID)
             uint n = Index(q);
             if (_Water[n] != 0) continue;
             float len = (dx != 0 && dz != 0) ? _Spacing * 1.41421356 : _Spacing;
-            float step = len * 0.5 * (ci + Cost(n));
             float4 s = _StateIn[n];
-            Insert(d1, l1, d2, l2, s.x + step * PriorityScale(asuint(s.y)), asuint(s.y));
-            Insert(d1, l1, d2, l2, s.z + step * PriorityScale(asuint(s.w)), asuint(s.w));
+            uint a = asuint(s.y), c = asuint(s.w);
+            if (a != 0) Insert(d1, l1, d2, l2, s.x + len * 0.5 * (LabelCost(i, a) + LabelCost(n, a)), a);
+            if (c != 0) Insert(d1, l1, d2, l2, s.z + len * 0.5 * (LabelCost(i, c) + LabelCost(n, c)), c);
         }
 
     _StateOut[i] = float4(d1, asfloat(l1), d2, asfloat(l2));

@@ -9,7 +9,7 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     internal static class ZoneStore
     {
-        private const int FORMAT = 4;
+        private const int FORMAT = 5;
         private const int MAX_LEGACY_MARKERS = 1024;
         private const int MAX_BYTES = 128 * 1024 * 1024;
 
@@ -94,9 +94,6 @@ namespace Game.Editor.WorldEditorV2.Data
         private static bool InFootprint(WorldAuthoringDefinition world, double x, double z)
             => x >= world.MinX && x <= world.MinX + world.Width && z >= world.MinZ && z <= world.MinZ + world.Depth;
 
-        private static bool ValidPriority(float priority)
-            => float.IsFinite(priority) && priority >= 0f && priority <= ZoneDocument.MAX_PRIORITY;
-
         private static void Write(BinaryWriter w, ZoneDocument d)
         {
             w.Write(FORMAT); w.Write(d.SourceKey);
@@ -107,7 +104,6 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 w.Write(zone.ID); w.Write(zone.Name); w.Write(zone.Placed);
                 if (zone.Placed) { w.Write(zone.MarkerX); w.Write(zone.MarkerZ); }
-                w.Write(zone.Priority);
             }
             w.Write(d.Subzones.Count);
             foreach (var s in d.Subzones)
@@ -158,7 +154,6 @@ namespace Game.Editor.WorldEditorV2.Data
                     throw new InvalidDataException("Invalid zone.");
                 seenZones[id] = true;
                 double markerX = double.NaN, markerZ = double.NaN;
-                var priority = 0f;
                 if (format >= 3 && r.ReadBoolean())
                 {
                     markerX = r.ReadDouble(); markerZ = r.ReadDouble();
@@ -166,12 +161,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (!InFootprint(world, markerX, markerZ))
                         throw new InvalidDataException("Invalid zone marker.");
                 }
-                if (format >= 4)
-                {
-                    priority = r.ReadSingle();
-                    if (!ValidPriority(priority)) throw new InvalidDataException("Invalid zone priority.");
-                }
-                zones.Add(new ZoneDocument.Zone(id, name, markerX, markerZ, priority));
+                if (format == 4) _ = r.ReadSingle();   // the retired per-zone priority; any value loads
+                zones.Add(new ZoneDocument.Zone(id, name, markerX, markerZ));
             }
             var subzones = new List<ZoneDocument.Subzone>();
             var subzoneCount = r.ReadInt32();

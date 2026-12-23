@@ -19,6 +19,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool _showZones = true;
         private int _zoneBrushValue = 1;
         private float _zoneBrushRadius = 512f;
+        private float _zoneOverlayOpacity = 0.6f;
+        private bool _zoneOverlayOpacityDirty;
         private Texture2D _zoneOverlay;
         private Color32[] _zoneBlock;
         private static readonly string[] ZONE_VIEWS = { "Zone / subzone", "Music ID", "Environment ID", "Hand-edited nodes", "Boundary strength (last estimate)" };
@@ -81,6 +83,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 _zoneDocument = saved ?? new ZoneDocument(_provider.Definition, key);
                 _zoneSavedVersion = _zoneDocument.Version;
                 _zoneGenerateMode = HasZonePainting(_zoneDocument) ? 1 : 0;
+                _zoneOverlayOpacity = Mathf.Clamp01(EditorPrefs.GetFloat("WorldEditorV2.ZoneOverlayOpacity", 0.6f));
             }
             catch (Exception exception)
             {
@@ -113,15 +116,23 @@ namespace Game.Editor.WorldEditorV2.UI
             _zoneOverlay.Apply(false, false);
         }
 
+        private byte ZoneFill(byte baseAlpha) => (byte)Mathf.Clamp(Mathf.RoundToInt(baseAlpha * _zoneOverlayOpacity / 0.6f), 0, 255);
+
         private Color32 ZoneNodeColour(Color32[] nodes, byte[] locks, int x, int z, int width, int depth)
         {
             var index = z * width + x;
             var node = nodes[index];
-            if (_zoneView == 3) return locks[index] != 0 ? new Color32(255, 255, 255, 150) : default;
-            if (_zoneView == 1) return ZoneDocument.DisplayColour(node.b, 0);
-            if (_zoneView == 2) return ZoneDocument.DisplayColour(node.a, 0);
-            var colour = ZoneDocument.DisplayColour(node.r, node.g);
-            return ZoneEdge(nodes, x, z, width, depth) ? ZoneOutline(colour) : colour;
+            if (_zoneView == 3) return locks[index] != 0 ? new Color32(255, 255, 255, ZoneFill(150)) : default;
+            Color32 colour;
+            if (_zoneView == 1) colour = ZoneDocument.DisplayColour(node.b, 0);
+            else if (_zoneView == 2) colour = ZoneDocument.DisplayColour(node.a, 0);
+            else
+            {
+                colour = ZoneDocument.DisplayColour(node.r, node.g);
+                if (ZoneEdge(nodes, x, z, width, depth)) return ZoneOutline(colour);
+            }
+            colour.a = ZoneFill(colour.a);
+            return colour;
         }
 
         // An edge node has a zone and a 4-neighbour inside the grid with a different zone.
@@ -480,7 +491,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     var strength = _zoneEstimate.Boundary[i];
                     if (strength < 0f) continue;
                     var value = (byte)Mathf.RoundToInt(Mathf.Clamp01(strength) * 255f);
-                    pixels[i] = new Color32(value, value, value, 180);
+                    pixels[i] = new Color32(value, value, value, ZoneFill(180));
                 }
             }
             else
@@ -491,11 +502,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     if (proposed[i].r == 0) continue;
                     pixels[i] = ZoneDocument.DisplayColour(proposed[i].r, 0);
-                    pixels[i].a = 110;
+                    pixels[i].a = ZoneFill(110);
                     if (ZoneEdge(proposed, i % document.Width, i / document.Width, document.Width, document.Depth))
                         pixels[i] = ZoneOutline(pixels[i]);
-                    if (_zoneView == 3 && document.Locks[i] != 0)
-                        pixels[i] = Color32.Lerp(pixels[i], new Color32(255, 255, 255, 200), 0.5f);
+                    else if (_zoneView == 3 && document.Locks[i] != 0)
+                        pixels[i] = Color32.Lerp(pixels[i], new Color32(255, 255, 255, ZoneFill(200)), 0.5f);
                 }
                 if (_zoneEstimate.BandEdge != null)
                     for (var i = 0; i < pixels.Length; i++)
@@ -745,6 +756,32 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.EndHorizontal();
             if (reverted) return true;
 
+            EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
+            _showZones = EditorGUILayout.ToggleLeft("Overlay", _showZones, GUILayout.Width(70f));
+            using (new EditorGUI.DisabledScope(!_showZones))
+            {
+                var fieldWidth = EditorGUIUtility.fieldWidth;
+                try
+                {
+                    EditorGUIUtility.fieldWidth = 40f;
+                    var opacity = EditorGUILayout.Slider(_zoneOverlayOpacity, 0f, 1f, GUILayout.Width(Mathf.Max(40f, _inspectorContentWidth - 74f)));
+                    if (opacity != _zoneOverlayOpacity)
+                    {
+                        _zoneOverlayOpacity = opacity;
+                        EditorPrefs.SetFloat("WorldEditorV2.ZoneOverlayOpacity", opacity);
+                        _zoneOverlayOpacityDirty = true;
+                    }
+                }
+                finally { EditorGUIUtility.fieldWidth = fieldWidth; }
+            }
+            EditorGUILayout.EndHorizontal();
+            if (_zoneOverlayOpacityDirty && GUIUtility.hotControl == 0)
+            {
+                _zoneOverlayOpacityDirty = false;
+                RefreshZoneOverlay();
+                if (_zoneEstimate != null) RebuildZoneEstimateOverlay();
+            }
+
             if (_zoneTool != ZoneTool.None)
             {
                 EditorGUILayout.BeginHorizontal(GUILayout.Width(_inspectorContentWidth), GUILayout.ExpandWidth(false));
@@ -835,9 +872,6 @@ namespace Game.Editor.WorldEditorV2.UI
                 HydrologyCaption("Name");
                 var name = EditorGUILayout.DelayedTextField(selected.Name, GUILayout.Width(_inspectorContentWidth));
                 if (name != selected.Name) document.Rename(selected, name);
-                var priority = HydrologySlider("Priority", selected.Priority, 0f, ZoneDocument.MAX_PRIORITY);
-                if (priority != selected.Priority) { document.SetPriority(selected, priority); DiscardZoneEstimate(); }
-                HydrologyCaption("Higher priority pushes this zone's borders into its neighbours. 0 is neutral.");
                 DrawInspectorMetric("Marker", selected.Placed ? $"{selected.MarkerX:F0}, {selected.MarkerZ:F0}" : "Not placed");
                 DrawZoneToolRow(("Move marker", ZoneTool.MoveMarker, true), ("Paint", ZoneTool.PaintZone, true));
                 delete = HydrologyButton("Delete zone") && EditorUtility.DisplayDialog("Delete zone",
@@ -878,11 +912,21 @@ namespace Game.Editor.WorldEditorV2.UI
                 var ridge = HydrologySlider("Ridge sensitivity", _zoneSolverSettings.RidgeSensitivity, 0.5f, 2f);
                 var smoothness = HydrologySlider("Boundary smoothness", _zoneSolverSettings.Smoothness, 0f, 4f);
                 var bandKm = _zoneSolverSettings.BorderBand / 1000f;
-                if (refine) bandKm = HydrologySlider("Border search width (km)", bandKm, 0.25f, 8f);
-                if (barrier != _zoneSolverSettings.BarrierWeight || ridge != _zoneSolverSettings.RidgeSensitivity
-                    || smoothness != _zoneSolverSettings.Smoothness || bandKm != _zoneSolverSettings.BorderBand / 1000f)
+                var stiffness = _zoneSolverSettings.Stiffness;
+                var gapArea = _zoneSolverSettings.MaxGapArea;
+                if (refine)
                 {
-                    _zoneSolverSettings = new ZoneSolver.Settings(barrier, ridge, smoothness, bandKm * 1000f);
+                    bandKm = HydrologySlider("Border search width (km)", bandKm, 0.25f, 4f);
+                    stiffness = HydrologySlider("Border stiffness", stiffness, 0f, 50f);
+                    HydrologyCaption("How strongly borders keep their imported position. Higher keeps the Azgaar shape; lower lets borders travel further to reach a ridge or cliff. Takes effect with the shader update.");
+                    gapArea = HydrologySlider("Fill gaps up to (km²)", gapArea, 0f, 200f);
+                    HydrologyCaption("Unassigned pockets up to this size are filled by the surrounding zones. Larger neutral areas only change near their edges.");
+                }
+                if (barrier != _zoneSolverSettings.BarrierWeight || ridge != _zoneSolverSettings.RidgeSensitivity
+                    || smoothness != _zoneSolverSettings.Smoothness || bandKm != _zoneSolverSettings.BorderBand / 1000f
+                    || stiffness != _zoneSolverSettings.Stiffness || gapArea != _zoneSolverSettings.MaxGapArea)
+                {
+                    _zoneSolverSettings = new ZoneSolver.Settings(barrier, ridge, smoothness, bandKm * 1000f, stiffness, gapArea);
                     DiscardZoneEstimate();
                 }
                 if (HydrologyButton("Reset to defaults"))
@@ -905,9 +949,11 @@ namespace Game.Editor.WorldEditorV2.UI
                     + (_zoneEstimate.Converged ? "converged" : "stopped at the cap, not fully converged"));
                 foreach (var report in _zoneEstimate.Reports)
                 {
+                    if (report.NarrowOnly)
+                        DrawInspectorMetric(document.FindZone(report.ZoneID)?.Name, "Narrow: kept from its thickest part");
                     if (report.Valid && !report.Snapped) continue;
                     DrawInspectorMetric("⚠ " + document.FindZone(report.ZoneID)?.Name,
-                        !report.Valid ? "Invalid: no land near marker" : "Moved to nearest land");
+                        !report.Valid ? (_zoneEstimate.BandEdge != null ? "Invalid: no imported land" : "Invalid: no land near marker") : "Moved to nearest land");
                 }
                 if (ZoneFoldout(ref _showZoneReport, $"Zone areas ({_zoneEstimate.Reports.Count})"))
                     foreach (var report in _zoneEstimate.Reports)
@@ -1027,7 +1073,6 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawZoneReviewPage(ZoneDocument document)
         {
             DrawInspectorHeading("1. Display");
-            _showZones = EditorGUILayout.ToggleLeft("Show zone overlay", _showZones, GUILayout.Width(_inspectorContentWidth));
             _showZoneLabels = EditorGUILayout.ToggleLeft("Show labels", _showZoneLabels, GUILayout.Width(_inspectorContentWidth));
             var view = HydrologyPopup("Channel", _zoneView, _zoneEstimate != null ? ZONE_VIEWS : ZONE_VIEWS[..4]);
             if (view != _zoneView)

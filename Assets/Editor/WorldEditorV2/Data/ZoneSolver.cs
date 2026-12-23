@@ -29,14 +29,19 @@ namespace Game.Editor.WorldEditorV2.Data
             internal readonly float BarrierWeight;     // 0..200, default 40
             internal readonly float RidgeSensitivity;  // 0.5..2, default 1
             internal readonly float Smoothness;        // 0..4, default 1
-            internal readonly float BorderBand;        // metres, 250..8000, default 2000; how far refine may move a border
+            internal readonly float BorderBand;        // metres, 250..4000, default 1000; how far refine may move a border
+            internal readonly float Stiffness;         // 0..50, default 9; how strongly refine keeps imported borders
+            internal readonly float MaxGapArea;        // km², 0..200, default 25; unassigned pockets up to this size are filled
 
-            internal Settings(float barrierWeight, float ridgeSensitivity, float smoothness, float borderBand = 2000f)
+            internal Settings(float barrierWeight, float ridgeSensitivity, float smoothness, float borderBand = 1000f,
+                float stiffness = 9f, float maxGapArea = 25f)
             {
                 BarrierWeight = Mathf.Clamp(barrierWeight, 0f, 200f);
                 RidgeSensitivity = Mathf.Clamp(ridgeSensitivity, 0.5f, 2f);
                 Smoothness = Mathf.Clamp(smoothness, 0f, 4f);
-                BorderBand = Mathf.Clamp(borderBand, 250f, 8000f);
+                BorderBand = Mathf.Clamp(borderBand, 250f, 4000f);
+                Stiffness = Mathf.Clamp(stiffness, 0f, 50f);
+                MaxGapArea = Mathf.Clamp(maxGapArea, 0f, 200f);
             }
 
             internal static Settings Default => new Settings(40f, 1f, 1f);
@@ -47,6 +52,7 @@ namespace Game.Editor.WorldEditorV2.Data
             internal byte ZoneID;
             internal bool Valid;     // false when no land node lies within SNAP_NODES of the marker, or another zone took the node
             internal bool Snapped;   // true when the seed moved to a different node
+            internal bool NarrowOnly; // refine only: seeded from the thickest part of its piece, no interior
             internal int Nodes;
         }
 
@@ -76,6 +82,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly Settings _settings;
         private readonly bool _refine;
         private bool[] _bandEdge, _neutral;
+        private byte[] _prior;
         private readonly ComputeShader _shader;
         private readonly int _width, _depth, _count;
         private readonly List<ZoneDocument.Zone> _zones = new();
@@ -93,7 +100,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private int[] _landCount, _totalCount;
         private uint[] _water;
         private ComputeBuffer _heightBuffer, _slopeBuffer, _waterBuffer, _tempBuffer, _smallBuffer, _largeBuffer;
-        private ComputeBuffer _boundaryBuffer, _seedBuffer, _labelBuffer, _changedBuffer;
+        private ComputeBuffer _boundaryBuffer, _seedBuffer, _labelBuffer, _changedBuffer, _priorBuffer;
         private ComputeBuffer[] _states;
         private int _stateIn;
         private int _relaxIterations, _regulariseRounds;
@@ -179,7 +186,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (_disposed) return;
             _disposed = true;
             ReleaseTerrainBuffers();
-            Release(ref _boundaryBuffer); Release(ref _seedBuffer); Release(ref _labelBuffer); Release(ref _changedBuffer);
+            Release(ref _boundaryBuffer); Release(ref _seedBuffer); Release(ref _labelBuffer); Release(ref _changedBuffer); Release(ref _priorBuffer);
             if (_states != null)
                 for (var i = 0; i < _states.Length; i++) { _states[i]?.Release(); _states[i] = null; }
         }
@@ -249,16 +256,21 @@ namespace Game.Editor.WorldEditorV2.Data
                 _water[i] = _landCount[i] * 2 < _totalCount[i] ? 1u : 0u;
             }
             var seeds = new uint[_count];
-            bool[] hasInterior = null;
+            bool[] hasInterior = null, narrowOnly = null;
             if (_refine)
             {
-                hasInterior = new bool[256];
-                SeedInteriors(seeds, hasInterior);
+                hasInterior = new bool[256]; narrowOnly = new bool[256];
+                SeedInteriors(seeds, hasInterior, narrowOnly);
             }
             for (var k = 0; k < _zones.Count; k++)
             {
                 var zone = _zones[k];
-                if (hasInterior != null && hasInterior[zone.ID]) { _reports[k].Valid = true; continue; }
+                if (hasInterior != null)
+                {
+                    _reports[k].Valid = hasInterior[zone.ID];
+                    _reports[k].NarrowOnly = narrowOnly[zone.ID];
+                    continue;
+                }
                 var ox = Mathf.Clamp((int)Math.Round((zone.MarkerX - _document.MinX) / _document.SpacingX), 0, _width - 1);
                 var oz = Mathf.Clamp((int)Math.Round((zone.MarkerZ - _document.MinZ) / _document.SpacingZ), 0, _depth - 1);
                 var original = oz * _width + ox;
@@ -287,6 +299,9 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < _count; i++)
                 if (locks[i] != 0 && painted[i].r != 0) seeds[i] = painted[i].r;
             _seeds = seeds;
+            var priorData = new uint[_count];
+            if (_prior != null) for (var i = 0; i < _count; i++) priorData[i] = _prior[i];
+            _priorBuffer = Buffer(_count, sizeof(uint)); _priorBuffer.SetData(priorData);
 
             _heightBuffer = Buffer(_count, sizeof(float)); _heightBuffer.SetData(height);
             _slopeBuffer = Buffer(_count, sizeof(float)); _slopeBuffer.SetData(_slope);
@@ -307,9 +322,6 @@ namespace Game.Editor.WorldEditorV2.Data
             _shader.SetFloat("_BarrierWeight", _settings.BarrierWeight);
             _shader.SetFloat("_DataWeight", DATA_WEIGHT);
             _shader.SetFloat("_Smoothness", _settings.Smoothness);
-            var priority = new float[256];
-            foreach (var zone in _document.Zones) priority[zone.ID] = zone.Priority;
-            _shader.SetFloats("_ZonePriority", priority);
 
             BoxSums(SMALL_RADIUS_NODES, _smallBuffer);
             BoxSums(LARGE_RADIUS_NODES, _largeBuffer);
@@ -341,19 +353,23 @@ namespace Game.Editor.WorldEditorV2.Data
             _stage = Stage.Relax;
         }
 
-        // Refine mode: zones keep their interior (nodes at least BorderBand from any border) as fixed seeds,
-        // unassigned land beyond the band is blocked, and only the band around each border is solved.
-        private void SeedInteriors(uint[] seeds, bool[] hasInterior)
+        // Refine mode: every piece of every zone keeps a fixed seed, unassigned land beyond the band is blocked
+        // (except small gaps), and only the band around each border is solved.
+        private void SeedInteriors(uint[] seeds, bool[] hasInterior, bool[] narrowOnly)
         {
             var known = new bool[256];
             foreach (var zone in _document.Zones) known[zone.ID] = true;
             var nodes = _document.Nodes; var locks = _document.Locks;
             var prior = new byte[_count];
             for (var i = 0; i < _count; i++) prior[i] = known[nodes[i].r] ? nodes[i].r : (byte)0;
+            _prior = prior;
             var distance = BorderDistance(prior);
             var band = _settings.BorderBand;
+            var usable = new bool[_count];
+            for (var i = 0; i < _count; i++) usable[i] = _water[i] == 0 && !(locks[i] != 0 && nodes[i].r == 0);
             _bandEdge = new bool[_count];
             _neutral = new bool[_count];
+            var interior = new bool[256];
             for (var z = 0; z < _depth; z++)
                 for (var x = 0; x < _width; x++)
                 {
@@ -362,12 +378,44 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         _bandEdge[i] = x > 0 && distance[i - 1] >= band || x < _width - 1 && distance[i + 1] >= band
                             || z > 0 && distance[i - _width] >= band || z < _depth - 1 && distance[i + _width] >= band;
-                        continue;
                     }
-                    if (_water[i] != 0 || locks[i] != 0 && nodes[i].r == 0) continue;
-                    if (prior[i] != 0) { seeds[i] = prior[i]; hasInterior[prior[i]] = true; }
-                    else _neutral[i] = true;
+                    else if (usable[i] && prior[i] != 0)
+                    {
+                        seeds[i] = prior[i]; hasInterior[prior[i]] = true; interior[prior[i]] = true;
+                    }
                 }
+
+            var visited = new bool[_count];
+            var members = new List<int>();
+            for (var start = 0; start < _count; start++)
+            {
+                if (visited[start] || !usable[start]) continue;
+                var p = prior[start];
+                Flood(start, visited, members, c => usable[c] && prior[c] == p);
+                if (p != 0)
+                {
+                    var seeded = false; var deepest = 0f;
+                    foreach (var m in members)
+                    {
+                        if (seeds[m] != 0) seeded = true;
+                        if (distance[m] > deepest) deepest = distance[m];
+                    }
+                    if (!seeded)
+                    {
+                        // A piece with no interior keeps its thickest part.
+                        foreach (var m in members) if (distance[m] >= deepest * 0.5f) seeds[m] = p;
+                        hasInterior[p] = true;
+                        narrowOnly[p] = true;
+                    }
+                }
+                else
+                {
+                    var area = members.Count * _document.SpacingX * _document.SpacingZ / 1e6;
+                    if (area <= _settings.MaxGapArea) continue;
+                    foreach (var m in members) if (distance[m] >= band) _neutral[m] = true;
+                }
+            }
+            for (var id = 0; id < 256; id++) if (interior[id]) narrowOnly[id] = false;
         }
 
         // Two-pass chamfer distance in metres from every node to the nearest node with a differently labelled 4-neighbour.
@@ -439,6 +487,9 @@ namespace Game.Editor.WorldEditorV2.Data
             _shader.SetBuffer(_kRelax, "_BoundaryIn", _boundaryBuffer);
             _shader.SetBuffer(_kRelax, "_Seed", _seedBuffer);
             _shader.SetBuffer(_kRelax, "_Changed", _changedBuffer);
+            _shader.SetBuffer(_kRelax, "_Prior", _priorBuffer);
+            _shader.SetFloat("_Drift", _settings.Stiffness);
+            _shader.SetInt("_Refine", _refine ? 1 : 0);
             for (var k = 0; k < RELAX_BATCH && _relaxIterations < MAX_RELAX_ITERATIONS; k++)
             {
                 _changedBuffer.SetData(_zero);
