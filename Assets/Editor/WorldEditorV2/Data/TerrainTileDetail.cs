@@ -74,8 +74,10 @@ namespace Game.Editor.WorldEditorV2.Data
     internal static class TerrainTileDetail
     {
         internal const int VERSION = 3;
-        internal const int MARGIN = 40;                 // metres of smooth field around the tile: APRON_REACH, foot search, and the
-                                                        // gully drain distance plus 1 m for the slope (39 m in all)
+        internal const int MARGIN = 60;                 // metres of smooth field around the tile. A detailed height is exact when the
+                                                        // field reaches 39 m past it (APRON_REACH, foot search, gully drain distance
+                                                        // and 1 m for the slope), and the form bake needs exact heights within
+                                                        // TerrainTileForm.REACH (20 m) of the tile.
         private const float BREAKUP_DEGREES = 6f;       // noise on the slope, so cliff edges are ragged
         private const float STRATA_WARP = 0.6f;         // band phase warp, as a fraction of the band height
         private const float RISER_FRACTION = 0.3f;      // share of each band spent rising; the rest is ledge
@@ -269,7 +271,7 @@ namespace Game.Editor.WorldEditorV2.Data
         // Bilinear sample of a side x side field at sample (j, k) moved by (offsetX, offsetZ), clamped to the field. The
         // offset is split into whole and fractional metres before adding j and k, so the same world position gives the
         // same value in every tile.
-        private static float Bilinear(float[] field, int side, int j, int k, float offsetX, float offsetZ)
+        internal static float Bilinear(float[] field, int side, int j, int k, float offsetX, float offsetZ)
         {
             int wholeX = Mathf.FloorToInt(offsetX), wholeZ = Mathf.FloorToInt(offsetZ);
             float tx = offsetX - wholeX, tz = offsetZ - wholeZ;

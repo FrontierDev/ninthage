@@ -16,6 +16,8 @@ namespace Game.Client.Rendering
         private static readonly int CONTROL = Shader.PropertyToID("_NATileControl");
         private static readonly int WEIGHTS = Shader.PropertyToID("_NATileWeights");
         private static readonly int CONTROL_PARAMS = Shader.PropertyToID("_NATileControlParams");
+        private static readonly int FORM = Shader.PropertyToID("_NATileForm");
+        private static readonly int FORM_PARAMS = Shader.PropertyToID("_NATileFormParams");
 
         [SerializeField] private Texture2D _fields;
         [SerializeField] private Texture2D _ids;
@@ -24,6 +26,7 @@ namespace Game.Client.Rendering
         [SerializeField] private TerrainPaintTables _tables;
         [SerializeField] private Texture2D _control;   // Auto-Paint control map (material ids), 257 x 257, or none
         [SerializeField] private Texture2D _weights;   // its weights
+        [SerializeField] private Texture2D _form;      // export form map, 257 x 257, or none
 
         private MaterialPropertyBlock _block;
         private bool _acquired;
@@ -53,6 +56,12 @@ namespace Game.Client.Rendering
                 _block.SetVector(CONTROL_PARAMS, new Vector4(_origin.x, _origin.y, 1f, 257f));
             }
             else _block.SetVector(CONTROL_PARAMS, Vector4.zero);
+            if (_form != null)
+            {
+                _block.SetTexture(FORM, _form);
+                _block.SetVector(FORM_PARAMS, new Vector4(_origin.x, _origin.y, 1f, 257f));
+            }
+            else _block.SetVector(FORM_PARAMS, Vector4.zero);
             terrain.SetSplatMaterialPropertyBlock(_block);
         }
 
@@ -89,6 +98,11 @@ namespace Game.Client.Rendering
         {
             _control = control;
             _weights = weights;
+        }
+
+        public void EditorAssignForm(Texture2D form)
+        {
+            _form = form;
         }
 #endif
     }

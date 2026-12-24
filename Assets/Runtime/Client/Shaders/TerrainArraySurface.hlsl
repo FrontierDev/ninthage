@@ -24,6 +24,9 @@ float4 _NATileIDOrigin;                      // ID map min X, min Z, 16, 33
 TEXTURE2D(_NATileControl);                   // Auto-Paint control map: material ids in R, G, B (255 = none), 257 x 257, point
 TEXTURE2D(_NATileWeights);                   // their weights in R, G, B
 float4 _NATileControlParams;                 // tile min X, tile min Z, texel spacing 1, side 257; all zero when none is bound
+TEXTURE2D(_NATileForm);                      // export form map, RGBA8 linear: R fine convexity, G broad convexity (0.5 = flat),
+                                             // B sky visibility, A streaks; 257 x 257, bilinear
+float4 _NATileFormParams;                    // tile min X, tile min Z, texel spacing 1, side 257; all zero when none is bound
 
 // Distance detail: a larger-scale copy of each material fades in with distance.
 #define NA_FAR_UV_DIVISOR 6.0
@@ -50,6 +53,20 @@ float4 _NATileControlParams;                 // tile min X, tile min Z, texel sp
 #define NA_MIN_EDGE_WIDTH 0.01          // guards palettes built before transition styles existed
 #define NA_SCATTER_CLUMP_METRES 1.5     // patch size of Scatter materials
 #define NA_SCATTER_GRAIN_METRES 0.35    // pebble-scale break-up inside the patches
+
+// Shading by landform, from the tile form map.
+#define NA_FORM_CAVITY_DARK 0.70        // albedo in the deepest fine hollows
+#define NA_FORM_EDGE_LIGHT 0.12         // extra albedo on the sharpest fine ridges
+#define NA_FORM_GULLY_DARK 0.80         // albedo in the deepest broad hollows
+#define NA_FORM_SPUR_LIGHT 0.08         // extra albedo on the highest broad ridges
+#define NA_FORM_STREAK_DARK 0.72        // albedo under a full-strength streak
+#define NA_FORM_STRATA_METRES 5.0       // height of one strata tint band
+#define NA_FORM_STRATA_TINT 0.07        // +- brightness of the bands
+#define NA_FORM_STRATA_WARP_METRES 60.0 // size of the noise that bends the bands
+#define NA_FORM_STRATA_WARP 1.5         // bands of bend
+#define NA_FORM_SKY_DARKEST 0.35        // ambient occlusion with no sky visible
+#define NA_FORM_STEEP_FULL_COS 0.707106781   // cos 45 degrees: streaks and bands at full strength
+#define NA_FORM_STEEP_NONE_COS 0.866025404   // cos 30 degrees: none
 
 struct NAStochasticPatch
 {
@@ -277,6 +294,28 @@ uint4 NALoadTileIDs(int2 cell)
 }
 
 // Auto-Paint's control map: the 2 x 2 texels around the position, up to 12 (id, bilinear x weight) pairs, equal ids merged.
+// Shading by landform from the tile's form map: darker hollows and gullies, lighter edges and spurs, streaks and strata
+// bands on steep ground, and sky visibility as ambient occlusion. No change where no form map is bound.
+void NAApplyForm(float3 absolutePosition, float3 n, inout float3 albedo, inout float occlusion)
+{
+    if (_NATileFormParams.w == 0.0) return;
+    float2 uv = ((absolutePosition.xz - _NATileFormParams.xy) / _NATileFormParams.z + 0.5) / _NATileFormParams.w;
+    float4 form = SAMPLE_TEXTURE2D_LOD(_NATileForm, sampler_linear_clamp, uv, 0);
+    float fine = form.r * 2.0 - 1.0;
+    float broad = form.g * 2.0 - 1.0;
+    float steep = 1.0 - smoothstep(NA_FORM_STEEP_FULL_COS, NA_FORM_STEEP_NONE_COS, n.y);
+
+    float shade = lerp(1.0, NA_FORM_CAVITY_DARK, saturate(-fine)) * (1.0 + NA_FORM_EDGE_LIGHT * saturate(fine));
+    shade *= lerp(1.0, NA_FORM_GULLY_DARK, saturate(-broad)) * (1.0 + NA_FORM_SPUR_LIGHT * saturate(broad));
+    shade *= lerp(1.0, NA_FORM_STREAK_DARK, form.a * steep);
+    float warp = NARuleValueNoise(absolutePosition.xz / NA_FORM_STRATA_WARP_METRES, 1601u) * NA_FORM_STRATA_WARP;
+    float band = NARuleValueNoise(float2(absolutePosition.y / NA_FORM_STRATA_METRES + warp, 0.5), 1602u);
+    shade *= 1.0 + (band - 0.5) * 2.0 * NA_FORM_STRATA_TINT * steep;
+
+    albedo *= shade;
+    occlusion *= lerp(NA_FORM_SKY_DARKEST, 1.0, form.b);
+}
+
 NATerrainRuleResult NAControlLookup(float2 absoluteXZ)
 {
     float2 t = (absoluteXZ - _NATileControlParams.xy) / _NATileControlParams.z;
@@ -404,6 +443,10 @@ NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
         albedo *= lerp(NA_MACRO_DARKEST, NA_MACRO_LIGHTEST, mottling);
         float luma = dot(albedo, float3(0.299, 0.587, 0.114));
         albedo = lerp(luma, albedo, 1.0 + (NARuleValueNoise(absoluteXZ / NA_MACRO_SATURATION_METRES, 603u) - 0.5) * 2.0 * NA_MACRO_SATURATION);
+
+        float formOcclusion = 1.0;
+        NAApplyForm(absolutePosition, n, albedo, formOcclusion);
+        occlusion *= formOcclusion;   // still the weighted sum; divided by the weight total below
     }
 
     surface.albedo = (half3)albedo;

@@ -26,7 +26,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const int HEIGHTMAP_RESOLUTION = 257;
         internal const int CHUNK_METRES = 256;
         internal const int HEIGHT_MARGIN_METRES = 32;
-        internal const int EXPORT_VERSION = 2;
+        internal const int EXPORT_VERSION = 3;
         internal const string ADDRESSABLE_GROUP = "World_Scenes";
         internal const string TERRAIN_OBJECT_NAME = "Terrain";
         internal const int GROUPING_ID = 1;
@@ -34,7 +34,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int ID_MAP_SIDE = 33;
         private const int ID_MAP_MARGIN_METRES = 128;
         private const float BASEMAP_DISTANCE = 100000f;
-        private const string FIELDS_NAME = "Fields", IDS_NAME = "IDs";
+        private const string FIELDS_NAME = "Fields", IDS_NAME = "IDs", FORM_NAME = "Form";
         private const int AUTO_PAINT_BLOCK = 8;
 
         internal enum TileStatus { New, OutOfDate, UpToDate, HandEdited, Ocean }
@@ -459,8 +459,9 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // The smooth field (separable Catmull-Rom of the margin samples at 1 m) over the tile plus the detail margin, then the
-        // cliff detail pass, then the tile's own samples normalised to the shared height range; heights[row = Z, column = X].
-        private float[,] Heights(int x, int y)
+        // cliff detail pass and the form map baked from it, then the tile's own samples normalised to the shared height range;
+        // heights[row = Z, column = X].
+        private float[,] Heights(int x, int y, out byte[] form)
         {
             const int R = HEIGHTMAP_RESOLUTION;
             const int E = TerrainTileDetail.MARGIN;
@@ -487,6 +488,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 int originX = x * CHUNK_METRES - CHUNK_METRES / 2 - E, originZ = y * CHUNK_METRES - CHUNK_METRES / 2 - E;
                 field = TerrainTileDetail.Apply(field, side, originX, originZ, _detail);
             }
+            form = TerrainTileForm.Bake(field, side, E);
 
             var range = HeightMax - HeightMin;
             var heights = new float[R, R];
@@ -533,7 +535,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 data.alphamapResolution = 16;
                 data.baseMapResolution = 16;
                 data.terrainLayers = Array.Empty<TerrainLayer>();
-                data.SetHeights(0, 0, Heights(x, y));
+                data.SetHeights(0, 0, Heights(x, y, out var form));
+                var formTexture = PrepareMap(data, dataPath, FORM_NAME, TerrainTileForm.SIDE, TextureFormat.RGBA32, FilterMode.Bilinear);
+                formTexture.SetPixelData(form, 0);
+                formTexture.Apply(false, false);
                 EditorUtility.SetDirty(data);
                 EntryFor(x, y).heightsHash = HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION));
             }
@@ -709,12 +714,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 terrain.materialTemplate = null;
                 return;
             }
-            Texture2D fields = null, ids = null;
+            Texture2D fields = null, ids = null, form = null;
             foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(dataPath))
                 if (asset is Texture2D texture)
                 {
                     if (texture.name == FIELDS_NAME) fields = texture;
                     else if (texture.name == IDS_NAME) ids = texture;
+                    else if (texture.name == FORM_NAME) form = texture;
                 }
             if (paintComponent == null) paintComponent = terrainObject.AddComponent<TerrainTilePaint>();
             terrain.materialTemplate = AssetDatabase.LoadAssetAtPath<Material>(MATERIAL_PATH);
@@ -728,6 +734,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 AssetDatabase.LoadAssetAtPath<TerrainPaintTables>(TABLES_PATH));
             TerrainTileMaps.TryGetControl(AssetDatabase.LoadAssetAtPath<TerrainData>(dataPath), out var control, out var weights);
             paintComponent.EditorAssignControl(control, weights);
+            paintComponent.EditorAssignForm(form);
         }
 
         private void SaveManifest()
