@@ -82,7 +82,11 @@ float4 _NATileFormParams;                    // tile min X, tile min Z, texel sp
 #define NA_PARALLAX_STEPS 8             // march steps through the relief (plus one interpolation)
 #define NA_PARALLAX_MIN_VIEW 0.3        // cosine floor of the view angle, which caps the shift at grazing angles
 #define NA_LEVEL_SCORE 2.0              // blend score per metre of surface level: higher materials overlap lower ones
-#define NA_LEVEL_CONTACT_AO 3.0         // occlusion lost per metre that a blended neighbour stands above the pixel's material
+#define NA_LEVEL_EDGE_SHARPEN 0.2       // blend edge width kept between materials whose levels differ by NA_LEVEL_STEP or more
+#define NA_LEVEL_STEP 0.04              // level difference (m) that counts as a full step
+#define NA_LEVEL_SHADOW_SCORE 0.12      // blend-score distance over which a higher material's shadow fades out on a lower one
+#define NA_LEVEL_SHADOW_ALBEDO 0.35     // share of colour lost at the foot of a full step
+#define NA_LEVEL_SHADOW_AO 0.6          // share of occlusion lost at the foot of a full step
 
 struct NAStochasticPatch
 {
@@ -528,13 +532,17 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     }
 
     float3 albedo = 0.0, normal = 0.0;
-    float metallic = 0.0, smoothness = 0.0, occlusion = 0.0, sum = 0.0, raised = 0.0;
+    float metallic = 0.0, smoothness = 0.0, occlusion = 0.0, sum = 0.0, shadow = 0.0;
     [unroll]
     for (uint q = 0; q < 3; q++)
     {
-        float edge = min(width[q], bestWidth);
+        // A step between levels gets a crisp edge instead of the soft blend, and a material standing above the pixel's
+        // main one casts a shadow band on it, darkest at the edge and fading out over NA_LEVEL_SHADOW_SCORE.
+        float levelStep = saturate(abs(level[q] - bestLevel) / NA_LEVEL_STEP);
+        float edge = min(width[q], bestWidth) * lerp(1.0, NA_LEVEL_EDGE_SHARPEN, levelStep);
         float w = score[q] > -1e8 ? (full ? saturate((score[q] - best + edge) / edge) : score[q]) : 0.0;
-        raised += w * max(level[q] - bestLevel, 0.0);
+        if (full && score[q] > -1e8 && level[q] > bestLevel)
+            shadow = max(shadow, levelStep * (1.0 - smoothstep(0.0, NA_LEVEL_SHADOW_SCORE, best - score[q])));
         albedo += w * layers[q].albedo;
         normal += w * layers[q].normalWS;
         metallic += w * layers[q].metallic;
@@ -544,7 +552,8 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     }
     float inverse = 1.0 / max(sum, 1e-4);
     albedo *= inverse;
-    occlusion *= saturate(1.0 - NA_LEVEL_CONTACT_AO * raised * inverse);   // the lower material darkens under a higher one's edge
+    albedo *= 1.0 - NA_LEVEL_SHADOW_ALBEDO * shadow;
+    occlusion *= 1.0 - NA_LEVEL_SHADOW_AO * shadow;
 
     if (full)
     {
