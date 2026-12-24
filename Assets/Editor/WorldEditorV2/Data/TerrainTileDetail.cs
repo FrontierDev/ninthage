@@ -15,11 +15,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal float StrataHeight, StrataStrength;      // ledge band height (m) and how strongly bands are terraced (0..1)
         internal float RockRoughness;                     // metres of ridged-noise relief on rock
         internal float ApronHeight, ApronAngle;           // greatest scree thickness at a cliff foot (m), angle of repose (degrees)
+        internal float GullySpacing, GullyDepth;          // distance between the largest gullies (m) and their greatest depth (m)
 
         internal static TerrainDetailSettings Default => new()
         {
             Enabled = true, CliffSlopeStart = 35f, CliffSlopeFull = 50f, StrataHeight = 6f, StrataStrength = 0.7f,
-            RockRoughness = 1.2f, ApronHeight = 6f, ApronAngle = 34f
+            RockRoughness = 1.2f, ApronHeight = 6f, ApronAngle = 34f, GullySpacing = 32f, GullyDepth = 8f
         };
 
         internal static TerrainDetailSettings Load()
@@ -34,7 +35,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 StrataStrength = EditorPrefs.GetFloat(KEY + "StrataStrength", d.StrataStrength),
                 RockRoughness = EditorPrefs.GetFloat(KEY + "RockRoughness", d.RockRoughness),
                 ApronHeight = EditorPrefs.GetFloat(KEY + "ApronHeight", d.ApronHeight),
-                ApronAngle = EditorPrefs.GetFloat(KEY + "ApronAngle", d.ApronAngle)
+                ApronAngle = EditorPrefs.GetFloat(KEY + "ApronAngle", d.ApronAngle),
+                GullySpacing = EditorPrefs.GetFloat(KEY + "GullySpacing", d.GullySpacing),
+                GullyDepth = EditorPrefs.GetFloat(KEY + "GullyDepth", d.GullyDepth)
             };
         }
 
@@ -48,6 +51,8 @@ namespace Game.Editor.WorldEditorV2.Data
             EditorPrefs.SetFloat(KEY + "RockRoughness", RockRoughness);
             EditorPrefs.SetFloat(KEY + "ApronHeight", ApronHeight);
             EditorPrefs.SetFloat(KEY + "ApronAngle", ApronAngle);
+            EditorPrefs.SetFloat(KEY + "GullySpacing", GullySpacing);
+            EditorPrefs.SetFloat(KEY + "GullyDepth", GullyDepth);
         }
 
         /// <summary>Adds every value that changes the output to a tile's source hash.</summary>
@@ -55,26 +60,35 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             sha.AppendData(BitConverter.GetBytes(TerrainTileDetail.VERSION));
             sha.AppendData(BitConverter.GetBytes(Enabled));
-            foreach (var value in new[] { CliffSlopeStart, CliffSlopeFull, StrataHeight, StrataStrength, RockRoughness, ApronHeight, ApronAngle })
+            foreach (var value in new[] { CliffSlopeStart, CliffSlopeFull, StrataHeight, StrataStrength, RockRoughness, ApronHeight, ApronAngle, GullySpacing, GullyDepth })
                 sha.AppendData(BitConverter.GetBytes(value));
         }
     }
 
     /// <summary>
-    /// The cliff detail pass for one exported tile, on the smooth 1 m field around it: strata ledges and ridged roughness on
-    /// steep ground, then scree aprons at cliff feet. Every step depends only on world position and the smooth field, so
-    /// neighbouring tiles agree at their shared edges.
+    /// The cliff detail pass for one exported tile, on the smooth 1 m field around it: gullies and spurs carved down the fall
+    /// line of sloping ground, strata ledges and ridged roughness on steep ground, then scree aprons at cliff feet. Every
+    /// step depends only on world position and the smooth field, so neighbouring tiles agree at their shared edges.
     /// </summary>
     internal static class TerrainTileDetail
     {
-        internal const int VERSION = 1;
-        internal const int MARGIN = 32;                 // metres of smooth field around the tile: apron reach (<= 23 m) plus foot search
+        internal const int VERSION = 2;
+        internal const int MARGIN = 40;                 // metres of smooth field around the tile: apron reach (<= 23 m), foot search,
+                                                        // and the gully drain distance plus 1 m for the slope (38 m in all)
         private const float BREAKUP_DEGREES = 6f;       // noise on the slope, so cliff edges are ragged
         private const float STRATA_WARP = 0.6f;         // band phase warp, as a fraction of the band height
         private const float RISER_FRACTION = 0.3f;      // share of each band spent rising; the rest is ledge
         private const float FOOT_MIN_CLIFF = 0.5f;      // cliff weight of the rock above a foot
         private const float FOOT_MAX_CLIFF = 0.5f;      // a foot cell itself is below this cliff weight
         private const int FOOT_SEARCH = 2;              // metres searched uphill for that rock
+        private const float GULLY_SLOPE_START = 20f;    // degrees: gullies fade in between these slopes
+        private const float GULLY_SLOPE_FULL = 32f;
+        private const int GULLY_OCTAVES = 3;            // each octave has half the spacing of the one before
+        private const float GULLY_GAIN = 0.4f;          // depth of each octave relative to the one before
+        private const float GULLY_NORMALISE = 2f;       // greatest boost for a weak blend of neighbouring cells' stripes
+        private const float GULLY_CREST_KEEP = 0.35f;   // share of the next octave kept on crests and gully beds (1 on walls)
+        private const float GULLY_DRAIN_METRES = 12f;   // a gully never sinks below this share of the drop this far downhill
+        private const float GULLY_DRAIN_SHARE = 0.8f;
 
         /// <summary>
         /// Returns the detailed heights (world metres) for a side x side smooth field whose sample (j, k) is at world
@@ -85,18 +99,25 @@ namespace Game.Editor.WorldEditorV2.Data
             var count = side * side;
             var cliff = new float[count];
             var result = new float[count];
+            var gradX = new float[count];
+            var gradZ = new float[count];
 
-            // 1. Cliff weight from the smooth field's slope (central differences at 1 m, one-sided at the outer edge).
+            // 1. Slope and cliff weight from the smooth field (central differences at 1 m, one-sided at the outer edge).
             for (var k = 0; k < side; k++)
                 for (var j = 0; j < side; j++)
                 {
                     int jl = Math.Max(j - 1, 0), jr = Math.Min(j + 1, side - 1), kd = Math.Max(k - 1, 0), ku = Math.Min(k + 1, side - 1);
                     var gx = (smooth[k * side + jr] - smooth[k * side + jl]) / (jr - jl);
                     var gz = (smooth[ku * side + j] - smooth[kd * side + j]) / (ku - kd);
+                    gradX[k * side + j] = gx;
+                    gradZ[k * side + j] = gz;
                     var slope = Mathf.Atan(Mathf.Sqrt(gx * gx + gz * gz)) * Mathf.Rad2Deg;
                     slope += BREAKUP_DEGREES * (Noise((originX + j) / 18f, (originZ + k) / 18f, 11u) - 0.5f) * 2f;
                     cliff[k * side + j] = SmoothStep(d.CliffSlopeStart, d.CliffSlopeFull, slope);
                 }
+
+            // 1b. Gullies and spurs on sloping ground. The strata below terrace the carved surface, so ledges wrap around them.
+            var carved = d.GullyDepth > 0f ? Gullies(smooth, gradX, gradZ, side, originX, originZ, d) : smooth;
 
             // 2. Strata ledges and ridged roughness, scaled by the cliff weight. The terrace is recentred so it does not
             //    lower the face on average.
@@ -104,7 +125,7 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < count; i++)
             {
                 var c = cliff[i];
-                var h = smooth[i];
+                var h = carved[i];
                 if (c <= 0f) { result[i] = h; continue; }
                 float wx = originX + i % side, wz = originZ + i / side;
                 var warp = d.StrataHeight * STRATA_WARP * (Noise(wx / 70f, wz / 70f, 21u) - 0.5f) * 2f;
@@ -167,6 +188,83 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (fill > 0f) result[i] += Mathf.Min(fill, d.ApronHeight) * (1f - cliff[i]);
             }
             return result;
+        }
+
+        // Gullies: GULLY_OCTAVES octaves of stripes that run down the fall line. Each octave splits the plane into cells
+        // of its spacing with a random pivot each; every cell lays one stripe wavelength across the fall line through its
+        // pivot, and the 3 x 3 nearest cells are blended by distance. Stripe crests are left as spurs and troughs are carved
+        // as gullies, so the pass only removes ground. Each octave's walls bend the fall line the next octave follows, so
+        // small gullies branch off the sides of large ones, and the next octave is weakened on crests and in gully beds.
+        // The carve is limited to GULLY_DRAIN_SHARE of the smooth drop GULLY_DRAIN_METRES downhill, so gullies fade out at
+        // slope feet instead of leaving pits. Every value depends only on world position and the smooth field.
+        private static float[] Gullies(float[] smooth, float[] gradX, float[] gradZ, int side, int originX, int originZ,
+            in TerrainDetailSettings d)
+        {
+            var count = side * side;
+            var result = new float[count];
+            for (var i = 0; i < count; i++)
+            {
+                var h = smooth[i];
+                result[i] = h;
+                var length = Mathf.Sqrt(gradX[i] * gradX[i] + gradZ[i] * gradZ[i]);
+                var mask = SmoothStep(GULLY_SLOPE_START, GULLY_SLOPE_FULL, Mathf.Atan(length) * Mathf.Rad2Deg);
+                if (mask <= 0f) continue;   // below GULLY_SLOPE_START, so length > 0 past here
+
+                int j = i % side, k = i / side;
+                float wx = originX + j, wz = originZ + k;
+                float slopeX = gradX[i], slopeZ = gradZ[i];
+                float spacing = d.GullySpacing, depth = d.GullyDepth, carve = 0f;
+                for (var octave = 0; octave < GULLY_OCTAVES; octave++)
+                {
+                    var steep = Mathf.Max(Mathf.Sqrt(slopeX * slopeX + slopeZ * slopeZ), 1e-6f);
+                    float acrossX = slopeZ / steep, acrossZ = -slopeX / steep;   // across the fall line
+                    float qx = wx / spacing, qz = wz / spacing;
+                    int cellX = Mathf.FloorToInt(qx), cellZ = Mathf.FloorToInt(qz);
+                    float cos = 0f, sin = 0f, total = 0f;
+                    for (var b = -1; b <= 1; b++)
+                        for (var a = -1; a <= 1; a++)
+                        {
+                            int ix = cellX + a, iz = cellZ + b;
+                            var dx = qx - (ix + Hash(ix, iz, 101u + (uint)octave));
+                            var dz = qz - (iz + Hash(ix, iz, 201u + (uint)octave));
+                            var weight = Mathf.Exp(-2f * (dx * dx + dz * dz));
+                            var phase = 2f * Mathf.PI * (dx * acrossX + dz * acrossZ);
+                            cos += weight * Mathf.Cos(phase);
+                            sin += weight * Mathf.Sin(phase);
+                            total += weight;
+                        }
+                    cos /= total;
+                    sin /= total;
+                    var boost = Mathf.Min(1f / Mathf.Max(Mathf.Sqrt(cos * cos + sin * sin), 1e-6f), GULLY_NORMALISE);
+                    cos *= boost;
+                    sin *= boost;
+
+                    carve += mask * depth * (cos - 1f) * 0.5f;
+                    var wall = -mask * depth * Mathf.PI / spacing * sin;   // this octave's slope across the fall line
+                    slopeX += wall * acrossX;
+                    slopeZ += wall * acrossZ;
+                    var flat = 1f - Mathf.Abs(sin);
+                    mask *= GULLY_CREST_KEEP + (1f - GULLY_CREST_KEEP) * (1f - flat * flat);
+                    spacing *= 0.5f;
+                    depth *= GULLY_GAIN;
+                }
+
+                float fallX = -gradX[i] / length, fallZ = -gradZ[i] / length;
+                var drop = h - Bilinear(smooth, side, j + fallX * GULLY_DRAIN_METRES, k + fallZ * GULLY_DRAIN_METRES);
+                result[i] = h + Mathf.Max(carve, -GULLY_DRAIN_SHARE * Mathf.Max(drop, 0f));
+            }
+            return result;
+        }
+
+        // Bilinear sample of a side x side field at sample coordinates (x, z), clamped to the field.
+        private static float Bilinear(float[] field, int side, float x, float z)
+        {
+            x = Mathf.Clamp(x, 0f, side - 1.001f);
+            z = Mathf.Clamp(z, 0f, side - 1.001f);
+            int x0 = (int)x, z0 = (int)z;
+            float tx = x - x0, tz = z - z0;
+            var i = z0 * side + x0;
+            return Mathf.Lerp(Mathf.Lerp(field[i], field[i + 1], tx), Mathf.Lerp(field[i + side], field[i + side + 1], tx), tz);
         }
 
         private static float SmoothStep(float a, float b, float x)
