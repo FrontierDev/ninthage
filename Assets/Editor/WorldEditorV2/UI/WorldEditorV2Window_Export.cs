@@ -20,7 +20,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private int _exportSize = 1;
         private Vector2Int _exportCentre;
-        private bool _exportCentreSet, _exportOverwrite;
+        private bool _exportCentreSet, _exportOverwrite, _exportAutoPaint = true;
         private TerrainChunkExport.Counts? _exportCounts;
         private string _exportError, _exportResult;
         private float _exportHeightMin, _exportHeightMax;
@@ -170,10 +170,10 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (!EditorUtility.DisplayDialog("Export the whole world",
                         $"{land:N0} land chunks will be exported, using about {land * EXPORT_BYTES_PER_TILE / (1024f * 1024f):N0} MB of disk.", "Export", "Cancel")) return;
                 }
-                var report = export.Export(x0 - min.x, z0 - min.y, width, depth, _exportOverwrite, ExportGroundLayerName());
+                var report = export.Export(x0 - min.x, z0 - min.y, width, depth, _exportOverwrite, ExportGroundLayerName(), _exportAutoPaint);
                 _exportResult = (report.Cancelled ? "Cancelled. " : "") + $"{report.Written:N0} written, {report.Unchanged:N0} unchanged, "
                     + $"{report.KeptHandEdited:N0} hand-edited kept, {report.Ocean:N0} ocean, {report.StaleRemoved:N0} stale Addressables entries removed, "
-                    + $"{report.MapsRefreshed:N0} maps refreshed, {report.Seconds:N1} s.";
+                    + $"{report.MapsRefreshed:N0} maps refreshed, {report.AutoPainted:N0} auto-painted, {report.Seconds:N1} s.";
                 if (_exportPaint == null) _exportResult += " " + EXPORT_UNBAKED_WARNING;
             }
             catch (Exception exception) { _exportError = exception.Message; }
@@ -218,6 +218,8 @@ namespace Game.Editor.WorldEditorV2.UI
 
                 DrawInspectorHeading("2. Export");
                 _exportOverwrite = EditorGUILayout.ToggleLeft("Overwrite hand-edited tiles", _exportOverwrite, GUILayout.Width(_inspectorContentWidth));
+                using (new EditorGUI.DisabledScope(_exportPaint == null))
+                    _exportAutoPaint = EditorGUILayout.ToggleLeft("Auto-Paint new tiles", _exportAutoPaint, GUILayout.Width(_inspectorContentWidth));
                 if (_exportPaint == null) EditorGUILayout.HelpBox(EXPORT_UNBAKED_WARNING, MessageType.Warning);
                 if (HydrologyButton("Export")) RunExport();
                 using (new EditorGUI.DisabledScope(_exportPaint == null))

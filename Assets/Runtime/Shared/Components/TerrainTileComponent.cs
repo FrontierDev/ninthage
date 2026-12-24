@@ -4,7 +4,6 @@ using UnityEngine.Serialization;
 
 namespace Game.Shared.Components
 {
-#if UNITY_EDITOR
     /// <summary>
     /// Component that identifies and displays the tile coordinates of a terrain chunk.
     /// Tracks erosion state and which profiles have been applied.
@@ -102,5 +101,4 @@ namespace Game.Shared.Components
             }
         }
     }
-#endif
 }

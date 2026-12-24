@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using Game.Client.Rendering;
+using Game.Shared.Components;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
@@ -34,6 +35,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int ID_MAP_MARGIN_METRES = 128;
         private const float BASEMAP_DISTANCE = 100000f;
         private const string FIELDS_NAME = "Fields", IDS_NAME = "IDs";
+        private const int AUTO_PAINT_BLOCK = 8;
 
         internal enum TileStatus { New, OutOfDate, UpToDate, HandEdited, Ocean }
 
@@ -44,7 +46,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal struct Report
         {
-            internal int Written, Unchanged, KeptHandEdited, Ocean, StaleRemoved, MapsRefreshed;
+            internal int Written, Unchanged, KeptHandEdited, Ocean, StaleRemoved, MapsRefreshed, AutoPainted;
             internal double Seconds;
             internal bool Cancelled;
         }
@@ -232,9 +234,11 @@ namespace Game.Editor.WorldEditorV2.Data
         /// once those assets are imported, writes the scenes that reference them. Hand-edited tiles keep their heights but
         /// get current paint maps.
         /// </summary>
-        internal Report Export(int tx0, int tz0, int width, int depth, bool overwriteHandEdited, string groundLayerName)
+        internal Report Export(int tx0, int tz0, int width, int depth, bool overwriteHandEdited, string groundLayerName, bool autoPaint = false)
         {
             var report = new Report();
+            var painterShader = autoPaint && _paint != null ? TerrainTileAutoPainter.DefaultShader() : null;
+            if (autoPaint && _paint != null && painterShader == null) throw new InvalidOperationException("TerrainTileAutoPaint.compute was not found in the project.");
             var layer = LayerMask.NameToLayer(groundLayerName);
             if (layer < 0) layer = LayerMask.NameToLayer(TERRAIN_OBJECT_NAME);
             if (layer < 0) throw new InvalidOperationException($"The layer '{groundLayerName}' is not defined in the project.");
@@ -299,6 +303,13 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                 }
                 finally { AssetDatabase.StopAssetEditing(); }
+
+                if (painterShader != null && !report.Cancelled)
+                {
+                    var paintCancelled = false;
+                    report.AutoPainted = AutoPaintTiles(pending, painterShader, AutoPaintSettings.Load(), ref paintCancelled);
+                    report.Cancelled |= paintCancelled;
+                }
             }
             finally
             {
@@ -309,6 +320,79 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             return report;
         }
+
+        // Auto-paints the tiles whose heights were just written, once every scene of the run exists. Scenes open additively in
+        // blocks of AUTO_PAINT_BLOCK x AUTO_PAINT_BLOCK tiles plus a one-tile ring, so each tile has its neighbours loaded.
+        private int AutoPaintTiles(List<Pending> pending, ComputeShader shader, AutoPaintSettings settings, ref bool cancelled)
+        {
+            var blocks = new SortedDictionary<(int, int), List<(int, int)>>();
+            foreach (var tile in pending)
+            {
+                if (!tile.Painted || tile.SourceHash == null) continue;
+                var key = (FloorDiv(tile.X, AUTO_PAINT_BLOCK), FloorDiv(tile.Y, AUTO_PAINT_BLOCK));
+                if (!blocks.TryGetValue(key, out var list)) blocks[key] = list = new List<(int, int)>();
+                list.Add((tile.X, tile.Y));
+            }
+
+            var total = 0;
+            foreach (var list in blocks.Values) total += list.Count;
+            var painted = 0;
+            foreach (var block in blocks)
+            {
+                var opened = new List<Scene>();
+                try
+                {
+                    var terrains = new Dictionary<(int, int), Terrain>();
+                    for (var y = block.Key.Item2 * AUTO_PAINT_BLOCK - 1; y <= (block.Key.Item2 + 1) * AUTO_PAINT_BLOCK; y++)
+                        for (var x = block.Key.Item1 * AUTO_PAINT_BLOCK - 1; x <= (block.Key.Item1 + 1) * AUTO_PAINT_BLOCK; x++)
+                        {
+                            var path = ScenePath(x, y);
+                            if (!File.Exists(path)) continue;
+                            var scene = SceneManager.GetSceneByPath(path);
+                            if (!scene.IsValid() || !scene.isLoaded)
+                            {
+                                scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+                                opened.Add(scene);
+                            }
+                            foreach (var root in scene.GetRootGameObjects())
+                                if (root.name == TERRAIN_OBJECT_NAME && root.GetComponent<Terrain>() != null)
+                                {
+                                    terrains[(x, y)] = root.GetComponent<Terrain>();
+                                    break;
+                                }
+                        }
+                    foreach (var entry in terrains)
+                    {
+                        var (x, y) = entry.Key;
+                        terrains.TryGetValue((x - 1, y), out var left);
+                        terrains.TryGetValue((x + 1, y), out var right);
+                        terrains.TryGetValue((x, y + 1), out var top);
+                        terrains.TryGetValue((x, y - 1), out var bottom);
+                        entry.Value.SetNeighbors(left, top, right, bottom);
+                    }
+
+                    foreach (var coordinates in block.Value)
+                    {
+                        if (EditorUtility.DisplayCancelableProgressBar("Auto-painting terrain", $"{painted:N0} / {total:N0}", (float)painted / total))
+                        {
+                            cancelled = true;
+                            return painted;
+                        }
+                        if (!terrains.TryGetValue(coordinates, out var terrain)) continue;
+                        TerrainTileAutoPainter.PaintTile(terrain, settings, shader);
+                        EditorSceneManager.SaveScene(terrain.gameObject.scene);
+                        painted++;
+                    }
+                }
+                finally
+                {
+                    foreach (var scene in opened) EditorSceneManager.CloseScene(scene, true);
+                }
+            }
+            return painted;
+        }
+
+        private static int FloorDiv(int value, int divisor) => (int)Math.Floor(value / (double)divisor);
 
         private TileStatus Evaluate(int tx, int tz, out string sourceHash, out bool mapsStale)
         {
@@ -546,6 +630,11 @@ namespace Game.Editor.WorldEditorV2.Data
             terrain.groupingID = GROUPING_ID;
             terrain.allowAutoConnect = true;
             terrain.drawInstanced = true;
+            var tileComponent = terrainObject.GetComponent<TerrainTileComponent>();
+            if (tileComponent == null) tileComponent = terrainObject.AddComponent<TerrainTileComponent>();
+            tileComponent.TileX = x;
+            tileComponent.TileZ = y;
+            tileComponent.GenerationRevision = _manifest.edenGenerationID;
             ApplyPaint(terrainObject, terrain, tile, dataPath);
 
             EditorSceneManager.SaveScene(scene, scenePath);
@@ -583,6 +672,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 new Vector4(minX, minZ, spacing, _paint.Data.FieldSide),
                 new Vector4(minX - ID_MAP_MARGIN_METRES, minZ - ID_MAP_MARGIN_METRES, TerrainRuleBake.ID_SPACING, ID_MAP_SIDE),
                 AssetDatabase.LoadAssetAtPath<TerrainPaintTables>(TABLES_PATH));
+            TerrainTileMaps.TryGetControl(AssetDatabase.LoadAssetAtPath<TerrainData>(dataPath), out var control, out var weights);
+            paintComponent.EditorAssignControl(control, weights);
         }
 
         private void SaveManifest()

@@ -13,12 +13,17 @@ namespace Game.Client.Rendering
         private static readonly int IDS = Shader.PropertyToID("_NATileIDs");
         private static readonly int ORIGIN = Shader.PropertyToID("_NATileOrigin");
         private static readonly int ID_ORIGIN = Shader.PropertyToID("_NATileIDOrigin");
+        private static readonly int CONTROL = Shader.PropertyToID("_NATileControl");
+        private static readonly int WEIGHTS = Shader.PropertyToID("_NATileWeights");
+        private static readonly int CONTROL_PARAMS = Shader.PropertyToID("_NATileControlParams");
 
         [SerializeField] private Texture2D _fields;
         [SerializeField] private Texture2D _ids;
         [SerializeField] private Vector4 _origin;     // tile min X, tile min Z (absolute metres), field spacing, field side
         [SerializeField] private Vector4 _idOrigin;   // ID map min X, min Z, 16, 33
         [SerializeField] private TerrainPaintTables _tables;
+        [SerializeField] private Texture2D _control;   // Auto-Paint control map (material ids), 257 x 257, or none
+        [SerializeField] private Texture2D _weights;   // its weights
 
         private MaterialPropertyBlock _block;
         private bool _acquired;
@@ -36,11 +41,25 @@ namespace Game.Client.Rendering
         private void BindBlock(Terrain terrain)
         {
             _block ??= new MaterialPropertyBlock();
+            _block.Clear();
             _block.SetTexture(FIELDS, _fields);
             _block.SetTexture(IDS, _ids);
             _block.SetVector(ORIGIN, _origin);
             _block.SetVector(ID_ORIGIN, _idOrigin);
+            if (_control != null && _weights != null)
+            {
+                _block.SetTexture(CONTROL, _control);
+                _block.SetTexture(WEIGHTS, _weights);
+                _block.SetVector(CONTROL_PARAMS, new Vector4(_origin.x, _origin.y, 1f, 257f));
+            }
+            else _block.SetVector(CONTROL_PARAMS, Vector4.zero);
             terrain.SetSplatMaterialPropertyBlock(_block);
+        }
+
+        /// <summary>Refills the property block and applies it again, after the control maps change.</summary>
+        public void Rebind()
+        {
+            if (_acquired) BindBlock(GetComponent<Terrain>());
         }
 
         private void OnDisable()
@@ -64,6 +83,12 @@ namespace Game.Client.Rendering
             _origin = origin;
             _idOrigin = idOrigin;
             _tables = tables;
+        }
+
+        public void EditorAssignControl(Texture2D control, Texture2D weights)
+        {
+            _control = control;
+            _weights = weights;
         }
 #endif
     }

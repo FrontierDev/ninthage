@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using Game.Editor.WorldEditorV2.Data;
 using Game.Shared.Components;
 using UnityEditor;
 using UnityEngine;
@@ -62,8 +64,23 @@ namespace Game.Editor.Components
     }
 
     [CustomEditor(typeof(TerrainTileComponent))]
+    [CanEditMultipleObjects]
     public class TerrainTileComponentEditor : UnityEditor.Editor
     {
+        private const string SHADER_KEY = "NinthAge.TerrainTile.PainterShaderGUID";
+
+        private ComputeShader _painterShader;
+        private AutoPaintSettings _settings;
+
+        private void OnEnable()
+        {
+            // The shader reference is restored from the saved GUID, else found by name.
+            var path = AssetDatabase.GUIDToAssetPath(EditorPrefs.GetString(SHADER_KEY, string.Empty));
+            _painterShader = path.Length > 0 ? AssetDatabase.LoadAssetAtPath<ComputeShader>(path) : null;
+            if (_painterShader == null) _painterShader = TerrainTileAutoPainter.DefaultShader();
+            _settings = AutoPaintSettings.Load();
+        }
+
         public override void OnInspectorGUI()
         {
             TerrainTileComponent terrainTile = (TerrainTileComponent)target;
@@ -110,6 +127,8 @@ namespace Game.Editor.Components
                 EditorUtility.SetDirty(terrainTile);
             }
 
+            DrawAutoPaint(terrainTile);
+
             // ── Map Marker ────────────────────────────────────────────────────
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Map Marker", EditorStyles.boldLabel);
@@ -139,6 +158,86 @@ namespace Game.Editor.Components
 
         }
 
+        // ── Auto-Paint ────────────────────────────────────────────────────────
+        private void DrawAutoPaint(TerrainTileComponent terrainTile)
+        {
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Auto-Paint", EditorStyles.boldLabel);
 
+            EditorGUI.BeginChangeCheck();
+            ComputeShader newShader = (ComputeShader)EditorGUILayout.ObjectField(
+                new GUIContent("Auto-Paint Shader", "The TerrainTileAutoPaint compute shader asset."),
+                _painterShader, typeof(ComputeShader), allowSceneObjects: false);
+            if (EditorGUI.EndChangeCheck())
+            {
+                _painterShader = newShader;
+                EditorPrefs.SetString(SHADER_KEY, newShader != null ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(newShader)) : string.Empty);
+            }
+
+            EditorGUI.BeginChangeCheck();
+            var s = _settings;
+            EditorGUILayout.LabelField("Classification Thresholds", EditorStyles.boldLabel);
+            s.SlopeThreshold = EditorGUILayout.Slider(new GUIContent("Slope Threshold", "Slope in degrees above which a texel becomes mid-slope (dirt)."), s.SlopeThreshold, 0f, 90f);
+            s.TalusThreshold = EditorGUILayout.Slider(new GUIContent("Talus Threshold", "Slope in degrees above which a concave texel becomes scree."), s.TalusThreshold, 0f, 90f);
+            s.CliffThreshold = EditorGUILayout.Slider(new GUIContent("Cliff Threshold", "Slope in degrees above which a texel is rock face."), s.CliffThreshold, 0f, 90f);
+            s.BlendWidth = EditorGUILayout.Slider(new GUIContent("Blend Width", "Half-width in degrees of each transition. Larger values give softer edges."), s.BlendWidth, 0f, 20f);
+            s.TalusCurvatureMetres = EditorGUILayout.Slider(new GUIContent("Talus Curvature (m)", "How concave the ground must be, in metres, before scree appears."), s.TalusCurvatureMetres, 0f, 5f);
+            s.SlopeBreakupDegrees = EditorGUILayout.Slider(new GUIContent("Slope Breakup (°)", "Noise added to the slope, so class edges are ragged and not contour stripes."), s.SlopeBreakupDegrees, 0f, 30f);
+
+            EditorGUILayout.LabelField("Snow", EditorStyles.boldLabel);
+            s.SnowElevation = EditorGUILayout.FloatField(new GUIContent("Elevation (m)", "Height at which snow begins to appear."), s.SnowElevation);
+            s.SnowHeightBlend = EditorGUILayout.FloatField(new GUIContent("Height Blend (m)", "Half-width of the height fade in metres."), s.SnowHeightBlend);
+            s.SnowSlopeLimit = EditorGUILayout.Slider(new GUIContent("Slope Limit", "Snow only appears on slopes below this angle."), s.SnowSlopeLimit, 0f, 90f);
+            s.SnowSlopeBlend = EditorGUILayout.Slider(new GUIContent("Slope Blend", "Half-width in degrees of the slope fade."), s.SnowSlopeBlend, 0f, 20f);
+
+            EditorGUILayout.LabelField("Ice", EditorStyles.boldLabel);
+            s.IceElevation = EditorGUILayout.FloatField(new GUIContent("Elevation (m)", "Height at which ice begins to appear. It takes priority over snow."), s.IceElevation);
+            s.IceHeightBlend = EditorGUILayout.FloatField(new GUIContent("Height Blend (m)", "Half-width of the height fade in metres."), s.IceHeightBlend);
+            s.IceSlopeLimit = EditorGUILayout.Slider(new GUIContent("Slope Limit", "Ice only appears on slopes below this angle."), s.IceSlopeLimit, 0f, 90f);
+            s.IceSlopeBlend = EditorGUILayout.Slider(new GUIContent("Slope Blend", "Half-width in degrees of the slope fade."), s.IceSlopeBlend, 0f, 20f);
+            if (EditorGUI.EndChangeCheck())
+            {
+                _settings = s;
+                _settings.Save();
+            }
+
+            EditorGUILayout.Space();
+
+            var terrains = new List<Terrain>();
+            foreach (var selected in targets)
+            {
+                var terrain = ((TerrainTileComponent)selected).GetComponentInChildren<Terrain>();
+                if (terrain != null) terrains.Add(terrain);
+            }
+            var canPaint = _painterShader != null && terrains.Count == targets.Length;
+            if (terrains.Count < targets.Length)
+                EditorGUILayout.HelpBox("A Terrain component is required on this GameObject or a child.", MessageType.Warning);
+            else if (_painterShader == null)
+                EditorGUILayout.HelpBox("Assign the TerrainTileAutoPaint compute shader to enable auto-painting.", MessageType.Warning);
+
+            if (targets.Length == 1 && terrains.Count == 1)
+                EditorGUILayout.LabelField("Status", TerrainTileAutoPainter.IsPainted(terrains[0]) ? "Painted" : "Not painted (rule fallback)");
+
+            using (new EditorGUI.DisabledGroupScope(!canPaint))
+            {
+                var label = targets.Length == 1 ? "Auto-Paint Terrain" : $"Auto-Paint {targets.Length} Tiles";
+                if (GUILayout.Button(label, GUILayout.Height(30)))
+                {
+                    try
+                    {
+                        var painted = TerrainTileAutoPainter.PaintTiles(terrains, _settings, _painterShader);
+                        AssetDatabase.SaveAssets();
+                        EditorUtility.DisplayDialog("Auto-Paint Complete", $"Painted {painted} of {terrains.Count} tile(s).", "OK");
+                    }
+                    catch (System.Exception ex)
+                    {
+                        Debug.LogException(ex, terrainTile);
+                        EditorUtility.DisplayDialog("Auto-Paint Failed", ex.Message, "OK");
+                    }
+                }
+                if (GUILayout.Button("Clear Paint"))
+                    foreach (var terrain in terrains) TerrainTileAutoPainter.ClearPaint(terrain);
+            }
+        }
     }
 }

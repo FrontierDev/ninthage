@@ -21,6 +21,9 @@ TEXTURE2D_FLOAT(_NATileIDs);                 // whole numbers: region, rock low,
 SAMPLER(sampler_linear_clamp);
 float4 _NATileOrigin;                        // tile min X, tile min Z, field spacing, field side (0 = no data bound)
 float4 _NATileIDOrigin;                      // ID map min X, min Z, 16, 33
+TEXTURE2D(_NATileControl);                   // Auto-Paint control map: material ids in R, G, B (255 = none), 257 x 257, point
+TEXTURE2D(_NATileWeights);                   // their weights in R, G, B
+float4 _NATileControlParams;                 // tile min X, tile min Z, texel spacing 1, side 257; all zero when none is bound
 
 // Region borders: warp the lookup position at two scales, then blend the two strongest regions of the 2 x 2 ID texels.
 #define NA_BORDER_JITTER_SCALE 0.6
@@ -265,21 +268,9 @@ NATerrainLayer NASampleTerrainLayer(uint id, float3 positionWS, float2 absoluteX
     return layer;
 }
 
-// Blends two rule results: weights of equal material ids add, the top three are kept and renormalised.
-// t weights a, 1 - t weights b.
-NATerrainRuleResult NAMergeRuleResults(NATerrainRuleResult a, NATerrainRuleResult b, float t)
+// The three heaviest accumulated materials, renormalised; unused entries are NA_RULE_MISSING.
+NATerrainRuleResult NASelectTopThree(uint ids[NA_RULE_CANDIDATES], float weights[NA_RULE_CANDIDATES], uint count)
 {
-    uint ids[NA_RULE_CANDIDATES];
-    float weights[NA_RULE_CANDIDATES];
-    for (uint z = 0; z < NA_RULE_CANDIDATES; z++) { ids[z] = 0; weights[z] = 0.0; }
-    uint count = 0;
-    [unroll]
-    for (uint i = 0; i < 3; i++)
-    {
-        NARuleAccumulate(ids, weights, count, a.materials[i], a.weights[i] * t);
-        NARuleAccumulate(ids, weights, count, b.materials[i], b.weights[i] * (1.0 - t));
-    }
-
     NATerrainRuleResult result = (NATerrainRuleResult)0;
     uint taken = 0;
     float sum = 0.0;
@@ -302,6 +293,24 @@ NATerrainRuleResult NAMergeRuleResults(NATerrainRuleResult a, NATerrainRuleResul
         for (uint w = 0; w < 3; w++) result.weights[w] /= sum;
     else
         result.weights[0] = 1.0;
+    return result;
+}
+
+// Blends two rule results: weights of equal material ids add, the top three are kept and renormalised.
+// t weights a, 1 - t weights b.
+NATerrainRuleResult NAMergeRuleResults(NATerrainRuleResult a, NATerrainRuleResult b, float t)
+{
+    uint ids[NA_RULE_CANDIDATES];
+    float weights[NA_RULE_CANDIDATES];
+    for (uint z = 0; z < NA_RULE_CANDIDATES; z++) { ids[z] = 0; weights[z] = 0.0; }
+    uint count = 0;
+    [unroll]
+    for (uint i = 0; i < 3; i++)
+    {
+        NARuleAccumulate(ids, weights, count, a.materials[i], a.weights[i] * t);
+        NARuleAccumulate(ids, weights, count, b.materials[i], b.weights[i] * (1.0 - t));
+    }
+    NATerrainRuleResult result = NASelectTopThree(ids, weights, count);
     result.dominantSlot = a.dominantSlot;
     return result;
 }
@@ -311,21 +320,40 @@ uint4 NALoadTileIDs(int2 cell)
     return (uint4)round(LOAD_TEXTURE2D(_NATileIDs, clamp(cell, 0, (int)_NATileIDOrigin.w - 1)));
 }
 
-NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
+// Auto-Paint's control map: the 2 x 2 texels around the position, up to 12 (id, bilinear x weight) pairs, equal ids merged.
+NATerrainRuleResult NAControlLookup(float2 absoluteXZ)
 {
-    float3 dpdx = ddx(input.positionWS);
-    float3 dpdy = ddy(input.positionWS);
-    float3 n = NATerrainGeometricNormal(input);
+    float2 t = (absoluteXZ - _NATileControlParams.xy) / _NATileControlParams.z;
+    float2 base = clamp(floor(t), 0.0, 255.0);
+    float2 f = saturate(t - base);
+    int2 i0 = (int2)base;
+    float bilinear[4] = { (1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y };
 
-    NATerrainArraySurface surface;
-    surface.albedo = 0.5h;   // no data bound for this tile: flat neutral grey
-    surface.normalWS = (half3)n;
-    surface.metallic = 0.0h;
-    surface.smoothness = 0.0h;
-    surface.occlusion = 1.0h;
-    if (_NATileOrigin.w == 0.0) return surface;
+    uint ids[NA_RULE_CANDIDATES];
+    float weights[NA_RULE_CANDIDATES];
+    for (uint z = 0; z < NA_RULE_CANDIDATES; z++) { ids[z] = 0; weights[z] = 0.0; }
+    uint count = 0;
+    [unroll]
+    for (uint k = 0; k < 4; k++)
+    {
+        int2 texel = i0 + int2(k & 1, k >> 1);
+        float4 control = LOAD_TEXTURE2D(_NATileControl, texel);
+        float4 weight = LOAD_TEXTURE2D(_NATileWeights, texel);
+        [unroll]
+        for (uint c = 0; c < 3; c++)
+        {
+            uint id = (uint)round(control[c] * 255.0);
+            if (id != 255) NARuleAccumulate(ids, weights, count, id, bilinear[k] * weight[c]);
+        }
+    }
+    NATerrainRuleResult result = NASelectTopThree(ids, weights, count);
+    result.dominantSlot = 0;
+    return result;
+}
 
-    float3 absolutePosition = input.positionWS + _NAWorldOffset.xyz;
+// The per-pixel rule evaluation for tiles without a control map.
+NATerrainRuleResult NAEvaluateRulePath(float3 absolutePosition, float3 n)
+{
     float2 absoluteXZ = absolutePosition.xz;
     float2 fieldUV = ((absoluteXZ - _NATileOrigin.xy) / _NATileOrigin.z + 0.5) / _NATileOrigin.w;
     NATerrainRuleFields fields = NADecodeRuleFields(SAMPLE_TEXTURE2D_LOD(_NATileFields, sampler_linear_clamp, fieldUV, 0));
@@ -368,6 +396,30 @@ NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
             r = NAMergeRuleResults(r, other, blend);
         }
     }
+    return r;
+}
+
+NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
+{
+    float3 dpdx = ddx(input.positionWS);
+    float3 dpdy = ddy(input.positionWS);
+    float3 n = NATerrainGeometricNormal(input);
+
+    NATerrainArraySurface surface;
+    surface.albedo = 0.5h;   // no data bound for this tile: flat neutral grey
+    surface.normalWS = (half3)n;
+    surface.metallic = 0.0h;
+    surface.smoothness = 0.0h;
+    surface.occlusion = 1.0h;
+    bool controlled = _NATileControlParams.w > 0.0;
+    if (!controlled && _NATileOrigin.w == 0.0) return surface;
+
+    float3 absolutePosition = input.positionWS + _NAWorldOffset.xyz;
+    float2 absoluteXZ = absolutePosition.xz;
+    NATerrainRuleResult r;
+    [branch]
+    if (controlled) r = NAControlLookup(absoluteXZ);
+    else r = NAEvaluateRulePath(absolutePosition, n);
 
     float cameraDistance = distance(input.positionWS, GetCameraPositionWS());
     NAProjectionSetup setup;
