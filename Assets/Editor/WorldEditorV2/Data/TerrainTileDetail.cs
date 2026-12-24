@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Security.Cryptography;
 using UnityEditor;
 using UnityEngine;
@@ -72,15 +73,18 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileDetail
     {
-        internal const int VERSION = 2;
-        internal const int MARGIN = 40;                 // metres of smooth field around the tile: apron reach (<= 23 m), foot search,
-                                                        // and the gully drain distance plus 1 m for the slope (38 m in all)
+        internal const int VERSION = 3;
+        internal const int MARGIN = 40;                 // metres of smooth field around the tile: APRON_REACH, foot search, and the
+                                                        // gully drain distance plus 1 m for the slope (39 m in all)
         private const float BREAKUP_DEGREES = 6f;       // noise on the slope, so cliff edges are ragged
         private const float STRATA_WARP = 0.6f;         // band phase warp, as a fraction of the band height
         private const float RISER_FRACTION = 0.3f;      // share of each band spent rising; the rest is ledge
         private const float FOOT_MIN_CLIFF = 0.5f;      // cliff weight of the rock above a foot
         private const float FOOT_MAX_CLIFF = 0.5f;      // a foot cell itself is below this cliff weight
         private const int FOOT_SEARCH = 2;              // metres searched uphill for that rock
+        private const int APRON_REACH = 24;             // metres: a scree cone ends this far from its foot
+        private const float APRON_FADE = 16f;           // metres: past this, a cone falls APRON_FADE_DROP more per metre
+        private const float APRON_FADE_DROP = 1.5f;
         private const float GULLY_SLOPE_START = 20f;    // degrees: gullies fade in between these slopes
         private const float GULLY_SLOPE_FULL = 32f;
         private const int GULLY_OCTAVES = 3;            // each octave has half the spacing of the one before
@@ -139,9 +143,12 @@ namespace Game.Editor.WorldEditorV2.Data
             if (d.ApronHeight <= 0f) return result;
 
             // 3. Scree aprons. A foot is open ground with higher rock within FOOT_SEARCH metres; it seeds a cone whose top is
-            //    the foot plus a noisy apron height. Two chamfer passes spread the cones at the angle of repose.
+            //    the foot plus a noisy apron height, falling at the angle of repose. Past APRON_FADE metres a cone falls
+            //    APRON_FADE_DROP metres more per metre, and it ends at APRON_REACH, so each height depends only on feet within
+            //    APRON_REACH and neighbouring tiles agree.
             var apron = new float[count];
             for (var i = 0; i < count; i++) apron[i] = float.NegativeInfinity;
+            var offsets = ApronOffsets(Mathf.Tan(d.ApronAngle * Mathf.Deg2Rad), out var drops);
             for (var k = FOOT_SEARCH; k < side - FOOT_SEARCH; k++)
                 for (var j = FOOT_SEARCH; j < side - FOOT_SEARCH; j++)
                 {
@@ -154,31 +161,16 @@ namespace Game.Editor.WorldEditorV2.Data
                             var n = i + dz * side + dx;
                             if (cliff[n] >= FOOT_MIN_CLIFF && result[n] > result[i]) { foot = true; break; }
                         }
-                    if (foot) apron[i] = result[i] + d.ApronHeight * (0.55f + 0.45f * Noise((originX + j) / 12f, (originZ + k) / 12f, 41u));
-                }
+                    if (!foot) continue;
 
-            float straight = Mathf.Tan(d.ApronAngle * Mathf.Deg2Rad), diagonal = straight * 1.41421356f;
-            for (var k = 1; k < side; k++)
-                for (var j = 1; j < side - 1; j++)
-                {
-                    var i = k * side + j;
-                    var best = apron[i];
-                    best = Mathf.Max(best, apron[i - 1] - straight);
-                    best = Mathf.Max(best, apron[i - side] - straight);
-                    best = Mathf.Max(best, apron[i - side - 1] - diagonal);
-                    best = Mathf.Max(best, apron[i - side + 1] - diagonal);
-                    apron[i] = best;
-                }
-            for (var k = side - 2; k >= 0; k--)
-                for (var j = side - 2; j >= 1; j--)
-                {
-                    var i = k * side + j;
-                    var best = apron[i];
-                    best = Mathf.Max(best, apron[i + 1] - straight);
-                    best = Mathf.Max(best, apron[i + side] - straight);
-                    best = Mathf.Max(best, apron[i + side + 1] - diagonal);
-                    best = Mathf.Max(best, apron[i + side - 1] - diagonal);
-                    apron[i] = best;
+                    var top = result[i] + d.ApronHeight * (0.55f + 0.45f * Noise((originX + j) / 12f, (originZ + k) / 12f, 41u));
+                    for (var o = 0; o < offsets.Length; o++)
+                    {
+                        int jj = j + offsets[o].x, kk = k + offsets[o].y;
+                        if (jj < 0 || jj >= side || kk < 0 || kk >= side) continue;
+                        var n = kk * side + jj;
+                        apron[n] = Mathf.Max(apron[n], top - drops[o]);
+                    }
                 }
 
             // Fill open ground below the cones; rock keeps its own surface.
@@ -250,19 +242,38 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
 
                 float fallX = -gradX[i] / length, fallZ = -gradZ[i] / length;
-                var drop = h - Bilinear(smooth, side, j + fallX * GULLY_DRAIN_METRES, k + fallZ * GULLY_DRAIN_METRES);
+                var drop = h - Bilinear(smooth, side, j, k, fallX * GULLY_DRAIN_METRES, fallZ * GULLY_DRAIN_METRES);
                 result[i] = h + Mathf.Max(carve, -GULLY_DRAIN_SHARE * Mathf.Max(drop, 0f));
             }
             return result;
         }
 
-        // Bilinear sample of a side x side field at sample coordinates (x, z), clamped to the field.
-        private static float Bilinear(float[] field, int side, float x, float z)
+        // The cells within APRON_REACH of a foot, and how far a cone falls at each: the angle of repose times the distance,
+        // plus APRON_FADE_DROP per metre past APRON_FADE.
+        private static Vector2Int[] ApronOffsets(float repose, out float[] drops)
         {
-            x = Mathf.Clamp(x, 0f, side - 1.001f);
-            z = Mathf.Clamp(z, 0f, side - 1.001f);
-            int x0 = (int)x, z0 = (int)z;
-            float tx = x - x0, tz = z - z0;
+            var offsets = new List<Vector2Int>();
+            var fall = new List<float>();
+            for (var dz = -APRON_REACH; dz <= APRON_REACH; dz++)
+                for (var dx = -APRON_REACH; dx <= APRON_REACH; dx++)
+                {
+                    var distance = Mathf.Sqrt(dx * dx + dz * dz);
+                    if (distance > APRON_REACH) continue;
+                    offsets.Add(new Vector2Int(dx, dz));
+                    fall.Add(repose * distance + APRON_FADE_DROP * Mathf.Max(0f, distance - APRON_FADE));
+                }
+            drops = fall.ToArray();
+            return offsets.ToArray();
+        }
+
+        // Bilinear sample of a side x side field at sample (j, k) moved by (offsetX, offsetZ), clamped to the field. The
+        // offset is split into whole and fractional metres before adding j and k, so the same world position gives the
+        // same value in every tile.
+        private static float Bilinear(float[] field, int side, int j, int k, float offsetX, float offsetZ)
+        {
+            int wholeX = Mathf.FloorToInt(offsetX), wholeZ = Mathf.FloorToInt(offsetZ);
+            float tx = offsetX - wholeX, tz = offsetZ - wholeZ;
+            int x0 = Math.Clamp(j + wholeX, 0, side - 2), z0 = Math.Clamp(k + wholeZ, 0, side - 2);
             var i = z0 * side + x0;
             return Mathf.Lerp(Mathf.Lerp(field[i], field[i + 1], tx), Mathf.Lerp(field[i + side], field[i + side + 1], tx), tz);
         }

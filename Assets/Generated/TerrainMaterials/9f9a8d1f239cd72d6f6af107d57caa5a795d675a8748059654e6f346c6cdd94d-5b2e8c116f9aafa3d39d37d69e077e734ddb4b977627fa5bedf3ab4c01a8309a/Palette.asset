@@ -46,124 +46,174 @@ MonoBehaviour:
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
+    _edgeWidth: 0.2
+    _scatter: 0
   - _tileSize: 4
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
     _tintVariation: 0.1
-  _contentHash: bb579fd3c2495fe98930aaa6315be1cf34fa7f6aca2ff6b577c655d2bfe2de36
+    _edgeWidth: 0.2
+    _scatter: 0
+  _contentHash: baf7a4e77154cfcb5aa5d131f23d2d3c44a05b6e1fd2e66a6cd1f0b1688b71db
