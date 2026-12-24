@@ -1,7 +1,9 @@
 Shader "Ninth Age/Terrain Stones"
 {
     // Small stones scattered by StoneGeneration.compute and drawn with one indirect call per tile. Each stone is
-    // textured triplanar from the terrain material arrays (the material id it carries), lit by URP, and casts shadows.
+    // textured triplanar from the terrain material arrays (the rock material it carries), darkened, dusted with the
+    // ground's colour on top, and blended into the ground material under it at its base, so it reads as lying in the
+    // terrain rather than on it. Lit by URP; casts shadows.
     SubShader
     {
         Tags { "Queue" = "Geometry" "RenderType" = "Opaque" "RenderPipeline" = "UniversalPipeline" "IgnoreProjector" = "True" }
@@ -28,7 +30,7 @@ Shader "Ninth Age/Terrain Stones"
             return v + q.w * t + cross(q.xyz, t);
         }
 
-        // World position and normal of one mesh vertex of one stone, and the material id it is textured with.
+        // World position and normal of one mesh vertex of one stone, and its packed materials (stone + 256 x ground).
         void NAStoneTransform(StoneAttributes input, uint instanceID, out float3 positionWS, out float3 normalWS, out uint material)
         {
             TerrainStone stone = _Stones[GetIndirectInstanceID(instanceID)];
@@ -36,6 +38,12 @@ Shader "Ninth Age/Terrain Stones"
             positionWS = stone.positionSize.xyz + _TerrainOrigin.xyz + NAStoneRotate(stone.rotation, input.positionOS * scale);
             normalWS = normalize(NAStoneRotate(stone.rotation, input.normalOS / scale));
             material = (uint)stone.stretch.w;
+        }
+
+        // The stone's own up axis in world space (the ground normal it rests on, plus its tilt).
+        float3 NAStoneUp(uint instanceID)
+        {
+            return NAStoneRotate(_Stones[GetIndirectInstanceID(instanceID)].rotation, float3(0.0, 1.0, 0.0));
         }
         ENDHLSL
 
@@ -62,8 +70,13 @@ Shader "Ninth Age/Terrain Stones"
             #define NA_ARRAY_MESH
             #include "TerrainArraySurface.hlsl"
 
-            #define NA_STONE_UV_SCALE 3.0      // stones read the material at this many times its tile density
-            #define NA_STONE_UNDERSIDE_AO 0.45 // occlusion at the bottom of a stone, rising to 1 at its top
+            #define NA_STONE_UV_SCALE 3.0       // stones read the material at this many times its tile density
+            #define NA_STONE_DARKEN 0.7         // loose stones are dirtier and darker than the clean rock face
+            #define NA_STONE_DUST 0.35          // share of the ground's (half-desaturated) colour dusted onto upward faces
+            #define NA_STONE_GROUND_BLEND 0.4   // object-space height above the ground line over which the base takes the ground's look
+            #define NA_STONE_CONTACT_AO 0.5     // occlusion where the stone meets the ground, rising to 1 above the blend
+
+            float4 _StoneSize;                  // min size, max size, size bias, buried share of height (set by the renderer)
 
             struct StoneVaryings
             {
@@ -73,6 +86,7 @@ Shader "Ninth Age/Terrain Stones"
                 nointerpolation uint material : TEXCOORD2;
                 float heightOS : TEXCOORD3;
                 float fogFactor : TEXCOORD4;
+                float3 upWS : TEXCOORD5;
             };
 
             StoneVaryings StoneVertex(StoneAttributes input, uint instanceID : SV_InstanceID)
@@ -82,6 +96,7 @@ Shader "Ninth Age/Terrain Stones"
                 NAStoneTransform(input, instanceID, output.positionWS, output.normalWS, output.material);
                 output.positionCS = TransformWorldToHClip(output.positionWS);
                 output.heightOS = input.positionOS.y;
+                output.upWS = NAStoneUp(instanceID);
                 output.fogFactor = ComputeFogFactor(output.positionCS.z);
                 return output;
             }
@@ -89,7 +104,8 @@ Shader "Ninth Age/Terrain Stones"
             half4 StoneFragment(StoneVaryings input) : SV_Target
             {
                 float3 n = normalize(input.normalWS);
-                uint id = input.material;
+                uint id = input.material & 0xFFu;
+                uint groundID = input.material >> 8;
                 float4 props = _NATerrainMaterialProps[2 * id];
                 float t = props.x * NA_STONE_UV_SCALE;
                 float tileSize = 1.0 / t;
@@ -111,8 +127,30 @@ Shader "Ninth Age/Terrain Stones"
                     w.y * NAWhiteoutY(NAUnpackArrayNormal(nsY, props.y), n) +
                     w.z * NAWhiteoutZ(NAUnpackArrayNormal(nsZ, props.y), n));
                 float smoothness = dot(w, float3(nsX.b, nsY.b, nsZ.b));
-                float occlusion = dot(w, float3(nsX.a, nsY.a, nsZ.a))
-                    * lerp(NA_STONE_UNDERSIDE_AO, 1.0, saturate(input.heightOS * 0.5 + 0.5));
+                float occlusion = dot(w, float3(nsX.a, nsY.a, nsZ.a));
+
+                // The ground material under the stone, top-projected the way the terrain draws it.
+                float4 groundProps = _NATerrainMaterialProps[2 * groundID];
+                float groundTile = 1.0 / groundProps.x;
+                float2 groundUV = (input.positionWS.xz + float2(fmod(_NAWorldOffset.x, groundTile), fmod(_NAWorldOffset.z, groundTile))) * groundProps.x;
+                float4 groundAH = SAMPLE_TEXTURE2D_ARRAY(_NATerrainAlbedoHeight, sampler_NATerrainAlbedoHeight, groundUV, groundID);
+                float4 groundNS = SAMPLE_TEXTURE2D_ARRAY(_NATerrainNormalSurface, sampler_NATerrainNormalSurface, groundUV, groundID);
+
+                // Dirty the stone: darker overall, dust on upward faces, and its base taking the ground's colour, normal
+                // and occlusion over the lowest part above the ground line, so it sinks into the terrain.
+                float3 up = normalize(input.upWS);
+                float aboveGround = input.heightOS - (2.0 * _StoneSize.w - 1.0);   // the ground line in the unit mesh
+                float base = 1.0 - smoothstep(0.0, NA_STONE_GROUND_BLEND, aboveGround);
+                float dust = NA_STONE_DUST * smoothstep(0.3, 0.9, dot(n, up)) * (1.0 - base);
+                float3 dustAlbedo = lerp(groundAH.rgb, dot(groundAH.rgb, float3(0.3, 0.59, 0.11)).xxx, 0.5);
+                albedo *= NA_STONE_DARKEN;
+                albedo = lerp(albedo, dustAlbedo, dust);
+                albedo = lerp(albedo, groundAH.rgb, base);
+                float3 groundNormal = NAWhiteoutY(NAUnpackArrayNormal(groundNS, groundProps.y), up);
+                normal = normalize(lerp(normal, groundNormal, 0.8 * base));
+                smoothness = lerp(smoothness, groundNS.b, base);
+                occlusion = lerp(occlusion, groundNS.a, base)
+                    * lerp(NA_STONE_CONTACT_AO, 1.0, smoothstep(0.0, NA_STONE_GROUND_BLEND, aboveGround));
 
                 InputData inputData = (InputData)0;
                 inputData.positionWS = input.positionWS;

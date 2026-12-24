@@ -1,6 +1,8 @@
 // Auto-Paint for one terrain tile. Evaluates the same Texturing rules the array terrain shader uses (TerrainRules.hlsl) at every
 // texel of the tile's 1 m heightmap, and writes the result as the control map the shader draws: three material ids and three
-// weights per texel. Re-running it after the rules, assignments or heights change repaints the tile.
+// weights per texel. It also writes the cover map the grass and stone scatters read: grass and stone density from the
+// ground each texel shows, and the local rock's material for the stones. Re-running it after the rules, assignments or
+// heights change repaints the tile.
 
 #pragma kernel AutoPaint
 
@@ -24,6 +26,7 @@ SamplerState sampler_linear_clamp;
 
 RWTexture2D<float4> _Control;           // ids / 255
 RWTexture2D<float4> _Weights;           // weights
+RWTexture2D<float4> _Cover;             // grass density, stone density, stone material id / 255 (255 = none), unused
 
 float HeightAt(int i, int j) { return _Heights[(j + 1) * HEIGHT_SIDE + (i + 1)]; }
 
@@ -76,4 +79,13 @@ void AutoPaint(uint3 id : SV_DispatchThreadID)
 
     _Control[id.xy] = float4(outIDs[0], outIDs[1], outIDs[2], 0.0) / 255.0;
     _Weights[id.xy] = float4(outWeights[0], outWeights[1], outWeights[2], 0.0);
+
+    // Stones wear the rock of the nearest ID texel; their density and the grass follow the slot scores.
+    uint nearest = 0;
+    [unroll]
+    for (uint q = 1; q < 4; q++)
+        if (texelWeight[q] > texelWeight[nearest]) nearest = q;
+    uint stoneMaterial = NARuleStoneMaterial(float3(p.x, h, p.y), NADecodeRuleIDs(texel[nearest]));
+    float2 cover = NARuleCover(r);
+    _Cover[id.xy] = float4(cover.x, cover.y, (stoneMaterial == NA_RULE_MISSING ? 255.0 : (float)stoneMaterial) / 255.0, 0.0);
 }

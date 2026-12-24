@@ -826,8 +826,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 new Vector4(minX, minZ, spacing, _paint.Data.FieldSide),
                 new Vector4(minX - ID_MAP_MARGIN_METRES, minZ - ID_MAP_MARGIN_METRES, TerrainRuleBake.ID_SPACING, ID_MAP_SIDE),
                 AssetDatabase.LoadAssetAtPath<TerrainPaintTables>(TABLES_PATH));
-            TerrainTileMaps.TryGetControl(AssetDatabase.LoadAssetAtPath<TerrainData>(dataPath), out var control, out var weights);
-            paintComponent.EditorAssignControl(control, weights);
+            var terrainData = AssetDatabase.LoadAssetAtPath<TerrainData>(dataPath);
+            TerrainTileMaps.TryGetControl(terrainData, out var control, out var weights);
+            TerrainTileMaps.TryGetCover(terrainData, out var cover);
+            paintComponent.EditorAssignControl(control, weights, cover);
             paintComponent.EditorAssignForm(form);
             paintComponent.EditorAssignCliffs(cliffs);
             paintComponent.Rebind();

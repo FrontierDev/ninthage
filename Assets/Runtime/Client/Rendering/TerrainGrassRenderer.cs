@@ -5,8 +5,9 @@ using UnityEngine.Rendering;
 namespace Game.Client.Rendering
 {
     /// <summary>
-    /// Submits bounded GPU-generated grass for one exported terrain tile. Density comes from the tile's Auto-Paint control
-    /// map and each terrain material's Grass density, so grass follows the painted ground. Tiles without a control map get none.
+    /// Submits bounded GPU-generated grass for one exported terrain tile. Density comes from the tile's Auto-Paint cover map,
+    /// which the Texturing rules fill from the biome and geology, so grass grows where the grass slot shows and thins out
+    /// across the dirt fringe. Tiles without a cover map (not yet Auto-Painted) get none.
     /// </summary>
     [RequireComponent(typeof(Terrain))]
     [DisallowMultipleComponent]
@@ -23,9 +24,7 @@ namespace Game.Client.Rendering
         private const string GRASS_SHADER_NAME = "Ninth Age/Grass";
 
         private static readonly int HEIGHTMAP_ID = Shader.PropertyToID("_Heightmap");
-        private static readonly int CONTROL_ID = Shader.PropertyToID("_NATileControl");
-        private static readonly int WEIGHTS_ID = Shader.PropertyToID("_NATileWeights");
-        private static readonly int MATERIAL_GRASS_ID = Shader.PropertyToID("_NAMaterialGrass");
+        private static readonly int COVER_ID = Shader.PropertyToID("_NATileCover");
         private static readonly int HOLES_ID = Shader.PropertyToID("_Holes");
         private static readonly int BLADES_ID = Shader.PropertyToID("_Blades");
         private static readonly int SIZE_ID = Shader.PropertyToID("_TerrainSize");
@@ -59,10 +58,6 @@ namespace Game.Client.Rendering
         private Vector4[] _planeVectors;
         private int _kernel;
         private TerrainTilePaint _paint;
-        private GraphicsBuffer _materialGrass;
-        private TerrainMaterialPalette _grassPalette;
-        private string _grassPaletteHash;
-        private bool _anyGrass;
 
         private void OnEnable()
         {
@@ -78,40 +73,6 @@ namespace Game.Client.Rendering
             _grassMaterial = grassMaterial;
         }
 #endif
-
-        // One grass density per palette material, rebuilt when the palette or its content changes.
-        private bool TryUpdateMaterialGrass(TerrainMaterialPalette palette)
-        {
-            if (_materialGrass != null && ReferenceEquals(palette, _grassPalette) && palette.ContentHash == _grassPaletteHash)
-                return true;
-
-            _materialGrass?.Dispose();
-            _materialGrass = null;
-            var densities = new float[Mathf.Max(1, palette.MaterialCount)];
-            _anyGrass = false;
-            for (int i = 0; i < palette.MaterialCount; i++)
-            {
-                float density = palette.GetProperties(i).GrassDensity;
-                densities[i] = float.IsFinite(density) ? Mathf.Clamp01(density) : 0f;
-                _anyGrass |= densities[i] > 0f;
-            }
-
-            try
-            {
-                _materialGrass = new GraphicsBuffer(GraphicsBuffer.Target.Structured, densities.Length, sizeof(float));
-                _materialGrass.SetData(densities);
-            }
-            catch (Exception exception)
-            {
-                Debug.LogWarning($"Terrain grass material buffer failed: {exception.Message}", this);
-                enabled = false;
-                return false;
-            }
-
-            _grassPalette = palette;
-            _grassPaletteHash = palette.ContentHash;
-            return true;
-        }
 
         private bool TryGetGenerationLimits(out int axisCells, out float margin)
         {
@@ -210,11 +171,7 @@ namespace Game.Client.Rendering
 
             if (_paint == null)
                 _paint = GetComponent<TerrainTilePaint>();
-            if (_paint == null || _paint.Control == null || _paint.Weights == null ||
-                _paint.Tables == null || _paint.Tables.Palette == null)
-                return;
-
-            if (!TryUpdateMaterialGrass(_paint.Tables.Palette) || !_anyGrass)
+            if (_paint == null || _paint.Cover == null)
                 return;
 
             Transform terrainTransform = _terrain.transform;
@@ -243,8 +200,7 @@ namespace Game.Client.Rendering
                 return;
 
             RenderTexture heightmap = data.heightmapTexture;
-            Texture2D control = _paint.Control;
-            Texture2D weights = _paint.Weights;
+            Texture2D cover = _paint.Cover;
             Texture holes = data.holesTexture;
             if (heightmap == null || holes == null)
                 return;
@@ -274,9 +230,7 @@ namespace Game.Client.Rendering
 
             _blades.SetCounterValue(0);
             _generationShader.SetTexture(_kernel, HEIGHTMAP_ID, heightmap);
-            _generationShader.SetTexture(_kernel, CONTROL_ID, control);
-            _generationShader.SetTexture(_kernel, WEIGHTS_ID, weights);
-            _generationShader.SetBuffer(_kernel, MATERIAL_GRASS_ID, _materialGrass);
+            _generationShader.SetTexture(_kernel, COVER_ID, cover);
             _generationShader.SetTexture(_kernel, HOLES_ID, holes);
             _generationShader.SetBuffer(_kernel, BLADES_ID, _blades);
             _generationShader.SetVector(SIZE_ID, new Vector4(size.x, size.y, size.z, 0f));
@@ -317,11 +271,6 @@ namespace Game.Client.Rendering
         private void OnDisable()
         {
             ReleaseBuffers();
-            _materialGrass?.Dispose();
-            _materialGrass = null;
-            _grassPalette = null;
-            _grassPaletteHash = null;
-            _anyGrass = false;
         }
 
         private void ReleaseBuffers()

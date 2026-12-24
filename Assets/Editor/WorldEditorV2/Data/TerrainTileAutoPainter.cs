@@ -41,7 +41,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
             var heights = BuildHeights(terrain);
             GraphicsBuffer heightBuffer = null, regionBuffer = null, rockBuffer = null;
-            RenderTexture controlTarget = null, weightsTarget = null;
+            RenderTexture controlTarget = null, weightsTarget = null, coverTarget = null;
             Texture2D readback = null;
             try
             {
@@ -51,6 +51,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 rockBuffer = Upload(tables.RockTable);
                 controlTarget = NewTarget();
                 weightsTarget = NewTarget();
+                coverTarget = NewTarget();
 
                 var kernel = shader.FindKernel(KERNEL);
                 shader.SetBuffer(kernel, "_Heights", heightBuffer);
@@ -66,23 +67,27 @@ namespace Game.Editor.WorldEditorV2.Data
                 shader.SetVector("_TileFormParams", new Vector4(form != null ? 1f : 0f, 0f, 0f, 0f));
                 shader.SetTexture(kernel, "_Control", controlTarget);
                 shader.SetTexture(kernel, "_Weights", weightsTarget);
+                shader.SetTexture(kernel, "_Cover", coverTarget);
                 shader.Dispatch(kernel, GROUPS, GROUPS, 1);
 
                 var data = terrain.terrainData;
-                TerrainTileMaps.GetOrCreateControl(data, out var control, out var weights);
-                Undo.RegisterCompleteObjectUndo(new UnityEngine.Object[] { control, weights }, "Auto-Paint Terrain");
+                TerrainTileMaps.GetOrCreateControl(data, out var control, out var weights, out var cover);
+                Undo.RegisterCompleteObjectUndo(new UnityEngine.Object[] { control, weights, cover }, "Auto-Paint Terrain");
                 readback = new Texture2D(TILE_SIDE, TILE_SIDE, TextureFormat.RGBA32, false, true);
                 Copy(controlTarget, readback, control);
                 Copy(weightsTarget, readback, weights);
+                Copy(coverTarget, readback, cover);
                 EditorUtility.SetDirty(control);
                 EditorUtility.SetDirty(weights);
+                EditorUtility.SetDirty(cover);
                 EditorUtility.SetDirty(data);
 
                 // Saving imports the asset, which can replace the sub-asset objects, so bind the ones it holds afterwards.
                 AssetDatabase.SaveAssetIfDirty(data);
                 TerrainTileMaps.TryGetControl(data, out control, out weights);
+                TerrainTileMaps.TryGetCover(data, out cover);
                 Undo.RecordObject(paint, "Auto-Paint Terrain");
-                paint.EditorAssignControl(control, weights);
+                paint.EditorAssignControl(control, weights, cover);
                 EditorUtility.SetDirty(paint);
                 paint.Rebind();
             }
@@ -93,6 +98,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 rockBuffer?.Release();
                 if (controlTarget != null) { controlTarget.Release(); UnityEngine.Object.DestroyImmediate(controlTarget); }
                 if (weightsTarget != null) { weightsTarget.Release(); UnityEngine.Object.DestroyImmediate(weightsTarget); }
+                if (coverTarget != null) { coverTarget.Release(); UnityEngine.Object.DestroyImmediate(coverTarget); }
                 if (readback != null) UnityEngine.Object.DestroyImmediate(readback);
             }
         }
@@ -122,7 +128,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var paint = terrain.GetComponent<TerrainTilePaint>();
             if (paint == null) return;
             Undo.RecordObject(paint, "Clear Paint");
-            paint.EditorAssignControl(null, null);
+            paint.EditorAssignControl(null, null, null);
             EditorUtility.SetDirty(paint);
             paint.Rebind();
         }

@@ -6,7 +6,7 @@ struct TerrainStone
 {
     float4 positionSize; // terrain-local xyz of the centre, size (metres across before stretch)
     float4 rotation;     // unit quaternion (xyz, w)
-    float4 stretch;      // x, y, z scale multipliers, palette material id the stone is textured with
+    float4 stretch;      // x, y, z scale multipliers; w = stone material id + 256 x ground material id (palette ids)
 };
 
 #endif

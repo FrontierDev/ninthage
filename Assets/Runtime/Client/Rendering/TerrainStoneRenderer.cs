@@ -6,9 +6,11 @@ using UnityEngine.Rendering;
 namespace Game.Client.Rendering
 {
     /// <summary>
-    /// Scatters small GPU-generated stones over one exported terrain tile around the camera. Density and each stone's
-    /// texture come from the tile's Auto-Paint control map and each terrain material's Stone density and Stone material,
-    /// so stones gather on scree and along the dirt fringe and thin out into grass. Tiles without a control map get none.
+    /// Scatters small GPU-generated stones over one exported terrain tile around the camera. Density and the stones'
+    /// texture come from the tile's Auto-Paint cover map, which the Texturing rules fill from the biome and geology: stones
+    /// gather on scree, thin out across the dirt fringe into grass, and wear the local rock face. Each stone rests on the
+    /// slope, mostly buried, and its base blends into the ground material under it. Tiles without a cover map (not yet
+    /// Auto-Painted) get none.
     /// </summary>
     [RequireComponent(typeof(Terrain))]
     [DisallowMultipleComponent]
@@ -21,11 +23,21 @@ namespace Game.Client.Rendering
         private const int INSTANCE_COUNT_OFFSET = 4;
         private const string KERNEL_NAME = "GenerateStones";
         private const string STONE_SHADER_NAME = "Ninth Age/Terrain Stones";
+        private const int SETTINGS_VERSION = 2;   // raise to reset every placed renderer's settings to the defaults below
+
+        // Mostly pebbles (a few centimetres), the odd stone up to 18 cm, more than half buried, resting on the slope.
+        private const float DEFAULT_CELL_SIZE = 0.2f;
+        private const float DEFAULT_MAX_CELL_SHARE = 0.75f;
+        private static readonly Vector2 DEFAULT_SIZE_RANGE = new Vector2(0.03f, 0.18f);
+        private const float DEFAULT_SIZE_BIAS = 4f;
+        private static readonly Vector2 DEFAULT_FLATTEN_RANGE = new Vector2(0.4f, 0.7f);
+        private const float DEFAULT_BURIED_SHARE = 0.55f;
+        private const float DEFAULT_MAX_TILT_DEGREES = 12f;
+        private const float DEFAULT_DRAW_DISTANCE = 25f;
 
         private static readonly int HEIGHTMAP_ID = Shader.PropertyToID("_Heightmap");
+        private static readonly int COVER_ID = Shader.PropertyToID("_NATileCover");
         private static readonly int CONTROL_ID = Shader.PropertyToID("_NATileControl");
-        private static readonly int WEIGHTS_ID = Shader.PropertyToID("_NATileWeights");
-        private static readonly int MATERIAL_STONES_ID = Shader.PropertyToID("_NAMaterialStones");
         private static readonly int STONES_ID = Shader.PropertyToID("_Stones");
         private static readonly int SIZE_ID = Shader.PropertyToID("_TerrainSize");
         private static readonly int ORIGIN_ID = Shader.PropertyToID("_TerrainOrigin");
@@ -42,27 +54,24 @@ namespace Game.Client.Rendering
         [SerializeField] private Shader _stoneShader;
 
         [Header("Placement")]
-        [SerializeField, Range(0.15f, 1f)] private float _cellSize = 0.25f;
-        [SerializeField, Range(0f, 1f)] private float _maxCellShare = 0.6f;
+        [SerializeField, Range(0.15f, 1f)] private float _cellSize = DEFAULT_CELL_SIZE;
+        [SerializeField, Range(0f, 1f)] private float _maxCellShare = DEFAULT_MAX_CELL_SHARE;
 
         [Header("Stone Shape")]
-        [SerializeField] private Vector2 _sizeRange = new Vector2(0.05f, 0.45f);
-        [SerializeField, Range(1f, 6f)] private float _sizeBias = 3f;
-        [SerializeField] private Vector2 _flattenRange = new Vector2(0.45f, 0.8f);
-        [SerializeField, Range(0f, 0.6f)] private float _buriedShare = 0.35f;
-        [SerializeField, Range(0f, 45f)] private float _maxTiltDegrees = 20f;
+        [SerializeField] private Vector2 _sizeRange = DEFAULT_SIZE_RANGE;
+        [SerializeField, Range(1f, 8f)] private float _sizeBias = DEFAULT_SIZE_BIAS;
+        [SerializeField] private Vector2 _flattenRange = DEFAULT_FLATTEN_RANGE;
+        [SerializeField, Range(0f, 0.8f)] private float _buriedShare = DEFAULT_BURIED_SHARE;
+        [SerializeField, Range(0f, 45f)] private float _maxTiltDegrees = DEFAULT_MAX_TILT_DEGREES;
 
         [Header("Rendering")]
-        [SerializeField, Range(5f, 60f)] private float _drawDistance = 25f;
+        [SerializeField, Range(5f, 60f)] private float _drawDistance = DEFAULT_DRAW_DISTANCE;
+        [SerializeField, HideInInspector] private int _settingsVersion;   // 0 on renderers placed before the settings changed
 
         private Terrain _terrain;
         private TerrainTilePaint _paint;
         private GraphicsBuffer _stones;
         private GraphicsBuffer _arguments;
-        private GraphicsBuffer _materialStones;
-        private TerrainMaterialPalette _stonePalette;
-        private string _stonePaletteHash;
-        private bool _anyStones;
         private Material _material;
         private MaterialPropertyBlock _properties;
         private Plane[] _planes;
@@ -73,6 +82,23 @@ namespace Game.Client.Rendering
         {
             _terrain = GetComponent<Terrain>();
             _paint = GetComponent<TerrainTilePaint>();
+            MigrateSettings();
+        }
+
+        // Renderers saved with older settings take the current defaults once.
+        private void MigrateSettings()
+        {
+            if (_settingsVersion >= SETTINGS_VERSION)
+                return;
+            _cellSize = DEFAULT_CELL_SIZE;
+            _maxCellShare = DEFAULT_MAX_CELL_SHARE;
+            _sizeRange = DEFAULT_SIZE_RANGE;
+            _sizeBias = DEFAULT_SIZE_BIAS;
+            _flattenRange = DEFAULT_FLATTEN_RANGE;
+            _buriedShare = DEFAULT_BURIED_SHARE;
+            _maxTiltDegrees = DEFAULT_MAX_TILT_DEGREES;
+            _drawDistance = DEFAULT_DRAW_DISTANCE;
+            _settingsVersion = SETTINGS_VERSION;
         }
 
 #if UNITY_EDITOR
@@ -141,42 +167,6 @@ namespace Game.Client.Rendering
             s_stoneMesh.RecalculateNormals();
             s_stoneMesh.RecalculateBounds();
             return s_stoneMesh;
-        }
-
-        // Per palette material: stone density and the material id the stones use (-1 = itself), rebuilt when it changes.
-        private bool TryUpdateMaterialStones(TerrainMaterialPalette palette)
-        {
-            if (_materialStones != null && ReferenceEquals(palette, _stonePalette) && palette.ContentHash == _stonePaletteHash)
-                return true;
-
-            _materialStones?.Dispose();
-            _materialStones = null;
-            var entries = new Vector2[Mathf.Max(1, palette.MaterialCount)];
-            _anyStones = false;
-            for (int i = 0; i < palette.MaterialCount; i++)
-            {
-                TerrainMaterialProperties properties = palette.GetProperties(i);
-                float density = float.IsFinite(properties.StoneDensity) ? Mathf.Clamp01(properties.StoneDensity) : 0f;
-                int stone = properties.StoneMaterial;
-                entries[i] = new Vector2(density, stone >= 0 && stone < palette.MaterialCount ? stone : -1f);
-                _anyStones |= density > 0f;
-            }
-
-            try
-            {
-                _materialStones = new GraphicsBuffer(GraphicsBuffer.Target.Structured, entries.Length, 2 * sizeof(float));
-                _materialStones.SetData(entries);
-            }
-            catch (Exception exception)
-            {
-                Debug.LogWarning($"Terrain stone material buffer failed: {exception.Message}", this);
-                enabled = false;
-                return false;
-            }
-
-            _stonePalette = palette;
-            _stonePaletteHash = palette.ContentHash;
-            return true;
         }
 
         private bool TryGetGenerationLimits(out int axisCells, out float margin)
@@ -269,11 +259,7 @@ namespace Game.Client.Rendering
 
             if (_paint == null)
                 _paint = GetComponent<TerrainTilePaint>();
-            if (_paint == null || _paint.Control == null || _paint.Weights == null ||
-                _paint.Tables == null || _paint.Tables.Palette == null)
-                return;
-
-            if (!TryUpdateMaterialStones(_paint.Tables.Palette) || !_anyStones)
+            if (_paint == null || _paint.Cover == null || _paint.Control == null)
                 return;
 
             Transform terrainTransform = _terrain.transform;
@@ -326,9 +312,8 @@ namespace Game.Client.Rendering
 
             _stones.SetCounterValue(0);
             _generationShader.SetTexture(_kernel, HEIGHTMAP_ID, heightmap);
+            _generationShader.SetTexture(_kernel, COVER_ID, _paint.Cover);
             _generationShader.SetTexture(_kernel, CONTROL_ID, _paint.Control);
-            _generationShader.SetTexture(_kernel, WEIGHTS_ID, _paint.Weights);
-            _generationShader.SetBuffer(_kernel, MATERIAL_STONES_ID, _materialStones);
             _generationShader.SetBuffer(_kernel, STONES_ID, _stones);
             _generationShader.SetVector(SIZE_ID, new Vector4(size.x, size.y, size.z, 0f));
             _generationShader.SetVector(ORIGIN_ID, new Vector4(origin.x, origin.y, origin.z, 0f));
@@ -336,7 +321,9 @@ namespace Game.Client.Rendering
             _generationShader.SetVector(GRID_ID, new Vector4(x0, z0, countX, countZ));
             _generationShader.SetVectorArray(PLANES_ID, _planeVectors);
             _generationShader.SetVector(GENERATION_ID, new Vector4(_cellSize, _drawDistance, margin, _maxCellShare));
-            _generationShader.SetVector(STONE_SIZE_ID, new Vector4(_sizeRange.x, _sizeRange.y, _sizeBias, _buriedShare));
+            Vector4 stoneSize = new Vector4(_sizeRange.x, _sizeRange.y, _sizeBias, _buriedShare);
+            _generationShader.SetVector(STONE_SIZE_ID, stoneSize);
+            _properties.SetVector(STONE_SIZE_ID, stoneSize);   // the shader finds each stone's ground line from the buried share
             _generationShader.SetVector(STONE_SHAPE_ID,
                 new Vector4(_flattenRange.x, _flattenRange.y, _maxTiltDegrees * Mathf.Deg2Rad, 0.75f));
             _generationShader.Dispatch(_kernel,
@@ -363,11 +350,6 @@ namespace Game.Client.Rendering
         private void OnDisable()
         {
             ReleaseBuffers();
-            _materialStones?.Dispose();
-            _materialStones = null;
-            _stonePalette = null;
-            _stonePaletteHash = null;
-            _anyStones = false;
         }
 
         private void ReleaseBuffers()

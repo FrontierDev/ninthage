@@ -7,12 +7,10 @@ namespace Game.Client.Rendering
     public struct TerrainMaterialProperties
     {
         [SerializeField] private float _tileSize, _normalStrength, _metallic, _heightContrast, _tintVariation;
-        [SerializeField] private float _edgeWidth, _scatter, _surfaceLevel, _grassDensity, _stoneDensity;
-        [SerializeField] private int _stoneMaterial;
+        [SerializeField] private float _edgeWidth, _scatter, _surfaceLevel;
 
         public TerrainMaterialProperties(float tileSize, float normalStrength, float metallic, float heightContrast, float tintVariation,
-                                         float edgeWidth, float scatter, float surfaceLevel, float grassDensity,
-                                         float stoneDensity, int stoneMaterial)
+                                         float edgeWidth, float scatter, float surfaceLevel)
         {
             _tileSize = tileSize;
             _normalStrength = normalStrength;
@@ -22,9 +20,6 @@ namespace Game.Client.Rendering
             _edgeWidth = edgeWidth;
             _scatter = scatter;
             _surfaceLevel = surfaceLevel;
-            _grassDensity = grassDensity;
-            _stoneDensity = stoneDensity;
-            _stoneMaterial = stoneMaterial;
         }
 
         public float TileSize => _tileSize;
@@ -38,12 +33,6 @@ namespace Game.Client.Rendering
         public float Scatter => _scatter;
         /// <summary>Metres this material's surface sits above (+) or below (-) its neighbours.</summary>
         public float SurfaceLevel => _surfaceLevel;
-        /// <summary>Share of grass blade cells kept where this material shows, 0..1.</summary>
-        public float GrassDensity => _grassDensity;
-        /// <summary>Share of stone cells kept where this material shows, 0..1.</summary>
-        public float StoneDensity => _stoneDensity;
-        /// <summary>Palette id of the material its stones are textured with; -1 = this material.</summary>
-        public int StoneMaterial => _stoneMaterial;
     }
 
     /// <summary>

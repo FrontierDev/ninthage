@@ -26,6 +26,7 @@ namespace Game.Client.Rendering
         [SerializeField] private TerrainPaintTables _tables;
         [SerializeField] private Texture2D _control;   // Auto-Paint control map (material ids), 257 x 257, or none
         [SerializeField] private Texture2D _weights;   // its weights
+        [SerializeField] private Texture2D _cover;     // Auto-Paint cover map (grass, stones, stone material), or none
         [SerializeField] private Texture2D _form;      // export form map, 257 x 257, or none
         [SerializeField] private Renderer _cliffs;     // the exported cliff mesh, painted with the same block, or none
 
@@ -36,6 +37,8 @@ namespace Game.Client.Rendering
         public Texture2D Control => _control;
         /// <summary>The control map's weights, or null.</summary>
         public Texture2D Weights => _weights;
+        /// <summary>The Auto-Paint cover map the grass and stone scatters read, or null.</summary>
+        public Texture2D Cover => _cover;
         public TerrainPaintTables Tables => _tables;
 
         private void OnEnable()
@@ -102,10 +105,11 @@ namespace Game.Client.Rendering
             _tables = tables;
         }
 
-        public void EditorAssignControl(Texture2D control, Texture2D weights)
+        public void EditorAssignControl(Texture2D control, Texture2D weights, Texture2D cover)
         {
             _control = control;
             _weights = weights;
+            _cover = cover;
         }
 
         public void EditorAssignForm(Texture2D form)

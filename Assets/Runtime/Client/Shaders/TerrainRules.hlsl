@@ -45,6 +45,12 @@ float4 _NATerrainRules4;  // SnowTemperatureC, VariantPatchMetres, RegionBorderM
 #define NA_RULE_FRINGE_OUT_TO 0.6            // and where it is gone
 #define NA_RULE_FRINGE_SHARE 0.7             // share of the remaining ground the fringe takes at full strength
 
+// Ground cover per slot, read by Auto-Paint into the tile's cover map. Grass grows where the biome's grass shows and
+// stones lie where the geology's scree shows, so both follow the Texturing assignments with no per-material setting.
+// Slots: rock face, scree, grass, dirt, forest floor, sand, gravel, mud, snow, ice.
+static const float NA_RULE_GRASS_COVER[NA_RULE_SLOTS] = { 0.0, 0.0, 1.0, 0.0, 0.3, 0.02, 0.05, 0.25, 0.0, 0.0 };
+static const float NA_RULE_STONE_COVER[NA_RULE_SLOTS] = { 0.0, 1.0, 0.008, 0.35, 0.02, 0.01, 0.6, 0.04, 0.005, 0.0 };   // lone stones in grass are rare
+
 struct NATerrainRuleFields
 {
     float logArea; float deposition; float waterDistance; float ridge;
@@ -404,6 +410,8 @@ NATerrainRuleResult NAMergeRuleResults(NATerrainRuleResult a, NATerrainRuleResul
     }
     NATerrainRuleResult result = NASelectTopThree(ids, weights, count);
     result.dominantSlot = a.dominantSlot;
+    [unroll]
+    for (uint s = 0; s < NA_RULE_SLOTS; s++) result.slotScores[s] = lerp(b.slotScores[s], a.slotScores[s], t);
     return result;
 }
 
@@ -439,6 +447,26 @@ NATerrainRuleResult NAEvaluateRegionBlend(float3 position, float3 n, NATerrainRu
         }
     }
     return r;
+}
+
+// Grass and stone density (0..1) from a result's slot scores.
+float2 NARuleCover(NATerrainRuleResult r)
+{
+    float2 cover = 0.0;
+    [unroll]
+    for (uint s = 0; s < NA_RULE_SLOTS; s++)
+        cover += r.slotScores[s] * float2(NA_RULE_GRASS_COVER[s], NA_RULE_STONE_COVER[s]);
+    return saturate(cover);
+}
+
+// The palette id stones wear here: the local rock's first Rock face material, else its first Scree material, else
+// NA_RULE_MISSING (no stones).
+uint NARuleStoneMaterial(float3 positionWS, NATerrainRuleIDs ids)
+{
+    uint rockBase = NARuleRockEntry(positionWS, ids) * NA_RULE_ROCK_STRIDE;
+    uint word = _NATerrainRockTable[rockBase];
+    if (word == 0) word = _NATerrainRockTable[rockBase + NA_RULE_VARIANTS];
+    return word == 0 ? NA_RULE_MISSING : (word & 0xFFu);
 }
 
 #endif
