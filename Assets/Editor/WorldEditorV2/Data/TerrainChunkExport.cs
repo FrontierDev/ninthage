@@ -31,6 +31,13 @@ namespace Game.Editor.WorldEditorV2.Data
         private const string STONE_SHADER_PATH = "Assets/Runtime/Client/Shaders/TerrainStones.shader";
         internal const string CLIFF_SHADER = "Ninth Age/Cliff Array";
         internal const string CLIFFS_OBJECT_NAME = "Cliffs";
+        internal const string TALUS_MATERIAL_PATH = PAINT_FOLDER + "/TerrainTalus.mat";
+        internal const string TALUS_SHADER = "Ninth Age/Terrain Talus";
+        internal const string TALUS_OBJECT_NAME = "Talus";
+        private const float TALUS_LOD1_METRES = 35f;      // full rocks to here, then 8-triangle rocks without shadows
+        private const float TALUS_CULL_METRES = 90f;      // no talus drawn past here (the scree texture carries on)
+        private const float TALUS_FADE_WIDTH = 0.3f;      // share of each LOD band spent cross-fading into the next
+        private const float TALUS_REFERENCE_FOV = 60f;    // vertical field of view the distances are converted at
         internal const int HEIGHTMAP_RESOLUTION = 257;
         internal const int CHUNK_METRES = 256;
         internal const int HEIGHT_MARGIN_METRES = 32;
@@ -201,6 +208,13 @@ namespace Game.Editor.WorldEditorV2.Data
             AssetDatabase.CreateAsset(new Material(shader), CLIFF_MATERIAL_PATH);
         }
 
+        private static void EnsureTalusMaterial()
+        {
+            if (AssetDatabase.LoadAssetAtPath<Material>(TALUS_MATERIAL_PATH) != null) return;
+            var shader = Shader.Find(TALUS_SHADER) ?? throw new InvalidOperationException($"The shader '{TALUS_SHADER}' was not found.");
+            AssetDatabase.CreateAsset(new Material(shader), TALUS_MATERIAL_PATH);
+        }
+
         /// <summary>Counts the non-ocean chunks in a tile rectangle; returns -1 when cancelled.</summary>
         internal int CountLand(int tx0, int tz0, int width, int depth)
         {
@@ -276,6 +290,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 WriteTablesAsset(_paint);
                 EnsureMaterial();
                 EnsureCliffMaterial();
+                EnsureTalusMaterial();
             }
             var pending = new List<Pending>();
             var total = width * depth;
@@ -463,6 +478,12 @@ namespace Game.Editor.WorldEditorV2.Data
             sha.AppendData(BitConverter.GetBytes(HeightMax));
             _detail.AppendTo(sha);
             _cliffs.AppendTo(sha);
+            sha.AppendData(BitConverter.GetBytes(TerrainTileTalus.VERSION));
+            if (_paint != null)
+            {
+                sha.AppendData(BitConverter.GetBytes(_paint.Rules.RockSlopeStart));
+                sha.AppendData(BitConverter.GetBytes(_paint.Rules.RockSlopeFull));
+            }
             Buffer.BlockCopy(_margin, 0, _marginBytes, 0, _marginBytes.Length);
             sha.AppendData(_marginBytes);
             return Hex(sha.GetHashAndReset());
@@ -559,6 +580,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 formTexture.SetPixelData(form, 0);
                 formTexture.Apply(false, false);
                 WriteCliffs(data, dataPath, x, y, field);
+                WriteTalus(data, dataPath, x, y, form);
                 EditorUtility.SetDirty(data);
                 EntryFor(x, y).heightsHash = HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION));
             }
@@ -586,6 +608,42 @@ namespace Game.Editor.WorldEditorV2.Data
             data.SetHoles(0, 0, solid);
             EditorUtility.SetDirty(mesh);
             EditorUtility.SetDirty(collision);
+        }
+
+        // The tile's talus meshes (TerrainTileTalus), from the heights just written, the form map and the Texturing rules' rock
+        // slope; sub-assets of the TerrainData like the cliff meshes: the whole-tile collision mesh, and a LOD0 and LOD1 mesh
+        // for each draw section that holds rocks. Section meshes an earlier export left and this one doesn't need are removed.
+        // Without paint inputs the collision mesh is empty and there are no sections.
+        private void WriteTalus(TerrainData data, string dataPath, int x, int y, byte[] form)
+        {
+            var mesh = PrepareMesh(data, dataPath, TerrainTileTalus.MESH_NAME);
+            var sections = new List<TerrainTileTalus.Section>();
+            if (_paint == null) mesh.Clear();
+            else
+                TerrainTileTalus.Build(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), HeightMax - HeightMin, form,
+                    _paint.Rules.RockSlopeStart, _paint.Rules.RockSlopeFull,
+                    x * CHUNK_METRES - CHUNK_METRES / 2, y * CHUNK_METRES - CHUNK_METRES / 2, mesh, sections);
+            EditorUtility.SetDirty(mesh);
+
+            var used = new HashSet<string>();
+            foreach (var section in sections)
+            {
+                var lod0 = PrepareMesh(data, dataPath, TerrainTileTalus.Lod0Name(section.X, section.Z));
+                var lod1 = PrepareMesh(data, dataPath, TerrainTileTalus.Lod1Name(section.X, section.Z));
+                section.Lod0.WriteTo(lod0);
+                section.Lod1.WriteTo(lod1);
+                EditorUtility.SetDirty(lod0);
+                EditorUtility.SetDirty(lod1);
+                used.Add(lod0.name);
+                used.Add(lod1.name);
+            }
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(dataPath))
+                if (asset is Mesh stale && stale.name.StartsWith(TerrainTileTalus.SECTION_PREFIX, StringComparison.Ordinal)
+                    && !used.Contains(stale.name))
+                {
+                    AssetDatabase.RemoveObjectFromAsset(stale);
+                    UnityEngine.Object.DestroyImmediate(stale, true);
+                }
         }
 
         private static Mesh FindMesh(string dataPath, string name)
@@ -752,7 +810,8 @@ namespace Game.Editor.WorldEditorV2.Data
             tileComponent.TileZ = y;
             tileComponent.GenerationRevision = _manifest.edenGenerationID;
             var cliffs = ApplyCliffs(terrainObject, tile, dataPath, layer);
-            ApplyPaint(terrainObject, terrain, tile, dataPath, cliffs);
+            var talus = ApplyTalus(terrainObject, tile, dataPath, layer);
+            ApplyPaint(terrainObject, terrain, tile, dataPath, cliffs, talus);
 
             EditorSceneManager.SaveScene(scene, scenePath);
             if (!wasOpen) EditorSceneManager.CloseScene(scene, true);
@@ -796,8 +855,90 @@ namespace Game.Editor.WorldEditorV2.Data
             return renderer;
         }
 
+        // The terrain's Talus child: the whole-tile collision mesh on the ground layer, so players stand on the rocks instead of
+        // walking through them, and one child per draw section with a cross-fading LODGroup: full rocks to TALUS_LOD1_METRES,
+        // 8-triangle rocks without shadows to TALUS_CULL_METRES, then nothing. Each section is also culled on its own when it
+        // is off screen. The renderers use the talus material (URP's default material on an unpainted tile). The sections are
+        // rebuilt on every write. Removed when the tile has no talus. Returns the section renderers (empty when none).
+        private static Renderer[] ApplyTalus(GameObject terrainObject, Pending tile, string dataPath, int layer)
+        {
+            var meshes = new Dictionary<string, Mesh>();
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(dataPath))
+                if (asset is Mesh found) meshes[found.name] = found;
+            meshes.TryGetValue(TerrainTileTalus.MESH_NAME, out var mesh);
+            var child = terrainObject.transform.Find(TALUS_OBJECT_NAME);
+            if (mesh == null || mesh.vertexCount == 0)
+            {
+                if (child != null) UnityEngine.Object.DestroyImmediate(child.gameObject);
+                return Array.Empty<Renderer>();
+            }
+            if (child == null)
+            {
+                child = new GameObject(TALUS_OBJECT_NAME).transform;
+                child.SetParent(terrainObject.transform, false);
+            }
+            child.gameObject.layer = layer;
+            child.localPosition = Vector3.zero;
+            child.localRotation = Quaternion.identity;
+            child.localScale = Vector3.one;
+            // The parent keeps only the collider; the drawing moves to the sections.
+            if (child.TryGetComponent<MeshRenderer>(out var oldRenderer)) UnityEngine.Object.DestroyImmediate(oldRenderer);
+            if (child.TryGetComponent<MeshFilter>(out var oldFilter)) UnityEngine.Object.DestroyImmediate(oldFilter);
+            for (var i = child.childCount - 1; i >= 0; i--) UnityEngine.Object.DestroyImmediate(child.GetChild(i).gameObject);
+            if (!child.TryGetComponent<MeshCollider>(out var meshCollider)) meshCollider = child.gameObject.AddComponent<MeshCollider>();
+            meshCollider.sharedMesh = null;   // assigning again cooks the new triangles
+            meshCollider.sharedMesh = mesh;
+
+            var material = tile.Painted
+                ? AssetDatabase.LoadAssetAtPath<Material>(TALUS_MATERIAL_PATH)
+                : GraphicsSettings.currentRenderPipeline.defaultMaterial;
+            var renderers = new List<Renderer>();
+            for (var sz = 0; sz < TerrainTileTalus.SECTIONS; sz++)
+                for (var sx = 0; sx < TerrainTileTalus.SECTIONS; sx++)
+                {
+                    if (!meshes.TryGetValue(TerrainTileTalus.Lod0Name(sx, sz), out var lod0) || lod0.vertexCount == 0) continue;
+                    meshes.TryGetValue(TerrainTileTalus.Lod1Name(sx, sz), out var lod1);
+                    var section = new GameObject($"Section {sx} {sz}") { layer = layer };
+                    section.transform.SetParent(child, false);
+                    var full = AddTalusRenderer(section.transform, "LOD0", lod0, material, ShadowCastingMode.On, layer);
+                    var simple = lod1 != null && lod1.vertexCount > 0
+                        ? AddTalusRenderer(section.transform, "LOD1", lod1, material, ShadowCastingMode.Off, layer)
+                        : full;
+                    var group = section.AddComponent<LODGroup>();
+                    group.fadeMode = LODFadeMode.CrossFade;
+                    group.animateCrossFading = false;
+                    // Bounds come from the LOD renderers, so set them once, measure, then set the real transition heights.
+                    group.SetLODs(new[] { new LOD(0.5f, new Renderer[] { full }), new LOD(0.1f, new Renderer[] { simple }) });
+                    group.RecalculateBounds();
+                    group.SetLODs(new[]
+                    {
+                        new LOD(TalusScreenHeight(group.size, TALUS_LOD1_METRES), new Renderer[] { full }) { fadeTransitionWidth = TALUS_FADE_WIDTH },
+                        new LOD(TalusScreenHeight(group.size, TALUS_CULL_METRES), new Renderer[] { simple }) { fadeTransitionWidth = TALUS_FADE_WIDTH }
+                    });
+                    renderers.Add(full);
+                    if (simple != full) renderers.Add(simple);
+                }
+            return renderers.ToArray();
+        }
+
+        private static Renderer AddTalusRenderer(Transform section, string name, Mesh mesh, Material material, ShadowCastingMode shadows, int layer)
+        {
+            var lodObject = new GameObject(name) { layer = layer };
+            lodObject.transform.SetParent(section, false);
+            lodObject.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = lodObject.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = shadows;
+            return renderer;
+        }
+
+        // The LODGroup screen height at which a group of this size is the given distance away, at TALUS_REFERENCE_FOV and
+        // LOD Bias 1 (a higher LOD Bias in Quality settings draws further).
+        private static float TalusScreenHeight(float size, float metres) =>
+            Mathf.Min(0.99f, size * 0.5f / (metres * Mathf.Tan(TALUS_REFERENCE_FOV * 0.5f * Mathf.Deg2Rad)));
+
         // A painted tile gets the array material and its maps; a tile without a bake stays on the default material and draws grey.
-        private void ApplyPaint(GameObject terrainObject, Terrain terrain, Pending tile, string dataPath, Renderer cliffs)
+        private void ApplyPaint(GameObject terrainObject, Terrain terrain, Pending tile, string dataPath, Renderer cliffs, Renderer[] talus)
         {
             var paintComponent = terrainObject.GetComponent<TerrainTilePaint>();
             if (!tile.Painted)
@@ -832,6 +973,7 @@ namespace Game.Editor.WorldEditorV2.Data
             paintComponent.EditorAssignControl(control, weights, cover);
             paintComponent.EditorAssignForm(form);
             paintComponent.EditorAssignCliffs(cliffs);
+            paintComponent.EditorAssignTalus(talus);
             paintComponent.Rebind();
 
             if (!terrainObject.TryGetComponent<TerrainGrassRenderer>(out var grass)) grass = terrainObject.AddComponent<TerrainGrassRenderer>();

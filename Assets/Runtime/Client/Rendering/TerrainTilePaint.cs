@@ -31,6 +31,7 @@ namespace Game.Client.Rendering
         [SerializeField] private Texture2D _cover;     // Auto-Paint cover map (grass, stones, stone material), or none
         [SerializeField] private Texture2D _form;      // export form map, 257 x 257, or none
         [SerializeField] private Renderer _cliffs;     // the exported cliff mesh, painted with the same block, or none
+        [SerializeField] private Renderer[] _talus;    // the exported talus section renderers, painted with the same block
 
         private MaterialPropertyBlock _block;
         private bool _acquired;
@@ -84,6 +85,9 @@ namespace Game.Client.Rendering
             else _block.SetVector(HEIGHT_PARAMS, Vector4.zero);
             terrain.SetSplatMaterialPropertyBlock(_block);
             if (_cliffs != null) _cliffs.SetPropertyBlock(_block);
+            if (_talus != null)
+                foreach (var talusRenderer in _talus)
+                    if (talusRenderer != null) talusRenderer.SetPropertyBlock(_block);
         }
 
         /// <summary>Refills the property block and applies it again, after the control maps change.</summary>
@@ -130,6 +134,11 @@ namespace Game.Client.Rendering
         public void EditorAssignCliffs(Renderer cliffs)
         {
             _cliffs = cliffs;
+        }
+
+        public void EditorAssignTalus(Renderer[] talus)
+        {
+            _talus = talus;
         }
 #endif
     }
