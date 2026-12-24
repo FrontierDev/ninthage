@@ -515,43 +515,75 @@ namespace Game.Editor.WorldEditorV2.Data
                 EditorUtility.SetDirty(data);
                 EntryFor(x, y).heightsHash = HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION));
             }
-            return WriteMaps(data, dataPath, tx, tz);
+            var painted = WriteMaps(data, dataPath, tx, tz);
+            AssetDatabase.SaveAssetIfDirty(data);
+            return painted;
         }
 
-        // Replaces the tile's Fields and IDs sub-assets; false (and none left) when there is no bake or the tile has no bake file.
+        // Writes the tile's Fields and IDs sub-assets in place, so their file IDs never change; false (and none left) when
+        // there is no bake or the tile has no bake file.
         private bool WriteMaps(TerrainData data, string dataPath, int tx, int tz)
         {
-            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(dataPath))
-                if (asset is Texture2D existing && (existing.name == FIELDS_NAME || existing.name == IDS_NAME))
-                {
-                    AssetDatabase.RemoveObjectFromAsset(existing);
-                    UnityEngine.Object.DestroyImmediate(existing, true);
-                }
-            if (_paint == null) return false;
+            if (_paint == null)
+            {
+                RemoveMaps(dataPath);
+                return false;
+            }
 
             var side = _paint.Data.FieldSide;
             var fields = new byte[side * side * 4];
             var own = new ushort[TerrainRuleBake.ID_SIDE * TerrainRuleBake.ID_SIDE * 4];
-            if (!_paint.Data.TryReadTile(tx, tz, fields, own)) return false;
-
-            var fieldTexture = new Texture2D(side, side, TextureFormat.RGBA32, false, true)
+            if (!_paint.Data.TryReadTile(tx, tz, fields, own))
             {
-                name = FIELDS_NAME, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp
-            };
+                RemoveMaps(dataPath);
+                return false;
+            }
+
+            var fieldTexture = PrepareMap(data, dataPath, FIELDS_NAME, side, TextureFormat.RGBA32, FilterMode.Bilinear);
             fieldTexture.SetPixelData(fields, 0);
             fieldTexture.Apply(false, false);
 
-            var idTexture = new Texture2D(ID_MAP_SIDE, ID_MAP_SIDE, TextureFormat.RGBAFloat, false, true)
-            {
-                name = IDS_NAME, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp
-            };
+            var idTexture = PrepareMap(data, dataPath, IDS_NAME, ID_MAP_SIDE, TextureFormat.RGBAFloat, FilterMode.Point);
             idTexture.SetPixelData(BuildIdMap(tx, tz, own), 0);
             idTexture.Apply(false, false);
 
-            AssetDatabase.AddObjectToAsset(fieldTexture, data);
-            AssetDatabase.AddObjectToAsset(idTexture, data);
             EditorUtility.SetDirty(data);
             return true;
+        }
+
+        private static Texture2D FindMap(string dataPath, string name)
+        {
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(dataPath))
+                if (asset is Texture2D texture && texture.name == name) return texture;
+            return null;
+        }
+
+        private static void RemoveMaps(string dataPath)
+        {
+            foreach (var name in new[] { FIELDS_NAME, IDS_NAME })
+            {
+                var existing = FindMap(dataPath, name);
+                if (existing == null) continue;
+                AssetDatabase.RemoveObjectFromAsset(existing);
+                UnityEngine.Object.DestroyImmediate(existing, true);
+            }
+        }
+
+        // The named sub-asset sized and formatted for the new pixels: an existing one is reused (keeping its file ID),
+        // and one is created and added only when none exists.
+        private static Texture2D PrepareMap(TerrainData data, string dataPath, string name, int side, TextureFormat format, FilterMode filter)
+        {
+            var texture = FindMap(dataPath, name);
+            if (texture == null)
+            {
+                texture = new Texture2D(side, side, format, false, true) { name = name };
+                AssetDatabase.AddObjectToAsset(texture, data);
+            }
+            else if (texture.width != side || texture.height != side || texture.format != format)
+                texture.Reinitialize(side, side, format, false);
+            texture.filterMode = filter;
+            texture.wrapMode = TextureWrapMode.Clamp;
+            return texture;
         }
 
         // 33 x 33 IDs: texel (i, j) covers world (tileMin - 128 + 16 i, tileMin - 128 + 16 j). The tile's own 17 x 17 IDs sit at

@@ -135,6 +135,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 paint.EditorAssignControl(control, weights);
                 EditorUtility.SetDirty(paint);
                 paint.Rebind();
+                AssetDatabase.SaveAssetIfDirty(data);
             }
             finally
             {
