@@ -54,7 +54,7 @@ float4 _NATileFormParams;                    // tile min X, tile min Z, texel sp
 #define NA_SCATTER_CLUMP_METRES 1.5     // patch size of Scatter materials
 #define NA_SCATTER_GRAIN_METRES 0.35    // pebble-scale break-up inside the patches
 
-// Shading by landform, from the tile form map.
+// Shading and weathering by landform, from the tile form map.
 #define NA_FORM_CAVITY_DARK 0.70        // albedo in the deepest fine hollows
 #define NA_FORM_EDGE_LIGHT 0.12         // extra albedo on the sharpest fine ridges
 #define NA_FORM_GULLY_DARK 0.80         // albedo in the deepest broad hollows
@@ -67,6 +67,11 @@ float4 _NATileFormParams;                    // tile min X, tile min Z, texel sp
 #define NA_FORM_SKY_DARKEST 0.35        // ambient occlusion with no sky visible
 #define NA_FORM_STEEP_FULL_COS 0.707106781   // cos 45 degrees: streaks and bands at full strength
 #define NA_FORM_STEEP_NONE_COS 0.866025404   // cos 30 degrees: none
+#define NA_FORM_WEATHER_FINE 0.5        // share of a full fine hollow in the weathering
+#define NA_FORM_WEATHER_STREAK 0.6      // share of a full streak in the weathering
+#define NA_FORM_WEATHER_NORMAL 1.0      // extra detail-normal strength at full weathering (1 = twice as strong)
+#define NA_FORM_WEATHER_AO 2.0          // extra power on texture AO at full weathering (2 = AO cubed)
+#define NA_FORM_WEATHER_ROUGHEN 0.5     // share of smoothness removed at full weathering
 
 struct NAStochasticPatch
 {
@@ -294,13 +299,25 @@ uint4 NALoadTileIDs(int2 cell)
 }
 
 // Auto-Paint's control map: the 2 x 2 texels around the position, up to 12 (id, bilinear x weight) pairs, equal ids merged.
-// Shading by landform from the tile's form map: darker hollows and gullies, lighter edges and spurs, streaks and strata
-// bands on steep ground, and sky visibility as ambient occlusion. No change where no form map is bound.
-void NAApplyForm(float3 absolutePosition, float3 n, inout float3 albedo, inout float occlusion)
+// The tile's form map at a position, or flat open ground with no streaks where none is bound.
+float4 NASampleForm(float2 absoluteXZ)
 {
-    if (_NATileFormParams.w == 0.0) return;
-    float2 uv = ((absolutePosition.xz - _NATileFormParams.xy) / _NATileFormParams.z + 0.5) / _NATileFormParams.w;
-    float4 form = SAMPLE_TEXTURE2D_LOD(_NATileForm, sampler_linear_clamp, uv, 0);
+    if (_NATileFormParams.w == 0.0) return float4(0.5, 0.5, 1.0, 0.0);
+    float2 uv = ((absoluteXZ - _NATileFormParams.xy) / _NATileFormParams.z + 0.5) / _NATileFormParams.w;
+    return SAMPLE_TEXTURE2D_LOD(_NATileForm, sampler_linear_clamp, uv, 0);
+}
+
+// How weathered the surface is, 0..1: broad hollows (gully beds), fine hollows and streaks.
+float NAFormWeathering(float4 form)
+{
+    return saturate(saturate(1.0 - 2.0 * form.g) + NA_FORM_WEATHER_FINE * saturate(1.0 - 2.0 * form.r)
+        + NA_FORM_WEATHER_STREAK * form.a);
+}
+
+// Colour by landform: darker hollows and gullies, lighter edges and spurs, streaks and strata bands on steep ground; and
+// sky visibility as an ambient occlusion factor.
+void NAApplyForm(float4 form, float3 absolutePosition, float3 n, inout float3 albedo, out float skyOcclusion)
+{
     float fine = form.r * 2.0 - 1.0;
     float broad = form.g * 2.0 - 1.0;
     float steep = 1.0 - smoothstep(NA_FORM_STEEP_FULL_COS, NA_FORM_STEEP_NONE_COS, n.y);
@@ -313,7 +330,7 @@ void NAApplyForm(float3 absolutePosition, float3 n, inout float3 albedo, inout f
     shade *= 1.0 + (band - 0.5) * 2.0 * NA_FORM_STRATA_TINT * steep;
 
     albedo *= shade;
-    occlusion *= lerp(NA_FORM_SKY_DARKEST, 1.0, form.b);
+    skyOcclusion = lerp(NA_FORM_SKY_DARKEST, 1.0, form.b);
 }
 
 NATerrainRuleResult NAControlLookup(float2 absoluteXZ)
@@ -378,6 +395,9 @@ NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
 
     float3 absolutePosition = input.positionWS + _NAWorldOffset.xyz;
     float2 absoluteXZ = absolutePosition.xz;
+    float4 form = NASampleForm(absoluteXZ);
+    float weathering = NAFormWeathering(form);
+    float skyOcclusion = 1.0;
     NATerrainRuleResult r;
     [branch]
     if (controlled) r = NAControlLookup(absoluteXZ);
@@ -444,16 +464,18 @@ NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
         float luma = dot(albedo, float3(0.299, 0.587, 0.114));
         albedo = lerp(luma, albedo, 1.0 + (NARuleValueNoise(absoluteXZ / NA_MACRO_SATURATION_METRES, 603u) - 0.5) * 2.0 * NA_MACRO_SATURATION);
 
-        float formOcclusion = 1.0;
-        NAApplyForm(absolutePosition, n, albedo, formOcclusion);
-        occlusion *= formOcclusion;   // still the weighted sum; divided by the weight total below
+        NAApplyForm(form, absolutePosition, n, albedo, skyOcclusion);
     }
 
+    // Weathered surfaces: detail normals pushed further from the geometric normal, deeper texture AO, rougher.
+    float3 detail = normalize(normal * inverse + n * 1e-5);
+    detail = normalize(n + (detail - n) * (1.0 + NA_FORM_WEATHER_NORMAL * weathering));
+
     surface.albedo = (half3)albedo;
-    surface.normalWS = (half3)normalize(normal * inverse + n * 1e-5);
+    surface.normalWS = (half3)detail;
     surface.metallic = (half)(metallic * inverse);
-    surface.smoothness = (half)(smoothness * inverse);
-    surface.occlusion = (half)(occlusion * inverse);
+    surface.smoothness = (half)(smoothness * inverse * (1.0 - NA_FORM_WEATHER_ROUGHEN * weathering));
+    surface.occlusion = (half)(pow(saturate(occlusion * inverse), 1.0 + NA_FORM_WEATHER_AO * weathering) * skyOcclusion);
     return surface;
 }
 

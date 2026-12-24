@@ -24,7 +24,6 @@ MonoBehaviour:
   - 4208e83c50e991d46a803e6f9f4d097c
   - 46fe29a6b02c0fd48af72cfc5ee2f22c
   - 47262f17a36dece438f721421074771a
-  - 4ae2f6bd516fb8c4eb58c643fc93c82e
   - 4b19a75c995f8384188de448eefc7782
   - 4d9584005ddb77047aa04c877a85d00e
   - 58b05b67a31784a4785f2e4682cb678d
@@ -217,11 +216,4 @@ MonoBehaviour:
     _tintVariation: 0.1
     _edgeWidth: 0.2
     _scatter: 0
-  - _tileSize: 4
-    _normalStrength: 1
-    _metallic: 0
-    _heightContrast: 0.5
-    _tintVariation: 0.1
-    _edgeWidth: 0.2
-    _scatter: 0
-  _contentHash: 4c6c777ee817abe80c78eb49e3e4f4f70bcbf2621a2dd7f01b6b047baf7b4763
+  _contentHash: baf7a4e77154cfcb5aa5d131f23d2d3c44a05b6e1fd2e66a6cd1f0b1688b71db
