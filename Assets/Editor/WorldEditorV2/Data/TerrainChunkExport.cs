@@ -563,19 +563,23 @@ namespace Game.Editor.WorldEditorV2.Data
             return painted;
         }
 
-        // The tile's terrain holes and its cliff meshes, from the detailed field and the heights just written. The meshes are
-        // sub-assets of the TerrainData, reused so their file IDs never change; a tile without cliffs keeps them empty.
+        // The tile's cliff meshes, from the detailed field and the heights just written. The meshes are sub-assets of the
+        // TerrainData, reused so their file IDs never change; a tile without cliffs keeps them empty. The terrain stays whole
+        // under them, so any holes an earlier export cut are cleared.
         private void WriteCliffs(TerrainData data, string dataPath, int x, int y, float[] field)
         {
             const int E = TerrainTileDetail.MARGIN;   // exact detailed heights reach 21 m past the tile, more than TerrainTileCliffs.REACH
             var mesh = PrepareMesh(data, dataPath, TerrainTileCliffs.MESH_NAME);
             var collision = PrepareMesh(data, dataPath, TerrainTileCliffs.COLLISION_NAME);
-            var holes = new bool[HEIGHTMAP_RESOLUTION - 1, HEIGHTMAP_RESOLUTION - 1];
             TerrainTileCliffs.Build(field, HEIGHTMAP_RESOLUTION + 2 * E, E,
                 x * CHUNK_METRES - CHUNK_METRES / 2, y * CHUNK_METRES - CHUNK_METRES / 2,
                 data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), HeightMax - HeightMin,
-                _cliffs, holes, mesh, collision);
-            data.SetHoles(0, 0, holes);
+                _cliffs, mesh, collision);
+            var solid = new bool[HEIGHTMAP_RESOLUTION - 1, HEIGHTMAP_RESOLUTION - 1];
+            for (var k = 0; k < HEIGHTMAP_RESOLUTION - 1; k++)
+                for (var j = 0; j < HEIGHTMAP_RESOLUTION - 1; j++)
+                    solid[k, j] = true;
+            data.SetHoles(0, 0, solid);
             EditorUtility.SetDirty(mesh);
             EditorUtility.SetDirty(collision);
         }

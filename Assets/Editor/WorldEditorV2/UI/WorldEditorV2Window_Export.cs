@@ -265,12 +265,13 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawCliffMeshControls()
         {
             DrawInspectorHeading("3. Cliff meshes");
-            HydrologyCaption("Cuts terrain holes on the steepest ground and fills them with a 0.5 m rock mesh: broken blocks and the odd overhanging ledge, which a heightmap cannot hold.");
+            HydrologyCaption("Covers the steepest ground with a rock mesh standing just outside the terrain: broken blocks and the odd overhanging ledge, which a heightmap cannot hold. 1 m by default; the fine 0.5 m mesh has four times the triangles.");
             var cliffs = _exportCliffs ??= CliffMeshSettings.Load();
             EditorGUI.BeginChangeCheck();
             cliffs.Enabled = EditorGUILayout.ToggleLeft("Add cliff meshes", cliffs.Enabled, GUILayout.Width(_inspectorContentWidth));
             using (new EditorGUI.DisabledScope(!cliffs.Enabled))
             {
+                cliffs.Fine = EditorGUILayout.ToggleLeft("Fine mesh (0.5 m)", cliffs.Fine, GUILayout.Width(_inspectorContentWidth));
                 cliffs.Slope = HydrologySlider("Mesh from slope (°)", cliffs.Slope, 35f, 75f);
                 cliffs.StrataBand = HydrologySlider("Rock band height (m)", cliffs.StrataBand, 1f, 12f);
                 cliffs.LipDepth = HydrologySlider("Ledge overhang (m)", cliffs.LipDepth, 0f, 3f);
