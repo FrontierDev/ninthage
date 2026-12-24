@@ -373,6 +373,7 @@ NATerrainRuleResult NAEvaluateRulePath(float3 absolutePosition, float3 n)
     float2 absoluteXZ = absolutePosition.xz;
     float2 fieldUV = ((absoluteXZ - _NATileOrigin.xy) / _NATileOrigin.z + 0.5) / _NATileOrigin.w;
     NATerrainRuleFields fields = NADecodeRuleFields(SAMPLE_TEXTURE2D_LOD(_NATileFields, sampler_linear_clamp, fieldUV, 0));
+    if (_NATileFormParams.w > 0.0) NAApplyRuleForm(fields, NASampleForm(absoluteXZ));
 
     float2 grid = (NARuleWarpedXZ(absoluteXZ) - _NATileIDOrigin.xy) / _NATileIDOrigin.z;
     int2 cell = (int2)floor(grid);

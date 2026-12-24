@@ -36,6 +36,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var fields = serialized.FindProperty("_fields").objectReferenceValue as Texture2D;
             if (tables == null || ids == null || fields == null) throw new InvalidOperationException(NOT_EXPORTED);
             var idOrigin = serialized.FindProperty("_idOrigin").vector4Value;
+            var form = serialized.FindProperty("_form").objectReferenceValue as Texture2D;   // none on tiles exported before #1080
             var origin = serialized.FindProperty("_origin").vector4Value;
 
             var heights = BuildHeights(terrain);
@@ -61,6 +62,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 shader.SetVector("_TileOrigin", new Vector4(origin.x, origin.y, 0f, 0f));
                 shader.SetTexture(kernel, "_TileFields", fields);
                 shader.SetVector("_TileFieldOrigin", origin);
+                shader.SetTexture(kernel, "_TileForm", form != null ? form : Texture2D.grayTexture);
+                shader.SetVector("_TileFormParams", new Vector4(form != null ? 1f : 0f, 0f, 0f, 0f));
                 shader.SetTexture(kernel, "_Control", controlTarget);
                 shader.SetTexture(kernel, "_Weights", weightsTarget);
                 shader.Dispatch(kernel, GROUPS, GROUPS, 1);

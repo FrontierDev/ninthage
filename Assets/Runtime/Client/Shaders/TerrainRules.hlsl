@@ -20,7 +20,32 @@ float4 _NATerrainRules4;  // SnowTemperatureC, VariantPatchMetres, RegionBorderM
 #define NA_RULE_CANDIDATES 24
 #define NA_RULE_SLOPE_BREAKUP_DEGREES 10.0   // ragged slope edges: +-7.5 degrees of 20 m and 6 m noise
 
-struct NATerrainRuleFields { float logArea; float deposition; float waterDistance; float ridge; };
+// Landform, from the tile form map. Relief shifts the slope the rock and dirt rules see (ridges and edges read steeper,
+// hollows gentler), and scree collects in gully beds, chutes and ledges under cliffs.
+#define NA_RULE_FORM_FINE_RANGE 1.5          // metres of fine relief at full R (TerrainTileForm.FINE_RANGE)
+#define NA_RULE_FORM_BROAD_RANGE 6.0         // metres of broad relief at full G (TerrainTileForm.BROAD_RANGE)
+#define NA_RULE_FORM_FINE_DEGREES 6.0        // slope degrees per metre of fine relief
+#define NA_RULE_FORM_BROAD_DEGREES 2.0       // slope degrees per metre of broad relief
+#define NA_RULE_FORM_BREAKUP_KEEP 0.35       // share of the slope noise kept when the landform drives the edges
+#define NA_RULE_GULLY_FROM 0.8               // metres of broad hollow where gully-bed scree starts
+#define NA_RULE_GULLY_FULL 3.5               // and where it is full
+#define NA_RULE_HOLLOW_FROM 0.3              // metres of fine hollow (inside a broad hollow) where scree starts
+#define NA_RULE_HOLLOW_FULL 1.0
+#define NA_RULE_LEDGE_SHADE_FROM 0.3         // share of sky hidden where ledge scree starts
+#define NA_RULE_LEDGE_SHADE_FULL 0.55
+#define NA_RULE_LEDGE_SLOPE_FROM 20.0        // ledges: ground flatter than this degrees, fading out by NA_RULE_LEDGE_SLOPE_TO
+#define NA_RULE_LEDGE_SLOPE_TO 30.0
+
+struct NATerrainRuleFields
+{
+    float logArea; float deposition; float waterDistance; float ridge;
+    // From the tile form map (NAApplyRuleForm); neutral when the caller has none.
+    float fineRelief;    // metres above the 5 x 5 m mean (+ ridge or edge, - hollow)
+    float broadRelief;   // metres above the 25 x 25 m mean (+ spur, - gully)
+    float sky;           // 0..1 sky visibility
+    float streak;        // 0..1 strongest hollow uphill
+    float hasForm;       // 1 with a form map, else 0
+};
 struct NATerrainRuleIDs    { uint region; uint rockLow; uint rockHigh; float boundaryHeight; bool hasBoundary; };
 struct NATerrainRuleResult
 {
@@ -39,7 +64,22 @@ NATerrainRuleFields NADecodeRuleFields(float4 rgba)
     f.deposition = (rgba.g * 255.0 - 128.0) / 31.75;
     f.waterDistance = rgba.b * 255.0;
     f.ridge = rgba.a;
+    f.fineRelief = 0.0;
+    f.broadRelief = 0.0;
+    f.sky = 1.0;
+    f.streak = 0.0;
+    f.hasForm = 0.0;
     return f;
+}
+
+// Adds a tile form map texel (RGBA8 read as 0..1, TerrainTileForm encodings) to decoded fields.
+void NAApplyRuleForm(inout NATerrainRuleFields f, float4 form)
+{
+    f.fineRelief = (form.r - 0.5) * 2.0 * NA_RULE_FORM_FINE_RANGE;
+    f.broadRelief = (form.g - 0.5) * 2.0 * NA_RULE_FORM_BROAD_RANGE;
+    f.sky = form.b;
+    f.streak = form.a;
+    f.hasForm = 1.0;
 }
 
 NATerrainRuleIDs NADecodeRuleIDs(uint4 raw)
@@ -159,8 +199,10 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
     NATerrainRuleFields f, NATerrainRuleIDs ids, uint maxMaterials)
 {
     float4 r0 = _NATerrainRules0, r1 = _NATerrainRules1, r2 = _NATerrainRules2, r3 = _NATerrainRules3, r4 = _NATerrainRules4;
-    float s = NARuleSlopeDegrees(normalWS);
-    s += NA_RULE_SLOPE_BREAKUP_DEGREES * (NARuleValueNoise(positionWS.xz / 20.0, 401u) + 0.5 * NARuleValueNoise(positionWS.xz / 6.0, 402u) - 0.75);
+    float trueSlope = NARuleSlopeDegrees(normalWS);
+    float s = trueSlope + lerp(1.0, NA_RULE_FORM_BREAKUP_KEEP, f.hasForm) * NA_RULE_SLOPE_BREAKUP_DEGREES
+        * (NARuleValueNoise(positionWS.xz / 20.0, 401u) + 0.5 * NARuleValueNoise(positionWS.xz / 6.0, 402u) - 0.75);
+    s += NA_RULE_FORM_FINE_DEGREES * f.fineRelief + NA_RULE_FORM_BROAD_DEGREES * f.broadRelief;   // zero without a form map
 
     uint regionBase = ids.region * NA_RULE_REGION_STRIDE;
     uint header = _NATerrainRegionTable[regionBase];
@@ -171,7 +213,15 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
 
     float rock = max(NARuleSS(r0.x, r0.y, s), f.ridge * NARuleSS(r0.z, r0.z + 10.0, s));
     float scree = NARuleSS(r0.w, r0.w + 5.0, s) * (1.0 - NARuleSS(r1.x - 5.0, r1.x, s))
-        * NARuleSS(r1.y, r1.y + 0.2, f.deposition) * (1.0 - rock);
+        * NARuleSS(r1.y, r1.y + 0.2, f.deposition);
+    // Landform scree: gully beds and the hollows in them, chutes running down them, and ledges under cliffs.
+    float gully = NARuleSS(NA_RULE_GULLY_FROM, NA_RULE_GULLY_FULL, -f.broadRelief);
+    float hollow = max(gully, NARuleSS(NA_RULE_HOLLOW_FROM, NA_RULE_HOLLOW_FULL, -f.fineRelief) * NARuleSS(0.0, 1.5, -f.broadRelief));
+    float chute = f.streak * NARuleSS(-0.5, 1.0, -f.broadRelief);
+    float ledge = NARuleSS(NA_RULE_LEDGE_SHADE_FROM, NA_RULE_LEDGE_SHADE_FULL, 1.0 - f.sky)
+        * (1.0 - NARuleSS(NA_RULE_LEDGE_SLOPE_FROM, NA_RULE_LEDGE_SLOPE_TO, trueSlope));
+    float onSlope = NARuleSS(r0.w - 5.0, r0.w, trueSlope) * (1.0 - NARuleSS(r1.x + 5.0, r1.x + 15.0, trueSlope));
+    scree = max(scree, f.hasForm * max(max(hollow, chute) * onSlope, ledge)) * (1.0 - rock);
     float soil = saturate(1.0 - rock - scree);
 
     float logMud = log10(max(r2.z, 1e-6) * 1e6), logGravel = log10(max(r2.w, 1e-6) * 1e6);
