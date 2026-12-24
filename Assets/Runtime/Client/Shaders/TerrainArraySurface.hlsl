@@ -22,6 +22,104 @@ SAMPLER(sampler_linear_clamp);
 float4 _NATileOrigin;                        // tile min X, tile min Z, field spacing, field side (0 = no data bound)
 float4 _NATileIDOrigin;                      // ID map min X, min Z, 16, 33
 
+// Region borders: warp the lookup position at two scales, then blend the two strongest regions of the 2 x 2 ID texels.
+#define NA_BORDER_JITTER_SCALE 0.6
+#define NA_BORDER_WARP_METRES 12.0
+#define NA_BORDER_WARP_CELL_METRES 24.0
+#define NA_BORDER_BLEND_START 0.35
+#define NA_BORDER_BLEND_END 0.65
+
+// Distance detail: a larger-scale copy of each material fades in with distance.
+#define NA_FAR_UV_DIVISOR 6.0
+#define NA_FAR_START_METRES 40.0
+#define NA_FAR_END_METRES 160.0
+#define NA_FAR_NORMAL_FADE 0.6
+
+// Large-scale variation of the final albedo.
+#define NA_MACRO_LARGE_METRES 180.0
+#define NA_MACRO_MEDIUM_METRES 45.0
+#define NA_MACRO_SATURATION_METRES 300.0
+#define NA_MACRO_LARGE_WEIGHT 0.6
+#define NA_MACRO_DARKEST 0.82
+#define NA_MACRO_LIGHTEST 1.12
+#define NA_MACRO_SATURATION 0.08
+
+// Anti-tiling and side projection follow the Ninth Age/Terrain shader.
+#define NA_STOCHASTIC_START_METRES 35.0
+#define NA_STOCHASTIC_END_METRES 65.0
+#define NA_SIDE_COS_FULL 0.573576436    // cos 55 degrees
+#define NA_SIDE_COS_NONE 0.866025404    // cos 30 degrees
+#define NA_SIDE_FADE_START_METRES 40.0
+#define NA_SIDE_FADE_END_METRES 80.0
+
+struct NAStochasticPatch
+{
+    float2 offset0;
+    float2 offset1;
+    float2 offset2;
+    float3 weights;
+};
+
+// From TerrainSurface.hlsl (NinthAgePatchOffset / NinthAgeGetStochasticPatch), renamed.
+float2 NAPatchOffset(float2 vertex)
+{
+    // Physical lattice vertex coordinates in half-column / row units.
+    float2 key = float2(2.0 * vertex.x + vertex.y, vertex.y);
+    float2 period = float2(64.0, 32.0);
+    key -= floor(key / period) * period;
+
+    // Deterministic bounded hash; no texture or trigonometric hash needed.
+    float3 h = frac(float3(key.x, key.y, key.x) *
+                    float3(0.1031, 0.1030, 0.0973));
+    h += dot(h, h.yzx + 33.33);
+    return frac((h.xx + h.yz) * h.zy) - 0.5;
+}
+
+NAStochasticPatch NAGetStochasticPatch(float2 position)
+{
+    float2 grid = float2(position.x - 0.5 * position.y,
+                         position.y) / 8.0;
+    float2 cell = floor(grid);
+    float2 f = grid - cell;
+
+    float2 v0 = cell;
+    float2 v1 = cell + float2(1.0, 0.0);
+    float2 v2 = cell + float2(0.0, 1.0);
+    float3 w = float3(1.0 - f.x - f.y, f.x, f.y);
+
+    if (f.x + f.y > 1.0)
+    {
+        v0 = cell + float2(1.0, 1.0);
+        w = float3(f.x + f.y - 1.0, 1.0 - f.y, 1.0 - f.x);
+    }
+
+    // Smooth each contribution; a shared edge uses the same two
+    // vertex offsets and identical weights on either side.
+    w = saturate(w);
+    w = w * w * (3.0 - 2.0 * w);
+    w /= max(dot(w, float3(1.0, 1.0, 1.0)), 1e-6);
+
+    NAStochasticPatch patch;
+    patch.offset0 = NAPatchOffset(v0);
+    patch.offset1 = NAPatchOffset(v1);
+    patch.offset2 = NAPatchOffset(v2);
+    patch.weights = w;
+    return patch;
+}
+
+// What is shared by every material of one pixel.
+struct NAProjectionSetup
+{
+    float3 dpdx;
+    float3 dpdy;
+    float  sideWeight;            // 0 on flat and mid slopes and beyond 80 m
+    bool   sideIsX;
+    float  far;                   // distance detail blend
+    float  stochastic;            // anti-tiling strength, 1 near and 0 beyond 65 m
+    NAStochasticPatch topPatch;
+    NAStochasticPatch sidePatch;
+};
+
 struct NATerrainLayer
 {
     float3 albedo;
@@ -65,9 +163,40 @@ float3 NAWhiteoutY(float3 t, float3 n) { t = float3(t.xy + n.xz, abs(t.z) * n.y)
 float3 NAWhiteoutX(float3 t, float3 n) { t = float3(t.xy + n.zy, abs(t.z) * n.x); return t.zyx; }
 float3 NAWhiteoutZ(float3 t, float3 n) { t = float3(t.xy + n.xy, abs(t.z) * n.z); return t.xyz; }
 
-// One material: a top projection and, on slopes, one side projection. Gradients are explicit, so the samples are safe
-// inside the per-pixel branches. With full == false only the normal-surface array is read.
-NATerrainLayer NASampleTerrainLayer(uint id, float3 positionWS, float2 absoluteXZ, float3 n, float3 dpdx, float3 dpdy, bool full)
+// One array sample, or three offset samples blended by the lattice patch and lerped with the plain sample by strength.
+float4 NASampleArrayStochastic(TEXTURE2D_ARRAY_PARAM(tex, samp), float2 uv, uint id, float2 dx, float2 dy,
+    NAStochasticPatch patch, float strength)
+{
+    [branch]
+    if (strength <= 0.0)
+        return SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, uv, id, dx, dy);
+
+    float4 value =
+        patch.weights.x * SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, uv + patch.offset0, id, dx, dy) +
+        patch.weights.y * SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, uv + patch.offset1, id, dx, dy) +
+        patch.weights.z * SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, uv + patch.offset2, id, dx, dy);
+
+    [branch]
+    if (strength >= 1.0)
+        return value;
+    return lerp(SAMPLE_TEXTURE2D_ARRAY_GRAD(tex, samp, uv, id, dx, dy), value, strength);
+}
+
+float4 NASampleNormalSurface(float2 uv, uint id, float2 dx, float2 dy, NAStochasticPatch patch, float strength)
+{
+    return NASampleArrayStochastic(TEXTURE2D_ARRAY_ARGS(_NATerrainNormalSurface, sampler_NATerrainNormalSurface),
+        uv, id, dx, dy, patch, strength);
+}
+
+float4 NASampleAlbedoHeight(float2 uv, uint id, float2 dx, float2 dy, NAStochasticPatch patch, float strength)
+{
+    return NASampleArrayStochastic(TEXTURE2D_ARRAY_ARGS(_NATerrainAlbedoHeight, sampler_NATerrainAlbedoHeight),
+        uv, id, dx, dy, patch, strength);
+}
+
+// One material: a top projection and, on steep near slopes, one side projection. Gradients are explicit, so the samples are
+// safe inside the per-pixel branches. With full == false only the normal-surface array is read.
+NATerrainLayer NASampleTerrainLayer(uint id, float3 positionWS, float2 absoluteXZ, float3 n, NAProjectionSetup s, bool full)
 {
     NATerrainLayer layer;
     layer.albedo = float3(1.0, 0.0, 1.0);   // a missing material draws magenta
@@ -83,32 +212,47 @@ NATerrainLayer NASampleTerrainLayer(uint id, float3 positionWS, float2 absoluteX
     float tintVariation = _NATerrainMaterialProps[2 * id + 1].x;
     float t = props.x;
     float tileSize = 1.0 / t;
+    float normalStrength = props.y * (1.0 - NA_FAR_NORMAL_FADE * s.far);
     float3 p = positionWS + float3(fmod(_NAWorldOffset.x, tileSize), 0.0, fmod(_NAWorldOffset.z, tileSize));
 
-    float sideWeight = 1.0 - smoothstep(0.75, 0.9, abs(n.y));
-    float topWeight = 1.0 - sideWeight;
-    bool sideIsX = abs(n.x) > abs(n.z);
-
-    float2 topUV = p.xz * t;
-    float2 topDX = dpdx.xz * t, topDY = dpdy.xz * t;
-    float4 normalSurfaceTop = SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainNormalSurface, sampler_NATerrainNormalSurface, topUV, id, topDX, topDY);
-    float3 normal = topWeight * NAWhiteoutY(NAUnpackArrayNormal(normalSurfaceTop, props.y), n);
-    float smoothness = topWeight * normalSurfaceTop.b;
-    float occlusion = topWeight * normalSurfaceTop.a;
+    float topWeight = 1.0 - s.sideWeight;
+    float3 normal = 0.0;
+    float smoothness = 0.0, occlusion = 0.0;
     float4 albedoHeight = 0.0;
-    if (full) albedoHeight = topWeight * SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainAlbedoHeight, sampler_NATerrainAlbedoHeight, topUV, id, topDX, topDY);
 
     [branch]
-    if (sideWeight > 0.0)
+    if (topWeight > 0.0)
     {
-        float2 sideUV = (sideIsX ? p.zy : p.xy) * t;
-        float2 sideDX = (sideIsX ? dpdx.zy : dpdx.xy) * t, sideDY = (sideIsX ? dpdy.zy : dpdy.xy) * t;
-        float4 normalSurfaceSide = SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainNormalSurface, sampler_NATerrainNormalSurface, sideUV, id, sideDX, sideDY);
-        float3 sideNormal = NAUnpackArrayNormal(normalSurfaceSide, props.y);
-        normal += sideWeight * (sideIsX ? NAWhiteoutX(sideNormal, n) : NAWhiteoutZ(sideNormal, n));
-        smoothness += sideWeight * normalSurfaceSide.b;
-        occlusion += sideWeight * normalSurfaceSide.a;
-        if (full) albedoHeight += sideWeight * SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainAlbedoHeight, sampler_NATerrainAlbedoHeight, sideUV, id, sideDX, sideDY);
+        float2 topUV = p.xz * t;
+        float2 topDX = s.dpdx.xz * t, topDY = s.dpdy.xz * t;
+        float4 normalSurfaceTop = NASampleNormalSurface(topUV, id, topDX, topDY, s.topPatch, s.stochastic);
+        normal = topWeight * NAWhiteoutY(NAUnpackArrayNormal(normalSurfaceTop, normalStrength), n);
+        smoothness = topWeight * normalSurfaceTop.b;
+        occlusion = topWeight * normalSurfaceTop.a;
+        if (full)
+        {
+            float4 near = NASampleAlbedoHeight(topUV, id, topDX, topDY, s.topPatch, s.stochastic);
+            if (s.far > 0.0)
+            {
+                float3 far = SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainAlbedoHeight, sampler_NATerrainAlbedoHeight,
+                    topUV / NA_FAR_UV_DIVISOR, id, topDX / NA_FAR_UV_DIVISOR, topDY / NA_FAR_UV_DIVISOR).rgb;
+                near.rgb = lerp(near.rgb, lerp(near.rgb, far, 0.5), s.far);
+            }
+            albedoHeight = topWeight * near;
+        }
+    }
+
+    [branch]
+    if (s.sideWeight > 0.0)
+    {
+        float2 sideUV = (s.sideIsX ? p.zy : p.xy) * t;
+        float2 sideDX = (s.sideIsX ? s.dpdx.zy : s.dpdx.xy) * t, sideDY = (s.sideIsX ? s.dpdy.zy : s.dpdy.xy) * t;
+        float4 normalSurfaceSide = NASampleNormalSurface(sideUV, id, sideDX, sideDY, s.sidePatch, s.stochastic);
+        float3 sideNormal = NAUnpackArrayNormal(normalSurfaceSide, normalStrength);
+        normal += s.sideWeight * (s.sideIsX ? NAWhiteoutX(sideNormal, n) : NAWhiteoutZ(sideNormal, n));
+        smoothness += s.sideWeight * normalSurfaceSide.b;
+        occlusion += s.sideWeight * normalSurfaceSide.a;
+        if (full) albedoHeight += s.sideWeight * NASampleAlbedoHeight(sideUV, id, sideDX, sideDY, s.sidePatch, s.stochastic);
     }
 
     layer.normalWS = normalize(normal);
@@ -119,6 +263,52 @@ NATerrainLayer NASampleTerrainLayer(uint id, float3 positionWS, float2 absoluteX
     layer.height = albedoHeight.a;
     layer.albedo = albedoHeight.rgb * (1.0 + (NARuleValueNoise(absoluteXZ / 24.0, 300u + id) - 0.5) * 2.0 * tintVariation);
     return layer;
+}
+
+// Blends two rule results: weights of equal material ids add, the top three are kept and renormalised.
+// t weights a, 1 - t weights b.
+NATerrainRuleResult NAMergeRuleResults(NATerrainRuleResult a, NATerrainRuleResult b, float t)
+{
+    uint ids[NA_RULE_CANDIDATES];
+    float weights[NA_RULE_CANDIDATES];
+    for (uint z = 0; z < NA_RULE_CANDIDATES; z++) { ids[z] = 0; weights[z] = 0.0; }
+    uint count = 0;
+    [unroll]
+    for (uint i = 0; i < 3; i++)
+    {
+        NARuleAccumulate(ids, weights, count, a.materials[i], a.weights[i] * t);
+        NARuleAccumulate(ids, weights, count, b.materials[i], b.weights[i] * (1.0 - t));
+    }
+
+    NATerrainRuleResult result = (NATerrainRuleResult)0;
+    uint taken = 0;
+    float sum = 0.0;
+    [unroll]
+    for (uint m = 0; m < 3; m++) { result.materials[m] = NA_RULE_MISSING; result.weights[m] = 0.0; }
+    [unroll]
+    for (uint k = 0; k < 3; k++)
+    {
+        int best = -1;
+        float bestWeight = 0.0;
+        for (uint c = 0; c < count; c++)
+            if ((taken & (1u << c)) == 0 && weights[c] > bestWeight) { best = (int)c; bestWeight = weights[c]; }
+        if (best < 0) break;
+        taken |= 1u << best;
+        result.materials[k] = ids[best];
+        result.weights[k] = bestWeight;
+        sum += bestWeight;
+    }
+    if (sum > 0.0)
+        for (uint w = 0; w < 3; w++) result.weights[w] /= sum;
+    else
+        result.weights[0] = 1.0;
+    result.dominantSlot = a.dominantSlot;
+    return result;
+}
+
+uint4 NALoadTileIDs(int2 cell)
+{
+    return (uint4)round(LOAD_TEXTURE2D(_NATileIDs, clamp(cell, 0, (int)_NATileIDOrigin.w - 1)));
 }
 
 NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
@@ -136,43 +326,106 @@ NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
     if (_NATileOrigin.w == 0.0) return surface;
 
     float3 absolutePosition = input.positionWS + _NAWorldOffset.xyz;
-    float2 fieldUV = ((absolutePosition.xz - _NATileOrigin.xy) / _NATileOrigin.z + 0.5) / _NATileOrigin.w;
+    float2 absoluteXZ = absolutePosition.xz;
+    float2 fieldUV = ((absoluteXZ - _NATileOrigin.xy) / _NATileOrigin.z + 0.5) / _NATileOrigin.w;
     NATerrainRuleFields fields = NADecodeRuleFields(SAMPLE_TEXTURE2D_LOD(_NATileFields, sampler_linear_clamp, fieldUV, 0));
 
-    float2 jittered = absolutePosition.xz + NARuleBorderJitter(absolutePosition.xz);
-    int2 idCell = (int2)clamp(round((jittered - _NATileIDOrigin.xy) / _NATileIDOrigin.z), 0.0, _NATileIDOrigin.w - 1.0);
-    NATerrainRuleIDs ids = NADecodeRuleIDs((uint4)round(LOAD_TEXTURE2D(_NATileIDs, idCell)));
+    // Region borders: two-scale domain warp, then the 2 x 2 ID texels around the warped position.
+    float2 warped = absoluteXZ + NA_BORDER_JITTER_SCALE * NARuleBorderJitter(absoluteXZ)
+        + NA_BORDER_WARP_METRES * (float2(NARuleValueNoise(absoluteXZ / NA_BORDER_WARP_CELL_METRES, 501u),
+                                           NARuleValueNoise(absoluteXZ / NA_BORDER_WARP_CELL_METRES, 502u)) - 0.5);
+    float2 grid = (warped - _NATileIDOrigin.xy) / _NATileIDOrigin.z;
+    int2 cell = (int2)floor(grid);
+    float2 f = grid - cell;
+    uint4 texel[4] = { NALoadTileIDs(cell), NALoadTileIDs(cell + int2(1, 0)), NALoadTileIDs(cell + int2(0, 1)), NALoadTileIDs(cell + int2(1, 1)) };
+    float texelWeight[4] = { (1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y };
 
-    NATerrainRuleResult r = NAEvaluateTerrainRules(absolutePosition, n, fields, ids, 3);
+    // A texel's identity is its region and rock entries; its summed weight is that of every texel sharing them.
+    float summed[4];
+    uint first = 0;
+    [unroll]
+    for (uint i = 0; i < 4; i++)
+    {
+        summed[i] = 0.0;
+        [unroll]
+        for (uint j = 0; j < 4; j++)
+            if (all(texel[j].xyz == texel[i].xyz)) summed[i] += texelWeight[j];
+        if (summed[i] > summed[first]) first = i;
+    }
+    int second = -1;
+    float secondWeight = 0.0;
+    [unroll]
+    for (uint k = 0; k < 4; k++)
+        if (any(texel[k].xyz != texel[first].xyz) && summed[k] > secondWeight) { second = (int)k; secondWeight = summed[k]; }
+
+    NATerrainRuleResult r = NAEvaluateTerrainRules(absolutePosition, n, fields, NADecodeRuleIDs(texel[first]), 3);
+    if (second >= 0)
+    {
+        float blend = smoothstep(NA_BORDER_BLEND_START, NA_BORDER_BLEND_END, summed[first]);
+        if (blend < 1.0)
+        {
+            NATerrainRuleResult other = NAEvaluateTerrainRules(absolutePosition, n, fields, NADecodeRuleIDs(texel[second]), 3);
+            r = NAMergeRuleResults(r, other, blend);
+        }
+    }
+
+    float cameraDistance = distance(input.positionWS, GetCameraPositionWS());
+    NAProjectionSetup setup;
+    setup.dpdx = dpdx;
+    setup.dpdy = dpdy;
+    setup.sideIsX = abs(n.x) > abs(n.z);
+    setup.sideWeight = (1.0 - smoothstep(NA_SIDE_COS_FULL, NA_SIDE_COS_NONE, abs(n.y)))
+        * (1.0 - smoothstep(NA_SIDE_FADE_START_METRES, NA_SIDE_FADE_END_METRES, cameraDistance));
+    setup.far = smoothstep(NA_FAR_START_METRES, NA_FAR_END_METRES, cameraDistance);
+    setup.stochastic = 1.0 - smoothstep(NA_STOCHASTIC_START_METRES, NA_STOCHASTIC_END_METRES, cameraDistance);
+    setup.topPatch = (NAStochasticPatch)0;
+    setup.sidePatch = (NAStochasticPatch)0;
+    if (setup.stochastic > 0.0)
+    {
+        setup.topPatch = NAGetStochasticPatch(absolutePosition.xz);
+        if (setup.sideWeight > 0.0) setup.sidePatch = NAGetStochasticPatch(setup.sideIsX ? absolutePosition.zy : absolutePosition.xy);
+    }
 
     // Height blend over the used materials, or plain rule weights when only the normal is needed.
     NATerrainLayer layers[3];
     float blend[3];
     float best = -1e9;
     [unroll]
-    for (uint i = 0; i < 3; i++)
+    for (uint m = 0; m < 3; m++)
     {
-        bool used = r.weights[i] > 0.01;
-        layers[i] = NASampleTerrainLayer(used ? r.materials[i] : (uint)NA_RULE_MISSING, input.positionWS, absolutePosition.xz, n, dpdx, dpdy, full);
-        blend[i] = used ? (full ? r.weights[i] + layers[i].height * layers[i].heightContrast : r.weights[i]) : -1e9;
-        best = max(best, blend[i]);
+        bool used = r.weights[m] > 0.01;
+        layers[m] = NASampleTerrainLayer(used ? r.materials[m] : (uint)NA_RULE_MISSING, input.positionWS, absoluteXZ, n, setup, full);
+        blend[m] = used ? (full ? r.weights[m] + layers[m].height * layers[m].heightContrast : r.weights[m]) : -1e9;
+        best = max(best, blend[m]);
     }
 
     float3 albedo = 0.0, normal = 0.0;
     float metallic = 0.0, smoothness = 0.0, occlusion = 0.0, sum = 0.0;
     [unroll]
-    for (uint j = 0; j < 3; j++)
+    for (uint q = 0; q < 3; q++)
     {
-        float w = blend[j] > -1e8 ? (full ? max(blend[j] - best + 0.2, 0.0) : blend[j]) : 0.0;
-        albedo += w * layers[j].albedo;
-        normal += w * layers[j].normalWS;
-        metallic += w * layers[j].metallic;
-        smoothness += w * layers[j].smoothness;
-        occlusion += w * layers[j].occlusion;
+        float w = blend[q] > -1e8 ? (full ? max(blend[q] - best + 0.2, 0.0) : blend[q]) : 0.0;
+        albedo += w * layers[q].albedo;
+        normal += w * layers[q].normalWS;
+        metallic += w * layers[q].metallic;
+        smoothness += w * layers[q].smoothness;
+        occlusion += w * layers[q].occlusion;
         sum += w;
     }
     float inverse = 1.0 / max(sum, 1e-4);
-    surface.albedo = (half3)(albedo * inverse);
+    albedo *= inverse;
+
+    if (full)
+    {
+        // Large-scale light and dark mottling, and a slight saturation drift.
+        float mottling = NARuleValueNoise(absoluteXZ / NA_MACRO_LARGE_METRES, 601u) * NA_MACRO_LARGE_WEIGHT
+            + NARuleValueNoise(absoluteXZ / NA_MACRO_MEDIUM_METRES, 602u) * (1.0 - NA_MACRO_LARGE_WEIGHT);
+        albedo *= lerp(NA_MACRO_DARKEST, NA_MACRO_LIGHTEST, mottling);
+        float luma = dot(albedo, float3(0.299, 0.587, 0.114));
+        albedo = lerp(luma, albedo, 1.0 + (NARuleValueNoise(absoluteXZ / NA_MACRO_SATURATION_METRES, 603u) - 0.5) * 2.0 * NA_MACRO_SATURATION);
+    }
+
+    surface.albedo = (half3)albedo;
     surface.normalWS = (half3)normalize(normal * inverse + n * 1e-5);
     surface.metallic = (half)(metallic * inverse);
     surface.smoothness = (half)(smoothness * inverse);

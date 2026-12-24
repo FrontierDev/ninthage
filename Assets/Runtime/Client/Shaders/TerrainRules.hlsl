@@ -18,6 +18,7 @@ float4 _NATerrainRules4;  // SnowTemperatureC, VariantPatchMetres, RegionBorderM
 #define NA_RULE_ROCK_STRIDE 16
 #define NA_RULE_VARIANTS 8
 #define NA_RULE_CANDIDATES 24
+#define NA_RULE_SLOPE_BREAKUP_DEGREES 10.0   // ragged slope edges: +-7.5 degrees of 20 m and 6 m noise
 
 struct NATerrainRuleFields { float logArea; float deposition; float waterDistance; float ridge; };
 struct NATerrainRuleIDs    { uint region; uint rockLow; uint rockHigh; float boundaryHeight; bool hasBoundary; };
@@ -159,6 +160,7 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
 {
     float4 r0 = _NATerrainRules0, r1 = _NATerrainRules1, r2 = _NATerrainRules2, r3 = _NATerrainRules3, r4 = _NATerrainRules4;
     float s = NARuleSlopeDegrees(normalWS);
+    s += NA_RULE_SLOPE_BREAKUP_DEGREES * (NARuleValueNoise(positionWS.xz / 20.0, 401u) + 0.5 * NARuleValueNoise(positionWS.xz / 6.0, 402u) - 0.75);
 
     uint regionBase = ids.region * NA_RULE_REGION_STRIDE;
     uint header = _NATerrainRegionTable[regionBase];

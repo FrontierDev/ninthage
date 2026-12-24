@@ -65,7 +65,7 @@ Shader "Ninth Age/Terrain Array"
             #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
 
             // Sample normal in pixel shader when doing instancing
-            #pragma shader_feature_local _TERRAIN_INSTANCED_PERPIXEL_NORMAL
+            #define _TERRAIN_INSTANCED_PERPIXEL_NORMAL 1
 
             #if USE_DYNAMIC_BRANCH_FOG_KEYWORD && SHADER_API_VULKAN && SHADER_API_MOBILE
             #define SKIP_SHADOWS_LIGHT_INDEX_CHECK 1
@@ -143,7 +143,7 @@ Shader "Ninth Age/Terrain Array"
             #define _METALLICSPECGLOSSMAP 1
             #define _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A 1
 
-            #pragma shader_feature_local _TERRAIN_INSTANCED_PERPIXEL_NORMAL
+            #define _TERRAIN_INSTANCED_PERPIXEL_NORMAL 1
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
 
             #pragma multi_compile_instancing
