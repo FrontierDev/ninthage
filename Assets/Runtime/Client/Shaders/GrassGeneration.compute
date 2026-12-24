@@ -2,6 +2,9 @@
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 #include "GrassBlade.hlsl"
+#include "TerrainRules.hlsl"   // NAControlWarpedXZ, so blades stop where the terrain texture changes
+
+float4 _NAWorldOffset;   // the floating origin, set by the renderer
 
 Texture2D<float4> _Heightmap;
 Texture2D<float4> _NATileCover;     // Auto-Paint cover map: R grass density, one texel per metre from the tile corner
@@ -44,7 +47,8 @@ float GrassDensityAt(float2 localXZ)
     uint width, height;
     _NATileCover.GetDimensions(width, height);
     float2 size = float2(width, height);
-    float2 t = clamp(localXZ, 0.0, size - 1.0);
+    float2 offset = _TerrainOrigin.xz + _NAWorldOffset.xz;   // terrain-local to absolute
+    float2 t = clamp(NAControlWarpedXZ(localXZ + offset) - offset, 0.0, size - 1.0);
     return saturate(_NATileCover.SampleLevel(sampler_linear_clamp, (t + 0.5) / size, 0).r);
 }
 

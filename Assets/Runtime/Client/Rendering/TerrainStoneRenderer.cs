@@ -37,6 +37,7 @@ namespace Game.Client.Rendering
 
         private static readonly int HEIGHTMAP_ID = Shader.PropertyToID("_Heightmap");
         private static readonly int COVER_ID = Shader.PropertyToID("_NATileCover");
+        private static readonly int WORLD_OFFSET_ID = Shader.PropertyToID("_NAWorldOffset");
         private static readonly int CONTROL_ID = Shader.PropertyToID("_NATileControl");
         private static readonly int STONES_ID = Shader.PropertyToID("_Stones");
         private static readonly int SIZE_ID = Shader.PropertyToID("_TerrainSize");
@@ -313,6 +314,7 @@ namespace Game.Client.Rendering
             _stones.SetCounterValue(0);
             _generationShader.SetTexture(_kernel, HEIGHTMAP_ID, heightmap);
             _generationShader.SetTexture(_kernel, COVER_ID, _paint.Cover);
+            _generationShader.SetVector(WORLD_OFFSET_ID, Shader.GetGlobalVector(WORLD_OFFSET_ID));
             _generationShader.SetTexture(_kernel, CONTROL_ID, _paint.Control);
             _generationShader.SetBuffer(_kernel, STONES_ID, _stones);
             _generationShader.SetVector(SIZE_ID, new Vector4(size.x, size.y, size.z, 0f));

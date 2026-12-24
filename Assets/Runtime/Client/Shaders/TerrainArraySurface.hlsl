@@ -90,9 +90,9 @@ float4 _NATileFormParams;                    // tile min X, tile min Z, texel sp
 #define NA_LEVEL_SCORE 2.0              // blend score per metre of surface level: higher materials overlap lower ones
 #define NA_LEVEL_EDGE_SHARPEN 1.0       // blend edge width kept between materials whose levels differ (1 = the materials' own soft edges)
 #define NA_LEVEL_STEP 0.04              // level difference (m) that counts as a full step
-#define NA_LEVEL_SHADOW_SCORE 0.12      // blend-score distance over which a higher material's shadow fades out on a lower one
-#define NA_LEVEL_SHADOW_ALBEDO 0.35     // share of colour lost at the foot of a full step
-#define NA_LEVEL_SHADOW_AO 0.6          // share of occlusion lost at the foot of a full step
+#define NA_LEVEL_SHADOW_SCORE 0.06      // blend-score distance over which a higher material's shadow fades out on a lower one
+#define NA_LEVEL_SHADOW_ALBEDO 0.12     // share of colour lost at the foot of a full step
+#define NA_LEVEL_SHADOW_AO 0.3          // share of occlusion lost at the foot of a full step
 
 struct NAStochasticPatch
 {
@@ -474,7 +474,7 @@ void NAApplyForm(float4 form, float3 absolutePosition, float3 n, inout float3 al
 
 NATerrainRuleResult NAControlLookup(float2 absoluteXZ)
 {
-    float2 t = (absoluteXZ - _NATileControlParams.xy) / _NATileControlParams.z;
+    float2 t = (NAControlWarpedXZ(absoluteXZ) - _NATileControlParams.xy) / _NATileControlParams.z;
     float2 base = clamp(floor(t), 0.0, 255.0);
     float2 f = saturate(t - base);
     int2 i0 = (int2)base;

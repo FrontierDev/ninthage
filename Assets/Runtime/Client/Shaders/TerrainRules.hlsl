@@ -45,10 +45,14 @@ float4 _NATerrainRules4;  // SnowTemperatureC, VariantPatchMetres, RegionBorderM
 #define NA_RULE_FRINGE_OUT_TO 0.6            // and where it is gone
 #define NA_RULE_FRINGE_SHARE 0.7             // share of the remaining ground the fringe takes at full strength
 
-// Ground cover per slot, read by Auto-Paint into the tile's cover map. Grass grows where the biome's grass shows and
-// stones lie where the geology's scree shows, so both follow the Texturing assignments with no per-material setting.
+// Ground cover, read by Auto-Paint into the tile's cover map. Grass grows only where the biome's Grass slot clearly
+// shows and dies back before any rock or scree; stones lie where the geology's scree shows. Both follow the Texturing
+// assignments with no per-material setting.
 // Slots: rock face, scree, grass, dirt, forest floor, sand, gravel, mud, snow, ice.
-static const float NA_RULE_GRASS_COVER[NA_RULE_SLOTS] = { 0.0, 0.0, 1.0, 0.0, 0.3, 0.02, 0.05, 0.25, 0.0, 0.0 };
+#define NA_RULE_GRASS_FROM 0.5               // Grass slot score where blades start
+#define NA_RULE_GRASS_FULL 0.85              // and where they are full
+#define NA_RULE_GRASS_LOOSE_FROM 0.03        // rock + scree score where grass starts dying back
+#define NA_RULE_GRASS_LOOSE_NONE 0.15        // and where none grows
 static const float NA_RULE_STONE_COVER[NA_RULE_SLOTS] = { 0.0, 1.0, 0.008, 0.35, 0.02, 0.01, 0.6, 0.04, 0.005, 0.0 };   // lone stones in grass are rare
 
 struct NATerrainRuleFields
@@ -366,6 +370,22 @@ float2 NARuleWarpedXZ(float2 absoluteXZ)
                                            NARuleValueNoise(absoluteXZ / NA_BORDER_WARP_CELL_METRES, 502u)) - 0.5);
 }
 
+// Material edges from the 1 m control map: the lookup position moved at two scales, so edges between materials are
+// organic instead of following the texel grid. The terrain, the cliff meshes, grass and stones all use it, so blades and
+// stones stop exactly where the texture changes.
+#define NA_CONTROL_WARP_COARSE_METRES 3.0    // size of the large bends
+#define NA_CONTROL_WARP_COARSE 1.0           // their displacement, metres peak to peak
+#define NA_CONTROL_WARP_FINE_METRES 0.8      // size of the small ragged detail
+#define NA_CONTROL_WARP_FINE 0.4             // its displacement, metres peak to peak
+float2 NAControlWarpedXZ(float2 absoluteXZ)
+{
+    float2 coarse = float2(NARuleValueNoise(absoluteXZ / NA_CONTROL_WARP_COARSE_METRES, 901u),
+                           NARuleValueNoise(absoluteXZ / NA_CONTROL_WARP_COARSE_METRES, 902u)) - 0.5;
+    float2 fine = float2(NARuleValueNoise(absoluteXZ / NA_CONTROL_WARP_FINE_METRES, 903u),
+                         NARuleValueNoise(absoluteXZ / NA_CONTROL_WARP_FINE_METRES, 904u)) - 0.5;
+    return absoluteXZ + NA_CONTROL_WARP_COARSE * coarse + NA_CONTROL_WARP_FINE * fine;
+}
+
 // The three heaviest accumulated materials, renormalised; unused entries are NA_RULE_MISSING.
 NATerrainRuleResult NASelectTopThree(uint ids[NA_RULE_CANDIDATES], float weights[NA_RULE_CANDIDATES], uint count)
 {
@@ -452,11 +472,13 @@ NATerrainRuleResult NAEvaluateRegionBlend(float3 position, float3 n, NATerrainRu
 // Grass and stone density (0..1) from a result's slot scores.
 float2 NARuleCover(NATerrainRuleResult r)
 {
-    float2 cover = 0.0;
+    float stones = 0.0;
     [unroll]
     for (uint s = 0; s < NA_RULE_SLOTS; s++)
-        cover += r.slotScores[s] * float2(NA_RULE_GRASS_COVER[s], NA_RULE_STONE_COVER[s]);
-    return saturate(cover);
+        stones += r.slotScores[s] * NA_RULE_STONE_COVER[s];
+    float grass = smoothstep(NA_RULE_GRASS_FROM, NA_RULE_GRASS_FULL, r.slotScores[2])
+        * (1.0 - smoothstep(NA_RULE_GRASS_LOOSE_FROM, NA_RULE_GRASS_LOOSE_NONE, r.slotScores[0] + r.slotScores[1]));
+    return saturate(float2(grass, stones));
 }
 
 // The palette id stones wear here: the local rock's first Rock face material, else its first Scree material, else
