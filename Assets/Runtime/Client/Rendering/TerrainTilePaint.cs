@@ -27,6 +27,7 @@ namespace Game.Client.Rendering
         [SerializeField] private Texture2D _control;   // Auto-Paint control map (material ids), 257 x 257, or none
         [SerializeField] private Texture2D _weights;   // its weights
         [SerializeField] private Texture2D _form;      // export form map, 257 x 257, or none
+        [SerializeField] private Renderer _cliffs;     // the exported cliff mesh, painted with the same block, or none
 
         private MaterialPropertyBlock _block;
         private bool _acquired;
@@ -63,6 +64,7 @@ namespace Game.Client.Rendering
             }
             else _block.SetVector(FORM_PARAMS, Vector4.zero);
             terrain.SetSplatMaterialPropertyBlock(_block);
+            if (_cliffs != null) _cliffs.SetPropertyBlock(_block);
         }
 
         /// <summary>Refills the property block and applies it again, after the control maps change.</summary>
@@ -103,6 +105,11 @@ namespace Game.Client.Rendering
         public void EditorAssignForm(Texture2D form)
         {
             _form = form;
+        }
+
+        public void EditorAssignCliffs(Renderer cliffs)
+        {
+            _cliffs = cliffs;
         }
 #endif
     }

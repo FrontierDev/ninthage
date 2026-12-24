@@ -3,7 +3,9 @@
 
 // Paints terrain from the baked per-tile rule maps and the two material arrays. The rules come from TerrainRules.hlsl;
 // this file decodes the inputs and samples at most three materials per pixel.
-// Include after TerrainLitInput.hlsl and TerrainLitPasses.hlsl.
+// Terrain: include after TerrainLitInput.hlsl and TerrainLitPasses.hlsl.
+// Meshes (exported cliff shells): define NA_ARRAY_MESH and include after URP's Core.hlsl. The terrain-only functions are
+// then left out, and the mesh shader calls NASampleArraySurface with its own world position and normal.
 
 #include "TerrainRules.hlsl"
 
@@ -161,6 +163,7 @@ struct NATerrainArraySurface
     half  occlusion;
 };
 
+#ifndef NA_ARRAY_MESH
 // The terrain's geometric world normal: the instanced per-pixel normal map when it is on, otherwise the vertex normal.
 float3 NATerrainGeometricNormal(Varyings input)
 {
@@ -172,6 +175,7 @@ float3 NATerrainGeometricNormal(Varyings input)
     return normalize(input.normal.xyz);
 #endif
 }
+#endif
 
 float3 NAUnpackArrayNormal(float4 normalSurface, float strength)
 {
@@ -378,11 +382,11 @@ NATerrainRuleResult NAEvaluateRulePath(float3 absolutePosition, float3 n)
     return NAEvaluateRegionBlend(absolutePosition, n, fields, texel, texelWeight);
 }
 
-NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
+// positionWS: world position relative to the floating origin; n: unit geometric world normal.
+NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool full)
 {
-    float3 dpdx = ddx(input.positionWS);
-    float3 dpdy = ddy(input.positionWS);
-    float3 n = NATerrainGeometricNormal(input);
+    float3 dpdx = ddx(positionWS);
+    float3 dpdy = ddy(positionWS);
 
     NATerrainArraySurface surface;
     surface.albedo = 0.5h;   // no data bound for this tile: flat neutral grey
@@ -393,7 +397,7 @@ NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
     bool controlled = _NATileControlParams.w > 0.0;
     if (!controlled && _NATileOrigin.w == 0.0) return surface;
 
-    float3 absolutePosition = input.positionWS + _NAWorldOffset.xyz;
+    float3 absolutePosition = positionWS + _NAWorldOffset.xyz;
     float2 absoluteXZ = absolutePosition.xz;
     float4 form = NASampleForm(absoluteXZ);
     float weathering = NAFormWeathering(form);
@@ -403,7 +407,7 @@ NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
     if (controlled) r = NAControlLookup(absoluteXZ);
     else r = NAEvaluateRulePath(absolutePosition, n);
 
-    float cameraDistance = distance(input.positionWS, GetCameraPositionWS());
+    float cameraDistance = distance(positionWS, GetCameraPositionWS());
     NAProjectionSetup setup;
     setup.dpdx = dpdx;
     setup.dpdy = dpdy;
@@ -430,7 +434,7 @@ NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
     {
         bool used = r.weights[m] > 0.01;
         uint id = used ? r.materials[m] : (uint)NA_RULE_MISSING;
-        layers[m] = NASampleTerrainLayer(id, input.positionWS, absoluteXZ, n, setup, full);
+        layers[m] = NASampleTerrainLayer(id, positionWS, absoluteXZ, n, setup, full);
         float4 transition = _NATerrainMaterialProps[2 * (used ? id : 0u) + 1];
         width[m] = max(transition.y, NA_MIN_EDGE_WIDTH);
         float scatter = transition.z * (NAScatterNoise(absoluteXZ, id) - 0.5);
@@ -477,6 +481,12 @@ NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
     surface.smoothness = (half)(smoothness * inverse * (1.0 - NA_FORM_WEATHER_ROUGHEN * weathering));
     surface.occlusion = (half)(pow(saturate(occlusion * inverse), 1.0 + NA_FORM_WEATHER_AO * weathering) * skyOcclusion);
     return surface;
+}
+
+#ifndef NA_ARRAY_MESH
+NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
+{
+    return NASampleArraySurface(input.positionWS, NATerrainGeometricNormal(input), full);
 }
 
 void NinthAgeTerrainArrayFragment(
@@ -540,5 +550,6 @@ void NinthAgeTerrainArrayDepthNormalsFragment(
     outRenderingLayers = EncodeMeshRenderingLayer();
 #endif
 }
+#endif // NA_ARRAY_MESH
 
 #endif

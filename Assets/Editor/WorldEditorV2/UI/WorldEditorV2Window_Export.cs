@@ -22,6 +22,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private Vector2Int _exportCentre;
         private bool _exportCentreSet, _exportOverwrite, _exportAutoPaint = true;
         private TerrainDetailSettings? _exportDetail;
+        private CliffMeshSettings? _exportCliffs;
         private TerrainChunkExport.Counts? _exportCounts;
         private string _exportError, _exportResult;
         private float _exportHeightMin, _exportHeightMax;
@@ -218,8 +219,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (_exportCountsPaintKey != _exportPaintKey && _exportSize != EXPORT_WHOLE_WORLD) QueueExportCounts();
 
                 DrawCliffDetailControls();
+                DrawCliffMeshControls();
 
-                DrawInspectorHeading("3. Export");
+                DrawInspectorHeading("4. Export");
                 _exportOverwrite = EditorGUILayout.ToggleLeft("Overwrite hand-edited tiles", _exportOverwrite, GUILayout.Width(_inspectorContentWidth));
                 using (new EditorGUI.DisabledScope(_exportPaint == null))
                     _exportAutoPaint = EditorGUILayout.ToggleLeft("Auto-Paint new tiles", _exportAutoPaint, GUILayout.Width(_inspectorContentWidth));
@@ -256,6 +258,28 @@ namespace Game.Editor.WorldEditorV2.UI
             detail.CliffSlopeFull = Mathf.Max(detail.CliffSlopeFull, detail.CliffSlopeStart + 1f);
             detail.Save();
             _exportDetail = detail;
+            QueueExportCounts();
+        }
+
+        // Cliff mesh settings: saved on change, and the counts refreshed because they change every tile's source hash.
+        private void DrawCliffMeshControls()
+        {
+            DrawInspectorHeading("3. Cliff meshes");
+            HydrologyCaption("Cuts terrain holes on the steepest ground and fills them with a 0.5 m rock mesh: broken blocks and the odd overhanging ledge, which a heightmap cannot hold.");
+            var cliffs = _exportCliffs ??= CliffMeshSettings.Load();
+            EditorGUI.BeginChangeCheck();
+            cliffs.Enabled = EditorGUILayout.ToggleLeft("Add cliff meshes", cliffs.Enabled, GUILayout.Width(_inspectorContentWidth));
+            using (new EditorGUI.DisabledScope(!cliffs.Enabled))
+            {
+                cliffs.Slope = HydrologySlider("Mesh from slope (°)", cliffs.Slope, 35f, 75f);
+                cliffs.StrataBand = HydrologySlider("Rock band height (m)", cliffs.StrataBand, 1f, 12f);
+                cliffs.LipDepth = HydrologySlider("Ledge overhang (m)", cliffs.LipDepth, 0f, 3f);
+                cliffs.FractureCell = HydrologySlider("Block size (m)", cliffs.FractureCell, 1f, 12f);
+                cliffs.FractureDepth = HydrologySlider("Block relief (m)", cliffs.FractureDepth, 0f, 2f);
+            }
+            if (!EditorGUI.EndChangeCheck()) return;
+            cliffs.Save();
+            _exportCliffs = cliffs;
             QueueExportCounts();
         }
 

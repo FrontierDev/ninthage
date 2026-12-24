@@ -9,6 +9,7 @@ using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
 namespace Game.Editor.WorldEditorV2.Data
@@ -23,10 +24,13 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const string TABLES_PATH = PAINT_FOLDER + "/TerrainPaintTables.asset";
         internal const string MATERIAL_PATH = PAINT_FOLDER + "/TerrainArray.mat";
         internal const string TERRAIN_SHADER = "Ninth Age/Terrain Array";
+        internal const string CLIFF_MATERIAL_PATH = PAINT_FOLDER + "/CliffArray.mat";
+        internal const string CLIFF_SHADER = "Ninth Age/Cliff Array";
+        internal const string CLIFFS_OBJECT_NAME = "Cliffs";
         internal const int HEIGHTMAP_RESOLUTION = 257;
         internal const int CHUNK_METRES = 256;
         internal const int HEIGHT_MARGIN_METRES = 32;
-        internal const int EXPORT_VERSION = 3;
+        internal const int EXPORT_VERSION = 4;
         internal const string ADDRESSABLE_GROUP = "World_Scenes";
         internal const string TERRAIN_OBJECT_NAME = "Terrain";
         internal const int GROUPING_ID = 1;
@@ -88,6 +92,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly Vector2Int _minChunk;
         private readonly int _spacing, _n, _m, _k;   // _k: margin cells read on each side of the tile
         private readonly TerrainDetailSettings _detail;
+        private readonly CliffMeshSettings _cliffs;
         private readonly Manifest _manifest;
         private readonly Dictionary<(int, int), Entry> _entries = new();
         private readonly float[] _elevation, _margin;
@@ -113,6 +118,7 @@ namespace Game.Editor.WorldEditorV2.Data
             _k = (TerrainTileDetail.MARGIN + _spacing - 1) / _spacing + 1;
             _m = _n + 2 * _k + 2;
             _detail = TerrainDetailSettings.Load();
+            _cliffs = CliffMeshSettings.Load();
             TilesX = (grid.Width - 1) / _n;
             TilesZ = (grid.Depth - 1) / _n;
             _elevation = new float[_m * _m];
@@ -182,6 +188,13 @@ namespace Game.Editor.WorldEditorV2.Data
             material = new Material(shader);
             AssetDatabase.CreateAsset(material, MATERIAL_PATH);
             return material;
+        }
+
+        private static void EnsureCliffMaterial()
+        {
+            if (AssetDatabase.LoadAssetAtPath<Material>(CLIFF_MATERIAL_PATH) != null) return;
+            var shader = Shader.Find(CLIFF_SHADER) ?? throw new InvalidOperationException($"The shader '{CLIFF_SHADER}' was not found.");
+            AssetDatabase.CreateAsset(new Material(shader), CLIFF_MATERIAL_PATH);
         }
 
         /// <summary>Counts the non-ocean chunks in a tile rectangle; returns -1 when cancelled.</summary>
@@ -258,6 +271,7 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 WriteTablesAsset(_paint);
                 EnsureMaterial();
+                EnsureCliffMaterial();
             }
             var pending = new List<Pending>();
             var total = width * depth;
@@ -444,6 +458,7 @@ namespace Game.Editor.WorldEditorV2.Data
             sha.AppendData(BitConverter.GetBytes(HeightMin));
             sha.AppendData(BitConverter.GetBytes(HeightMax));
             _detail.AppendTo(sha);
+            _cliffs.AppendTo(sha);
             Buffer.BlockCopy(_margin, 0, _marginBytes, 0, _marginBytes.Length);
             sha.AppendData(_marginBytes);
             return Hex(sha.GetHashAndReset());
@@ -460,8 +475,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // The smooth field (separable Catmull-Rom of the margin samples at 1 m) over the tile plus the detail margin, then the
         // cliff detail pass and the form map baked from it, then the tile's own samples normalised to the shared height range;
-        // heights[row = Z, column = X].
-        private float[,] Heights(int x, int y, out byte[] form)
+        // heights[row = Z, column = X]. field is the detailed field (side R + 2 MARGIN, world metres), for the cliff meshes.
+        private float[,] Heights(int x, int y, out byte[] form, out float[] field)
         {
             const int R = HEIGHTMAP_RESOLUTION;
             const int E = TerrainTileDetail.MARGIN;
@@ -474,7 +489,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var o = a * _m + i0;
                     rows[a * side + j] = t == 0f ? _margin[o] : CatmullRom(_margin[o - 1], _margin[o], _margin[o + 1], _margin[o + 2], t);
                 }
-            var field = new float[side * side];
+            field = new float[side * side];
             for (var k = 0; k < side; k++)
             {
                 Locate(k - E, out var a0, out var t);
@@ -535,16 +550,50 @@ namespace Game.Editor.WorldEditorV2.Data
                 data.alphamapResolution = 16;
                 data.baseMapResolution = 16;
                 data.terrainLayers = Array.Empty<TerrainLayer>();
-                data.SetHeights(0, 0, Heights(x, y, out var form));
+                data.SetHeights(0, 0, Heights(x, y, out var form, out var field));
                 var formTexture = PrepareMap(data, dataPath, FORM_NAME, TerrainTileForm.SIDE, TextureFormat.RGBA32, FilterMode.Bilinear);
                 formTexture.SetPixelData(form, 0);
                 formTexture.Apply(false, false);
+                WriteCliffs(data, dataPath, x, y, field);
                 EditorUtility.SetDirty(data);
                 EntryFor(x, y).heightsHash = HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION));
             }
             var painted = WriteMaps(data, dataPath, tx, tz);
             AssetDatabase.SaveAssetIfDirty(data);
             return painted;
+        }
+
+        // The tile's terrain holes and its cliff meshes, from the detailed field and the heights just written. The meshes are
+        // sub-assets of the TerrainData, reused so their file IDs never change; a tile without cliffs keeps them empty.
+        private void WriteCliffs(TerrainData data, string dataPath, int x, int y, float[] field)
+        {
+            const int E = TerrainTileDetail.MARGIN;   // exact detailed heights reach 21 m past the tile, more than TerrainTileCliffs.REACH
+            var mesh = PrepareMesh(data, dataPath, TerrainTileCliffs.MESH_NAME);
+            var collision = PrepareMesh(data, dataPath, TerrainTileCliffs.COLLISION_NAME);
+            var holes = new bool[HEIGHTMAP_RESOLUTION - 1, HEIGHTMAP_RESOLUTION - 1];
+            TerrainTileCliffs.Build(field, HEIGHTMAP_RESOLUTION + 2 * E, E,
+                x * CHUNK_METRES - CHUNK_METRES / 2, y * CHUNK_METRES - CHUNK_METRES / 2,
+                data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), HeightMax - HeightMin,
+                _cliffs, holes, mesh, collision);
+            data.SetHoles(0, 0, holes);
+            EditorUtility.SetDirty(mesh);
+            EditorUtility.SetDirty(collision);
+        }
+
+        private static Mesh FindMesh(string dataPath, string name)
+        {
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(dataPath))
+                if (asset is Mesh mesh && mesh.name == name) return mesh;
+            return null;
+        }
+
+        private static Mesh PrepareMesh(TerrainData data, string dataPath, string name)
+        {
+            var mesh = FindMesh(dataPath, name);
+            if (mesh != null) return mesh;
+            mesh = new Mesh { name = name };
+            AssetDatabase.AddObjectToAsset(mesh, data);
+            return mesh;
         }
 
         // Writes the tile's Fields and IDs sub-assets in place, so their file IDs never change; false (and none left) when
@@ -694,7 +743,8 @@ namespace Game.Editor.WorldEditorV2.Data
             tileComponent.TileX = x;
             tileComponent.TileZ = y;
             tileComponent.GenerationRevision = _manifest.edenGenerationID;
-            ApplyPaint(terrainObject, terrain, tile, dataPath);
+            var cliffs = ApplyCliffs(terrainObject, tile, dataPath, layer);
+            ApplyPaint(terrainObject, terrain, tile, dataPath, cliffs);
 
             EditorSceneManager.SaveScene(scene, scenePath);
             if (!wasOpen) EditorSceneManager.CloseScene(scene, true);
@@ -704,8 +754,42 @@ namespace Game.Editor.WorldEditorV2.Data
             entry.mapsKey = _paint != null ? _paint.Data.InputKey : "";
         }
 
+        // The terrain's Cliffs child: the cliff mesh with the cliff material (URP's default material on an unpainted tile) and
+        // the collision mesh, on the ground layer. Removed when the tile has no cliff mesh. Returns its renderer, or null.
+        private static Renderer ApplyCliffs(GameObject terrainObject, Pending tile, string dataPath, int layer)
+        {
+            var mesh = FindMesh(dataPath, TerrainTileCliffs.MESH_NAME);
+            var collision = FindMesh(dataPath, TerrainTileCliffs.COLLISION_NAME);
+            var child = terrainObject.transform.Find(CLIFFS_OBJECT_NAME);
+            if (mesh == null || mesh.vertexCount == 0)
+            {
+                if (child != null) UnityEngine.Object.DestroyImmediate(child.gameObject);
+                return null;
+            }
+            if (child == null)
+            {
+                child = new GameObject(CLIFFS_OBJECT_NAME).transform;
+                child.SetParent(terrainObject.transform, false);
+            }
+            child.gameObject.layer = layer;
+            child.localPosition = Vector3.zero;
+            child.localRotation = Quaternion.identity;
+            child.localScale = Vector3.one;
+            if (!child.TryGetComponent<MeshFilter>(out var filter)) filter = child.gameObject.AddComponent<MeshFilter>();
+            filter.sharedMesh = mesh;
+            if (!child.TryGetComponent<MeshRenderer>(out var renderer)) renderer = child.gameObject.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = tile.Painted
+                ? AssetDatabase.LoadAssetAtPath<Material>(CLIFF_MATERIAL_PATH)
+                : GraphicsSettings.currentRenderPipeline.defaultMaterial;
+            renderer.shadowCastingMode = ShadowCastingMode.On;
+            if (!child.TryGetComponent<MeshCollider>(out var meshCollider)) meshCollider = child.gameObject.AddComponent<MeshCollider>();
+            meshCollider.sharedMesh = null;   // assigning again cooks the new triangles
+            meshCollider.sharedMesh = collision != null && collision.vertexCount > 0 ? collision : mesh;
+            return renderer;
+        }
+
         // A painted tile gets the array material and its maps; a tile without a bake stays on the default material and draws grey.
-        private void ApplyPaint(GameObject terrainObject, Terrain terrain, Pending tile, string dataPath)
+        private void ApplyPaint(GameObject terrainObject, Terrain terrain, Pending tile, string dataPath, Renderer cliffs)
         {
             var paintComponent = terrainObject.GetComponent<TerrainTilePaint>();
             if (!tile.Painted)
@@ -735,6 +819,8 @@ namespace Game.Editor.WorldEditorV2.Data
             TerrainTileMaps.TryGetControl(AssetDatabase.LoadAssetAtPath<TerrainData>(dataPath), out var control, out var weights);
             paintComponent.EditorAssignControl(control, weights);
             paintComponent.EditorAssignForm(form);
+            paintComponent.EditorAssignCliffs(cliffs);
+            paintComponent.Rebind();
         }
 
         private void SaveManifest()
