@@ -1,13 +1,11 @@
 using UnityEngine;
-using Game.Shared.Terrain;
 using UnityEngine.Serialization;
 
 namespace Game.Shared.Components
 {
     /// <summary>
-    /// Component that identifies and displays the tile coordinates of a terrain chunk.
-    /// Tracks erosion state and which profiles have been applied.
-    /// Only present in edit mode for debugging and organization purposes.
+    /// Component on every exported terrain tile: its tile coordinates, erosion state and generation revision.
+    /// It is present in builds too and does nothing at runtime.
     /// </summary>
     [ExecuteInEditMode]
     public class TerrainTileComponent : MonoBehaviour
@@ -33,14 +31,6 @@ namespace Game.Shared.Components
         /// <summary>Gets or sets the committed regional generation revision; empty denotes legacy terrain.</summary>
         public string GenerationRevision { get => _generationRevision; set => _generationRevision = value; }
 
-        [Header("Zone & Texturing")]
-        [SerializeField]
-        [FormerlySerializedAs("zoneID")]
-        private int _zoneID = 0;
-
-        [SerializeField]
-        private ZoneDefinition _zoneDefinition;
-
         public int TileX
         {
             get => _tileX;
@@ -63,18 +53,6 @@ namespace Game.Shared.Components
         {
             get => _lastErosionProfileUsed;
             set => _lastErosionProfileUsed = value;
-        }
-
-        public int ZoneID
-        {
-            get => _zoneID;
-            set => _zoneID = value;
-        }
-
-        public ZoneDefinition ZoneDefinition
-        {
-            get => _zoneDefinition;
-            set => _zoneDefinition = value;
         }
 
         [Header("Map Marker")]

@@ -131,11 +131,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 EditorUtility.SetDirty(control);
                 EditorUtility.SetDirty(weights);
                 EditorUtility.SetDirty(data);
+
+                // Saving imports the asset, which can replace the sub-asset objects, so bind the ones it holds afterwards.
+                AssetDatabase.SaveAssetIfDirty(data);
+                TerrainTileMaps.TryGetControl(data, out control, out weights);
                 Undo.RecordObject(paint, "Auto-Paint Terrain");
                 paint.EditorAssignControl(control, weights);
                 EditorUtility.SetDirty(paint);
                 paint.Rebind();
-                AssetDatabase.SaveAssetIfDirty(data);
             }
             finally
             {
@@ -169,6 +172,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static void ClearPaint(Terrain terrain)
         {
             TerrainTileMaps.ClearControl(terrain.terrainData);
+            AssetDatabase.SaveAssetIfDirty(terrain.terrainData);
             var paint = terrain.GetComponent<TerrainTilePaint>();
             if (paint == null) return;
             Undo.RecordObject(paint, "Clear Paint");

@@ -4,7 +4,6 @@ using Game.Shared.Components;
 using UnityEditor;
 using UnityEngine;
 
-using Game.Shared.Terrain;
 namespace Game.Editor.Components
 {
     internal static class TerrainTileGizmoDrawer
@@ -94,38 +93,6 @@ namespace Game.Editor.Components
             EditorGUILayout.LabelField("Tile Position", GUILayout.Width(80));
             EditorGUILayout.LabelField($"({terrainTile.TileX}, {terrainTile.TileZ})", EditorStyles.boldLabel);
             EditorGUILayout.EndHorizontal();
-
-            EditorGUILayout.Space();
-            EditorGUILayout.HelpBox("This component is only present in edit mode for debugging and organization purposes.", MessageType.Info);
-
-            // ── Zone ──────────────────────────────────────────────
-            EditorGUILayout.Space();
-            EditorGUILayout.LabelField("Zone", EditorStyles.boldLabel);
-            EditorGUILayout.Space();
-
-            // Zone ID
-            EditorGUI.BeginChangeCheck();
-            int newZoneID = EditorGUILayout.IntField("Zone ID", terrainTile.ZoneID);
-            if (EditorGUI.EndChangeCheck())
-            {
-                Undo.RecordObject(terrainTile, "Set Zone ID");
-                terrainTile.ZoneID = newZoneID;
-                EditorUtility.SetDirty(terrainTile);
-            }
-
-            // Zone Definition asset reference
-            EditorGUI.BeginChangeCheck();
-            ZoneDefinition newZone = (ZoneDefinition)EditorGUILayout.ObjectField(
-                "Zone Definition",
-                terrainTile.ZoneDefinition,
-                typeof(ZoneDefinition),
-                allowSceneObjects: false);
-            if (EditorGUI.EndChangeCheck())
-            {
-                Undo.RecordObject(terrainTile, "Set Zone Definition");
-                terrainTile.ZoneDefinition = newZone;
-                EditorUtility.SetDirty(terrainTile);
-            }
 
             DrawAutoPaint(terrainTile);
 
