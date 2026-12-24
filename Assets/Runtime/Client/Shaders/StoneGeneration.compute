@@ -1,0 +1,168 @@
+#pragma kernel GenerateStones
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "TerrainStone.hlsl"
+
+// Scatters small stones over one terrain tile around the camera. Density and the stone's texture come from the tile's
+// Auto-Paint control map and each material's Stone density / Stone material, so stones gather on scree and dirt.
+
+Texture2D<float4> _Heightmap;
+Texture2D<float4> _NATileControl;   // Auto-Paint material ids in R, G, B (x 255; 255 = none), one texel per metre
+Texture2D<float4> _NATileWeights;   // their weights in R, G, B
+StructuredBuffer<float2> _NAMaterialStones;   // per palette material: stone density 0..1, material id the stones use
+SamplerState sampler_linear_clamp;
+AppendStructuredBuffer<TerrainStone> _Stones;
+
+float4 _TerrainSize;
+float4 _TerrainOrigin;
+float4 _CameraPosition;
+float4 _GridWindow;        // minX, minZ, countX, countZ
+float4 _FrustumPlanes[6];
+float4 _StoneGeneration;   // cell size, draw distance, cull margin, share of cells kept at density 1
+float4 _StoneSize;         // min size, max size, size bias (power; higher = more small stones), buried share of height
+float4 _StoneShape;        // min flatten, max flatten, max tilt (radians), distance share where stones start shrinking away
+
+uint HashStone(uint x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+float StoneRandom(uint seed, uint salt)
+{
+    return float(HashStone(seed + salt) >> 8) * (1.0 / 16777216.0);
+}
+
+float2 TexelCentredUV(float2 uv, float2 dimensions)
+{
+    return (uv * (dimensions - 1.0) + 0.5) / dimensions;
+}
+
+bool StoneInsideFrustum(float3 positionWS)
+{
+    [unroll]
+    for (uint i = 0u; i < 6u; i++)
+    {
+        float4 plane = _FrustumPlanes[i];
+        if (dot(plane.xyz, positionWS) + plane.w < -_StoneGeneration.z)
+            return false;
+    }
+    return true;
+}
+
+// Stone density at a terrain-local position (2 x 2 control texels, bilinear, normalised), and the material id of the
+// strongest contributor's stones.
+float StoneDensityAt(float2 localXZ, out uint material)
+{
+    uint width, height, materials, stride;
+    _NATileControl.GetDimensions(width, height);
+    _NAMaterialStones.GetDimensions(materials, stride);
+    float2 t = clamp(localXZ, 0.0, float2(width - 1u, height - 1u));
+    int2 base = min((int2)floor(t), int2(width - 2u, height - 2u));
+    float2 f = saturate(t - base);
+    float bilinear[4] = { (1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y };
+
+    float density = 0.0, total = 0.0, strongest = 0.0;
+    material = 0u;
+    [unroll]
+    for (uint k = 0u; k < 4u; k++)
+    {
+        int3 texel = int3(base + int2(k & 1u, k >> 1u), 0);
+        float4 ids = _NATileControl.Load(texel);
+        float4 weights = _NATileWeights.Load(texel);
+        [unroll]
+        for (uint c = 0u; c < 3u; c++)
+        {
+            uint id = (uint)round(ids[c] * 255.0);
+            if (id == 255u) continue;
+            float w = bilinear[k] * weights[c];
+            total += w;
+            if (id >= materials) continue;
+            float2 entry = _NAMaterialStones[id];
+            float contribution = w * entry.x;
+            density += contribution;
+            if (contribution > strongest)
+            {
+                strongest = contribution;
+                material = entry.y < 0.0 ? id : (uint)entry.y;
+            }
+        }
+    }
+    return total > 0.0 ? saturate(density / total) : 0.0;
+}
+
+float4 AxisAngle(float3 axis, float angle)
+{
+    float s, c;
+    sincos(0.5 * angle, s, c);
+    return float4(axis * s, c);
+}
+
+float4 QuaternionMultiply(float4 a, float4 b)
+{
+    return float4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
+}
+
+[numthreads(8, 8, 1)]
+void GenerateStones(uint3 id : SV_DispatchThreadID)
+{
+    uint2 count = (uint2)_GridWindow.zw;
+    if (any(id.xy >= count))
+        return;
+
+    uint2 cell = (uint2)_GridWindow.xy + id.xy;
+    uint seed = HashStone(cell.x ^ HashStone(cell.y + 0x51ed270bu));
+
+    float2 jitter = lerp(0.05, 0.95, float2(StoneRandom(seed, 1u), StoneRandom(seed, 2u)));
+    float2 localXZ = (float2(cell) + jitter) * _StoneGeneration.x;
+    if (any(localXZ >= _TerrainSize.xz))
+        return;
+
+    float2 deltaXZ = localXZ + _TerrainOrigin.xz - _CameraPosition.xz;
+    float distanceXZ = length(deltaXZ);
+    if (distanceXZ > _StoneGeneration.y)
+        return;
+
+    // The control map has one texel per metre from the tile's corner, so terrain-local metres are texel coordinates.
+    uint material;
+    float density = StoneDensityAt(localXZ, material);
+    if (StoneRandom(seed, 3u) >= density * _StoneGeneration.w)
+        return;
+
+    float size = lerp(_StoneSize.x, _StoneSize.y, pow(StoneRandom(seed, 4u), _StoneSize.z));
+    size *= 1.0 - smoothstep(_StoneShape.w * _StoneGeneration.y, _StoneGeneration.y, distanceXZ);   // shrink away, no pop
+    if (size < 0.01)
+        return;
+
+    uint heightWidth, heightHeight;
+    _Heightmap.GetDimensions(heightWidth, heightHeight);
+    float2 heightUV = TexelCentredUV(localXZ / _TerrainSize.xz, float2(heightWidth, heightHeight));
+    float normalized = saturate(UnpackHeightmap(_Heightmap.SampleLevel(sampler_linear_clamp, heightUV, 0)) * (65535.0 / 32766.0));
+    float groundY = normalized * _TerrainSize.y;
+
+    float3 stretch = float3(
+        lerp(0.8, 1.25, StoneRandom(seed, 5u)),
+        lerp(_StoneShape.x, _StoneShape.y, StoneRandom(seed, 6u)),
+        lerp(0.8, 1.25, StoneRandom(seed, 7u)));
+    float halfHeight = 0.5 * size * stretch.y;
+    float3 centre = float3(localXZ.x, groundY + halfHeight * (1.0 - 2.0 * _StoneSize.w), localXZ.y);
+    if (!StoneInsideFrustum(centre + _TerrainOrigin.xyz))
+        return;
+
+    float yaw = StoneRandom(seed, 8u) * TWO_PI;
+    float tiltAxis = StoneRandom(seed, 9u) * TWO_PI;
+    float tilt = StoneRandom(seed, 10u) * _StoneShape.z;
+    float4 rotation = QuaternionMultiply(
+        AxisAngle(float3(cos(tiltAxis), 0.0, sin(tiltAxis)), tilt),
+        AxisAngle(float3(0.0, 1.0, 0.0), yaw));
+
+    TerrainStone stone;
+    stone.positionSize = float4(centre, size);
+    stone.rotation = rotation;
+    stone.stretch = float4(stretch, (float)material);
+    _Stones.Append(stone);
+}

@@ -31,6 +31,8 @@ namespace Game.Editor.WorldEditorV2.Data
         [SerializeField] private TransitionStyle _transition = TransitionStyle.Soft;   // how this material meets its neighbours
         [SerializeField, Range(-0.25f, 0.25f)] private float _surfaceLevel = 0f;   // metres above (+) or below (-) the ground surface
         [SerializeField, Range(0f, 1f)] private float _grassDensity = 0f;          // share of grass blade cells kept where this material shows
+        [SerializeField, Range(0f, 1f)] private float _stoneDensity = 0f;          // share of stone cells kept where this material shows
+        [SerializeField] private TerrainMaterial _stoneMaterial;                  // texture of those stones; none = this material
 
         internal Texture2D Albedo => _albedo;
         internal Texture2D Normal => _normal;
@@ -48,6 +50,8 @@ namespace Game.Editor.WorldEditorV2.Data
         internal TransitionStyle Transition => _transition;
         internal float SurfaceLevel => _surfaceLevel;
         internal float GrassDensity => _grassDensity;
+        internal float StoneDensity => _stoneDensity;
+        internal TerrainMaterial StoneMaterial => _stoneMaterial;
 
 #if UNITY_EDITOR
         // Sets only the map fields; every value keeps its current value.
@@ -75,6 +79,7 @@ namespace Game.Editor.WorldEditorV2.Data
             _tintVariation = Mathf.Clamp01(_tintVariation);
             _surfaceLevel = Mathf.Clamp(_surfaceLevel, -0.25f, 0.25f);
             _grassDensity = Mathf.Clamp01(_grassDensity);
+            _stoneDensity = Mathf.Clamp01(_stoneDensity);
         }
     }
 }

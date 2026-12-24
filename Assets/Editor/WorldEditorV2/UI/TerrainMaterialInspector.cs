@@ -15,7 +15,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private SerializedProperty _albedo, _normal, _normalConvention, _surface, _surfaceKind, _occlusion, _height;
         private SerializedProperty _tileSize, _normalStrength, _smoothness, _metallic, _heightContrast, _tintVariation, _transition, _surfaceLevel;
-        private SerializedProperty _grassDensity;
+        private SerializedProperty _grassDensity, _stoneDensity, _stoneMaterial;
 
         private void OnEnable()
         {
@@ -35,6 +35,8 @@ namespace Game.Editor.WorldEditorV2.UI
             _transition = serializedObject.FindProperty("_transition");
             _surfaceLevel = serializedObject.FindProperty("_surfaceLevel");
             _grassDensity = serializedObject.FindProperty("_grassDensity");
+            _stoneDensity = serializedObject.FindProperty("_stoneDensity");
+            _stoneMaterial = serializedObject.FindProperty("_stoneMaterial");
         }
 
         public override void OnInspectorGUI()
@@ -62,6 +64,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 "Where this material's surface sits relative to its neighbours, in metres. Negative sinks it (dirt, mud), positive raises it (scree, rock). Higher materials overlap lower ones at their edges and, within about 30 m, stand out in relief. Rebuild the material arrays after changing it."));
             EditorGUILayout.PropertyField(_grassDensity, new GUIContent("Grass density",
                 "How much grass grows where this material is painted: 0 none (rock, scree, sand), 1 full (meadow grass). Blends with its neighbours, so grass thins out across dirt edges. Rebuild the material arrays after changing it."));
+            EditorGUILayout.PropertyField(_stoneDensity, new GUIContent("Stone density",
+                "How many small stones lie where this material is painted: 1 on scree, about 0.3 on dirt, a few in grass, 0 on sand and snow. Rebuild the material arrays after changing it."));
+            EditorGUILayout.PropertyField(_stoneMaterial, new GUIContent("Stone material",
+                "The terrain material the stones are textured with, usually the rock face material. It must be assigned in a texture slot so it is packed. Empty uses this material."));
             serializedObject.ApplyModifiedProperties();
 
             EditorGUILayout.Space();

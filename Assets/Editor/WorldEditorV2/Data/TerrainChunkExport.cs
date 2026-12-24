@@ -27,12 +27,14 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const string CLIFF_MATERIAL_PATH = PAINT_FOLDER + "/CliffArray.mat";
         private const string GRASS_COMPUTE_PATH = "Assets/Runtime/Client/Shaders/GrassGeneration.compute";
         private const string GRASS_MATERIAL_PATH = "Assets/Materials/mat_grass.mat";
+        private const string STONE_COMPUTE_PATH = "Assets/Runtime/Client/Shaders/StoneGeneration.compute";
+        private const string STONE_SHADER_PATH = "Assets/Runtime/Client/Shaders/TerrainStones.shader";
         internal const string CLIFF_SHADER = "Ninth Age/Cliff Array";
         internal const string CLIFFS_OBJECT_NAME = "Cliffs";
         internal const int HEIGHTMAP_RESOLUTION = 257;
         internal const int CHUNK_METRES = 256;
         internal const int HEIGHT_MARGIN_METRES = 32;
-        internal const int EXPORT_VERSION = 5;
+        internal const int EXPORT_VERSION = 6;
         internal const string ADDRESSABLE_GROUP = "World_Scenes";
         internal const string TERRAIN_OBJECT_NAME = "Terrain";
         internal const int GROUPING_ID = 1;
@@ -801,6 +803,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (!tile.Painted)
             {
                 if (terrainObject.TryGetComponent<TerrainGrassRenderer>(out var oldGrass)) UnityEngine.Object.DestroyImmediate(oldGrass);
+                if (terrainObject.TryGetComponent<TerrainStoneRenderer>(out var oldStones)) UnityEngine.Object.DestroyImmediate(oldStones);
                 if (paintComponent != null) UnityEngine.Object.DestroyImmediate(paintComponent);
                 terrain.materialTemplate = null;
                 return;
@@ -832,6 +835,10 @@ namespace Game.Editor.WorldEditorV2.Data
             if (!terrainObject.TryGetComponent<TerrainGrassRenderer>(out var grass)) grass = terrainObject.AddComponent<TerrainGrassRenderer>();
             grass.EditorAssign(AssetDatabase.LoadAssetAtPath<ComputeShader>(GRASS_COMPUTE_PATH),
                 AssetDatabase.LoadAssetAtPath<Material>(GRASS_MATERIAL_PATH));
+
+            if (!terrainObject.TryGetComponent<TerrainStoneRenderer>(out var stones)) stones = terrainObject.AddComponent<TerrainStoneRenderer>();
+            stones.EditorAssign(AssetDatabase.LoadAssetAtPath<ComputeShader>(STONE_COMPUTE_PATH),
+                AssetDatabase.LoadAssetAtPath<Shader>(STONE_SHADER_PATH));
         }
 
         private void SaveManifest()

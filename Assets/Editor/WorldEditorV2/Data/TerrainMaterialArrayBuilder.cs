@@ -67,7 +67,9 @@ namespace Game.Editor.WorldEditorV2.Data
                     .Append((int)material.SurfaceKind).Append('|')
                     .Append((int)material.Transition).Append('|')
                     .Append(material.SurfaceLevel.ToString("R", culture)).Append('|')
-                    .Append(material.GrassDensity.ToString("R", culture)).Append('|');
+                    .Append(material.GrassDensity.ToString("R", culture)).Append('|')
+                    .Append(material.StoneDensity.ToString("R", culture)).Append('|')
+                    .Append(material.StoneMaterial != null ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(material.StoneMaterial)) : "-").Append('|');
                 foreach (var map in new[] { material.Albedo, material.Normal, material.Surface, material.Occlusion, material.Height })
                     text.Append(map == null ? "-" : AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(map)).ToString()).Append('|');
                 text.Append('\n');
@@ -114,9 +116,12 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (EditorUtility.DisplayCancelableProgressBar("Terrain material arrays", material.name, (float)id / packable.Count))
                         throw new OperationCanceledException();
                     var (edgeWidth, scatter) = TransitionValues(material.Transition);
+                    var stoneGuid = material.StoneMaterial != null
+                        ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(material.StoneMaterial)) : null;
+                    var stoneMaterial = stoneGuid != null ? packable.IndexOf(stoneGuid) : -1;   // -1 also when it isn't packed
                     properties[id] = new TerrainMaterialProperties(material.TileSize, material.NormalStrength,
                         material.Metallic, material.HeightContrast, material.TintVariation, edgeWidth, scatter, material.SurfaceLevel,
-                        material.GrassDensity);
+                        material.GrassDensity, material.StoneDensity, stoneMaterial);
                     Compose(material, decoder, out var ah, out var ns);
                     Place(albedoHeight, ah, id, columns, rows, width);
                     Place(normalSurface, ns, id, columns, rows, width);
