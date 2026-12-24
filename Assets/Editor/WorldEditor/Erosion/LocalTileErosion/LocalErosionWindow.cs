@@ -596,7 +596,7 @@ namespace Game.Editor.WorldEditor
             if (shader == null) return " The tiles were not repainted: TerrainTileAutoPaint.compute was not found.";
             try
             {
-                var painted = TerrainTileAutoPainter.PaintTiles(paintable, AutoPaintSettings.Load(), shader);
+                var painted = TerrainTileAutoPainter.PaintTiles(paintable, shader);
                 return $" Repainted {painted} tile(s).";
             }
             catch (System.Exception exception)

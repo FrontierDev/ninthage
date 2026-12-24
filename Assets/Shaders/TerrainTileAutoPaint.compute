@@ -1,7 +1,6 @@
-// Auto-Paint for one terrain tile. Classifies every texel of the tile's 1 m heightmap (slope bands, concave talus, snow and ice),
-// resolves each class to the tile's own materials through the Texturing assignments, and writes the control map that the
-// array terrain shader draws: three material ids and three weights per texel.
-// Ported from the classifier in main's TerrainAutoPainter.compute, with degrees and metres in place of raw Sobel units.
+// Auto-Paint for one terrain tile. Evaluates the same Texturing rules the array terrain shader uses (TerrainRules.hlsl) at every
+// texel of the tile's 1 m heightmap, and writes the result as the control map the shader draws: three material ids and three
+// weights per texel. Re-running it after the rules, assignments or heights change repaints the tile.
 
 #pragma kernel AutoPaint
 
@@ -11,30 +10,18 @@
 #define HEIGHT_SIDE 259     // the tile's 257 samples plus a one-sample margin on every side
 #define ID_SIDE 33
 #define NA_NO_MATERIAL 255
-#define NA_CLASSES 6        // base, mid, talus, cliff, snow, ice
+#define NA_MIN_WEIGHT 0.01
 
 StructuredBuffer<float> _Heights;       // HEIGHT_SIDE^2 world-metre heights, row-major, row 0 at the tile's min Z - 1
 Texture2D<float4> _TileIDs;             // 33 x 33: region, rock low, rock high, raw boundary word
 float4 _TileIDOrigin;                   // ID map min X, min Z, 16, 33
+Texture2D<float4> _TileFields;          // the tile's baked field maps
+float4 _TileFieldOrigin;                // tile min X, tile min Z, field spacing, field side
 float4 _TileOrigin;                     // tile min X, tile min Z
-
-float _SlopeThreshold;                  // degrees above which a texel becomes mid-slope
-float _TalusThreshold;
-float _CliffThreshold;
-float _BlendWidth;                      // half-width of each slope transition, degrees
-float _TalusCurvatureMetres;
-float _SnowElevation;                   // metres
-float _SnowHeightBlend;
-float _SnowSlopeLimit;                  // degrees above which snow is shed
-float _SnowSlopeBlend;
-float _IceElevation;
-float _IceHeightBlend;
-float _IceSlopeLimit;
-float _IceSlopeBlend;
-float _SlopeBreakupDegrees;
+SamplerState sampler_linear_clamp;
 
 RWTexture2D<float4> _Control;           // ids / 255
-RWTexture2D<float4> _Weights;           // weights / 255
+RWTexture2D<float4> _Weights;           // weights
 
 float HeightAt(int i, int j) { return _Heights[(j + 1) * HEIGHT_SIDE + (i + 1)]; }
 
@@ -43,165 +30,44 @@ uint4 LoadTileIDs(int2 cell)
     return (uint4)round(_TileIDs[clamp(cell, 0, ID_SIDE - 1)]);
 }
 
-// base, mid, talus, cliff, snow, ice; they sum to 1.
-void Classify(float slope, float laplacian, float worldHeight, out float classes[NA_CLASSES])
-{
-    float hw = max(_BlendWidth, 0.0001);
-    float cliff = smoothstep(_CliffThreshold - hw, _CliffThreshold + hw, slope);
-    float concave = smoothstep(0.0, max(_TalusCurvatureMetres, 0.0001), laplacian);
-    float talus = smoothstep(_TalusThreshold - hw, _TalusThreshold + hw, slope) * (1.0 - cliff) * concave;
-    float mid = smoothstep(_SlopeThreshold - hw, _SlopeThreshold + hw, slope) * (1.0 - talus - cliff);
-    float ground = 1.0 - mid - talus - cliff;
-
-    float snowHW = max(_SnowHeightBlend, 0.01), iceHW = max(_IceHeightBlend, 0.01);
-    float ssb = max(_SnowSlopeBlend, 0.0001), isb = max(_IceSlopeBlend, 0.0001);
-    float snowH = smoothstep(_SnowElevation - snowHW, _SnowElevation + snowHW, worldHeight);
-    float iceH = smoothstep(_IceElevation - iceHW, _IceElevation + iceHW, worldHeight);
-    float snowSlope = 1.0 - smoothstep(_SnowSlopeLimit - ssb, _SnowSlopeLimit + ssb, slope);
-    float iceSlope = 1.0 - smoothstep(_IceSlopeLimit - isb, _IceSlopeLimit + isb, slope);
-    float ice = iceH * iceSlope;
-    float snow = snowH * snowSlope * (1.0 - ice);
-    float scale = 1.0 - (snow + ice);
-
-    classes[0] = ground * scale;
-    classes[1] = mid * scale;
-    classes[2] = talus * scale;
-    classes[3] = cliff * scale;
-    classes[4] = snow;
-    classes[5] = ice;
-}
-
-// One region's share of the texel: each class goes to its slot (through the fallback chains), then to a variant of that slot.
-void AccumulateRegion(float3 position, float2 patchUV, uint4 raw, float regionWeight, float classes[NA_CLASSES],
-    inout uint ids[NA_RULE_CANDIDATES], inout float weights[NA_RULE_CANDIDATES], inout uint count)
-{
-    NATerrainRuleIDs region = NADecodeRuleIDs(raw);
-    uint regionBase = region.region * NA_RULE_REGION_STRIDE;
-    uint header = _NATerrainRegionTable[regionBase];
-    uint mainSlot = 2 + min(header & 0xFFu, 7u);
-    uint rockBase = NARuleRockEntry(position, region) * NA_RULE_ROCK_STRIDE;
-
-    uint filled = 0;
-    for (uint s = 0; s < NA_RULE_SLOTS; s++)
-        if (NARuleVariantWord(s, 0, regionBase, rockBase) != 0) filled |= 1u << s;
-
-    uint classSlots[NA_CLASSES] = { mainSlot, 3, 1, 0, 8, 9 };   // base, mid -> Dirt, talus -> Scree, cliff -> Rock face, snow, ice
-    float after[NA_RULE_SLOTS + 1];
-    for (uint a = 0; a < NA_RULE_SLOTS + 1; a++) after[a] = 0.0;
-    for (uint k = 0; k < NA_CLASSES; k++)
-        after[NARuleTarget(classSlots[k], filled, mainSlot)] += regionWeight * classes[k];
-
-    for (uint c = 0; c < NA_RULE_SLOTS; c++)
-    {
-        float score = after[c];
-        if (score <= 0.01) continue;
-        uint variants = 0;
-        float total = 0.0;
-        for (uint v = 0; v < NA_RULE_VARIANTS; v++)
-        {
-            uint word = NARuleVariantWord(c, v, regionBase, rockBase);
-            if (word == 0) break;
-            variants++;
-            total += (word >> 8) & 0xFFu;
-        }
-        float n = NARuleValueNoise(patchUV, c + 1);
-        float cumulative = 0.0, lower = 0.0, upper = 1.0;
-        uint pick = variants - 1;
-        for (uint p = 0; p < variants; p++)
-        {
-            float previous = cumulative;
-            cumulative += ((NARuleVariantWord(c, p, regionBase, rockBase) >> 8) & 0xFFu) / total;
-            if (n < cumulative) { pick = p; lower = previous; upper = cumulative; break; }
-            lower = previous; upper = 1.0;
-        }
-        uint other = pick;
-        float share = 1.0;
-        if (pick > 0 && n - lower < 0.08) { other = pick - 1; share = 0.5 + (n - lower) / 0.16; }
-        else if (pick + 1 < variants && upper - n < 0.08) { other = pick + 1; share = 0.5 + (upper - n) / 0.16; }
-        NARuleAccumulate(ids, weights, count, NARuleVariantWord(c, pick, regionBase, rockBase) & 0xFFu, score * share);
-        if (other != pick)
-            NARuleAccumulate(ids, weights, count, NARuleVariantWord(c, other, regionBase, rockBase) & 0xFFu, score * (1.0 - share));
-    }
-}
-
 [numthreads(8, 8, 1)]
 void AutoPaint(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= TILE_SIDE || id.y >= TILE_SIDE) return;
     int i = (int)id.x, j = (int)id.y;
     float2 p = _TileOrigin.xy + float2(i, j);
-
-    // Slope: Sobel over 1 m spacing, with ragged edges from noise.
     float h = HeightAt(i, j);
+
+    // The surface normal from a Sobel filter over 1 m spacing.
     float h00 = HeightAt(i - 1, j - 1), h10 = HeightAt(i, j - 1), h20 = HeightAt(i + 1, j - 1);
     float h01 = HeightAt(i - 1, j),                               h21 = HeightAt(i + 1, j);
     float h02 = HeightAt(i - 1, j + 1), h12 = HeightAt(i, j + 1), h22 = HeightAt(i + 1, j + 1);
     float gx = -h00 - 2.0 * h01 - h02 + h20 + 2.0 * h21 + h22;
     float gz = -h00 - 2.0 * h10 - h20 + h02 + 2.0 * h12 + h22;
-    float slope = degrees(atan(length(float2(gx, gz)) / 8.0));
-    slope += _SlopeBreakupDegrees * (NARuleValueNoise(p / 20.0, 401u) + 0.5 * NARuleValueNoise(p / 6.0, 402u) - 0.75);
-    float laplacian = h10 + h12 + h01 + h21 - 4.0 * h;
+    float3 n = normalize(float3(-gx / 8.0, 1.0, -gz / 8.0));
 
-    float classes[NA_CLASSES];
-    Classify(slope, laplacian, h, classes);
+    float2 fieldUV = ((p - _TileFieldOrigin.xy) / _TileFieldOrigin.z + 0.5) / _TileFieldOrigin.w;
+    NATerrainRuleFields fields = NADecodeRuleFields(_TileFields.SampleLevel(sampler_linear_clamp, fieldUV, 0));
 
-    // Regions: warp the lookup, then blend the two strongest regions of the 2 x 2 ID texels.
-    float2 warped = p + 0.6 * NARuleBorderJitter(p)
-        + 12.0 * (float2(NARuleValueNoise(p / 24.0, 501u), NARuleValueNoise(p / 24.0, 502u)) - 0.5);
-    float2 grid = (warped - _TileIDOrigin.xy) / _TileIDOrigin.z;
+    float2 grid = (NARuleWarpedXZ(p) - _TileIDOrigin.xy) / _TileIDOrigin.z;
     int2 cell = (int2)floor(grid);
     float2 f = grid - cell;
     uint4 texel[4] = { LoadTileIDs(cell), LoadTileIDs(cell + int2(1, 0)), LoadTileIDs(cell + int2(0, 1)), LoadTileIDs(cell + int2(1, 1)) };
     float texelWeight[4] = { (1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y };
+    NATerrainRuleResult r = NAEvaluateRegionBlend(float3(p.x, h, p.y), n, fields, texel, texelWeight);
 
-    // A texel's identity is its region and rock entries; its summed weight is that of every texel sharing them.
-    float summed[4];
-    uint first = 0;
-    [unroll]
-    for (uint a = 0; a < 4; a++)
-    {
-        summed[a] = 0.0;
-        [unroll]
-        for (uint b = 0; b < 4; b++)
-            if (all(texel[b].xyz == texel[a].xyz)) summed[a] += texelWeight[b];
-        if (summed[a] > summed[first]) first = a;
-    }
-    int second = -1;
-    float secondWeight = 0.0;
-    [unroll]
-    for (uint k = 0; k < 4; k++)
-        if (any(texel[k].xyz != texel[first].xyz) && summed[k] > secondWeight) { second = (int)k; secondWeight = summed[k]; }
-
-    float tA = second >= 0 ? smoothstep(0.35, 0.65, summed[first]) : 1.0;
-
-    uint ids[NA_RULE_CANDIDATES];
-    float weights[NA_RULE_CANDIDATES];
-    for (uint z = 0; z < NA_RULE_CANDIDATES; z++) { ids[z] = 0; weights[z] = 0.0; }
-    uint count = 0;
-    float3 position = float3(p.x, h, p.y);
-    float2 patchUV = p / max(_NATerrainRules4.y, 1.0);
-    AccumulateRegion(position, patchUV, texel[first], tA, classes, ids, weights, count);
-    if (second >= 0 && tA < 1.0)
-        AccumulateRegion(position, patchUV, texel[second], 1.0 - tA, classes, ids, weights, count);
-
-    // The three heaviest materials, renormalised; unused entries are 255 with weight 0.
-    uint outIDs[3] = { NA_NO_MATERIAL, NA_NO_MATERIAL, NA_NO_MATERIAL };
+    // Missing materials and negligible weights are dropped, and the rest renormalised.
+    float outIDs[3] = { NA_NO_MATERIAL, NA_NO_MATERIAL, NA_NO_MATERIAL };
     float outWeights[3] = { 0.0, 0.0, 0.0 };
-    uint taken = 0;
     float sum = 0.0;
     [unroll]
-    for (uint t = 0; t < 3; t++)
-    {
-        int best = -1;
-        float bestWeight = 0.0;
-        for (uint c = 0; c < count; c++)
-            if ((taken & (1u << c)) == 0 && weights[c] > bestWeight) { best = (int)c; bestWeight = weights[c]; }
-        if (best < 0) break;
-        taken |= 1u << best;
-        outIDs[t] = ids[best];
-        outWeights[t] = bestWeight;
-        sum += bestWeight;
-    }
+    for (uint k = 0; k < 3; k++)
+        if (r.materials[k] != NA_RULE_MISSING && r.weights[k] > NA_MIN_WEIGHT)
+        {
+            outIDs[k] = (float)r.materials[k];
+            outWeights[k] = r.weights[k];
+            sum += r.weights[k];
+        }
     if (sum > 0.0)
         for (uint w = 0; w < 3; w++) outWeights[w] /= sum;
 

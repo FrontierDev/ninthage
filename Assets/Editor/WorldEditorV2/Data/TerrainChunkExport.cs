@@ -307,7 +307,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (painterShader != null && !report.Cancelled)
                 {
                     var paintCancelled = false;
-                    report.AutoPainted = AutoPaintTiles(pending, painterShader, AutoPaintSettings.Load(), ref paintCancelled);
+                    report.AutoPainted = AutoPaintTiles(pending, painterShader, ref paintCancelled);
                     report.Cancelled |= paintCancelled;
                 }
             }
@@ -323,7 +323,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // Auto-paints the tiles whose heights were just written, once every scene of the run exists. Scenes open additively in
         // blocks of AUTO_PAINT_BLOCK x AUTO_PAINT_BLOCK tiles plus a one-tile ring, so each tile has its neighbours loaded.
-        private int AutoPaintTiles(List<Pending> pending, ComputeShader shader, AutoPaintSettings settings, ref bool cancelled)
+        private int AutoPaintTiles(List<Pending> pending, ComputeShader shader, ref bool cancelled)
         {
             var blocks = new SortedDictionary<(int, int), List<(int, int)>>();
             foreach (var tile in pending)
@@ -379,7 +379,7 @@ namespace Game.Editor.WorldEditorV2.Data
                             return painted;
                         }
                         if (!terrains.TryGetValue(coordinates, out var terrain)) continue;
-                        TerrainTileAutoPainter.PaintTile(terrain, settings, shader);
+                        TerrainTileAutoPainter.PaintTile(terrain, shader);
                         EditorSceneManager.SaveScene(terrain.gameObject.scene);
                         painted++;
                     }

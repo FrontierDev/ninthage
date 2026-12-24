@@ -69,7 +69,6 @@ namespace Game.Editor.Components
         private const string SHADER_KEY = "NinthAge.TerrainTile.PainterShaderGUID";
 
         private ComputeShader _painterShader;
-        private AutoPaintSettings _settings;
 
         private void OnEnable()
         {
@@ -77,7 +76,6 @@ namespace Game.Editor.Components
             var path = AssetDatabase.GUIDToAssetPath(EditorPrefs.GetString(SHADER_KEY, string.Empty));
             _painterShader = path.Length > 0 ? AssetDatabase.LoadAssetAtPath<ComputeShader>(path) : null;
             if (_painterShader == null) _painterShader = TerrainTileAutoPainter.DefaultShader();
-            _settings = AutoPaintSettings.Load();
         }
 
         public override void OnInspectorGUI()
@@ -130,6 +128,7 @@ namespace Game.Editor.Components
         {
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Auto-Paint", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Bakes the World Editor's Texturing rules into this tile at 1 m. After changing the rules, press Update paint tables on the Final page, then Auto-Paint again.", EditorStyles.wordWrappedMiniLabel);
 
             EditorGUI.BeginChangeCheck();
             ComputeShader newShader = (ComputeShader)EditorGUILayout.ObjectField(
@@ -139,33 +138,6 @@ namespace Game.Editor.Components
             {
                 _painterShader = newShader;
                 EditorPrefs.SetString(SHADER_KEY, newShader != null ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(newShader)) : string.Empty);
-            }
-
-            EditorGUI.BeginChangeCheck();
-            var s = _settings;
-            EditorGUILayout.LabelField("Classification Thresholds", EditorStyles.boldLabel);
-            s.SlopeThreshold = EditorGUILayout.Slider(new GUIContent("Slope Threshold", "Slope in degrees above which a texel becomes mid-slope (dirt)."), s.SlopeThreshold, 0f, 90f);
-            s.TalusThreshold = EditorGUILayout.Slider(new GUIContent("Talus Threshold", "Slope in degrees above which a concave texel becomes scree."), s.TalusThreshold, 0f, 90f);
-            s.CliffThreshold = EditorGUILayout.Slider(new GUIContent("Cliff Threshold", "Slope in degrees above which a texel is rock face."), s.CliffThreshold, 0f, 90f);
-            s.BlendWidth = EditorGUILayout.Slider(new GUIContent("Blend Width", "Half-width in degrees of each transition. Larger values give softer edges."), s.BlendWidth, 0f, 20f);
-            s.TalusCurvatureMetres = EditorGUILayout.Slider(new GUIContent("Talus Curvature (m)", "How concave the ground must be, in metres, before scree appears."), s.TalusCurvatureMetres, 0f, 5f);
-            s.SlopeBreakupDegrees = EditorGUILayout.Slider(new GUIContent("Slope Breakup (°)", "Noise added to the slope, so class edges are ragged and not contour stripes."), s.SlopeBreakupDegrees, 0f, 30f);
-
-            EditorGUILayout.LabelField("Snow", EditorStyles.boldLabel);
-            s.SnowElevation = EditorGUILayout.FloatField(new GUIContent("Elevation (m)", "Height at which snow begins to appear."), s.SnowElevation);
-            s.SnowHeightBlend = EditorGUILayout.FloatField(new GUIContent("Height Blend (m)", "Half-width of the height fade in metres."), s.SnowHeightBlend);
-            s.SnowSlopeLimit = EditorGUILayout.Slider(new GUIContent("Slope Limit", "Snow only appears on slopes below this angle."), s.SnowSlopeLimit, 0f, 90f);
-            s.SnowSlopeBlend = EditorGUILayout.Slider(new GUIContent("Slope Blend", "Half-width in degrees of the slope fade."), s.SnowSlopeBlend, 0f, 20f);
-
-            EditorGUILayout.LabelField("Ice", EditorStyles.boldLabel);
-            s.IceElevation = EditorGUILayout.FloatField(new GUIContent("Elevation (m)", "Height at which ice begins to appear. It takes priority over snow."), s.IceElevation);
-            s.IceHeightBlend = EditorGUILayout.FloatField(new GUIContent("Height Blend (m)", "Half-width of the height fade in metres."), s.IceHeightBlend);
-            s.IceSlopeLimit = EditorGUILayout.Slider(new GUIContent("Slope Limit", "Ice only appears on slopes below this angle."), s.IceSlopeLimit, 0f, 90f);
-            s.IceSlopeBlend = EditorGUILayout.Slider(new GUIContent("Slope Blend", "Half-width in degrees of the slope fade."), s.IceSlopeBlend, 0f, 20f);
-            if (EditorGUI.EndChangeCheck())
-            {
-                _settings = s;
-                _settings.Save();
             }
 
             EditorGUILayout.Space();
@@ -192,7 +164,7 @@ namespace Game.Editor.Components
                 {
                     try
                     {
-                        var painted = TerrainTileAutoPainter.PaintTiles(terrains, _settings, _painterShader);
+                        var painted = TerrainTileAutoPainter.PaintTiles(terrains, _painterShader);
                         AssetDatabase.SaveAssets();
                         EditorUtility.DisplayDialog("Auto-Paint Complete", $"Painted {painted} of {terrains.Count} tile(s).", "OK");
                     }

@@ -279,4 +279,100 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
     return result;
 }
 
+// Region borders: warp the lookup position at two scales, then blend the two strongest regions of the 2 x 2 ID texels.
+#define NA_BORDER_JITTER_SCALE 0.6
+#define NA_BORDER_WARP_METRES 12.0
+#define NA_BORDER_WARP_CELL_METRES 24.0
+#define NA_BORDER_BLEND_START 0.35
+#define NA_BORDER_BLEND_END 0.65
+
+// The border warp: the lookup position moved at two scales, so region borders are ragged.
+float2 NARuleWarpedXZ(float2 absoluteXZ)
+{
+    return absoluteXZ + NA_BORDER_JITTER_SCALE * NARuleBorderJitter(absoluteXZ)
+        + NA_BORDER_WARP_METRES * (float2(NARuleValueNoise(absoluteXZ / NA_BORDER_WARP_CELL_METRES, 501u),
+                                           NARuleValueNoise(absoluteXZ / NA_BORDER_WARP_CELL_METRES, 502u)) - 0.5);
+}
+
+// The three heaviest accumulated materials, renormalised; unused entries are NA_RULE_MISSING.
+NATerrainRuleResult NASelectTopThree(uint ids[NA_RULE_CANDIDATES], float weights[NA_RULE_CANDIDATES], uint count)
+{
+    NATerrainRuleResult result = (NATerrainRuleResult)0;
+    uint taken = 0;
+    float sum = 0.0;
+    [unroll]
+    for (uint m = 0; m < 3; m++) { result.materials[m] = NA_RULE_MISSING; result.weights[m] = 0.0; }
+    [unroll]
+    for (uint k = 0; k < 3; k++)
+    {
+        int best = -1;
+        float bestWeight = 0.0;
+        for (uint c = 0; c < count; c++)
+            if ((taken & (1u << c)) == 0 && weights[c] > bestWeight) { best = (int)c; bestWeight = weights[c]; }
+        if (best < 0) break;
+        taken |= 1u << best;
+        result.materials[k] = ids[best];
+        result.weights[k] = bestWeight;
+        sum += bestWeight;
+    }
+    if (sum > 0.0)
+        for (uint w = 0; w < 3; w++) result.weights[w] /= sum;
+    else
+        result.weights[0] = 1.0;
+    return result;
+}
+
+// Blends two rule results: weights of equal material ids add, the top three are kept and renormalised.
+// t weights a, 1 - t weights b.
+NATerrainRuleResult NAMergeRuleResults(NATerrainRuleResult a, NATerrainRuleResult b, float t)
+{
+    uint ids[NA_RULE_CANDIDATES];
+    float weights[NA_RULE_CANDIDATES];
+    for (uint z = 0; z < NA_RULE_CANDIDATES; z++) { ids[z] = 0; weights[z] = 0.0; }
+    uint count = 0;
+    [unroll]
+    for (uint i = 0; i < 3; i++)
+    {
+        NARuleAccumulate(ids, weights, count, a.materials[i], a.weights[i] * t);
+        NARuleAccumulate(ids, weights, count, b.materials[i], b.weights[i] * (1.0 - t));
+    }
+    NATerrainRuleResult result = NASelectTopThree(ids, weights, count);
+    result.dominantSlot = a.dominantSlot;
+    return result;
+}
+
+// Evaluates the rules for the two strongest regions of the 2 x 2 ID texels and blends them. A texel's identity is its
+// region and rock entries; its summed weight is that of every texel sharing them.
+NATerrainRuleResult NAEvaluateRegionBlend(float3 position, float3 n, NATerrainRuleFields fields, uint4 texel[4], float texelWeight[4])
+{
+    float summed[4];
+    uint first = 0;
+    [unroll]
+    for (uint i = 0; i < 4; i++)
+    {
+        summed[i] = 0.0;
+        [unroll]
+        for (uint j = 0; j < 4; j++)
+            if (all(texel[j].xyz == texel[i].xyz)) summed[i] += texelWeight[j];
+        if (summed[i] > summed[first]) first = i;
+    }
+    int second = -1;
+    float secondWeight = 0.0;
+    [unroll]
+    for (uint k = 0; k < 4; k++)
+        if (any(texel[k].xyz != texel[first].xyz) && summed[k] > secondWeight) { second = (int)k; secondWeight = summed[k]; }
+
+    NATerrainRuleResult r = NAEvaluateTerrainRules(position, n, fields, NADecodeRuleIDs(texel[first]), 3);
+    if (second >= 0)
+    {
+        float blend = smoothstep(NA_BORDER_BLEND_START, NA_BORDER_BLEND_END, summed[first]);
+        if (blend < 1.0)
+        {
+            NATerrainRuleResult other = NAEvaluateTerrainRules(position, n, fields, NADecodeRuleIDs(texel[second]), 3);
+            r = NAMergeRuleResults(r, other, blend);
+        }
+    }
+    return r;
+}
+
 #endif

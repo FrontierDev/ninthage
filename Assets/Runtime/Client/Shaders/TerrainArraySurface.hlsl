@@ -25,13 +25,6 @@ TEXTURE2D(_NATileControl);                   // Auto-Paint control map: material
 TEXTURE2D(_NATileWeights);                   // their weights in R, G, B
 float4 _NATileControlParams;                 // tile min X, tile min Z, texel spacing 1, side 257; all zero when none is bound
 
-// Region borders: warp the lookup position at two scales, then blend the two strongest regions of the 2 x 2 ID texels.
-#define NA_BORDER_JITTER_SCALE 0.6
-#define NA_BORDER_WARP_METRES 12.0
-#define NA_BORDER_WARP_CELL_METRES 24.0
-#define NA_BORDER_BLEND_START 0.35
-#define NA_BORDER_BLEND_END 0.65
-
 // Distance detail: a larger-scale copy of each material fades in with distance.
 #define NA_FAR_UV_DIVISOR 6.0
 #define NA_FAR_START_METRES 40.0
@@ -268,53 +261,6 @@ NATerrainLayer NASampleTerrainLayer(uint id, float3 positionWS, float2 absoluteX
     return layer;
 }
 
-// The three heaviest accumulated materials, renormalised; unused entries are NA_RULE_MISSING.
-NATerrainRuleResult NASelectTopThree(uint ids[NA_RULE_CANDIDATES], float weights[NA_RULE_CANDIDATES], uint count)
-{
-    NATerrainRuleResult result = (NATerrainRuleResult)0;
-    uint taken = 0;
-    float sum = 0.0;
-    [unroll]
-    for (uint m = 0; m < 3; m++) { result.materials[m] = NA_RULE_MISSING; result.weights[m] = 0.0; }
-    [unroll]
-    for (uint k = 0; k < 3; k++)
-    {
-        int best = -1;
-        float bestWeight = 0.0;
-        for (uint c = 0; c < count; c++)
-            if ((taken & (1u << c)) == 0 && weights[c] > bestWeight) { best = (int)c; bestWeight = weights[c]; }
-        if (best < 0) break;
-        taken |= 1u << best;
-        result.materials[k] = ids[best];
-        result.weights[k] = bestWeight;
-        sum += bestWeight;
-    }
-    if (sum > 0.0)
-        for (uint w = 0; w < 3; w++) result.weights[w] /= sum;
-    else
-        result.weights[0] = 1.0;
-    return result;
-}
-
-// Blends two rule results: weights of equal material ids add, the top three are kept and renormalised.
-// t weights a, 1 - t weights b.
-NATerrainRuleResult NAMergeRuleResults(NATerrainRuleResult a, NATerrainRuleResult b, float t)
-{
-    uint ids[NA_RULE_CANDIDATES];
-    float weights[NA_RULE_CANDIDATES];
-    for (uint z = 0; z < NA_RULE_CANDIDATES; z++) { ids[z] = 0; weights[z] = 0.0; }
-    uint count = 0;
-    [unroll]
-    for (uint i = 0; i < 3; i++)
-    {
-        NARuleAccumulate(ids, weights, count, a.materials[i], a.weights[i] * t);
-        NARuleAccumulate(ids, weights, count, b.materials[i], b.weights[i] * (1.0 - t));
-    }
-    NATerrainRuleResult result = NASelectTopThree(ids, weights, count);
-    result.dominantSlot = a.dominantSlot;
-    return result;
-}
-
 uint4 NALoadTileIDs(int2 cell)
 {
     return (uint4)round(LOAD_TEXTURE2D(_NATileIDs, clamp(cell, 0, (int)_NATileIDOrigin.w - 1)));
@@ -358,45 +304,12 @@ NATerrainRuleResult NAEvaluateRulePath(float3 absolutePosition, float3 n)
     float2 fieldUV = ((absoluteXZ - _NATileOrigin.xy) / _NATileOrigin.z + 0.5) / _NATileOrigin.w;
     NATerrainRuleFields fields = NADecodeRuleFields(SAMPLE_TEXTURE2D_LOD(_NATileFields, sampler_linear_clamp, fieldUV, 0));
 
-    // Region borders: two-scale domain warp, then the 2 x 2 ID texels around the warped position.
-    float2 warped = absoluteXZ + NA_BORDER_JITTER_SCALE * NARuleBorderJitter(absoluteXZ)
-        + NA_BORDER_WARP_METRES * (float2(NARuleValueNoise(absoluteXZ / NA_BORDER_WARP_CELL_METRES, 501u),
-                                           NARuleValueNoise(absoluteXZ / NA_BORDER_WARP_CELL_METRES, 502u)) - 0.5);
-    float2 grid = (warped - _NATileIDOrigin.xy) / _NATileIDOrigin.z;
+    float2 grid = (NARuleWarpedXZ(absoluteXZ) - _NATileIDOrigin.xy) / _NATileIDOrigin.z;
     int2 cell = (int2)floor(grid);
     float2 f = grid - cell;
     uint4 texel[4] = { NALoadTileIDs(cell), NALoadTileIDs(cell + int2(1, 0)), NALoadTileIDs(cell + int2(0, 1)), NALoadTileIDs(cell + int2(1, 1)) };
     float texelWeight[4] = { (1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y };
-
-    // A texel's identity is its region and rock entries; its summed weight is that of every texel sharing them.
-    float summed[4];
-    uint first = 0;
-    [unroll]
-    for (uint i = 0; i < 4; i++)
-    {
-        summed[i] = 0.0;
-        [unroll]
-        for (uint j = 0; j < 4; j++)
-            if (all(texel[j].xyz == texel[i].xyz)) summed[i] += texelWeight[j];
-        if (summed[i] > summed[first]) first = i;
-    }
-    int second = -1;
-    float secondWeight = 0.0;
-    [unroll]
-    for (uint k = 0; k < 4; k++)
-        if (any(texel[k].xyz != texel[first].xyz) && summed[k] > secondWeight) { second = (int)k; secondWeight = summed[k]; }
-
-    NATerrainRuleResult r = NAEvaluateTerrainRules(absolutePosition, n, fields, NADecodeRuleIDs(texel[first]), 3);
-    if (second >= 0)
-    {
-        float blend = smoothstep(NA_BORDER_BLEND_START, NA_BORDER_BLEND_END, summed[first]);
-        if (blend < 1.0)
-        {
-            NATerrainRuleResult other = NAEvaluateTerrainRules(absolutePosition, n, fields, NADecodeRuleIDs(texel[second]), 3);
-            r = NAMergeRuleResults(r, other, blend);
-        }
-    }
-    return r;
+    return NAEvaluateRegionBlend(absolutePosition, n, fields, texel, texelWeight);
 }
 
 NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)

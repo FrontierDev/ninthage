@@ -7,65 +7,6 @@ using UnityEngine.Experimental.Rendering;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
-    /// <summary>Slope, snow and ice settings for Auto-Paint, in degrees and metres.</summary>
-    internal struct AutoPaintSettings
-    {
-        private const string KEY_PREFIX = "NinthAge.TerrainTile.";
-
-        internal float SlopeThreshold, TalusThreshold, CliffThreshold, BlendWidth;
-        internal float TalusCurvatureMetres, SlopeBreakupDegrees;
-        internal float SnowElevation, SnowHeightBlend, SnowSlopeLimit, SnowSlopeBlend;
-        internal float IceElevation, IceHeightBlend, IceSlopeLimit, IceSlopeBlend;
-
-        internal static AutoPaintSettings Default => new()
-        {
-            SlopeThreshold = 15f, TalusThreshold = 25f, CliffThreshold = 40f, BlendWidth = 5f,
-            TalusCurvatureMetres = 0.25f, SlopeBreakupDegrees = 10f,
-            SnowElevation = 800f, SnowHeightBlend = 30f, SnowSlopeLimit = 35f, SnowSlopeBlend = 5f,
-            IceElevation = 1200f, IceHeightBlend = 30f, IceSlopeLimit = 20f, IceSlopeBlend = 5f
-        };
-
-        internal static AutoPaintSettings Load()
-        {
-            var d = Default;
-            return new AutoPaintSettings
-            {
-                SlopeThreshold = EditorPrefs.GetFloat(KEY_PREFIX + "SlopeThreshold", d.SlopeThreshold),
-                TalusThreshold = EditorPrefs.GetFloat(KEY_PREFIX + "TalusThreshold", d.TalusThreshold),
-                CliffThreshold = EditorPrefs.GetFloat(KEY_PREFIX + "CliffThreshold", d.CliffThreshold),
-                BlendWidth = EditorPrefs.GetFloat(KEY_PREFIX + "BlendWidth", d.BlendWidth),
-                TalusCurvatureMetres = EditorPrefs.GetFloat(KEY_PREFIX + "TalusCurvatureMetres", d.TalusCurvatureMetres),
-                SlopeBreakupDegrees = EditorPrefs.GetFloat(KEY_PREFIX + "SlopeBreakupDegrees", d.SlopeBreakupDegrees),
-                SnowElevation = EditorPrefs.GetFloat(KEY_PREFIX + "SnowElevation", d.SnowElevation),
-                SnowHeightBlend = EditorPrefs.GetFloat(KEY_PREFIX + "SnowHeightBlend", d.SnowHeightBlend),
-                SnowSlopeLimit = EditorPrefs.GetFloat(KEY_PREFIX + "SnowSlopeLimit", d.SnowSlopeLimit),
-                SnowSlopeBlend = EditorPrefs.GetFloat(KEY_PREFIX + "SnowSlopeBlend", d.SnowSlopeBlend),
-                IceElevation = EditorPrefs.GetFloat(KEY_PREFIX + "IceElevation", d.IceElevation),
-                IceHeightBlend = EditorPrefs.GetFloat(KEY_PREFIX + "IceHeightBlend", d.IceHeightBlend),
-                IceSlopeLimit = EditorPrefs.GetFloat(KEY_PREFIX + "IceSlopeLimit", d.IceSlopeLimit),
-                IceSlopeBlend = EditorPrefs.GetFloat(KEY_PREFIX + "IceSlopeBlend", d.IceSlopeBlend)
-            };
-        }
-
-        internal void Save()
-        {
-            EditorPrefs.SetFloat(KEY_PREFIX + "SlopeThreshold", SlopeThreshold);
-            EditorPrefs.SetFloat(KEY_PREFIX + "TalusThreshold", TalusThreshold);
-            EditorPrefs.SetFloat(KEY_PREFIX + "CliffThreshold", CliffThreshold);
-            EditorPrefs.SetFloat(KEY_PREFIX + "BlendWidth", BlendWidth);
-            EditorPrefs.SetFloat(KEY_PREFIX + "TalusCurvatureMetres", TalusCurvatureMetres);
-            EditorPrefs.SetFloat(KEY_PREFIX + "SlopeBreakupDegrees", SlopeBreakupDegrees);
-            EditorPrefs.SetFloat(KEY_PREFIX + "SnowElevation", SnowElevation);
-            EditorPrefs.SetFloat(KEY_PREFIX + "SnowHeightBlend", SnowHeightBlend);
-            EditorPrefs.SetFloat(KEY_PREFIX + "SnowSlopeLimit", SnowSlopeLimit);
-            EditorPrefs.SetFloat(KEY_PREFIX + "SnowSlopeBlend", SnowSlopeBlend);
-            EditorPrefs.SetFloat(KEY_PREFIX + "IceElevation", IceElevation);
-            EditorPrefs.SetFloat(KEY_PREFIX + "IceHeightBlend", IceHeightBlend);
-            EditorPrefs.SetFloat(KEY_PREFIX + "IceSlopeLimit", IceSlopeLimit);
-            EditorPrefs.SetFloat(KEY_PREFIX + "IceSlopeBlend", IceSlopeBlend);
-        }
-    }
-
     /// <summary>Paints a terrain tile's control map (material ids and weights) from its 1 m heightmap.</summary>
     internal static class TerrainTileAutoPainter
     {
@@ -85,14 +26,15 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>Whether the tile has a control map; without one it draws from the rules.</summary>
         internal static bool IsPainted(Terrain terrain) => TerrainTileMaps.TryGetControl(terrain.terrainData, out _, out _);
 
-        internal static void PaintTile(Terrain terrain, AutoPaintSettings settings, ComputeShader shader)
+        internal static void PaintTile(Terrain terrain, ComputeShader shader)
         {
             var paint = terrain.GetComponent<TerrainTilePaint>();
             if (paint == null) throw new InvalidOperationException(NOT_EXPORTED);
             var serialized = new SerializedObject(paint);
             var tables = serialized.FindProperty("_tables").objectReferenceValue as TerrainPaintTables;
             var ids = serialized.FindProperty("_ids").objectReferenceValue as Texture2D;
-            if (tables == null || ids == null) throw new InvalidOperationException(NOT_EXPORTED);
+            var fields = serialized.FindProperty("_fields").objectReferenceValue as Texture2D;
+            if (tables == null || ids == null || fields == null) throw new InvalidOperationException(NOT_EXPORTED);
             var idOrigin = serialized.FindProperty("_idOrigin").vector4Value;
             var origin = serialized.FindProperty("_origin").vector4Value;
 
@@ -113,11 +55,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 shader.SetBuffer(kernel, "_Heights", heightBuffer);
                 shader.SetBuffer(kernel, "_NATerrainRegionTable", regionBuffer);
                 shader.SetBuffer(kernel, "_NATerrainRockTable", rockBuffer);
-                shader.SetVector("_NATerrainRules4", tables.Rules[4]);
+                for (var rule = 0; rule < TerrainPaintTables.RULE_VECTORS; rule++) shader.SetVector("_NATerrainRules" + rule, tables.Rules[rule]);
                 shader.SetTexture(kernel, "_TileIDs", ids);
                 shader.SetVector("_TileIDOrigin", idOrigin);
                 shader.SetVector("_TileOrigin", new Vector4(origin.x, origin.y, 0f, 0f));
-                SetSettings(shader, settings);
+                shader.SetTexture(kernel, "_TileFields", fields);
+                shader.SetVector("_TileFieldOrigin", origin);
                 shader.SetTexture(kernel, "_Control", controlTarget);
                 shader.SetTexture(kernel, "_Weights", weightsTarget);
                 shader.Dispatch(kernel, GROUPS, GROUPS, 1);
@@ -152,7 +95,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         /// <summary>Paints every terrain with one cancelable progress bar; returns how many were painted.</summary>
-        internal static int PaintTiles(IReadOnlyList<Terrain> terrains, AutoPaintSettings settings, ComputeShader shader)
+        internal static int PaintTiles(IReadOnlyList<Terrain> terrains, ComputeShader shader)
         {
             var painted = 0;
             try
@@ -160,7 +103,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 foreach (var terrain in terrains)
                 {
                     if (EditorUtility.DisplayCancelableProgressBar("Auto-Paint Terrain", terrain.name, (float)painted / terrains.Count)) break;
-                    PaintTile(terrain, settings, shader);
+                    PaintTile(terrain, shader);
                     painted++;
                 }
             }
@@ -193,24 +136,6 @@ namespace Game.Editor.WorldEditorV2.Data
             var target = new RenderTexture(TILE_SIDE, TILE_SIDE, 0, GraphicsFormat.R8G8B8A8_UNorm) { enableRandomWrite = true };
             target.Create();
             return target;
-        }
-
-        private static void SetSettings(ComputeShader shader, AutoPaintSettings s)
-        {
-            shader.SetFloat("_SlopeThreshold", s.SlopeThreshold);
-            shader.SetFloat("_TalusThreshold", s.TalusThreshold);
-            shader.SetFloat("_CliffThreshold", s.CliffThreshold);
-            shader.SetFloat("_BlendWidth", s.BlendWidth);
-            shader.SetFloat("_TalusCurvatureMetres", s.TalusCurvatureMetres);
-            shader.SetFloat("_SnowElevation", s.SnowElevation);
-            shader.SetFloat("_SnowHeightBlend", s.SnowHeightBlend);
-            shader.SetFloat("_SnowSlopeLimit", s.SnowSlopeLimit);
-            shader.SetFloat("_SnowSlopeBlend", s.SnowSlopeBlend);
-            shader.SetFloat("_IceElevation", s.IceElevation);
-            shader.SetFloat("_IceHeightBlend", s.IceHeightBlend);
-            shader.SetFloat("_IceSlopeLimit", s.IceSlopeLimit);
-            shader.SetFloat("_IceSlopeBlend", s.IceSlopeBlend);
-            shader.SetFloat("_SlopeBreakupDegrees", s.SlopeBreakupDegrees);
         }
 
         // Reads the render target back into the scratch texture, then into the control sub-asset.
