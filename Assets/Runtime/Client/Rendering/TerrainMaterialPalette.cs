@@ -7,14 +7,18 @@ namespace Game.Client.Rendering
     public struct TerrainMaterialProperties
     {
         [SerializeField] private float _tileSize, _normalStrength, _metallic, _heightContrast, _tintVariation;
+        [SerializeField] private float _edgeWidth, _scatter;
 
-        public TerrainMaterialProperties(float tileSize, float normalStrength, float metallic, float heightContrast, float tintVariation)
+        public TerrainMaterialProperties(float tileSize, float normalStrength, float metallic, float heightContrast, float tintVariation,
+                                         float edgeWidth, float scatter)
         {
             _tileSize = tileSize;
             _normalStrength = normalStrength;
             _metallic = metallic;
             _heightContrast = heightContrast;
             _tintVariation = tintVariation;
+            _edgeWidth = edgeWidth;
+            _scatter = scatter;
         }
 
         public float TileSize => _tileSize;
@@ -22,6 +26,10 @@ namespace Game.Client.Rendering
         public float Metallic => _metallic;
         public float HeightContrast => _heightContrast;
         public float TintVariation => _tintVariation;
+        /// <summary>Blend-score distance over which this material fades out next to a stronger one.</summary>
+        public float EdgeWidth => _edgeWidth;
+        /// <summary>Strength of the clumped noise added to this material's blend score; 0 for no scatter.</summary>
+        public float Scatter => _scatter;
     }
 
     /// <summary>

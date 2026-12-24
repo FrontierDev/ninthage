@@ -12,7 +12,7 @@ TEXTURE2D_ARRAY(_NATerrainAlbedoHeight);     // albedo RGB (sRGB), height A
 TEXTURE2D_ARRAY(_NATerrainNormalSurface);    // normal X R, normal Y G, smoothness B, AO A (linear)
 SAMPLER(sampler_NATerrainAlbedoHeight);
 SAMPLER(sampler_NATerrainNormalSurface);
-StructuredBuffer<float4> _NATerrainMaterialProps;   // [2m] = (1 / tileSize, normalStrength, metallic, heightContrast), [2m + 1] = (tintVariation, 0, 0, 0)
+StructuredBuffer<float4> _NATerrainMaterialProps;   // [2m] = (1 / tileSize, normalStrength, metallic, heightContrast), [2m + 1] = (tintVariation, edgeWidth, scatter, 0)
 float4 _NAWorldOffset;                       // the floating origin: absolute position = positionWS + xyz
 
 // Per tile, in the terrain's splat MaterialPropertyBlock.
@@ -45,8 +45,11 @@ float4 _NATileControlParams;                 // tile min X, tile min Z, texel sp
 #define NA_STOCHASTIC_END_METRES 65.0
 #define NA_SIDE_COS_FULL 0.573576436    // cos 55 degrees
 #define NA_SIDE_COS_NONE 0.866025404    // cos 30 degrees
-#define NA_SIDE_FADE_START_METRES 40.0
-#define NA_SIDE_FADE_END_METRES 80.0
+
+// Transitions between materials (edge widths and scatter strengths come from the palette, per material).
+#define NA_MIN_EDGE_WIDTH 0.01          // guards palettes built before transition styles existed
+#define NA_SCATTER_CLUMP_METRES 1.5     // patch size of Scatter materials
+#define NA_SCATTER_GRAIN_METRES 0.35    // pebble-scale break-up inside the patches
 
 struct NAStochasticPatch
 {
@@ -188,6 +191,13 @@ float4 NASampleAlbedoHeight(float2 uv, uint id, float2 dx, float2 dy, NAStochast
 {
     return NASampleArrayStochastic(TEXTURE2D_ARRAY_ARGS(_NATerrainAlbedoHeight, sampler_NATerrainAlbedoHeight),
         uv, id, dx, dy, patch, strength);
+}
+
+// Clumped noise for Scatter materials, 0..1: pebble-scale grain over patch-scale clumps, different for every material.
+float NAScatterNoise(float2 absoluteXZ, uint id)
+{
+    return saturate(0.55 * NARuleValueNoise(absoluteXZ / NA_SCATTER_CLUMP_METRES, 700u + id)
+        + 0.45 * NARuleValueNoise(absoluteXZ / NA_SCATTER_GRAIN_METRES, 800u + id));
 }
 
 // One material: a top projection and, on steep near slopes, one side projection. Gradients are explicit, so the samples are
@@ -339,8 +349,7 @@ NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
     setup.dpdx = dpdx;
     setup.dpdy = dpdy;
     setup.sideIsX = abs(n.x) > abs(n.z);
-    setup.sideWeight = (1.0 - smoothstep(NA_SIDE_COS_FULL, NA_SIDE_COS_NONE, abs(n.y)))
-        * (1.0 - smoothstep(NA_SIDE_FADE_START_METRES, NA_SIDE_FADE_END_METRES, cameraDistance));
+    setup.sideWeight = 1.0 - smoothstep(NA_SIDE_COS_FULL, NA_SIDE_COS_NONE, abs(n.y));
     setup.far = smoothstep(NA_FAR_START_METRES, NA_FAR_END_METRES, cameraDistance);
     setup.stochastic = 1.0 - smoothstep(NA_STOCHASTIC_START_METRES, NA_STOCHASTIC_END_METRES, cameraDistance);
     setup.topPatch = (NAStochasticPatch)0;
@@ -351,17 +360,23 @@ NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
         if (setup.sideWeight > 0.0) setup.sidePatch = NAGetStochasticPatch(setup.sideIsX ? absolutePosition.zy : absolutePosition.xy);
     }
 
-    // Height blend over the used materials, or plain rule weights when only the normal is needed.
+    // Blend score per used material: rule weight, plus height map x height contrast, plus clumped noise x scatter.
+    // The highest score covers the pixel; another material shows only within the narrower of the two edge widths.
+    // Without full (DepthNormals) only the normals are needed, so the plain rule weights are used.
     NATerrainLayer layers[3];
-    float blend[3];
-    float best = -1e9;
+    float score[3], width[3];
+    float best = -1e9, bestWidth = 1.0;
     [unroll]
     for (uint m = 0; m < 3; m++)
     {
         bool used = r.weights[m] > 0.01;
-        layers[m] = NASampleTerrainLayer(used ? r.materials[m] : (uint)NA_RULE_MISSING, input.positionWS, absoluteXZ, n, setup, full);
-        blend[m] = used ? (full ? r.weights[m] + layers[m].height * layers[m].heightContrast : r.weights[m]) : -1e9;
-        best = max(best, blend[m]);
+        uint id = used ? r.materials[m] : (uint)NA_RULE_MISSING;
+        layers[m] = NASampleTerrainLayer(id, input.positionWS, absoluteXZ, n, setup, full);
+        float4 transition = _NATerrainMaterialProps[2 * (used ? id : 0u) + 1];
+        width[m] = max(transition.y, NA_MIN_EDGE_WIDTH);
+        float scatter = transition.z * (NAScatterNoise(absoluteXZ, id) - 0.5);
+        score[m] = used ? (full ? r.weights[m] + layers[m].height * layers[m].heightContrast + scatter : r.weights[m]) : -1e9;
+        if (score[m] > best) { best = score[m]; bestWidth = width[m]; }
     }
 
     float3 albedo = 0.0, normal = 0.0;
@@ -369,7 +384,8 @@ NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
     [unroll]
     for (uint q = 0; q < 3; q++)
     {
-        float w = blend[q] > -1e8 ? (full ? max(blend[q] - best + 0.2, 0.0) : blend[q]) : 0.0;
+        float edge = min(width[q], bestWidth);
+        float w = score[q] > -1e8 ? (full ? saturate((score[q] - best + edge) / edge) : score[q]) : 0.0;
         albedo += w * layers[q].albedo;
         normal += w * layers[q].normalWS;
         metallic += w * layers[q].metallic;

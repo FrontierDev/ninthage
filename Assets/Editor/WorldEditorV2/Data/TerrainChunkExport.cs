@@ -26,7 +26,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const int HEIGHTMAP_RESOLUTION = 257;
         internal const int CHUNK_METRES = 256;
         internal const int HEIGHT_MARGIN_METRES = 32;
-        internal const int EXPORT_VERSION = 1;
+        internal const int EXPORT_VERSION = 2;
         internal const string ADDRESSABLE_GROUP = "World_Scenes";
         internal const string TERRAIN_OBJECT_NAME = "Terrain";
         internal const int GROUPING_ID = 1;
@@ -86,7 +86,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly ResampledHeightfields _grid;
         private readonly PaintInputs _paint;
         private readonly Vector2Int _minChunk;
-        private readonly int _spacing, _n, _m;
+        private readonly int _spacing, _n, _m, _k;   // _k: margin cells read on each side of the tile
+        private readonly TerrainDetailSettings _detail;
         private readonly Manifest _manifest;
         private readonly Dictionary<(int, int), Entry> _entries = new();
         private readonly float[] _elevation, _margin;
@@ -108,7 +109,10 @@ namespace Game.Editor.WorldEditorV2.Data
             _minChunk = grid.Definition.MinChunk;
             _spacing = grid.Spacing;
             _n = CHUNK_METRES / _spacing;
-            _m = _n + 4;
+            // Enough margin cells for the Catmull-Rom stencil around the tile plus the detail pass's MARGIN metres.
+            _k = (TerrainTileDetail.MARGIN + _spacing - 1) / _spacing + 1;
+            _m = _n + 2 * _k + 2;
+            _detail = TerrainDetailSettings.Load();
             TilesX = (grid.Width - 1) / _n;
             TilesZ = (grid.Depth - 1) / _n;
             _elevation = new float[_m * _m];
@@ -413,7 +417,7 @@ namespace Game.Editor.WorldEditorV2.Data
         // Reads the tile's samples with a clamped margin into _margin; returns true when the tile is open sea.
         private bool Prepare(int tx, int tz)
         {
-            int bx0 = tx * _n - 1, bz0 = tz * _n - 1;
+            int bx0 = tx * _n - _k, bz0 = tz * _n - _k;
             int rx0 = Math.Max(0, bx0), rz0 = Math.Max(0, bz0);
             int rx1 = Math.Min(_grid.Width - 1, bx0 + _m - 1), rz1 = Math.Min(_grid.Depth - 1, bz0 + _m - 1);
             int rw = rx1 - rx0 + 1, rd = rz1 - rz0 + 1;
@@ -426,7 +430,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var i = row + Math.Clamp(bx0 + b, 0, _grid.Width - 1) - rx0;
                     _margin[a * _m + b] = _elevation[i];
-                    if (a >= 1 && a <= _n + 1 && b >= 1 && b <= _n + 1 && _types[i] != CoastlineConditionedFields.OCEAN) ocean = false;
+                    if (a >= _k && a <= _k + _n && b >= _k && b <= _k + _n && _types[i] != CoastlineConditionedFields.OCEAN) ocean = false;
                 }
             }
             return ocean;
@@ -439,6 +443,7 @@ namespace Game.Editor.WorldEditorV2.Data
             sha.AppendData(BitConverter.GetBytes(_spacing));
             sha.AppendData(BitConverter.GetBytes(HeightMin));
             sha.AppendData(BitConverter.GetBytes(HeightMax));
+            _detail.AppendTo(sha);
             Buffer.BlockCopy(_margin, 0, _marginBytes, 0, _marginBytes.Length);
             sha.AppendData(_marginBytes);
             return Hex(sha.GetHashAndReset());
@@ -453,33 +458,50 @@ namespace Game.Editor.WorldEditorV2.Data
             return Hex(sha.ComputeHash(_heightsBytes));
         }
 
-        // Separable Catmull-Rom of the margin samples, normalised to the shared height range; heights[row = Z, column = X].
-        private float[,] Heights()
+        // The smooth field (separable Catmull-Rom of the margin samples at 1 m) over the tile plus the detail margin, then the
+        // cliff detail pass, then the tile's own samples normalised to the shared height range; heights[row = Z, column = X].
+        private float[,] Heights(int x, int y)
         {
             const int R = HEIGHTMAP_RESOLUTION;
-            var rows = new float[_m * R];
+            const int E = TerrainTileDetail.MARGIN;
+            const int side = R + 2 * E;
+            var rows = new float[_m * side];
             for (var a = 0; a < _m; a++)
-                for (var j = 0; j < R; j++)
+                for (var j = 0; j < side; j++)
                 {
-                    var i0 = j / _spacing + 1;
-                    var t = j % _spacing / (float)_spacing;
+                    Locate(j - E, out var i0, out var t);
                     var o = a * _m + i0;
-                    rows[a * R + j] = t == 0f ? _margin[o] : CatmullRom(_margin[o - 1], _margin[o], _margin[o + 1], _margin[o + 2], t);
+                    rows[a * side + j] = t == 0f ? _margin[o] : CatmullRom(_margin[o - 1], _margin[o], _margin[o + 1], _margin[o + 2], t);
                 }
+            var field = new float[side * side];
+            for (var k = 0; k < side; k++)
+            {
+                Locate(k - E, out var a0, out var t);
+                for (var j = 0; j < side; j++)
+                    field[k * side + j] = t == 0f ? rows[a0 * side + j]
+                        : CatmullRom(rows[(a0 - 1) * side + j], rows[a0 * side + j], rows[(a0 + 1) * side + j], rows[(a0 + 2) * side + j], t);
+            }
+
+            if (_detail.Enabled)
+            {
+                int originX = x * CHUNK_METRES - CHUNK_METRES / 2 - E, originZ = y * CHUNK_METRES - CHUNK_METRES / 2 - E;
+                field = TerrainTileDetail.Apply(field, side, originX, originZ, _detail);
+            }
+
             var range = HeightMax - HeightMin;
             var heights = new float[R, R];
             for (var k = 0; k < R; k++)
-            {
-                var a0 = k / _spacing + 1;
-                var t = k % _spacing / (float)_spacing;
                 for (var j = 0; j < R; j++)
-                {
-                    var v = t == 0f ? rows[a0 * R + j]
-                        : CatmullRom(rows[(a0 - 1) * R + j], rows[a0 * R + j], rows[(a0 + 1) * R + j], rows[(a0 + 2) * R + j], t);
-                    heights[k, j] = (v - HeightMin) / range;
-                }
-            }
+                    heights[k, j] = Mathf.Clamp01((field[(k + E) * side + j + E] - HeightMin) / range);
             return heights;
+        }
+
+        // The margin index and Catmull-Rom fraction of a 1 m sample, metre metres from the tile's min edge (may be negative).
+        private void Locate(int metre, out int index, out float t)
+        {
+            var g = metre + _k * _spacing;   // at least _spacing, so the stencil's first index is never negative
+            index = g / _spacing;
+            t = g % _spacing / (float)_spacing;
         }
 
         private static float CatmullRom(float p0, float p1, float p2, float p3, float t)
@@ -511,7 +533,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 data.alphamapResolution = 16;
                 data.baseMapResolution = 16;
                 data.terrainLayers = Array.Empty<TerrainLayer>();
-                data.SetHeights(0, 0, Heights());
+                data.SetHeights(0, 0, Heights(x, y));
                 EditorUtility.SetDirty(data);
                 EntryFor(x, y).heightsHash = HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION));
             }

@@ -14,7 +14,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private const int PACK_SIZE = 1024;
 
         private SerializedProperty _albedo, _normal, _normalConvention, _surface, _surfaceKind, _occlusion, _height;
-        private SerializedProperty _tileSize, _normalStrength, _smoothness, _metallic, _heightContrast, _tintVariation;
+        private SerializedProperty _tileSize, _normalStrength, _smoothness, _metallic, _heightContrast, _tintVariation, _transition;
 
         private void OnEnable()
         {
@@ -31,6 +31,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _metallic = serializedObject.FindProperty("_metallic");
             _heightContrast = serializedObject.FindProperty("_heightContrast");
             _tintVariation = serializedObject.FindProperty("_tintVariation");
+            _transition = serializedObject.FindProperty("_transition");
         }
 
         public override void OnInspectorGUI()
@@ -52,6 +53,8 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.PropertyField(_metallic, new GUIContent("Metallic"));
             EditorGUILayout.PropertyField(_heightContrast, new GUIContent("Height blend contrast"));
             EditorGUILayout.PropertyField(_tintVariation, new GUIContent("Tint variation"));
+            EditorGUILayout.PropertyField(_transition, new GUIContent("Transition",
+                "How this material meets its neighbours. Soft: smooth blend (grass, dirt). Sharp: crisp edge broken up by the height maps (rock). Scatter: clumped patches (scree, gravel)."));
             serializedObject.ApplyModifiedProperties();
 
             EditorGUILayout.Space();

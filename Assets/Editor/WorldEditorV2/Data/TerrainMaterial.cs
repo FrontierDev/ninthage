@@ -12,6 +12,9 @@ namespace Game.Editor.WorldEditorV2.Data
         internal enum NormalConvention : byte { OpenGL = 0, DirectX = 1 }
         internal enum SurfaceMapKind : byte { Roughness = 0, Smoothness = 1 }
 
+        /// <summary>How this material meets its neighbours: a smooth blend, a crisp height-broken edge, or scattered patches.</summary>
+        internal enum TransitionStyle : byte { Soft = 0, Sharp = 1, Scatter = 2 }
+
         [SerializeField] private Texture2D _albedo;          // required; RGB used, alpha ignored
         [SerializeField] private Texture2D _normal;          // optional
         [SerializeField] private NormalConvention _normalConvention = NormalConvention.OpenGL;
@@ -25,6 +28,7 @@ namespace Game.Editor.WorldEditorV2.Data
         [SerializeField, Range(0f, 1f)] private float _metallic = 0f;
         [SerializeField, Range(0f, 1f)] private float _heightContrast = 0.5f;     // sharpness of height blending
         [SerializeField, Range(0f, 1f)] private float _tintVariation = 0.1f;      // strength of world-noise colour drift
+        [SerializeField] private TransitionStyle _transition = TransitionStyle.Soft;   // how this material meets its neighbours
 
         internal Texture2D Albedo => _albedo;
         internal Texture2D Normal => _normal;
@@ -39,6 +43,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal float Metallic => _metallic;
         internal float HeightContrast => _heightContrast;
         internal float TintVariation => _tintVariation;
+        internal TransitionStyle Transition => _transition;
 
 #if UNITY_EDITOR
         // Sets only the map fields; every value keeps its current value.

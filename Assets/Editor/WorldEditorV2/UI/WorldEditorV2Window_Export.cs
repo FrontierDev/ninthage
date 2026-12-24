@@ -21,6 +21,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private int _exportSize = 1;
         private Vector2Int _exportCentre;
         private bool _exportCentreSet, _exportOverwrite, _exportAutoPaint = true;
+        private TerrainDetailSettings? _exportDetail;
         private TerrainChunkExport.Counts? _exportCounts;
         private string _exportError, _exportResult;
         private float _exportHeightMin, _exportHeightMax;
@@ -216,7 +217,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 DrawInspectorMetric("Paint data", _exportPaintStatus);
                 if (_exportCountsPaintKey != _exportPaintKey && _exportSize != EXPORT_WHOLE_WORLD) QueueExportCounts();
 
-                DrawInspectorHeading("2. Export");
+                DrawCliffDetailControls();
+
+                DrawInspectorHeading("3. Export");
                 _exportOverwrite = EditorGUILayout.ToggleLeft("Overwrite hand-edited tiles", _exportOverwrite, GUILayout.Width(_inspectorContentWidth));
                 using (new EditorGUI.DisabledScope(_exportPaint == null))
                     _exportAutoPaint = EditorGUILayout.ToggleLeft("Auto-Paint new tiles", _exportAutoPaint, GUILayout.Width(_inspectorContentWidth));
@@ -227,6 +230,31 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             if (!string.IsNullOrEmpty(_exportResult)) HydrologyCaption(_exportResult);
             if (!string.IsNullOrEmpty(_exportError)) EditorGUILayout.HelpBox(_exportError, MessageType.Error);
+        }
+
+        // Cliff detail settings: saved on change, and the counts refreshed because they change every tile's source hash.
+        private void DrawCliffDetailControls()
+        {
+            DrawInspectorHeading("2. Cliff detail");
+            HydrologyCaption("Adds rock ledges and roughness to steep ground, and scree aprons at cliff feet, in the exported 1 m heights.");
+            var detail = _exportDetail ??= TerrainDetailSettings.Load();
+            EditorGUI.BeginChangeCheck();
+            detail.Enabled = EditorGUILayout.ToggleLeft("Add cliff detail", detail.Enabled, GUILayout.Width(_inspectorContentWidth));
+            using (new EditorGUI.DisabledScope(!detail.Enabled))
+            {
+                detail.CliffSlopeStart = HydrologySlider("Cliff starts (°)", detail.CliffSlopeStart, 20f, 70f);
+                detail.CliffSlopeFull = HydrologySlider("Full cliff (°)", detail.CliffSlopeFull, 21f, 80f);
+                detail.StrataHeight = HydrologySlider("Ledge spacing (m)", detail.StrataHeight, 2f, 16f);
+                detail.StrataStrength = HydrologySlider("Ledge strength", detail.StrataStrength, 0f, 1f);
+                detail.RockRoughness = HydrologySlider("Rock roughness (m)", detail.RockRoughness, 0f, 4f);
+                detail.ApronHeight = HydrologySlider("Scree apron height (m)", detail.ApronHeight, 0f, 12f);
+                detail.ApronAngle = HydrologySlider("Scree angle (°)", detail.ApronAngle, 28f, 40f);
+            }
+            if (!EditorGUI.EndChangeCheck()) return;
+            detail.CliffSlopeFull = Mathf.Max(detail.CliffSlopeFull, detail.CliffSlopeStart + 1f);
+            detail.Save();
+            _exportDetail = detail;
+            QueueExportCounts();
         }
 
         private void DrawExportDiagnostics()

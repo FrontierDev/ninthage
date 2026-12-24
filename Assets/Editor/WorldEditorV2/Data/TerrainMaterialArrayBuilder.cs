@@ -64,7 +64,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     .Append(material.TintVariation.ToString("R", culture)).Append('|')
                     .Append(material.Smoothness.ToString("R", culture)).Append('|')   // packed into the surface channel without a surface map
                     .Append((int)material.NormalConventionKind).Append('|')
-                    .Append((int)material.SurfaceKind).Append('|');
+                    .Append((int)material.SurfaceKind).Append('|')
+                    .Append((int)material.Transition).Append('|');
                 foreach (var map in new[] { material.Albedo, material.Normal, material.Surface, material.Occlusion, material.Height })
                     text.Append(map == null ? "-" : AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(map)).ToString()).Append('|');
                 text.Append('\n');
@@ -76,6 +77,14 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var b in digest) hex.Append(b.ToString("x2"));
             return hex.ToString();
         }
+
+        // Edge width (blend-score units) and scatter strength for each transition style. Soft matches the original blend.
+        private static (float edgeWidth, float scatter) TransitionValues(TerrainMaterial.TransitionStyle style) => style switch
+        {
+            TerrainMaterial.TransitionStyle.Sharp => (0.04f, 0f),
+            TerrainMaterial.TransitionStyle.Scatter => (0.06f, 0.6f),
+            _ => (0.2f, 0f)
+        };
 
         internal static (TerrainMaterialPalette Palette, IReadOnlyList<Skipped> Skipped)
             Build(string sourceKey, IEnumerable<string> materialGuids)
@@ -102,8 +111,9 @@ namespace Game.Editor.WorldEditorV2.Data
                     var material = Load(packable[id]);
                     if (EditorUtility.DisplayCancelableProgressBar("Terrain material arrays", material.name, (float)id / packable.Count))
                         throw new OperationCanceledException();
+                    var (edgeWidth, scatter) = TransitionValues(material.Transition);
                     properties[id] = new TerrainMaterialProperties(material.TileSize, material.NormalStrength,
-                        material.Metallic, material.HeightContrast, material.TintVariation);
+                        material.Metallic, material.HeightContrast, material.TintVariation, edgeWidth, scatter);
                     Compose(material, decoder, out var ah, out var ns);
                     Place(albedoHeight, ah, id, columns, rows, width);
                     Place(normalSurface, ns, id, columns, rows, width);
