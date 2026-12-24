@@ -35,6 +35,8 @@ float4 _NATerrainRules4;  // SnowTemperatureC, VariantPatchMetres, RegionBorderM
 #define NA_RULE_LEDGE_SHADE_FULL 0.55
 #define NA_RULE_LEDGE_SLOPE_FROM 20.0        // ledges: ground flatter than this degrees, fading out by NA_RULE_LEDGE_SLOPE_TO
 #define NA_RULE_LEDGE_SLOPE_TO 30.0
+#define NA_RULE_REPOSE_FROM 36.0             // true slope (degrees) where loose scree and gravel start giving way
+#define NA_RULE_REPOSE_TO 42.0               // and where they are gone: steeper ground is bare rock
 
 struct NATerrainRuleFields
 {
@@ -222,6 +224,10 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
         * (1.0 - NARuleSS(NA_RULE_LEDGE_SLOPE_FROM, NA_RULE_LEDGE_SLOPE_TO, trueSlope));
     float onSlope = NARuleSS(r0.w - 5.0, r0.w, trueSlope) * (1.0 - NARuleSS(r1.x + 5.0, r1.x + 15.0, trueSlope));
     scree = max(scree, f.hasForm * max(max(hollow, chute) * onSlope, ledge)) * (1.0 - rock);
+    // Loose stone can't lie steeper than its angle of repose: past it, scree hands its share to bare rock.
+    float repose = NARuleSS(NA_RULE_REPOSE_FROM, NA_RULE_REPOSE_TO, trueSlope);
+    rock += scree * repose;
+    scree *= 1.0 - repose;
     float soil = saturate(1.0 - rock - scree);
 
     float logMud = log10(max(r2.z, 1e-6) * 1e6), logGravel = log10(max(r2.w, 1e-6) * 1e6);
@@ -230,7 +236,7 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
     float mud = (1.0 - NARuleSS(r2.y, r2.y + 2.0, s)) * mudFlow;
     float sand = max((1.0 - NARuleSS(0.75 * r3.y, r3.y, f.waterDistance)) * (1.0 - NARuleSS(8.0, 12.0, s)),
         NARuleSS(r3.z, r3.z + 0.2, f.deposition) * mudFlow);
-    float gravel = max(gravelFlow * NARuleSS(r3.x, r3.x + 2.0, s), f.ridge * NARuleSS(15.0, 25.0, s));
+    float gravel = max(gravelFlow * NARuleSS(r3.x, r3.x + 2.0, s), f.ridge * NARuleSS(15.0, 25.0, s)) * (1.0 - repose);
     float dirt = max(NARuleSS(r1.z, r1.w, s), NARuleSS(r2.x, r2.x + 0.5, -f.deposition));
     float cold = max(NARuleSS(r3.w - 50.0, r3.w + 50.0, positionWS.y), step(temperature, r4.x));
     float ice = cold * (1.0 - NARuleSS(5.0, 10.0, s)) * step(temperature, r4.x - 10.0);
