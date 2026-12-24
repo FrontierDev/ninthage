@@ -18,6 +18,8 @@ namespace Game.Client.Rendering
         private static readonly int CONTROL_PARAMS = Shader.PropertyToID("_NATileControlParams");
         private static readonly int FORM = Shader.PropertyToID("_NATileForm");
         private static readonly int FORM_PARAMS = Shader.PropertyToID("_NATileFormParams");
+        private static readonly int HEIGHT = Shader.PropertyToID("_NATileHeight");
+        private static readonly int HEIGHT_PARAMS = Shader.PropertyToID("_NATileHeightParams");
 
         [SerializeField] private Texture2D _fields;
         [SerializeField] private Texture2D _ids;
@@ -72,6 +74,14 @@ namespace Game.Client.Rendering
                 _block.SetVector(FORM_PARAMS, new Vector4(_origin.x, _origin.y, 1f, 257f));
             }
             else _block.SetVector(FORM_PARAMS, Vector4.zero);
+            // The cliff meshes find the ground at their foot from the terrain's heightmap.
+            var data = terrain.terrainData;
+            if (data != null && data.heightmapTexture != null)
+            {
+                _block.SetTexture(HEIGHT, data.heightmapTexture);
+                _block.SetVector(HEIGHT_PARAMS, new Vector4(terrain.transform.position.y, data.size.y, 1f, 0f));
+            }
+            else _block.SetVector(HEIGHT_PARAMS, Vector4.zero);
             terrain.SetSplatMaterialPropertyBlock(_block);
             if (_cliffs != null) _cliffs.SetPropertyBlock(_block);
         }

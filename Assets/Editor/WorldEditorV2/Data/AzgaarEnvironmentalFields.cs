@@ -130,8 +130,8 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         internal static string TerrainKey(string heightmap)
-            => WorldPipelineCheckpoints.HashFile(Path.Combine(Path.GetDirectoryName(heightmap), "world.json"))
-                + "-" + WorldPipelineCheckpoints.HashFile(heightmap);
+            => FileHashCache.Hash(Path.Combine(Path.GetDirectoryName(heightmap), "world.json"))
+                + "-" + FileHashCache.Hash(heightmap);
         internal static string StorePath(string key)
             => Path.GetFullPath(Path.Combine("WorldAuthoring", "EnvironmentalData", key + ".bin"));
         private static string Hex(byte[] bytes) => BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();

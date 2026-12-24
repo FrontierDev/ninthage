@@ -121,7 +121,7 @@ MonoBehaviour:
     _edgeWidth: 0.2
     _scatter: 0
     _surfaceLevel: 0.04
-  - _tileSize: 4
+  - _tileSize: 2
     _normalStrength: 1
     _metallic: 0
     _heightContrast: 0.5
@@ -241,4 +241,4 @@ MonoBehaviour:
     _edgeWidth: 0.2
     _scatter: 0
     _surfaceLevel: 0.04
-  _contentHash: df5bc43ea0fd9b8a7553ebad13d2f8ffcd0b9c637d168e47a2212eaa7221559c
+  _contentHash: a06caa1e3a173a4252110322101e9dfa9323ab2142d8c84269842bb1dbc4fab8

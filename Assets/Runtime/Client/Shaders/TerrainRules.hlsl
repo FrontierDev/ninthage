@@ -44,6 +44,15 @@ float4 _NATerrainRules4;  // SnowTemperatureC, VariantPatchMetres, RegionBorderM
 #define NA_RULE_FRINGE_OUT_FROM 0.35         // scree weight where the fringe starts giving way to scree
 #define NA_RULE_FRINGE_OUT_TO 0.6            // and where it is gone
 #define NA_RULE_FRINGE_SHARE 0.7             // share of the remaining ground the fringe takes at full strength
+// Loose rock gathers along the foot of bare rock: a band of scree that starts a few degrees below the rock slope and runs
+// into the rock's own edge (the dirt fringe above then surrounds it). With a form map the band keeps to concave feet;
+// without one every rock edge gets it.
+#define NA_RULE_ROCKFOOT_DEGREES 6.0         // slope degrees below RockSlopeStart where the band starts
+#define NA_RULE_ROCKFOOT_OUT_FROM 0.4        // rock weight where the band starts giving way to rock
+#define NA_RULE_ROCKFOOT_OUT_TO 0.75         // and where it is gone
+#define NA_RULE_ROCKFOOT_SHARE 0.85          // share of the ground the band takes at full strength
+#define NA_RULE_FOOT_FROM 0.0                // metres of broad hollow (form map) where the band starts: planar slopes get none
+#define NA_RULE_FOOT_FULL 1.5                // and where it is full
 
 // Ground cover, read by Auto-Paint into the tile's cover map. Grass grows only where the biome's Grass slot clearly
 // shows and dies back before any rock or scree; stones lie where the geology's scree shows. Both follow the Texturing
@@ -245,6 +254,10 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
     float repose = NARuleSS(NA_RULE_REPOSE_FROM, NA_RULE_REPOSE_TO, trueSlope);
     rock += scree * repose;
     scree *= 1.0 - repose;
+    float foot = lerp(1.0, NARuleSS(NA_RULE_FOOT_FROM, NA_RULE_FOOT_FULL, -f.broadRelief), f.hasForm);
+    float rockFoot = NA_RULE_ROCKFOOT_SHARE * max(NARuleSS(r0.x - NA_RULE_ROCKFOOT_DEGREES, r0.x, s), rock)
+        * (1.0 - NARuleSS(NA_RULE_ROCKFOOT_OUT_FROM, NA_RULE_ROCKFOOT_OUT_TO, rock)) * foot;
+    scree = max(scree, rockFoot * (1.0 - rock));
     float soil = saturate(1.0 - rock - scree);
 
     float logMud = log10(max(r2.z, 1e-6) * 1e6), logGravel = log10(max(r2.w, 1e-6) * 1e6);

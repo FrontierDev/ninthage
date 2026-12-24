@@ -71,9 +71,9 @@ namespace Game.Editor.WorldEditorV2.Data
         internal WorldPipelineCheckpoints(string sourceDirectory, string maskName)
         {
             if (!BitConverter.IsLittleEndian) throw new PlatformNotSupportedException("Checkpoint storage requires little-endian.");
-            var key = HashText(HashFile(Path.Combine(sourceDirectory, "world.json")) + ":"
-                + HashFile(Path.Combine(sourceDirectory, "heightmap.f32")) + ":"
-                + HashFile(Path.Combine(sourceDirectory, maskName)));
+            var key = HashText(FileHashCache.Hash(Path.Combine(sourceDirectory, "world.json")) + ":"
+                + FileHashCache.Hash(Path.Combine(sourceDirectory, "heightmap.f32")) + ":"
+                + FileHashCache.Hash(Path.Combine(sourceDirectory, maskName)));
             _root = Path.GetFullPath(Path.Combine("Library", "WorldEditorV2", "Checkpoints", key));
             Directory.CreateDirectory(_root);
             _lease = new FileStream(Path.Combine(_root, "writer.lock"), FileMode.OpenOrCreate,
@@ -337,7 +337,12 @@ namespace Game.Editor.WorldEditorV2.Data
                     || length < 0 || length > MAX_DERIVED_BYTES || length > maximumBytes
                     || length != reader.BaseStream.Length - start)
                     throw new InvalidDataException("Invalid derived checkpoint header.");
-                var hash = TransferDerived(reader.BaseStream, null, "Verify derived checkpoint");
+                var stamp = FileHashCache.StampOf(path);
+                if (!FileHashCache.TryGet(path, "payload", stamp, out var hash))
+                {
+                    hash = TransferDerived(reader.BaseStream, null, "Verify derived checkpoint");
+                    FileHashCache.Put(path, "payload", stamp, hash);
+                }
                 if (!string.Equals(expected, hash, StringComparison.Ordinal))
                     throw new InvalidDataException("Derived checkpoint checksum mismatch.");
                 reader.BaseStream.Position = start;
@@ -424,7 +429,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         throw new InvalidDataException("Invalid checkpoint catalog entry.");
                     var path = Path.Combine(directory, name);
                     if ((i & 15) == 0) Progress("Verify " + name, i, count);
-                    if (!File.Exists(path) || new FileInfo(path).Length != length || HashFile(path) != hash)
+                    if (!File.Exists(path) || new FileInfo(path).Length != length || FileHashCache.Hash(path) != hash)
                         throw new InvalidDataException("Missing or damaged checkpoint file: " + name);
                 }
                 if (!names.Contains("state.bin") || Directory.GetFiles(directory).Length != count + 1
@@ -537,7 +542,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         checkMemory?.Invoke();
                         if (checkMemory == null) Progress("Seal " + Path.GetFileName(path), i, files.Length);
                     }
-                    writer.Write(Path.GetFileName(path)); writer.Write(new FileInfo(path).Length); writer.Write(HashFile(path));
+                    writer.Write(Path.GetFileName(path)); writer.Write(new FileInfo(path).Length); writer.Write(FileHashCache.Hash(path));
                 }
                 checkMemory?.Invoke();
             });

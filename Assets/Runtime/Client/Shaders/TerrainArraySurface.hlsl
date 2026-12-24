@@ -75,18 +75,7 @@ float4 _NATileFormParams;                    // tile min X, tile min Z, texel sp
 #define NA_FORM_WEATHER_AO 2.0          // extra power on texture AO at full weathering (2 = AO cubed)
 #define NA_FORM_WEATHER_ROUGHEN 0.5     // share of smoothness removed at full weathering
 
-// Close-range parallax relief and material surface levels.
-#define NA_PARALLAX_START_METRES 18.0   // full relief nearer than this
-#define NA_PARALLAX_END_METRES 30.0     // no relief beyond this
-#define NA_PARALLAX_DEPTH_PER_TILE 0.06 // relief depth per metre of a material's tile size (4 m tile: 0.24 m)
-#define NA_PARALLAX_DEPTH_MAX 0.4       // relief depth cap, metres
-#define NA_PARALLAX_MIN_STEPS 6         // march steps looking straight at the surface
-#define NA_PARALLAX_MAX_STEPS 16        // march steps at grazing angles
-#define NA_PARALLAX_MIN_VIEW 0.35       // cosine floor of the view angle, which caps the shift at grazing angles
-#define NA_PARALLAX_GRAZING_FADE 0.2    // relief fades out as the view cosine drops below this
-#define NA_PARALLAX_SHADOW_STEPS 4      // self-shadow steps towards the sun
-#define NA_PARALLAX_SHADOW_SOFT 0.03    // metres of blocking relief for a full shadow
-#define NA_PARALLAX_SHADOW_STRENGTH 0.55 // share of colour lost in full relief shadow
+// Material surface levels: higher materials overlap lower ones at their edges.
 #define NA_LEVEL_SCORE 2.0              // blend score per metre of surface level: higher materials overlap lower ones
 #define NA_LEVEL_EDGE_SHARPEN 1.0       // blend edge width kept between materials whose levels differ (1 = the materials' own soft edges)
 #define NA_LEVEL_STEP 0.04              // level difference (m) that counts as a full step
@@ -160,7 +149,6 @@ struct NAProjectionSetup
     float  stochastic;            // anti-tiling strength, 1 near and 0 beyond 65 m
     NAStochasticPatch topPatch;
     NAStochasticPatch sidePatch;
-    float3 shift;                 // close-range parallax shift, world metres (each projection uses its own plane of it)
 };
 
 struct NATerrainLayer
@@ -275,7 +263,7 @@ NATerrainLayer NASampleTerrainLayer(uint id, float3 positionWS, float2 absoluteX
     [branch]
     if (topWeight > 0.0)
     {
-        float2 topUV = (p.xz + s.shift.xz) * t;
+        float2 topUV = p.xz * t;
         float2 topDX = s.dpdx.xz * t, topDY = s.dpdy.xz * t;
         float4 normalSurfaceTop = NASampleNormalSurface(topUV, id, topDX, topDY, s.topPatch, s.stochastic);
         normal = topWeight * NAWhiteoutY(NAUnpackArrayNormal(normalSurfaceTop, normalStrength), n);
@@ -297,8 +285,7 @@ NATerrainLayer NASampleTerrainLayer(uint id, float3 positionWS, float2 absoluteX
     [branch]
     if (s.sideWeight > 0.0)
     {
-        float3 ps = p + s.shift;
-        float2 sideUV = (s.sideIsX ? ps.zy : ps.xy) * t;
+        float2 sideUV = (s.sideIsX ? p.zy : p.xy) * t;
         float2 sideDX = (s.sideIsX ? s.dpdx.zy : s.dpdx.xy) * t, sideDY = (s.sideIsX ? s.dpdy.zy : s.dpdy.xy) * t;
         float4 normalSurfaceSide = NASampleNormalSurface(sideUV, id, sideDX, sideDY, s.sidePatch, s.stochastic);
         float3 sideNormal = NAUnpackArrayNormal(normalSurfaceSide, normalStrength);
@@ -316,120 +303,6 @@ NATerrainLayer NASampleTerrainLayer(uint id, float3 positionWS, float2 absoluteX
     layer.height = albedoHeight.a;
     layer.albedo = albedoHeight.rgb * (1.0 + (NARuleValueNoise(absoluteXZ / 24.0, 300u + id) - 0.5) * 2.0 * tintVariation);
     return layer;
-}
-
-// One material's relief depth in metres (height map white to black): proportional to its tile size, so big stones get
-// deep relief and fine grass shallow relief.
-float NAParallaxDepth(uint id)
-{
-    return min(NA_PARALLAX_DEPTH_PER_TILE / _NATerrainMaterialProps[2 * id].x, NA_PARALLAX_DEPTH_MAX);
-}
-
-// The mixed relief surface at a world shift from the pixel, in metres relative to level 0: each used material's height
-// map below its surface level, weighted by its rule weight. It reads the top and side projections with the same weights,
-// gradients and anti-tiling as the shading, each at the shift projected onto its own plane.
-float NAParallaxSurface(NATerrainRuleResult r, float3 positionWS, float3 shift, NAProjectionSetup s)
-{
-    float z = 0.0, sum = 0.0;
-    float topWeight = 1.0 - s.sideWeight;
-    [unroll]
-    for (uint m = 0; m < 3; m++)
-    {
-        if (r.weights[m] <= 0.01 || r.materials[m] == NA_RULE_MISSING) continue;
-        uint id = r.materials[m];
-        float t = _NATerrainMaterialProps[2 * id].x;
-        float tileSize = 1.0 / t;
-        float3 p = positionWS + shift + float3(fmod(_NAWorldOffset.x, tileSize), 0.0, fmod(_NAWorldOffset.z, tileSize));
-        float height = 0.0;
-        [branch]
-        if (topWeight > 0.0)
-            height = topWeight * NASampleAlbedoHeight(p.xz * t, id, s.dpdx.xz * t, s.dpdy.xz * t, s.topPatch, s.stochastic).a;
-        [branch]
-        if (s.sideWeight > 0.0)
-        {
-            float2 sideUV = (s.sideIsX ? p.zy : p.xy) * t;
-            float2 sideDX = (s.sideIsX ? s.dpdx.zy : s.dpdx.xy) * t, sideDY = (s.sideIsX ? s.dpdy.zy : s.dpdy.xy) * t;
-            height += s.sideWeight * NASampleAlbedoHeight(sideUV, id, sideDX, sideDY, s.sidePatch, s.stochastic).a;
-        }
-        z += r.weights[m] * (_NATerrainMaterialProps[2 * id + 1].w - NAParallaxDepth(id) * (1.0 - height));
-        sum += r.weights[m];
-    }
-    return sum > 0.0 ? z / sum : 0.0;
-}
-
-// World shift for close-range parallax: the view ray enters at the highest surface level among the blended materials
-// and is marched down through the mixed relief until it meets it. The geometry stands for that level, so lower
-// materials (and the dark of each height map) appear sunk below it. More steps are taken at low view angles.
-// shadow returns 0..1: how much of the relief between the hit and the sun blocks the main light.
-float3 NAParallaxShift(NATerrainRuleResult r, float3 positionWS, float3 n, NAProjectionSetup s, out float shadow)
-{
-    shadow = 0.0;
-    // The entry level eases from the weighted mean level up to a higher material's level as that material's weight
-    // grows (full at weight 0.2), so the shift stays continuous where a material starts to blend in.
-    float level[3], weight[3];
-    float sum = 0.0, mean = 0.0, deepest = 0.0;
-    [unroll]
-    for (uint m = 0; m < 3; m++)
-    {
-        bool used = r.weights[m] > 0.01 && r.materials[m] != NA_RULE_MISSING;
-        weight[m] = used ? r.weights[m] : 0.0;
-        level[m] = used ? _NATerrainMaterialProps[2 * r.materials[m] + 1].w : 0.0;
-        if (used) deepest = max(deepest, NAParallaxDepth(r.materials[m]));
-        sum += weight[m];
-        mean += weight[m] * level[m];
-    }
-    if (sum <= 0.0) return 0.0;
-    mean /= sum;
-    float top = mean;
-    [unroll]
-    for (uint k = 0; k < 3; k++) top = max(top, lerp(mean, level[k], saturate(weight[k] / sum / 0.2)));
-    float bottom = mean - deepest;   // the mixed surface never lies below this
-
-    float3 v = normalize(GetCameraPositionWS() - positionWS);
-    float vn = dot(v, n);
-    if (vn <= 0.0) return 0.0;
-    float3 perMetre = -(v - n * vn) / max(vn, NA_PARALLAX_MIN_VIEW);   // world shift per metre the ray descends
-    float range = top - bottom;
-    uint steps = (uint)lerp((float)NA_PARALLAX_MAX_STEPS, (float)NA_PARALLAX_MIN_STEPS, saturate(vn));
-    float previousDepth = 0.0;
-    float previousGap = top - NAParallaxSurface(r, positionWS, 0.0, s);
-    float hit = 0.0;
-    if (previousGap > 0.0)
-    {
-        hit = range;
-        [loop]
-        for (uint i = 1; i <= steps; i++)
-        {
-            float depth = range * i / steps;
-            float gap = (top - depth) - NAParallaxSurface(r, positionWS, perMetre * depth, s);
-            if (gap <= 0.0)
-            {
-                hit = previousDepth + (depth - previousDepth) * previousGap / max(previousGap - gap, 1e-5);
-                break;
-            }
-            previousDepth = depth;
-            previousGap = gap;
-        }
-    }
-    float3 shift = perMetre * hit;
-
-    // Self-shadow: walk from the hit towards the main light; relief above that path blocks it.
-    float3 l = _MainLightPosition.xyz;
-    float ln = dot(l, n);
-    [branch]
-    if (hit > 0.0 && ln > 0.05)
-    {
-        float3 perMetreUp = (l - n * ln) / max(ln, NA_PARALLAX_MIN_VIEW);   // world shift per metre the light ray rises
-        [loop]
-        for (uint j = 1; j <= NA_PARALLAX_SHADOW_STEPS; j++)
-        {
-            float rise = hit * j / (NA_PARALLAX_SHADOW_STEPS + 1);
-            float surface = NAParallaxSurface(r, positionWS, shift + perMetreUp * rise, s);
-            shadow = max(shadow, saturate((surface - (top - hit + rise)) / NA_PARALLAX_SHADOW_SOFT));
-        }
-        shadow *= saturate(ln / 0.2);   // no relief shadow when the sun is already behind the slope
-    }
-    return shift;
 }
 
 uint4 NALoadTileIDs(int2 cell)
@@ -558,18 +431,6 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
         setup.topPatch = NAGetStochasticPatch(absolutePosition.xz);
         if (setup.sideWeight > 0.0) setup.sidePatch = NAGetStochasticPatch(setup.sideIsX ? absolutePosition.zy : absolutePosition.xy);
     }
-    // Close-range parallax on both projections, including steep rock and the cliff meshes.
-    setup.shift = 0.0;
-    float reliefShadow = 0.0;
-    float relief = full ? 1.0 - smoothstep(NA_PARALLAX_START_METRES, NA_PARALLAX_END_METRES, cameraDistance) : 0.0;
-    relief *= smoothstep(0.0, NA_PARALLAX_GRAZING_FADE, dot(normalize(GetCameraPositionWS() - positionWS), n));
-    [branch]
-    if (relief > 0.0)
-    {
-        setup.shift = relief * NAParallaxShift(r, positionWS, n, setup, reliefShadow);
-        reliefShadow *= relief;
-    }
-
     // Blend score per used material: rule weight, plus height map x height contrast, plus clumped noise x scatter.
     // The highest score covers the pixel; another material shows only within the narrower of the two edge widths.
     // Without full (DepthNormals) only the normals are needed, so the plain rule weights are used.
@@ -611,7 +472,6 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     }
     float inverse = 1.0 / max(sum, 1e-4);
     albedo *= inverse;
-    albedo *= 1.0 - NA_PARALLAX_SHADOW_STRENGTH * reliefShadow;
     albedo *= 1.0 - NA_LEVEL_SHADOW_ALBEDO * shadow;
     occlusion *= 1.0 - NA_LEVEL_SHADOW_AO * shadow;
 

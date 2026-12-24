@@ -66,13 +66,14 @@ namespace Game.Editor.WorldEditorV2.Data
     /// underneath: the mesh starts on the terrain's own heights and only ever moves outward, horizontally down the fall line,
     /// by STANDOFF plus rock bands (only some with an overhanging lip) and broken blocks at two sizes. Wherever the mesh is
     /// simplified or culled at distance, the terrain shows instead of the sky. The detail fades in over BLEND metres from
-    /// the region edge, and a skirt from the edge back into the terrain closes the standoff. The 1 m mesh is also the
+    /// the region edge, and at the edge itself the mesh tucks TUCK metres inside the terrain, so the rock emerges from the
+    /// ground along a ragged line instead of standing off it with a step; the skirt stays hidden inside the terrain. The 1 m mesh is also the
     /// collision mesh; with Fine, a separate 1 m collision mesh is built. Everything depends only on world position and the detailed field within REACH metres, so
     /// neighbouring tiles agree at their shared edges.
     /// </summary>
     internal static class TerrainTileCliffs
     {
-        internal const int VERSION = 2;
+        internal const int VERSION = 3;
         internal const int REACH = 14;                  // metres of exact detailed heights needed around the tile
         internal const string MESH_NAME = "Cliffs", COLLISION_NAME = "CliffCollision";
         private const int CELLS = 256;                  // terrain cells per tile side
@@ -95,6 +96,10 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float COARSE_BLOCK_SHARE = 1.5f;  // and stand out this much more than the fine ones
         private const float STANDOFF = 0.25f;           // metres the whole mesh stands out from the terrain
         private const float SKIRT = 1f;                 // metres the skirt reaches below the terrain at the region edge
+        private const float TUCK = 0.3f;                // metres the region edge sits inside the terrain (horizontally, uphill)
+        private const float TUCK_RISE = 0.5f;           // edge weight (about 1 m in) by which the mesh is out at STANDOFF
+        private const float EMERGE_RAGGED = 0.2f;       // metres of noise on the tuck, so the line where rock leaves the ground wanders
+        private const float EMERGE_NOISE_METRES = 1.5f; // size of that noise
 
         /// <summary>
         /// Builds the cliff meshes for one tile. field is the side x side detailed field (world metres), with tile sample
@@ -322,7 +327,11 @@ namespace Game.Editor.WorldEditorV2.Data
             var coarse = Smooth(0f, CRACK_WIDTH, Cellular(x / coarseCell, y / coarseCell, z / coarseCell + 17.3f));
             var blocks = s.FractureDepth * (fine + COARSE_BLOCK_SHARE * coarse);
 
-            var push = STANDOFF + weight * (lip + blocks);
+            // At the region edge the mesh sits inside the terrain and rises out to the standoff about 1 m in, so there is
+            // no step for the sun to cast a shadow line under; the noise makes the emergence line wander.
+            var settle = Mathf.Lerp(-TUCK, STANDOFF, Mathf.Clamp01(weight / TUCK_RISE))
+                + (Noise(x / EMERGE_NOISE_METRES, z / EMERGE_NOISE_METRES, 911u) - 0.5f) * 2f * EMERGE_RAGGED * (1f - weight);
+            var push = settle + weight * (lip + blocks);
             return new Vector3(x + outX / length * push, y, z + outZ / length * push);
         }
 

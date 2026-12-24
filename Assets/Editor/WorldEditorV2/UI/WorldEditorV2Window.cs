@@ -242,6 +242,7 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             _sourceExists = Directory.Exists(WorldAuthoringDefinition.DATA_PATH);
             ReleaseWorld();
+            var timer = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 _provider = HeightmapTileProvider.Open(_configuration);
@@ -260,7 +261,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 OpenGeology();
                 OpenZones();
                 OpenTextures();
+                var checkpointStart = timer.ElapsedMilliseconds;
                 OpenPipelineCheckpoints();
+                Debug.Log($"World Editor V2 open: {checkpointStart} ms documents, {timer.ElapsedMilliseconds - checkpointStart} ms checkpoints.");
             }
             catch (Exception exception) { _error = exception.Message; }
         }
