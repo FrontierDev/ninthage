@@ -1,11 +1,12 @@
-#pragma kernel GenerateGrassByLayer
+#pragma kernel GenerateGrassByLayer   // kernel name kept; density now comes from the Auto-Paint control map
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 #include "GrassBlade.hlsl"
 
 Texture2D<float4> _Heightmap;
-Texture2D<float4> _Control0;
-Texture2D<float4> _Control1;
+Texture2D<float4> _NATileControl;   // Auto-Paint material ids in R, G, B (x 255; 255 = none), one texel per metre
+Texture2D<float4> _NATileWeights;   // their weights in R, G, B
+StructuredBuffer<float> _NAMaterialGrass;   // grass density per palette material, 0..1
 Texture2D<float4> _Holes;
 SamplerState sampler_linear_clamp;
 AppendStructuredBuffer<GrassBlade> _Blades;
@@ -16,8 +17,6 @@ float4 _CameraPosition;
 float4 _GridWindow; // minX, minZ, countX, countZ
 float4 _FrustumPlanes[6];
 float4 _GrassGeneration;  // cell size, radius squared, cull margin, root embed
-float4 _GrassDensity;  // terrain layer slots 0–3
-float4 _GrassDensity1; // terrain layer slots 4–7
 float4 _GrassHeightWidth; // min height, max height, min width, max width
 float4 _GrassLean;        // min lean, max lean, unused, unused
 
@@ -39,6 +38,37 @@ float GrassRandom(uint seed, uint salt)
 float2 TexelCentredUV(float2 uv, float2 dimensions)
 {
     return (uv * (dimensions - 1.0) + 0.5) / dimensions;
+}
+
+// Grass density at a terrain-local position: the 2 x 2 control texels around it, bilinear, each texel's materials weighted.
+float GrassDensityAt(float2 localXZ)
+{
+    uint width, height, materials, stride;
+    _NATileControl.GetDimensions(width, height);
+    _NAMaterialGrass.GetDimensions(materials, stride);
+    float2 t = clamp(localXZ, 0.0, float2(width - 1u, height - 1u));
+    int2 base = min((int2)floor(t), int2(width - 2u, height - 2u));
+    float2 f = saturate(t - base);
+    float bilinear[4] = { (1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y };
+
+    float density = 0.0, total = 0.0;
+    [unroll]
+    for (uint k = 0u; k < 4u; k++)
+    {
+        int3 texel = int3(base + int2(k & 1u, k >> 1u), 0);
+        float4 ids = _NATileControl.Load(texel);
+        float4 weights = _NATileWeights.Load(texel);
+        [unroll]
+        for (uint c = 0u; c < 3u; c++)
+        {
+            uint id = (uint)round(ids[c] * 255.0);
+            if (id == 255u) continue;
+            float w = bilinear[k] * weights[c];
+            total += w;
+            if (id < materials) density += w * _NAMaterialGrass[id];
+        }
+    }
+    return total > 0.0 ? saturate(density / total) : 0.0;
 }
 
 bool GrassRootInsideFrustum(float3 positionWS)
@@ -78,29 +108,8 @@ void GenerateGrassByLayer(uint3 id : SV_DispatchThreadID)
 
     float2 uv = localXZ / _TerrainSize.xz;
 
-    float density = 0.0;
-
-    [branch]
-    if (any(_GrassDensity > 0.0))
-    {
-        uint controlWidth, controlHeight;
-        _Control0.GetDimensions(controlWidth, controlHeight);
-        float2 controlUV = TexelCentredUV(uv, float2(controlWidth, controlHeight));
-        float4 weights = _Control0.SampleLevel(sampler_linear_clamp, controlUV, 0);
-        density += dot(weights, _GrassDensity);
-    }
-
-    [branch]
-    if (any(_GrassDensity1 > 0.0))
-    {
-        uint controlWidth, controlHeight;
-        _Control1.GetDimensions(controlWidth, controlHeight);
-        float2 controlUV = TexelCentredUV(uv, float2(controlWidth, controlHeight));
-        float4 weights = _Control1.SampleLevel(sampler_linear_clamp, controlUV, 0);
-        density += dot(weights, _GrassDensity1);
-    }
-
-    density = saturate(density);
+    // The control map has one texel per metre from the tile's corner, so terrain-local metres are texel coordinates.
+    float density = GrassDensityAt(localXZ);
     if (GrassRandom(seed, 3u) >= density)
         return;
 

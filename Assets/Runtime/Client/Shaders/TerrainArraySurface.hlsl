@@ -88,7 +88,7 @@ float4 _NATileFormParams;                    // tile min X, tile min Z, texel sp
 #define NA_PARALLAX_SHADOW_SOFT 0.03    // metres of blocking relief for a full shadow
 #define NA_PARALLAX_SHADOW_STRENGTH 0.55 // share of colour lost in full relief shadow
 #define NA_LEVEL_SCORE 2.0              // blend score per metre of surface level: higher materials overlap lower ones
-#define NA_LEVEL_EDGE_SHARPEN 0.2       // blend edge width kept between materials whose levels differ by NA_LEVEL_STEP or more
+#define NA_LEVEL_EDGE_SHARPEN 1.0       // blend edge width kept between materials whose levels differ (1 = the materials' own soft edges)
 #define NA_LEVEL_STEP 0.04              // level difference (m) that counts as a full step
 #define NA_LEVEL_SHADOW_SCORE 0.12      // blend-score distance over which a higher material's shadow fades out on a lower one
 #define NA_LEVEL_SHADOW_ALBEDO 0.35     // share of colour lost at the foot of a full step

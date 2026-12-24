@@ -37,6 +37,13 @@ float4 _NATerrainRules4;  // SnowTemperatureC, VariantPatchMetres, RegionBorderM
 #define NA_RULE_LEDGE_SLOPE_TO 30.0
 #define NA_RULE_REPOSE_FROM 36.0             // true slope (degrees) where loose scree and gravel start giving way
 #define NA_RULE_REPOSE_TO 42.0               // and where they are gone: steeper ground is bare rock
+// Two-material ground: the main cover plus one overlay (rock, scree, snow). Dirt is no longer a slope class; it is a
+// narrow fringe where scree gives way to the main cover. These shape the fringe across the scree weight (0..1).
+#define NA_RULE_FRINGE_IN_FROM 0.03          // scree weight where the dirt fringe starts on the cover side
+#define NA_RULE_FRINGE_IN_FULL 0.15          // and where it is full
+#define NA_RULE_FRINGE_OUT_FROM 0.35         // scree weight where the fringe starts giving way to scree
+#define NA_RULE_FRINGE_OUT_TO 0.6            // and where it is gone
+#define NA_RULE_FRINGE_SHARE 0.7             // share of the remaining ground the fringe takes at full strength
 
 struct NATerrainRuleFields
 {
@@ -236,8 +243,11 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
     float mud = (1.0 - NARuleSS(r2.y, r2.y + 2.0, s)) * mudFlow;
     float sand = max((1.0 - NARuleSS(0.75 * r3.y, r3.y, f.waterDistance)) * (1.0 - NARuleSS(8.0, 12.0, s)),
         NARuleSS(r3.z, r3.z + 0.2, f.deposition) * mudFlow);
-    float gravel = max(gravelFlow * NARuleSS(r3.x, r3.x + 2.0, s), f.ridge * NARuleSS(15.0, 25.0, s)) * (1.0 - repose);
-    float dirt = max(NARuleSS(r1.z, r1.w, s), NARuleSS(r2.x, r2.x + 0.5, -f.deposition));
+    float gravel = gravelFlow * NARuleSS(r3.x, r3.x + 2.0, s) * (1.0 - repose);
+    // Dirt only as the fringe between scree and the main cover. Rock meets the cover directly; the Dirt slope and
+    // eroded-depth paint rules are no longer read.
+    float dirt = NA_RULE_FRINGE_SHARE * NARuleSS(NA_RULE_FRINGE_IN_FROM, NA_RULE_FRINGE_IN_FULL, scree)
+        * (1.0 - NARuleSS(NA_RULE_FRINGE_OUT_FROM, NA_RULE_FRINGE_OUT_TO, scree));
     float cold = max(NARuleSS(r3.w - 50.0, r3.w + 50.0, positionWS.y), step(temperature, r4.x));
     float ice = cold * (1.0 - NARuleSS(5.0, 10.0, s)) * step(temperature, r4.x - 10.0);
     float snow = saturate(cold - ice);

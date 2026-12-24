@@ -32,6 +32,12 @@ namespace Game.Client.Rendering
         private MaterialPropertyBlock _block;
         private bool _acquired;
 
+        /// <summary>The Auto-Paint control map (material ids), or null when the tile is unpainted.</summary>
+        public Texture2D Control => _control;
+        /// <summary>The control map's weights, or null.</summary>
+        public Texture2D Weights => _weights;
+        public TerrainPaintTables Tables => _tables;
+
         private void OnEnable()
         {
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) return;

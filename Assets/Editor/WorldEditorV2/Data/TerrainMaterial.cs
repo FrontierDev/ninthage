@@ -30,6 +30,7 @@ namespace Game.Editor.WorldEditorV2.Data
         [SerializeField, Range(0f, 1f)] private float _tintVariation = 0.1f;      // strength of world-noise colour drift
         [SerializeField] private TransitionStyle _transition = TransitionStyle.Soft;   // how this material meets its neighbours
         [SerializeField, Range(-0.25f, 0.25f)] private float _surfaceLevel = 0f;   // metres above (+) or below (-) the ground surface
+        [SerializeField, Range(0f, 1f)] private float _grassDensity = 0f;          // share of grass blade cells kept where this material shows
 
         internal Texture2D Albedo => _albedo;
         internal Texture2D Normal => _normal;
@@ -46,6 +47,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal float TintVariation => _tintVariation;
         internal TransitionStyle Transition => _transition;
         internal float SurfaceLevel => _surfaceLevel;
+        internal float GrassDensity => _grassDensity;
 
 #if UNITY_EDITOR
         // Sets only the map fields; every value keeps its current value.
@@ -72,6 +74,7 @@ namespace Game.Editor.WorldEditorV2.Data
             _heightContrast = Mathf.Clamp01(_heightContrast);
             _tintVariation = Mathf.Clamp01(_tintVariation);
             _surfaceLevel = Mathf.Clamp(_surfaceLevel, -0.25f, 0.25f);
+            _grassDensity = Mathf.Clamp01(_grassDensity);
         }
     }
 }

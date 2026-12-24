@@ -7,10 +7,10 @@ namespace Game.Client.Rendering
     public struct TerrainMaterialProperties
     {
         [SerializeField] private float _tileSize, _normalStrength, _metallic, _heightContrast, _tintVariation;
-        [SerializeField] private float _edgeWidth, _scatter, _surfaceLevel;
+        [SerializeField] private float _edgeWidth, _scatter, _surfaceLevel, _grassDensity;
 
         public TerrainMaterialProperties(float tileSize, float normalStrength, float metallic, float heightContrast, float tintVariation,
-                                         float edgeWidth, float scatter, float surfaceLevel)
+                                         float edgeWidth, float scatter, float surfaceLevel, float grassDensity)
         {
             _tileSize = tileSize;
             _normalStrength = normalStrength;
@@ -20,6 +20,7 @@ namespace Game.Client.Rendering
             _edgeWidth = edgeWidth;
             _scatter = scatter;
             _surfaceLevel = surfaceLevel;
+            _grassDensity = grassDensity;
         }
 
         public float TileSize => _tileSize;
@@ -33,6 +34,8 @@ namespace Game.Client.Rendering
         public float Scatter => _scatter;
         /// <summary>Metres this material's surface sits above (+) or below (-) its neighbours.</summary>
         public float SurfaceLevel => _surfaceLevel;
+        /// <summary>Share of grass blade cells kept where this material shows, 0..1.</summary>
+        public float GrassDensity => _grassDensity;
     }
 
     /// <summary>
