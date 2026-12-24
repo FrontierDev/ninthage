@@ -65,7 +65,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     .Append(material.Smoothness.ToString("R", culture)).Append('|')   // packed into the surface channel without a surface map
                     .Append((int)material.NormalConventionKind).Append('|')
                     .Append((int)material.SurfaceKind).Append('|')
-                    .Append((int)material.Transition).Append('|');
+                    .Append((int)material.Transition).Append('|')
+                    .Append(material.SurfaceLevel.ToString("R", culture)).Append('|');
                 foreach (var map in new[] { material.Albedo, material.Normal, material.Surface, material.Occlusion, material.Height })
                     text.Append(map == null ? "-" : AssetDatabase.GetAssetDependencyHash(AssetDatabase.GetAssetPath(map)).ToString()).Append('|');
                 text.Append('\n');
@@ -113,7 +114,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         throw new OperationCanceledException();
                     var (edgeWidth, scatter) = TransitionValues(material.Transition);
                     properties[id] = new TerrainMaterialProperties(material.TileSize, material.NormalStrength,
-                        material.Metallic, material.HeightContrast, material.TintVariation, edgeWidth, scatter);
+                        material.Metallic, material.HeightContrast, material.TintVariation, edgeWidth, scatter, material.SurfaceLevel);
                     Compose(material, decoder, out var ah, out var ns);
                     Place(albedoHeight, ah, id, columns, rows, width);
                     Place(normalSurface, ns, id, columns, rows, width);

@@ -61,7 +61,7 @@ namespace Game.Client.Rendering
             {
                 var p = palette.GetProperties(i);
                 props[2 * i] = new Vector4(1f / p.TileSize, p.NormalStrength, p.Metallic, p.HeightContrast);
-                props[2 * i + 1] = new Vector4(p.TintVariation, p.EdgeWidth, p.Scatter, 0f);
+                props[2 * i + 1] = new Vector4(p.TintVariation, p.EdgeWidth, p.Scatter, p.SurfaceLevel);
             }
             s_regionBuffer = CreateBuffer(tables.RegionTable);
             s_rockBuffer = CreateBuffer(tables.RockTable);

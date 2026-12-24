@@ -14,7 +14,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private const int PACK_SIZE = 1024;
 
         private SerializedProperty _albedo, _normal, _normalConvention, _surface, _surfaceKind, _occlusion, _height;
-        private SerializedProperty _tileSize, _normalStrength, _smoothness, _metallic, _heightContrast, _tintVariation, _transition;
+        private SerializedProperty _tileSize, _normalStrength, _smoothness, _metallic, _heightContrast, _tintVariation, _transition, _surfaceLevel;
 
         private void OnEnable()
         {
@@ -32,6 +32,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _heightContrast = serializedObject.FindProperty("_heightContrast");
             _tintVariation = serializedObject.FindProperty("_tintVariation");
             _transition = serializedObject.FindProperty("_transition");
+            _surfaceLevel = serializedObject.FindProperty("_surfaceLevel");
         }
 
         public override void OnInspectorGUI()
@@ -55,6 +56,8 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.PropertyField(_tintVariation, new GUIContent("Tint variation"));
             EditorGUILayout.PropertyField(_transition, new GUIContent("Transition",
                 "How this material meets its neighbours. Soft: smooth blend (grass, dirt). Sharp: crisp edge broken up by the height maps (rock). Scatter: clumped patches (scree, gravel)."));
+            EditorGUILayout.PropertyField(_surfaceLevel, new GUIContent("Surface level (m)",
+                "Where this material's surface sits relative to its neighbours, in metres. Negative sinks it (dirt, mud), positive raises it (scree, rock). Higher materials overlap lower ones at their edges and, within about 30 m, stand out in relief. Rebuild the material arrays after changing it."));
             serializedObject.ApplyModifiedProperties();
 
             EditorGUILayout.Space();
