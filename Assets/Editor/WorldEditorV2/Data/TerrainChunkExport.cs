@@ -41,7 +41,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const int HEIGHTMAP_RESOLUTION = 257;
         internal const int CHUNK_METRES = 256;
         internal const int HEIGHT_MARGIN_METRES = 32;
-        internal const int EXPORT_VERSION = 6;
+        internal const int EXPORT_VERSION = 7;
         internal const string ADDRESSABLE_GROUP = "World_Scenes";
         internal const string TERRAIN_OBJECT_NAME = "Terrain";
         internal const int GROUPING_ID = 1;
@@ -49,7 +49,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int ID_MAP_SIDE = 33;
         private const int ID_MAP_MARGIN_METRES = 128;
         private const float BASEMAP_DISTANCE = 100000f;
-        private const string FIELDS_NAME = "Fields", IDS_NAME = "IDs", FORM_NAME = "Form";
+        private const string FIELDS_NAME = "Fields", IDS_NAME = "IDs";
+        internal const string FORM_NAME = "Form", SOURCE_NAME = "Source";
         private const int AUTO_PAINT_BLOCK = 8;
 
         internal enum TileStatus { New, OutOfDate, UpToDate, HandEdited, Ocean }
@@ -91,7 +92,7 @@ namespace Game.Editor.WorldEditorV2.Data
             public List<Entry> tiles = new();
         }
 
-        private struct Pending
+        internal struct Pending
         {
             internal int X, Y;
             internal bool Painted;
@@ -500,8 +501,9 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // The smooth field (separable Catmull-Rom of the margin samples at 1 m) over the tile plus the detail margin, then the
         // cliff detail pass and the form map baked from it, then the tile's own samples normalised to the shared height range;
-        // heights[row = Z, column = X]. field is the detailed field (side R + 2 MARGIN, world metres), for the cliff meshes.
-        private float[,] Heights(int x, int y, out byte[] form, out float[] field)
+        // heights[row = Z, column = X]. field is the detailed field (side R + 2 MARGIN, world metres), for the cliff meshes;
+        // smooth is the field before the detail pass (same size), for the Source map.
+        private float[,] Heights(int x, int y, out byte[] form, out float[] field, out float[] smooth)
         {
             const int R = HEIGHTMAP_RESOLUTION;
             const int E = TerrainTileDetail.MARGIN;
@@ -523,6 +525,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         : CatmullRom(rows[(a0 - 1) * side + j], rows[a0 * side + j], rows[(a0 + 1) * side + j], rows[(a0 + 2) * side + j], t);
             }
 
+            smooth = field;   // Apply returns a new array and leaves its input alone
             if (_detail.Enabled)
             {
                 int originX = x * CHUNK_METRES - CHUNK_METRES / 2 - E, originZ = y * CHUNK_METRES - CHUNK_METRES / 2 - E;
@@ -575,12 +578,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 data.alphamapResolution = 16;
                 data.baseMapResolution = 16;
                 data.terrainLayers = Array.Empty<TerrainLayer>();
-                data.SetHeights(0, 0, Heights(x, y, out var form, out var field));
+                data.SetHeights(0, 0, Heights(x, y, out var form, out var field, out var smooth));
                 var formTexture = PrepareMap(data, dataPath, FORM_NAME, TerrainTileForm.SIDE, TextureFormat.RGBA32, FilterMode.Bilinear);
                 formTexture.SetPixelData(form, 0);
                 formTexture.Apply(false, false);
-                WriteCliffs(data, dataPath, x, y, field);
-                WriteTalus(data, dataPath, x, y, form);
+                WriteCliffs(data, dataPath, x, y, field, _cliffs);
+                WriteTalus(data, dataPath, x, y, form, _paint != null, _paint?.Rules.RockSlopeStart ?? 0f, _paint?.Rules.RockSlopeFull ?? 0f);
+                WriteSource(data, dataPath, smooth, HeightMin, HeightMax - HeightMin);
                 EditorUtility.SetDirty(data);
                 EntryFor(x, y).heightsHash = HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION));
             }
@@ -589,18 +593,40 @@ namespace Game.Editor.WorldEditorV2.Data
             return painted;
         }
 
+        // The tile's Source sub-asset: 257 x 257 RGFloat, row = Z, sample (j, k) at the terrain sample of the same index. R is
+        // the smooth 1 m field the detail pass ran on and G the height the terrain holds as written (after the terrain's own
+        // 16-bit rounding), both in world metres. TerrainTileReapply measures a Unity-editor edit against G and adds it to R.
+        private static void WriteSource(TerrainData data, string dataPath, float[] smooth, float heightMin, float heightRange)
+        {
+            const int R = HEIGHTMAP_RESOLUTION;
+            const int E = TerrainTileDetail.MARGIN;
+            const int side = R + 2 * E;
+            var written = data.GetHeights(0, 0, R, R);
+            var pixels = new float[R * R * 2];
+            for (var k = 0; k < R; k++)
+                for (var j = 0; j < R; j++)
+                {
+                    var i = (k * R + j) * 2;
+                    pixels[i] = smooth[(k + E) * side + j + E];
+                    pixels[i + 1] = heightMin + written[k, j] * heightRange;
+                }
+            var texture = PrepareMap(data, dataPath, SOURCE_NAME, R, TextureFormat.RGFloat, FilterMode.Point);
+            texture.SetPixelData(pixels, 0);
+            texture.Apply(false, false);
+        }
+
         // The tile's cliff meshes, from the detailed field and the heights just written. The meshes are sub-assets of the
         // TerrainData, reused so their file IDs never change; a tile without cliffs keeps them empty. The terrain stays whole
         // under them, so any holes an earlier export cut are cleared.
-        private void WriteCliffs(TerrainData data, string dataPath, int x, int y, float[] field)
+        internal static void WriteCliffs(TerrainData data, string dataPath, int x, int y, float[] field, in CliffMeshSettings cliffs)
         {
             const int E = TerrainTileDetail.MARGIN;   // exact detailed heights reach 21 m past the tile, more than TerrainTileCliffs.REACH
             var mesh = PrepareMesh(data, dataPath, TerrainTileCliffs.MESH_NAME);
             var collision = PrepareMesh(data, dataPath, TerrainTileCliffs.COLLISION_NAME);
             TerrainTileCliffs.Build(field, HEIGHTMAP_RESOLUTION + 2 * E, E,
                 x * CHUNK_METRES - CHUNK_METRES / 2, y * CHUNK_METRES - CHUNK_METRES / 2,
-                data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), HeightMax - HeightMin,
-                _cliffs, mesh, collision);
+                data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), data.size.y,
+                cliffs, mesh, collision);
             var solid = new bool[HEIGHTMAP_RESOLUTION - 1, HEIGHTMAP_RESOLUTION - 1];
             for (var k = 0; k < HEIGHTMAP_RESOLUTION - 1; k++)
                 for (var j = 0; j < HEIGHTMAP_RESOLUTION - 1; j++)
@@ -614,14 +640,14 @@ namespace Game.Editor.WorldEditorV2.Data
         // slope; sub-assets of the TerrainData like the cliff meshes: the whole-tile collision mesh, and a LOD0 and LOD1 mesh
         // for each draw section that holds rocks. Section meshes an earlier export left and this one doesn't need are removed.
         // Without paint inputs the collision mesh is empty and there are no sections.
-        private void WriteTalus(TerrainData data, string dataPath, int x, int y, byte[] form)
+        internal static void WriteTalus(TerrainData data, string dataPath, int x, int y, byte[] form, bool painted, float rockSlopeStart, float rockSlopeFull)
         {
             var mesh = PrepareMesh(data, dataPath, TerrainTileTalus.MESH_NAME);
             var sections = new List<TerrainTileTalus.Section>();
-            if (_paint == null) mesh.Clear();
+            if (!painted) mesh.Clear();
             else
-                TerrainTileTalus.Build(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), HeightMax - HeightMin, form,
-                    _paint.Rules.RockSlopeStart, _paint.Rules.RockSlopeFull,
+                TerrainTileTalus.Build(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), data.size.y, form,
+                    rockSlopeStart, rockSlopeFull,
                     x * CHUNK_METRES - CHUNK_METRES / 2, y * CHUNK_METRES - CHUNK_METRES / 2, mesh, sections);
             EditorUtility.SetDirty(mesh);
 
@@ -823,7 +849,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // The terrain's Cliffs child: the cliff mesh with the cliff material (URP's default material on an unpainted tile) and
         // the collision mesh, on the ground layer. Removed when the tile has no cliff mesh. Returns its renderer, or null.
-        private static Renderer ApplyCliffs(GameObject terrainObject, Pending tile, string dataPath, int layer)
+        internal static Renderer ApplyCliffs(GameObject terrainObject, Pending tile, string dataPath, int layer)
         {
             var mesh = FindMesh(dataPath, TerrainTileCliffs.MESH_NAME);
             var collision = FindMesh(dataPath, TerrainTileCliffs.COLLISION_NAME);
@@ -860,7 +886,7 @@ namespace Game.Editor.WorldEditorV2.Data
         // 8-triangle rocks without shadows to TALUS_CULL_METRES, then nothing. Each section is also culled on its own when it
         // is off screen. The renderers use the talus material (URP's default material on an unpainted tile). The sections are
         // rebuilt on every write. Removed when the tile has no talus. Returns the section renderers (empty when none).
-        private static Renderer[] ApplyTalus(GameObject terrainObject, Pending tile, string dataPath, int layer)
+        internal static Renderer[] ApplyTalus(GameObject terrainObject, Pending tile, string dataPath, int layer)
         {
             var meshes = new Dictionary<string, Mesh>();
             foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(dataPath))

@@ -103,6 +103,52 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        /// <summary>
+        /// Auto-paints only the samples where mask is true (257 x 257, row = Z); every other sample of the control, weights and
+        /// cover maps keeps the value it had. A tile with no paint yet gets the empty maps (material 255) outside the mask.
+        /// </summary>
+        internal static void PaintTileWithin(Terrain terrain, ComputeShader shader, bool[] mask)
+        {
+            var data = terrain.terrainData;
+            TerrainTileMaps.GetOrCreateControl(data, out var control, out var weights, out var cover);
+            AssetDatabase.SaveAssetIfDirty(data);
+            TerrainTileMaps.TryGetControl(data, out control, out weights);
+            TerrainTileMaps.TryGetCover(data, out cover);
+            var oldControl = control.GetRawTextureData<byte>().ToArray();
+            var oldWeights = weights.GetRawTextureData<byte>().ToArray();
+            var oldCover = cover.GetRawTextureData<byte>().ToArray();
+
+            PaintTile(terrain, shader);
+
+            // Saving imports the asset, which can replace the sub-asset objects, so take the ones it holds now.
+            TerrainTileMaps.TryGetControl(data, out control, out weights);
+            TerrainTileMaps.TryGetCover(data, out cover);
+            Restore(control, oldControl, mask);
+            Restore(weights, oldWeights, mask);
+            Restore(cover, oldCover, mask);
+            EditorUtility.SetDirty(control);
+            EditorUtility.SetDirty(weights);
+            EditorUtility.SetDirty(cover);
+            EditorUtility.SetDirty(data);
+            AssetDatabase.SaveAssetIfDirty(data);
+        }
+
+        // Puts back the old pixels wherever the mask is false.
+        private static void Restore(Texture2D texture, byte[] old, bool[] mask)
+        {
+            var raw = texture.GetRawTextureData<byte>();
+            for (var i = 0; i < mask.Length; i++)
+            {
+                if (mask[i]) continue;
+                var p = i * 4;
+                raw[p] = old[p];
+                raw[p + 1] = old[p + 1];
+                raw[p + 2] = old[p + 2];
+                raw[p + 3] = old[p + 3];
+            }
+            texture.Apply(false, false);
+        }
+
         /// <summary>Paints every terrain with one cancelable progress bar; returns how many were painted.</summary>
         internal static int PaintTiles(IReadOnlyList<Terrain> terrains, ComputeShader shader)
         {
