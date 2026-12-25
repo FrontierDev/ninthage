@@ -10,15 +10,15 @@ namespace Game.Editor.WorldEditorV2.UI
 {
     public sealed partial class WorldEditorV2Window
     {
-        private static readonly string[] EXPORT_SIZES = { "1 km (4 × 4 chunks)", "4 km (16 × 16 chunks)", "16 km (64 × 64 chunks)", "Whole world" };
-        private static readonly int[] EXPORT_SIDES = { 4, 16, 64, 0 };
-        private const int EXPORT_WHOLE_WORLD = 3;
+        private static readonly string[] EXPORT_SIZES = { "1 chunk (256 m)", "1 km (4 × 4 chunks)", "4 km (16 × 16 chunks)", "16 km (64 × 64 chunks)", "Whole world" };
+        private static readonly int[] EXPORT_SIDES = { 1, 4, 16, 64, 0 };
+        private const int EXPORT_WHOLE_WORLD = 4;
         private const float EXPORT_BYTES_PER_TILE = 132f * 1024f;
 
         private bool FinalStage => _selectedStage == PipelineStage.Final;
         private bool ExportClickReady => FinalStage && EdenCurrent && !IsBusy && !EditorApplication.isPlayingOrWillChangePlaymode && _inspectorTab == 0;
 
-        private int _exportSize = 1;
+        private int _exportSize = 2;
         private Vector2Int _exportCentre;
         private bool _exportCentreSet, _exportOverwrite, _exportAutoPaint = true;
         private TerrainDetailSettings? _exportDetail;
@@ -173,10 +173,10 @@ namespace Game.Editor.WorldEditorV2.UI
                         $"{land:N0} land chunks will be exported, using about {land * EXPORT_BYTES_PER_TILE / (1024f * 1024f):N0} MB of disk.", "Export", "Cancel")) return;
                 }
                 var report = export.Export(x0 - min.x, z0 - min.y, width, depth, _exportOverwrite, ExportGroundLayerName(), _exportAutoPaint);
-                _exportResult = (report.Cancelled ? "Cancelled. " : "") + $"{report.Written:N0} written, {report.Unchanged:N0} unchanged, "
-                    + $"{report.KeptHandEdited:N0} hand-edited kept, {report.Ocean:N0} ocean, {report.StaleRemoved:N0} stale Addressables entries removed, "
-                    + $"{report.MapsRefreshed:N0} maps refreshed, {report.AutoPainted:N0} auto-painted, {report.Seconds:N1} s.";
+                _exportResult = ExportSummary(report);
                 if (_exportPaint == null) _exportResult += " " + EXPORT_UNBAKED_WARNING;
+                if (_exportOpenAfter && !report.Cancelled && _exportSize != EXPORT_WHOLE_WORLD && width * depth <= OPEN_AFTER_EXPORT_MAX_CHUNKS)
+                    TerrainTileScenes.Load(x0, z0, width, depth, out _);
             }
             catch (Exception exception) { _exportError = exception.Message; }
             RefreshExportInfo();
@@ -202,6 +202,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
                 ExportArea(out var x0, out var z0, out var width, out var depth);
                 DrawInspectorMetric("Chunks", $"X {x0}..{x0 + width - 1}, Y {z0}..{z0 + depth - 1}");
+                DrawTileNavigation();
                 if (_exportSize == EXPORT_WHOLE_WORLD) HydrologyCaption("Status is checked during export.");
                 else if (_exportCounts is { } counts)
                 {
@@ -225,10 +226,13 @@ namespace Game.Editor.WorldEditorV2.UI
                 _exportOverwrite = EditorGUILayout.ToggleLeft("Overwrite hand-edited tiles", _exportOverwrite, GUILayout.Width(_inspectorContentWidth));
                 using (new EditorGUI.DisabledScope(_exportPaint == null))
                     _exportAutoPaint = EditorGUILayout.ToggleLeft("Auto-Paint new tiles", _exportAutoPaint, GUILayout.Width(_inspectorContentWidth));
+                _exportOpenAfter = EditorGUILayout.ToggleLeft($"Open exported scenes (up to {OPEN_AFTER_EXPORT_MAX_CHUNKS} chunks)", _exportOpenAfter, GUILayout.Width(_inspectorContentWidth));
                 if (_exportPaint == null) EditorGUILayout.HelpBox(EXPORT_UNBAKED_WARNING, MessageType.Warning);
                 if (HydrologyButton("Export")) RunExport();
                 using (new EditorGUI.DisabledScope(_exportPaint == null))
                     if (HydrologyButton("Update paint tables")) UpdatePaintTables();
+
+                DrawTileSceneControls();
             }
             if (!string.IsNullOrEmpty(_exportResult)) HydrologyCaption(_exportResult);
             if (!string.IsNullOrEmpty(_exportError)) EditorGUILayout.HelpBox(_exportError, MessageType.Error);
@@ -313,6 +317,14 @@ namespace Game.Editor.WorldEditorV2.UI
             var a = toGUI(left, bottom);
             var b = toGUI(right, top);
             if (!float.IsFinite(a.x) || !float.IsFinite(a.y) || !float.IsFinite(b.x) || !float.IsFinite(b.y)) return;
+            foreach (var tile in TerrainTileScenes.Loaded())
+            {
+                var p = toGUI((tile.X - 0.5d) * chunk, (tile.Y - 0.5d) * chunk);
+                var q = toGUI((tile.X + 0.5d) * chunk, (tile.Y + 0.5d) * chunk);
+                if (!float.IsFinite(p.x) || !float.IsFinite(p.y) || !float.IsFinite(q.x) || !float.IsFinite(q.y)) continue;
+                EditorGUI.DrawRect(Rect.MinMaxRect(Mathf.Min(p.x, q.x), Mathf.Min(p.y, q.y), Mathf.Max(p.x, q.x), Mathf.Max(p.y, q.y)),
+                    new Color(0.2f, 0.9f, 0.3f, 0.3f));
+            }
             var chunkPoints = Mathf.Abs(toGUI(chunk, 0d).x - toGUI(0d, 0d).x);
             if (chunkPoints > 6f)
                 using (new Handles.DrawingScope(new Color(1f, 1f, 1f, 0.3f)))
