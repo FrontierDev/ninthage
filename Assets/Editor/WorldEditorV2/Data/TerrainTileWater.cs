@@ -12,7 +12,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileWater
     {
-        internal const int VERSION = 2;
+        internal const int VERSION = 3;
         internal const int DEPTH_SIDE = 128;       // depth map texels per tile side
         internal const float MAX_DEPTH = 16f;      // metres stored as 255; the water shader uses the same number
         private const float MIN_AREA = 1e-3f;      // square metres; smaller clipped pieces are dropped
@@ -144,7 +144,8 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // The river's surface near a rectangle: a strip of ACROSS quads between each point and the next, as counter-clockwise
-        // triangles seen in X/Z. It runs RiverBed.EDGE into the banks, which hide its edge. Where it runs into another river it
+        // triangles seen in X/Z. It runs RiverBed.EDGE past the waterline; the banks hide that part, and the shader fades it out
+        // where they do not. Where it runs into another river it
         // takes that river's surface and fades out from its waterline to its middle.
         private static IEnumerable<(Corner, Corner, Corner)> Ribbon(WaterBody river, WaterBody into, float minX, float minZ, float maxX, float maxZ)
         {
@@ -160,9 +161,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var ahead = course[Math.Min(i + 1, course.Count - 1)];
                 var metres = Vector2.Distance(back.Position, point.Position);
                 seconds += 2f * metres / Mathf.Max(back.Speed + point.Speed, 0.1f);
-                // Falling water hangs free of the banks.
-                var steep = Mathf.Max((back.Level - point.Level) / Mathf.Max(metres, 0.1f), (point.Level - ahead.Level) / Mathf.Max(Vector2.Distance(ahead.Position, point.Position), 0.1f));
-                var half = point.HalfWidth + RiverBed.EDGE * (1f - RiverCourse.SmoothStep(0.8f, 1.6f, steep));
+                var half = point.HalfWidth + RiverBed.EDGE;
                 if (point.Position.x + half + 16f < minX || point.Position.x - half - 16f > maxX || point.Position.y + half + 16f < minZ || point.Position.y - half - 16f > maxZ)
                 {
                     before = null;

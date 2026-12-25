@@ -533,8 +533,9 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // Rebuilds everything that follows a tile's heights: the form map (new where mask is true, as it was elsewhere), the cliff
-        // and talus meshes from the detailed field (side SIDE, world metres), and the scene's Cliffs and Talus objects.
-        internal static void Refresh(Terrain terrain, int x, int z, float[] field, bool[] mask, in CliffMeshSettings cliffs, TerrainPaintTables tables)
+        // and talus meshes from the detailed field (side SIDE, world metres; cliffs stay clear of the rivers among bodies), and the scene's Cliffs and Talus objects.
+        internal static void Refresh(Terrain terrain, int x, int z, float[] field, bool[] mask, in CliffMeshSettings cliffs, TerrainPaintTables tables,
+            IReadOnlyList<WaterBody> bodies = null)
         {
             var data = terrain.terrainData;
             var dataPath = AssetDatabase.GetAssetPath(data);
@@ -559,7 +560,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 formTexture.Apply(false, false);
             }
 
-            TerrainChunkExport.WriteCliffs(data, dataPath, x, z, field, cliffs);
+            TerrainChunkExport.WriteCliffs(data, dataPath, x, z, field, cliffs, bodies);
             var rules = tables != null ? tables.Rules[0] : Vector4.zero;
             TerrainChunkExport.WriteTalus(data, dataPath, x, z, form, tables != null, rules.x, rules.y);
             EditorUtility.SetDirty(data);

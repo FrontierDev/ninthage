@@ -312,7 +312,15 @@ Shader "Ninth Age/Water"
                 // Foam where the water thins out at the shore and round stones.
                 float wash = 1.0 - smoothstep(0.0, _FoamReach * (0.7 + 0.6 * saturate(0.5 + waves.height / 0.12)), depth);
                 float foam = WaterFoam(local - waves.slope * 0.6 - wind * (t * _WindSpeed * 0.05), wash * _ShoreFoam * lerp(0.4, 1.0, force.y) * lerp(0.25 + 0.75 * saturate(2.0 * white), 1.0, still), footprint);
+                // A river ends at its own ragged edge, not where its mesh does: nothing past it hangs over lower ground.
                 float side = 1.0;
+                if (river)
+                {
+                    float ragged = WaterNoise(drift, 256, 769u) + 0.6 * WaterNoise(local, 512, 773u);
+                    float past = abs(input.flow.y) - input.current.z + (0.15 + 0.35 * white) * ragged;
+                    side = 1.0 - smoothstep(0.1, 0.65, past);
+                    foam = max(foam, WaterFoam(local, white * (1.0 - still) * smoothstep(-0.9, 0.1, past) * saturate(0.55 + ragged), footprint));
+                }
                 [branch] if (white > 0.0)
                 {
                     foam = max(foam, WaterRapids(drift, local, white, footprint));
@@ -321,7 +329,7 @@ Shader "Ninth Age/Water"
                     float3 curtain = WaterCurtain(drift, footprint);
                     foam = lerp(foam, curtain.x, fall);
                     light = lerp(light, ambient + sunlight * saturate(0.35 + 0.65 * dot(up, sun.direction)), fall) * lerp(1.0, curtain.y, max(fall, 0.6 * white));
-                    side -= fall * smoothstep(0.88, 1.0, abs(input.flow.y) / input.current.z + 0.8 * curtain.z);
+                    side *= 1.0 - fall * smoothstep(0.88, 1.0, abs(input.flow.y) / input.current.z + 0.8 * curtain.z);
                 }
                 colour = lerp(colour, _FoamTint.rgb * light, foam);
 

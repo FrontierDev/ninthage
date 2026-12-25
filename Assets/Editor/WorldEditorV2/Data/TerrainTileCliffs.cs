@@ -104,12 +104,12 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>
         /// Builds the cliff meshes for one tile. field is the side x side detailed field (world metres), with tile sample
         /// (0, 0) at field sample (margin, margin) and at world (originX, originZ); it must be exact within REACH metres of the
-        /// tile. rendered is the tile's normalised 257 x 257 heights as the terrain stores them (row = Z) and heightRange its
+        /// tile; wet, laid out like it, marks samples to keep free of cliffs, or is null. rendered is the tile's normalised 257 x 257 heights as the terrain stores them (row = Z) and heightRange its
         /// size Y; the meshes take their heights from them. mesh (1 m, or 0.5 m when Fine; normals, skirts, LODs) and collision
         /// (1 m, only when Fine) are cleared and filled in the terrain object's local space. Returns false, with both meshes
         /// empty, when the tile has no cliff cells.
         /// </summary>
-        internal static bool Build(float[] field, int side, int margin, int originX, int originZ, float[,] rendered,
+        internal static bool Build(float[] field, bool[] wet, int side, int margin, int originX, int originZ, float[,] rendered,
             float heightRange, in CliffMeshSettings s, Mesh mesh, Mesh collision)
         {
             mesh.Clear();
@@ -130,7 +130,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var gx = (smooth[i + 1] - smooth[i - 1]) * 0.5f;
                     var gz = (smooth[i + side] - smooth[i - side]) * 0.5f;
                     var length = Mathf.Sqrt(gx * gx + gz * gz);
-                    cliff[i] = length >= limit;
+                    cliff[i] = length >= limit && (wet == null || !wet[i]);
                     if (length > 1e-6f)
                     {
                         downX[i] = -gx / length;

@@ -680,14 +680,16 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // The tile's cliff meshes, from the detailed field and the heights just written. The meshes are sub-assets of the
         // TerrainData, reused so their file IDs never change; a tile without cliffs keeps them empty. The terrain stays whole
-        // under them, so any holes an earlier export cut are cleared.
-        internal static void WriteCliffs(TerrainData data, string dataPath, int x, int y, float[] field, in CliffMeshSettings cliffs)
+        // under them, so any holes an earlier export cut are cleared. They stay clear of the rivers among bodies, if any.
+        internal static void WriteCliffs(TerrainData data, string dataPath, int x, int y, float[] field, in CliffMeshSettings cliffs, IReadOnlyList<WaterBody> bodies = null)
         {
             const int E = TerrainTileDetail.MARGIN;   // exact detailed heights reach 21 m past the tile, more than TerrainTileCliffs.REACH
             var mesh = PrepareMesh(data, dataPath, TerrainTileCliffs.MESH_NAME);
             var collision = PrepareMesh(data, dataPath, TerrainTileCliffs.COLLISION_NAME);
-            TerrainTileCliffs.Build(field, HEIGHTMAP_RESOLUTION + 2 * E, E,
-                x * CHUNK_METRES - CHUNK_METRES / 2, y * CHUNK_METRES - CHUNK_METRES / 2,
+            const int side = HEIGHTMAP_RESOLUTION + 2 * E;
+            int originX = x * CHUNK_METRES - CHUNK_METRES / 2, originZ = y * CHUNK_METRES - CHUNK_METRES / 2;
+            var wet = bodies != null ? RiverBed.Corridor(bodies, side, originX - E, originZ - E) : null;
+            TerrainTileCliffs.Build(field, wet, side, E, originX, originZ,
                 data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), data.size.y,
                 cliffs, mesh, collision);
             var solid = new bool[HEIGHTMAP_RESOLUTION - 1, HEIGHTMAP_RESOLUTION - 1];

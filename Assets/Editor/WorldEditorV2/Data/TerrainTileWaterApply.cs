@@ -304,7 +304,7 @@ namespace Game.Editor.WorldEditorV2.Data
                             var height = source != null ? source[v - dz * CHUNK, u - dx * CHUNK] : own[Math.Clamp(v, 0, R - 1), Math.Clamp(u, 0, R - 1)];
                             field[a * SIDE + b] = baseY + height * range;
                         }
-                    TerrainTileReapply.Refresh(terrain, x, z, field, mask, cliffs, tables);
+                    TerrainTileReapply.Refresh(terrain, x, z, field, mask, cliffs, tables, bodies);
                 }
 
                 built = BuildWater(terrainObject, terrain, x, z, bodies, baseMaterial);

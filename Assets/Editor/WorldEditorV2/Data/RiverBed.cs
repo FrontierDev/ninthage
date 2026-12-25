@@ -25,6 +25,10 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float BANK_HOLD = EDGE + 0.9f;    // metres beside the water where the bank keeps to its own step of the river, so it always holds the water in
         private const float SIDE_BLEND = 5f;            // metres past that by which the ground follows the general fall
         internal const float JOIN = 5f;                 // metres from another river's water over which one that runs into it takes on its surface
+        private const float SHORE_SLOPE = 0.4f;         // metres of height per metre on both sides of the waterline, in calm water and in white water.
+        private const float SHORE_SLOPE_WHITE = 0.8f;   // One even slope across it is what lets 1 m ground samples draw a smooth waterline
+        private const float SPREAD = 0.9f;              // metres the bed runs on under the banks of white water, whose edge the shader draws; less than EDGE
+        private const float CLIFF_CLEAR = 2f;           // metres beside a river kept free of cliff meshes, which stand out from the ground
         private const float LIP = 1.6f;                 // metres inside the waterline over which the bed comes up to it
         private const float ROUND = 1.2f;               // metres of height over which a valley side curves into the hill
         private const float FALL_BACK = 1.2f;           // metres the rock stands behind the falling water
@@ -149,11 +153,37 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        /// <summary>
+        /// The samples of a side x side field, laid out as in <see cref="Place"/>, that a river's water crosses or passes close to,
+        /// or null when there are none. Cliff meshes stay off them.
+        /// </summary>
+        internal static bool[] Corridor(IReadOnlyList<WaterBody> bodies, int side, int originX, int originZ)
+        {
+            bool[] corridor = null;
+            foreach (var body in bodies)
+            {
+                if (body.Kind != WaterKind.River) continue;
+                var lanes = Place(body.Course, RiverNode.MAX_WIDTH + CLIFF_CLEAR, side, originX, originZ);
+                if (lanes == null) continue;
+                corridor ??= new bool[side * side];
+                for (var s = 0; s < corridor.Length; s++)
+                {
+                    var i = lanes.Point[s];
+                    if (i >= 0 && Mathf.Abs(lanes.Aside[s]) <= Mathf.Lerp(body.Course[i].HalfWidth, body.Course[i + 1].HalfWidth, lanes.Along[s]) + CLIFF_CLEAR) corridor[s] = true;
+                }
+            }
+            return corridor;
+        }
+
         // The height of the river's ground at a place aside metres from its middle, and in share how much of it to use.
         private static float Height(in RiverPoint a, in RiverPoint b, float rockA, float rockB, Vector3 sideA, Vector3 sideB, float t, float aside, float lift, int wx, int wz, float ground, out float share)
         {
             float half = Mathf.Lerp(a.HalfWidth, b.HalfWidth, t), white = Mathf.Lerp(a.White, b.White, t), bend = Mathf.Lerp(a.Bend, b.Bend, t);
-            float level = Mathf.Lerp(a.Level, b.Level, t) + lift, distance = Mathf.Abs(aside), beyond = distance - half;
+            float level = Mathf.Lerp(a.Level, b.Level, t) + lift, distance = Mathf.Abs(aside);
+            // White water's edge is drawn by the shader, so there the ground meets the surface a little further out, under it.
+            var rough = RiverCourse.SmoothStep(0.2f, 0.6f, white);
+            var slope = Mathf.Lerp(SHORE_SLOPE, SHORE_SLOPE_WHITE, rough);
+            var beyond = distance - half - SPREAD * rough;
             // At its edges the bed meets the waterline itself. A step there would leave a saw-tooth edge along steep water.
             var surface = Mathf.Lerp(Mathf.Min(level, Mathf.Lerp(rockA, rockB, t) + lift), level, RiverCourse.SmoothStep(-Mathf.Min(LIP, 0.5f * half), 0f, beyond));
             share = Mathf.Lerp(a.Fade, b.Fade, t) * (1f - RiverCourse.SmoothStep(REACH - FADE, REACH, distance));
@@ -162,17 +192,19 @@ namespace Game.Editor.WorldEditorV2.Data
             var outside = -bend * Mathf.Sign(aside);
             if (beyond <= 0f)
             {
-                var across = distance / Mathf.Max(half, 0.1f);
+                var across = Mathf.Min(distance / Mathf.Max(half, 0.1f), 1f);
                 // The bed is flat in the middle and rises to the waterline; bends push the deep part outwards.
-                var shape = (1f - across * across * across) * (1f + 0.6f * outside * across);
+                var shape = (1f - 0.5f * across * across) * (1f + 0.6f * outside * across);
                 var stones = white * Mathf.Pow(Noise(wx / 2.7f, wz / 2.7f, 651u), 2f) * 1.1f + (0.15f + 0.2f * white) * Noise(wx / 7f, wz / 7f, 652u);
-                return Mathf.Min(ground, surface - Mathf.Lerp(a.Depth, b.Depth, t) * Mathf.Max(shape * (1f - Mathf.Min(stones, 1.05f)), 0f));
+                // Never quite up to the surface, where the two would flicker, and one even slope out of the water.
+                var deep = Mathf.Lerp(a.Depth, b.Depth, t) * Mathf.Max(shape * (1f - Mathf.Min(stones, 0.8f)), 0.15f);
+                return Mathf.Min(ground, surface - Mathf.Min(deep, -slope * beyond));
             }
             // Away from the water the ground follows the river's general fall, not its every step.
             var side = Vector3.Lerp(sideA, sideB, t);
-            float plain = side.y, bank = Mathf.Clamp(0.3f + 0.03f * half, 0.3f, 1.2f);
+            float plain = side.y, bank = Mathf.Clamp(0.45f + 0.03f * half, 0.45f, 1.2f);
             var bankWidth = Mathf.Lerp(1.5f, outside > 0f ? 0.7f : 5f, Mathf.Clamp01(2f * Mathf.Abs(outside)));
-            var height = Mathf.Lerp(level, side.x + lift, RiverCourse.SmoothStep(BANK_HOLD, BANK_HOLD + SIDE_BLEND * Mathf.Lerp(0.6f, 1.4f, Noise(wx / 5f, wz / 5f, 656u)), beyond)) + bank * Mathf.Clamp01(beyond / bankWidth) + PLAIN_GRADE * beyond
+            var height = Mathf.Lerp(level, side.x + lift, RiverCourse.SmoothStep(BANK_HOLD, BANK_HOLD + SIDE_BLEND * Mathf.Lerp(0.6f, 1.4f, Noise(wx / 5f, wz / 5f, 656u)), beyond)) + bank * (1f - Mathf.Exp(-slope * beyond / bank)) + PLAIN_GRADE * beyond
                 + PLAIN_RIPPLE * RiverCourse.SmoothStep(1f, 8f, beyond) * RiverCourse.SmoothStep(0f, 6f, plain) * (Noise(wx / 13f, wz / 13f, 653u) - 0.3f);
             var steep = Mathf.Lerp(SIDE_DEGREES, SIDE_DEGREES_STEEP, RiverCourse.SmoothStep(0.35f, 0.85f, side.z)) * Mathf.Lerp(0.88f, 1.12f, Noise(wx / 17f, wz / 17f, 654u));
             height += Mathf.Tan(steep * Mathf.Deg2Rad) * Mathf.Max(0f, beyond - bankWidth - plain * Mathf.Lerp(0.6f, 1.2f, Noise(wx / 23f, wz / 23f, 655u)));
