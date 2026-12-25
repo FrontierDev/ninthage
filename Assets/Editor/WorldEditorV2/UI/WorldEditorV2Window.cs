@@ -261,6 +261,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 OpenGeology();
                 OpenZones();
                 OpenTextures();
+                QueueGeology(BuildSavedGeologyViews);
                 var checkpointStart = timer.ElapsedMilliseconds;
                 OpenPipelineCheckpoints();
                 Debug.Log($"World Editor V2 open: {checkpointStart} ms documents, {timer.ElapsedMilliseconds - checkpointStart} ms checkpoints.");

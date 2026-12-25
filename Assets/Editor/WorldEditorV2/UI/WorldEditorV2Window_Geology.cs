@@ -123,6 +123,15 @@ namespace Game.Editor.WorldEditorV2.UI
             }
         }
 
+        // Builds the map views and GeologyField from the saved document. Runs inside QueueGeology work
+        // (or directly after OpenGeology in the same work item), never as its own queued item from there.
+        private void BuildSavedGeologyViews()
+        {
+            if (_geologyBlocked || !ImportComplete || _geologyApplied == null || !_geologyApplied.HasRegions
+                || !ReferenceEquals(_geologyApplied,_geologyDraft) || GeologyPreviewCurrent) return;
+            BuildGeologyViews(_geologyDraft);
+        }
+
         private void QueueGeology(Action work)
         {
             if (IsBusy || _provider == null || EditorApplication.isPlayingOrWillChangePlaymode) return;
@@ -353,7 +362,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (GeologyButton("Reload saved geology")
                         && (_geologyDraft == null || ReferenceEquals(_geologyApplied, _geologyDraft) && !GeologyProvinceEditDirty
                             || EditorUtility.DisplayDialog("Reload geology", "Discard unsaved geology?", "Reload", "Cancel")))
-                        QueueGeology(OpenGeology);
+                        QueueGeology(() => { OpenGeology(); BuildSavedGeologyViews(); });
                 return;
             }
             if (!ImportComplete || _checkpoints == null)
@@ -408,7 +417,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
                 if (GeologyButton("Reload saved geology") && (_geologyDraft == null || ReferenceEquals(_geologyApplied,_geologyDraft) && !GeologyProvinceEditDirty
                     || EditorUtility.DisplayDialog("Reload geology","Discard unsaved geology?","Reload","Cancel")))
-                    QueueGeology(OpenGeology);
+                    QueueGeology(() => { OpenGeology(); BuildSavedGeologyViews(); });
             }
             DrawGeologySample();
             DrawGeologyProvinceControls();
