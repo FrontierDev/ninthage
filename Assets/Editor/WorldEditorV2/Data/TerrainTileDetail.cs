@@ -77,7 +77,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileDetail
     {
-        internal const int VERSION = 6;
+        internal const int VERSION = 8;
         internal const int MARGIN = 60;                 // metres of smooth field around the tile. A detailed height is exact when the
                                                         // field reaches 39 m past it (APRON_REACH, foot search, gully drain distance
                                                         // and 1 m for the slope), and the form bake needs exact heights within
@@ -159,7 +159,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
 
             // 2b. Square shoulders, where rock rounds over into gentler ground.
-            if (d.ShoulderHeight > 0f) SquareShoulders(carved, side, originX, originZ, d.ShoulderHeight, result);
+            if (d.ShoulderHeight > 0f) SquareShoulders(smooth, carved, side, originX, originZ, d.ShoulderHeight, result);
 
             if (d.ApronHeight <= 0f) return result;
 
@@ -281,8 +281,9 @@ namespace Game.Editor.WorldEditorV2.Data
         // SHOULDER_LIFT_FULL (where the edge meets the top) and above maxRaise (so the edge forms where the raise reaches
         // about the edge height and the face below keeps its shape). The edge height is SHOULDER_EDGE_SHARE of the drop to
         // the foot of the slope below, at most maxRaise, so tall cliffs get tall edges and small slopes small ones or none.
-        // It is added to the detailed heights, so ledges and roughness keep their shape on the raised ground.
-        private static void SquareShoulders(float[] carved, int side, int originX, int originZ, float maxRaise, float[] result)
+        // The squared part is set to that level, replacing the ledges and roughness there, so the cap is flat and its edge is
+        // a clean line; the face below keeps its detail.
+        private static void SquareShoulders(float[] smooth, float[] carved, int side, int originX, int originZ, float maxRaise, float[] result)
         {
             var count = side * side;
             var gradX = new float[count];
@@ -298,7 +299,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     slope[i] = Mathf.Atan(Mathf.Sqrt(gradX[i] * gradX[i] + gradZ[i] * gradZ[i])) * Mathf.Rad2Deg;
                 }
 
-            var raise = new float[count];
+            var level = new float[count];
+            var share = new float[count];
             for (var k = 0; k < side; k++)
                 for (var j = 0; j < side; j++)
                 {
@@ -326,11 +328,12 @@ namespace Game.Editor.WorldEditorV2.Data
                     var weight = SmoothStep(SHOULDER_FACE_START, SHOULDER_FACE_FULL, face);
                     if (weight <= 0f) continue;
 
-                    // The foot: the first point down the fall line past which the ground falls less than topRise per metre.
-                    var foot = carved[i];
+                    // The foot: the first point down the fall line past which the smooth ground (before gullies, so a spur on a
+                    // tall face measures the whole face, not its gully) falls less than topRise per metre.
+                    var foot = smooth[i];
                     for (var step = 1; step <= SHOULDER_DROP_REACH; step++)
                     {
-                        var height = Bilinear(carved, side, j, k, -ux * step, -uz * step);
+                        var height = Bilinear(smooth, side, j, k, -ux * step, -uz * step);
                         if (foot - height < topRise) break;
                         foot = height;
                     }
@@ -338,31 +341,42 @@ namespace Game.Editor.WorldEditorV2.Data
                     // The top's level at this sample: its height, less its own gradient along the way back here. On a ridge
                     // or spur crest that gradient runs along the crest, across the way back, so the level is the crest's.
                     float rx = ux * rim, rz = uz * rim;
-                    var level = Bilinear(carved, side, j, k, rx, rz)
+                    var level0 = Bilinear(carved, side, j, k, rx, rz)
                         - Mathf.Min(Bilinear(gradX, side, j, k, rx, rz) * rx + Bilinear(gradZ, side, j, k, rx, rz) * rz, topRise * rim);
-                    var lift = level - carved[i];
+                    var lift = level0 - carved[i];
                     if (lift <= 0f) continue;
 
                     // The edge scales with the slope it tops: a tall cliff gets up to maxRaise, a small hill a small edge,
                     // and slopes that drop less than SHOULDER_DROP_FROM keep their shape.
-                    var drop = level - foot;
+                    var drop = level0 - foot;
                     var edge = Mathf.Min(maxRaise, SHOULDER_EDGE_SHARE * drop);
                     weight *= SmoothStep(SHOULDER_DROP_FROM, SHOULDER_DROP_FULL, drop);
                     if (weight <= 0f || edge <= SHOULDER_LIFT_FULL) continue;
                     weight *= SmoothStep(SHOULDER_LIFT_FROM, SHOULDER_LIFT_FULL, lift) * (1f - SmoothStep(0.8f * edge, edge, lift));
-                    raise[i] = weight * lift;
+                    level[i] = level0;
+                    share[i] = weight;
                 }
-            // A 3x3 median drops lone raised or missed samples, which would be spikes and pits, and keeps the edges.
+            // The squared part is set to the top's level, replacing the ledges and roughness there, so the cap is flat and
+            // its edge is a clean line. A 3x3 median of the share drops lone squared or missed samples (spikes and pits) and
+            // keeps the edge; the level is averaged over the squared samples around, so neighbouring rays agree.
             var window = new float[9];
             for (var k = 0; k < side; k++)
                 for (var j = 0; j < side; j++)
                 {
                     var n = 0;
+                    float levelSum = 0f, shareSum = 0f;
                     for (var dz = -1; dz <= 1; dz++)
                         for (var dx = -1; dx <= 1; dx++)
-                            window[n++] = raise[Math.Clamp(k + dz, 0, side - 1) * side + Math.Clamp(j + dx, 0, side - 1)];
+                        {
+                            var o = Math.Clamp(k + dz, 0, side - 1) * side + Math.Clamp(j + dx, 0, side - 1);
+                            window[n++] = share[o];
+                            levelSum += share[o] * level[o];
+                            shareSum += share[o];
+                        }
                     Array.Sort(window);
-                    result[k * side + j] += window[4];
+                    var i = k * side + j;
+                    if (window[4] <= 0f || shareSum <= 0f) continue;
+                    result[i] = Mathf.Lerp(result[i], levelSum / shareSum, window[4]);
                 }
         }
 
