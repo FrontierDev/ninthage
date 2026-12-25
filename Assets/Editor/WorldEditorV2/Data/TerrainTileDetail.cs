@@ -17,12 +17,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal float RockRoughness;                     // metres of ridged-noise relief on rock
         internal float ApronHeight, ApronAngle;           // greatest scree thickness at a cliff foot (m), angle of repose (degrees)
         internal float GullySpacing, GullyDepth;          // distance between the largest gullies (m) and their greatest depth (m)
-        internal float ShoulderHeight;                    // greatest height (m) of the square edge where rock rounds over (0 = off)
+        internal float ShoulderHeight;                    // greatest height (m) of the square edge where rock rounds over, on the tallest cliffs (0 = off)
 
         internal static TerrainDetailSettings Default => new()
         {
             Enabled = true, CliffSlopeStart = 35f, CliffSlopeFull = 50f, StrataHeight = 6f, StrataStrength = 0.7f,
-            RockRoughness = 1.2f, ApronHeight = 6f, ApronAngle = 34f, GullySpacing = 32f, GullyDepth = 8f, ShoulderHeight = 6f
+            RockRoughness = 1.2f, ApronHeight = 6f, ApronAngle = 34f, GullySpacing = 32f, GullyDepth = 8f, ShoulderHeight = 12f
         };
 
         internal static TerrainDetailSettings Load()
@@ -40,7 +40,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 ApronAngle = EditorPrefs.GetFloat(KEY + "ApronAngle", d.ApronAngle),
                 GullySpacing = EditorPrefs.GetFloat(KEY + "GullySpacing", d.GullySpacing),
                 GullyDepth = EditorPrefs.GetFloat(KEY + "GullyDepth", d.GullyDepth),
-                ShoulderHeight = EditorPrefs.GetFloat(KEY + "ShoulderHeight", d.ShoulderHeight)
+                ShoulderHeight = EditorPrefs.GetFloat(KEY + "ShoulderMaxHeight", d.ShoulderHeight)
             };
         }
 
@@ -56,7 +56,7 @@ namespace Game.Editor.WorldEditorV2.Data
             EditorPrefs.SetFloat(KEY + "ApronAngle", ApronAngle);
             EditorPrefs.SetFloat(KEY + "GullySpacing", GullySpacing);
             EditorPrefs.SetFloat(KEY + "GullyDepth", GullyDepth);
-            EditorPrefs.SetFloat(KEY + "ShoulderHeight", ShoulderHeight);
+            EditorPrefs.SetFloat(KEY + "ShoulderMaxHeight", ShoulderHeight);
         }
 
         /// <summary>Adds every value that changes the output to a tile's source hash.</summary>
@@ -77,7 +77,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileDetail
     {
-        internal const int VERSION = 5;
+        internal const int VERSION = 6;
         internal const int MARGIN = 60;                 // metres of smooth field around the tile. A detailed height is exact when the
                                                         // field reaches 39 m past it (APRON_REACH, foot search, gully drain distance
                                                         // and 1 m for the slope), and the form bake needs exact heights within
@@ -101,12 +101,16 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float GULLY_DRAIN_SHARE = 0.8f;
         private const float SHOULDER_TOP_SLOPE = 15f;   // degrees: ground flatter than this is the top a shoulder squares up to
         private const float SHOULDER_TOP_RAGGED = 4f;   // degrees of noise on that, so the square edge wanders
-        private const int SHOULDER_REACH = 12;          // metres searched up the fall line for the top
+        private const int SHOULDER_REACH = 24;          // metres searched up the fall line for the top
         private const int SHOULDER_FACE_REACH = 6;      // metres searched down the fall line for the rock face below
         private const float SHOULDER_FACE_START = 30f;  // degrees: shoulders above faces this steep start to square up,
         private const float SHOULDER_FACE_FULL = 40f;   // fully above faces this steep
         private const float SHOULDER_LIFT_FROM = 0.3f;  // metres: raises smaller than this fade out, so the edge meets the top smoothly
         private const float SHOULDER_LIFT_FULL = 1.5f;
+        private const int SHOULDER_DROP_REACH = 48;     // metres searched down the fall line for the foot of the slope below
+        private const float SHOULDER_EDGE_SHARE = 0.3f; // the square edge is at most this share of the drop from the top to that foot
+        private const float SHOULDER_DROP_FROM = 4f;    // metres: slopes that drop less than this are left alone,
+        private const float SHOULDER_DROP_FULL = 10f;   // and squared fully from this drop
 
         /// <summary>
         /// Returns the detailed heights (world metres) for a side x side smooth field whose sample (j, k) is at world
@@ -275,8 +279,9 @@ namespace Game.Editor.WorldEditorV2.Data
         // metres) it finds the steepest slope, the face. The raise is the top's height, carried back with the top's own
         // gradient, minus the sample's height. It fades in with the face's steepness, fades out for raises below
         // SHOULDER_LIFT_FULL (where the edge meets the top) and above maxRaise (so the edge forms where the raise reaches
-        // about maxRaise and the face below keeps its shape). It is added to the detailed heights, so ledges and roughness
-        // keep their shape on the raised ground.
+        // about the edge height and the face below keeps its shape). The edge height is SHOULDER_EDGE_SHARE of the drop to
+        // the foot of the slope below, at most maxRaise, so tall cliffs get tall edges and small slopes small ones or none.
+        // It is added to the detailed heights, so ledges and roughness keep their shape on the raised ground.
         private static void SquareShoulders(float[] carved, int side, int originX, int originZ, float maxRaise, float[] result)
         {
             var count = side * side;
@@ -321,6 +326,15 @@ namespace Game.Editor.WorldEditorV2.Data
                     var weight = SmoothStep(SHOULDER_FACE_START, SHOULDER_FACE_FULL, face);
                     if (weight <= 0f) continue;
 
+                    // The foot: the first point down the fall line past which the ground falls less than topRise per metre.
+                    var foot = carved[i];
+                    for (var step = 1; step <= SHOULDER_DROP_REACH; step++)
+                    {
+                        var height = Bilinear(carved, side, j, k, -ux * step, -uz * step);
+                        if (foot - height < topRise) break;
+                        foot = height;
+                    }
+
                     // The top's level at this sample: its height, less its own gradient along the way back here. On a ridge
                     // or spur crest that gradient runs along the crest, across the way back, so the level is the crest's.
                     float rx = ux * rim, rz = uz * rim;
@@ -328,7 +342,14 @@ namespace Game.Editor.WorldEditorV2.Data
                         - Mathf.Min(Bilinear(gradX, side, j, k, rx, rz) * rx + Bilinear(gradZ, side, j, k, rx, rz) * rz, topRise * rim);
                     var lift = level - carved[i];
                     if (lift <= 0f) continue;
-                    weight *= SmoothStep(SHOULDER_LIFT_FROM, SHOULDER_LIFT_FULL, lift) * (1f - SmoothStep(0.8f * maxRaise, maxRaise, lift));
+
+                    // The edge scales with the slope it tops: a tall cliff gets up to maxRaise, a small hill a small edge,
+                    // and slopes that drop less than SHOULDER_DROP_FROM keep their shape.
+                    var drop = level - foot;
+                    var edge = Mathf.Min(maxRaise, SHOULDER_EDGE_SHARE * drop);
+                    weight *= SmoothStep(SHOULDER_DROP_FROM, SHOULDER_DROP_FULL, drop);
+                    if (weight <= 0f || edge <= SHOULDER_LIFT_FULL) continue;
+                    weight *= SmoothStep(SHOULDER_LIFT_FROM, SHOULDER_LIFT_FULL, lift) * (1f - SmoothStep(0.8f * edge, edge, lift));
                     raise[i] = weight * lift;
                 }
             // A 3x3 median drops lone raised or missed samples, which would be spikes and pits, and keeps the edges.

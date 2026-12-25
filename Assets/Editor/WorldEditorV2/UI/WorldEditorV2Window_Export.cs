@@ -251,7 +251,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 detail.StrataHeight = HydrologySlider("Ledge spacing (m)", detail.StrataHeight, 2f, 16f);
                 detail.StrataStrength = HydrologySlider("Ledge strength", detail.StrataStrength, 0f, 1f);
                 detail.RockRoughness = HydrologySlider("Rock roughness (m)", detail.RockRoughness, 0f, 4f);
-                detail.ShoulderHeight = HydrologySlider("Square edge height (m)", detail.ShoulderHeight, 0f, 12f);
+                detail.ShoulderHeight = HydrologySlider("Max square edge height (m)", detail.ShoulderHeight, 0f, 20f);
                 detail.ApronHeight = HydrologySlider("Scree apron height (m)", detail.ApronHeight, 0f, 12f);
                 detail.ApronAngle = HydrologySlider("Scree angle (°)", detail.ApronAngle, 28f, 40f);
             }
