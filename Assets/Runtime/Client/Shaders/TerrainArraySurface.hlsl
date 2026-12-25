@@ -391,6 +391,36 @@ NATerrainRuleResult NAEvaluateRulePath(float3 absolutePosition, float3 n)
     return NAEvaluateRegionBlend(absolutePosition, n, fields, texel, texelWeight);
 }
 
+#ifdef NA_ARRAY_MESH
+#define NA_CLIFF_ROCK_FULL_COS 0.55   // cliff mesh faces steeper than this (normal y) wear only the rock face material
+#define NA_CLIFF_ROCK_NONE_COS 0.8    // faces flatter than this (ledge tops, the rim) keep the painted materials
+
+// The cliff mesh stands off the terrain by up to several metres, so at a face the control map is read at texels of the
+// ground beside or below it (scree, the scree band, grass). Mixed weights there make the height blend draw blotches, and
+// the side projection repeats them down the face. Steep faces therefore wear the local rock's Rock face material, the one
+// the talus and pebbles use, fading back to the painted materials on flatter faces.
+NATerrainRuleResult NACliffFaceMaterials(NATerrainRuleResult r, float3 absolutePosition, float3 n)
+{
+    float rock = 1.0 - smoothstep(NA_CLIFF_ROCK_FULL_COS, NA_CLIFF_ROCK_NONE_COS, n.y);
+    [branch]
+    if (rock <= 0.0) return r;
+    int2 cell = (int2)round((absolutePosition.xz - _NATileIDOrigin.xy) / _NATileIDOrigin.z);
+    uint id = NARuleStoneMaterial(absolutePosition, NADecodeRuleIDs(NALoadTileIDs(cell)));
+    if (id == NA_RULE_MISSING) return r;
+
+    uint ids[NA_RULE_CANDIDATES];
+    float weights[NA_RULE_CANDIDATES];
+    for (uint z = 0; z < NA_RULE_CANDIDATES; z++) { ids[z] = 0; weights[z] = 0.0; }
+    uint count = 0;
+    NARuleAccumulate(ids, weights, count, id, rock);
+    [unroll]
+    for (uint m = 0; m < 3; m++)
+        if (r.materials[m] != NA_RULE_MISSING && r.weights[m] > 0.0)
+            NARuleAccumulate(ids, weights, count, r.materials[m], r.weights[m] * (1.0 - rock));
+    return NASelectTopThree(ids, weights, count);
+}
+#endif
+
 // positionWS: world position relative to the floating origin; n: unit geometric world normal.
 NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool full)
 {
@@ -415,6 +445,9 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     [branch]
     if (controlled) r = NAControlLookup(absoluteXZ);
     else r = NAEvaluateRulePath(absolutePosition, n);
+#ifdef NA_ARRAY_MESH
+    r = NACliffFaceMaterials(r, absolutePosition, n);
+#endif
 
     float cameraDistance = distance(positionWS, GetCameraPositionWS());
     NAProjectionSetup setup;
