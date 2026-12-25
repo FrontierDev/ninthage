@@ -22,10 +22,12 @@ float4 _TileFieldOrigin;                // tile min X, tile min Z, field spacing
 float4 _TileOrigin;                     // tile min X, tile min Z
 Texture2D<float4> _TileForm;            // the tile's export form map, 257 x 257, texel (i, j) at heightmap sample (i, j)
 float4 _TileFormParams;                 // x = 1 when a form map is bound, else 0
+Texture2D<float4> _TileShore;           // the tile's shore map, 257 x 257: water surface, edge, exposure, soil (TerrainTileShore)
+float4 _TileShoreParams;                // x = 1 when a shore map is bound, else 0
 SamplerState sampler_linear_clamp;
 
 RWTexture2D<float4> _Control;           // ids / 255
-RWTexture2D<float4> _Weights;           // weights
+RWTexture2D<float4> _Weights;           // weights, and wetness in A (0 dry, 0.5 wet at the waterline, 1 under water)
 RWTexture2D<float4> _Cover;             // grass density, stone density, stone material id / 255 (255 = none), unused
 
 float HeightAt(int i, int j) { return _Heights[(j + 1) * HEIGHT_SIDE + (i + 1)]; }
@@ -54,6 +56,8 @@ void AutoPaint(uint3 id : SV_DispatchThreadID)
     float2 fieldUV = ((p - _TileFieldOrigin.xy) / _TileFieldOrigin.z + 0.5) / _TileFieldOrigin.w;
     NATerrainRuleFields fields = NADecodeRuleFields(_TileFields.SampleLevel(sampler_linear_clamp, fieldUV, 0));
     if (_TileFormParams.x > 0.0) NAApplyRuleForm(fields, _TileForm[int2(i, j)]);
+    if (_TileShoreParams.x > 0.0) NAApplyRuleShore(fields, _TileShore[int2(i, j)], h);
+    float wetness = NARuleShoreWetness(fields, p);
 
     float2 grid = (NARuleWarpedXZ(p) - _TileIDOrigin.xy) / _TileIDOrigin.z;
     int2 cell = (int2)floor(grid);
@@ -78,7 +82,7 @@ void AutoPaint(uint3 id : SV_DispatchThreadID)
         for (uint w = 0; w < 3; w++) outWeights[w] /= sum;
 
     _Control[id.xy] = float4(outIDs[0], outIDs[1], outIDs[2], 0.0) / 255.0;
-    _Weights[id.xy] = float4(outWeights[0], outWeights[1], outWeights[2], 0.0);
+    _Weights[id.xy] = float4(outWeights[0], outWeights[1], outWeights[2], wetness);
 
     // Stones wear the rock of the nearest ID texel; their density and the grass follow the slot scores.
     uint nearest = 0;
@@ -87,5 +91,6 @@ void AutoPaint(uint3 id : SV_DispatchThreadID)
         if (texelWeight[q] > texelWeight[nearest]) nearest = q;
     uint stoneMaterial = NARuleStoneMaterial(float3(p.x, h, p.y), NADecodeRuleIDs(texel[nearest]));
     float2 cover = NARuleCover(r);
+    cover.x *= 1.0 - saturate(2.0 * wetness);   // no grass on wet ground or under water
     _Cover[id.xy] = float4(cover.x, cover.y, (stoneMaterial == NA_RULE_MISSING ? 255.0 : (float)stoneMaterial) / 255.0, 0.0);
 }

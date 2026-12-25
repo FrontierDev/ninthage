@@ -23,7 +23,7 @@ namespace Game.Editor.WorldEditorV2.Data
     {
         internal struct Report
         {
-            internal int Edited, Rewritten, Painted, NoSource;
+            internal int Edited, Rewritten, Painted, NoSource, NoExport;
             internal bool PaintSkipped, Cancelled;
         }
 
@@ -35,6 +35,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float INFLUENCE = 40f;                                      // metres: the detail pass changes heights this far from an edit
         private const float FEATHER = 8f;                                         // metres over which the new heights fade back to the old
         private const float DERIVED_REACH = INFLUENCE + TerrainTileForm.REACH;    // metres: form map, meshes and paint follow heights this far
+        private const float RESET_FADE = 24f;                                     // metres over which a neighbour's edits fade out towards a tile that was rolled back
         private const float FAR = 1e6f;
         private const float DIAGONAL = 1.4142135f;
 
@@ -68,6 +69,19 @@ namespace Game.Editor.WorldEditorV2.Data
             return terrains;
         }
 
+        [MenuItem("Window/Terrain Edits/Roll Back Loaded Tiles To World Editor Export")]
+        private static void RollBackLoadedTiles()
+        {
+            var terrains = FindLoadedTerrains();
+            if (terrains.Count > 0 && ConfirmReset(terrains.Count, true)) ShowResetReport(Reset(terrains, true));
+        }
+
+        internal static bool ConfirmReset(int tiles, bool toExport) => EditorUtility.DisplayDialog("Roll Back Terrain Edits",
+            (toExport
+                ? $"Put {tiles} tile(s) back to the heights the World Editor exported? Every terrain edit made on them in Unity is discarded, applied or not, with any hand paint."
+                : $"Put {tiles} tile(s) back to the heights of the last Apply or export? Sculpting since then is discarded, with any hand paint.")
+            + $"\n\nEdits on the tiles around them fade out over {RESET_FADE:0} m at the shared edges. Water stays on if it is on. This can't be undone.", "Roll back", "Cancel");
+
         internal static void ShowReport(Report report)
         {
             if (report.Cancelled) return;
@@ -96,6 +110,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var tables = AssetDatabase.LoadAssetAtPath<TerrainPaintTables>(TerrainChunkExport.TABLES_PATH);
             var detail = TerrainDetailSettings.Load();
             var cliffs = CliffMeshSettings.Load();
+            var water = TerrainTileWaterApply.Applied();
             var opened = new List<Scene>();
             try
             {
@@ -116,6 +131,9 @@ namespace Game.Editor.WorldEditorV2.Data
                     report.Rewritten++;
                 }
                 AssetDatabase.SaveAssets();
+                var reached = new List<Vector2Int>();
+                foreach (var (tile, _) in touched) reached.Add(new Vector2Int(tile.X, tile.Y));
+                if (water != null) TerrainTileWaterApply.Run(water, reached);
 
                 if (painter == null) report.PaintSkipped = true;
                 else
@@ -177,11 +195,12 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         /// <summary>
-        /// Puts the given tiles back to the heights the export or the last Apply wrote (the Source map's G channel) and rebuilds
-        /// their form map, meshes and the whole of their paint from them. Sculpting and hand paint on them are discarded.
-        /// Rewritten counts the tiles reset.
+        /// Rolls the given tiles back to the heights the World Editor's export wrote (<paramref name="toExport"/>), or only to those
+        /// the last Apply wrote, and rebuilds their form map, meshes and paint. Sculpting and hand paint on them are discarded.
+        /// Edits that run on into the tiles around them fade out over RESET_FADE metres towards the shared edge, so no step is
+        /// left there. Water that is on the tiles goes back over the result. Rewritten counts the tiles rolled back.
         /// </summary>
-        internal static Report Reset(IReadOnlyList<Terrain> scope)
+        internal static Report Reset(IReadOnlyList<Terrain> scope, bool toExport)
         {
             var report = new Report();
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
@@ -193,54 +212,60 @@ namespace Game.Editor.WorldEditorV2.Data
             var painter = TerrainTileAutoPainter.DefaultShader();
             var tables = AssetDatabase.LoadAssetAtPath<TerrainPaintTables>(TerrainChunkExport.TABLES_PATH);
             var cliffs = CliffMeshSettings.Load();
+            var water = TerrainTileWaterApply.Applied();
             var opened = new List<Scene>();
             try
             {
                 var tiles = Gather(scope, opened, ref report);
-                var targets = new List<Tile>();
+                // What each tile rolls back to: a copy of its Source map now, or of the one the export wrote.
+                var goals = new Dictionary<Tile, float[]>();
+                foreach (var tile in tiles.Values) goals[tile] = toExport ? ExportedSource(tile) : tile.Source.GetPixelData<float>(0).ToArray();
+                var targets = new HashSet<Tile>();
                 foreach (var terrain in scope)
                 {
                     var component = terrain.GetComponent<TerrainTileComponent>();
-                    if (component != null && tiles.TryGetValue((component.TileX, component.TileZ), out var tile)) targets.Add(tile);
+                    if (component == null || !tiles.TryGetValue((component.TileX, component.TileZ), out var tile)) continue;
+                    if (goals[tile] == null) report.NoExport++;
+                    else targets.Add(tile);
                 }
+                if (targets.Count == 0) return report;
 
-                // Heights first, for every tile, so each tile's margin sees its neighbours' reset heights.
-                foreach (var tile in targets)
-                {
-                    var pixels = tile.Source.GetPixelData<float>(0);
-                    var heights = new float[R, R];
-                    for (var k = 0; k < R; k++)
-                        for (var j = 0; j < R; j++)
-                        {
-                            var written = pixels[(k * R + j) * 2 + 1];
-                            heights[k, j] = Mathf.Clamp01((written - tile.BaseY) / tile.Range);
-                            tile.Current[k * R + j] = written;
-                        }
-                    tile.Data.SetHeights(0, 0, heights);
-                }
+                // Heights first, for every tile, so each tile's margin sees its neighbours' final heights.
+                foreach (var tile in tiles.Values)
+                    if (goals[tile] != null) RollBack(tile, goals[tile], targets, toExport);
 
                 var everything = new bool[R * R];
                 Array.Fill(everything, true);
+                var touched = new List<(Tile tile, bool[] paintMask)>();
                 var count = 0;
-                foreach (var tile in targets)
+                foreach (var tile in tiles.Values)
                 {
-                    EditorUtility.DisplayProgressBar("Resetting terrain", $"{tile.X}, {tile.Y}", (float)count++ / targets.Count);
-                    Refresh(tile, CurrentField(tiles, tile), everything, cliffs, tables);
-                    report.Rewritten++;
+                    EditorUtility.DisplayProgressBar("Rolling back terrain", $"{tile.X}, {tile.Y}", (float)count++ / tiles.Count);
+                    var mask = everything;
+                    if (!targets.Contains(tile) && !NearDirty(tiles, tile, out mask)) continue;
+                    Refresh(tile.Terrain, tile.X, tile.Y, CurrentField(tiles, tile), mask, cliffs, tables);
+                    touched.Add((tile, mask));
                 }
+                report.Rewritten = targets.Count;
                 AssetDatabase.SaveAssets();
+                if (water != null)
+                {
+                    var reached = new List<Vector2Int>();
+                    foreach (var (tile, _) in touched) reached.Add(new Vector2Int(tile.X, tile.Y));
+                    TerrainTileWaterApply.Run(water, reached);
+                }
 
                 if (painter == null) report.PaintSkipped = true;
                 else
-                    foreach (var tile in targets)
+                    foreach (var (tile, paintMask) in touched)
                     {
-                        EditorUtility.DisplayProgressBar("Repainting terrain", $"{tile.X}, {tile.Y}", (float)report.Painted / targets.Count);
+                        EditorUtility.DisplayProgressBar("Repainting terrain", $"{tile.X}, {tile.Y}", (float)report.Painted / touched.Count);
                         if (tile.Terrain.GetComponent<TerrainTilePaint>() == null) continue;
-                        TerrainTileAutoPainter.PaintTileWithin(tile.Terrain, painter, everything);
+                        TerrainTileAutoPainter.PaintTileWithin(tile.Terrain, painter, paintMask);
                         report.Painted++;
                     }
 
-                foreach (var tile in targets) EditorSceneManager.SaveScene(tile.Terrain.gameObject.scene);
+                foreach (var (tile, _) in touched) EditorSceneManager.SaveScene(tile.Terrain.gameObject.scene);
                 AssetDatabase.SaveAssets();
             }
             finally
@@ -251,13 +276,104 @@ namespace Game.Editor.WorldEditorV2.Data
             return report;
         }
 
+        // Moves a tile's heights and Source map to goal (laid out as the Source map): all the way in a target, and near one by the
+        // share left of RESET_FADE. Afterwards Current holds the new heights and Dirty marks the samples that moved.
+        private static void RollBack(Tile tile, float[] goal, HashSet<Tile> targets, bool toExport)
+        {
+            var isTarget = targets.Contains(tile);
+            var pixels = tile.Source.GetPixelData<float>(0).ToArray();
+            var heights = TerrainTileShore.Before(tile.Data);
+            var moved = false;
+            for (var k = 0; k < R; k++)
+                for (var j = 0; j < R; j++)
+                {
+                    var i = k * R + j;
+                    tile.Dirty[i] = false;
+                    var keep = isTarget ? 0f : Mathf.Clamp01(DistanceToTarget(tile, targets, j, k) / RESET_FADE);
+                    if (keep >= 1f) continue;
+                    var height = goal[i * 2 + 1] + (tile.Current[i] - goal[i * 2 + 1]) * keep;
+                    pixels[i * 2] = goal[i * 2] + (pixels[i * 2] - goal[i * 2]) * keep;
+                    pixels[i * 2 + 1] = goal[i * 2 + 1] + (pixels[i * 2 + 1] - goal[i * 2 + 1]) * keep;
+                    if (Mathf.Abs(height - tile.Current[i]) <= EDIT_THRESHOLD && !isTarget) continue;
+                    tile.Dirty[i] = Mathf.Abs(height - tile.Current[i]) > EDIT_THRESHOLD;
+                    tile.Current[i] = height;
+                    heights[k, j] = Mathf.Clamp01((height - tile.BaseY) / tile.Range);
+                    moved = true;
+                }
+            if (!moved) return;
+            tile.Data.SetHeights(0, 0, heights);
+            Undo.ClearUndo(tile.Data);
+            TerrainTileShore.Clear(tile.Data);
+            // The terrain rounds what it stores; the Source map follows, so rounding is never taken for an edit.
+            heights = tile.Data.GetHeights(0, 0, R, R);
+            if (!isTarget)
+                for (var k = 0; k < R; k++)
+                    for (var j = 0; j < R; j++)
+                    {
+                        var i = k * R + j;
+                        if (DistanceToTarget(tile, targets, j, k) < RESET_FADE) pixels[i * 2 + 1] += tile.BaseY + heights[k, j] * tile.Range - tile.Current[i];
+                    }
+            tile.Source.SetPixelData(pixels, 0);
+            tile.Source.Apply(false, false);
+            EditorUtility.SetDirty(tile.Source);
+            if (isTarget && toExport) TerrainChunkExport.RemoveMap(AssetDatabase.GetAssetPath(tile.Data), TerrainChunkExport.EXPORTED_NAME);
+        }
+
+        // Metres from sample (j, k) of a tile to the nearest target among the eight around it.
+        private static float DistanceToTarget(Tile tile, HashSet<Tile> targets, int j, int k)
+        {
+            var nearest = FAR;
+            foreach (var target in targets)
+            {
+                int dx = target.X - tile.X, dz = target.Y - tile.Y;
+                if (Math.Abs(dx) > 1 || Math.Abs(dz) > 1) continue;
+                float x = dx < 0 ? j : dx > 0 ? CHUNK - j : 0, z = dz < 0 ? k : dz > 0 ? CHUNK - k : 0;
+                nearest = Mathf.Min(nearest, Mathf.Sqrt(x * x + z * z));
+            }
+            return nearest;
+        }
+
+        // Whether a Dirty sample of any tile is within the form map's reach of this one; mask marks this tile's samples that are.
+        private static bool NearDirty(Dictionary<(int, int), Tile> tiles, Tile tile, out bool[] mask)
+        {
+            var distance = new float[SIDE * SIDE];
+            for (var a = 0; a < SIDE; a++)
+                for (var b = 0; b < SIDE; b++)
+                {
+                    int v = a - E, u = b - E, oz = FloorDiv(v, CHUNK), ox = FloorDiv(u, CHUNK);
+                    distance[a * SIDE + b] = tiles.TryGetValue((tile.X + ox, tile.Y + oz), out var owner)
+                        && owner.Dirty[(v - oz * CHUNK) * R + (u - ox * CHUNK)] ? 0f : FAR;
+                }
+            Chamfer(distance);
+            mask = new bool[R * R];
+            var any = false;
+            for (var k = 0; k < R; k++)
+                for (var j = 0; j < R; j++) any |= mask[k * R + j] = distance[(k + E) * SIDE + j + E] <= TerrainTileForm.REACH;
+            return any;
+        }
+
+        // A copy of the Source map the export wrote: the one kept before the first Apply, else the Source map itself where it still
+        // holds the exported heights. Null when an Apply overwrote it before copies were kept.
+        private static float[] ExportedSource(Tile tile)
+        {
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(AssetDatabase.GetAssetPath(tile.Data)))
+                if (asset is Texture2D texture && texture.name == TerrainChunkExport.EXPORTED_NAME) return texture.GetPixelData<float>(0).ToArray();
+            var pixels = tile.Source.GetPixelData<float>(0).ToArray();
+            var heights = new float[R, R];
+            for (var k = 0; k < R; k++)
+                for (var j = 0; j < R; j++) heights[k, j] = Mathf.Clamp01((pixels[(k * R + j) * 2 + 1] - tile.BaseY) / tile.Range);
+            return TerrainChunkExport.ReadExportedHashes().TryGetValue((tile.X, tile.Y), out var hash)
+                && hash == TerrainChunkExport.HashAsStored(heights) ? pixels : null;
+        }
+
         internal static void ShowResetReport(Report report)
         {
             if (report.Cancelled) return;
-            var message = $"Reset {report.Rewritten} tile(s) and repainted {report.Painted}.";
+            var message = $"Rolled back {report.Rewritten} tile(s) and repainted {report.Painted} (neighbours included).";
             if (report.PaintSkipped) message += "\nNothing was repainted: TerrainTileAutoPaint.compute was not found.";
             if (report.NoSource > 0) message += $"\n{report.NoSource} tile(s) have no Source map and were skipped: export them again.";
-            EditorUtility.DisplayDialog("Reset Terrain Tile", message, "OK");
+            if (report.NoExport > 0) message += $"\n{report.NoExport} tile(s) no longer hold their exported heights and were skipped: export them again with Overwrite hand-edited.";
+            EditorUtility.DisplayDialog("Roll Back Terrain Edits", message, "OK");
         }
 
         // The tile's detailed field (side SIDE, world metres) taken straight from the heights the tiles hold, with no detail pass;
@@ -306,7 +422,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 BaseY = terrain.transform.position.y, Range = data.size.y,
                 Smooth = new float[R * R], Current = new float[R * R], Dirty = new bool[R * R]
             };
-            var heights = data.GetHeights(0, 0, R, R);
+            // Without what water did to them: the Source map and the detail pass know nothing of water, which is applied again last.
+            var heights = TerrainTileShore.Before(data);
             var pixels = source.GetPixelData<float>(0);
             for (var k = 0; k < R; k++)
                 for (var j = 0; j < R; j++)
@@ -381,7 +498,7 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < field.Length; i++)
                 field[i] = current[i] + Mathf.Clamp01((INFLUENCE - distance[i]) / FEATHER) * (detailed[i] - current[i]);
 
-            var heights = tile.Data.GetHeights(0, 0, R, R);
+            var heights = TerrainTileShore.Before(tile.Data);
             paintMask = new bool[R * R];
             for (var k = 0; k < R; k++)
                 for (var j = 0; j < R; j++)
@@ -392,7 +509,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
             if (nearest < INFLUENCE)
             {
+                // The first Apply keeps the exported Source map, so the edits can be rolled back past it.
+                var exported = ExportedSource(tile);
+                if (exported != null) TerrainChunkExport.WriteExportedSource(tile.Data, exported);
                 tile.Data.SetHeights(0, 0, heights);
+                Undo.ClearUndo(tile.Data);   // undoing an older brush stroke would leave the heights out of step with the Source map
+                TerrainTileShore.Clear(tile.Data);
                 heights = tile.Data.GetHeights(0, 0, R, R);   // as the terrain rounded them
                 var pixels = new float[R * R * 2];
                 for (var k = 0; k < R; k++)
@@ -406,16 +528,16 @@ namespace Game.Editor.WorldEditorV2.Data
                 tile.Source.Apply(false, false);
             }
 
-            Refresh(tile, field, paintMask, cliffs, tables);
+            Refresh(tile.Terrain, tile.X, tile.Y, field, paintMask, cliffs, tables);
             return true;
         }
 
         // Rebuilds everything that follows a tile's heights: the form map (new where mask is true, as it was elsewhere), the cliff
         // and talus meshes from the detailed field (side SIDE, world metres), and the scene's Cliffs and Talus objects.
-        private static void Refresh(Tile tile, float[] field, bool[] paintMask, in CliffMeshSettings cliffs, TerrainPaintTables tables)
+        internal static void Refresh(Terrain terrain, int x, int z, float[] field, bool[] mask, in CliffMeshSettings cliffs, TerrainPaintTables tables)
         {
-            var dataPath = AssetDatabase.GetAssetPath(tile.Data);
-            // The form map: new within DERIVED_REACH metres of an edit, as it was elsewhere.
+            var data = terrain.terrainData;
+            var dataPath = AssetDatabase.GetAssetPath(data);
             var form = TerrainTileForm.Bake(field, SIDE, E);
             Texture2D formTexture = null;
             foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(dataPath))
@@ -426,7 +548,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var k = 0; k < R; k++)
                     for (var j = 0; j < R; j++)
                     {
-                        if (paintMask[k * R + j]) continue;
+                        if (mask[k * R + j]) continue;
                         var p = (k * R + j) * 4;
                         form[p] = old[p];
                         form[p + 1] = old[p + 1];
@@ -437,15 +559,15 @@ namespace Game.Editor.WorldEditorV2.Data
                 formTexture.Apply(false, false);
             }
 
-            TerrainChunkExport.WriteCliffs(tile.Data, dataPath, tile.X, tile.Y, field, cliffs);
+            TerrainChunkExport.WriteCliffs(data, dataPath, x, z, field, cliffs);
             var rules = tables != null ? tables.Rules[0] : Vector4.zero;
-            TerrainChunkExport.WriteTalus(tile.Data, dataPath, tile.X, tile.Y, form, tables != null, rules.x, rules.y);
-            EditorUtility.SetDirty(tile.Data);
-            AssetDatabase.SaveAssetIfDirty(tile.Data);
+            TerrainChunkExport.WriteTalus(data, dataPath, x, z, form, tables != null, rules.x, rules.y);
+            EditorUtility.SetDirty(data);
+            AssetDatabase.SaveAssetIfDirty(data);
 
-            var terrainObject = tile.Terrain.gameObject;
+            var terrainObject = terrain.gameObject;
             var painted = terrainObject.TryGetComponent<TerrainTilePaint>(out var paint);
-            var pending = new TerrainChunkExport.Pending { X = tile.X, Y = tile.Y, Painted = painted };
+            var pending = new TerrainChunkExport.Pending { X = x, Y = z, Painted = painted };
             var cliffRenderer = TerrainChunkExport.ApplyCliffs(terrainObject, pending, dataPath, terrainObject.layer);
             var talusRenderers = TerrainChunkExport.ApplyTalus(terrainObject, pending, dataPath, terrainObject.layer);
             if (painted)

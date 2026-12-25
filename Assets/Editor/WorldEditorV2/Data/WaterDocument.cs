@@ -4,49 +4,152 @@ using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
-    /// <summary>What a water body is. Only lakes exist; rivers, oceans and marshes will be added here.</summary>
-    internal enum WaterKind { Lake = 0 }
+    /// <summary>What a water body is. Oceans and marshes will be added here.</summary>
+    internal enum WaterKind { Lake = 0, River = 1 }
 
-    /// <summary>One water body: a flat outline in world X/Z metres at one world height.</summary>
+    /// <summary>
+    /// One water body. A lake is a flat outline in world X/Z metres at one world height. A river is a list of nodes in flow order,
+    /// from which RiverCourse works out its course; it uses neither Level nor Outline.
+    /// </summary>
     [Serializable]
     internal sealed class WaterBody
     {
+        internal const float MAX_EROSION_HEIGHT = 20f;
+        internal const float MAX_EROSION_RANGE = 64f;
+        internal const float DEFAULT_EROSION_HEIGHT = 2f;
+        internal const float DEFAULT_EROSION_RANGE = 10f;
+
         public int ID;
         public string Name = "";
         public WaterKind Kind;
         /// <summary>World Y of the water surface.</summary>
         public float Level;
+        /// <summary>How far above the water the bank is cut, and how far below it the shelf is laid, in metres. 0 leaves the ground alone.</summary>
+        public float ErosionHeight = DEFAULT_EROSION_HEIGHT;
+        /// <summary>How far from the waterline the ground is shaped, on land and under water, in metres. 0 leaves the ground alone.</summary>
+        public float ErosionRange = DEFAULT_EROSION_RANGE;
+        /// <summary>The unit direction (x = world X, y = world Z) the wind blows towards. Set when water is applied; zero when there is none.</summary>
+        public Vector2 Wind;
         /// <summary>Outline vertices: x = world X, y = world Z. Either winding; no repeated closing vertex.</summary>
         public List<Vector2> Outline = new();
+        /// <summary>A river's nodes, from where it rises to where it ends.</summary>
+        public List<RiverNode> Nodes = new();
+        /// <summary>ID of the lake a river flows out of, or 0.</summary>
+        public int FromID;
+        /// <summary>ID of the lake or river a river flows into, or 0. A river that ends below sea level needs none.</summary>
+        public int IntoID;
+        /// <summary>0..1: how far a river swings from side to side on flat ground.</summary>
+        public float Meander = 0.6f;
+        /// <summary>Metres of flat ground a river lays on each side where its valley is gentle.</summary>
+        public float FloodPlain = 10f;
+        /// <summary>What RiverCourse made of the nodes. Kept with the river, so tiles built at different times still match.</summary>
+        public List<RiverPoint> Course = new();
 
-        /// <summary>Average of the outline vertices.</summary>
+        /// <summary>Average of the outline vertices, or the middle of a river.</summary>
         internal Vector2 Centre()
         {
+            if (Kind == WaterKind.River) return Course.Count > 0 ? Course[Course.Count / 2].Position : Nodes[Nodes.Count / 2].Position;
             var sum = Vector2.zero;
             foreach (var point in Outline) sum += point;
             return sum / Outline.Count;
         }
 
-        /// <summary>Smallest rectangle (x = X, y = Z) holding every outline vertex.</summary>
+        /// <summary>Smallest rectangle (x = X, y = Z) holding every outline vertex, or a river's nodes and course.</summary>
         internal Rect Bounds()
         {
             float minX = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxZ = float.MinValue;
-            foreach (var point in Outline)
+            void Add(Vector2 point)
             {
                 minX = Mathf.Min(minX, point.x); maxX = Mathf.Max(maxX, point.x);
                 minZ = Mathf.Min(minZ, point.y); maxZ = Mathf.Max(maxZ, point.y);
             }
+            if (Kind == WaterKind.River)
+            {
+                foreach (var node in Nodes) Add(node.Position);
+                foreach (var point in Course) Add(point.Position);
+            }
+            else
+                foreach (var point in Outline) Add(point);
             return Rect.MinMaxRect(minX, minZ, maxX, maxZ);
         }
 
-        /// <summary>The inclusive range of chunk indices (the X and Y in <c>World_X_Y</c>) the outline's bounds touch.</summary>
-        internal void ChunkRange(out int x0, out int z0, out int x1, out int z1)
+        /// <summary>
+        /// The inclusive range of chunk indices (the X and Y in <c>World_X_Y</c>) the outline's bounds touch when grown by
+        /// <paramref name="margin"/> metres on every side.
+        /// </summary>
+        internal void ChunkRange(out int x0, out int z0, out int x1, out int z1, float margin = 0f)
         {
             var bounds = Bounds();
-            x0 = ChunkIndex(bounds.xMin);
-            x1 = ChunkIndex(bounds.xMax);
-            z0 = ChunkIndex(bounds.yMin);
-            z1 = ChunkIndex(bounds.yMax);
+            x0 = ChunkIndex(bounds.xMin - margin);
+            x1 = ChunkIndex(bounds.xMax + margin);
+            z0 = ChunkIndex(bounds.yMin - margin);
+            z1 = ChunkIndex(bounds.yMax + margin);
+        }
+
+        /// <summary>
+        /// Adds the chunks (the X and Y in <c>World_X_Y</c>) with ground this body may change, or hold water on when
+        /// <paramref name="margin"/> is 0: every one its bounds touch for a lake, only those along its course for a river.
+        /// </summary>
+        internal void AddChunks(HashSet<Vector2Int> chunks, float margin)
+        {
+            void Add(float minX, float minZ, float maxX, float maxZ)
+            {
+                for (var z = ChunkIndex(minZ - margin); z <= ChunkIndex(maxZ + margin); z++)
+                    for (var x = ChunkIndex(minX - margin); x <= ChunkIndex(maxX + margin); x++) chunks.Add(new Vector2Int(x, z));
+            }
+            if (Kind == WaterKind.River)
+                foreach (var point in Course)
+                {
+                    var reach = margin > 0f ? RiverBed.REACH : point.HalfWidth + RiverBed.EDGE + 2f;   // 2 m to the next point
+                    Add(point.Position.x - reach, point.Position.y - reach, point.Position.x + reach, point.Position.y + reach);
+                }
+            else
+            {
+                var bounds = Bounds();
+                Add(bounds.xMin, bounds.yMin, bounds.xMax, bounds.yMax);
+            }
+        }
+
+        /// <summary>
+        /// Writes this body's surface height into every sample of a side x side field it covers, where no higher surface is
+        /// written yet, <paramref name="index"/> into owner there, and into rush how white the water is (0..1).
+        /// Sample (j, k) is at world (originX + j, originZ + k).
+        /// This is all the shore shaping and painting know about a body: a kind whose surface slopes writes its own heights here.
+        /// </summary>
+        internal void Fill(float[] level, int[] owner, float[] rush, int index, int side, int originX, int originZ)
+        {
+            if (Kind == WaterKind.River)
+            {
+                RiverBed.Fill(this, level, owner, rush, index, side, originX, originZ);
+                return;
+            }
+            var bounds = Bounds();
+            if (bounds.xMax < originX || bounds.xMin > originX + side - 1 || bounds.yMax < originZ || bounds.yMin > originZ + side - 1) return;
+            int first = Math.Max(0, Mathf.CeilToInt(bounds.yMin - originZ)), last = Math.Min(side - 1, Mathf.FloorToInt(bounds.yMax - originZ));
+            var crossings = new List<float>();
+            for (var k = first; k <= last; k++)
+            {
+                float z = originZ + k;
+                crossings.Clear();
+                for (int i = 0, j = Outline.Count - 1; i < Outline.Count; j = i++)
+                {
+                    Vector2 a = Outline[i], b = Outline[j];
+                    if ((a.y > z) != (b.y > z)) crossings.Add((b.x - a.x) * (z - a.y) / (b.y - a.y) + a.x);
+                }
+                crossings.Sort();
+                for (var c = 0; c + 1 < crossings.Count; c += 2)
+                {
+                    int from = Math.Max(0, Mathf.CeilToInt(crossings[c] - originX)), to = Math.Min(side - 1, Mathf.FloorToInt(crossings[c + 1] - originX));
+                    for (var x = from; x <= to; x++)
+                    {
+                        var s = k * side + x;
+                        if (Level <= level[s]) continue;
+                        level[s] = Level;
+                        owner[s] = index;
+                        rush[s] = 0f;
+                    }
+                }
+            }
         }
 
         private static int ChunkIndex(float metres) => Mathf.FloorToInt(metres / TerrainChunkExport.CHUNK_METRES + 0.5f);
@@ -56,7 +159,7 @@ namespace Game.Editor.WorldEditorV2.Data
     [Serializable]
     internal sealed class WaterDocument
     {
-        internal const int FORMAT = 1;
+        internal const int FORMAT = 3;
         internal const int MAX_BODIES = 64;
         internal const int MIN_VERTICES = 3;
         internal const int MAX_VERTICES = 256;
@@ -95,12 +198,27 @@ namespace Game.Editor.WorldEditorV2.Data
             return body;
         }
 
-        /// <summary>Removes the body with this ID; false when there is none.</summary>
+        /// <summary>Adds a river with no nodes yet; null when MAX_BODIES is reached. It must be given two before it is saved.</summary>
+        internal WaterBody AddRiver(string name)
+        {
+            if (Bodies.Count >= MAX_BODIES) return null;
+            var body = new WaterBody { ID = NextID++, Name = CleanName(name), Kind = WaterKind.River };
+            Bodies.Add(body);
+            Version++;
+            return body;
+        }
+
+        /// <summary>Removes the body with this ID, and any river's link to it; false when there is none.</summary>
         internal bool Remove(int id)
         {
             var body = Find(id);
             if (body == null) return false;
             Bodies.Remove(body);
+            foreach (var other in Bodies)
+            {
+                if (other.FromID == id) other.FromID = 0;
+                if (other.IntoID == id) other.IntoID = 0;
+            }
             Version++;
             return true;
         }

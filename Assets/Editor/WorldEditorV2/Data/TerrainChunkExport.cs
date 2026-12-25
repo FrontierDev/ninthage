@@ -50,7 +50,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int ID_MAP_MARGIN_METRES = 128;
         private const float BASEMAP_DISTANCE = 100000f;
         private const string FIELDS_NAME = "Fields", IDS_NAME = "IDs";
-        internal const string FORM_NAME = "Form", SOURCE_NAME = "Source";
+        internal const string FORM_NAME = "Form", SOURCE_NAME = "Source", EXPORTED_NAME = "Exported Source";
         private const int AUTO_PAINT_BLOCK = 8;
 
         internal enum TileStatus { New, OutOfDate, UpToDate, HandEdited, Ocean }
@@ -88,6 +88,8 @@ namespace Game.Editor.WorldEditorV2.Data
             public int version;
             public int spacing;
             public float heightMin, heightMax;
+            public bool hasSeaLevel;     // false in a manifest from before it was recorded
+            public float seaLevel;       // world Y
             public string edenGenerationID;
             public List<Entry> tiles = new();
         }
@@ -108,7 +110,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly Manifest _manifest;
         private readonly Dictionary<(int, int), Entry> _entries = new();
         private readonly float[] _elevation, _margin;
-        private readonly byte[] _types, _scratch, _marginBytes, _heightsBytes;
+        private readonly byte[] _types, _scratch, _marginBytes;
 
         /// <summary>Gets the lowest terrain height (Y position) shared by every tile.</summary>
         internal float HeightMin { get; }
@@ -138,7 +140,6 @@ namespace Game.Editor.WorldEditorV2.Data
             _types = new byte[_m * _m];
             _scratch = new byte[ResampledHeightfields.BLOCK_SIZE * 4];
             _marginBytes = new byte[_m * _m * sizeof(float)];
-            _heightsBytes = new byte[HEIGHTMAP_RESOLUTION * HEIGHTMAP_RESOLUTION * sizeof(float)];
 
             _manifest = File.Exists(MANIFEST_PATH) ? JsonUtility.FromJson<Manifest>(File.ReadAllText(MANIFEST_PATH)) : new Manifest();
             foreach (var entry in _manifest.tiles) _entries[(entry.x, entry.y)] = entry;
@@ -157,6 +158,44 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal static string ScenePath(int x, int y) => $"{SCENE_FOLDER}/World_{x}_{y}.unity";
         internal static string DataPath(int x, int y) => $"{DATA_FOLDER}/TerrainData_{x}_{y}.asset";
+
+        /// <summary>The lowest height and the height range every exported tile shares; false before the first export.</summary>
+        internal static bool TryReadHeightRange(out float heightMin, out float heightRange)
+        {
+            heightMin = heightRange = 0f;
+            if (!File.Exists(MANIFEST_PATH)) return false;
+            var manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText(MANIFEST_PATH));
+            heightMin = manifest.heightMin;
+            heightRange = manifest.heightMax - manifest.heightMin;
+            return heightRange > 0f;
+        }
+
+        /// <summary>World Y of the sea the tiles were exported with, or NaN when no export has recorded it.</summary>
+        internal static float ReadSeaLevel()
+        {
+            if (!File.Exists(MANIFEST_PATH)) return float.NaN;
+            var manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText(MANIFEST_PATH));
+            return manifest.hasSeaLevel ? manifest.seaLevel : float.NaN;
+        }
+
+        /// <summary>The hash of the heights the export last wrote to every tile (Entry.heightsHash), by chunk.</summary>
+        internal static Dictionary<(int, int), string> ReadExportedHashes()
+        {
+            var hashes = new Dictionary<(int, int), string>();
+            if (!File.Exists(MANIFEST_PATH)) return hashes;
+            foreach (var entry in JsonUtility.FromJson<Manifest>(File.ReadAllText(MANIFEST_PATH)).tiles) hashes[(entry.x, entry.y)] = entry.heightsHash;
+            return hashes;
+        }
+
+        /// <summary>The hash the export would record for heights ([row = Z, column = X], 0..1) once a terrain has rounded them.</summary>
+        internal static string HashAsStored(float[,] heights)
+        {
+            var data = new TerrainData { heightmapResolution = HEIGHTMAP_RESOLUTION };
+            data.SetHeights(0, 0, heights);
+            var hash = HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION));
+            UnityEngine.Object.DestroyImmediate(data);
+            return hash;
+        }
 
         /// <summary>Gets the total size of the exported TerrainData assets.</summary>
         internal static long DataBytesOnDisk()
@@ -284,6 +323,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 return report;
             }
 
+            var water = TerrainTileWaterApply.Applied();   // before anything is written, so an unreadable water file stops the export here
             var started = EditorApplication.timeSinceStartup;
             EnsureFolder(DATA_FOLDER);
             if (_paint != null)
@@ -341,6 +381,14 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                 }
                 finally { AssetDatabase.StopAssetEditing(); }
+
+                // Where water is on the tiles it goes back over the new ground, and over the neighbours, which read it. An export
+                // never puts water on by itself.
+                SaveManifest();
+                var written = new List<Vector2Int>();
+                foreach (var tile in pending)
+                    if (tile.SourceHash != null) written.Add(new Vector2Int(tile.X, tile.Y));
+                if (water != null && written.Count > 0) TerrainTileWaterApply.Run(water, written);
 
                 if (painterShader != null && !report.Cancelled)
                 {
@@ -443,7 +491,9 @@ namespace Game.Editor.WorldEditorV2.Data
             mapsStale = _paint != null && (entry == null || entry.mapsKey != _paint.Data.InputKey);
             var data = AssetDatabase.LoadAssetAtPath<TerrainData>(DataPath(x, y));
             if (data == null) return TileStatus.New;
-            if (entry == null || HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION)) != entry.heightsHash)
+            // Heights that only water changed are not hand edits.
+            if (entry == null || HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION)) != entry.heightsHash
+                && HeightsHash(TerrainTileShore.Before(data)) != entry.heightsHash)
                 return TileStatus.HandEdited;
             return entry.sourceHash == sourceHash && File.Exists(ScenePath(x, y)) ? TileStatus.UpToDate : TileStatus.OutOfDate;
         }
@@ -492,11 +542,12 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private static string Hex(byte[] hash) => BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
 
-        private string HeightsHash(float[,] heights)
+        private static string HeightsHash(float[,] heights)
         {
-            Buffer.BlockCopy(heights, 0, _heightsBytes, 0, _heightsBytes.Length);
+            var bytes = new byte[heights.Length * sizeof(float)];
+            Buffer.BlockCopy(heights, 0, bytes, 0, bytes.Length);
             using var sha = SHA256.Create();
-            return Hex(sha.ComputeHash(_heightsBytes));
+            return Hex(sha.ComputeHash(bytes));
         }
 
         // The smooth field (separable Catmull-Rom of the margin samples at 1 m) over the tile plus the detail margin, then the
@@ -579,6 +630,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 data.baseMapResolution = 16;
                 data.terrainLayers = Array.Empty<TerrainLayer>();
                 data.SetHeights(0, 0, Heights(x, y, out var form, out var field, out var smooth));
+                TerrainTileShore.Clear(data);
                 var formTexture = PrepareMap(data, dataPath, FORM_NAME, TerrainTileForm.SIDE, TextureFormat.RGBA32, FilterMode.Bilinear);
                 formTexture.SetPixelData(form, 0);
                 formTexture.Apply(false, false);
@@ -595,7 +647,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // The tile's Source sub-asset: 257 x 257 RGFloat, row = Z, sample (j, k) at the terrain sample of the same index. R is
         // the smooth 1 m field the detail pass ran on and G the height the terrain holds as written (after the terrain's own
-        // 16-bit rounding), both in world metres. TerrainTileReapply measures a Unity-editor edit against G and adds it to R.
+        // 16-bit rounding), both in world metres. TerrainTileReapply measures a Unity-editor edit against G and adds it to R; before
+        // it first overwrites the map it keeps this one as the EXPORTED_NAME sub-asset, which a new export makes out of date.
         private static void WriteSource(TerrainData data, string dataPath, float[] smooth, float heightMin, float heightRange)
         {
             const int R = HEIGHTMAP_RESOLUTION;
@@ -613,6 +666,16 @@ namespace Game.Editor.WorldEditorV2.Data
             var texture = PrepareMap(data, dataPath, SOURCE_NAME, R, TextureFormat.RGFloat, FilterMode.Point);
             texture.SetPixelData(pixels, 0);
             texture.Apply(false, false);
+            RemoveMap(dataPath, EXPORTED_NAME);
+        }
+
+        /// <summary>Keeps pixels (laid out as the Source map) as the tile's exported state.</summary>
+        internal static void WriteExportedSource(TerrainData data, float[] pixels)
+        {
+            var texture = PrepareMap(data, AssetDatabase.GetAssetPath(data), EXPORTED_NAME, HEIGHTMAP_RESOLUTION, TextureFormat.RGFloat, FilterMode.Point);
+            texture.SetPixelData(pixels, 0);
+            texture.Apply(false, false);
+            EditorUtility.SetDirty(texture);
         }
 
         // The tile's cliff meshes, from the detailed field and the heights just written. The meshes are sub-assets of the
@@ -728,13 +791,15 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private static void RemoveMaps(string dataPath)
         {
-            foreach (var name in new[] { FIELDS_NAME, IDS_NAME })
-            {
-                var existing = FindMap(dataPath, name);
-                if (existing == null) continue;
-                AssetDatabase.RemoveObjectFromAsset(existing);
-                UnityEngine.Object.DestroyImmediate(existing, true);
-            }
+            foreach (var name in new[] { FIELDS_NAME, IDS_NAME }) RemoveMap(dataPath, name);
+        }
+
+        internal static void RemoveMap(string dataPath, string name)
+        {
+            var existing = FindMap(dataPath, name);
+            if (existing == null) return;
+            AssetDatabase.RemoveObjectFromAsset(existing);
+            UnityEngine.Object.DestroyImmediate(existing, true);
         }
 
         // The named sub-asset sized and formatted for the new pixels: an existing one is reused (keeping its file ID),
@@ -1017,6 +1082,8 @@ namespace Game.Editor.WorldEditorV2.Data
             _manifest.spacing = _spacing;
             _manifest.heightMin = HeightMin;
             _manifest.heightMax = HeightMax;
+            _manifest.hasSeaLevel = true;
+            _manifest.seaLevel = _grid.Input.Input.Input.Applied.Sea;
             File.WriteAllText(MANIFEST_PATH, JsonUtility.ToJson(_manifest, true));
         }
 

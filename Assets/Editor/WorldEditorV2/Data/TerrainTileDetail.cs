@@ -438,7 +438,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private static float Ridged(float x, float z, uint seed) => 1f - Mathf.Abs(2f * Noise(x, z, seed) - 1f);
 
         // Smooth value noise in 0..1 on a unit lattice; the same at a world position in every tile.
-        private static float Noise(float x, float z, uint seed)
+        internal static float Noise(float x, float z, uint seed)
         {
             var xi = Mathf.FloorToInt(x);
             var zi = Mathf.FloorToInt(z);

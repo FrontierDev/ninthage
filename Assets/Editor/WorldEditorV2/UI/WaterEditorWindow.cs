@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using Game.Editor.WorldEditorV2.Data;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.TerrainTools;
 
 namespace Game.Editor.WorldEditorV2.UI
 {
@@ -15,11 +17,23 @@ namespace Game.Editor.WorldEditorV2.UI
         private const float START_HALF_SIZE = 32f;
         private static readonly Color OutlineColour = new(0.25f, 0.8f, 1f, 1f);
         private static readonly Color DimColour = new(0.25f, 0.8f, 1f, 0.45f);
-        private static readonly Color FillColour = new(0.2f, 0.55f, 0.9f, 0.3f);
 
         private WaterDocument _document;
         private int _savedVersion;
         private int _selected;   // ID of the selected body, 0 = none
+        private bool _onTiles;   // the exported tiles hold water
+        private WaterDocument _applied;   // the bodies they hold, null when none or unreadable
+        private AzgaarEnvironmentalFields _wind;   // the World Editor's saved wind, or null and why
+        private string _windProblem;
+        private WaterPlaceholder _placeholder;
+        [SerializeField] private bool _showPlaceholder = true;
+        private WaterGround _ground;   // what rivers find their way over; null until needed, or when nothing is exported
+        private DateTime _groundStamp;
+        private bool _solve;           // a river, or something rivers depend on, has changed since their courses were worked out
+        private bool _placing;         // clicks in the Scene view add nodes to the end of the selected river
+        private int _node;             // the selected river's selected node
+        private Dictionary<int, List<string>> _problems = new();   // by river ID
+        private readonly Dictionary<int, RiverPreview> _previews = new();
         private string _error, _status;
         private Vector2 _scroll;
 
@@ -32,10 +46,21 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             saveChangesMessage = "The water bodies have unsaved changes. Save them?";
             SceneView.duringSceneGui += OnSceneGui;
+            TerrainCallbacks.heightmapChanged += OnHeightsChanged;
+            Undo.undoRedoPerformed += OnUndo;
+            _placeholder = new WaterPlaceholder();
             Reload();
         }
 
-        private void OnDisable() => SceneView.duringSceneGui -= OnSceneGui;
+        private void OnDisable()
+        {
+            SceneView.duringSceneGui -= OnSceneGui;
+            TerrainCallbacks.heightmapChanged -= OnHeightsChanged;
+            Undo.undoRedoPerformed -= OnUndo;
+            _placeholder?.Dispose();
+            _placeholder = null;
+            SceneView.RepaintAll();
+        }
 
         public override void SaveChanges()
         {
@@ -55,8 +80,13 @@ namespace Game.Editor.WorldEditorV2.UI
             _savedVersion = _document?.Version ?? 0;
             _selected = _document != null && _document.Bodies.Count > 0 ? _document.Bodies[0].ID : 0;
             hasUnsavedChanges = false;
+            _placing = false;
+            _solve = true;
+            RefreshOnTiles();
             SceneView.RepaintAll();
         }
+
+        private void OnFocus() => RefreshOnTiles();   // an export, a manual delete or the World Editor may have changed it
 
         private void Save()
         {
@@ -79,8 +109,42 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             _document.Touch();
             hasUnsavedChanges = true;
+            _solve = true;
+            UpdatePlaceholder();
             Repaint();
             SceneView.RepaintAll();
+        }
+
+        // Works the rivers' courses out again once the mouse button is up: too slow to do for every step of a drag.
+        private void Update()
+        {
+            if (!_solve || GUIUtility.hotControl != 0 || _document == null) return;
+            _solve = false;
+            _problems.Clear();
+            if (!_document.Bodies.Exists(body => body.Kind == WaterKind.River)) return;
+            _ground ??= WaterGround.Open();
+            if (_ground != null)
+            {
+                RiverCourse.Link(_document);
+                _problems = RiverCourse.SolveAll(_document, _ground.Height, _ground.Sea);
+            }
+            UpdatePlaceholder();
+            Repaint();
+            SceneView.RepaintAll();
+        }
+
+        // While a brush stroke is still on the GPU the heights can't be read; the last call of a stroke has them.
+        private void OnHeightsChanged(Terrain terrain, RectInt region, bool synched)
+        {
+            if (!synched) return;
+            _ground?.Forget(terrain);
+            _solve = true;
+        }
+
+        private void OnUndo()
+        {
+            foreach (var terrain in Terrain.activeTerrains) _ground?.Forget(terrain);
+            _solve = true;
         }
 
         private void OnGUI()
@@ -95,6 +159,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     _savedVersion = -1;
                     _error = null;
                     hasUnsavedChanges = true;
+                    UpdatePlaceholder();
                 }
                 return;
             }
@@ -112,58 +177,90 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!string.IsNullOrEmpty(_error)) EditorGUILayout.HelpBox(_error, MessageType.Error);
             else if (!string.IsNullOrEmpty(_status)) EditorGUILayout.HelpBox(_status, MessageType.None);
 
-            if (GUILayout.Button("New lake at the Scene view centre")) NewLake();
-            using (new EditorGUI.DisabledScope(Dirty || _document.Bodies.Count == 0 && !Directory.Exists(TerrainTileWaterApply.FOLDER)))
-                if (GUILayout.Button(Dirty ? "Apply water to exported tiles (Save first)" : "Apply water to exported tiles")) ApplyAll();
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("New lake at the Scene view centre")) NewLake();
+                if (GUILayout.Button("New river")) NewRiver();
+            }
+            EditorGUI.BeginChangeCheck();
+            _showPlaceholder = EditorGUILayout.Toggle(new GUIContent("Placeholder surface", "Shows water that is not on the tiles yet, or has changed since, as a blank surface. The orange lines are where it meets the ground: for a lake on the open tiles, for a river once its bed is cut."), _showPlaceholder);
+            if (EditorGUI.EndChangeCheck())
+            {
+                UpdatePlaceholder();
+                SceneView.RepaintAll();
+            }
+            EditorGUILayout.LabelField("Exported tiles", _onTiles ? "Water is on" : "No water on them");
+            using (new EditorGUI.DisabledScope(Dirty || _document.Bodies.Count == 0 && !_onTiles))
+                if (GUILayout.Button(Dirty ? "Apply water to exported tiles (Save first)" : "Apply water to exported tiles")) RunOnTiles(false);
+            using (new EditorGUI.DisabledScope(!_onTiles))
+                if (GUILayout.Button(new GUIContent("Remove water from tiles", "Takes the water and its erosion off every tile. The ground goes back to your terrain edits. The lakes and rivers stay in this window, so you can apply them again."))) RunOnTiles(true);
+            EditorGUILayout.HelpBox("Order: export from the World Editor, edit the terrain, then apply water. To edit the terrain again, remove the water first.", MessageType.None);
 
             _scroll = EditorGUILayout.BeginScrollView(_scroll, GUILayout.MaxHeight(180));
             foreach (var body in _document.Bodies)
-                if (GUILayout.Toggle(body.ID == _selected, $"{(body.Name.Length > 0 ? body.Name : "(unnamed)")}   y {body.Level:0.##}", EditorStyles.miniButton) && body.ID != _selected)
+                if (GUILayout.Toggle(body.ID == _selected, $"{(body.Name.Length > 0 ? body.Name : "(unnamed)")}   {(body.Kind == WaterKind.River ? "river" : $"y {body.Level:0.##}")}{(_problems.TryGetValue(body.ID, out var problems) && problems.Count > 0 ? "   (!)" : "")}", EditorStyles.miniButton) && body.ID != _selected)
                 {
-                    _selected = body.ID;
+                    Select(body.ID);
                     SceneView.RepaintAll();
                 }
             EditorGUILayout.EndScrollView();
 
             var selected = _document.Find(_selected);
-            if (selected != null) DrawSelected(selected);
-            else EditorGUILayout.HelpBox("No lake selected. Create one, or pick one from the list or click its centre dot in the Scene view.", MessageType.Info);
+            if (selected != null && selected.Kind == WaterKind.River) DrawRiver(selected);
+            else if (selected != null) DrawSelected(selected);
+            else EditorGUILayout.HelpBox("Nothing selected. Create a lake or river, or pick one from the list or click its dot in the Scene view.", MessageType.Info);
         }
 
-        // Builds every touched tile's water from the saved bodies. Each tile scene is opened, changed, saved and closed in turn.
-        private void ApplyAll()
+        // Shapes, builds and paints every tile water touches, from the saved bodies, or takes all of that off again. Tile scenes
+        // are opened, changed, saved and closed in turn.
+        private void RunOnTiles(bool remove)
         {
-            _error = null;
-            var bodies = new List<WaterBody>();
-            var skippedBodies = new List<string>();
-            foreach (var body in _document.Bodies)
-                if (WaterGeometry.IsSimple(body.Outline)) bodies.Add(body);
-                else skippedBodies.Add(body.Name.Length > 0 ? body.Name : $"#{body.ID}");
-
-            var tiles = TerrainTileWaterApply.Tiles(_document);
-            var notes = new List<string>();
-            var done = 0;
+            _error = _status = null;
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             try
             {
-                for (var i = 0; i < tiles.Count; i++)
-                {
-                    if (EditorUtility.DisplayCancelableProgressBar("Applying water", $"World_{tiles[i].x}_{tiles[i].y}", (float)i / tiles.Count)) break;
-                    var note = TerrainTileWaterApply.Apply(tiles[i].x, tiles[i].y, bodies);
-                    if (note != null) notes.Add(note);
-                    done++;
-                }
+                var report = remove ? TerrainTileWaterApply.Remove() : TerrainTileWaterApply.Run(_document);
+                _status = (remove ? $"Water removed; put the ground back on {report.Shaped:N0} tiles." : $"Water on {report.Built:N0} tiles; shaped and painted the shore on {report.Shaped:N0}.")
+                    + (report.PaintSkipped ? "\nNothing was painted: TerrainTileAutoPaint.compute was not found." : "")
+                    + (report.Notes.Count > 0 ? "\n" + string.Join("\n", report.Notes) : "");
             }
-            catch (InvalidOperationException e) { _error = e.Message; }
-            finally
-            {
-                EditorUtility.ClearProgressBar();
-                AssetDatabase.SaveAssets();
-            }
-            _status = $"Checked {done:N0} of {tiles.Count:N0} tiles; {notes.Count:N0} skipped."
-                + (skippedBodies.Count > 0 ? $" Lakes not built because the outline crosses itself: {string.Join(", ", skippedBodies)}." : "")
-                + (notes.Count > 0 ? "\n" + string.Join("\n", notes) : "");
+            catch (Exception e) when (e is InvalidOperationException || e is InvalidDataException || e is IOException) { _error = e.Message; }
+            RefreshOnTiles();
             SceneView.RepaintAll();
         }
+
+        private void RefreshOnTiles()
+        {
+            try
+            {
+                _applied = TerrainTileWaterApply.Applied();
+                _onTiles = _applied != null;
+            }
+            catch (InvalidDataException e)
+            {
+                _applied = null;
+                _onTiles = true;
+                _error = e.Message;
+            }
+            _wind = WaterWind.Open(out _windProblem);
+            var stamp = File.GetLastWriteTimeUtc(TerrainChunkExport.MANIFEST_PATH);
+            if (stamp != _groundStamp)
+            {
+                // The tiles have been exported again.
+                _ground = null;
+                _groundStamp = stamp;
+                _solve = true;
+            }
+            UpdatePlaceholder();
+        }
+
+        private static string CompassText(double bearing)
+        {
+            var names = new[] { "north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west" };
+            return $"{bearing:0}° ({names[(int)Math.Round(bearing / 45d) % 8]})";
+        }
+
+        private void UpdatePlaceholder() => _placeholder?.Show(_showPlaceholder ? _document : null, _applied, _ground);
 
         private void NewLake()
         {
@@ -174,8 +271,50 @@ namespace Game.Editor.WorldEditorV2.UI
                 _error = $"A world holds at most {WaterDocument.MAX_BODIES} water bodies.";
                 return;
             }
-            _selected = body.ID;
+            Select(body.ID);
             Changed();
+        }
+
+        private void NewRiver()
+        {
+            var body = _document.AddRiver($"River {_document.NextID}");
+            if (body == null)
+            {
+                _error = $"A world holds at most {WaterDocument.MAX_BODIES} water bodies.";
+                return;
+            }
+            Select(body.ID);
+            Changed();
+            StartPlacing();
+        }
+
+        private void StartPlacing()
+        {
+            _placing = true;
+            if (SceneView.lastActiveSceneView != null) SceneView.lastActiveSceneView.Focus();
+        }
+
+        // A river needs two nodes: one that was never given them goes away again.
+        private void StopPlacing()
+        {
+            if (!_placing) return;
+            _placing = false;
+            var river = _document?.Find(_selected);
+            if (river != null && river.Kind == WaterKind.River && river.Nodes.Count < RiverCourse.MIN_NODES)
+            {
+                _document.Remove(river.ID);
+                _selected = 0;
+                Changed();
+            }
+            Repaint();
+            SceneView.RepaintAll();
+        }
+
+        private void Select(int id)
+        {
+            if (id != _selected) StopPlacing();
+            _selected = id;
+            _node = 0;
         }
 
         /// <summary>The terrain point under the Scene view centre; the pivot when no terrain collider is there (tiles not open).</summary>
@@ -185,6 +324,106 @@ namespace Game.Editor.WorldEditorV2.UI
             if (view == null) return Vector3.zero;
             var eye = view.camera.transform;
             return Physics.Raycast(eye.position, eye.forward, out var hit, 20000f) ? hit.point : view.pivot;
+        }
+
+        private void DrawRiver(WaterBody river)
+        {
+            EditorGUILayout.Space();
+            EditorGUI.BeginChangeCheck();
+            var name = EditorGUILayout.TextField("Name", river.Name);
+            if (EditorGUI.EndChangeCheck())
+            {
+                river.Name = WaterDocument.CleanName(name);
+                Changed();
+            }
+            if (_ground == null && !_solve) EditorGUILayout.HelpBox("No tiles are exported, so there is no ground for the river to follow. Export the terrain from the World Editor first.", MessageType.Warning);
+            string Water(int id) => RiverCourse.Name(_document.Find(id));
+            EditorGUILayout.LabelField("Starts", river.FromID != 0 ? $"In {Water(river.FromID)}" : "On land");
+            var sea = _ground?.Sea ?? float.NaN;
+            var reachesSea = river.IntoID == 0 && river.Course.Count > 1 && river.Course[^1].Level <= sea + 0.01f;
+            EditorGUILayout.LabelField("Ends", river.IntoID != 0 ? $"In {Water(river.IntoID)}" : reachesSea ? "In the sea" : "On land");
+            if (_previews.TryGetValue(river.ID, out var preview) && preview.Shows(river)) EditorGUILayout.LabelField("Course", preview.Summary, EditorStyles.wordWrappedLabel);
+            if (_problems.TryGetValue(river.ID, out var problems))
+                foreach (var problem in problems) EditorGUILayout.HelpBox(problem, MessageType.Warning);
+            if (_ground != null && float.IsNaN(sea) && river.IntoID == 0)
+                EditorGUILayout.HelpBox("The exported tiles don't record the sea level yet, so this river can't tell where the sea is. Export any tile once more from the World Editor.", MessageType.Info);
+
+            EditorGUILayout.Space();
+            EditorGUI.BeginChangeCheck();
+            var meander = EditorGUILayout.Slider(new GUIContent("Bends", "How far the river swings from side to side. It only does on gentle ground: steep water runs straighter."), river.Meander, 0f, 1f);
+            var plain = EditorGUILayout.Slider(new GUIContent("Flood plain (m)", "Flat ground laid on each side of the water where the valley is gentle."), river.FloodPlain, 0f, RiverBed.MAX_PLAIN);
+            if (EditorGUI.EndChangeCheck())
+            {
+                river.Meander = meander;
+                river.FloodPlain = plain;
+                Changed();
+            }
+            if (river.Nodes.Count > 0)
+            {
+                _node = Mathf.Clamp(_node, 0, river.Nodes.Count - 1);
+                EditorGUI.BeginChangeCheck();
+                var node = EditorGUILayout.IntSlider(new GUIContent("Node", "1 is where the river starts."), _node + 1, 1, river.Nodes.Count) - 1;
+                if (EditorGUI.EndChangeCheck())
+                {
+                    _node = node;
+                    SceneView.RepaintAll();
+                }
+                EditorGUI.BeginChangeCheck();
+                var width = EditorGUILayout.Slider(new GUIContent("Width there (m)", "The width between two nodes runs evenly from one to the other."), river.Nodes[_node].Width, RiverNode.MIN_WIDTH, RiverNode.MAX_WIDTH);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    river.Nodes[_node].Width = width;
+                    Changed();
+                }
+                if (GUILayout.Button("Use this width for the whole river"))
+                {
+                    foreach (var each in river.Nodes) each.Width = river.Nodes[_node].Width;
+                    Changed();
+                }
+            }
+            DrawErosion(river);
+
+            var tiles = new HashSet<Vector2Int>();
+            if (river.Course.Count > 1) river.AddChunks(tiles, 0f);
+            var exported = 0;
+            foreach (var tile in tiles)
+                if (File.Exists(TerrainChunkExport.ScenePath(tile.x, tile.y))) exported++;
+            EditorGUILayout.LabelField("Tiles", $"{tiles.Count:N0} crossed, {tiles.Count - exported:N0} not exported");
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button(_placing ? "Stop adding nodes" : "Add nodes at the end"))
+                {
+                    if (_placing) StopPlacing(); else StartPlacing();
+                    GUIUtility.ExitGUI();
+                }
+                using (new EditorGUI.DisabledScope(_placing || river.Nodes.Count < RiverCourse.MIN_NODES))
+                    if (GUILayout.Button(new GUIContent("Reverse", "Makes the river run the other way.")))
+                    {
+                        river.Nodes.Reverse();
+                        Changed();
+                    }
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                using (new EditorGUI.DisabledScope(river.Nodes.Count == 0))
+                    if (GUILayout.Button("Frame")) Frame(river);
+                using (new EditorGUI.DisabledScope(tiles.Count == 0))
+                    if (GUILayout.Button("Open tiles")) OpenTiles(tiles);
+                if (GUILayout.Button("Delete river") && EditorUtility.DisplayDialog("Delete river", $"Delete \"{river.Name}\"?", "Delete", "Cancel")) Delete(river);
+            }
+            EditorGUILayout.HelpBox(_placing
+                ? "Scene view: click the terrain to add nodes, from the high end of the river to the low end. Press Enter or Escape to finish."
+                : "Scene view: drag a white cube to move a node over the terrain. Click a blue dot to add a node there. Ctrl-click a node (it turns red) to delete it. "
+                    + "Put the first node in a lake to flow out of it. Put the last in a lake, on another river or in the sea to flow into it.", MessageType.None);
+        }
+
+        private void Delete(WaterBody body)
+        {
+            _placing = false;
+            _document.Remove(body.ID);
+            Select(_document.Bodies.Count > 0 ? _document.Bodies[0].ID : 0);
+            Changed();
+            GUIUtility.ExitGUI();
         }
 
         private void DrawSelected(WaterBody body)
@@ -210,48 +449,73 @@ namespace Game.Editor.WorldEditorV2.UI
                 Changed();
             }
             EditorGUILayout.LabelField("Vertices", body.Outline.Count.ToString());
+            EditorGUILayout.LabelField(new GUIContent("Wind", _windProblem ?? "The World Editor's prevailing wind at the lake's centre. The waves take it when you apply water."),
+                new GUIContent(_wind != null ? $"Blows towards {CompassText(_wind.WindBearingAt(centre.y))}" : "None from the World Editor"));
+
+            DrawErosion(body);
             if (!WaterGeometry.IsSimple(body.Outline))
                 EditorGUILayout.HelpBox("The outline crosses itself or has repeated points. It is drawn red and will not be built.", MessageType.Warning);
 
             body.ChunkRange(out var x0, out var z0, out var x1, out var z1);
-            var count = (x1 - x0 + 1) * (z1 - z0 + 1);
+            var tiles = new HashSet<Vector2Int>();
+            body.AddChunks(tiles, 0f);
             var open = 0;
             foreach (var tile in TerrainTileScenes.Loaded())
-                if (tile.X >= x0 && tile.X <= x1 && tile.Y >= z0 && tile.Y <= z1) open++;
-            EditorGUILayout.LabelField("Tiles", $"{count:N0} touched (World_{x0}_{z0} to World_{x1}_{z1}), {open:N0} open");
+                if (tiles.Contains(new Vector2Int(tile.X, tile.Y))) open++;
+            EditorGUILayout.LabelField("Tiles", $"{tiles.Count:N0} touched (World_{x0}_{z0} to World_{x1}_{z1}), {open:N0} open");
 
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (GUILayout.Button("Frame")) Frame(body);
-                if (GUILayout.Button("Open tiles")) OpenTiles(x0, z0, x1, z1);
-                if (GUILayout.Button("Delete lake") && EditorUtility.DisplayDialog("Delete lake", $"Delete \"{body.Name}\"?", "Delete", "Cancel"))
-                {
-                    _document.Remove(body.ID);
-                    _selected = _document.Bodies.Count > 0 ? _document.Bodies[0].ID : 0;
-                    Changed();
-                }
+                if (GUILayout.Button("Open tiles")) OpenTiles(tiles);
+                if (GUILayout.Button("Delete lake") && EditorUtility.DisplayDialog("Delete lake", $"Delete \"{body.Name}\"?", "Delete", "Cancel")) Delete(body);
             }
             EditorGUILayout.HelpBox("Scene view: drag a white cube to move a vertex in X/Z. Click a blue dot on an edge to add a vertex. "
                 + "Ctrl-click a vertex (it turns red) to delete it. Drag the yellow cube to move the lake in X/Z, the arrow to move it in Y.", MessageType.None);
         }
 
-        private void OpenTiles(int x0, int z0, int x1, int z1)
+        private void DrawErosion(WaterBody body)
+        {
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Shore erosion", EditorStyles.boldLabel);
+            EditorGUI.BeginChangeCheck();
+            var erosionHeight = EditorGUILayout.Slider(new GUIContent("Height (m)", "How far above the water the bank is cut, and how far below it the shallow shelf reaches."),
+                body.ErosionHeight, 0f, WaterBody.MAX_EROSION_HEIGHT);
+            var erosionRange = EditorGUILayout.Slider(new GUIContent("Range (m)", "How far from the waterline the ground is shaped, on land and under water."),
+                body.ErosionRange, 0f, WaterBody.MAX_EROSION_RANGE);
+            if (EditorGUI.EndChangeCheck())
+            {
+                body.ErosionHeight = erosionHeight;
+                body.ErosionRange = erosionRange;
+                Changed();
+            }
+            EditorGUILayout.HelpBox("Shaping stops at whichever comes first. Set either to 0 to keep the ground as it is and only paint the shore. "
+                + "Save, then Apply: applying again starts from the ground as it was before water, so it never erodes twice.", MessageType.None);
+        }
+
+        private void OpenTiles(HashSet<Vector2Int> tiles)
         {
             _error = null;
             try
             {
-                var opened = TerrainTileScenes.Load(x0, z0, x1 - x0 + 1, z1 - z0 + 1, out var missing);
+                int opened = 0, missing = 0;
+                foreach (var tile in tiles)
+                {
+                    opened += TerrainTileScenes.Load(tile.x, tile.y, 1, 1, out var absent);
+                    missing += absent;
+                }
                 _status = $"Opened {opened:N0} tile scenes; {missing:N0} of the touched tiles have no exported scene.";
             }
             catch (InvalidOperationException e) { _error = e.Message; }
         }
 
-        private static void Frame(WaterBody body)
+        private void Frame(WaterBody body)
         {
             var view = SceneView.lastActiveSceneView;
             if (view == null) return;
             var bounds = body.Bounds();
-            var centre = new Vector3(bounds.center.x, body.Level, bounds.center.y);
+            var level = body.Kind != WaterKind.River ? body.Level : body.Course.Count > 0 ? body.Course[body.Course.Count / 2].Level : view.pivot.y;
+            var centre = new Vector3(bounds.center.x, level, bounds.center.y);
             view.Frame(new Bounds(centre, new Vector3(Mathf.Max(bounds.width, 8f), 8f, Mathf.Max(bounds.height, 8f))), false);
         }
 
@@ -259,10 +523,14 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (_document == null) return;
             var previousTest = Handles.zTest;
+            if (Event.current.type == EventType.Repaint) _placeholder?.DrawLines();
             Handles.zTest = CompareFunction.Always;
-            foreach (var body in _document.Bodies) DrawBody(body, body.ID == _selected);
+            foreach (var body in _document.Bodies)
+                if (body.Kind == WaterKind.River) DrawRiverLines(body, body.ID == _selected);
+                else DrawBody(body, body.ID == _selected);
             var selected = _document.Find(_selected);
-            if (selected != null) EditBody(selected);
+            if (selected != null && selected.Kind == WaterKind.River) EditRiver(selected, view);
+            else if (selected != null) EditBody(selected);
             Handles.zTest = previousTest;
         }
 
@@ -286,29 +554,13 @@ namespace Game.Editor.WorldEditorV2.UI
                 var size = HandleUtility.GetHandleSize(centre3) * HANDLE_SIZE;
                 if (Handles.Button(centre3, Quaternion.identity, size, size * 1.5f, Handles.SphereHandleCap))
                 {
-                    _selected = body.ID;
+                    Select(body.ID);
                     Repaint();
                 }
                 return;
             }
 
             if (Event.current.type != EventType.Repaint) return;
-            var triangles = simple ? WaterGeometry.Triangulate(body.Outline) : null;
-            if (triangles != null)
-            {
-                Handles.color = FillColour;
-                var corners = new Vector3[3];
-                for (var i = 0; i < triangles.Count; i += 3)
-                {
-                    for (var k = 0; k < 3; k++)
-                    {
-                        var point = body.Outline[triangles[i + k]];
-                        corners[k] = new Vector3(point.x, body.Level, point.y);
-                    }
-                    Handles.DrawAAConvexPolygon(corners);
-                }
-            }
-
             // Where the lake will be split: the 256 m tile edges it crosses.
             body.ChunkRange(out var x0, out var z0, out var x1, out var z1);
             const float C = TerrainChunkExport.CHUNK_METRES;
@@ -317,6 +569,128 @@ namespace Game.Editor.WorldEditorV2.UI
                 Handles.DrawDottedLine(new Vector3((cx - 0.5f) * C, body.Level, (z0 - 0.5f) * C), new Vector3((cx - 0.5f) * C, body.Level, (z1 + 0.5f) * C), 4f);
             for (var cz = z0; cz <= z1 + 1; cz++)
                 Handles.DrawDottedLine(new Vector3((x0 - 0.5f) * C, body.Level, (cz - 0.5f) * C), new Vector3((x1 + 0.5f) * C, body.Level, (cz - 0.5f) * C), 4f);
+        }
+
+        private void DrawRiverLines(WaterBody river, bool selected)
+        {
+            if (_ground == null || river.Course.Count < 2) return;
+            if (!_previews.TryGetValue(river.ID, out var preview) || !preview.Shows(river))
+            {
+                _previews[river.ID] = preview = new RiverPreview(river, _ground);
+                Repaint();
+            }
+            if (Event.current.type == EventType.Repaint) preview.Draw(selected);
+            var middle = river.Course[river.Course.Count / 2];
+            var place = RiverPreview.On(_ground, middle.Position, middle.Level);
+            Handles.color = selected ? OutlineColour : DimColour;
+            Handles.Label(place + Vector3.up * HandleUtility.GetHandleSize(place) * 0.3f, river.Name);
+            if (selected || _placing) return;
+            var size = HandleUtility.GetHandleSize(place) * HANDLE_SIZE;
+            if (!Handles.Button(place, Quaternion.identity, size, size * 1.5f, Handles.SphereHandleCap)) return;
+            Select(river.ID);
+            Repaint();
+        }
+
+        private void EditRiver(WaterBody river, SceneView view)
+        {
+            var nodes = river.Nodes;
+            var now = Event.current;
+            var last = view.pivot.y;   // for nodes where no tile is exported: the height of the one before
+            var places = new Vector3[nodes.Count];
+            for (var i = 0; i < places.Length; i++)
+            {
+                if (_ground != null && _ground.Height(nodes[i].Position.x, nodes[i].Position.y, out var height)) last = height;
+                places[i] = new Vector3(nodes[i].Position.x, last, nodes[i].Position.y);
+            }
+            Handles.color = DimColour;
+            if (now.type == EventType.Repaint && places.Length > 1 && (_solve || river.Course.Count < 2)) Handles.DrawAAPolyLine(2f, places);
+
+            if (_placing)
+            {
+                if (now.type == EventType.Layout) HandleUtility.AddDefaultControl(GUIUtility.GetControlID(FocusType.Passive));
+                foreach (var place in places)
+                    if (now.type == EventType.Repaint) Handles.CubeHandleCap(0, place, Quaternion.identity, HandleUtility.GetHandleSize(place) * HANDLE_SIZE * 1.4f, EventType.Repaint);
+                if (now.type == EventType.KeyDown && (now.keyCode == KeyCode.Return || now.keyCode == KeyCode.KeypadEnter || now.keyCode == KeyCode.Escape))
+                {
+                    now.Use();
+                    StopPlacing();
+                }
+                else if (now.type == EventType.MouseMove) view.Repaint();
+                else if (now.type == EventType.Repaint && places.Length > 0) Handles.DrawDottedLine(places[^1], OnGround(now.mousePosition, last), 4f);
+                else if (now.type == EventType.MouseDown && now.button == 0 && !now.alt && nodes.Count < RiverCourse.MAX_NODES)
+                {
+                    var spot = OnGround(now.mousePosition, last);
+                    nodes.Add(new RiverNode { Position = new Vector2(spot.x, spot.z), Width = nodes.Count > 0 ? nodes[^1].Width : RiverNode.DEFAULT_WIDTH });
+                    _node = nodes.Count - 1;
+                    now.Use();
+                    Changed();
+                }
+                return;
+            }
+
+            var eye = view.camera.transform;
+            for (var i = 0; i < places.Length; i++)
+            {
+                var size = HandleUtility.GetHandleSize(places[i]) * HANDLE_SIZE;
+                if (now.control)
+                {
+                    Handles.color = Color.red;
+                    if (Handles.Button(places[i], Quaternion.identity, size, size * 1.5f, Handles.SphereHandleCap) && nodes.Count > RiverCourse.MIN_NODES)
+                    {
+                        nodes.RemoveAt(i);
+                        Changed();
+                        return;
+                    }
+                    continue;
+                }
+                var exported = _ground != null && _ground.Height(nodes[i].Position.x, nodes[i].Position.y, out _);
+                Handles.color = !exported ? Color.red : i == _node ? Color.yellow : Color.white;
+                Handles.Label(places[i] + eye.up * size * 3f, i == 0 ? "1 (start)" : i == places.Length - 1 ? $"{i + 1} (end)" : $"{i + 1}");
+                var held = GUIUtility.hotControl;
+                EditorGUI.BeginChangeCheck();
+                Handles.Slider2D(places[i], eye.forward, eye.right, eye.up, size * 1.4f, Handles.CubeHandleCap, Vector2.zero);
+                var moved = EditorGUI.EndChangeCheck();
+                if (held == 0 && GUIUtility.hotControl != 0)
+                {
+                    _node = i;
+                    Repaint();
+                }
+                if (!moved) continue;
+                var spot = OnGround(now.mousePosition, places[i].y);
+                nodes[i].Position = new Vector2(spot.x, spot.z);
+                Changed();
+            }
+
+            if (now.control || nodes.Count >= RiverCourse.MAX_NODES || river.Course.Count < 2 || _solve || _ground == null) return;
+            var at = RiverCourse.Nearest(river.Course, nodes[0].Position);
+            for (var i = 0; i + 1 < nodes.Count; i++)
+            {
+                var next = RiverCourse.Nearest(river.Course, nodes[i + 1].Position);
+                var point = river.Course[(at + next) / 2];
+                at = next;
+                var middle = RiverPreview.On(_ground, point.Position, point.Level);
+                var size = HandleUtility.GetHandleSize(middle) * HANDLE_SIZE;
+                Handles.color = OutlineColour;
+                if (!Handles.Button(middle, Quaternion.identity, size * 0.6f, size * 0.9f, Handles.SphereHandleCap)) continue;
+                nodes.Insert(i + 1, new RiverNode { Position = point.Position, Width = 0.5f * (nodes[i].Width + nodes[i + 1].Width) });
+                _node = i + 1;
+                Changed();
+                return;
+            }
+        }
+
+        // The place on the terrain under the mouse, whether its tile is open or only exported. Where there is neither, the place
+        // at the given height.
+        private Vector3 OnGround(Vector2 mouse, float height)
+        {
+            var ray = HandleUtility.GUIPointToWorldRay(mouse);
+            RaycastHit? nearest = null;
+            foreach (var hit in Physics.RaycastAll(ray, 20000f))
+                if (hit.collider is TerrainCollider && (nearest == null || hit.distance < nearest.Value.distance)) nearest = hit;
+            if (nearest != null) return nearest.Value.point;
+            _ground ??= WaterGround.Open();
+            if (_ground != null && _ground.Look(ray, out var place)) return place;
+            return new Plane(Vector3.up, new Vector3(0f, height, 0f)).Raycast(ray, out var distance) ? ray.GetPoint(Mathf.Min(distance, 6000f)) : ray.GetPoint(100f);
         }
 
         private void EditBody(WaterBody body)

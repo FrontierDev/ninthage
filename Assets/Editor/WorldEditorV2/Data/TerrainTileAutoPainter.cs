@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Game.Client.Rendering;
+using Game.Shared.Components;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -65,6 +66,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 shader.SetVector("_TileFieldOrigin", origin);
                 shader.SetTexture(kernel, "_TileForm", form != null ? form : Texture2D.grayTexture);
                 shader.SetVector("_TileFormParams", new Vector4(form != null ? 1f : 0f, 0f, 0f, 0f));
+                var shore = TerrainTileShore.Map(terrain.terrainData);   // none on a tile away from water
+                shader.SetTexture(kernel, "_TileShore", shore != null ? shore : Texture2D.blackTexture);
+                shader.SetVector("_TileShoreParams", new Vector4(shore != null ? 1f : 0f, 0f, 0f, 0f));
                 shader.SetTexture(kernel, "_Control", controlTarget);
                 shader.SetTexture(kernel, "_Weights", weightsTarget);
                 shader.SetTexture(kernel, "_Cover", coverTarget);
@@ -208,17 +212,16 @@ namespace Game.Editor.WorldEditorV2.Data
         // heightmaps share their edge samples, so a margin sample of the left tile at i = -1 is that tile's sample 255.
         private static float[] BuildHeights(Terrain terrain)
         {
-            var cache = new Dictionary<Terrain, float[,]>();
-            float[,] Samples(Terrain t)
+            var cache = new Dictionary<TerrainData, float[,]>();
+            float[,] Samples(TerrainData data, float baseY)
             {
-                if (!cache.TryGetValue(t, out var h))
+                if (!cache.TryGetValue(data, out var h))
                 {
-                    var data = t.terrainData;
                     var raw = data.GetHeights(0, 0, TILE_SIDE, TILE_SIDE);
                     h = new float[TILE_SIDE, TILE_SIDE];
                     for (var z = 0; z < TILE_SIDE; z++)
-                        for (var x = 0; x < TILE_SIDE; x++) h[z, x] = t.transform.position.y + raw[z, x] * data.size.y;
-                    cache[t] = h;
+                        for (var x = 0; x < TILE_SIDE; x++) h[z, x] = baseY + raw[z, x] * data.size.y;
+                    cache[data] = h;
                 }
                 return h;
             }
@@ -235,17 +238,31 @@ namespace Game.Editor.WorldEditorV2.Data
                 return vertical != null ? (dx < 0 ? vertical.leftNeighbor : vertical.rightNeighbor) : null;
             }
 
+            // A neighbour whose scene is not open is read from its exported data, which stands at the same base height.
+            var component = terrain.GetComponent<TerrainTileComponent>();
+            TerrainData NeighbourData(int dx, int dz)
+            {
+                var neighbour = Neighbour(dx, dz);
+                if (neighbour != null) return neighbour.terrainData;
+                if (component == null) return null;
+                var data = AssetDatabase.LoadAssetAtPath<TerrainData>(TerrainChunkExport.DataPath(component.TileX + dx, component.TileZ + dz));
+                return data != null && data.heightmapResolution == TILE_SIDE && Mathf.Approximately(data.size.y, terrain.terrainData.size.y) ? data : null;
+            }
+
             const int LAST = TILE_SIDE - 1;
-            var own = Samples(terrain);
+            var around = new TerrainData[9];
+            for (var dz = -1; dz <= 1; dz++)
+                for (var dx = -1; dx <= 1; dx++) around[(dz + 1) * 3 + dx + 1] = NeighbourData(dx, dz);
+            var own = Samples(terrain.terrainData, terrain.transform.position.y);
             var heights = new float[HEIGHT_SIDE * HEIGHT_SIDE];
             for (var b = 0; b < HEIGHT_SIDE; b++)
                 for (var a = 0; a < HEIGHT_SIDE; a++)
                 {
                     int i = a - 1, j = b - 1;
                     int dx = i < 0 ? -1 : i > LAST ? 1 : 0, dz = j < 0 ? -1 : j > LAST ? 1 : 0;
-                    var source = Neighbour(dx, dz);
+                    var source = around[(dz + 1) * 3 + dx + 1];
                     heights[b * HEIGHT_SIDE + a] = source != null
-                        ? Samples(source)[j - dz * LAST, i - dx * LAST]
+                        ? Samples(source, terrain.transform.position.y)[j - dz * LAST, i - dx * LAST]
                         : own[Mathf.Clamp(j, 0, LAST), Mathf.Clamp(i, 0, LAST)];
                 }
             return heights;

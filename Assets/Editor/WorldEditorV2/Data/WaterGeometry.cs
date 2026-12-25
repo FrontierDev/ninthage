@@ -6,14 +6,14 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>Outline geometry for water bodies: simple-polygon test, triangulation and clipping to a tile rectangle.</summary>
     internal static class WaterGeometry
     {
-        /// <summary>Twice the signed area: positive when the points run counter-clockwise.</summary>
+        /// <summary>The signed area: positive when the points run counter-clockwise.</summary>
         internal static float SignedArea(IReadOnlyList<Vector2> points)
         {
+            // Measured from the first point: far from the world origin the products would lose whole square metres.
             var sum = 0f;
-            for (var i = 0; i < points.Count; i++)
+            for (var i = 1; i + 1 < points.Count; i++)
             {
-                var a = points[i];
-                var b = points[(i + 1) % points.Count];
+                Vector2 a = points[i] - points[0], b = points[i + 1] - points[0];
                 sum += a.x * b.y - b.x * a.y;
             }
             return sum * 0.5f;
@@ -110,6 +110,74 @@ namespace Game.Editor.WorldEditorV2.Data
                     inside = !inside;
             }
             return inside;
+        }
+
+        /// <summary>
+        /// The lines where a square grid of heights ([row = Z, column = X], <paramref name="spacing"/> metres apart, sample (0, 0) at
+        /// <paramref name="corner"/>) crosses <paramref name="level"/>, inside <paramref name="outline"/>. Heights and level share any
+        /// one unit. A closed line ends on the point it starts from.
+        /// </summary>
+        internal static List<List<Vector2>> Waterline(float[,] heights, float level, Vector2 corner, float spacing, IReadOnlyList<Vector2> outline)
+        {
+            int depth = heights.GetLength(0), width = heights.GetLength(1);
+            // A crossing sits on the grid edge from sample s along X (2 s) or along Z (2 s + 1), and joins at most two segments.
+            var links = new Dictionary<int, (int First, int Second)>();
+            Vector2 Point(int edge)
+            {
+                int s = edge / 2, x = s % width, z = s / width;
+                var a = heights[z, x];
+                var t = (level - a) / ((edge & 1) == 0 ? heights[z, x + 1] - a : heights[z + 1, x] - a);
+                return corner + new Vector2((edge & 1) == 0 ? x + t : x, (edge & 1) == 0 ? z : z + t) * spacing;
+            }
+            void Link(int from, int to) => links[from] = links.TryGetValue(from, out var link) ? (link.First, to) : (to, -1);
+            void Join(int a, int b)
+            {
+                if (!Contains(outline, (Point(a) + Point(b)) * 0.5f)) return;
+                Link(a, b);
+                Link(b, a);
+            }
+            for (var z = 0; z + 1 < depth; z++)
+                for (var x = 0; x + 1 < width; x++)
+                {
+                    bool a = heights[z, x] < level, b = heights[z, x + 1] < level, c = heights[z + 1, x + 1] < level, d = heights[z + 1, x] < level;
+                    if (a == b && b == c && c == d) continue;
+                    int s = z * width + x, bottom = 2 * s, top = 2 * (s + width), left = 2 * s + 1, right = 2 * (s + 1) + 1;
+                    if (a == c && b == d)
+                    {
+                        // A saddle: the middle of the cell says which two corners are joined.
+                        var middle = (heights[z, x] + heights[z, x + 1] + heights[z + 1, x + 1] + heights[z + 1, x]) * 0.25f < level;
+                        Join(bottom, middle == a ? right : left);
+                        Join(top, middle == a ? left : right);
+                    }
+                    else if (a == b) { if (c == d) Join(left, right); else Join(top, c == a ? left : right); }
+                    else if (c == d) Join(bottom, d == a ? right : left);
+                    else Join(bottom, top);
+                }
+
+            var lines = new List<List<Vector2>>();
+            var used = new HashSet<int>();
+            void Follow(int start)
+            {
+                if (!used.Add(start)) return;
+                var line = new List<Vector2> { Point(start) };
+                var previous = -1;
+                var at = start;
+                while (true)
+                {
+                    var (first, second) = links[at];
+                    var next = first != previous ? first : second;
+                    if (next < 0) break;
+                    line.Add(Point(next));
+                    if (!used.Add(next)) break;   // back at the start
+                    previous = at;
+                    at = next;
+                }
+                lines.Add(line);
+            }
+            foreach (var link in links)
+                if (link.Value.Second < 0) Follow(link.Key);   // open lines from their ends, then what is left are loops
+            foreach (var link in links) Follow(link.Key);
+            return lines;
         }
 
         private static List<Vector2> ClipAxis(List<Vector2> input, int axis, float edge, bool keepAbove)

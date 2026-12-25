@@ -24,7 +24,7 @@ SAMPLER(sampler_linear_clamp);
 float4 _NATileOrigin;                        // tile min X, tile min Z, field spacing, field side (0 = no data bound)
 float4 _NATileIDOrigin;                      // ID map min X, min Z, 16, 33
 TEXTURE2D(_NATileControl);                   // Auto-Paint control map: material ids in R, G, B (255 = none), 257 x 257, point
-TEXTURE2D(_NATileWeights);                   // their weights in R, G, B
+TEXTURE2D(_NATileWeights);                   // their weights in R, G, B; wetness in A (0 dry, 0.5 wet at the waterline, 1 under water)
 float4 _NATileControlParams;                 // tile min X, tile min Z, texel spacing 1, side 257; all zero when none is bound
 TEXTURE2D(_NATileForm);                      // export form map, RGBA8 linear: R fine convexity, G broad convexity (0.5 = flat),
                                              // B sky visibility, A streaks; 257 x 257, bilinear
@@ -74,6 +74,13 @@ float4 _NATileFormParams;                    // tile min X, tile min Z, texel sp
 #define NA_FORM_WEATHER_NORMAL 1.0      // extra detail-normal strength at full weathering (1 = twice as strong)
 #define NA_FORM_WEATHER_AO 2.0          // extra power on texture AO at full weathering (2 = AO cubed)
 #define NA_FORM_WEATHER_ROUGHEN 0.5     // share of smoothness removed at full weathering
+
+// Wet ground at shores, from the weights map's alpha. Rough ground soaks water up and darkens most; the film on it is shiny.
+#define NA_WET_DARKEST 0.55             // albedo of fully porous ground when wet
+#define NA_WET_POROUS_SMOOTHNESS 0.55   // smoothness from which ground no longer soaks water up,
+#define NA_WET_POROUS_RANGE 0.4         // and how much rougher than that it is when fully porous
+#define NA_WET_FILM_SMOOTHNESS 0.82     // smoothness of wet ground above the waterline
+#define NA_WET_FILM_FLATTEN 0.45        // share of the detail normal the film fills in
 
 // Material surface levels: higher materials overlap lower ones at their edges.
 #define NA_LEVEL_SCORE 2.0              // blend score per metre of surface level: higher materials overlap lower ones
@@ -345,8 +352,9 @@ void NAApplyForm(float4 form, float3 absolutePosition, float3 n, inout float3 al
     skyOcclusion = lerp(NA_FORM_SKY_DARKEST, 1.0, form.b);
 }
 
-NATerrainRuleResult NAControlLookup(float2 absoluteXZ)
+NATerrainRuleResult NAControlLookup(float2 absoluteXZ, out float wetness)
 {
+    wetness = 0.0;
     float2 t = (NAControlWarpedXZ(absoluteXZ) - _NATileControlParams.xy) / _NATileControlParams.z;
     float2 base = clamp(floor(t), 0.0, 255.0);
     float2 f = saturate(t - base);
@@ -363,6 +371,7 @@ NATerrainRuleResult NAControlLookup(float2 absoluteXZ)
         int2 texel = i0 + int2(k & 1, k >> 1);
         float4 control = LOAD_TEXTURE2D(_NATileControl, texel);
         float4 weight = LOAD_TEXTURE2D(_NATileWeights, texel);
+        wetness += bilinear[k] * weight.a;
         [unroll]
         for (uint c = 0; c < 3; c++)
         {
@@ -373,6 +382,12 @@ NATerrainRuleResult NAControlLookup(float2 absoluteXZ)
     NATerrainRuleResult result = NASelectTopThree(ids, weights, count);
     result.dominantSlot = 0;
     return result;
+}
+
+NATerrainRuleResult NAControlLookup(float2 absoluteXZ)
+{
+    float wetness;
+    return NAControlLookup(absoluteXZ, wetness);
 }
 
 // The per-pixel rule evaluation for tiles without a control map.
@@ -441,9 +456,10 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     float4 form = NASampleForm(absoluteXZ);
     float weathering = NAFormWeathering(form);
     float skyOcclusion = 1.0;
+    float wetness = 0.0;
     NATerrainRuleResult r;
     [branch]
-    if (controlled) r = NAControlLookup(absoluteXZ);
+    if (controlled) r = NAControlLookup(absoluteXZ, wetness);
     else r = NAEvaluateRulePath(absolutePosition, n);
 #ifdef NA_ARRAY_MESH
     r = NACliffFaceMaterials(r, absolutePosition, n);
@@ -524,10 +540,20 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     float3 detail = normalize(normal * inverse + n * 1e-5);
     detail = normalize(n + (detail - n) * (1.0 + NA_FORM_WEATHER_NORMAL * weathering));
 
+    // Wet ground: darker the more porous it is, and a shiny film above the waterline. Under water it only stays dark: the
+    // water surface does the shining.
+    float wet = saturate(2.0 * wetness);
+    float film = wet * (1.0 - saturate(2.0 * wetness - 1.0));
+    float finalSmoothness = smoothness * inverse * (1.0 - NA_FORM_WEATHER_ROUGHEN * weathering);
+    float porous = saturate((NA_WET_POROUS_SMOOTHNESS - finalSmoothness) / NA_WET_POROUS_RANGE);
+    albedo *= lerp(1.0, lerp(1.0, NA_WET_DARKEST, porous), wet);
+    finalSmoothness = lerp(finalSmoothness, max(finalSmoothness, NA_WET_FILM_SMOOTHNESS), film);
+    detail = normalize(lerp(detail, n, NA_WET_FILM_FLATTEN * film));
+
     surface.albedo = (half3)albedo;
     surface.normalWS = (half3)detail;
     surface.metallic = (half)(metallic * inverse);
-    surface.smoothness = (half)(smoothness * inverse * (1.0 - NA_FORM_WEATHER_ROUGHEN * weathering));
+    surface.smoothness = (half)finalSmoothness;
     surface.occlusion = (half)(pow(saturate(occlusion * inverse), 1.0 + NA_FORM_WEATHER_AO * weathering) * skyOcclusion);
     return surface;
 }

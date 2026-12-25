@@ -1,0 +1,102 @@
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+namespace Game.Editor.WorldEditorV2.Data
+{
+    /// <summary>
+    /// The exported ground as it is without water, terrain edits included, read from the tiles' assets: no scene has to be open.
+    /// Rivers find their way over it. Read tiles are kept until <see cref="Forget"/>.
+    /// </summary>
+    internal sealed class WaterGround
+    {
+        private const int R = TerrainChunkExport.HEIGHTMAP_RESOLUTION;
+        private const int CHUNK = TerrainChunkExport.CHUNK_METRES;
+        private const int KEPT_TILES = 512;       // 135 MB
+        private const float LOOK_STEP = 2f;       // metres between the places a ray is tested at
+        private const float LOOK_FAR = 6000f;
+
+        private readonly Dictionary<(int, int), float[,]> _tiles = new();
+        private readonly float _baseY, _range;
+
+        /// <summary>World Y of the sea, or NaN when no export has recorded it yet.</summary>
+        internal float Sea { get; }
+
+        private WaterGround(float baseY, float range, float sea)
+        {
+            _baseY = baseY;
+            _range = range;
+            Sea = sea;
+        }
+
+        /// <summary>The ground of the current export, or null when nothing is exported.</summary>
+        internal static WaterGround Open()
+            => TerrainChunkExport.TryReadHeightRange(out var baseY, out var range) ? new WaterGround(baseY, range, TerrainChunkExport.ReadSeaLevel()) : null;
+
+        /// <summary>Reads every tile again when it is next needed.</summary>
+        internal void Forget() => _tiles.Clear();
+
+        /// <summary>Reads the tile under a terrain again when it is next needed.</summary>
+        internal void Forget(Terrain terrain)
+        {
+            var corner = terrain.transform.position;
+            _tiles.Remove((Mathf.RoundToInt(corner.x / CHUNK + 0.5f), Mathf.RoundToInt(corner.z / CHUNK + 0.5f)));
+        }
+
+        /// <summary>The ground's world Y at a world X and Z; false where no tile is exported.</summary>
+        internal bool Height(float x, float z, out float height)
+        {
+            height = 0f;
+            float left = x / CHUNK + 0.5f, near = z / CHUNK + 0.5f;
+            int tx = Mathf.FloorToInt(left), tz = Mathf.FloorToInt(near);
+            var tile = Tile(tx, tz);
+            if (tile == null) return false;
+            float u = (left - tx) * CHUNK, v = (near - tz) * CHUNK;
+            int j = Mathf.Min((int)u, R - 2), k = Mathf.Min((int)v, R - 2);
+            u -= j;
+            v -= k;
+            height = _baseY + _range * Mathf.Lerp(Mathf.Lerp(tile[k, j], tile[k, j + 1], u), Mathf.Lerp(tile[k + 1, j], tile[k + 1, j + 1], u), v);
+            return true;
+        }
+
+        /// <summary>Where a ray first goes below the exported ground; false when it doesn't.</summary>
+        internal bool Look(Ray ray, out Vector3 hit)
+        {
+            var over = false;
+            for (var far = 0f; far < LOOK_FAR; far += LOOK_STEP)
+            {
+                hit = ray.GetPoint(far);
+                if (!Height(hit.x, hit.z, out var ground)) { over = false; continue; }
+                if (hit.y > ground) { over = true; continue; }
+                if (!over) continue;   // it came up from under the ground, or in at the side of a tile
+                float a = far - LOOK_STEP, b = far;
+                for (var i = 0; i < 12; i++)
+                {
+                    var middle = 0.5f * (a + b);
+                    var at = ray.GetPoint(middle);
+                    if (Height(at.x, at.z, out ground) && at.y <= ground) b = middle; else a = middle;
+                }
+                hit = ray.GetPoint(b);
+                return true;
+            }
+            hit = default;
+            return false;
+        }
+
+        private float[,] Tile(int x, int z)
+        {
+            if (_tiles.TryGetValue((x, z), out var heights)) return heights;
+            if (_tiles.Count >= KEPT_TILES) _tiles.Clear();
+            var path = TerrainChunkExport.DataPath(x, z);
+            var held = AssetDatabase.IsMainAssetAtPathLoaded(path);
+            var data = AssetDatabase.LoadAssetAtPath<TerrainData>(path);
+            if (data != null && data.heightmapResolution == R && Mathf.Approximately(data.size.y, _range)) heights = TerrainTileShore.Before(data);
+            // A route may cross hundreds of tiles: don't leave the ones nobody else uses in memory.
+            if (data != null && !held)
+                foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
+                    if (asset != null && !EditorUtility.IsDirty(asset)) Resources.UnloadAsset(asset);
+            return _tiles[(x, z)] = heights;
+        }
+    }
+}

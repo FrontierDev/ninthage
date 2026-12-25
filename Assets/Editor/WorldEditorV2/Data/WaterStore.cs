@@ -5,32 +5,35 @@ using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
-    /// <summary>Saves and opens the world's water bodies as <c>WorldAuthoring/Water/lakes.json</c>.</summary>
+    /// <summary>
+    /// Saves and opens the world's water bodies: <c>WorldAuthoring/Water/lakes.json</c> is what the Water Editor edits, and
+    /// APPLIED_FILE, kept beside the exported tiles, is what those tiles hold now.
+    /// </summary>
     internal static class WaterStore
     {
         internal const string FILE = "WorldAuthoring/Water/lakes.json";
+        internal const string APPLIED_FILE = TerrainChunkExport.SCENE_FOLDER + "/Water.applied.json";
         private const long MAX_BYTES = 8L * 1024 * 1024;
 
-        internal static string StorePath() => Path.GetFullPath(FILE);
-
         /// <summary>The saved document, or a new empty one when there is no file. Throws <see cref="InvalidDataException"/> for a file that is too large, unreadable or breaks the document rules.</summary>
-        internal static WaterDocument Open()
+        internal static WaterDocument Open(string file = FILE)
         {
-            var path = StorePath();
+            var path = Path.GetFullPath(file);
             if (!File.Exists(path)) return new WaterDocument();
-            if (new FileInfo(path).Length > MAX_BYTES) throw new InvalidDataException($"{FILE} is larger than {MAX_BYTES / 1024 / 1024} MiB.");
+            if (new FileInfo(path).Length > MAX_BYTES) throw new InvalidDataException($"{file} is larger than {MAX_BYTES / 1024 / 1024} MiB.");
             WaterDocument document;
             try { document = JsonUtility.FromJson<WaterDocument>(File.ReadAllText(path)); }
-            catch (ArgumentException e) { throw new InvalidDataException($"{FILE} is not valid water data: {e.Message}", e); }
-            Validate(document);
+            catch (ArgumentException e) { throw new InvalidDataException($"{file} is not valid water data: {e.Message}", e); }
+            Upgrade(document);
+            Validate(document, file);
             return document;
         }
 
         /// <summary>Writes the document to a temporary file, then replaces the saved file. Throws <see cref="InvalidDataException"/> before writing when the document breaks the rules.</summary>
-        internal static void Save(WaterDocument document)
+        internal static void Save(WaterDocument document, string file = FILE)
         {
-            Validate(document);
-            var path = StorePath();
+            Validate(document, file);
+            var path = Path.GetFullPath(file);
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var temp = path + ".tmp";
             File.WriteAllText(temp, JsonUtility.ToJson(document, true));
@@ -38,29 +41,73 @@ namespace Game.Editor.WorldEditorV2.Data
             else File.Move(temp, path);
         }
 
-        private static void Validate(WaterDocument document)
+        // Format 1 had no erosion settings. Format 2 had no rivers.
+        private static void Upgrade(WaterDocument document)
+        {
+            if (document == null || document.Format != 1 && document.Format != 2 || document.Bodies == null) return;
+            foreach (var body in document.Bodies)
+            {
+                if (body == null || document.Format != 1) continue;
+                body.ErosionHeight = WaterBody.DEFAULT_EROSION_HEIGHT;
+                body.ErosionRange = WaterBody.DEFAULT_EROSION_RANGE;
+            }
+            document.Format = WaterDocument.FORMAT;
+        }
+
+        private static void Validate(WaterDocument document, string file)
         {
             if (document == null || document.Format != WaterDocument.FORMAT || document.Bodies == null)
-                throw new InvalidDataException($"{FILE} has an unknown format.");
+                throw new InvalidDataException($"{file} has an unknown format.");
             if (document.Bodies.Count > WaterDocument.MAX_BODIES)
-                throw new InvalidDataException($"{FILE} holds more than {WaterDocument.MAX_BODIES} bodies.");
+                throw new InvalidDataException($"{file} holds more than {WaterDocument.MAX_BODIES} bodies.");
             var seen = new HashSet<int>();
             foreach (var body in document.Bodies)
             {
                 if (body == null || body.ID < 1 || body.ID >= document.NextID || !seen.Add(body.ID))
-                    throw new InvalidDataException($"{FILE} has a body with a missing, duplicate or unissued ID.");
+                    throw new InvalidDataException($"{file} has a body with a missing, duplicate or unissued ID.");
                 if (body.Name == null || body.Name.Length > WaterDocument.MAX_NAME_LENGTH)
                     throw new InvalidDataException($"Water body {body.ID} has an invalid name.");
                 if (!Enum.IsDefined(typeof(WaterKind), body.Kind))
                     throw new InvalidDataException($"Water body {body.ID} has an unknown kind.");
                 if (!float.IsFinite(body.Level))
                     throw new InvalidDataException($"Water body {body.ID} has a non-finite level.");
+                if (!float.IsFinite(body.Wind.x) || !float.IsFinite(body.Wind.y))
+                    throw new InvalidDataException($"Water body {body.ID} has a non-finite wind.");
+                if (!(body.ErosionHeight >= 0f && body.ErosionHeight <= WaterBody.MAX_EROSION_HEIGHT)
+                    || !(body.ErosionRange >= 0f && body.ErosionRange <= WaterBody.MAX_EROSION_RANGE))
+                    throw new InvalidDataException($"Water body {body.ID} has an erosion height or range out of bounds.");
+                if (body.Kind == WaterKind.River)
+                {
+                    ValidateRiver(document, body);
+                    continue;
+                }
                 if (body.Outline == null || body.Outline.Count < WaterDocument.MIN_VERTICES || body.Outline.Count > WaterDocument.MAX_VERTICES)
                     throw new InvalidDataException($"Water body {body.ID} needs {WaterDocument.MIN_VERTICES} to {WaterDocument.MAX_VERTICES} outline vertices.");
                 foreach (var point in body.Outline)
                     if (!float.IsFinite(point.x) || !float.IsFinite(point.y))
                         throw new InvalidDataException($"Water body {body.ID} has a non-finite outline vertex.");
             }
+        }
+
+        private static void ValidateRiver(WaterDocument document, WaterBody river)
+        {
+            if (river.Nodes == null || river.Nodes.Count < RiverCourse.MIN_NODES || river.Nodes.Count > RiverCourse.MAX_NODES)
+                throw new InvalidDataException($"River {river.ID} needs {RiverCourse.MIN_NODES} to {RiverCourse.MAX_NODES} nodes.");
+            foreach (var node in river.Nodes)
+                if (node == null || !float.IsFinite(node.Position.x) || !float.IsFinite(node.Position.y)
+                    || !(node.Width >= RiverNode.MIN_WIDTH && node.Width <= RiverNode.MAX_WIDTH))
+                    throw new InvalidDataException($"River {river.ID} has a node with a bad position or width.");
+            if (!(river.Meander >= 0f && river.Meander <= 1f) || !(river.FloodPlain >= 0f && river.FloodPlain <= RiverBed.MAX_PLAIN))
+                throw new InvalidDataException($"River {river.ID} has a meander or flood plain out of bounds.");
+            if (river.FromID != 0 && (document.Find(river.FromID) == null || river.FromID == river.ID)
+                || river.IntoID != 0 && (document.Find(river.IntoID) == null || river.IntoID == river.ID))
+                throw new InvalidDataException($"River {river.ID} is joined to water that does not exist.");
+            if (river.Course == null || river.Course.Count > 2 * RiverCourse.MAX_POINTS)
+                throw new InvalidDataException($"River {river.ID} has no course or too long a one.");
+            foreach (var point in river.Course)
+                if (!float.IsFinite(point.Position.x) || !float.IsFinite(point.Position.y) || !float.IsFinite(point.Level) || !float.IsFinite(point.Depth)
+                    || !float.IsFinite(point.Speed) || !(point.HalfWidth >= 0f && point.HalfWidth <= RiverNode.MAX_WIDTH))
+                    throw new InvalidDataException($"River {river.ID} has a bad point in its course.");
         }
     }
 }

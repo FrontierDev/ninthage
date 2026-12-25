@@ -187,7 +187,18 @@ namespace Game.Editor.Components
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Terrain Edits", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("After sculpting in Unity, applies the export's cliff detail, form map, cliff and talus meshes and Auto-Paint to the edited parts only, across tile edges. Also in Window > Terrain Edits.", EditorStyles.wordWrappedMiniLabel);
-            if (GUILayout.Button("Reset To Last Exported/Applied State")) ResetTiles();
+            foreach (var selected in targets)
+            {
+                var terrain = ((TerrainTileComponent)selected).GetComponentInChildren<Terrain>();
+                if (terrain == null || terrain.transform.Find(TerrainTileWaterApply.OBJECT_NAME) == null) continue;
+                EditorGUILayout.HelpBox("Water is on this ground. Sculpt first and add water last: take it off with Tools > Water Editor > Remove water from tiles, sculpt, then apply it again.", MessageType.Info);
+                break;
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("Roll Back To Last Apply")) ResetTiles(false);
+                if (GUILayout.Button("Roll Back To World Editor Export")) ResetTiles(true);
+            }
             if (!GUILayout.Button("Apply Export Detail To Edits", GUILayout.Height(30))) return;
             var terrains = new List<Terrain>();
             foreach (var selected in targets)
@@ -199,7 +210,7 @@ namespace Game.Editor.Components
             GUIUtility.ExitGUI();   // the run opens, saves and closes scenes, so this inspector's targets may be gone
         }
 
-        private void ResetTiles()
+        private void ResetTiles(bool toExport)
         {
             var terrains = new List<Terrain>();
             foreach (var selected in targets)
@@ -207,10 +218,8 @@ namespace Game.Editor.Components
                 var terrain = ((TerrainTileComponent)selected).GetComponentInChildren<Terrain>();
                 if (terrain != null) terrains.Add(terrain);
             }
-            if (!EditorUtility.DisplayDialog("Reset Terrain Tile",
-                    $"Put {terrains.Count} tile(s) back to their last exported or applied heights and repaint them? Sculpting and hand paint on them are discarded.",
-                    "Reset", "Cancel")) return;
-            TerrainTileReapply.ShowResetReport(TerrainTileReapply.Reset(terrains));
+            if (!TerrainTileReapply.ConfirmReset(terrains.Count, toExport)) return;
+            TerrainTileReapply.ShowResetReport(TerrainTileReapply.Reset(terrains, toExport));
             GUIUtility.ExitGUI();
         }
     }

@@ -23,6 +23,7 @@
 #define NA_WATER_TILE 256.0          // metres; TerrainChunkExport.CHUNK_METRES
 #define NA_WATER_TAU 6.28318531
 #define NA_WATER_TRAINS 12
+#define NA_WATER_PACE 1.2            // metres per second at which a river's pattern keeps its shape; faster water draws it out
 
 // Wave trains: direction relative to the wind (x along it, y across it), wavelength (m), peak slope.
 // The short ones carry most of the slope, as on real water.
@@ -84,6 +85,15 @@ float2 WaterVector(int i, float2 wind)
     return round(along * (NA_WATER_TILE / NA_WATER_WAVES[i].z)) * (NA_WATER_TAU / NA_WATER_TILE);
 }
 
+// How much a wind of this strength (0 calm, 0.5 a fresh breeze, 1 a storm) raises the longest waves (x) and the ripples (y)
+// from the slopes in the table, which are for 0.5. Long waves need a strong wind; ripples come with the first breath.
+// Only heights change with strength, never the waves' speed: a speed that changed would make them jump.
+float2 WaterForce(float strength)
+{
+    float wind = 2.0 * saturate(strength);
+    return float2(wind * sqrt(wind), pow(wind + 1e-6, 0.6));
+}
+
 struct WaterRipples
 {
     float2 slope;      // d height / d x, d height / d z of the waves this pixel can show
@@ -91,9 +101,9 @@ struct WaterRipples
     float height;      // metres, long waves only
 };
 
-// p: tile-local metres. wind: unit direction. chop: overall slope. viewFlat: unit horizontal view direction.
+// p: tile-local metres. wind: unit direction. force: from WaterForce. chop: overall slope. viewFlat: unit horizontal view direction.
 // pixel: width of a pixel at the water (m). mu: how steeply it is seen (1 = straight down).
-WaterRipples WaterWaves(float2 p, float t, float2 wind, float chop, float speed, float2 viewFlat, float pixel, float mu)
+WaterRipples WaterWaves(float2 p, float t, float2 wind, float2 force, float chop, float speed, float2 viewFlat, float pixel, float mu)
 {
     WaterRipples result;
     float stretch = 1.0 / (mu * mu) - 1.0;                     // a pixel is 1/mu times longer along the view
@@ -122,7 +132,7 @@ WaterRipples WaterWaves(float2 p, float t, float2 wind, float chop, float speed,
         float2 k = WaterVector(i, wind);
         float size = length(k);
         float2 along = k / size;
-        float steep = NA_WATER_WAVES[i].w;
+        float steep = NA_WATER_WAVES[i].w * lerp(force.x, force.y, float(i) / float(NA_WATER_TRAINS - 1));
         float across = dot(along, viewFlat);
         float seen = 1.0 - smoothstep(0.45, 1.9, size * pixel * sqrt(1.0 + across * across * stretch));
         if (seen > 0.0)
@@ -135,7 +145,7 @@ WaterRipples WaterWaves(float2 p, float t, float2 wind, float chop, float speed,
         }
         variance += steep * steep * (1.0 - seen * seen);
     }
-    result.slope = (slope * gain + 0.048 * rough.xy + 0.075 * fine.xy) * chop;
+    result.slope = (slope * gain + (0.048 * rough.xy + 0.075 * fine.xy) * force.y) * chop;
     result.variance = 0.5 * variance * chop * chop * gain * gain;
     result.height = height * chop;
     return result;
@@ -168,6 +178,46 @@ float WaterFoam(float2 p, float density, float footprint)
     float web = (rim + 0.54 * threads * detail) * (0.44 + 0.28 * film + 0.23 * eddy);
     float coverage = (0.15 + 0.51 * air + 0.49 * sqrt(air)) * (web + 0.69 * rafts + 0.072 * air);
     return saturate(smoothstep(0.0, 0.12, density) * lerp(coverage, 0.36 * air, smoothstep(0.05, 0.23, footprint)));
+}
+
+// Where a patch of river water is in the pattern it carries, in metres: x along the flow, y to the left of the middle.
+// seconds: how long the water has travelled from the source. Measured in time, so the pattern moves exactly as fast as the water
+// everywhere, is drawn out into streaks where it speeds up and over falls, and never has to start again.
+float2 WaterDrift(float seconds, float aside, float t) { return float2((seconds - t) * NA_WATER_PACE, aside); }
+
+// Slope of a river's own surface, x along the flow and y to its left: ripples the current carries, and in rough water the humps that stand
+// still over the stones. drift: from WaterDrift. p: tile-local metres. white: 0 smooth .. 1 white water.
+float2 WaterCurrent(float2 drift, float2 p, float2 along, float speed, float white, float footprint)
+{
+    float strength = 0.35 * saturate(speed / 1.5) + 0.9 * white;
+    float2 slope = WaterNoise3(drift, 128, 701u).xy * 0.07;
+    slope += WaterNoise3(drift + slope * 3.0, 512, 703u).xy * 0.13 * (1.0 - smoothstep(0.08, 0.3, footprint));
+    slope += WaterNoise3(drift, 1024, 709u).xy * 0.10 * (1.0 - smoothstep(0.03, 0.12, footprint));
+    float2 humps = WaterNoise3(p, 128, 719u).xy * 0.16 + WaterNoise3(p, 256, 727u).xy * 0.12;
+    humps = float2(dot(humps, along), dot(humps, float2(-along.y, along.x)));
+    return slope * strength + humps * white * (1.0 - smoothstep(0.2, 0.8, footprint));
+}
+
+// Foam on a river, 0..1: lace carried by the current, thick where the water is white and streaming on below it.
+float WaterRapids(float2 drift, float2 p, float white, float footprint)
+{
+    if (white < 0.02) return 0.0;
+    float patches = 0.5 + 0.55 * WaterNoise(drift, 64, 733u) + 0.35 * WaterNoise(drift, 256, 739u);
+    float standing = 0.5 + 0.6 * WaterNoise(p, 128, 743u);
+    float density = white * (1.25 * patches + 0.6 * standing - 0.25) - 0.2 * (1.0 - white);
+    float lace = WaterFoam(drift * float2(0.8, 1.0), saturate(density), footprint);
+    return saturate(lace + smoothstep(0.85, 1.0, white) * 0.55 * patches);
+}
+
+// Falling water. Because drift is measured in time these cells are metres tall on a fall but only a hand wide: strands.
+// x: how much of it is white, y: how bright, z: how far it frays in from its sides, as a share of half the width.
+float3 WaterCurtain(float2 drift, float footprint)
+{
+    float broad = WaterNoise(drift, 192, 751u);
+    float strands = WaterNoise(drift + float2(0.0, 0.25 * broad), 640, 757u);
+    float fine = WaterNoise(drift * float2(1.0, 1.7), 1536, 761u) * (1.0 - smoothstep(0.05, 0.2, footprint));
+    float sheet = 0.55 * broad + 0.6 * strands + 0.4 * fine;
+    return float3(smoothstep(-0.75, 0.25, sheet), 0.42 + 0.58 * smoothstep(-0.55, 0.6, sheet), 0.35 * saturate(0.45 + broad + 0.6 * strands));
 }
 
 // Brightness of sunlight focused on the bed by the ripples above it, around 1. p: tile-local bed position moved up the sun ray.

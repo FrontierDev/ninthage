@@ -64,6 +64,24 @@ float4 _NATerrainRules4;  // SnowTemperatureC, VariantPatchMetres, RegionBorderM
 #define NA_RULE_GRASS_LOOSE_NONE 0.15        // and where none grows
 static const float NA_RULE_STONE_COVER[NA_RULE_SLOTS] = { 0.0, 1.0, 0.008, 0.35, 0.02, 0.01, 0.6, 0.04, 0.005, 0.0 };   // lone stones in grass are rare
 
+// Shores, from the tile shore map (NAApplyRuleShore). The same rules serve every kind of water: nothing that grows is left
+// under water, coves and gentle ground collect sand, open and steeper shores gravel, still deep beds mud, and the bank the
+// water has cut shows bare earth unless it was rock before.
+#define NA_RULE_SHORE_BEACH_FROM 0.42        // share of the shore's reach on land where the beach starts giving way
+#define NA_RULE_SHORE_BEACH_TO 0.62          // and where it is gone (WaterShore.BEACH_SHARE is where the bank starts to rise)
+#define NA_RULE_SHORE_FRINGE_TO 0.9          // bare earth between the beach and the main cover ends here
+#define NA_RULE_SHORE_FRINGE_SHARE 0.45      // share of the ground it takes
+#define NA_RULE_SHORE_LOOSE_FROM 16.0        // degrees where sand and gravel start sliding off a beach
+#define NA_RULE_SHORE_LOOSE_TO 26.0
+#define NA_RULE_SHORE_BANK_FROM 13.0         // degrees where a cut bank starts showing earth
+#define NA_RULE_SHORE_BANK_FULL 25.0
+#define NA_RULE_SHORE_MUD_FROM 0.7           // metres of water where mud starts settling
+#define NA_RULE_SHORE_MUD_FULL 2.0
+#define NA_RULE_SHORE_MUD_SHARE 0.8
+#define NA_RULE_SHORE_WET_FULL 0.08          // metres above the water that stay wet
+#define NA_RULE_SHORE_WET_NONE 0.45          // and where the ground is dry
+#define NA_RULE_SHORE_COVERS 0xE8u           // the Dirt, Sand, Gravel and Mud slots
+
 struct NATerrainRuleFields
 {
     float logArea; float deposition; float waterDistance; float ridge;
@@ -73,6 +91,11 @@ struct NATerrainRuleFields
     float sky;           // 0..1 sky visibility
     float streak;        // 0..1 strongest hollow uphill
     float hasForm;       // 1 with a form map, else 0
+    // From the tile shore map (NAApplyRuleShore); neutral when the caller has none.
+    float shoreEdge;     // 0 at the waterline, 1 where the shore ends on land, below 0 under water, 2 away from water
+    float shoreAbove;    // metres above the water surface, below 0 under it
+    float shoreExposure; // 0 sheltered cove or narrow stream .. 1 headland
+    float shoreSoil;     // 1 = soil banks, 0 = rock
 };
 struct NATerrainRuleIDs    { uint region; uint rockLow; uint rockHigh; float boundaryHeight; bool hasBoundary; };
 struct NATerrainRuleResult
@@ -97,6 +120,10 @@ NATerrainRuleFields NADecodeRuleFields(float4 rgba)
     f.sky = 1.0;
     f.streak = 0.0;
     f.hasForm = 0.0;
+    f.shoreEdge = 2.0;
+    f.shoreAbove = 1000.0;
+    f.shoreExposure = 0.0;
+    f.shoreSoil = 0.0;
     return f;
 }
 
@@ -108,6 +135,16 @@ void NAApplyRuleForm(inout NATerrainRuleFields f, float4 form)
     f.sky = form.b;
     f.streak = form.a;
     f.hasForm = 1.0;
+}
+
+// Adds a tile shore map texel (RGBAFloat: water surface, edge, exposure, soil; TerrainTileShore) for ground at this height.
+void NAApplyRuleShore(inout NATerrainRuleFields f, float4 shore, float height)
+{
+    if (shore.g >= 1.0) return;   // away from water
+    f.shoreEdge = shore.g;
+    f.shoreAbove = height - shore.r;
+    f.shoreExposure = shore.b;
+    f.shoreSoil = shore.a;
 }
 
 NATerrainRuleIDs NADecodeRuleIDs(uint4 raw)
@@ -162,6 +199,21 @@ float2 NARuleBorderJitter(float2 positionXZ)
     float border = _NATerrainRules4.z;
     float2 q = positionXZ / max(border * 2.0, 1.0);
     return float2(NARuleValueNoise(q, 101u) - 0.5, NARuleValueNoise(q + 17.31, 202u) - 0.5) * border;
+}
+
+// Ragged noise shared by the shore materials and the wet band, -0.5 .. 0.5.
+float NARuleShoreRagged(float2 positionXZ)
+{
+    return 0.65 * NARuleValueNoise(positionXZ / 6.0, 411u) + 0.35 * NARuleValueNoise(positionXZ / 1.7, 412u) - 0.5;
+}
+
+// How wet the ground is: 0 dry .. 0.5 wet at the waterline .. 1 under water. Stored in the weights map's alpha.
+float NARuleShoreWetness(NATerrainRuleFields f, float2 positionXZ)
+{
+    if (f.shoreEdge >= 1.0) return 0.0;
+    float above = f.shoreAbove + 0.25 * NARuleShoreRagged(positionXZ);
+    float wet = 1.0 - NARuleSS(NA_RULE_SHORE_WET_FULL, NA_RULE_SHORE_WET_NONE, above);
+    return 0.5 * wet + 0.5 * (1.0 - NARuleSS(-0.25, -0.05, f.shoreAbove));
 }
 
 float NARuleSlopeDegrees(float3 normalWS) { return degrees(acos(saturate(normalWS.y))); }
@@ -258,7 +310,30 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
     float rockFoot = NA_RULE_ROCKFOOT_SHARE * max(NARuleSS(r0.x - NA_RULE_ROCKFOOT_DEGREES, r0.x, s), rock)
         * (1.0 - NARuleSS(NA_RULE_ROCKFOOT_OUT_FROM, NA_RULE_ROCKFOOT_OUT_TO, rock)) * foot;
     scree = max(scree, rockFoot * (1.0 - rock));
-    float soil = saturate(1.0 - rock - scree);
+
+    // Shores. shoreGround is beach and bed (sand, gravel, mud), shoreEarth the bare earth of a cut bank.
+    float shoreGround = 0.0, shoreEarth = 0.0, shoreFallen = 0.0, shoreGravel = 0.0, shoreMud = 0.0;
+    [branch]
+    if (f.shoreEdge < 1.0)
+    {
+        float reach = 1.0 - NARuleSS(NA_RULE_SHORE_FRINGE_TO, 1.0, f.shoreEdge);
+        float ragged = NARuleShoreRagged(positionWS.xz);
+        float under = 1.0 - NARuleSS(-0.05, 0.1, f.shoreAbove + 0.15 * ragged);
+        // A soil bank is steep only because water cut it: earth, not rock with scree at its foot.
+        shoreFallen = (rock + scree) * f.shoreSoil * reach;
+        rock *= 1.0 - f.shoreSoil * reach;
+        scree *= 1.0 - f.shoreSoil * reach;
+        float place = f.shoreEdge + 0.3 * ragged;
+        float beach = (1.0 - NARuleSS(NA_RULE_SHORE_BEACH_FROM, NA_RULE_SHORE_BEACH_TO, place))
+            * (1.0 - NARuleSS(NA_RULE_SHORE_LOOSE_FROM, NA_RULE_SHORE_LOOSE_TO, trueSlope));
+        shoreGround = max(beach, under);
+        float fringe = NA_RULE_SHORE_FRINGE_SHARE * (1.0 - NARuleSS(NA_RULE_SHORE_BEACH_TO, NA_RULE_SHORE_FRINGE_TO, place));
+        shoreEarth = reach * (1.0 - shoreGround) * max(fringe, NARuleSS(NA_RULE_SHORE_BANK_FROM, NA_RULE_SHORE_BANK_FULL, trueSlope));
+        shoreGravel = NARuleSS(0.3, 0.7, 0.5 + 0.7 * (f.shoreExposure - 0.5) + (trueSlope - 8.0) / 25.0 + 0.6 * ragged);
+        shoreMud = NA_RULE_SHORE_MUD_SHARE * NARuleSS(NA_RULE_SHORE_MUD_FROM, NA_RULE_SHORE_MUD_FULL, -f.shoreAbove + 0.8 * ragged)
+            * (1.0 - NARuleSS(NA_RULE_SHORE_LOOSE_FROM, NA_RULE_SHORE_LOOSE_TO, trueSlope));
+    }
+    float soil = saturate(1.0 - rock - scree - shoreFallen);
 
     float logMud = log10(max(r2.z, 1e-6) * 1e6), logGravel = log10(max(r2.w, 1e-6) * 1e6);
     float mudFlow = NARuleSS(logMud - 0.3, logMud + 0.3, f.logArea);
@@ -274,23 +349,38 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
     float cold = max(NARuleSS(r3.w - 50.0, r3.w + 50.0, positionWS.y), step(temperature, r4.x));
     float ice = cold * (1.0 - NARuleSS(5.0, 10.0, s)) * step(temperature, r4.x - 10.0);
     float snow = saturate(cold - ice);
+    // Snow lies on a beach but not on wet ground.
+    float dry = NARuleSS(NA_RULE_SHORE_WET_FULL, NA_RULE_SHORE_WET_NONE, f.shoreAbove);
+    shoreGround *= 1.0 - cold * dry;
+    shoreEarth *= 1.0 - cold * dry;
+    float shore = shoreGround + shoreEarth;
+    float inland = soil * (1.0 - shore);   // the soil the shore leaves to the other rules
     float soilSum = mud + sand + gravel + dirt + ice + snow;
 
     float scores[NA_RULE_SLOTS];
     for (uint k = 0; k < NA_RULE_SLOTS; k++) scores[k] = 0.0;
     scores[0] = rock;
     scores[1] = scree;
-    scores[3] = soil * dirt;
-    scores[5] = soil * sand;
-    scores[6] = soil * gravel;
-    scores[7] = soil * mud;
-    scores[8] = soil * snow;
-    scores[9] = soil * ice;
-    scores[mainSlot] += soil * saturate(1.0 - soilSum);   // the main cover takes what the other soil scores leave
+    scores[3] = inland * dirt + soil * shoreEarth + shoreFallen;
+    scores[5] = inland * sand + soil * shoreGround * (1.0 - shoreMud) * (1.0 - shoreGravel);
+    scores[6] = inland * gravel + soil * shoreGround * (1.0 - shoreMud) * shoreGravel;
+    scores[7] = inland * mud + soil * shoreGround * shoreMud;
+    scores[8] = inland * snow;
+    scores[9] = inland * ice;
+    scores[mainSlot] += inland * saturate(1.0 - soilSum);   // the main cover takes what the other soil scores leave
 
     uint filled = 0;
     for (uint slot = 0; slot < NA_RULE_SLOTS; slot++)
         if (NARuleVariantWord(slot, 0, regionBase, rockBase) != 0) filled |= 1u << slot;
+    // A biome with none of the shore materials gets the local rock's scree there rather than its main cover.
+    if ((filled & NA_RULE_SHORE_COVERS) == 0 && (filled & 2u) != 0)
+    {
+        scores[1] += soil * shore + shoreFallen;
+        scores[3] -= soil * shoreEarth + shoreFallen;
+        scores[5] -= soil * shoreGround * (1.0 - shoreMud) * (1.0 - shoreGravel);
+        scores[6] -= soil * shoreGround * (1.0 - shoreMud) * shoreGravel;
+        scores[7] -= soil * shoreGround * shoreMud;
+    }
 
     NATerrainRuleResult result = (NATerrainRuleResult)0;
     float after[NA_RULE_SLOTS + 1];

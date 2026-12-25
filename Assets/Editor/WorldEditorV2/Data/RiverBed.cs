@@ -1,0 +1,196 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Game.Editor.WorldEditorV2.Data
+{
+    /// <summary>
+    /// The ground a river makes: a channel, deeper on the outside of its bends and in the pool under a waterfall, a low bank,
+    /// a flood plain, and valley sides no steeper than ground can stand. It only ever takes ground away. WaterShore then works
+    /// on the banks as it does for any water. Every value depends only on the river's course and the sample's own height, so
+    /// neighbouring tiles agree at their shared edges.
+    /// </summary>
+    internal static class RiverBed
+    {
+        internal const float REACH = 72f;               // metres either side of the middle a river may change
+        internal const float MAX_PLAIN = 30f;
+        internal const float EDGE = 1.5f;               // metres the water surface runs on into the banks, so no gap shows between them
+        private const float FADE = 10f;                 // metres over which the last of REACH hands back to the ground as it was
+        private const float SIDE_DEGREES = 33f;         // valley sides of a calm river, and of a cascade
+        private const float SIDE_DEGREES_STEEP = 52f;
+        private const float PLAIN_GRADE = 0.015f;       // how much a flood plain climbs away from its river
+        private const float PLAIN_RIPPLE = 0.35f;       // metres of unevenness on it
+        private const float SIDE_LENGTH = 24f;          // metres of river either way whose fall the valley sides follow
+        private const float SIDE_BLEND = 4f;            // metres from the water by which they do
+        private const float ROUND = 1.2f;               // metres of height over which a valley side curves into the hill
+        private const float FALL_BACK = 1.2f;           // metres the rock stands behind the falling water
+
+        /// <summary>For every sample of a field near a river: where along its course it lies and how far to the side.</summary>
+        internal sealed class Lanes
+        {
+            internal int[] Point;       // the course point before it, or -1 when the river is further than the reach asked for
+            internal float[] Along;     // 0..1 from that point to the next
+            internal float[] Aside;     // metres from the middle, above 0 to the left
+        }
+
+        /// <summary>Places every sample of a side x side field, sample (j, k) at world (originX + j, originZ + k), along the river. Null when none is near.</summary>
+        internal static Lanes Place(List<RiverPoint> course, float reach, int side, int originX, int originZ)
+        {
+            Lanes lanes = null;
+            float[] nearest = null;
+            for (var i = 0; i + 1 < course.Count; i++)
+            {
+                Vector2 a = course[i].Position, b = course[i + 1].Position, along = b - a;
+                int x0 = Math.Max(0, Mathf.CeilToInt(Mathf.Min(a.x, b.x) - reach - originX)), x1 = Math.Min(side - 1, Mathf.FloorToInt(Mathf.Max(a.x, b.x) + reach - originX));
+                int z0 = Math.Max(0, Mathf.CeilToInt(Mathf.Min(a.y, b.y) - reach - originZ)), z1 = Math.Min(side - 1, Mathf.FloorToInt(Mathf.Max(a.y, b.y) + reach - originZ));
+                if (x0 > x1 || z0 > z1) continue;
+                if (lanes == null)
+                {
+                    lanes = new Lanes { Point = new int[side * side], Along = new float[side * side], Aside = new float[side * side] };
+                    nearest = new float[side * side];
+                    Array.Fill(lanes.Point, -1);
+                    Array.Fill(nearest, reach * reach);
+                }
+                var length = Mathf.Max(along.sqrMagnitude, 1e-6f);
+                for (var z = z0; z <= z1; z++)
+                    for (var x = x0; x <= x1; x++)
+                    {
+                        float px = originX + x - a.x, pz = originZ + z - a.y;
+                        var t = Mathf.Clamp01((px * along.x + pz * along.y) / length);
+                        float dx = px - along.x * t, dz = pz - along.y * t, squared = dx * dx + dz * dz;
+                        var s = z * side + x;
+                        if (squared >= nearest[s]) continue;
+                        nearest[s] = squared;
+                        lanes.Point[s] = i;
+                        lanes.Along[s] = t;
+                        lanes.Aside[s] = Mathf.Sqrt(squared) * (along.x * pz - along.y * px >= 0f ? 1f : -1f);
+                    }
+            }
+            return lanes;
+        }
+
+        /// <summary>
+        /// Cuts every river of <paramref name="bodies"/> into a field of world-metre heights, laid out as in <see cref="Place"/>.
+        /// Returns the same array when no river is near, else a new one.
+        /// </summary>
+        internal static float[] Carve(float[] ground, int side, int originX, int originZ, IReadOnlyList<WaterBody> bodies)
+        {
+            var carved = ground;
+            foreach (var body in bodies)
+            {
+                if (body.Kind != WaterKind.River) continue;
+                var lanes = Place(body.Course, REACH, side, originX, originZ);
+                if (lanes == null) continue;
+                if (carved == ground) carved = (float[])ground.Clone();
+                var rock = Rock(body.Course);
+                var sides = Sides(body.Course);
+                for (var z = 0; z < side; z++)
+                    for (var x = 0; x < side; x++)
+                    {
+                        var s = z * side + x;
+                        var i = lanes.Point[s];
+                        if (i < 0) continue;
+                        var height = Height(body.Course[i], body.Course[i + 1], rock[i], rock[i + 1], sides[i], sides[i + 1], lanes.Along[s], lanes.Aside[s], originX + x, originZ + z, ground[s], out var share);
+                        // Two rivers may share ground where they meet: the lower one wins.
+                        carved[s] = Mathf.Min(carved[s], Mathf.Lerp(ground[s], height, share));
+                    }
+            }
+            return carved;
+        }
+
+        /// <summary>Writes the river's surface into the samples under it, as <see cref="WaterBody.Fill"/> asks.</summary>
+        internal static void Fill(WaterBody body, float[] level, int[] owner, float[] rush, int index, int side, int originX, int originZ)
+        {
+            var lanes = Place(body.Course, RiverNode.MAX_WIDTH + EDGE, side, originX, originZ);
+            if (lanes == null) return;
+            for (var s = 0; s < lanes.Point.Length; s++)
+            {
+                var i = lanes.Point[s];
+                if (i < 0) continue;
+                RiverPoint a = body.Course[i], b = body.Course[i + 1];
+                var t = lanes.Along[s];
+                if (Mathf.Abs(lanes.Aside[s]) > Mathf.Lerp(a.HalfWidth, b.HalfWidth, t) + EDGE) continue;
+                var surface = Mathf.Lerp(a.Level, b.Level, t);
+                if (surface <= level[s]) continue;
+                level[s] = surface;
+                owner[s] = index;
+                rush[s] = Mathf.Lerp(a.White, b.White, t);
+            }
+        }
+
+        // The height of the river's ground at a place aside metres from its middle, and in share how much of it to use.
+        private static float Height(in RiverPoint a, in RiverPoint b, float rockA, float rockB, Vector3 sideA, Vector3 sideB, float t, float aside, int wx, int wz, float ground, out float share)
+        {
+            float half = Mathf.Lerp(a.HalfWidth, b.HalfWidth, t), white = Mathf.Lerp(a.White, b.White, t), bend = Mathf.Lerp(a.Bend, b.Bend, t);
+            float surface = Mathf.Min(Mathf.Lerp(a.Level, b.Level, t), Mathf.Lerp(rockA, rockB, t)), distance = Mathf.Abs(aside), beyond = distance - half;
+            share = Mathf.Lerp(a.Fade, b.Fade, t) * (1f - RiverCourse.SmoothStep(REACH - FADE, REACH, distance));
+
+            // Above 0 on the outside of a bend, below 0 on the inside. A bend to the left has its outside on the right.
+            var outside = -bend * Mathf.Sign(aside);
+            if (beyond <= 0f)
+            {
+                var across = distance / Mathf.Max(half, 0.1f);
+                // The bed is flat in the middle and rises to the waterline; bends push the deep part outwards.
+                var shape = (1f - across * across * across) * (1f + 0.6f * outside * across);
+                var stones = white * Mathf.Pow(Noise(wx / 2.7f, wz / 2.7f, 651u), 2f) * 1.1f + (0.15f + 0.2f * white) * Noise(wx / 7f, wz / 7f, 652u);
+                return Mathf.Min(ground, surface - Mathf.Lerp(a.Depth, b.Depth, t) * Mathf.Max(shape * (1f - Mathf.Min(stones, 1.05f)), 0f));
+            }
+            // Away from the water the ground follows the river's general fall, not its every step.
+            var side = Vector3.Lerp(sideA, sideB, t);
+            float plain = side.y, bank = Mathf.Clamp(0.3f + 0.03f * half, 0.3f, 1.2f);
+            var bankWidth = Mathf.Lerp(1.5f, outside > 0f ? 0.7f : 5f, Mathf.Clamp01(2f * Mathf.Abs(outside)));
+            var height = Mathf.Lerp(surface, side.x, RiverCourse.SmoothStep(0f, SIDE_BLEND, beyond)) + bank * Mathf.Clamp01(beyond / bankWidth) + PLAIN_GRADE * beyond
+                + PLAIN_RIPPLE * RiverCourse.SmoothStep(1f, 8f, beyond) * RiverCourse.SmoothStep(0f, 6f, plain) * (Noise(wx / 13f, wz / 13f, 653u) - 0.3f);
+            var steep = Mathf.Lerp(SIDE_DEGREES, SIDE_DEGREES_STEEP, RiverCourse.SmoothStep(0.35f, 0.85f, side.z)) * Mathf.Lerp(0.88f, 1.12f, Noise(wx / 17f, wz / 17f, 654u));
+            height += Mathf.Tan(steep * Mathf.Deg2Rad) * Mathf.Max(0f, beyond - bankWidth - plain * Mathf.Lerp(0.6f, 1.2f, Noise(wx / 23f, wz / 23f, 655u)));
+            // The lower of the two, rounded where they are close.
+            var close = Mathf.Max(ROUND - Mathf.Abs(ground - height), 0f) / ROUND;
+            return Mathf.Min(ground, height) - 0.25f * ROUND * close * close * Mathf.Clamp01(beyond);
+        }
+
+        // The water level, flood plain and white water the valley sides follow: averages over SIDE_LENGTH along the river.
+        private static Vector3[] Sides(List<RiverPoint> course)
+        {
+            var sides = new Vector3[course.Count];
+            var along = new float[course.Count];
+            for (var i = 1; i < along.Length; i++) along[i] = along[i - 1] + Vector2.Distance(course[i].Position, course[i - 1].Position);
+            for (var i = 0; i < sides.Length; i++)
+            {
+                var sum = Vector3.zero;
+                var weights = 0f;
+                // Even on both sides, so an even fall is left as it is.
+                var reach = Mathf.Min(SIDE_LENGTH, Mathf.Min(along[i], along[^1] - along[i])) + 0.01f;
+                for (int step = -1; step <= 1; step += 2)
+                    for (var k = step < 0 ? i : i + 1; k >= 0 && k < sides.Length && Mathf.Abs(along[k] - along[i]) <= reach; k += step)
+                    {
+                        var weight = (along[Math.Min(k + 1, sides.Length - 1)] - along[Math.Max(k - 1, 0)]) * (1.02f - Mathf.Abs(along[k] - along[i]) / reach) + 1e-4f;
+                        sum += new Vector3(course[k].Level, course[k].Plain, course[k].White) * weight;
+                        weights += weight;
+                    }
+                sides[i] = sum / weights;
+            }
+            return sides;
+        }
+
+        // The surface the bed hangs from: the river's own a little further down. It cuts the rock back behind a waterfall, and keeps
+        // 1 m ground samples from standing up through the steps of a rapid.
+        private static float[] Rock(List<RiverPoint> course)
+        {
+            var rock = new float[course.Count];
+            for (var i = 0; i < rock.Length; i++)
+            {
+                rock[i] = course[i].Level;
+                var left = FALL_BACK;
+                for (var k = i + 1; k < rock.Length && left > 0f; k++)
+                {
+                    var step = Vector2.Distance(course[k].Position, course[k - 1].Position);
+                    rock[i] = step <= left ? course[k].Level : Mathf.Lerp(rock[i], course[k].Level, left / step);
+                    left -= step;
+                }
+            }
+            return rock;
+        }
+
+        private static float Noise(float x, float z, uint seed) => TerrainTileDetail.Noise(x, z, seed);
+    }
+}
