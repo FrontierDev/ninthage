@@ -17,11 +17,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal float RockRoughness;                     // metres of ridged-noise relief on rock
         internal float ApronHeight, ApronAngle;           // greatest scree thickness at a cliff foot (m), angle of repose (degrees)
         internal float GullySpacing, GullyDepth;          // distance between the largest gullies (m) and their greatest depth (m)
+        internal float ShoulderHeight;                    // greatest height (m) of the square edge where rock rounds over (0 = off)
 
         internal static TerrainDetailSettings Default => new()
         {
             Enabled = true, CliffSlopeStart = 35f, CliffSlopeFull = 50f, StrataHeight = 6f, StrataStrength = 0.7f,
-            RockRoughness = 1.2f, ApronHeight = 6f, ApronAngle = 34f, GullySpacing = 32f, GullyDepth = 8f
+            RockRoughness = 1.2f, ApronHeight = 6f, ApronAngle = 34f, GullySpacing = 32f, GullyDepth = 8f, ShoulderHeight = 6f
         };
 
         internal static TerrainDetailSettings Load()
@@ -38,7 +39,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 ApronHeight = EditorPrefs.GetFloat(KEY + "ApronHeight", d.ApronHeight),
                 ApronAngle = EditorPrefs.GetFloat(KEY + "ApronAngle", d.ApronAngle),
                 GullySpacing = EditorPrefs.GetFloat(KEY + "GullySpacing", d.GullySpacing),
-                GullyDepth = EditorPrefs.GetFloat(KEY + "GullyDepth", d.GullyDepth)
+                GullyDepth = EditorPrefs.GetFloat(KEY + "GullyDepth", d.GullyDepth),
+                ShoulderHeight = EditorPrefs.GetFloat(KEY + "ShoulderHeight", d.ShoulderHeight)
             };
         }
 
@@ -54,6 +56,7 @@ namespace Game.Editor.WorldEditorV2.Data
             EditorPrefs.SetFloat(KEY + "ApronAngle", ApronAngle);
             EditorPrefs.SetFloat(KEY + "GullySpacing", GullySpacing);
             EditorPrefs.SetFloat(KEY + "GullyDepth", GullyDepth);
+            EditorPrefs.SetFloat(KEY + "ShoulderHeight", ShoulderHeight);
         }
 
         /// <summary>Adds every value that changes the output to a tile's source hash.</summary>
@@ -61,19 +64,20 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             sha.AppendData(BitConverter.GetBytes(TerrainTileDetail.VERSION));
             sha.AppendData(BitConverter.GetBytes(Enabled));
-            foreach (var value in new[] { CliffSlopeStart, CliffSlopeFull, StrataHeight, StrataStrength, RockRoughness, ApronHeight, ApronAngle, GullySpacing, GullyDepth })
+            foreach (var value in new[] { CliffSlopeStart, CliffSlopeFull, StrataHeight, StrataStrength, RockRoughness, ApronHeight, ApronAngle, GullySpacing, GullyDepth, ShoulderHeight })
                 sha.AppendData(BitConverter.GetBytes(value));
         }
     }
 
     /// <summary>
     /// The cliff detail pass for one exported tile, on the smooth 1 m field around it: gullies and spurs carved down the fall
-    /// line of sloping ground, strata ledges and ridged roughness on steep ground, then scree aprons at cliff feet. Every
-    /// step depends only on world position and the smooth field, so neighbouring tiles agree at their shared edges.
+    /// line of sloping ground, strata ledges and ridged roughness on steep ground, square edges where rock rounds over into
+    /// gentler ground, then scree aprons at cliff feet. Every step depends only on world position and the smooth field, so
+    /// neighbouring tiles agree at their shared edges.
     /// </summary>
     internal static class TerrainTileDetail
     {
-        internal const int VERSION = 3;
+        internal const int VERSION = 4;
         internal const int MARGIN = 60;                 // metres of smooth field around the tile. A detailed height is exact when the
                                                         // field reaches 39 m past it (APRON_REACH, foot search, gully drain distance
                                                         // and 1 m for the slope), and the form bake needs exact heights within
@@ -95,6 +99,14 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float GULLY_CREST_KEEP = 0.35f;   // share of the next octave kept on crests and gully beds (1 on walls)
         private const float GULLY_DRAIN_METRES = 12f;   // a gully never sinks below this share of the drop this far downhill
         private const float GULLY_DRAIN_SHARE = 0.8f;
+        private const float SHOULDER_TOP_SLOPE = 15f;   // degrees: ground flatter than this is the top a shoulder squares up to
+        private const float SHOULDER_TOP_RAGGED = 4f;   // degrees of noise on that, so the square edge wanders
+        private const int SHOULDER_REACH = 12;          // metres searched up the fall line for the top
+        private const int SHOULDER_FACE_REACH = 6;      // metres searched down the fall line for the rock face below
+        private const float SHOULDER_FACE_START = 30f;  // degrees: shoulders above faces this steep start to square up,
+        private const float SHOULDER_FACE_FULL = 40f;   // fully above faces this steep
+        private const float SHOULDER_LIFT_FROM = 0.3f;  // metres: raises smaller than this fade out, so the edge meets the top smoothly
+        private const float SHOULDER_LIFT_FULL = 1.5f;
 
         /// <summary>
         /// Returns the detailed heights (world metres) for a side x side smooth field whose sample (j, k) is at world
@@ -141,6 +153,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 var ridged = 0.65f * Ridged(wx / 9f, wz / 9f, 31u) + 0.35f * Ridged(wx / 3f, wz / 3f, 32u);
                 result[i] = Mathf.Lerp(h, stepped, c * d.StrataStrength) + c * d.RockRoughness * (ridged - 0.5f) * 2f;
             }
+
+            // 2b. Square shoulders, where rock rounds over into gentler ground.
+            if (d.ShoulderHeight > 0f) SquareShoulders(smooth, gradX, gradZ, side, originX, originZ, d.ShoulderHeight, result);
 
             if (d.ApronHeight <= 0f) return result;
 
@@ -252,6 +267,54 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // The cells within APRON_REACH of a foot, and how far a cone falls at each: the angle of repose times the distance,
         // plus APRON_FADE_DROP per metre past APRON_FADE.
+        // Squared shoulders: where a rock face rounds over into gentler ground above it, the rounded part is raised to the
+        // plane of that ground, carried out from where it starts, so the face ends in a square edge instead of a curve; a
+        // rounded hilltop above steep flanks becomes a flat-topped block. Up the fall line (at most SHOULDER_REACH metres) a
+        // sample finds the top, the first ground flatter than SHOULDER_TOP_SLOPE; down it (SHOULDER_FACE_REACH metres) the
+        // steepest slope, the face. The raise is the top's plane minus the smooth height. It fades in with the face's
+        // steepness, fades out for raises below SHOULDER_LIFT_FULL (where the edge meets the top) and above maxRaise (so the
+        // edge forms where the raise reaches about maxRaise, and the face below keeps its shape). It is found on the smooth
+        // field and added to the detailed heights, so gullies, ledges and roughness keep their shape on the raised ground.
+        private static void SquareShoulders(float[] smooth, float[] gradX, float[] gradZ, int side, int originX, int originZ,
+            float maxRaise, float[] result)
+        {
+            var count = side * side;
+            var slope = new float[count];
+            for (var i = 0; i < count; i++) slope[i] = Mathf.Atan(Mathf.Sqrt(gradX[i] * gradX[i] + gradZ[i] * gradZ[i])) * Mathf.Rad2Deg;
+
+            var raise = new float[count];
+            for (var k = 0; k < side; k++)
+                for (var j = 0; j < side; j++)
+                {
+                    var i = k * side + j;
+                    var top = SHOULDER_TOP_SLOPE + SHOULDER_TOP_RAGGED * (Noise((originX + j) / 14f, (originZ + k) / 14f, 51u) - 0.5f) * 2f;
+                    if (slope[i] < top) continue;   // already on the top
+                    var length = Mathf.Sqrt(gradX[i] * gradX[i] + gradZ[i] * gradZ[i]);
+                    float ux = gradX[i] / length, uz = gradZ[i] / length;   // uphill
+
+                    var rim = 0;
+                    for (var step = 1; step <= SHOULDER_REACH && rim == 0; step++)
+                        if (Bilinear(slope, side, j, k, ux * step, uz * step) < top) rim = step;
+                    if (rim == 0) continue;
+
+                    var face = slope[i];
+                    for (var step = 1; step <= SHOULDER_FACE_REACH; step++)
+                        face = Mathf.Max(face, Bilinear(slope, side, j, k, -ux * step, -uz * step));
+                    var weight = SmoothStep(SHOULDER_FACE_START, SHOULDER_FACE_FULL, face);
+                    if (weight <= 0f) continue;
+
+                    // The top's plane at this sample: the height where the top starts, less its own gradient back to here.
+                    float rx = ux * rim, rz = uz * rim;
+                    var plane = Bilinear(smooth, side, j, k, rx, rz)
+                        - Bilinear(gradX, side, j, k, rx, rz) * rx - Bilinear(gradZ, side, j, k, rx, rz) * rz;
+                    var lift = plane - smooth[i];
+                    if (lift <= 0f) continue;
+                    weight *= SmoothStep(SHOULDER_LIFT_FROM, SHOULDER_LIFT_FULL, lift) * (1f - SmoothStep(0.8f * maxRaise, maxRaise, lift));
+                    raise[i] = weight * lift;
+                }
+            for (var i = 0; i < count; i++) result[i] += raise[i];
+        }
+
         private static Vector2Int[] ApronOffsets(float repose, out float[] drops)
         {
             var offsets = new List<Vector2Int>();

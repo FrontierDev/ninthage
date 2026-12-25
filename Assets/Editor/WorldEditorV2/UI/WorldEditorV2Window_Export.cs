@@ -238,7 +238,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawCliffDetailControls()
         {
             DrawInspectorHeading("2. Cliff detail");
-            HydrologyCaption("Carves gullies and spurs into sloping ground, adds rock ledges and roughness to steep ground, and scree aprons at cliff feet, in the exported 1 m heights.");
+            HydrologyCaption("Carves gullies and spurs into sloping ground, adds rock ledges and roughness to steep ground, squares off rock where it rounds over, and adds scree aprons at cliff feet, in the exported 1 m heights.");
             var detail = _exportDetail ??= TerrainDetailSettings.Load();
             EditorGUI.BeginChangeCheck();
             detail.Enabled = EditorGUILayout.ToggleLeft("Add cliff detail", detail.Enabled, GUILayout.Width(_inspectorContentWidth));
@@ -251,6 +251,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 detail.StrataHeight = HydrologySlider("Ledge spacing (m)", detail.StrataHeight, 2f, 16f);
                 detail.StrataStrength = HydrologySlider("Ledge strength", detail.StrataStrength, 0f, 1f);
                 detail.RockRoughness = HydrologySlider("Rock roughness (m)", detail.RockRoughness, 0f, 4f);
+                detail.ShoulderHeight = HydrologySlider("Square edge height (m)", detail.ShoulderHeight, 0f, 12f);
                 detail.ApronHeight = HydrologySlider("Scree apron height (m)", detail.ApronHeight, 0f, 12f);
                 detail.ApronAngle = HydrologySlider("Scree angle (°)", detail.ApronAngle, 28f, 40f);
             }
