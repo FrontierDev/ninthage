@@ -77,7 +77,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileDetail
     {
-        internal const int VERSION = 8;
+        internal const int VERSION = 9;
         internal const int MARGIN = 60;                 // metres of smooth field around the tile. A detailed height is exact when the
                                                         // field reaches 39 m past it (APRON_REACH, foot search, gully drain distance
                                                         // and 1 m for the slope), and the form bake needs exact heights within
@@ -93,6 +93,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float APRON_FADE_DROP = 1.5f;
         private const float GULLY_SLOPE_START = 20f;    // degrees: gullies fade in between these slopes
         private const float GULLY_SLOPE_FULL = 32f;
+        private const float GULLY_STEEP_FULL = 50f;     // degrees: from GULLY_SLOPE_FULL to here gullies narrow and deepen to the set values
+        private const float GULLY_LOW_SPACING = 2f;     // on lower slopes, gullies are this many times as wide apart
+        private const float GULLY_LOW_DEPTH = 0.35f;    // and this share as deep
         private const int GULLY_OCTAVES = 3;            // each octave has half the spacing of the one before
         private const float GULLY_GAIN = 0.4f;          // depth of each octave relative to the one before
         private const float GULLY_NORMALISE = 2f;       // greatest boost for a weak blend of neighbouring cells' stripes
@@ -208,8 +211,11 @@ namespace Game.Editor.WorldEditorV2.Data
         // pivot, and the 3 x 3 nearest cells are blended by distance. Stripe crests are left as spurs and troughs are carved
         // as gullies, so the pass only removes ground. Each octave's walls bend the fall line the next octave follows, so
         // small gullies branch off the sides of large ones, and the next octave is weakened on crests and in gully beds.
-        // The carve is limited to GULLY_DRAIN_SHARE of the smooth drop GULLY_DRAIN_METRES downhill, so gullies fade out at
-        // slope feet instead of leaving pits. Every value depends only on world position and the smooth field.
+        // Lower slopes get wider, shallower gullies: the pattern is carved twice, at the set spacing and depth and at
+        // GULLY_LOW_SPACING times the spacing and GULLY_LOW_DEPTH times the depth, and the two are blended by steepness
+        // between GULLY_SLOPE_FULL and GULLY_STEEP_FULL. The carve is limited to GULLY_DRAIN_SHARE of the smooth drop
+        // GULLY_DRAIN_METRES downhill, so gullies fade out at slope feet instead of leaving pits. Every value depends only on
+        // world position and the smooth field.
         private static float[] Gullies(float[] smooth, float[] gradX, float[] gradZ, int side, int originX, int originZ,
             in TerrainDetailSettings d)
         {
@@ -220,53 +226,64 @@ namespace Game.Editor.WorldEditorV2.Data
                 var h = smooth[i];
                 result[i] = h;
                 var length = Mathf.Sqrt(gradX[i] * gradX[i] + gradZ[i] * gradZ[i]);
-                var mask = SmoothStep(GULLY_SLOPE_START, GULLY_SLOPE_FULL, Mathf.Atan(length) * Mathf.Rad2Deg);
+                var slope = Mathf.Atan(length) * Mathf.Rad2Deg;
+                var mask = SmoothStep(GULLY_SLOPE_START, GULLY_SLOPE_FULL, slope);
                 if (mask <= 0f) continue;   // below GULLY_SLOPE_START, so length > 0 past here
 
                 int j = i % side, k = i / side;
                 float wx = originX + j, wz = originZ + k;
-                float slopeX = gradX[i], slopeZ = gradZ[i];
-                float spacing = d.GullySpacing, depth = d.GullyDepth, carve = 0f;
-                for (var octave = 0; octave < GULLY_OCTAVES; octave++)
-                {
-                    var steep = Mathf.Max(Mathf.Sqrt(slopeX * slopeX + slopeZ * slopeZ), 1e-6f);
-                    float acrossX = slopeZ / steep, acrossZ = -slopeX / steep;   // across the fall line
-                    float qx = wx / spacing, qz = wz / spacing;
-                    int cellX = Mathf.FloorToInt(qx), cellZ = Mathf.FloorToInt(qz);
-                    float cos = 0f, sin = 0f, total = 0f;
-                    for (var b = -1; b <= 1; b++)
-                        for (var a = -1; a <= 1; a++)
-                        {
-                            int ix = cellX + a, iz = cellZ + b;
-                            var dx = qx - (ix + Hash(ix, iz, 101u + (uint)octave));
-                            var dz = qz - (iz + Hash(ix, iz, 201u + (uint)octave));
-                            var weight = Mathf.Exp(-2f * (dx * dx + dz * dz));
-                            var phase = 2f * Mathf.PI * (dx * acrossX + dz * acrossZ);
-                            cos += weight * Mathf.Cos(phase);
-                            sin += weight * Mathf.Sin(phase);
-                            total += weight;
-                        }
-                    cos /= total;
-                    sin /= total;
-                    var boost = Mathf.Min(1f / Mathf.Max(Mathf.Sqrt(cos * cos + sin * sin), 1e-6f), GULLY_NORMALISE);
-                    cos *= boost;
-                    sin *= boost;
-
-                    carve += mask * depth * (cos - 1f) * 0.5f;
-                    var wall = -mask * depth * Mathf.PI / spacing * sin;   // this octave's slope across the fall line
-                    slopeX += wall * acrossX;
-                    slopeZ += wall * acrossZ;
-                    var flat = 1f - Mathf.Abs(sin);
-                    mask *= GULLY_CREST_KEEP + (1f - GULLY_CREST_KEEP) * (1f - flat * flat);
-                    spacing *= 0.5f;
-                    depth *= GULLY_GAIN;
-                }
+                var steepness = SmoothStep(GULLY_SLOPE_FULL, GULLY_STEEP_FULL, slope);
+                var carve = steepness >= 1f ? 0f
+                    : (1f - steepness) * Carve(wx, wz, gradX[i], gradZ[i], mask, d.GullySpacing * GULLY_LOW_SPACING, d.GullyDepth * GULLY_LOW_DEPTH);
+                if (steepness > 0f) carve += steepness * Carve(wx, wz, gradX[i], gradZ[i], mask, d.GullySpacing, d.GullyDepth);
 
                 float fallX = -gradX[i] / length, fallZ = -gradZ[i] / length;
                 var drop = h - Bilinear(smooth, side, j, k, fallX * GULLY_DRAIN_METRES, fallZ * GULLY_DRAIN_METRES);
                 result[i] = h + Mathf.Max(carve, -GULLY_DRAIN_SHARE * Mathf.Max(drop, 0f));
             }
             return result;
+        }
+
+        // The gully carve (zero or less) at world (wx, wz) for one pattern: GULLY_OCTAVES octaves from the given spacing and
+        // depth, on ground whose smooth gradient is (slopeX, slopeZ), faded by mask.
+        private static float Carve(float wx, float wz, float slopeX, float slopeZ, float mask, float spacing, float depth)
+        {
+            var carve = 0f;
+            for (var octave = 0; octave < GULLY_OCTAVES; octave++)
+            {
+                var steep = Mathf.Max(Mathf.Sqrt(slopeX * slopeX + slopeZ * slopeZ), 1e-6f);
+                float acrossX = slopeZ / steep, acrossZ = -slopeX / steep;   // across the fall line
+                float qx = wx / spacing, qz = wz / spacing;
+                int cellX = Mathf.FloorToInt(qx), cellZ = Mathf.FloorToInt(qz);
+                float cos = 0f, sin = 0f, total = 0f;
+                for (var b = -1; b <= 1; b++)
+                    for (var a = -1; a <= 1; a++)
+                    {
+                        int ix = cellX + a, iz = cellZ + b;
+                        var dx = qx - (ix + Hash(ix, iz, 101u + (uint)octave));
+                        var dz = qz - (iz + Hash(ix, iz, 201u + (uint)octave));
+                        var weight = Mathf.Exp(-2f * (dx * dx + dz * dz));
+                        var phase = 2f * Mathf.PI * (dx * acrossX + dz * acrossZ);
+                        cos += weight * Mathf.Cos(phase);
+                        sin += weight * Mathf.Sin(phase);
+                        total += weight;
+                    }
+                cos /= total;
+                sin /= total;
+                var boost = Mathf.Min(1f / Mathf.Max(Mathf.Sqrt(cos * cos + sin * sin), 1e-6f), GULLY_NORMALISE);
+                cos *= boost;
+                sin *= boost;
+
+                carve += mask * depth * (cos - 1f) * 0.5f;
+                var wall = -mask * depth * Mathf.PI / spacing * sin;   // this octave's slope across the fall line
+                slopeX += wall * acrossX;
+                slopeZ += wall * acrossZ;
+                var flat = 1f - Mathf.Abs(sin);
+                mask *= GULLY_CREST_KEEP + (1f - GULLY_CREST_KEEP) * (1f - flat * flat);
+                spacing *= 0.5f;
+                depth *= GULLY_GAIN;
+            }
+            return carve;
         }
 
         // The cells within APRON_REACH of a foot, and how far a cone falls at each: the angle of repose times the distance,
