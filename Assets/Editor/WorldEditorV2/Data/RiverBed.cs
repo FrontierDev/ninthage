@@ -17,11 +17,15 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float EDGE = 1.5f;               // metres the water surface runs on into the banks, so no gap shows between them
         private const float FADE = 10f;                 // metres over which the last of REACH hands back to the ground as it was
         private const float SIDE_DEGREES = 33f;         // valley sides of a calm river, and of a cascade
-        private const float SIDE_DEGREES_STEEP = 52f;
+        private const float SIDE_DEGREES_STEEP = 44f;
+        private const float BARE_WIDTH = 25f;           // metres of width from which a river's banks are shaped and bared as far as a lake's
         private const float PLAIN_GRADE = 0.015f;       // how much a flood plain climbs away from its river
         private const float PLAIN_RIPPLE = 0.35f;       // metres of unevenness on it
         private const float SIDE_LENGTH = 24f;          // metres of river either way whose fall the valley sides follow
-        private const float SIDE_BLEND = 4f;            // metres from the water by which they do
+        private const float BANK_HOLD = EDGE + 0.9f;    // metres beside the water where the bank keeps to its own step of the river, so it always holds the water in
+        private const float SIDE_BLEND = 5f;            // metres past that by which the ground follows the general fall
+        internal const float JOIN = 5f;                 // metres from another river's water over which one that runs into it takes on its surface
+        private const float LIP = 1.6f;                 // metres inside the waterline over which the bed comes up to it
         private const float ROUND = 1.2f;               // metres of height over which a valley side curves into the hill
         private const float FALL_BACK = 1.2f;           // metres the rock stands behind the falling water
 
@@ -69,6 +73,24 @@ namespace Game.Editor.WorldEditorV2.Data
             return lanes;
         }
 
+        /// <summary>The river another one runs into, or null.</summary>
+        internal static WaterBody Joined(WaterBody river, IReadOnlyList<WaterBody> bodies)
+        {
+            if (river.IntoID == 0) return null;
+            foreach (var body in bodies)
+                if (body != river && body.ID == river.IntoID && body.Kind == WaterKind.River && body.Course.Count > 1) return body;
+            return null;
+        }
+
+        // How far a river's surface at a sample moves to meet the one it runs into, whose lanes are given.
+        private static float Lift(WaterBody into, Lanes lanes, int s, float surface)
+        {
+            if (lanes == null || lanes.Point[s] < 0) return 0f;
+            RiverPoint a = into.Course[lanes.Point[s]], b = into.Course[lanes.Point[s] + 1];
+            float t = lanes.Along[s], half = Mathf.Lerp(a.HalfWidth, b.HalfWidth, t);
+            return (Mathf.Lerp(a.Level, b.Level, t) - surface) * RiverCourse.SmoothStep(half + JOIN, half, Mathf.Abs(lanes.Aside[s]));
+        }
+
         /// <summary>
         /// Cuts every river of <paramref name="bodies"/> into a field of world-metre heights, laid out as in <see cref="Place"/>.
         /// Returns the same array when no river is near, else a new one.
@@ -82,6 +104,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 var lanes = Place(body.Course, REACH, side, originX, originZ);
                 if (lanes == null) continue;
                 if (carved == ground) carved = (float[])ground.Clone();
+                var into = Joined(body, bodies);
+                var main = into != null ? Place(into.Course, RiverNode.MAX_WIDTH + JOIN, side, originX, originZ) : null;
                 var rock = Rock(body.Course);
                 var sides = Sides(body.Course);
                 for (var z = 0; z < side; z++)
@@ -90,7 +114,8 @@ namespace Game.Editor.WorldEditorV2.Data
                         var s = z * side + x;
                         var i = lanes.Point[s];
                         if (i < 0) continue;
-                        var height = Height(body.Course[i], body.Course[i + 1], rock[i], rock[i + 1], sides[i], sides[i + 1], lanes.Along[s], lanes.Aside[s], originX + x, originZ + z, ground[s], out var share);
+                        var lift = Lift(into, main, s, Mathf.Lerp(body.Course[i].Level, body.Course[i + 1].Level, lanes.Along[s]));
+                        var height = Height(body.Course[i], body.Course[i + 1], rock[i], rock[i + 1], sides[i], sides[i + 1], lanes.Along[s], lanes.Aside[s], lift, originX + x, originZ + z, ground[s], out var share);
                         // Two rivers may share ground where they meet: the lower one wins.
                         carved[s] = Mathf.Min(carved[s], Mathf.Lerp(ground[s], height, share));
                     }
@@ -99,10 +124,12 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         /// <summary>Writes the river's surface into the samples under it, as <see cref="WaterBody.Fill"/> asks.</summary>
-        internal static void Fill(WaterBody body, float[] level, int[] owner, float[] rush, int index, int side, int originX, int originZ)
+        internal static void Fill(WaterBody body, float[] level, int[] owner, float[] rush, float[] reach, int index, int side, int originX, int originZ, IReadOnlyList<WaterBody> bodies)
         {
             var lanes = Place(body.Course, RiverNode.MAX_WIDTH + EDGE, side, originX, originZ);
             if (lanes == null) return;
+            var into = Joined(body, bodies);
+            var main = into != null ? Place(into.Course, RiverNode.MAX_WIDTH + JOIN, side, originX, originZ) : null;
             for (var s = 0; s < lanes.Point.Length; s++)
             {
                 var i = lanes.Point[s];
@@ -111,18 +138,24 @@ namespace Game.Editor.WorldEditorV2.Data
                 var t = lanes.Along[s];
                 if (Mathf.Abs(lanes.Aside[s]) > Mathf.Lerp(a.HalfWidth, b.HalfWidth, t) + EDGE) continue;
                 var surface = Mathf.Lerp(a.Level, b.Level, t);
+                surface += Lift(into, main, s, surface);
                 if (surface <= level[s]) continue;
                 level[s] = surface;
                 owner[s] = index;
                 rush[s] = Mathf.Lerp(a.White, b.White, t);
+                // A river's bare banks go with its width: wide bars inside its bends, hardly any outside them, narrow ones beside white water.
+                var inside = Mathf.Lerp(a.Bend, b.Bend, t) * Mathf.Sign(lanes.Aside[s]);
+                reach[s] = Mathf.Clamp(0.1f + (a.HalfWidth + b.HalfWidth) / BARE_WIDTH, 0.15f, 1f) * (inside > 0f ? 1f + 1.2f * inside : 1f + 0.5f * inside) * (1f - 0.35f * rush[s]);
             }
         }
 
         // The height of the river's ground at a place aside metres from its middle, and in share how much of it to use.
-        private static float Height(in RiverPoint a, in RiverPoint b, float rockA, float rockB, Vector3 sideA, Vector3 sideB, float t, float aside, int wx, int wz, float ground, out float share)
+        private static float Height(in RiverPoint a, in RiverPoint b, float rockA, float rockB, Vector3 sideA, Vector3 sideB, float t, float aside, float lift, int wx, int wz, float ground, out float share)
         {
             float half = Mathf.Lerp(a.HalfWidth, b.HalfWidth, t), white = Mathf.Lerp(a.White, b.White, t), bend = Mathf.Lerp(a.Bend, b.Bend, t);
-            float surface = Mathf.Min(Mathf.Lerp(a.Level, b.Level, t), Mathf.Lerp(rockA, rockB, t)), distance = Mathf.Abs(aside), beyond = distance - half;
+            float level = Mathf.Lerp(a.Level, b.Level, t) + lift, distance = Mathf.Abs(aside), beyond = distance - half;
+            // At its edges the bed meets the waterline itself. A step there would leave a saw-tooth edge along steep water.
+            var surface = Mathf.Lerp(Mathf.Min(level, Mathf.Lerp(rockA, rockB, t) + lift), level, RiverCourse.SmoothStep(-Mathf.Min(LIP, 0.5f * half), 0f, beyond));
             share = Mathf.Lerp(a.Fade, b.Fade, t) * (1f - RiverCourse.SmoothStep(REACH - FADE, REACH, distance));
 
             // Above 0 on the outside of a bend, below 0 on the inside. A bend to the left has its outside on the right.
@@ -139,7 +172,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var side = Vector3.Lerp(sideA, sideB, t);
             float plain = side.y, bank = Mathf.Clamp(0.3f + 0.03f * half, 0.3f, 1.2f);
             var bankWidth = Mathf.Lerp(1.5f, outside > 0f ? 0.7f : 5f, Mathf.Clamp01(2f * Mathf.Abs(outside)));
-            var height = Mathf.Lerp(surface, side.x, RiverCourse.SmoothStep(0f, SIDE_BLEND, beyond)) + bank * Mathf.Clamp01(beyond / bankWidth) + PLAIN_GRADE * beyond
+            var height = Mathf.Lerp(level, side.x + lift, RiverCourse.SmoothStep(BANK_HOLD, BANK_HOLD + SIDE_BLEND * Mathf.Lerp(0.6f, 1.4f, Noise(wx / 5f, wz / 5f, 656u)), beyond)) + bank * Mathf.Clamp01(beyond / bankWidth) + PLAIN_GRADE * beyond
                 + PLAIN_RIPPLE * RiverCourse.SmoothStep(1f, 8f, beyond) * RiverCourse.SmoothStep(0f, 6f, plain) * (Noise(wx / 13f, wz / 13f, 653u) - 0.3f);
             var steep = Mathf.Lerp(SIDE_DEGREES, SIDE_DEGREES_STEEP, RiverCourse.SmoothStep(0.35f, 0.85f, side.z)) * Mathf.Lerp(0.88f, 1.12f, Noise(wx / 17f, wz / 17f, 654u));
             height += Mathf.Tan(steep * Mathf.Deg2Rad) * Mathf.Max(0f, beyond - bankWidth - plain * Mathf.Lerp(0.6f, 1.2f, Noise(wx / 23f, wz / 23f, 655u)));

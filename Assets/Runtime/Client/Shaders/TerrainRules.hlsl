@@ -80,6 +80,8 @@ static const float NA_RULE_STONE_COVER[NA_RULE_SLOTS] = { 0.0, 1.0, 0.008, 0.35,
 #define NA_RULE_SHORE_MUD_SHARE 0.8
 #define NA_RULE_SHORE_WET_FULL 0.08          // metres above the water that stay wet
 #define NA_RULE_SHORE_WET_NONE 0.45          // and where the ground is dry
+#define NA_RULE_SHORE_WET_FROM 0.15          // share of the shore's reach where wet ground starts drying whatever its height
+#define NA_RULE_SHORE_WET_TO 0.4             // and where it is dry
 #define NA_RULE_SHORE_COVERS 0xE8u           // the Dirt, Sand, Gravel and Mud slots
 
 struct NATerrainRuleFields
@@ -212,7 +214,8 @@ float NARuleShoreWetness(NATerrainRuleFields f, float2 positionXZ)
 {
     if (f.shoreEdge >= 1.0) return 0.0;
     float above = f.shoreAbove + 0.25 * NARuleShoreRagged(positionXZ);
-    float wet = 1.0 - NARuleSS(NA_RULE_SHORE_WET_FULL, NA_RULE_SHORE_WET_NONE, above);
+    // On flat ground the height alone would leave whole meadows wet, so it also ends some way from the water.
+    float wet = (1.0 - NARuleSS(NA_RULE_SHORE_WET_FULL, NA_RULE_SHORE_WET_NONE, above)) * (1.0 - NARuleSS(NA_RULE_SHORE_WET_FROM, NA_RULE_SHORE_WET_TO, f.shoreEdge));
     return 0.5 * wet + 0.5 * (1.0 - NARuleSS(-0.25, -0.05, f.shoreAbove));
 }
 

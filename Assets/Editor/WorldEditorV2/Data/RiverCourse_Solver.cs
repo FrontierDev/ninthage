@@ -37,6 +37,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float ROUGHNESS = 0.045f;         // Manning's n for a stony mountain stream
         private const float JOIN_REACH = 8f;            // metres from another river's water at which an end joins it
         private const float JOIN_HOLD = 40f;
+        private const float DEPTH_CALM = 0.42f;         // metres of water in a channel 1 m wide, on gentle ground and on steep,
+        private const float DEPTH_STEEP = 0.26f;        // growing with the width to the power 0.62
+        private const float MOUTH_ROOM = 6f;            // metres, besides 4 widths, a river runs on into open water to fade out
         private const float DEEP_CUT = 12f;             // metres; deeper cuts are reported
 
         /// <summary>
@@ -146,6 +149,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 return new List<RiverPoint>();
             }
             course = Bends(course, river, stops, ground);
+            // Carry on into open water, so the river has room to fade out however near the shore its end node is.
+            var room = 4f * nodes[^1].Width + MOUTH_ROOM;
+            if (into != null && into.Kind != WaterKind.River) course.Extend(room, place => ground(place.x, place.y, out var height) && Within(into, place, height));
+            else if (into == null && !float.IsNaN(sea)) course.Extend(room, place => !ground(place.x, place.y, out var height) || height < sea);
 
             var widths = course.Spread(nodes);
             var n = course.Count;
@@ -197,7 +204,9 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < n; i++)
             {
                 if (i < first || i == first && first > 0) level[i] = startLevel;
-                else if (i >= last && meets) level[i] = Mathf.Min(running, endLevel);
+                // Inside another river it falls along with it.
+                else if (i > last && joins && meets) level[i] = Mathf.Min(level[i - 1], into.Course[Nearest(into.Course, course[i])].Level);
+                else if (i >= last && meets) level[i] = endLevel;
                 else
                 {
                     running = Mathf.Min(running, bed[i] - Freeboard(widths[i]));
@@ -407,7 +416,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     * Mathf.Lerp(0.88f, 1.12f, TerrainTileDetail.Noise(i * SPACING / (3f * widths[i]), river.ID, 631u));
                 var bend = line.Bend(i, 0.5f * width);
                 // Pools and shallows take turns every six widths or so; bends are deeper.
-                var depth = 0.25f * Mathf.Pow(width, 0.65f) * (1f + 0.35f * Mathf.Abs(bend)
+                var depth = Mathf.Lerp(DEPTH_CALM, DEPTH_STEEP, SmoothStep(RIFFLE_SLOPE, CASCADE_SLOPE, slope)) * Mathf.Pow(width, 0.62f) * (1f + 0.35f * Mathf.Abs(bend)
                     + 0.3f * (1f - SmoothStep(RIFFLE_SLOPE, RAPIDS_SLOPE, slope)) * Mathf.Sin(6.2831853f * i * SPACING / (6f * widths[i])));
                 var white = Mathf.Max(0.85f * SmoothStep(0.012f, 0.09f, slope), drops[i]);
                 white = Mathf.Max(white, foam);
@@ -567,14 +576,14 @@ namespace Game.Editor.WorldEditorV2.Data
             var after = 0f;
             var along = 0f;
             for (var i = end + 1; i < points.Count && meets; i++) along += Vector2.Distance(points[i].Position, points[i - 1].Position);
-            var mouth = Mathf.Max(joins ? Mathf.Min(along, 6f * points[end].HalfWidth) : 6f * points[end].HalfWidth, 6f);
+            var mouth = Mathf.Max(Mathf.Min(along, (joins ? 2f : 8f) * points[end].HalfWidth), 2f);
             for (var i = end + 1; i < points.Count && meets; i++)
             {
                 var point = points[i];
                 after += Vector2.Distance(point.Position, points[i - 1].Position);
                 var share = Mathf.Clamp01(after / mouth);
                 point.Fade = 1f - SmoothStep(0f, 1f, share);
-                point.HalfWidth *= 1f + (joins ? 0.25f : 0.7f) * share;
+                point.HalfWidth *= 1f + (joins ? 0f : 0.7f) * share;
                 point.White *= 1f - share;
                 points[i] = point;
             }
@@ -685,6 +694,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 return line;
             }
 
+            /// <summary>Runs straight on from the last point for up to this many metres, while the places it comes to are allowed.</summary>
+            internal void Extend(float metres, Predicate<Vector2> allowed)
+            {
+                var direction = Direction(_points.Count - 1);
+                for (var length = SPACING; length <= metres && allowed(_points[^1] + direction * SPACING); length += SPACING) _points.Add(_points[^1] + direction * SPACING);
+                Anchors[^1] = _points.Count - 1;
+            }
+
             internal Vector2 At(float index)
             {
                 var i = Mathf.Clamp(Mathf.FloorToInt(index), 0, _points.Count - 2);
@@ -723,8 +740,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 return widths;
             }
 
-            /// <summary>Rounds the line over about this many metres, still passing through every stop.</summary>
-            internal void Smooth(float metres, List<Vector2> stops)
+            /// <summary>Rounds the line over about this many metres, still passing through every stop, or only the first and last.</summary>
+            internal void Smooth(float metres, List<Vector2> stops, bool all = true)
             {
                 var radius = Math.Max(1, Mathf.RoundToInt(metres / SPACING));
                 for (var pass = 0; pass < 2; pass++)
@@ -740,7 +757,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                 }
                 var missed = new Vector2[Anchors.Count];
-                for (var a = 0; a < missed.Length; a++) missed[a] = stops[a] - _points[Anchors[a]];
+                for (var a = 0; a < missed.Length; a++) missed[a] = all || a == 0 || a == missed.Length - 1 ? stops[a] - _points[Anchors[a]] : Vector2.zero;
                 for (var a = 0; a + 1 < Anchors.Count; a++)
                     for (var i = Anchors[a]; i <= Anchors[a + 1] && (i < Anchors[a + 1] || a + 2 == Anchors.Count); i++)
                         _points[i] += Vector2.Lerp(missed[a], missed[a + 1], SmoothStep(0f, 1f, (float)(i - Anchors[a]) / Math.Max(Anchors[a + 1] - Anchors[a], 1)));
@@ -750,13 +767,14 @@ namespace Game.Editor.WorldEditorV2.Data
             internal Line Open(List<RiverNode> nodes, List<Vector2> stops)
             {
                 var line = Along(_points, Anchors, SPACING);
-                for (var pass = 0; pass < 12; pass++)
+                for (var pass = 0; pass < 24; pass++)
                 {
                     var widths = line.Spread(nodes);
                     var tight = false;
                     for (var i = 0; i < line.Count && !tight; i++) tight = Mathf.Abs(line.Bend(i, 1f)) * (0.5f * widths[i] + 2f) > 0.8f;
                     if (!tight) break;
-                    line.Smooth(4f + pass, stops);
+                    // A bend that stays tight has a node at its tip: cut the corner instead of turning on the spot.
+                    line.Smooth(4f + pass, stops, pass < 4);
                     line = Along(line._points, line.Anchors, SPACING);
                 }
                 return line;

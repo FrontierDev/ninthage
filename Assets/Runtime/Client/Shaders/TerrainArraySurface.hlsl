@@ -79,7 +79,7 @@ float4 _NATileFormParams;                    // tile min X, tile min Z, texel sp
 #define NA_WET_DARKEST 0.55             // albedo of fully porous ground when wet
 #define NA_WET_POROUS_SMOOTHNESS 0.55   // smoothness from which ground no longer soaks water up,
 #define NA_WET_POROUS_RANGE 0.4         // and how much rougher than that it is when fully porous
-#define NA_WET_FILM_SMOOTHNESS 0.82     // smoothness of wet ground above the waterline
+#define NA_WET_FILM_SMOOTHNESS 0.58     // smoothness of wet ground above the waterline; much more and the sun burns out white on it
 #define NA_WET_FILM_FLATTEN 0.45        // share of the detail normal the film fills in
 
 // Material surface levels: higher materials overlap lower ones at their edges.

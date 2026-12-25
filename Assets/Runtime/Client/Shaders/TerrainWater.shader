@@ -28,6 +28,7 @@ Shader "Ninth Age/Water"
 
         [Header(Rivers)]
         _RiverChop("River Ripples", Range(0, 2)) = 1
+        _RiverClarity("River Clarity (share of Clarity)", Range(0.1, 1)) = 0.45
         _Rapids("White Water", Range(0, 2)) = 1
 
         [Header(Reflection)]
@@ -93,6 +94,7 @@ Shader "Ninth Age/Water"
                 float _WindStrength;
                 float _Lap;
                 float _RiverChop;
+                float _RiverClarity;
                 float _Rapids;
                 float _SceneMirror;
                 float _Mirror;
@@ -281,7 +283,7 @@ Shader "Ninth Age/Water"
                     float direct = _Caustics * min(force.y, 1.0) * (1.0 - white) * smoothstep(0.0, 0.28, sun.direction.y) * sunlight.g / max(light.g, 1e-3);
                     bed *= max(0.0, 1.0 + direct * (WaterCaustic(bedLocal, t, wind, _WindSpeed, depth, footprint) - 1.0));
                 }
-                half3 left = exp(-_Absorption.rgb / _Clarity * (path + 0.54 * depth)) * (1.0 - 0.6 * white);
+                half3 left = exp(-_Absorption.rgb / (_Clarity * lerp(_RiverClarity, 1.0, still)) * (path + 0.54 * depth)) * (1.0 - 0.6 * white);
                 half3 through = lerp(body, bed, left);
 
                 // The mirror: the scene where the ray finds it, otherwise the sky or a reflection probe.
@@ -309,7 +311,7 @@ Shader "Ninth Age/Water"
 
                 // Foam where the water thins out at the shore and round stones.
                 float wash = 1.0 - smoothstep(0.0, _FoamReach * (0.7 + 0.6 * saturate(0.5 + waves.height / 0.12)), depth);
-                float foam = WaterFoam(local - waves.slope * 0.6 - wind * (t * _WindSpeed * 0.05), wash * _ShoreFoam * lerp(0.4, 1.0, force.y), footprint);
+                float foam = WaterFoam(local - waves.slope * 0.6 - wind * (t * _WindSpeed * 0.05), wash * _ShoreFoam * lerp(0.4, 1.0, force.y) * lerp(0.25 + 0.75 * saturate(2.0 * white), 1.0, still), footprint);
                 float side = 1.0;
                 [branch] if (white > 0.0)
                 {

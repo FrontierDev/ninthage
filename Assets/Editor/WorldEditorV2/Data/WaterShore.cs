@@ -64,8 +64,9 @@ namespace Game.Editor.WorldEditorV2.Data
             var level = new float[count];
             var owner = new int[count];
             var rush = new float[count];
+            var reach = new float[count];
             Array.Fill(level, float.NegativeInfinity);
-            for (var b = 0; b < bodies.Count; b++) bodies[b].Fill(level, owner, rush, b, side, originX, originZ);
+            for (var b = 0; b < bodies.Count; b++) bodies[b].Fill(level, owner, rush, reach, b, side, originX, originZ, bodies);
             var wet = new bool[count];
             var any = false;
             for (var i = 0; i < count; i++) any |= wet[i] = level[i] > ground[i];
@@ -84,7 +85,8 @@ namespace Game.Editor.WorldEditorV2.Data
             var open = OpenWater(wet, side);
             for (var i = 0; i < count; i++) open[i] = Mathf.Max(open[i], Mathf.Lerp(0f, EXPOSED + 0.1f, rush[i] * 1.6f));
             var openness = line.AtShore(open, 0.5f);
-            var rushing = line.AtShore(rush, 0f);
+            var rushing = line.AtShore(rush, 0f, true);
+            var reaches = line.AtShore(reach, 1f, true);
             var away = line.SignedDistances(under);
             var broad = Average(Average(ground, side, BROAD_RADIUS), side, BROAD_RADIUS);
 
@@ -135,7 +137,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     // Where a hillside beside a river passes the height of the water, no waterline is near and the average means nothing.
                     var distance = Mathf.Max(under[i] ? -away[i] : away[i], line.Metres(x, z) - SMOOTH_SLACK, 0f);
                     var wander = Wander(wx, wz, WANDER_METRES, WANDER_FINE_METRES, 301u);
-                    var alongRange = distance / (Mathf.Max(body.ErosionRange, MIN_PAINT_RANGE) * wander);
+                    var alongRange = distance / (Mathf.Max(body.ErosionRange * Mathf.Min(reaches[i], 1f), MIN_PAINT_RANGE) * wander);
                     // The lie of the land, not the sample's own height: a bump or a gully gets the same shore as the ground around it.
                     var height = Mathf.Max(under[i] ? surface - broad[i] : broad[i] - surface, 0f);
                     var alongHeight = height / (Mathf.Max(body.ErosionHeight, MIN_PAINT_HEIGHT) * wander);
@@ -215,7 +217,7 @@ namespace Game.Editor.WorldEditorV2.Data
             private const float FAR = WaterBody.MAX_EROSION_RANGE + 1f;   // distances past this are all the same
             private readonly int _side;
             private readonly int[] _seed;           // per sample: the crossing it is nearest to, or -1
-            private readonly List<int> _x = new(), _z = new(), _body = new();
+            private readonly List<int> _x = new(), _z = new(), _body = new(), _wet = new();   // _wet: the sample on the water side
             private readonly List<float> _fx = new(), _fz = new(), _level = new();
 
             internal Waterline(float[] ground, float[] level, int[] owner, bool[] wet, int side)
@@ -275,15 +277,18 @@ namespace Game.Editor.WorldEditorV2.Data
                 return Average(Average(distances, _side, SMOOTH_RADIUS), _side, SMOOTH_RADIUS);
             }
 
-            /// <summary>A field's value at the waterline nearest to every sample, or none where that is far, averaged like the distances.</summary>
-            internal float[] AtShore(float[] field, float none)
+            /// <summary>
+            /// A field's value at the waterline nearest to every sample, or none where that is far, averaged like the distances.
+            /// <paramref name="inWater"/> is for fields that only mean something under water: it reads them on that side of the line.
+            /// </summary>
+            internal float[] AtShore(float[] field, float none, bool inWater = false)
             {
                 var nearest = new float[_side * _side];
                 for (var z = 0; z < _side; z++)
                     for (var x = 0; x < _side; x++)
                     {
                         var seed = _seed[z * _side + x];
-                        nearest[z * _side + x] = seed < 0 || Distance(x, z, seed) > FAR ? none : field[_z[seed] * _side + _x[seed]];
+                        nearest[z * _side + x] = seed < 0 || Distance(x, z, seed) > FAR ? none : field[inWater ? _wet[seed] : _z[seed] * _side + _x[seed]];
                     }
                 return Average(Average(nearest, _side, SMOOTH_RADIUS), _side, SMOOTH_RADIUS);
             }
@@ -304,6 +309,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 _fz.Add(alongX ? 0f : fraction);
                 _level.Add(surface);
                 _body.Add(owner[inWater]);
+                _wet.Add(inWater);
                 Offer(a, x, z, seed);
                 Offer(b, alongX ? x + 1 : x, alongX ? z : z + 1, seed);
             }

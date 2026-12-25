@@ -12,7 +12,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileWater
     {
-        internal const int VERSION = 1;
+        internal const int VERSION = 2;
         internal const int DEPTH_SIDE = 128;       // depth map texels per tile side
         internal const float MAX_DEPTH = 16f;      // metres stored as 255; the water shader uses the same number
         private const float MIN_AREA = 1e-3f;      // square metres; smaller clipped pieces are dropped
@@ -82,7 +82,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (triangles.Count > before) used.Add(body);
             }
             foreach (var river in InDrawOrder(bodies))
-                foreach (var (a, b, c) in Ribbon(river, minX, minZ, maxX, maxZ))
+                foreach (var (a, b, c) in Ribbon(river, RiverBed.Joined(river, bodies), minX, minZ, maxX, maxZ))
                 {
                     var corners = new List<Vector2> { a.Place, b.Place, c.Place };
                     var twice = 2f * WaterGeometry.SignedArea(corners);
@@ -144,12 +144,14 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // The river's surface near a rectangle: a strip of ACROSS quads between each point and the next, as counter-clockwise
-        // triangles seen in X/Z. It runs RiverBed.EDGE into the banks, which hide its edge.
-        private static IEnumerable<(Corner, Corner, Corner)> Ribbon(WaterBody river, float minX, float minZ, float maxX, float maxZ)
+        // triangles seen in X/Z. It runs RiverBed.EDGE into the banks, which hide its edge. Where it runs into another river it
+        // takes that river's surface and fades out from its waterline to its middle.
+        private static IEnumerable<(Corner, Corner, Corner)> Ribbon(WaterBody river, WaterBody into, float minX, float minZ, float maxX, float maxZ)
         {
-            const int ACROSS = 6;
+            const int ACROSS = 8;
             var course = river.Course;
             var seconds = 0f;
+            var from = into != null ? Side(into.Course, course[0].Position) : 0f;
             Corner[] before = null;
             for (var i = 0; i < course.Count; i++)
             {
@@ -171,14 +173,30 @@ namespace Game.Editor.WorldEditorV2.Data
                 var run = Vector2.Distance(ahead.Position, back.Position);
                 var fall = run > 0f ? (back.Level - ahead.Level) / run : 0f;
                 var normal = new Vector3(direction.x * fall, 1f, direction.y * fall).normalized;
+                // The inside of a bend must not reach past the point it turns about.
+                var held = Mathf.Min(half, 0.9f * point.HalfWidth / Mathf.Max(Mathf.Abs(point.Bend), 0.01f));
+                var near = into != null ? RiverCourse.Nearest(into.Course, point.Position) : -1;
+                if (near >= 0 && Vector2.Distance(into.Course[near].Position, point.Position) > half + into.Course[near].HalfWidth + RiverBed.JOIN + 4f) near = -1;
                 var row = new Corner[ACROSS + 1];
                 for (var k = 0; k <= ACROSS; k++)
                 {
-                    var aside = half * (2f * k / ACROSS - 1f);
+                    var share = 2f * k / ACROSS - 1f;
+                    var aside = share * (share * point.Bend > 0f ? held : half);
+                    var place = point.Position + side * aside;
+                    float level = point.Level, fade = point.Fade;
+                    if (near >= 0)
+                    {
+                        var other = Across(into.Course, near, place, out var surface, out var width);
+                        other *= from;   // above 0 on the side this river comes from
+                        level = Mathf.Lerp(level, surface, RiverCourse.SmoothStep(width + RiverBed.JOIN, width, Mathf.Abs(other)));
+                        fade = RiverCourse.SmoothStep(0.1f * width, 0.95f * width, other) * RiverCourse.SmoothStep(0f, 0.4f, fade);
+                    }
+                    // In open water its sides melt away before its middle does.
+                    else fade *= 1f - RiverCourse.SmoothStep(1f, 0.94f, fade) * RiverCourse.SmoothStep(0.25f, 1f, Mathf.Abs(share));
                     row[k] = new Corner
                     {
-                        Place = point.Position + side * aside, Level = point.Level, Normal = normal,
-                        Flow = new Vector4(seconds, aside, point.White, 1f - point.Fade),
+                        Place = place, Level = level, Normal = normal,
+                        Flow = new Vector4(seconds, aside, point.White, 1f - fade),
                         Current = new Vector4(direction.x * point.Speed, direction.y * point.Speed, point.HalfWidth, point.Depth)
                     };
                 }
@@ -190,6 +208,37 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                 before = row;
             }
+        }
+
+        // 1 when a place is to the left of a course, else -1.
+        private static float Side(List<RiverPoint> course, Vector2 place)
+        {
+            var at = RiverCourse.Nearest(course, place);
+            Vector2 a = course[Math.Max(at - 1, 0)].Position, b = course[Math.Min(at + 1, course.Count - 1)].Position;
+            return Twice(a, b, place) >= 0f ? 1f : -1f;
+        }
+
+        // Metres a place lies to the left of a course (below 0 to the right), and the course's surface and half width there.
+        // Only looks at the points around near.
+        private static float Across(List<RiverPoint> course, int near, Vector2 place, out float surface, out float half)
+        {
+            const int AROUND = 24;
+            var nearest = float.PositiveInfinity;
+            var aside = 0f;
+            surface = half = 0f;
+            for (var i = Math.Max(near - AROUND, 0); i < Math.Min(near + AROUND, course.Count - 1); i++)
+            {
+                RiverPoint a = course[i], b = course[i + 1];
+                var along = b.Position - a.Position;
+                var t = Mathf.Clamp01(Vector2.Dot(place - a.Position, along) / Mathf.Max(along.sqrMagnitude, 1e-6f));
+                var distance = Vector2.Distance(a.Position + along * t, place);
+                if (distance >= nearest) continue;
+                nearest = distance;
+                aside = distance * (Twice(a.Position, b.Position, place) >= 0f ? 1f : -1f);
+                surface = Mathf.Lerp(a.Level, b.Level, t);
+                half = Mathf.Lerp(a.HalfWidth, b.HalfWidth, t);
+            }
+            return aside;
         }
 
         // Rivers, each after the one it runs into.

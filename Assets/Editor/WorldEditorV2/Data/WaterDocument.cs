@@ -112,15 +112,16 @@ namespace Game.Editor.WorldEditorV2.Data
 
         /// <summary>
         /// Writes this body's surface height into every sample of a side x side field it covers, where no higher surface is
-        /// written yet, <paramref name="index"/> into owner there, and into rush how white the water is (0..1).
+        /// written yet, <paramref name="index"/> into owner there, into rush how white the water is (0..1), and into reach what share
+        /// of ErosionRange its shore takes.
         /// Sample (j, k) is at world (originX + j, originZ + k).
         /// This is all the shore shaping and painting know about a body: a kind whose surface slopes writes its own heights here.
         /// </summary>
-        internal void Fill(float[] level, int[] owner, float[] rush, int index, int side, int originX, int originZ)
+        internal void Fill(float[] level, int[] owner, float[] rush, float[] reach, int index, int side, int originX, int originZ, IReadOnlyList<WaterBody> bodies)
         {
             if (Kind == WaterKind.River)
             {
-                RiverBed.Fill(this, level, owner, rush, index, side, originX, originZ);
+                RiverBed.Fill(this, level, owner, rush, reach, index, side, originX, originZ, bodies);
                 return;
             }
             var bounds = Bounds();
@@ -147,6 +148,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         level[s] = Level;
                         owner[s] = index;
                         rush[s] = 0f;
+                        reach[s] = 1f;
                     }
                 }
             }
