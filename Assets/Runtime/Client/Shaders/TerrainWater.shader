@@ -1,24 +1,35 @@
 Shader "Ninth Age/Water"
 {
     // Water surface baked per tile by TerrainTileWater (flat mesh, UV0 = tile-local 0..1) with that tile's depth map in _DepthMap
-    // (R8, metres / 16). Depth colour, shore fade and foam use the map; waves are analytic in world space so tiles match.
-    // No camera depth or opaque texture is read.
+    // (R8, metres / 16). What lies under the water is read from the camera's colour and depth textures, bent by the ripples,
+    // tinted by the length of water it is seen through and lit by caustics. The surface mirrors the scene and the sky.
+    // The waves, foam and caustics are in WaterSurface.hlsl.
     Properties
     {
-        [NoScaleOffset] _DepthMap("Depth Map (R, metres / 16)", 2D) = "black" {}
-        _ShallowColour("Shallow Colour", Color) = (0.20, 0.62, 0.60, 1)
-        _DeepColour("Deep Colour", Color) = (0.02, 0.17, 0.28, 1)
-        _ShallowAlpha("Shallow Opacity", Range(0, 1)) = 0.45
-        _DeepAlpha("Deep Opacity", Range(0, 1)) = 0.92
-        _ColourDepth("Colour Depth (m)", Float) = 3
-        _EdgeFade("Shore Fade Depth (m)", Float) = 0.15
-        _FoamColour("Foam Colour", Color) = (1, 1, 1, 0.8)
-        _FoamDepth("Foam Depth (m)", Float) = 0.5
-        _WaveStrength("Wave Strength", Range(0, 2)) = 1
-        _WaveSpeed("Wave Speed", Range(0, 3)) = 1
-        _Smoothness("Smoothness", Range(0, 1)) = 0.9
-        _SpecularStrength("Specular Strength", Range(0, 4)) = 1.5
-        _ReflectionStrength("Reflection Strength", Range(0, 1)) = 1
+        [HideInInspector] [NoScaleOffset] _DepthMap("Depth Map (R, metres / 16)", 2D) = "black" {}
+
+        [Header(Water)]
+        _Scatter("Body Colour (what deep water shows)", Color) = (0.09, 0.28, 0.27, 1)
+        _Absorption("Light Lost per Metre (R, G, B)", Vector) = (0.33, 0.108, 0.071, 0)
+        _Clarity("Clarity (higher = see deeper)", Range(0.1, 5)) = 1.2
+        _Refraction("Refraction", Range(0, 2)) = 1
+        _Caustics("Caustics", Range(0, 2)) = 1
+
+        [Header(Waves)]
+        _Chop("Wave Steepness", Range(0, 2)) = 0.85
+        _WindSpeed("Wave Speed", Range(0, 2)) = 1
+        _WindHeading("Wind Heading (degrees)", Range(0, 360)) = 40
+        _Lap("Shore Lapping (m)", Range(0, 0.3)) = 0.06
+
+        [Header(Reflection)]
+        _SceneMirror("Reflect Nearby Scene", Range(0, 1)) = 1
+        _Mirror("Reflection Strength", Range(0, 1)) = 1
+        _Glint("Sun Glitter", Range(0, 4)) = 1
+
+        [Header(Foam)]
+        _ShoreFoam("Shore Foam", Range(0, 2)) = 0.6
+        _FoamReach("Shore Foam Depth (m)", Range(0.01, 1)) = 0.12
+        _FoamTint("Foam Colour", Color) = (0.9, 0.95, 0.97, 1)
     }
 
     SubShader
@@ -34,48 +45,50 @@ Shader "Ninth Age/Water"
             Cull Back
 
             HLSLPROGRAM
-            #pragma target 3.5
+            #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment Frag
-            // Keyword lines copied from URP 6000.3 (17.3) Lit.shader ForwardLit; _FORWARD_PLUS is deprecated there in favour of _CLUSTER_LIGHT_LOOP.
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_ATLAS
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
-            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fragment _ REFLECTION_PROBE_ROTATION
-            #pragma multi_compile_fog
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
 
+            #define _SURFACE_TYPE_TRANSPARENT 1   // URP then looks shadows up per pixel instead of in the opaque screen-space map
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
+            #include "WaterSurface.hlsl"
 
-            #define MAX_DEPTH 16.0   // must equal TerrainTileWater.MAX_DEPTH
+            #define MAX_DEPTH 16.0        // must equal TerrainTileWater.MAX_DEPTH
+            #define MIRROR_STEPS 14       // samples along a reflected ray
+            #define MIRROR_REFINES 4      // halvings once it passes behind something
 
             TEXTURE2D(_DepthMap);
             SAMPLER(sampler_DepthMap);
 
             CBUFFER_START(UnityPerMaterial)
-                half4 _ShallowColour;
-                half4 _DeepColour;
-                half4 _FoamColour;
-                half _ShallowAlpha;
-                half _DeepAlpha;
-                float _ColourDepth;
-                float _EdgeFade;
-                float _FoamDepth;
-                half _WaveStrength;
-                half _WaveSpeed;
-                half _Smoothness;
-                half _SpecularStrength;
-                half _ReflectionStrength;
+                half4 _Scatter;
+                float4 _Absorption;
+                half4 _FoamTint;
+                float _Clarity;
+                float _Refraction;
+                float _Caustics;
+                float _Chop;
+                float _WindSpeed;
+                float _WindHeading;
+                float _Lap;
+                float _SceneMirror;
+                float _Mirror;
+                float _Glint;
+                float _ShoreFoam;
+                float _FoamReach;
             CBUFFER_END
-
-            // Four directional sine waves: direction, wavelength (m), amplitude (m).
-            static const float2 WAVE_DIR[4] = { float2(1.0, 0.2), float2(-0.5, 1.0), float2(0.8, -0.9), float2(-1.0, -0.4) };
-            static const float WAVE_LENGTH[4] = { 23.0, 11.0, 5.3, 2.7 };
-            static const float WAVE_AMPLITUDE[4] = { 0.18, 0.12, 0.05, 0.02 };
 
             struct Attributes
             {
@@ -88,7 +101,7 @@ Shader "Ninth Age/Water"
                 float4 positionCS : SV_POSITION;
                 float3 positionWS : TEXCOORD0;
                 float2 uv : TEXCOORD1;
-                half fogCoord : TEXCOORD2;
+                float fogFactor : TEXCOORD2;
             };
 
             Varyings Vert(Attributes input)
@@ -97,47 +110,104 @@ Shader "Ninth Age/Water"
                 output.positionWS = TransformObjectToWorld(input.positionOS.xyz);
                 output.positionCS = TransformWorldToHClip(output.positionWS);
                 output.uv = input.uv;
-                output.fogCoord = ComputeFogFactor(output.positionCS.z);
+                output.fogFactor = ComputeFogFactor(output.positionCS.z);
                 return output;
             }
 
-            // Slope of the summed waves (d height / d world x, d height / d world z).
-            float2 WaveSlope(float2 p, float t)
+            float SceneDepthAt(float2 uv) { return LinearEyeDepth(SampleSceneDepth(uv), _ZBufferParams); }
+
+            half3 SceneColourAt(float2 uv)
             {
-                float2 slope = 0;
-                [unroll] for (int i = 0; i < 4; i++)
+                uv = ClampAndScaleUVForBilinear(UnityStereoTransformScreenSpaceTex(uv), _CameraOpaqueTexture_TexelSize.xy);
+                return SAMPLE_TEXTURE2D_X_LOD(_CameraOpaqueTexture, sampler_LinearClamp, uv, 0).rgb;
+            }
+
+            float2 ScreenOf(float4 clip) { return float2(clip.x, clip.y * _ProjectionParams.x) / clip.w * 0.5 + 0.5; }
+
+            // Follows the reflected ray through what the camera already drew. xy = where on screen it lands, z = how far to trust it:
+            // 0 where the ray leaves the top or bottom of the picture or passes behind something close, so the sky shows instead.
+            float3 SceneMirror(float3 positionWS, float3 ray, float distance)
+            {
+                float4 start = TransformWorldToHClip(positionWS);
+                float4 along = mul(UNITY_MATRIX_VP, float4(ray, 0.0));
+                float step = max(0.3, distance * 0.04), last = 0.0;
+                [loop] for (int i = 0; i < MIRROR_STEPS; i++)
                 {
-                    float k = 6.2831853 / WAVE_LENGTH[i];
-                    float2 d = normalize(WAVE_DIR[i]);
-                    float phase = k * dot(d, p) + sqrt(9.81 * k) * t * _WaveSpeed;
-                    slope += d * (WAVE_AMPLITUDE[i] * k * cos(phase));
+                    float4 at = start + along * step;
+                    if (at.w <= _ProjectionParams.y) break;
+                    float2 uv = ScreenOf(at);
+                    if (uv.y <= 0.0 || uv.y >= 1.0) break;
+                    uv.x = clamp(uv.x, 0.002, 0.998);   // past the sides, stretch the last column rather than jump to bright sky
+                    if (SceneDepthAt(uv) < at.w)
+                    {
+                        float high = step;
+                        [loop] for (int j = 0; j < MIRROR_REFINES; j++)
+                        {
+                            float middle = 0.5 * (last + high);
+                            float4 there = start + along * middle;
+                            float2 thereUV = ScreenOf(there);
+                            thereUV.x = clamp(thereUV.x, 0.002, 0.998);
+                            if (SceneDepthAt(thereUV) < there.w) high = middle; else last = middle;
+                        }
+                        float4 hit = start + along * high;
+                        uv = ScreenOf(hit);
+                        uv.x = clamp(uv.x, 0.002, 0.998);
+                        float behind = (hit.w - SceneDepthAt(uv)) / max(high, 0.01);
+                        float trust = smoothstep(0.0, 0.09, min(uv.y, 1.0 - uv.y)) * (1.0 - smoothstep(0.12, 0.45, behind));
+                        return float3(uv, trust);
+                    }
+                    last = step;
+                    step *= 1.6;
                 }
-                return slope * _WaveStrength;
+                return float3(0.0, 0.0, 0.0);
             }
 
             half4 Frag(Varyings input) : SV_Target
             {
-                float depth = SAMPLE_TEXTURE2D(_DepthMap, sampler_DepthMap, input.uv).r * MAX_DEPTH;
-                float t = _Time.y;
-
-                // Calmer in the shallows.
-                float2 slope = WaveSlope(input.positionWS.xz, t) * lerp(0.35, 1.0, saturate(depth / 1.5));
-                half3 normalWS = normalize(half3(-slope.x, 1.0, -slope.y));
-                half3 viewDir = GetWorldSpaceNormalizeViewDir(input.positionWS);
                 float2 screenUV = GetNormalizedScreenSpaceUV(input.positionCS);
+                float2 local = input.uv * NA_WATER_TILE;
+                float t = _Time.y;
+                float2 wind;
+                sincos(radians(_WindHeading), wind.y, wind.x);
 
-                float4 shadowCoord = TransformWorldToShadowCoord(input.positionWS);
-                Light mainLight = GetMainLight(shadowCoord);
-                half3 mainRadiance = mainLight.color * mainLight.shadowAttenuation;
+                // The view ray: down it to the water, then on to whatever is under the water.
+                float3 toWater = input.positionWS - GetCameraPositionWS();
+                float distance = length(toWater);
+                float3 view = toWater / distance;
+                float mu = max(-view.y, 0.02);
+                float eyeDepth = LinearEyeDepth(input.positionWS, GetWorldToViewMatrix());
+                float focal = 0.5 * _ScreenParams.y * abs(UNITY_MATRIX_P._m11);
+                float pixel = distance / focal;
+                float footprint = pixel / sqrt(mu);
+                float path = max(0.0, SceneDepthAt(screenUV) - eyeDepth) * distance / eyeDepth;
 
-                half deepness = 1.0 - exp(-depth / max(_ColourDepth, 0.01));
-                half3 bodyColour = lerp(_ShallowColour.rgb, _DeepColour.rgb, deepness);
-                half3 ambient = EvaluateAmbientProbeSRGB(normalWS);   // fully per pixel; needs no EVALUATE_SH keyword
-                half3 lit = ambient + mainRadiance * (saturate(dot(normalWS, mainLight.direction)) * 0.5 + 0.25);
+                // Waves, calmer over the shallows. The baked map is smooth where the scene behind is not.
+                float shelf = SAMPLE_TEXTURE2D(_DepthMap, sampler_DepthMap, input.uv).r * MAX_DEPTH;
+                float chop = _Chop * lerp(0.6, 1.0, saturate(shelf / 1.5));
+                float2 heading = normalize(view.xz + 1e-5);
+                WaterRipples waves = WaterWaves(local, t, wind, chop, _WindSpeed, heading, pixel, mu);
+                float3 normalWS = normalize(float3(-waves.slope.x, 1.0, -waves.slope.y));
 
-                half shininess = exp2(10.0 * _Smoothness + 1.0);
-                half3 halfDir = normalize(mainLight.direction + viewDir);
-                half3 specular = mainRadiance * pow(saturate(dot(normalWS, halfDir)), shininess) * _SpecularStrength;
+                // Bend the picture under the water. Skip a neighbour that stands in front of the surface.
+                float2 lean = float2(dot(normalWS.xz, UNITY_MATRIX_V._m00_m02), dot(normalWS.xz, UNITY_MATRIX_V._m10_m12));
+                float2 bedUV = screenUV + lean * float2(1.0, _ProjectionParams.x) * _Refraction * min(70.0 / 1080.0 * _ScreenParams.y, 0.32 * focal * min(path, 5.0) / eyeDepth) / _ScreenParams.xy;
+                float bedDepth = SceneDepthAt(bedUV);
+                if (bedDepth > eyeDepth) path = (bedDepth - eyeDepth) * distance / eyeDepth;
+                else bedUV = screenUV;
+                float depth = path * mu - _Lap * saturate(0.5 - waves.height / 0.12);   // the waterline moves with the long waves
+                clip(depth);
+
+                Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS), input.positionWS, half4(1.0, 1.0, 1.0, 1.0));
+                half3 sunlight = sun.color * sun.shadowAttenuation;
+                float sunUp = saturate(sun.direction.y);
+                half3 ambient = EvaluateAmbientProbeSRGB(half3(0.0, 1.0, 0.0));
+                half3 light = ambient + sunlight * sunUp;
+                half3 glitter = half3(0.0, 0.0, 0.0);
+                float rough2 = 2.0 * (waves.variance + 0.0006);
+                float3 mirror = reflect(view, normalWS);
+                mirror.y = abs(mirror.y) + 0.01;
+                mirror = normalize(mirror);
+                glitter += sunlight * exp(-0.5 * (1.0 - dot(mirror, sun.direction)) / rough2) / (16.0 * rough2);
 
             #if defined(_ADDITIONAL_LIGHTS) || USE_CLUSTER_LIGHT_LOOP
                 InputData inputData = (InputData)0;
@@ -145,32 +215,59 @@ Shader "Ninth Age/Water"
                 inputData.normalizedScreenSpaceUV = screenUV;
                 uint lightCount = GetAdditionalLightsCount();
                 LIGHT_LOOP_BEGIN(lightCount)
-                    Light light = GetAdditionalLight(lightIndex, input.positionWS);
-                    half3 radiance = light.color * light.distanceAttenuation;
-                    lit += radiance * (saturate(dot(normalWS, light.direction)) * 0.5 + 0.25);
-                    half3 h = normalize(light.direction + viewDir);
-                    specular += radiance * pow(saturate(dot(normalWS, h)), shininess) * _SpecularStrength;
+                    Light lamp = GetAdditionalLight(lightIndex, input.positionWS);
+                    half3 glow = lamp.color * lamp.distanceAttenuation;
+                    light += glow * saturate(lamp.direction.y);
+                    glitter += glow * exp(-0.5 * (1.0 - dot(mirror, lamp.direction)) / rough2) / (16.0 * rough2);
                 LIGHT_LOOP_END
             #endif
 
-                half3 colour = bodyColour * lit;
+                // Light from the water itself: the body colour, brighter through a crest that stands against the sun.
+                float against = saturate(dot(view, sun.direction));
+                against *= against;
+                half3 body = _Scatter.rgb * (light + 0.55 * smoothstep(0.02, 0.12, waves.height) * against * against * sunlight);
 
-                half3 reflectDir = reflect(-viewDir, normalWS);
-                half3 environment = GlossyEnvironmentReflection(reflectDir, input.positionWS, 1.0h - _Smoothness, 1.0h, screenUV);
-                half fresnel = lerp(0.02h, 1.0h, pow(1.0h - saturate(dot(normalWS, viewDir)), 5.0h)) * _ReflectionStrength;
-                colour = lerp(colour, environment, fresnel) + specular;
+                // The bed: focused sunlight, then red lost first over the way down and back up.
+                half3 bed = SceneColourAt(bedUV);
+                if (_Caustics > 0.0 && depth < 8.0)
+                {
+                    float2 bedLocal = local + view.xz * path + sun.direction.xz * (depth / max(sun.direction.y, 0.3)) * 0.75;
+                    float direct = _Caustics * smoothstep(0.0, 0.28, sun.direction.y) * sunlight.g / max(light.g, 1e-3);
+                    bed *= max(0.0, 1.0 + direct * (WaterCaustic(bedLocal, t, wind, _WindSpeed, depth, footprint) - 1.0));
+                }
+                half3 left = exp(-_Absorption.rgb / _Clarity * (path + 0.54 * depth));
+                half3 through = lerp(body, bed, left);
 
-                // Foam on the shallows, broken up by a slow world-space pattern.
-                float pattern = 0.5 + 0.5 * sin(input.positionWS.x * 1.7 + t * 0.8) * sin(input.positionWS.z * 1.3 - t * 0.6);
-                half foam = saturate((1.0 - smoothstep(0.0, max(_FoamDepth, 0.01), depth)) * (0.4 + 0.6 * pattern)) * _FoamColour.a;
-                colour = lerp(colour, _FoamColour.rgb * lit, foam);
+                // The mirror: the scene where the ray finds it, otherwise the sky or a reflection probe.
+                float share = WaterMirror(saturate(-dot(normalWS, view)), waves.variance) * _Mirror;
+                half3 reflected = GlossyEnvironmentReflection(mirror, input.positionWS, sqrt(sqrt(rough2)), 1.0h, screenUV);
+                if (_SceneMirror > 0.0 && share > 0.02)
+                {
+                    // Where a pixel holds many small waves they mirror a tall band of the far shore: three rays instead of one.
+                    float sigma = sqrt(waves.variance);
+                    int rays = sigma > 0.015 ? 3 : 1;
+                    half3 sky = reflected;
+                    reflected = half3(0.0, 0.0, 0.0);
+                    [loop] for (int i = 0; i < rays; i++)
+                    {
+                        float2 tilted = waves.slope + heading * (rays == 1 ? 0.0 : (float(i) - 1.0) * min(0.6 * sigma, 0.05));
+                        float3 ray = reflect(view, normalize(float3(-tilted.x, 1.0, -tilted.y)));
+                        ray.y = abs(ray.y) + 0.01;
+                        float3 found = SceneMirror(input.positionWS, normalize(ray), distance);
+                        half3 seen = sky;
+                        if (found.z > 0.0) seen = lerp(sky, SceneColourAt(found.xy), found.z * _SceneMirror);
+                        reflected += seen / float(rays);
+                    }
+                }
+                half3 colour = lerp(through, reflected, share) + min(glitter * _Glint * share, 8.0);
 
-                half edge = saturate(depth / max(_EdgeFade, 0.001));
-                half alpha = saturate(lerp(_ShallowAlpha, _DeepAlpha, deepness) + fresnel * 0.5);
-                alpha = max(alpha, foam) * edge;
+                // Foam where the water thins out at the shore and round stones.
+                float wash = 1.0 - smoothstep(0.0, _FoamReach * (0.7 + 0.6 * saturate(0.5 + waves.height / 0.12)), depth);
+                float foam = WaterFoam(local - waves.slope * 0.6 - wind * (t * _WindSpeed * 0.05), wash * _ShoreFoam, footprint);
+                colour = lerp(colour, _FoamTint.rgb * light, foam);
 
-                colour = MixFog(colour, input.fogCoord);
-                return half4(colour, alpha);
+                colour = MixFog(colour, input.fogFactor);
+                return half4(colour, smoothstep(0.0, min(0.08, 0.012 + footprint), depth));
             }
             ENDHLSL
         }

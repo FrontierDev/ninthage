@@ -95,7 +95,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 };
                 depth.SetPixelData(result.Depth, 0);
                 depth.Apply(false, false);
-                var material = new Material(baseMaterial) { name = OBJECT_NAME };
+                // A variant holding only this tile's depth map, so edits to the base material show on every lake at once.
+                var material = new Material(baseMaterial) { name = OBJECT_NAME, parent = baseMaterial };
+                material.RevertAllPropertyOverrides();
                 material.SetTexture("_DepthMap", depth);
                 AssetDatabase.CreateAsset(mesh, assetPath);
                 AssetDatabase.AddObjectToAsset(depth, assetPath);

@@ -30,18 +30,20 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _ColourDepth: 3
-    - _DeepAlpha: 0.92
-    - _EdgeFade: 0.15
-    - _FoamDepth: 0.5
-    - _ReflectionStrength: 1
-    - _ShallowAlpha: 0.45
-    - _Smoothness: 0.9
-    - _SpecularStrength: 1.5
-    - _WaveSpeed: 1
-    - _WaveStrength: 1
+    - _Caustics: 1
+    - _Chop: 0.85
+    - _Clarity: 1.2
+    - _FoamReach: 0.12
+    - _Glint: 1
+    - _Lap: 0.06
+    - _Mirror: 1
+    - _Refraction: 1
+    - _SceneMirror: 1
+    - _ShoreFoam: 0.6
+    - _WindHeading: 40
+    - _WindSpeed: 1
     m_Colors:
-    - _DeepColour: {r: 0.02, g: 0.17, b: 0.28, a: 1}
-    - _FoamColour: {r: 1, g: 1, b: 1, a: 0.8}
-    - _ShallowColour: {r: 0.2, g: 0.62, b: 0.6, a: 1}
+    - _Absorption: {r: 0.33, g: 0.108, b: 0.071, a: 0}
+    - _FoamTint: {r: 0.9, g: 0.95, b: 0.97, a: 1}
+    - _Scatter: {r: 0.09, g: 0.28, b: 0.27, a: 1}
   m_BuildTextureStacks: []
