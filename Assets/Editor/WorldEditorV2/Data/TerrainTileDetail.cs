@@ -77,7 +77,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileDetail
     {
-        internal const int VERSION = 4;
+        internal const int VERSION = 5;
         internal const int MARGIN = 60;                 // metres of smooth field around the tile. A detailed height is exact when the
                                                         // field reaches 39 m past it (APRON_REACH, foot search, gully drain distance
                                                         // and 1 m for the slope), and the form bake needs exact heights within
@@ -155,7 +155,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
 
             // 2b. Square shoulders, where rock rounds over into gentler ground.
-            if (d.ShoulderHeight > 0f) SquareShoulders(smooth, gradX, gradZ, side, originX, originZ, d.ShoulderHeight, result);
+            if (d.ShoulderHeight > 0f) SquareShoulders(carved, side, originX, originZ, d.ShoulderHeight, result);
 
             if (d.ApronHeight <= 0f) return result;
 
@@ -267,20 +267,31 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // The cells within APRON_REACH of a foot, and how far a cone falls at each: the angle of repose times the distance,
         // plus APRON_FADE_DROP per metre past APRON_FADE.
-        // Squared shoulders: where a rock face rounds over into gentler ground above it, the rounded part is raised to the
-        // plane of that ground, carried out from where it starts, so the face ends in a square edge instead of a curve; a
-        // rounded hilltop above steep flanks becomes a flat-topped block. Up the fall line (at most SHOULDER_REACH metres) a
-        // sample finds the top, the first ground flatter than SHOULDER_TOP_SLOPE; down it (SHOULDER_FACE_REACH metres) the
-        // steepest slope, the face. The raise is the top's plane minus the smooth height. It fades in with the face's
-        // steepness, fades out for raises below SHOULDER_LIFT_FULL (where the edge meets the top) and above maxRaise (so the
-        // edge forms where the raise reaches about maxRaise, and the face below keeps its shape). It is found on the smooth
-        // field and added to the detailed heights, so gullies, ledges and roughness keep their shape on the raised ground.
-        private static void SquareShoulders(float[] smooth, float[] gradX, float[] gradZ, int side, int originX, int originZ,
-            float maxRaise, float[] result)
+        // Squared shoulders: where steep rock rounds over into its top (a plateau, a ridge, a spur between gullies or a
+        // peak) the rounded part is raised to the level of that top, so the face ends in a square edge instead of a curve;
+        // a rounded spur or hill becomes a flat-topped block with near-vertical sides. Each sample walks up its fall line
+        // (at most SHOULDER_REACH metres) on the carved field until the ground stops rising steeply along that line, which
+        // is the top: the edge of a plateau, or the crest of a ridge, spur or peak. Down the fall line (SHOULDER_FACE_REACH
+        // metres) it finds the steepest slope, the face. The raise is the top's height, carried back with the top's own
+        // gradient, minus the sample's height. It fades in with the face's steepness, fades out for raises below
+        // SHOULDER_LIFT_FULL (where the edge meets the top) and above maxRaise (so the edge forms where the raise reaches
+        // about maxRaise and the face below keeps its shape). It is added to the detailed heights, so ledges and roughness
+        // keep their shape on the raised ground.
+        private static void SquareShoulders(float[] carved, int side, int originX, int originZ, float maxRaise, float[] result)
         {
             var count = side * side;
+            var gradX = new float[count];
+            var gradZ = new float[count];
             var slope = new float[count];
-            for (var i = 0; i < count; i++) slope[i] = Mathf.Atan(Mathf.Sqrt(gradX[i] * gradX[i] + gradZ[i] * gradZ[i])) * Mathf.Rad2Deg;
+            for (var k = 0; k < side; k++)
+                for (var j = 0; j < side; j++)
+                {
+                    int jl = Math.Max(j - 1, 0), jr = Math.Min(j + 1, side - 1), kd = Math.Max(k - 1, 0), ku = Math.Min(k + 1, side - 1);
+                    var i = k * side + j;
+                    gradX[i] = (carved[k * side + jr] - carved[k * side + jl]) / (jr - jl);
+                    gradZ[i] = (carved[ku * side + j] - carved[kd * side + j]) / (ku - kd);
+                    slope[i] = Mathf.Atan(Mathf.Sqrt(gradX[i] * gradX[i] + gradZ[i] * gradZ[i])) * Mathf.Rad2Deg;
+                }
 
             var raise = new float[count];
             for (var k = 0; k < side; k++)
@@ -288,13 +299,20 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var i = k * side + j;
                     var top = SHOULDER_TOP_SLOPE + SHOULDER_TOP_RAGGED * (Noise((originX + j) / 14f, (originZ + k) / 14f, 51u) - 0.5f) * 2f;
+                    var topRise = Mathf.Tan(top * Mathf.Deg2Rad);   // metres of rise per metre along the fall line
                     if (slope[i] < top) continue;   // already on the top
                     var length = Mathf.Sqrt(gradX[i] * gradX[i] + gradZ[i] * gradZ[i]);
                     float ux = gradX[i] / length, uz = gradZ[i] / length;   // uphill
 
+                    // The top: the first point up the fall line past which the ground rises less than topRise per metre.
                     var rim = 0;
-                    for (var step = 1; step <= SHOULDER_REACH && rim == 0; step++)
-                        if (Bilinear(slope, side, j, k, ux * step, uz * step) < top) rim = step;
+                    var previous = carved[i];
+                    for (var step = 1; step <= SHOULDER_REACH; step++)
+                    {
+                        var height = Bilinear(carved, side, j, k, ux * step, uz * step);
+                        if (height - previous < topRise) { rim = step - 1; break; }
+                        previous = height;
+                    }
                     if (rim == 0) continue;
 
                     var face = slope[i];
@@ -303,16 +321,28 @@ namespace Game.Editor.WorldEditorV2.Data
                     var weight = SmoothStep(SHOULDER_FACE_START, SHOULDER_FACE_FULL, face);
                     if (weight <= 0f) continue;
 
-                    // The top's plane at this sample: the height where the top starts, less its own gradient back to here.
+                    // The top's level at this sample: its height, less its own gradient along the way back here. On a ridge
+                    // or spur crest that gradient runs along the crest, across the way back, so the level is the crest's.
                     float rx = ux * rim, rz = uz * rim;
-                    var plane = Bilinear(smooth, side, j, k, rx, rz)
-                        - Bilinear(gradX, side, j, k, rx, rz) * rx - Bilinear(gradZ, side, j, k, rx, rz) * rz;
-                    var lift = plane - smooth[i];
+                    var level = Bilinear(carved, side, j, k, rx, rz)
+                        - Mathf.Min(Bilinear(gradX, side, j, k, rx, rz) * rx + Bilinear(gradZ, side, j, k, rx, rz) * rz, topRise * rim);
+                    var lift = level - carved[i];
                     if (lift <= 0f) continue;
                     weight *= SmoothStep(SHOULDER_LIFT_FROM, SHOULDER_LIFT_FULL, lift) * (1f - SmoothStep(0.8f * maxRaise, maxRaise, lift));
                     raise[i] = weight * lift;
                 }
-            for (var i = 0; i < count; i++) result[i] += raise[i];
+            // A 3x3 median drops lone raised or missed samples, which would be spikes and pits, and keeps the edges.
+            var window = new float[9];
+            for (var k = 0; k < side; k++)
+                for (var j = 0; j < side; j++)
+                {
+                    var n = 0;
+                    for (var dz = -1; dz <= 1; dz++)
+                        for (var dx = -1; dx <= 1; dx++)
+                            window[n++] = raise[Math.Clamp(k + dz, 0, side - 1) * side + Math.Clamp(j + dx, 0, side - 1)];
+                    Array.Sort(window);
+                    result[k * side + j] += window[4];
+                }
         }
 
         private static Vector2Int[] ApronOffsets(float repose, out float[] drops)
