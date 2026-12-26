@@ -20,6 +20,12 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>Most states one search may hold: 9 bytes each. A longer stretch between two nodes needs another node.</summary>
         internal const int MAX_STATES = 24_000_000;
 
+        /// <summary>
+        /// Set by a caller that wants to follow or stop a solve: called about every 4,000 steps of the search with a rough share 0..1 of
+        /// the work, and returns true to stop. Solve then returns false with the problem "Stopped.". Reset it to null afterwards.
+        /// </summary>
+        internal static Func<float, bool> Progress;
+
         private const int HEADINGS = 16;
         private const float OFFSET_STEP = 0.2f;     // metres between the road heights tried at one place
         private const int OFFSET_LEVELS = 25;         // either side of the ground: 5 m
@@ -74,7 +80,7 @@ namespace Game.Editor.WorldEditorV2.Data
             return true;
         }
 
-        private enum Result { Found, NoRoad, TooLarge, Unusable }
+        private enum Result { Found, NoRoad, TooLarge, Unusable, Stopped }
 
         // Adds the road from a to b (not repeating the point already in raw, if any) to raw. The search starts in a narrow strip
         // along the straight line and widens it, since a steep face needs long legs to the side.
@@ -105,7 +111,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     for (var i = raw.Count > 0 ? 1 : 0; i < path.Count; i++) raw.Add(path[i]);
                     return true;
                 }
-                if (result == Result.Unusable) return false;
+                if (result == Result.Unusable || result == Result.Stopped) return false;
                 if (result == Result.TooLarge)
                 {
                     if (share > 0.25f) break;
@@ -194,9 +200,15 @@ namespace Game.Editor.WorldEditorV2.Data
             }
 
             var end = -1;
+            var popped = 0;
             while (heap.Count > 0)
             {
                 heap.Pop(out var key, out var s);
+                if ((++popped & 4095) == 0 && Progress != null && Progress(Mathf.Min(1f, popped / 8_000_000f)))
+                {
+                    problem = "Stopped.";
+                    return Result.Stopped;
+                }
                 var o = s % LEVELS - OFFSET_LEVELS;
                 var r = s / LEVELS;
                 var h = r % HEADINGS;

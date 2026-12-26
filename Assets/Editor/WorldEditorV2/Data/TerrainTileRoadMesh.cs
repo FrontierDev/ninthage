@@ -13,7 +13,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileRoadMesh
     {
-        internal const int VERSION = 2;
+        internal const int VERSION = 3;
 
         private const float ROW = 0.5f;               // metres along the road between rows
         private const float COLUMN = 0.25f;           // metres across the road between columns
@@ -38,6 +38,15 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float PARAPET_GAP = 0.1f;       // metres from the edge of the surface to the parapet
         private const float DECK_COLUMN = 0.5f;       // metres across a bridge between columns
         private const float ABUTMENT_DEPTH = 0.6f;    // metres the end walls reach below the ground
+        private const float WALL_LINE = 0.4f;         // a retaining wall stands this far outside the edge of the surface: where the verge ends
+        private const float WALL_PROBE = 3f;          // metres behind the wall where the height of the bank is read
+        private const float WALL_MIN = 1.2f;          // no wall where the bank behind it would be lower than this
+        private const float WALL_MAX = 3.2f;          // no wall higher than this: a higher cut keeps its sloped bank above the wall
+        private const float WALL_SHARE = 0.85f;       // of the bank's height at the probe, so the bank stands above the wall's top
+        private const float WALL_COPING = 0.45f;      // metres the flat top of the wall reaches back
+        private const float WALL_SUNK = 0.25f;        // metres the wall's foot reaches below the verge
+        private const float WALL_FRONT = 0.2f;       // metres the ground in front of a wall may stand above its foot
+        private const float WALL_ROW = 0.5f;          // metres along the road between wall rows
 
         internal sealed class Result
         {
@@ -124,6 +133,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 if (spans != null)
                     foreach (var bridge in spans) AddBridge(section, road, bridge);
+                if (road.Kind != RoadKind.DirtPath) AddWalls(section, road, spans);
             }
 
             // One flat quad of a bridge, a-b-c-d going round it, facing the way of `outward`. Belongs to this tile if its centre does.
@@ -228,6 +238,62 @@ namespace Game.Editor.WorldEditorV2.Data
                         var low1 = Mathf.Min(top - 0.1f, ground(p1.x, p1.y) - ABUTMENT_DEPTH);
                         AddQuad(new Vector3(p0.x, low0, p0.y), new Vector3(p1.x, low1, p1.y), new Vector3(p1.x, top, p1.y), new Vector3(p0.x, top, p0.y), facing,
                             new Vector2(a0, 0f), new Vector2(a1, 0f), new Vector2(a1, top - low1), new Vector2(a0, top - low0), kind, wearUv);
+                    }
+                }
+            }
+
+            // A dry-stone retaining wall along the cut side of the road wherever the bank behind the verge is high. It stands at the edge
+            // of the verge from its foot to a top that follows the bank, with a flat coping. Worn roads have it slumped in places.
+            void AddWalls(Section section, Road road, List<RoadBridge> spans)
+            {
+                var kind = new Vector2((float)RoadSurface.Flagstone, road.ID);
+                var wearUv = new Vector2(road.Wear.SurfaceLoss * 0.5f, road.Wear.Overgrowth * 0.7f);
+                var seed = (uint)road.Seed;
+                foreach (var side in new[] { -1f, 1f })
+                {
+                    float Height(float s)
+                    {
+                        if (spans != null && spans.Exists(bridge => s > bridge.From - 3f && s < bridge.To + 3f)) return 0f;
+                        var half = section.Half(s) + WALL_LINE;
+                        var edge = ground(section.Place(s, side * half).x, section.Place(s, side * half).y);
+                        var behind = section.Place(s, side * (half + WALL_PROBE));
+                        var rise = (ground(behind.x, behind.y) - edge) * WALL_SHARE;
+                        if (rise < WALL_MIN - 0.4f) return 0f;
+                        // Not where the ground in front of the wall stands higher than its foot: another leg of a hairpin, or an unfinished grade.
+                        for (var x = 0.5f; x <= 2f; x += 0.5f)
+                        {
+                            var front = section.Place(s, side * (half - x));
+                            if (ground(front.x, front.y) > edge + WALL_FRONT) return 0f;
+                        }
+                        var h = Mathf.Min(rise, WALL_MAX) * Smooth((rise - (WALL_MIN - 0.4f)) / 0.6f);
+                        var slump = road.Wear.Slumping * TerrainTileDetail.Noise(s / 4f, side * 3.1f + 40f, seed + 53u);
+                        h *= 1f - 0.7f * slump;
+                        return h * Smooth(Mathf.Min(s, section.Length - s) / END_FADE);
+                    }
+                    for (var s = 0f; s < section.Length - 1e-4f; s += WALL_ROW)
+                    {
+                        var s1 = Mathf.Min(s + WALL_ROW, section.Length);
+                        float h0 = Height(s), h1 = Height(s1);
+                        if (h0 < 0.05f && h1 < 0.05f) continue;
+                        Vector3 At(float along, float up, float aside)
+                        {
+                            var place = section.Place(along, side * aside);
+                            return new Vector3(place.x, up, place.y);
+                        }
+                        float w0 = section.Half(s) + WALL_LINE, w1 = section.Half(s1) + WALL_LINE;
+                        var p0 = section.Place(s, side * w0);
+                        var p1 = section.Place(s1, side * w1);
+                        // On the inside of a bend tighter than the wall's distance from the road the offset line folds back: no wall there.
+                        var run = section.Place(s1, 0f) - section.Place(s, 0f);
+                        if (Vector2.Dot(p1 - p0, run) < 0.35f * run.sqrMagnitude) continue;
+                        var foot0 = ground(p0.x, p0.y);
+                        var foot1 = ground(p1.x, p1.y);
+                        var inward = new Vector3(section.Place(s, 0f).x - p0.x, 0f, section.Place(s, 0f).y - p0.y);
+                        // The face, looking at the road; the coping on top, looking up.
+                        AddQuad(At(s, foot0 - WALL_SUNK, w0), At(s1, foot1 - WALL_SUNK, w1), At(s1, foot1 + h1, w1), At(s, foot0 + h0, w0), inward,
+                            new Vector2(s, 0f), new Vector2(s1, 0f), new Vector2(s1, h1 + WALL_SUNK), new Vector2(s, h0 + WALL_SUNK), kind, wearUv);
+                        AddQuad(At(s, foot0 + h0, w0), At(s1, foot1 + h1, w1), At(s1, foot1 + h1, w1 + WALL_COPING), At(s, foot0 + h0, w0 + WALL_COPING), Vector3.up,
+                            new Vector2(0f, s), new Vector2(0f, s1), new Vector2(WALL_COPING, s1), new Vector2(WALL_COPING, s), kind, wearUv);
                     }
                 }
             }

@@ -389,7 +389,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var written = new List<Vector2Int>();
                 foreach (var tile in pending)
                     if (tile.SourceHash != null) written.Add(new Vector2Int(tile.X, tile.Y));
-                if (water != null && written.Count > 0) TerrainTileWaterApply.Run(water, written);
+                if (written.Count > 0) TerrainTileRoadApply.Run(water, written);
 
                 if (painterShader != null && !report.Cancelled)
                 {
@@ -492,9 +492,9 @@ namespace Game.Editor.WorldEditorV2.Data
             mapsStale = _paint != null && (entry == null || entry.mapsKey != _paint.Data.InputKey);
             var data = AssetDatabase.LoadAssetAtPath<TerrainData>(DataPath(x, y));
             if (data == null) return TileStatus.New;
-            // Heights that only water changed are not hand edits.
+            // Heights that only water or roads changed are not hand edits.
             if (entry == null || HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION)) != entry.heightsHash
-                && HeightsHash(TerrainTileShore.Before(data)) != entry.heightsHash)
+                && HeightsHash(TerrainTileRoad.Ground(data)) != entry.heightsHash)
                 return TileStatus.HandEdited;
             return entry.sourceHash == sourceHash && File.Exists(ScenePath(x, y)) ? TileStatus.UpToDate : TileStatus.OutOfDate;
         }
@@ -632,6 +632,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 data.terrainLayers = Array.Empty<TerrainLayer>();
                 data.SetHeights(0, 0, Heights(x, y, out var form, out var field, out var smooth));
                 TerrainTileShore.Clear(data);
+                TerrainTileRoad.Clear(data);
                 var formTexture = PrepareMap(data, dataPath, FORM_NAME, TerrainTileForm.SIDE, TextureFormat.RGBA32, FilterMode.Bilinear);
                 formTexture.SetPixelData(form, 0);
                 formTexture.Apply(false, false);

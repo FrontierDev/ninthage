@@ -133,7 +133,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 AssetDatabase.SaveAssets();
                 var reached = new List<Vector2Int>();
                 foreach (var (tile, _) in touched) reached.Add(new Vector2Int(tile.X, tile.Y));
-                if (water != null) TerrainTileWaterApply.Run(water, reached);
+                TerrainTileRoadApply.Run(water, reached);
 
                 if (painter == null) report.PaintSkipped = true;
                 else
@@ -248,11 +248,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 report.Rewritten = targets.Count;
                 AssetDatabase.SaveAssets();
-                if (water != null)
                 {
                     var reached = new List<Vector2Int>();
                     foreach (var (tile, _) in touched) reached.Add(new Vector2Int(tile.X, tile.Y));
-                    TerrainTileWaterApply.Run(water, reached);
+                    TerrainTileRoadApply.Run(water, reached);
                 }
 
                 if (painter == null) report.PaintSkipped = true;
@@ -282,7 +281,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var isTarget = targets.Contains(tile);
             var pixels = tile.Source.GetPixelData<float>(0).ToArray();
-            var heights = TerrainTileShore.Before(tile.Data);
+            var heights = TerrainTileRoad.Ground(tile.Data);
             var moved = false;
             for (var k = 0; k < R; k++)
                 for (var j = 0; j < R; j++)
@@ -304,6 +303,7 @@ namespace Game.Editor.WorldEditorV2.Data
             tile.Data.SetHeights(0, 0, heights);
             Undo.ClearUndo(tile.Data);
             TerrainTileShore.Clear(tile.Data);
+            TerrainTileRoad.Clear(tile.Data);
             // The terrain rounds what it stores; the Source map follows, so rounding is never taken for an edit.
             heights = tile.Data.GetHeights(0, 0, R, R);
             if (!isTarget)
@@ -423,7 +423,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 Smooth = new float[R * R], Current = new float[R * R], Dirty = new bool[R * R]
             };
             // Without what water did to them: the Source map and the detail pass know nothing of water, which is applied again last.
-            var heights = TerrainTileShore.Before(data);
+            var heights = TerrainTileRoad.Ground(data);
             var pixels = source.GetPixelData<float>(0);
             for (var k = 0; k < R; k++)
                 for (var j = 0; j < R; j++)
@@ -498,7 +498,7 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < field.Length; i++)
                 field[i] = current[i] + Mathf.Clamp01((INFLUENCE - distance[i]) / FEATHER) * (detailed[i] - current[i]);
 
-            var heights = TerrainTileShore.Before(tile.Data);
+            var heights = TerrainTileRoad.Ground(tile.Data);
             paintMask = new bool[R * R];
             for (var k = 0; k < R; k++)
                 for (var j = 0; j < R; j++)
@@ -515,6 +515,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 tile.Data.SetHeights(0, 0, heights);
                 Undo.ClearUndo(tile.Data);   // undoing an older brush stroke would leave the heights out of step with the Source map
                 TerrainTileShore.Clear(tile.Data);
+                TerrainTileRoad.Clear(tile.Data);
                 heights = tile.Data.GetHeights(0, 0, R, R);   // as the terrain rounded them
                 var pixels = new float[R * R * 2];
                 for (var k = 0; k < R; k++)

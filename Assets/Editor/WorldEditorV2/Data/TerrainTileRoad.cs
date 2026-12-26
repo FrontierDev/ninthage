@@ -33,9 +33,14 @@ namespace Game.Editor.WorldEditorV2.Data
         /// The tile's heights (0..1, [row = Z, column = X]) without what roads did to them. A sample sculpted since the grading
         /// keeps that edit.
         /// </summary>
-        internal static float[,] Before(TerrainData data)
+        internal static float[,] Before(TerrainData data) => Before(data, data.GetHeights(0, 0, R, R));
+
+        /// <summary>
+        /// The ground without roads, from <paramref name="heights"/>: the tile's heights as they are now, or without water when
+        /// they come from <see cref="TerrainTileShore.Before"/>. A sample sculpted since the grading keeps that edit.
+        /// </summary>
+        internal static float[,] Before(TerrainData data, float[,] heights)
         {
-            var heights = data.GetHeights(0, 0, R, R);
             var stored = Find(data);
             if (stored == null) return heights;
             var pixels = stored.GetPixelData<float>(0);
@@ -48,6 +53,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
             return heights;
         }
+
+        /// <summary>The tile's heights as the export and terrain edits made them: without what water and roads did to them.</summary>
+        internal static float[,] Ground(TerrainData data) => Before(data, TerrainTileShore.Before(data));
 
         /// <summary>Forgets the tile's road grading. Call after writing heights that roads haven't shaped.</summary>
         internal static void Clear(TerrainData data)
