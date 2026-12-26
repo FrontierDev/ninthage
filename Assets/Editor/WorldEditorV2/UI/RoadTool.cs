@@ -98,6 +98,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (_document != null)
                 foreach (var road in _document.Roads)
                     if (road.Course.Count < 2) _problems[road.ID] = UNSOLVED;
+                    else if (road.Solver != RoadRouter.VERSION) road.Course = new List<RoadPoint>();   // worked out in an older way: do it again
             _appliedStamp = default;
             _selected = 0;
             _node = 0;
@@ -360,7 +361,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     + (remove ? $"Roads removed; put the ground back on {Count(report.Tiles, "tile")}."
                         : report.Tiles == 0 ? "The tiles already hold these roads: nothing had to be built."
                         : $"Built {Count(report.Tiles, "tile")}: a road on {report.Built:N0}, ground graded on {report.Shaped:N0}.")
-                    + (report.PaintSkipped ? "\nNothing was painted: TerrainTileAutoPaint.compute was not found." : "")
+                    + (report.PaintSkipped ? "\nThe new banks were not painted: TerrainTileAutoPaint.compute was not found." : "")
                     + (report.Notes.Count > 0 ? "\n" + string.Join("\n", report.Notes.GetRange(0, Mathf.Min(report.Notes.Count, MAX_NOTES))) : "")
                     + (report.Notes.Count > MAX_NOTES ? $"\nAnd {report.Notes.Count - MAX_NOTES:N0} more." : "");
             }

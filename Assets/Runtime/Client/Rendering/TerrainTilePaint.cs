@@ -21,6 +21,13 @@ namespace Game.Client.Rendering
         private static readonly int HEIGHT = Shader.PropertyToID("_NATileHeight");
         private static readonly int HEIGHT_PARAMS = Shader.PropertyToID("_NATileHeightParams");
 
+        private static readonly int ROAD = Shader.PropertyToID("_NATileRoad");
+        private static readonly int ROAD_WEAR = Shader.PropertyToID("_NATileRoadWear");
+        private static readonly int ROAD_PARAMS = Shader.PropertyToID("_NATileRoadParams");
+        private static readonly int ROAD_MATERIALS = Shader.PropertyToID("_NATileRoadMaterials");
+        private static readonly int ROAD_STONES = Shader.PropertyToID("_NATileRoadStones");
+        private static readonly int ROAD_COBBLES = Shader.PropertyToID("_NARoadCobbles");
+
         [SerializeField] private Texture2D _fields;
         [SerializeField] private Texture2D _ids;
         [SerializeField] private Vector4 _origin;     // tile min X, tile min Z (absolute metres), field spacing, field side
@@ -34,6 +41,13 @@ namespace Game.Client.Rendering
         [SerializeField] private Renderer[] _talus;    // the exported talus section renderers, painted with the same block
 
         [SerializeField] private Renderer[] _boulders; // the river boulders' section renderers, painted with the same block
+
+        [SerializeField] private Texture2D _road;      // where the tile's roads are, or none
+        [SerializeField] private Texture2D _roadWear;  // how worn they are
+        [SerializeField] private Vector2 _roadMaterials = new Vector2(-1f, -1f);   // material ids of their dirt and gravel; -1 = the biome's own
+        [SerializeField] private Texture2D _roadStones;    // where the slabs and kerbs of paved roads lie, or none
+        [SerializeField] private Texture2D _roadCobbles;   // the picture cobbles are drawn from, or none
+        [SerializeField] private Renderer[] _roadStoneRenderers;   // the slabs and kerbs themselves, painted with the same block
 
         private MaterialPropertyBlock _block;
         private bool _acquired;
@@ -77,6 +91,16 @@ namespace Game.Client.Rendering
                 _block.SetVector(FORM_PARAMS, new Vector4(_origin.x, _origin.y, 1f, 257f));
             }
             else _block.SetVector(FORM_PARAMS, Vector4.zero);
+            if (_road != null && _roadWear != null)
+            {
+                _block.SetTexture(ROAD, _road);
+                _block.SetTexture(ROAD_WEAR, _roadWear);
+                _block.SetVector(ROAD_MATERIALS, _roadMaterials);
+                // White is "no stone near".
+                _block.SetTexture(ROAD_STONES, _roadStones != null ? _roadStones : Texture2D.whiteTexture);
+                _block.SetTexture(ROAD_COBBLES, _roadCobbles != null ? _roadCobbles : Texture2D.grayTexture);
+            }
+            _block.SetVector(ROAD_PARAMS, RoadParams());
             // The cliff meshes find the ground at their foot from the terrain's heightmap.
             var data = terrain.terrainData;
             if (data != null && data.heightmapTexture != null)
@@ -93,12 +117,32 @@ namespace Game.Client.Rendering
             if (_boulders != null)
                 foreach (var boulderRenderer in _boulders)
                     if (boulderRenderer != null) boulderRenderer.SetPropertyBlock(_block);
+            if (_roadStoneRenderers != null)
+                foreach (var stoneRenderer in _roadStoneRenderers)
+                    if (stoneRenderer != null) stoneRenderer.SetPropertyBlock(_block);
         }
 
         /// <summary>Refills the property block and applies it again, after the control maps change.</summary>
         public void Rebind()
         {
             if (_acquired) BindBlock(GetComponent<Terrain>());
+        }
+
+        /// <summary>Gives a grass or stone scatter the tile's road maps, so that it keeps off the roads.</summary>
+        public void BindRoad(ComputeShader shader, int kernel)
+        {
+            var bound = _road != null && _roadWear != null;
+            shader.SetTexture(kernel, ROAD, bound ? _road : Texture2D.blackTexture);
+            shader.SetTexture(kernel, ROAD_WEAR, bound ? _roadWear : Texture2D.blackTexture);
+            shader.SetTexture(kernel, ROAD_STONES, bound && _roadStones != null ? _roadStones : Texture2D.whiteTexture);
+            shader.SetVector(ROAD_PARAMS, RoadParams());
+        }
+
+        // Tile min X, min Z, metres between texels and texels along a side; zero without roads.
+        private Vector4 RoadParams()
+        {
+            if (_road == null || _roadWear == null) return Vector4.zero;
+            return new Vector4(_origin.x, _origin.y, 256f / (_road.width - 1), _road.width);
         }
 
         private void OnDisable()
@@ -134,6 +178,22 @@ namespace Game.Client.Rendering
         public void EditorAssignForm(Texture2D form)
         {
             _form = form;
+        }
+
+        /// <summary>The tile's road maps, or null for none, and the material ids of roads' dirt and gravel (-1 = the biome's own).</summary>
+        public void EditorAssignRoad(Texture2D road, Texture2D wear, int dirt, int gravel)
+        {
+            _road = road;
+            _roadWear = wear;
+            _roadMaterials = new Vector2(dirt, gravel);
+        }
+
+        /// <summary>The map of the tile's slabs and kerbs, the picture of cobbles, and the slabs' and kerbs' renderers; null or empty for none.</summary>
+        public void EditorAssignRoadStones(Texture2D stones, Texture2D cobbles, Renderer[] renderers)
+        {
+            _roadStones = stones;
+            _roadCobbles = cobbles;
+            _roadStoneRenderers = renderers;
         }
 
         public void EditorAssignCliffs(Renderer cliffs)

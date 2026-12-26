@@ -6,143 +6,162 @@ using UnityEngine;
 namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>
-    /// The paint a road leaves on the ground: dirt under every road and on dirt paths, gravel on gravel roads, no grass or loose
-    /// stones on it, feathered into the ground beside it. <see cref="Of"/> works out where, from the road alone;
-    /// <see cref="Apply"/> writes it into the tile's control, weights and cover maps over what Auto-Paint left.
+    /// The maps from which the terrain draws roads in its own ground (TerrainRoad.hlsl). For every road near a tile they hold where
+    /// its edge is, how wide it is, where the wheels run, whether it is dirt, gravel or cobbles, and how worn it is. They are drawn from the
+    /// worked-out course, not from the 1 m paint maps, so a road follows its curve smoothly and Auto-Paint can't paint over it.
     /// </summary>
     internal static class RoadPaint
     {
-        private const int R = TerrainChunkExport.HEIGHTMAP_RESOLUTION;
+        internal const string ROAD_NAME = "Road", WEAR_NAME = "Road Wear";
+        internal const int SIDE = 513;                  // texels along a side: one every half metre, the last on the next tile's first
+
         private const int CHUNK = TerrainChunkExport.CHUNK_METRES;
-        private const float VERGE = 0.4f;       // metres past the surface that the paint is still full
-        private const float FEATHER = 0.8f;     // metres over which it fades into the ground beside
-        private const byte NONE = 255;
-        private const float MIN_WEIGHT = 0.004f;
+        private const float SPACING = CHUNK / (float)(SIDE - 1);
+        private const float REACH = 5f;                 // metres beyond a road's edge that are filled in (the shader looks up to 3)
+        private const float PATH_VERGE = 0.1f, ROAD_VERGE = 0.3f;   // metres of bare ground beside the width that is walked or driven on
 
-        /// <summary>Where a tile is painted for roads: a share 0..1 and the material (1 dirt, 2 gravel) at each sample. Samples are R x R, row = Z.</summary>
-        internal sealed class Footprint
-        {
-            internal float[] Weight;
-            internal byte[] Kind;
-        }
+        private const float SLAB_BED = 0.45f;           // share of gravel in the earth under slabs
 
-        /// <summary>The footprint of <paramref name="roads"/> on tile (x, z), or null when none touches it.</summary>
-        internal static Footprint Of(IReadOnlyList<Road> roads, int x, int z)
+        /// <summary>A tile's maps, SIDE x SIDE texels, row = Z.</summary>
+        internal sealed class Maps
         {
-            var weight = new float[R * R];
-            var kind = new byte[R * R];
-            var any = false;
-            int originX = x * CHUNK - CHUNK / 2, originZ = z * CHUNK - CHUNK / 2;
-            foreach (var road in roads)
-            {
-                var course = road.Course;
-                if (course == null || course.Count < 2) continue;
-                var seed = (uint)road.Seed;
-                var wear = road.Wear;
-                var material = road.Surface == RoadSurface.Gravel ? (byte)2 : (byte)1;
-                var extra = road.Surface == RoadSurface.Dirt ? 0.3f : 0f;   // a dirt path is its paint, so it is a little wider
-                for (var i = 0; i + 1 < course.Count; i++)
-                {
-                    Vector2 a = course[i].Position, b = course[i + 1].Position;
-                    var half = Mathf.Max(course[i].HalfWidth, course[i + 1].HalfWidth);
-                    var reach = half + extra + VERGE + FEATHER + wear.EdgeErosion;
-                    int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x) - reach) - originX), x1 = Mathf.Min(R - 1, Mathf.CeilToInt(Mathf.Max(a.x, b.x) + reach) - originX);
-                    int z0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y) - reach) - originZ), z1 = Mathf.Min(R - 1, Mathf.CeilToInt(Mathf.Max(a.y, b.y) + reach) - originZ);
-                    if (x0 > x1 || z0 > z1) continue;
-                    var ab = b - a;
-                    var length2 = Mathf.Max(1e-6f, ab.sqrMagnitude);
-                    for (var k = z0; k <= z1; k++)
-                        for (var j = x0; j <= x1; j++)
-                        {
-                            float wx = originX + j, wz = originZ + k;
-                            var t = Mathf.Clamp01(((wx - a.x) * ab.x + (wz - a.y) * ab.y) / length2);
-                            var dx = wx - (a.x + ab.x * t);
-                            var dz = wz - (a.y + ab.y * t);
-                            var h = Mathf.Lerp(course[i].HalfWidth, course[i + 1].HalfWidth, t) + extra;
-                            // Ragged edges: the more eroded the road, the more the line of the paint wanders.
-                            var d = Mathf.Sqrt(dx * dx + dz * dz) + (TerrainTileDetail.Noise(wx * 0.7f, wz * 0.7f, seed) - 0.5f) * wear.EdgeErosion * 1.2f;
-                            var share = 1f - Smooth((d - h * 0.9f) / (h * 0.1f + VERGE + FEATHER));
-                            // Grass creeps over a paint that is not kept up.
-                            share *= 1f - 0.6f * wear.Overgrowth * TerrainTileDetail.Noise(wx * 0.35f, wz * 0.35f, seed + 1u);
-                            var s = k * R + j;
-                            if (share <= weight[s]) continue;
-                            weight[s] = share;
-                            kind[s] = material;
-                            any |= share > MIN_WEIGHT;
-                        }
-                }
-            }
-            return any ? new Footprint { Weight = weight, Kind = kind } : null;
+            internal ushort[] Road;   // four half floats a texel: metres to the edge, half width, half gauge, and what it is made of: 1 gravel, 0 earth, -1 cobbles
+            internal byte[] Wear;     // four bytes a texel: ruts, overgrowth, lost surface, potholes
         }
 
         /// <summary>
-        /// Writes the footprint into the tile's control, weights and cover maps: the road's material takes its share of each
-        /// sample and the old materials share the rest, and the grass and stone densities fall by the same share. The maps must exist
-        /// (Auto-Paint made them). Does nothing for a sample whose material id is negative.
+        /// The maps of <paramref name="roads"/> on tile (x, z), or null when none comes near it. Under a bridge
+        /// (<paramref name="bridges"/>, may be null) the ground is left alone. Where roads meet, the nearest edge counts.
         /// </summary>
-        internal static void Apply(TerrainData data, Footprint footprint, int dirt, int gravel)
+        internal static Maps Of(IReadOnlyList<Road> roads, IReadOnlyList<RoadBridge> bridges, int x, int z)
         {
-            if (!TerrainTileMaps.TryGetControl(data, out var control, out var weights) || !TerrainTileMaps.TryGetCover(data, out var cover)) return;
-            var ids = control.GetRawTextureData<byte>();
-            var shares = weights.GetRawTextureData<byte>();
-            var covers = cover.GetRawTextureData<byte>();
-            var candidates = new List<(int Id, float Weight)>(4);
-            for (var i = 0; i < R * R; i++)
+            float originX = x * CHUNK - CHUNK / 2, originZ = z * CHUNK - CHUNK / 2;
+            var edge = new float[SIDE * SIDE];
+            Array.Fill(edge, REACH);
+            var half = new float[SIDE * SIDE];
+            var owner = new int[SIDE * SIDE];
+            var any = false;
+            for (var index = 0; index < roads.Count; index++)
             {
-                var w = footprint.Weight[i];
-                if (w <= MIN_WEIGHT) continue;
-                var id = footprint.Kind[i] == 2 ? gravel : dirt;
-                if (id < 0) continue;
-                var p = i * 4;
-                candidates.Clear();
-                candidates.Add((id, w));
-                for (var slot = 0; slot < 3; slot++)
+                var road = roads[index];
+                var course = road.Course;
+                if (course == null || course.Count < 2) continue;
+                var verge = road.Kind == RoadKind.DirtPath ? PATH_VERGE : ROAD_VERGE;
+                var erosion = road.Wear.EdgeErosion;
+                var seed = (uint)road.Seed;
+                var along = 0f;
+                for (var i = 0; i + 1 < course.Count; i++)
                 {
-                    var old = ids[p + slot];
-                    var share = shares[p + slot] / 255f * (1f - w);
-                    if (old == NONE || share <= 0f) continue;
-                    var at = candidates.FindIndex(c => c.Id == old);
-                    if (at >= 0) candidates[at] = (old, candidates[at].Weight + share);
-                    else candidates.Add((old, share));
+                    Vector2 a = course[i].Position, b = course[i + 1].Position;
+                    var ab = b - a;
+                    var length2 = Mathf.Max(1e-6f, ab.sqrMagnitude);
+                    var middle = along + 0.5f * Mathf.Sqrt(length2);
+                    along += Mathf.Sqrt(length2);
+                    if (RoadCrossings.On(bridges, road.ID, middle)) continue;
+                    var reach = Mathf.Max(course[i].HalfWidth, course[i + 1].HalfWidth) + verge + REACH;
+                    int u0 = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(a.x, b.x) - reach - originX) / SPACING)), u1 = Mathf.Min(SIDE - 1, Mathf.CeilToInt((Mathf.Max(a.x, b.x) + reach - originX) / SPACING));
+                    int v0 = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(a.y, b.y) - reach - originZ) / SPACING)), v1 = Mathf.Min(SIDE - 1, Mathf.CeilToInt((Mathf.Max(a.y, b.y) + reach - originZ) / SPACING));
+                    for (var v = v0; v <= v1; v++)
+                        for (var u = u0; u <= u1; u++)
+                        {
+                            float wx = originX + u * SPACING, wz = originZ + v * SPACING;
+                            var t = Mathf.Clamp01(((wx - a.x) * ab.x + (wz - a.y) * ab.y) / length2);
+                            float dx = wx - (a.x + ab.x * t), dz = wz - (a.y + ab.y * t);
+                            var width = Mathf.Lerp(course[i].HalfWidth, course[i + 1].HalfWidth, t) + verge;
+                            // Worn edges: the road is narrower here and wider there, over several metres. The shader frays them finely.
+                            width *= 1f + erosion * 0.7f * (TerrainTileDetail.Noise(wx / 7f, wz / 7f, seed) - 0.5f);
+                            var distance = Mathf.Sqrt(dx * dx + dz * dz) - width;
+                            var texel = v * SIDE + u;
+                            if (distance >= edge[texel]) continue;
+                            edge[texel] = distance;
+                            half[texel] = width;
+                            owner[texel] = index;
+                            any = true;
+                        }
                 }
-                candidates.Sort((a, b) => b.Weight.CompareTo(a.Weight));
-                var kept = Math.Min(3, candidates.Count);
-                var sum = 0f;
-                for (var c = 0; c < kept; c++) sum += candidates[c].Weight;
-                var left = 255;
-                for (var slot = 0; slot < 3; slot++)
-                {
-                    if (slot >= kept)
-                    {
-                        ids[p + slot] = NONE;
-                        shares[p + slot] = 0;
-                        continue;
-                    }
-                    var value = slot == kept - 1 ? left : Mathf.RoundToInt(candidates[slot].Weight / sum * 255f);
-                    value = Mathf.Clamp(value, 0, left);
-                    ids[p + slot] = (byte)candidates[slot].Id;
-                    shares[p + slot] = (byte)value;
-                    left -= value;
-                }
-                // Nothing grows or lies on a road.
-                covers[p] = (byte)Mathf.RoundToInt(covers[p] * (1f - w));
-                covers[p + 1] = (byte)Mathf.RoundToInt(covers[p + 1] * (1f - w));
-                if (w > 0.5f) covers[p + 2] = NONE;
             }
-            control.Apply(false, false);
-            weights.Apply(false, false);
-            cover.Apply(false, false);
-            EditorUtility.SetDirty(control);
-            EditorUtility.SetDirty(weights);
-            EditorUtility.SetDirty(cover);
-            EditorUtility.SetDirty(data);
-            AssetDatabase.SaveAssetIfDirty(data);
+            if (!any) return null;
+
+            var maps = new Maps { Road = new ushort[SIDE * SIDE * 4], Wear = new byte[SIDE * SIDE * 4] };
+            for (var i = 0; i < SIDE * SIDE; i++)
+            {
+                maps.Road[i * 4] = Mathf.FloatToHalf(edge[i]);
+                if (edge[i] >= REACH) continue;
+                var road = roads[owner[i]];
+                var wear = road.Wear;
+                maps.Road[i * 4 + 1] = Mathf.FloatToHalf(half[i]);
+                maps.Road[i * 4 + 2] = Mathf.FloatToHalf(road.Gauge * 0.5f);
+                maps.Road[i * 4 + 3] = Mathf.FloatToHalf(Made(road.Surface));
+                maps.Wear[i * 4] = Byte(wear.Ruts);
+                maps.Wear[i * 4 + 1] = Byte(wear.Overgrowth);
+                maps.Wear[i * 4 + 2] = Byte(wear.SurfaceLoss);
+                maps.Wear[i * 4 + 3] = Byte(wear.Potholes);
+            }
+            return maps;
         }
 
-        private static float Smooth(float t)
+        // Slabs are bedded in earth with some gravel in it.
+        private static float Made(RoadSurface surface) => surface switch
         {
-            t = Mathf.Clamp01(t);
-            return t * t * (3f - 2f * t);
+            RoadSurface.Gravel => 1f,
+            RoadSurface.Flagstone => SLAB_BED,
+            RoadSurface.Cobble => -1f,
+            _ => 0f
+        };
+
+        /// <summary>Whether a road has separate stones (RoadStones): slabs, or kerbs beside its cobbles.</summary>
+        internal static bool IsPaved(Road road) => road.Surface == RoadSurface.Cobble || road.Surface == RoadSurface.Flagstone;
+
+        /// <summary>Stores a tile's maps in its terrain data and gives back the textures; takes them out when <paramref name="maps"/> is null.</summary>
+        internal static (Texture2D Road, Texture2D Wear) Write(TerrainData data, Maps maps)
+        {
+            var road = TerrainTileShore.Find(data, ROAD_NAME);
+            var wear = TerrainTileShore.Find(data, WEAR_NAME);
+            if (maps == null)
+            {
+                Remove(data, road);
+                Remove(data, wear);
+                return (null, null);
+            }
+            road = Fill(data, road, ROAD_NAME, SIDE, TextureFormat.RGBAHalf, false, maps.Road);
+            wear = Fill(data, wear, WEAR_NAME, SIDE, TextureFormat.RGBA32, false, maps.Wear);
+            return (road, wear);
         }
+
+        /// <summary>Stores the map of a tile's separate stones (RoadStones) in its terrain data and gives back the texture; takes it out when <paramref name="map"/> is null.</summary>
+        internal static Texture2D WriteStones(TerrainData data, byte[] map)
+        {
+            var texture = TerrainTileShore.Find(data, RoadStones.MAP_NAME);
+            if (map != null) return Fill(data, texture, RoadStones.MAP_NAME, RoadStones.MAP_SIDE, TextureFormat.R8, true, map);
+            Remove(data, texture);
+            return null;
+        }
+
+        /// <summary>Whether the tile holds road maps.</summary>
+        internal static bool Has(TerrainData data) => TerrainTileShore.Find(data, ROAD_NAME) != null;
+
+        private static Texture2D Fill<T>(TerrainData data, Texture2D texture, string name, int side, TextureFormat format, bool mips, T[] pixels) where T : struct
+        {
+            if (texture == null)
+            {
+                texture = new Texture2D(side, side, format, mips, true) { name = name, filterMode = mips ? FilterMode.Trilinear : FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+                AssetDatabase.AddObjectToAsset(texture, data);
+            }
+            texture.SetPixelData(pixels, 0);
+            texture.Apply(mips, false);
+            EditorUtility.SetDirty(texture);
+            EditorUtility.SetDirty(data);
+            return texture;
+        }
+
+        private static void Remove(TerrainData data, Texture2D texture)
+        {
+            if (texture == null) return;
+            AssetDatabase.RemoveObjectFromAsset(texture);
+            UnityEngine.Object.DestroyImmediate(texture, true);
+            EditorUtility.SetDirty(data);
+        }
+
+        private static byte Byte(float share) => (byte)Mathf.RoundToInt(Mathf.Clamp01(share) * 255f);
     }
 }

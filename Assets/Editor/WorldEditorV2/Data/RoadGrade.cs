@@ -15,9 +15,13 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float SINK = 0.04f;
 
         private const float SHOULDER = 0.4f;            // flat verge beside the surface, in metres
+        private const float PAVED_SHOULDER = 1.4f;      // the same beside a paved road, whose outer stones must stand on level ground though the heights are 1 m apart
         private const float DITCH_WIDTH = 1.6f, DITCH_DEPTH = 0.45f;
         private const float MAX_RUN = 20f;              // furthest a bank runs out from the verge or ditch
         private const float CUT_SLOPE = 1f, BANK_SLOPE = 2f, FILL_SLOPE = 0.7f;   // rise per metre out: 1 in 1, 1 in 0.5, 1 in 1.4
+        private const float BANK_EASE = 1.2f;           // metres over which a bank steepens to its slope
+        private const float BANK_ROUND = 0.8f;          // metres of height over which the top of a bank is rounded into the old ground
+        private const float LOW_BANK = 0.4f, HIGH_BANK = 3f;   // share of its slope that the lowest bank has, and the height from which it has all
         private const float MAX_STEP = 2f;             // steepest change of height between two samples 1 m apart that grading leaves, in metres
         private const float END_FADE = 12f;             // metres from either end of a road over which grading fades in
         private const float HOLLOW_TAPER = 20f;         // metres from either end over which a sunken lane rises to the ground
@@ -36,8 +40,11 @@ namespace Game.Editor.WorldEditorV2.Data
             return hollow;
         }
 
+        /// <summary>How wide the flat verge beside a road's surface is, in metres.</summary>
+        internal static float Shoulder(Road road) => RoadPaint.IsPaved(road) ? PAVED_SHOULDER : SHOULDER;
+
         /// <summary>The distance from a road's centre line beyond which it does not change the ground.</summary>
-        internal static float Reach(Road road) => road.Width * 0.5f + SHOULDER + DITCH_WIDTH + MAX_RUN;
+        internal static float Reach(Road road) => road.Width * 0.5f + Shoulder(road) + DITCH_WIDTH + MAX_RUN;
 
         /// <summary>
         /// How far a worn road has sunk below the ground it was laid in, in metres, where it climbs at <paramref name="grade"/>
@@ -76,7 +83,7 @@ namespace Game.Editor.WorldEditorV2.Data
         /// Within a road's surface and verge the ground is the road's; beside it the ground drops into a ditch where the land
         /// is higher, and then a cut bank or a fill bank runs out to meet the old ground. Grading fades in over the first
         /// <see cref="END_FADE"/> metres from either end of a road. Under a bridge (<paramref name="bridges"/>, may be null) the ground is left alone. Where roads overlap, the one the sample is nearest to
-        /// (as a share of its half width) sets the surface; elsewhere the lower ground wins. Returns <paramref name="ground"/> itself when no road is near.
+        /// (as a share of its half width) sets the surface; beside them the higher fill or the deeper cut wins, and a cut wins from a fill. Returns <paramref name="ground"/> itself when no road is near.
         /// </summary>
         internal static float[] Apply(float[] ground, int side, int originX, int originZ, IReadOnlyList<Road> roads, IReadOnlyList<RoadBridge> bridges = null)
         {
@@ -102,6 +109,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var arc = new float[n];
                 for (var i = 1; i < n; i++) arc[i] = arc[i - 1] + Vector2.Distance(course[i].Position, course[i - 1].Position);
                 var hollow = Hollows(road);
+                var shoulder = Shoulder(road);
 
                 // The nearest place on the course to every sample within reach.
                 var near = new float[side * side];
@@ -158,7 +166,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         h = level - sunk - crown * u * u - SINK;
                         surface = true;
                     }
-                    else if (d <= half + SHOULDER)
+                    else if (d <= half + shoulder)
                     {
                         h = edge;
                         surface = true;
@@ -166,7 +174,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     else
                     {
                         surface = false;
-                        var run = d - half - SHOULDER;
+                        var run = d - half - shoulder;
                         var cut = old >= edge - 0.1f;
                         var ditch = cut && road.Kind != RoadKind.DirtPath;
                         if (ditch && run <= DITCH_WIDTH)
@@ -180,10 +188,11 @@ namespace Game.Editor.WorldEditorV2.Data
                             if (cut)
                             {
                                 var wobble = 0.85f + 0.3f * TerrainTileDetail.Noise((originX + s % side) * 0.12f, (originZ + s / side) * 0.12f, (uint)road.Seed);
-                                var slope = Mathf.Lerp(CUT_SLOPE, BANK_SLOPE, Mathf.Clamp01(sunk)) * (1f - 0.35f * wear.Slumping) * wobble;
-                                h = Mathf.Min(old, edge + slope * run);
+                                run = Ease(run);
+                                var slope = Mathf.Lerp(CUT_SLOPE, BANK_SLOPE, Mathf.Clamp01(sunk)) * (1f - 0.35f * wear.Slumping) * wobble * Low(old - edge);
+                                h = Rounded(old, edge + slope * run, run, -1f);
                             }
-                            else h = Mathf.Max(old, edge - FILL_SLOPE * (1f - 0.2f * wear.Slumping) * run);
+                            else h = Rounded(old, edge - FILL_SLOPE * (1f - 0.2f * wear.Slumping) * Low(edge - old) * Ease(run), run, 1f);
                         }
                     }
                     var value = old + share * (h - old);
@@ -195,7 +204,8 @@ namespace Game.Editor.WorldEditorV2.Data
                         key[s] = ratio;
                         result[s] = value;
                     }
-                    else if (!forced[s]) result[s] = Mathf.Min(result[s], value);
+                    // Between two banks the higher fill or the deeper cut wins, and a cut wins from a fill, so neither road is buried.
+                    else if (!forced[s]) result[s] = value >= old && result[s] >= old ? Mathf.Max(result[s], value) : Mathf.Min(result[s], value);
                 }
             }
             if (result == null) return ground;
@@ -222,6 +232,20 @@ namespace Game.Editor.WorldEditorV2.Data
             if (forced[at]) return;
             if (a >= 0) height[at] = Mathf.Clamp(height[at], height[a] - MAX_STEP, height[a] + MAX_STEP);
             if (b >= 0) height[at] = Mathf.Clamp(height[at], height[b] - MAX_STEP, height[b] + MAX_STEP);
+        }
+
+        // A bank leaves the road's level gently, over the first metres, rather than at an angle.
+        private static float Ease(float run) => run * run / (run + BANK_EASE);
+
+        // A low bank is a gentle slope, as grass and rain leave it; only a high one is as steep as the earth holds.
+        private static float Low(float height) => Mathf.Lerp(LOW_BANK, 1f, height / HIGH_BANK);
+
+        // The lower (side -1) or higher (side 1) of the old ground and the bank, with the edge where the two meet rounded off.
+        private static float Rounded(float old, float bank, float run, float side)
+        {
+            var round = Mathf.Min(BANK_ROUND, 0.5f * run);
+            var near = Mathf.Max(0f, round - Mathf.Abs(old - bank)) / Mathf.Max(1e-4f, round);
+            return (side < 0f ? Mathf.Min(old, bank) : Mathf.Max(old, bank)) + side * near * near * round * 0.25f;
         }
 
         private static float Smooth(float t)

@@ -16,6 +16,7 @@ Texture2D<float4> _Heightmap;
 Texture2D<float4> _NATileCover;     // Auto-Paint cover map: R grass, G stone density, B stone material id x 255 (255 = none)
 Texture2D<float4> _NATileControl;   // Auto-Paint control map: R = the strongest ground material id x 255 (255 = none)
 SamplerState sampler_linear_clamp;
+#include "TerrainRoad.hlsl"         // NARoadPlants, so that no loose stones lie on a road
 AppendStructuredBuffer<TerrainStone> _Stones;
 
 float4 _TerrainSize;
@@ -133,6 +134,8 @@ void GenerateStones(uint3 id : SV_DispatchThreadID)
 
     uint material;
     float density = StoneDensityAt(localXZ, material);
+    if (density > 0.0)
+        density *= NARoadPlants(localXZ + _TerrainOrigin.xz + _NAWorldOffset.xz).x;
     if (StoneRandom(seed, 3u) >= density * _StoneGeneration.w)
         return;
 

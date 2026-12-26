@@ -16,7 +16,9 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>The ground's world Y at a world X and Z; false where there is none. <see cref="WaterGround.Height"/> fits.</summary>
         internal delegate bool GroundHeight(float x, float z, out float height);
 
-        internal const float SPACING = 2f;
+        /// <summary>Raise this with every change to how courses are worked out: the Roads tab then works out the saved ones again.</summary>
+        internal const int VERSION = 1;
+        internal const float SPACING = 1f;
         /// <summary>Most states one search may hold: 9 bytes each. A longer stretch between two nodes needs another node.</summary>
         internal const int MAX_STATES = 24_000_000;
 
@@ -37,34 +39,41 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             private const int MAX = 2048;
 
-            private readonly Dictionary<(Vector2, Vector2, float, float, float, float), (List<Vector3> Path, bool Crossed)> _found = new();
+            private readonly Dictionary<(Vector2, Vector2, int, int, float, float, float, float), (List<Vector3> Path, bool Crossed)> _found = new();
 
             internal void Clear() => _found.Clear();
 
-            internal bool TryGet(Road road, Vector2 a, Vector2 b, out (List<Vector3> Path, bool Crossed) leg) => _found.TryGetValue(Key(road, a, b), out leg);
+            internal bool TryGet(Road road, Vector2 a, Vector2 b, int from, int to, out (List<Vector3> Path, bool Crossed) leg) => _found.TryGetValue(Key(road, a, b, from, to), out leg);
 
-            internal void Add(Road road, Vector2 a, Vector2 b, List<Vector3> path, bool crossed)
+            internal void Add(Road road, Vector2 a, Vector2 b, int from, int to, List<Vector3> path, bool crossed)
             {
                 if (_found.Count >= MAX) _found.Clear();
-                _found[Key(road, a, b)] = (path, crossed);
+                _found[Key(road, a, b, from, to)] = (path, crossed);
             }
 
             // Everything of a road that the search looks at.
-            private static (Vector2, Vector2, float, float, float, float) Key(Road road, Vector2 a, Vector2 b) => (a, b, road.Width, road.MaxGrade, road.PreferredGrade, road.MinRadius);
+            private static (Vector2, Vector2, int, int, float, float, float, float) Key(Road road, Vector2 a, Vector2 b, int from, int to)
+                => (a, b, from, to, road.Width, road.MaxGrade, road.PreferredGrade, road.MinRadius);
         }
 
         private const int HEADINGS = 16;
         private const float OFFSET_STEP = 0.2f;     // metres between the road heights tried at one place
         private const int OFFSET_LEVELS = 25;         // either side of the ground: 5 m
         private const float MAX_CUT = 7f;             // deepest cut face or fill face the search accepts, in metres
-        private const float GRADE_COST = 0.5f, TURN_COST = 10f, EARTH_COST = 0.1f, BATTER_COST = 0.357f;
+        private const float GRADE_COST = 0.5f, TURN_COST = 10f, BATTER_COST = 0.357f, DEEP_COST = 6f;
         private const int MAX_RETRIES = 4;
         private const float HEURISTIC_WEIGHT = 3f;   // above 1 the search is much faster and the road a little dearer than the cheapest
         private const float RADIUS_SLACK = 0.9f;
         private const float CELL_SHARE = 0.375f;
         private const float SEA_MARGIN = 1f;          // ground this near the sea is water
         private const float MIN_CORRIDOR = 150f;
-        private const int SMOOTH_PASSES = 40;        // pairs of passes that even out the line
+        private const float FOLLOW_METRES = 8f;      // the line leaves out bends of the search's that are shorter than about this, or than the turn radius
+        private const float NODE_METRES = 1.5f;       // how closely it keeps to a node, where the turn radius allows
+        private const float PROFILE_METRES = 12f;     // the same as FOLLOW_METRES for the road's height
+        private const float POLISH_METRES = 2.5f;     // and for the last evening out
+        private const int OPEN_ROUNDS = 40, OPEN_STEPS = 12;   // rounds of opening bends that are too tight, and steps in each
+        private const float OPEN_RADIUS = 1.25f;     // of the turn radius: what they are opened to, since evening out tightens them a little
+        private const float WANDER_CLEAR = 12f;       // metres from a node over which wandering fades in
         private const float SMOOTH_METRES = 3f;       // the search sees the ground blurred over about this far
 
         private static readonly int[] DX = { 1, 2, 1, 1, 0, -1, -1, -2, -1, -2, -1, -1, 0, 1, 1, 2 };
@@ -100,25 +109,61 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i + 1 < road.Nodes.Count; i++)
             {
                 Vector2 a = road.Nodes[i].Position, b = road.Nodes[i + 1].Position;
-                if (legs == null || !legs.TryGet(road, a, b, out var leg))
+                // The road goes through a node the way a line drawn through it and its neighbours would, so it leaves as it arrived.
+                int from = Through(road, i), to = Through(road, i + 1);
+                if (legs == null || !legs.TryGet(road, a, b, from, to, out var leg))
                 {
                     leg.Path = new List<Vector3>();
-                    if (!Segment(road, a, b, ground, sea, blocked, leg.Path, out problem, out leg.Crossed)) return false;
-                    legs?.Add(road, a, b, leg.Path, leg.Crossed);
+                    if (!Segment(road, a, b, from, to, ground, sea, blocked, leg.Path, out problem, out leg.Crossed)) return false;
+                    legs?.Add(road, a, b, from, to, leg.Path, leg.Crossed);
                 }
                 for (var k = raw.Count > 0 ? 1 : 0; k < leg.Path.Count; k++) raw.Add(leg.Path[k]);   // the first point is already there
                 crossed |= leg.Crossed;
             }
             road.Course = Fit(road, raw, ground, out problem);
+            road.Solver = VERSION;
             if (crossed && problem == null) problem = "The road passes over itself where it climbs. Add a node to steer it, or allow a steeper grade; a bridge would be needed.";
             return true;
         }
 
+        // The heading (an index of ANGLE) in which the road goes through a node, or -1 at its ends, where it is free.
+        private static int Through(Road road, int node)
+        {
+            if (node == 0 || node == road.Nodes.Count - 1) return -1;
+            Vector2 before = road.Nodes[node].Position - road.Nodes[node - 1].Position, after = road.Nodes[node + 1].Position - road.Nodes[node].Position;
+            // The nearer neighbour counts for more.
+            var way = before.normalized * after.magnitude + after.normalized * before.magnitude;
+            if (way.sqrMagnitude < 1e-4f * before.magnitude * after.magnitude) way = new Vector2(-before.y, before.x);   // straight back: turn left
+            var angle = Mathf.Atan2(way.y, way.x);
+            var best = 0;
+            for (var h = 1; h < HEADINGS; h++)
+                if (Mathf.Abs(Wrap(ANGLE[h] - angle)) < Mathf.Abs(Wrap(ANGLE[best] - angle))) best = h;
+            return best;
+        }
+
+        // What it costs to go through a node in another heading than the one wanted.
+        private static float Askew(int heading, int wanted, float cell)
+        {
+            if (wanted < 0) return 0f;
+            var turn = Mathf.Abs(heading - wanted);
+            turn = Mathf.Min(turn, HEADINGS - turn);
+            return TURN_COST * turn * turn * cell;
+        }
+
         private enum Result { Found, NoRoad, TooLarge, Unusable, Stopped }
+
+        // What moving earth costs, and the depth of cut or fill beyond which it costs far more. Nobody dug a path: it goes up and down with the
+        // land. A lord's or an empire's road was worth a cutting.
+        private static (float Cost, float Deep) Digging(RoadKind kind) => kind switch
+        {
+            RoadKind.DirtPath => (1f, 1.6f),
+            RoadKind.RuralRoad => (0.3f, 3f),
+            _ => (0.12f, 5f)
+        };
 
         // Puts the road from a to b into raw. The search starts in a narrow strip
         // along the straight line and widens it, since a steep face needs long legs to the side.
-        private static bool Segment(Road road, Vector2 a, Vector2 b, GroundHeight ground, float sea, Func<Vector2, bool> blocked, List<Vector3> raw, out string problem, out bool crossed)
+        private static bool Segment(Road road, Vector2 a, Vector2 b, int from, int to, GroundHeight ground, float sea, Func<Vector2, bool> blocked, List<Vector3> raw, out string problem, out bool crossed)
         {
             crossed = false;
             var length = Vector2.Distance(a, b);
@@ -135,7 +180,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 HashSet<int> crossings;
                 for (var retry = 0; ; retry++)
                 {
-                    result = Search(road, a, b, cell, Mathf.Max(MIN_CORRIDOR, share * length), ground, sea, blocked, avoid, out path, out crossings, out problem);
+                    result = Search(road, a, b, from, to, cell, Mathf.Max(MIN_CORRIDOR, share * length), ground, sea, blocked, avoid, out path, out crossings, out problem);
                     if (result != Result.Found || crossings.Count == 0 || retry == MAX_RETRIES) break;
                     avoid.UnionWith(crossings);
                 }
@@ -159,7 +204,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // The cheapest road from a to b within a strip of this half-width around the straight line.
-        private static Result Search(Road road, Vector2 a, Vector2 b, float cell, float corridor, GroundHeight ground, float sea, Func<Vector2, bool> blocked,
+        private static Result Search(Road road, Vector2 a, Vector2 b, int from, int to, float cell, float corridor, GroundHeight ground, float sea, Func<Vector2, bool> blocked,
             HashSet<int> avoid, out List<Vector3> path, out HashSet<int> crossings, out string problem)
         {
             path = null;
@@ -221,6 +266,7 @@ namespace Game.Editor.WorldEditorV2.Data
             Array.Fill(prev, -1);
 
             var width = road.Width;
+            var (digging, deep) = Digging(road.Kind);
             var goalX = goal % nx; var goalZ = goal / nx;
             float Heuristic(int x, int z) => HEURISTIC_WEIGHT * Mathf.Sqrt((x - goalX) * (x - goalX) + (z - goalZ) * (z - goalZ)) * cell;
             var heap = new Heap();
@@ -229,8 +275,8 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var h = 0; h < HEADINGS; h++)
             {
                 var s = Id(compact[start], h, 0);
-                dist[s] = 0f;
-                heap.Push(Heuristic(sx, sz), s);
+                dist[s] = Askew(h, from, cell);
+                heap.Push(dist[s] + Heuristic(sx, sz), s);
             }
 
             var end = -1;
@@ -238,6 +284,7 @@ namespace Game.Editor.WorldEditorV2.Data
             while (heap.Count > 0)
             {
                 heap.Pop(out var key, out var s);
+                if (s < 0) { end = ~s; break; }
                 if ((++popped & 4095) == 0 && Progress != null && Progress(Mathf.Min(1f, popped / 8_000_000f)))
                 {
                     problem = STOPPED;
@@ -251,7 +298,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 var d = dist[s];
                 if (closed[s]) continue;   // an older, dearer entry: each state is expanded once
                 closed[s] = true;
-                if (z * nx + x == goal && Mathf.Abs(o) <= OFFSET_LEVELS) { end = s; break; }
+                if (z * nx + x == goal)
+                {
+                    // Arrived, but another way in may suit the node better: it is taken when nothing cheaper is left.
+                    heap.Push(d + Askew(h, to, cell), ~s);
+                    continue;
+                }
                 for (var turn = -2; turn <= 2; turn++)
                 {
                     var nh = (h + turn + HEADINGS) % HEADINGS;
@@ -282,8 +334,9 @@ namespace Game.Editor.WorldEditorV2.Data
                         if (face > MAX_CUT) continue;
                         var grade = Mathf.Abs(climb * OFFSET_STEP) / metres;
                         var earth = width * Mathf.Abs(above) + across * width * width * 0.25f + BATTER_COST * face * face;
+                        if (face > deep) earth += DEEP_COST * (face - deep) * (face - deep) * width;
                         var cost = metres * (1f + GRADE_COST * (grade / road.PreferredGrade) * (grade / road.PreferredGrade))
-                            + EARTH_COST * earth * run + TURN_COST * turn * turn * cell;
+                            + digging * earth * run + TURN_COST * turn * turn * cell;
                         var next = Id(target, nh, offset);
                         var total = d + cost;
                         if (total >= dist[next]) continue;
@@ -363,88 +416,123 @@ namespace Game.Editor.WorldEditorV2.Data
         private static List<RoadPoint> Fit(Road road, List<Vector3> raw, GroundHeight ground, out string problem)
         {
             problem = null;
-            // 1. Cut the corners twice, keeping the ends and the height of each point.
-            var line = raw;
-            for (var pass = 0; pass < 2; pass++)
+            // 1. The search's line as points SPACING apart, and the road's height over the ground at each.
+            var wanted = new List<Vector2>();
+            var above = new List<float>();
+            var at = 0f;
+            for (var i = 0; i + 1 < raw.Count; i++)
             {
-                var cut = new List<Vector3> { line[0] };
-                for (var i = 0; i + 1 < line.Count; i++)
+                var segment = Distance(raw[i], raw[i + 1]);
+                for (; at < segment; at += SPACING)
                 {
-                    cut.Add(Vector3.Lerp(line[i], line[i + 1], 0.25f));
-                    cut.Add(Vector3.Lerp(line[i], line[i + 1], 0.75f));
+                    var place = Vector3.Lerp(raw[i], raw[i + 1], at / segment);
+                    wanted.Add(new Vector2(place.x, place.z));
+                    above.Add(ground(place.x, place.z, out var under) ? place.y - under : 0f);
                 }
-                cut.Add(line[line.Count - 1]);
-                line = cut;
+                at -= segment;
             }
-            // 2. Points SPACING apart along it.
-            var points = new List<Vector3> { line[0] };
-            var carried = 0f;
-            for (var i = 0; i + 1 < line.Count; i++)
+            var last = raw[raw.Count - 1];
+            if (wanted.Count > 1 && Vector2.Distance(wanted[wanted.Count - 1], new Vector2(last.x, last.z)) < 0.5f * SPACING)
             {
-                var segment = Distance(line[i], line[i + 1]);
-                while (carried + SPACING <= segment)
-                {
-                    carried += SPACING;
-                    points.Add(Vector3.Lerp(line[i], line[i + 1], carried / segment));
-                }
-                carried -= segment;
+                // The last whole step ends right before the end of the road.
+                wanted.RemoveAt(wanted.Count - 1);
+                above.RemoveAt(above.Count - 1);
             }
-            points.Add(line[line.Count - 1]);
-            var n = points.Count;
-            var x = new float[n]; var z = new float[n]; var y = new float[n];
-            for (var i = 0; i < n; i++) { x[i] = points[i].x; y[i] = points[i].y; z[i] = points[i].z; }
+            wanted.Add(new Vector2(last.x, last.z));
+            above.Add(0f);
 
-            // Nodes are held where the author put them.
-            var held = new bool[n];
-            held[0] = held[n - 1] = true;
-            foreach (var node in road.Nodes)
+            // Which of those points are the nodes, in order.
+            var nodes = road.Nodes.Count;
+            var nodeAt = new int[nodes];
+            for (var k = 1; k + 1 < nodes; k++)
             {
-                var near = 0; var best = float.MaxValue;
-                for (var i = 0; i < n; i++)
+                var best = float.MaxValue;
+                for (var i = nodeAt[k - 1] + 1; i < wanted.Count - 1; i++)
                 {
-                    var d = (x[i] - node.Position.x) * (x[i] - node.Position.x) + (z[i] - node.Position.y) * (z[i] - node.Position.y);
-                    if (d < best) { best = d; near = i; }
+                    var d = (wanted[i] - road.Nodes[k].Position).sqrMagnitude;
+                    if (d >= best) continue;
+                    best = d;
+                    nodeAt[k] = i;
+                    if (d < 0.3f * SPACING * SPACING) break;   // the first pass, should the road come by twice
                 }
-                held[near] = true;
-                x[near] = node.Position.x;
-                z[near] = node.Position.y;
             }
+            nodeAt[nodes - 1] = wanted.Count - 1;
 
-            // 3. Even out the line. Alternating a pull towards the neighbours with a smaller push back (Taubin smoothing) removes kinks
-            // without shrinking the turns, so a hairpin keeps the radius the search gave it.
-            var nextX = new float[n]; var nextZ = new float[n];
-            for (var pass = 0; pass < 2 * SMOOTH_PASSES; pass++)
+            // 2. The line that bends least while it keeps near those points and through the nodes: like a strip of wood held by pins,
+            // it has no corners anywhere.
+            var follow = Mathf.Max(FOLLOW_METRES, 1.5f * road.MinRadius) / SPACING;
+            var count = wanted.Count;
+            float[] x = new float[count], z = new float[count], hold = new float[count], source = new float[count];
+            for (var i = 0; i < count; i++)
             {
-                var pull = pass % 2 == 0 ? 0.5f : -0.53f;
-                Array.Copy(x, nextX, n);
-                Array.Copy(z, nextZ, n);
+                (x[i], z[i]) = (wanted[i].x, wanted[i].y);
+                hold[i] = 1f / (follow * follow * follow * follow);
+                source[i] = i;   // which wanted point each point of the line stands for
+            }
+            for (var k = 1; k + 1 < nodes; k++)
+            {
+                (x[nodeAt[k]], z[nodeAt[k]]) = (road.Nodes[k].Position.x, road.Nodes[k].Position.y);
+                hold[nodeAt[k]] = Mathf.Pow(SPACING / NODE_METRES, 4f);
+            }
+            hold[0] = hold[count - 1] = 1e4f;
+            (x, z, source) = Spread(Bend(x, hold), Bend(z, hold), source);
+            // Where it still bends more tightly than the road may, it is opened up, and then evened out once more.
+            Open(ref x, ref z, ref source, road, nodeAt);
+            hold = new float[x.Length];
+            Array.Fill(hold, Mathf.Pow(SPACING / POLISH_METRES, 4f));
+            hold[0] = hold[x.Length - 1] = 1e4f;
+            (x, z, source) = Spread(Bend(x, hold), Bend(z, hold), source);
+            var n = x.Length;
+            // Where the line passes the nodes.
+            nodeAt = Passes(source, nodeAt);
+
+            // 3. Nobody walked or built these roads with a ruler: a path wanders a little from side to side.
+            var wander = Wander(road.Kind);
+            if (wander > 0f)
+            {
+                float phase = TerrainTileDetail.Noise(3.7f, 9.1f, (uint)road.Seed) * 6.28f, other = TerrainTileDetail.Noise(11.3f, 5.9f, (uint)road.Seed) * 6.28f;
+                float[] straightX = x, straightZ = z;
+                x = (float[])x.Clone();
+                z = (float[])z.Clone();
+                var node = 0;
                 for (var i = 1; i + 1 < n; i++)
                 {
-                    if (held[i]) continue;
-                    nextX[i] = x[i] + pull * ((x[i - 1] + x[i + 1]) * 0.5f - x[i]);
-                    nextZ[i] = z[i] + pull * ((z[i - 1] + z[i + 1]) * 0.5f - z[i]);
+                    while (node + 1 < nodeAt.Length && nodeAt[node + 1] <= i) node++;
+                    var clear = Mathf.Min(i - nodeAt[node], nodeAt[Mathf.Min(node + 1, nodeAt.Length - 1)] - i) * SPACING / WANDER_CLEAR;
+                    var bend = Mathf.Abs(Curvature(straightX[i - 1], straightZ[i - 1], straightX[i], straightZ[i], straightX[i + 1], straightZ[i + 1])) * road.MinRadius;
+                    var amount = wander * Smooth(clear) * (1f - Smooth(1.5f * bend));
+                    var side = amount * (0.62f * Mathf.Sin(i * SPACING * 6.2832f / 41f + phase) + 0.38f * Mathf.Sin(i * SPACING * 6.2832f / 23f + other));
+                    float ax = straightX[i + 1] - straightX[i - 1], az = straightZ[i + 1] - straightZ[i - 1], length = Mathf.Max(1e-5f, Mathf.Sqrt(ax * ax + az * az));
+                    x[i] -= az / length * side;
+                    z[i] += ax / length * side;
                 }
-                Array.Copy(nextX, x, n);
-                Array.Copy(nextZ, z, n);
             }
 
-            // 4. The profile: smooth it, then keep every step within the grade limit, from both ends in turn. The ends stay on the ground.
+            (x, z, source) = Spread(x, z, source);
+            n = x.Length;
+
+            // 4. The profile. The road stands over the ground as the search had it, evened out in the same way, and then every step is
+            // brought within the grade limit, from both ends in turn. The ends stay on the ground.
+            var y = new float[n];
+            for (var i = 0; i < n; i++) y[i] = (ground(x[i], z[i], out var under) ? under : raw[0].y) + Mathf.Lerp(above[(int)source[i]], above[Mathf.Min((int)source[i] + 1, above.Count - 1)], source[i] - (int)source[i]);
             ground(x[0], z[0], out y[0]);
             ground(x[n - 1], z[n - 1], out y[n - 1]);
-            for (var i = 0; i < n; i++)
-                if (held[i] && i != 0 && i != n - 1 && ground(x[i], z[i], out var at)) y[i] = at;
-            var rise = road.MaxGrade * SPACING * 0.98f;
             var level = new float[n];
+            var profile = PROFILE_METRES / SPACING;
+            Array.Fill(level, 1f / (profile * profile * profile * profile));
+            level[0] = level[n - 1] = 1e4f;
+            y = Bend(y, level);
+            var rise = road.MaxGrade * SPACING * 0.98f;
             for (var round = 0; round < 8; round++)
             {
-                for (var pass = 0; pass < 10; pass++)
-                {
-                    Array.Copy(y, level, n);
-                    for (var i = 1; i + 1 < n; i++)
-                        if (!held[i]) y[i] = level[i] + 0.25f * ((level[i - 1] + level[i + 1]) * 0.5f - level[i]);
-                }
                 for (var i = 1; i < n; i++) y[i] = Mathf.Clamp(y[i], y[i - 1] - rise, y[i - 1] + rise);
                 for (var i = n - 2; i >= 0; i--) y[i] = Mathf.Clamp(y[i], y[i + 1] - rise, y[i + 1] + rise);
+                if (round == 7) break;
+                for (var pass = 0; pass < 12; pass++)
+                {
+                    Array.Copy(y, level, n);
+                    for (var i = 1; i + 1 < n; i++) y[i] = level[i] + 0.5f * ((level[i - 1] + level[i + 1]) * 0.5f - level[i]);
+                }
             }
             ground(x[0], z[0], out var start);
             if (Mathf.Abs(y[0] - start) > 0.5f) problem = "The grade limit could not be kept at the start of the road. Add a node, or allow a steeper grade.";
@@ -459,13 +547,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 float ax = x[i] - x[i - 1], az = z[i] - z[i - 1], bx = x[i + 1] - x[i], bz = z[i + 1] - z[i];
                 turned[i] = Mathf.Atan2(ax * bz - az * bx, ax * bx + az * bz);
             }
-            const int WINDOW = 10;   // 20 m either side of a point
+            const int WINDOW = 20;   // 20 m either side of a point
             for (var i = 0; i < n; i++)
             {
                 float curve = 0f, total = 0f;
                 if (i > 0 && i + 1 < n)
                 {
-                    curve = Curvature(x[i - 1], z[i - 1], x[i], z[i], x[i + 1], z[i + 1], out _, out _);
+                    curve = Curvature(x[i - 1], z[i - 1], x[i], z[i], x[i + 1], z[i + 1]);
                     for (var k = Mathf.Max(1, i - WINDOW); k <= Mathf.Min(n - 2, i + WINDOW); k++) total += turned[k];
                     total = Mathf.Abs(total);   // the turning that is left once an S-bend has cancelled itself
                 }
@@ -479,19 +567,167 @@ namespace Game.Editor.WorldEditorV2.Data
             return course;
         }
 
-        // Signed curvature of the circle through three points (positive turns left, seen from above), and the vector from the middle point to the circle's centre.
-        private static float Curvature(float ax, float az, float bx, float bz, float cx, float cz, out float towardsX, out float towardsZ)
+        /// <summary>How far a road of this kind strays from the line that bends least, in metres to either side.</summary>
+        private static float Wander(RoadKind kind) => kind switch { RoadKind.DirtPath => 0.8f, RoadKind.RuralRoad => 0.4f, RoadKind.AncientRoad => 0.3f, _ => 0f };
+
+        // The values that stay near `target`, each as strongly as its `hold`, while the sum of their squared second differences is
+        // least. A hold of 1 / m^4 leaves out waves shorter than about 6 m points. Solves (H + D'D) v = H t, which has five diagonals.
+        private static float[] Bend(float[] target, float[] hold)
+        {
+            var n = target.Length;
+            if (n < 4) return (float[])target.Clone();
+            double[] d = new double[n], e = new double[n], f = new double[n], v = new double[n];   // the diagonal, the one next to it, the one after
+            for (var i = 0; i < n; i++)
+            {
+                d[i] = hold[i];
+                v[i] = (double)hold[i] * (target[i] - target[0]);
+            }
+            for (var i = 0; i + 2 < n; i++)
+            {
+                d[i] += 1d; d[i + 1] += 4d; d[i + 2] += 1d;
+                e[i] -= 2d; e[i + 1] -= 2d;
+                f[i] += 1d;
+            }
+            // L D L', then forwards and backwards.
+            for (var i = 0; i < n; i++)
+            {
+                double one = i + 1 < n ? e[i] / d[i] : 0d, two = i + 2 < n ? f[i] / d[i] : 0d;
+                if (i + 1 < n)
+                {
+                    d[i + 1] -= one * e[i];
+                    if (i + 2 < n) e[i + 1] -= one * f[i];
+                    v[i + 1] -= one * v[i];
+                }
+                if (i + 2 < n)
+                {
+                    d[i + 2] -= two * f[i];
+                    v[i + 2] -= two * v[i];
+                }
+                e[i] = one;
+                f[i] = two;
+            }
+            var result = new float[n];
+            for (var i = n - 1; i >= 0; i--)
+            {
+                v[i] /= d[i];
+                if (i + 1 < n) v[i] -= e[i] * v[i + 1];
+                if (i + 2 < n) v[i] -= f[i] * v[i + 2];
+                result[i] = (float)(v[i] + target[0]);
+            }
+            return result;
+        }
+
+        // The points of a line that pass the nodes, given which wanted point each node and each point of the line stands for.
+        private static int[] Passes(float[] source, int[] nodeAt)
+        {
+            var passes = new int[nodeAt.Length];
+            for (int k = 1, i = 1; k + 1 < nodeAt.Length; k++)
+            {
+                while (i + 1 < source.Length - 1 && source[i] < nodeAt[k]) i++;
+                passes[k] = i;
+            }
+            passes[nodeAt.Length - 1] = source.Length - 1;
+            return passes;
+        }
+
+        // Opens bends that are tighter than the road's turn radius, like a stiff rope pushed into a bend: points a little way apart
+        // along the line are pushed apart until they are as far from each other as they would be on a circle of that radius, while
+        // neighbours keep their distance. A turn between two legs that lie close together so becomes a loop wider than the legs, as
+        // hairpins on mountain roads are. The line stays near where it was and near its nodes as far as that allows.
+        private static void Open(ref float[] x, ref float[] z, ref float[] source, Road road, int[] nodeAt)
+        {
+            var radius = OPEN_RADIUS * road.MinRadius;
+            var widest = Mathf.Max(1, Mathf.FloorToInt(1.5f * radius / SPACING));
+            var spans = new List<(int Half, float Least)>();
+            for (var half = 1; ; half = Mathf.Min(widest, half * 2))
+            {
+                spans.Add((half, 2f * radius * Mathf.Sin(half * SPACING / radius)));
+                if (half == widest) break;
+            }
+            for (var round = 0; round < OPEN_ROUNDS; round++)
+            {
+                var n = x.Length;
+                var passes = Passes(source, nodeAt);
+                var opened = false;
+                for (var step = 0; step < OPEN_STEPS; step++)
+                {
+                    foreach (var (half, least) in spans)
+                        for (var i = half; i + half < n; i++)
+                        {
+                            int a = i - half, b = i + half;
+                            float dx = x[b] - x[a], dz = z[b] - z[a], d = Mathf.Sqrt(dx * dx + dz * dz);
+                            if (d >= least * 0.995f) continue;
+                            opened |= d < least * 0.97f;
+                            // The outer points move apart and the middle one moves the other way, so the bend opens without drifting.
+                            var push = 0.2f * (least - d) / Mathf.Max(d, 0.1f);
+                            if (a > 0) { x[a] -= dx * push; z[a] -= dz * push; }
+                            if (b < n - 1) { x[b] += dx * push; z[b] += dz * push; }
+                        }
+                    for (var i = 0; i + 1 < n; i++)
+                    {
+                        float dx = x[i + 1] - x[i], dz = z[i + 1] - z[i], d = Mathf.Max(1e-4f, Mathf.Sqrt(dx * dx + dz * dz));
+                        var pull = 0.5f * (d - SPACING) / d;
+                        if (i > 0) { x[i] += dx * pull; z[i] += dz * pull; }
+                        if (i + 1 < n - 1) { x[i + 1] -= dx * pull; z[i + 1] -= dz * pull; }
+                    }
+                }
+                if (!opened) return;
+                for (var k = 1; k + 1 < passes.Length; k++)
+                {
+                    // Back towards the node, together with the points beside it.
+                    var node = road.Nodes[k].Position;
+                    float dx = node.x - x[passes[k]], dz = node.y - z[passes[k]];
+                    for (var j = -widest; j <= widest; j++)
+                    {
+                        var i = passes[k] + j;
+                        if (i <= 0 || i >= n - 1) continue;
+                        var share = 0.15f * (1f - Mathf.Abs(j) / (widest + 1f));
+                        x[i] += dx * share;
+                        z[i] += dz * share;
+                    }
+                }
+                (x, z, source) = Spread(x, z, source);
+            }
+        }
+
+        // The same line with its points SPACING apart (stretched a little so that they come out even), and what they stand for.
+        private static (float[] X, float[] Z, float[] Source) Spread(float[] x, float[] z, float[] source)
+        {
+            var arc = new float[x.Length];
+            for (var i = 1; i < x.Length; i++) arc[i] = arc[i - 1] + Mathf.Sqrt((x[i] - x[i - 1]) * (x[i] - x[i - 1]) + (z[i] - z[i - 1]) * (z[i] - z[i - 1]));
+            var count = Mathf.Max(3, Mathf.RoundToInt(arc[arc.Length - 1] / SPACING) + 1);
+            float[] evenX = new float[count], evenZ = new float[count], stands = new float[count];
+            for (int i = 0, k = 0; i < count; i++)
+            {
+                var along = arc[arc.Length - 1] * i / (count - 1);
+                while (k + 2 < x.Length && arc[k + 1] < along) k++;
+                var t = Mathf.Clamp01((along - arc[k]) / Mathf.Max(1e-6f, arc[k + 1] - arc[k]));
+                // A curve through the points before and after, so that the line keeps its roundness.
+                evenX[i] = Through(x, k, t);
+                evenZ[i] = Through(z, k, t);
+                stands[i] = Mathf.Lerp(source[k], source[k + 1], t);
+            }
+            return (evenX, evenZ, stands);
+        }
+
+        private static float Through(float[] v, int k, float t)
+        {
+            float a = v[Mathf.Max(0, k - 1)], b = v[k], c = v[k + 1], d = v[Mathf.Min(v.Length - 1, k + 2)];
+            return b + 0.5f * t * (c - a + t * (2f * a - 5f * b + 4f * c - d + t * (3f * (b - c) + d - a)));
+        }
+
+        private static float Smooth(float t)
+        {
+            t = Mathf.Clamp01(t);
+            return t * t * (3f - 2f * t);
+        }
+
+        // Signed curvature of the circle through three points (positive turns left, seen from above).
+        private static float Curvature(float ax, float az, float bx, float bz, float cx, float cz)
         {
             float abx = bx - ax, abz = bz - az, bcx = cx - bx, bcz = cz - bz, acx = cx - ax, acz = cz - az;
             var cross = abx * bcz - abz * bcx;
             var lengths = Mathf.Sqrt(abx * abx + abz * abz) * Mathf.Sqrt(bcx * bcx + bcz * bcz) * Mathf.Sqrt(acx * acx + acz * acz);
-            // Towards the centre: the sum of the two unit directions from b to its neighbours, which points inside the bend.
-            var toAX = -abx / Mathf.Max(1e-6f, Mathf.Sqrt(abx * abx + abz * abz));
-            var toAZ = -abz / Mathf.Max(1e-6f, Mathf.Sqrt(abx * abx + abz * abz));
-            var toCX = bcx / Mathf.Max(1e-6f, Mathf.Sqrt(bcx * bcx + bcz * bcz));
-            var toCZ = bcz / Mathf.Max(1e-6f, Mathf.Sqrt(bcx * bcx + bcz * bcz));
-            towardsX = toAX + toCX;
-            towardsZ = toAZ + toCZ;
             return lengths < 1e-9f ? 0f : 2f * cross / lengths;
         }
 

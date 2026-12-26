@@ -121,7 +121,7 @@ namespace Game.Editor.WorldEditorV2.UI
             top.Add(_tilesTitle);
             top.Add(LocalTerrainUI.Spring());
             _remove = LocalTerrainUI.Button("Remove roads", "Takes the roads off every tile. The ground goes back to your terrain edits. Everything stays in this list, so you can apply it again.", () => RunOnTiles(true));
-            _apply = LocalTerrainUI.MainButton("", "Grades the ground, builds the road and paints its dirt and gravel on the exported tiles that your changes touch. Applying again starts from the ground as it was before roads, so it is never cut twice.", () => Apply());
+            _apply = LocalTerrainUI.MainButton("", "Grades the ground and lays the roads on the exported tiles that your changes touch. Applying again starts from the ground as it was before roads, so it is never cut twice.", () => Apply());
             _apply.style.marginRight = 0f;
             top.Add(_remove);
             top.Add(_apply);
@@ -247,7 +247,7 @@ namespace Game.Editor.WorldEditorV2.UI
             LocalTerrainUI.Show(_tilesDot, _onTiles || _document.Roads.Count > 0);
             _tilesTitle.text = !_onTiles ? "Not on the tiles" : changed > 0 ? $"{Count(changed, "change")} to apply" : left > 0 ? $"{Count(left, "tile")} left to build" : "On the tiles";
             _tilesText.text = _document.Roads.Count == 0 && !_onTiles ? "Export from the World Editor and sculpt the ground first, then lay roads over it."
-                : changed > 0 || left > 0 ? "What you see in the Scene view is a preview. Apply it to cut the road into the ground, build it and paint it."
+                : changed > 0 || left > 0 ? "What you see in the Scene view is a preview. Apply it to lay the road into the ground."
                 : "To sculpt the ground again, remove the roads first.";
             _apply.text = Dirty ? "Save and apply" : "Apply to tiles";
             _apply.SetEnabled(_document.Roads.Count > 0 || _onTiles);
@@ -296,7 +296,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (_list == null || _document == null) return;
             if (_look) LookAround();
             if (_relist) List();
-            LocalTerrainUI.Show(_paint.Problems, PaintProblem() != null);
+            LocalTerrainUI.Show(_paint.Problems, false);
             Mark(_paint);
             foreach (var row in _rows)
             {
@@ -381,15 +381,10 @@ namespace Game.Editor.WorldEditorV2.UI
             return found;
         }
 
-        // Why roads would not be painted, or null.
-        private static string PaintProblem()
-            => string.IsNullOrEmpty(RoadPaintSettings.DirtGuid) ? "No dirt material is chosen, so roads will be cut and built but not painted. Choose one under \"Dirt and gravel\", below the list." : null;
-
         // Errors, the report of the last run, and what is wrong with the selection.
         private void SyncNotes()
         {
             var problems = Selected is { } road ? Problems(road) : new List<string>();
-            if (_document.Roads.Count > 0 && PaintProblem() is { } paint) problems.Add(paint);
             var all = $"{_error}\n{_status}\n{string.Join("\n", problems)}";
             if (all == _shownNotes) return;
             _shownNotes = all;
@@ -537,7 +532,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var normal = new Road();
             RoadPresets.Apply(normal, road.Kind);
             var shape = Section("Road");
-            var surface = new DropdownField("Surface", SURFACES, (int)road.Surface) { tooltip = "What it is made of. Dirt and gravel are painted on the ground; cobbles and slabs are built." };
+            var surface = new DropdownField("Surface", SURFACES, (int)road.Surface) { tooltip = "What it is made of. Dirt and gravel are the ground itself, worn by feet and wheels; cobbles and slabs are built on it." };
             surface.style.marginLeft = 0f;
             surface.labelElement.style.width = surface.labelElement.style.minWidth = FIELD_LABEL_WIDTH;
             surface.RegisterValueChangedCallback(_ =>
@@ -714,19 +709,19 @@ namespace Game.Editor.WorldEditorV2.UI
             _syncs.Add(SyncNodes);
         }
 
-        // The materials every road is painted with.
+        // The materials roads are made of, when they are not to be the biome's own.
         private void BuildPaint()
         {
             var title = LocalTerrainUI.Heading("Dirt and gravel");
             title.style.fontSize = 14f;
             title.style.marginBottom = 2f;
             _inspector.Add(title);
-            var about = LocalTerrainUI.Muted("The terrain materials that every road is painted with. After changing one, use Rebuild all to paint the roads that are already on the tiles.");
+            var about = LocalTerrainUI.Muted("A road shows the dirt and gravel of the biome it runs through. Choose a material here only to use the same one for every road. After changing one, use Rebuild all to change the roads that are already on the tiles.");
             about.style.marginBottom = 8f;
             _inspector.Add(about);
             var section = Section("Materials");
-            section.Add(MaterialField("Dirt", "Painted under every road, and on dirt paths.", () => RoadPaintSettings.DirtGuid, guid => RoadPaintSettings.DirtGuid = guid));
-            section.Add(MaterialField("Gravel", "Painted on gravel roads. Left empty, those get the dirt.", () => RoadPaintSettings.GravelGuid, guid => RoadPaintSettings.GravelGuid = guid));
+            section.Add(MaterialField("Dirt", "The earth of every road. Left empty, each biome's own dirt.", () => RoadPaintSettings.DirtGuid, guid => RoadPaintSettings.DirtGuid = guid));
+            section.Add(MaterialField("Gravel", "The gravel of gravel roads. Left empty, each biome's own gravel.", () => RoadPaintSettings.GravelGuid, guid => RoadPaintSettings.GravelGuid = guid));
         }
 
         private ObjectField MaterialField(string label, string tooltip, Func<string> get, Action<string> set)

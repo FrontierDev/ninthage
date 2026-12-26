@@ -10,6 +10,7 @@ Texture2D<float4> _Heightmap;
 Texture2D<float4> _NATileCover;     // Auto-Paint cover map: R grass density, A share of tall sedge, one texel per metre from the tile corner
 Texture2D<float4> _Holes;
 SamplerState sampler_linear_clamp;
+#include "TerrainRoad.hlsl"         // NARoadPlants, so that nothing grows on a road
 AppendStructuredBuffer<GrassBlade> _Blades;
 
 float4 _TerrainSize;
@@ -93,7 +94,8 @@ void GenerateGrassByLayer(uint3 id : SV_DispatchThreadID)
     float2 uv = localXZ / _TerrainSize.xz;
 
     float2 density = GrassDensityAt(localXZ);
-    if (GrassRandom(seed, 3u) >= density.x)
+    float2 road = NARoadPlants(localXZ + _TerrainOrigin.xz + _NAWorldOffset.xz);
+    if (GrassRandom(seed, 3u) >= density.x * road.x)
         return;
 
     uint holesWidth, holesHeight;
@@ -124,7 +126,7 @@ void GenerateGrassByLayer(uint3 id : SV_DispatchThreadID)
 
     GrassBlade blade;
     blade.rootHeight = float4(root, lerp(
-        _GrassHeightWidth.x, _GrassHeightWidth.y, GrassRandom(seed, 5u)) * lerp(1.0, SEDGE_HEIGHT, density.y));
+        _GrassHeightWidth.x, _GrassHeightWidth.y, GrassRandom(seed, 5u)) * lerp(1.0, SEDGE_HEIGHT, density.y) * road.y);
     blade.shape = float4(
         lerp(_GrassHeightWidth.z, _GrassHeightWidth.w, GrassRandom(seed, 6u)) * lerp(1.0, SEDGE_WIDTH, density.y),
         c, s, lerp(_GrassLean.x, _GrassLean.y, GrassRandom(seed, 7u)));

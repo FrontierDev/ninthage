@@ -8,7 +8,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>What a road is. Each kind starts from the values in <see cref="RoadPresets"/>, which can then be changed one by one.</summary>
     internal enum RoadKind { DirtPath = 0, AncientRoad = 1, RuralRoad = 2, MaintainedRoad = 3 }
 
-    /// <summary>What a road is made of. Dirt and gravel are painted on the ground; cobble and flagstone are also built as a mesh.</summary>
+    /// <summary>What a road is made of. The terrain draws all of it in its own ground (RoadPaint): dirt, gravel, cobble and flagstone too, with slabs and kerbs as stones of their own on it (RoadStones).</summary>
     internal enum RoadSurface { Dirt = 0, Gravel = 1, Cobble = 2, Flagstone = 3 }
 
     /// <summary>A place the road must pass through. Nodes are in order, from one end of the road to the other.</summary>
@@ -20,7 +20,7 @@ namespace Game.Editor.WorldEditorV2.Data
     }
 
     /// <summary>
-    /// One cross-section of a worked-out road. The road is a list of these, about every 2 m. RoadStore saves them as they lie in
+    /// One cross-section of a worked-out road. The road is a list of these, about every metre. RoadStore saves them as they lie in
     /// memory, so any change to the fields needs a new <see cref="RoadDocument.FORMAT"/>.
     /// </summary>
     [Serializable]
@@ -104,6 +104,8 @@ namespace Game.Editor.WorldEditorV2.Data
         public int Seed;
         /// <summary>What RoadCourse made of the nodes. Kept with the road, so tiles built at different times still match.</summary>
         [NonSerialized] public List<RoadPoint> Course = new();
+        /// <summary>The <see cref="RoadRouter.VERSION"/> that worked out the course. The Roads tab works out one from an older version again.</summary>
+        public int Solver;
         /// <summary>The course as saved: RoadStore packs it before writing and unpacks it after reading.</summary>
         public string Packed = "";
 
@@ -171,7 +173,7 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class RoadDocument
     {
         internal const int FORMAT = 1;
-        internal const int MIN_NODES = 2, MAX_NODES = 256, MAX_POINTS = 4096, MAX_NAME_LENGTH = 64;
+        internal const int MIN_NODES = 2, MAX_NODES = 256, MAX_POINTS = 8192, MAX_NAME_LENGTH = 64;
         /// <summary>
         /// Furthest any node may lie from the first one, in X and in Z. A road is filed under its first node, so the roads that
         /// touch a place all lie in the regions within this distance of it.

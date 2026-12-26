@@ -29,6 +29,11 @@ float4 _NATileControlParams;                 // tile min X, tile min Z, texel sp
 TEXTURE2D(_NATileForm);                      // export form map, RGBA8 linear: R fine convexity, G broad convexity (0.5 = flat),
                                              // B sky visibility, A streaks; 257 x 257, bilinear
 float4 _NATileFormParams;                    // tile min X, tile min Z, texel spacing 1, side 257; all zero when none is bound
+float4 _NATileRoadMaterials;                 // material ids of the dirt (x) and gravel (y) of roads; below 0 = the biome's own
+
+#ifndef NA_ARRAY_MESH
+#include "TerrainRoad.hlsl"
+#endif
 
 // Distance detail: a larger-scale copy of each material fades in with distance.
 #define NA_FAR_UV_DIVISOR 6.0
@@ -89,6 +94,23 @@ float4 _NATileFormParams;                    // tile min X, tile min Z, texel sp
 #define NA_LEVEL_SHADOW_SCORE 0.06      // blend-score distance over which a higher material's shadow fades out on a lower one
 #define NA_LEVEL_SHADOW_ALBEDO 0.12     // share of colour lost at the foot of a full step
 #define NA_LEVEL_SHADOW_AO 0.3          // share of occlusion lost at the foot of a full step
+
+// Roads (TerrainRoad.hlsl).
+#define NA_ROAD_SLOPE_STEP 0.0625       // metres between the heights a road's normal is worked out from; a power of two stays exact far from the origin
+#define NA_ROAD_SLOPE_START 50.0        // camera distance where ruts start flattening out, and where they are flat
+#define NA_ROAD_SLOPE_END 130.0
+#define NA_ROAD_DUST float3(3.6, 2.7, 1.75)   // dry, trodden earth bleaches: its colour as a multiple of the soil's brightness,
+#define NA_ROAD_DUST_SHARE 0.62         // how far it goes that way at most,
+#define NA_ROAD_DUST_PALE 0.3           // and the brightness of soil that is as pale as dust already
+#define NA_ROAD_PACKED_FLATTEN 0.45     // share of the detail normal trodden away
+#define NA_ROAD_HOLLOW_DARK 0.25        // share of colour lost at the bottom of a rut,
+#define NA_ROAD_HOLLOW_AO 0.35          // and of occlusion
+#define NA_ROAD_COBBLE_DEEP_END 14.0    // camera distance up to which cobbles are shifted by their height, to look raised
+#define NA_ROAD_COBBLE_HEIGHT 0.03      // metres, as the picture of cobbles was made
+#define NA_ROAD_COBBLE_ROCK 1.6         // cobbles read the rock material at this many times its tile density
+#define NA_ROAD_SLAB_FROM 50.0          // camera distance at which slabs start being drawn on the ground, and where they fully are;
+#define NA_ROAD_SLAB_FULL 100.0         // nearer, the ground between their meshes is earth
+#define NA_ROAD_SLAB_SHADE 0.055        // metres round a slab that its side keeps dark
 
 struct NAStochasticPatch
 {
@@ -406,6 +428,113 @@ NATerrainRuleResult NAEvaluateRulePath(float3 absolutePosition, float3 n)
     return NAEvaluateRegionBlend(absolutePosition, n, fields, texel, texelWeight);
 }
 
+#ifndef NA_ARRAY_MESH
+// Lays the road's own earth and gravel over the materials of the ground: those chosen for roads, or else the biome's own.
+// `laid` tells which of the three materials are the road's.
+NATerrainRuleResult NARoadMaterials(NATerrainRuleResult r, NARoadSurface road, float2 absoluteXZ, out float3 laid)
+{
+    uint ids[NA_RULE_CANDIDATES];
+    float weights[NA_RULE_CANDIDATES];
+    for (uint z = 0; z < NA_RULE_CANDIDATES; z++) { ids[z] = 0; weights[z] = 0.0; }
+    uint count = 0;
+    float covered = 0.0;
+
+    float2 grid = (NARuleWarpedXZ(absoluteXZ) - _NATileIDOrigin.xy) / _NATileIDOrigin.z;
+    int2 cell = (int2)floor(grid);
+    float2 f = grid - cell;
+    [unroll]
+    for (uint k = 0; k < 4; k++)
+    {
+        float share = (k & 1 ? f.x : 1.0 - f.x) * (k >> 1 ? f.y : 1.0 - f.y);
+        uint region = NALoadTileIDs(cell + int2(k & 1, k >> 1)).x;
+        uint dirt = _NATileRoadMaterials.x >= 0.0 ? (uint)_NATileRoadMaterials.x : NARoadBiomeMaterial(region, 3u);
+        uint gravel = _NATileRoadMaterials.y >= 0.0 ? (uint)_NATileRoadMaterials.y : NARoadBiomeMaterial(region, 6u);
+        // A biome without dirt walks on its mud, then its gravel, then its sand; one without gravel on its dirt.
+        if (dirt == NA_RULE_MISSING) dirt = NARoadBiomeMaterial(region, 7u);
+        if (dirt == NA_RULE_MISSING) dirt = gravel;
+        if (dirt == NA_RULE_MISSING) dirt = NARoadBiomeMaterial(region, 5u);
+        if (gravel == NA_RULE_MISSING) gravel = dirt;
+        if (dirt == NA_RULE_MISSING) continue;
+        NARuleAccumulate(ids, weights, count, dirt, share * road.share * (1.0 - road.gravel));
+        NARuleAccumulate(ids, weights, count, gravel, share * road.share * road.gravel);
+        covered += share * road.share;
+    }
+    uint own = count;
+    [unroll]
+    for (uint m = 0; m < 3; m++)
+        if (r.weights[m] > 0.0) NARuleAccumulate(ids, weights, count, r.materials[m], r.weights[m] * (1.0 - covered));
+    NATerrainRuleResult result = NASelectTopThree(ids, weights, count);
+    laid = 0.0;
+    [unroll]
+    for (uint t = 0; t < 3; t++)
+        for (uint i = 0; i < own; i++)
+            if (ids[i] == result.materials[t]) laid[t] = 1.0;
+    return result;
+}
+#endif
+
+#ifndef NA_ARRAY_MESH
+// Lays the stones of a paved road over the finished ground: cobbles, standing out of the earth as far as `road.soil` leaves them,
+// and slabs, which here are only what is seen of them from far off (near by their meshes stand in the same places).
+// ground: the slope of the road itself. The rock is the local one, as on cliffs.
+void NARoadStones(NARoadSurface road, float3 positionWS, float3 absolutePosition, float3 ground, float3 dpdx, float3 dpdy, float cameraDistance,
+    inout float3 albedo, inout float3 normal, inout float smoothness, inout float occlusion)
+{
+    float2 absoluteXZ = absolutePosition.xz;
+    float2 cobbleXZ = positionWS.xz + float2(fmod(_NAWorldOffset.x, NA_ROAD_COBBLES_METRES), fmod(_NAWorldOffset.z, NA_ROAD_COBBLES_METRES));
+    float2 across = dpdx.xz / NA_ROAD_COBBLES_METRES, down = dpdy.xz / NA_ROAD_COBBLES_METRES;
+    float4 cobble = 0.0;
+    float shown = 0.0;
+    [branch]
+    if (road.cobbled > 0.0)
+    {
+        float deep = 1.0 - smoothstep(0.6 * NA_ROAD_COBBLE_DEEP_END, NA_ROAD_COBBLE_DEEP_END, cameraDistance);
+        [branch]
+        if (deep > 0.0)
+        {
+            // The stones shift with their height along the line of sight. The height is read soft: a sharp one tears their edges.
+            float3 view = normalize(GetCameraPositionWS() - positionWS);
+            float height = SAMPLE_TEXTURE2D_LOD(_NARoadCobbles, sampler_NATerrainAlbedoHeight, cobbleXZ / NA_ROAD_COBBLES_METRES, 2.5).b;
+            cobbleXZ += deep * NA_ROAD_COBBLE_HEIGHT * (max(height, road.soil) - 0.9) * view.xz / max(view.y, 0.4);
+        }
+        cobble = SAMPLE_TEXTURE2D_GRAD(_NARoadCobbles, sampler_NATerrainAlbedoHeight, cobbleXZ / NA_ROAD_COBBLES_METRES, across, down);
+        shown = road.cobbled * smoothstep(road.soil - 0.05, road.soil + 0.12, cobble.b);
+    }
+    // The foot of a slab is dark, and so are the joints between cobbles.
+    occlusion *= lerp(1.0, 0.5, (1.0 - road.slab) * NARoadFall(0.0, NA_ROAD_SLAB_SHADE, road.gap));
+    float joint = road.cobbled * (1.0 - smoothstep(road.soil - 0.3, road.soil + 0.05, cobble.b));
+    occlusion *= 1.0 - 0.35 * joint;
+    float cover = max(shown, road.slab);
+    [branch]
+    if (cover <= 0.0) return;
+
+    int2 cell = (int2)round((absoluteXZ - _NATileIDOrigin.xy) / _NATileIDOrigin.z);
+    uint id = NARuleStoneMaterial(absolutePosition, NADecodeRuleIDs(NALoadTileIDs(cell)));
+    if (id == NA_RULE_MISSING) return;
+    float4 props = _NATerrainMaterialProps[2 * id];
+    float tile = 1.0 / props.x;
+    float scale = props.x * (road.slab > shown ? 1.0 : NA_ROAD_COBBLE_ROCK);
+    float2 uv = (positionWS.xz + float2(fmod(_NAWorldOffset.x, tile * 5.0), fmod(_NAWorldOffset.z, tile * 5.0))) * scale;
+    float4 rock = SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainAlbedoHeight, sampler_NATerrainAlbedoHeight, uv, id, dpdx.xz * scale, dpdy.xz * scale);
+    float4 rockSurface = SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainNormalSurface, sampler_NATerrainNormalSurface, uv, id, dpdx.xz * scale, dpdy.xz * scale);
+
+    float isSlab = saturate(road.slab / max(cover, 1e-3));
+    float top = lerp(saturate((cobble.b - road.soil) / 0.45), saturate(-road.gap / 0.06), isSlab);
+    float own = lerp(cobble.a, 0.5, isSlab);
+    float3 stone = rock.rgb;
+    float stoneSmoothness = rockSurface.b;
+    NARoadStoneWear(absoluteXZ, own, 0.55 * (1.0 - top), road.green, road.packed, albedo, stone, stoneSmoothness);
+    float2 slope = lerp((cobble.rg * 2.0 - 1.0) * NA_ROAD_COBBLES_SLOPE, 0.0, isSlab);
+    float3 bent = normalize(ground - float3(slope.x, 0.0, slope.y));
+    float3 stoneNormal = NAWhiteoutY(NAUnpackArrayNormal(rockSurface, 0.6 * props.y), bent);
+
+    albedo = lerp(albedo, stone, cover);
+    normal = normalize(lerp(normal, stoneNormal, cover));
+    smoothness = lerp(smoothness, stoneSmoothness, cover);
+    occlusion = lerp(occlusion, rockSurface.a * lerp(0.55, 1.0, top), cover);
+}
+#endif
+
 #ifdef NA_ARRAY_MESH
 #define NA_CLIFF_ROCK_FULL_COS 0.55   // cliff mesh faces steeper than this (normal y) wear only the rock face material
 #define NA_CLIFF_ROCK_NONE_COS 0.8    // faces flatter than this (ledge tops, the rim) keep the painted materials
@@ -466,6 +595,33 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
 #endif
 
     float cameraDistance = distance(positionWS, GetCameraPositionWS());
+    // The surface the materials lie on: the ground, bent where a road is worn into it.
+    float3 base = n;
+    float packed = 0.0, hollow = 0.0, dust = 0.0;
+    float3 laid = 0.0;
+#ifndef NA_ARRAY_MESH
+    NARoadSurface road = (NARoadSurface)0;
+    [branch]
+    if (_NATileRoadParams.w > 0.0)
+    {
+        road = NARoadSurfaceAt(absoluteXZ, dpdx.xz, dpdy.xz);
+        road.slab *= smoothstep(NA_ROAD_SLAB_FROM, NA_ROAD_SLAB_FULL, cameraDistance);
+        [branch]
+        if (road.share > 0.0) r = NARoadMaterials(r, road, absoluteXZ, laid);
+        packed = road.packed * road.share;
+        dust = road.share * (0.4 + 0.6 * road.packed) * (1.0 - road.damp) * (0.45 + 0.9 * NARuleValueNoise(absoluteXZ / 4.3, 1781u));
+        hollow = road.hollow;
+        wetness = max(wetness, 0.5 * road.damp);
+        float bend = 1.0 - smoothstep(NA_ROAD_SLOPE_START, NA_ROAD_SLOPE_END, cameraDistance);
+        [branch]
+        if (bend > 0.0)
+        {
+            float here = NARoadHeight(absoluteXZ);
+            float2 rise = float2(NARoadHeight(absoluteXZ + float2(NA_ROAD_SLOPE_STEP, 0.0)), NARoadHeight(absoluteXZ + float2(0.0, NA_ROAD_SLOPE_STEP))) - here;
+            base = normalize(n - bend / NA_ROAD_SLOPE_STEP * float3(rise.x, 0.0, rise.y));
+        }
+    }
+#endif
     NAProjectionSetup setup;
     setup.dpdx = dpdx;
     setup.dpdy = dpdy;
@@ -491,7 +647,7 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     {
         bool used = r.weights[m] > 0.01;
         uint id = used ? r.materials[m] : (uint)NA_RULE_MISSING;
-        layers[m] = NASampleTerrainLayer(id, positionWS, absoluteXZ, n, setup, full);
+        layers[m] = NASampleTerrainLayer(id, positionWS, absoluteXZ, base, setup, full);
         float4 transition = _NATerrainMaterialProps[2 * (used ? id : 0u) + 1];
         width[m] = max(transition.y, NA_MIN_EDGE_WIDTH);
         level[m] = used ? transition.w : 0.0;
@@ -501,7 +657,7 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     }
 
     float3 albedo = 0.0, normal = 0.0;
-    float metallic = 0.0, smoothness = 0.0, occlusion = 0.0, sum = 0.0, shadow = 0.0;
+    float metallic = 0.0, smoothness = 0.0, occlusion = 0.0, sum = 0.0, shadow = 0.0, earth = 0.0;
     [unroll]
     for (uint q = 0; q < 3; q++)
     {
@@ -517,12 +673,20 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
         metallic += w * layers[q].metallic;
         smoothness += w * layers[q].smoothness;
         occlusion += w * layers[q].occlusion;
+        earth += w * laid[q];
         sum += w;
     }
     float inverse = 1.0 / max(sum, 1e-4);
     albedo *= inverse;
     albedo *= 1.0 - NA_LEVEL_SHADOW_ALBEDO * shadow;
     occlusion *= 1.0 - NA_LEVEL_SHADOW_AO * shadow;
+    // What wear does to the road's own earth, not to the grass that stands in it.
+    earth *= inverse;
+    packed *= earth;
+    float brightness = dot(albedo, float3(0.299, 0.587, 0.114));
+    dust *= earth * NA_ROAD_DUST_SHARE * saturate(1.0 - brightness / NA_ROAD_DUST_PALE);
+    albedo = lerp(albedo, brightness * NA_ROAD_DUST, saturate(dust)) * (1.0 - NA_ROAD_HOLLOW_DARK * hollow);
+    occlusion *= 1.0 - NA_ROAD_HOLLOW_AO * hollow;
 
     if (full)
     {
@@ -537,8 +701,8 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     }
 
     // Weathered surfaces: detail normals pushed further from the geometric normal, deeper texture AO, rougher.
-    float3 detail = normalize(normal * inverse + n * 1e-5);
-    detail = normalize(n + (detail - n) * (1.0 + NA_FORM_WEATHER_NORMAL * weathering));
+    float3 detail = normalize(normal * inverse + base * 1e-5);
+    detail = normalize(base + (detail - base) * (1.0 + NA_FORM_WEATHER_NORMAL * weathering) * (1.0 - NA_ROAD_PACKED_FLATTEN * packed));
 
     // Wet ground: darker the more porous it is, and a shiny film above the waterline. Under water it only stays dark: the
     // water surface does the shining.
@@ -548,13 +712,20 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     float porous = saturate((NA_WET_POROUS_SMOOTHNESS - finalSmoothness) / NA_WET_POROUS_RANGE);
     albedo *= lerp(1.0, lerp(1.0, NA_WET_DARKEST, porous), wet);
     finalSmoothness = lerp(finalSmoothness, max(finalSmoothness, NA_WET_FILM_SMOOTHNESS), film);
-    detail = normalize(lerp(detail, n, NA_WET_FILM_FLATTEN * film));
+    detail = normalize(lerp(detail, base, NA_WET_FILM_FLATTEN * film));
+
+    float finalOcclusion = pow(saturate(occlusion * inverse), 1.0 + NA_FORM_WEATHER_AO * weathering);
+#ifndef NA_ARRAY_MESH
+    [branch]
+    if (road.cobbled + road.slab > 0.0 || (road.gap > 0.0 && road.gap < NA_ROAD_SLAB_SHADE))
+        NARoadStones(road, positionWS, absolutePosition, base, dpdx, dpdy, cameraDistance, albedo, detail, finalSmoothness, finalOcclusion);
+#endif
 
     surface.albedo = (half3)albedo;
     surface.normalWS = (half3)detail;
     surface.metallic = (half)(metallic * inverse);
     surface.smoothness = (half)finalSmoothness;
-    surface.occlusion = (half)(pow(saturate(occlusion * inverse), 1.0 + NA_FORM_WEATHER_AO * weathering) * skyOcclusion);
+    surface.occlusion = (half)(finalOcclusion * skyOcclusion);
     return surface;
 }
 
