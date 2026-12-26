@@ -31,6 +31,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float STEEP_FROM = 42f, STEEP_NONE = 56f;      // degrees: none come to rest on steeper ground
         private const float WET_ABOVE = 0.1f, WET_WHITE = 0.35f;     // metres above the water a boulder is wet, and how much more in white water
         private const float WET_FADE = 0.35f;
+        private const float STANDS = 0.12f;             // metres out of the water at which a boulder parts it in full
+        private const float LEAST_STANDING = 0.15f;     // half widths below this are too small to part it
         private const float FACE_NEAR = 0.6f, FACE_FAR = 0.92f;      // how far a boulder's flat faces lie from its middle, as a share of its size
         private const float FACE_TILT = 0.4f;           // how unevenly they are turned
         private const float WELD = 0.09f;               // corners closer than this become one
@@ -78,6 +80,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             internal readonly List<Section> Sections = new();
             internal readonly MeshData Collision = new();
+            internal readonly List<TerrainTileWaterRocks.Rock> Standing = new();   // those that stand out of the water in a river
             internal int Count;
         }
 
@@ -175,6 +178,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 Rock(section.Lod1, large ? simple : simplest, hard, scale, turn, centre, foot, normal, wet);
                 if (large) Rock(section.Lod2, simplest, hard, scale, turn, centre, foot, normal, wet);
                 Rock(result.Collision, full, hard, scale, turn, centre, foot, normal, wet);
+                if (fall < 1f && beyond < 0.5f * size && Standing(full, scale, turn, centre, Mathf.Lerp(a.Level, b.Level, t) - originY, (b.Position - a.Position).normalized, out var standing))
+                    result.Standing.Add(standing);
                 result.Count++;
                 return true;
             }
@@ -250,6 +255,30 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (overA <= 0f != overB <= 0f) kept.Add(Vector3.Lerp(a, b, overA / (overA - overB)));
             }
             return kept;
+        }
+
+        // The outline a boulder has at the water's surface, or false when it lies under it or barely reaches it.
+        private static bool Standing(List<List<Vector3>> faces, Vector3 scale, Quaternion turn, Vector3 centre, float level, Vector2 along, out TerrainTileWaterRocks.Rock rock)
+        {
+            rock = default;
+            var side = RiverCourse.Left(along);
+            float top = float.NegativeInfinity, left = top, front = top, right = float.PositiveInfinity, back = right;
+            foreach (var face in faces)
+                for (var i = 0; i < face.Count; i++)
+                {
+                    Vector3 a = turn * Vector3.Scale(face[i], scale) + centre, b = turn * Vector3.Scale(face[(i + 1) % face.Count], scale) + centre;
+                    top = Mathf.Max(top, a.y);
+                    if (a.y > level == b.y > level) continue;
+                    var cut = Vector3.Lerp(a, b, (level - a.y) / (b.y - a.y));
+                    var place = new Vector2(cut.x, cut.z);
+                    float down = Vector2.Dot(place, along), aside = Vector2.Dot(place, side);
+                    (left, right) = (Mathf.Max(left, aside), Mathf.Min(right, aside));
+                    (front, back) = (Mathf.Max(front, down), Mathf.Min(back, down));
+                }
+            float across = 0.5f * (left - right), length = 0.5f * (front - back);
+            if (top <= level || !(across > LEAST_STANDING) || !(length > 0f)) return false;
+            rock = new TerrainTileWaterRocks.Rock(0.5f * (front + back) * along + 0.5f * (left + right) * side, along, across, Mathf.Max(length, 0.5f * across), RiverCourse.SmoothStep(0f, STANDS, top - level));
+            return true;
         }
 
         // The same boulder with fewer triangles: a simple solid whose corners lie on the block's surface.

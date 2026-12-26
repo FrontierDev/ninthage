@@ -22,8 +22,11 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal static string AssetPath(int x, int z) => $"{TerrainTileWaterApply.FOLDER}/BoulderTile_{x}_{z}.asset";
 
-        /// <summary>Rebuilds the boulders of an open tile on its ground as it is now, or removes them when no river has any there. Does not save the scene.</summary>
-        internal static void Apply(Terrain terrain, int x, int z, IReadOnlyList<WaterBody> bodies)
+        /// <summary>
+        /// Rebuilds the boulders of an open tile on its ground as it is now, or removes them when no river has any there. Returns the
+        /// ones that stand in the water. Does not save the scene.
+        /// </summary>
+        internal static IReadOnlyList<TerrainTileWaterRocks.Rock> Apply(Terrain terrain, int x, int z, IReadOnlyList<WaterBody> bodies)
         {
             var terrainObject = terrain.gameObject;
             var originY = terrainObject.transform.position.y;
@@ -36,7 +39,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (result == null)
             {
                 if (painted) Assign(paint, Array.Empty<Renderer>());
-                return;
+                return Array.Empty<TerrainTileWaterRocks.Rock>();
             }
 
             if (!AssetDatabase.IsValidFolder(TerrainTileWaterApply.FOLDER))
@@ -64,6 +67,7 @@ namespace Game.Editor.WorldEditorV2.Data
             AssetDatabase.SaveAssets();
             child.gameObject.AddComponent<MeshCollider>().sharedMesh = collision;
             if (painted) Assign(paint, renderers.ToArray());
+            return result.Standing;
         }
 
         private static void Assign(TerrainTilePaint paint, Renderer[] renderers)

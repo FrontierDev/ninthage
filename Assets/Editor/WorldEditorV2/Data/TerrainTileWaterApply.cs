@@ -32,7 +32,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int CACHED_TILES = 256;   // tiles of heights kept in memory at once
         private const int PART_TILES = 64;      // tiles, about, that are finished and recorded before the next are begun
         // Raise this with every change to the code that gives other tiles for the same water: the next Apply then builds them all.
-        internal const int BUILD = 3;
+        internal const int BUILD = 4;
         private const float SHORE = TerrainTileForm.REACH;                  // metres past a body's erosion range that it may change
         private const float FAR = WaterShore.REACH + MarshBed.REACH;        // metres within which it has a say in what another one's shore is like
 
@@ -501,8 +501,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     TerrainTileReapply.Refresh(terrain, x, z, field, mask, cliffs, tables, bodies);
                 }
 
-                built = BuildWater(terrainObject, terrain, x, z, bodies, baseMaterial);
-                TerrainTileBoulderObjects.Apply(terrain, x, z, bodies);
+                var rocks = TerrainTileBoulderObjects.Apply(terrain, x, z, bodies);
+                built = BuildWater(terrainObject, terrain, x, z, bodies, rocks, baseMaterial);
 
                 if (painter != null && terrainObject.TryGetComponent<TerrainTilePaint>(out _) && (reshaped || shorePaint != null))
                 {
@@ -522,7 +522,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // The tile's water mesh, depth map and material, and the Water child that draws them. Removes all of it when no water
         // touches the tile. Returns whether the tile holds water.
-        private static bool BuildWater(GameObject terrainObject, Terrain terrain, int x, int z, List<WaterBody> bodies, Material baseMaterial)
+        private static bool BuildWater(GameObject terrainObject, Terrain terrain, int x, int z, List<WaterBody> bodies, IReadOnlyList<TerrainTileWaterRocks.Rock> rocks, Material baseMaterial)
         {
             var originY = terrainObject.transform.position.y;
             var result = TerrainTileWater.Build(bodies, x, z, originY, (wx, wz) => terrain.SampleHeight(new Vector3(wx, 0f, wz)) + originY,
@@ -554,12 +554,24 @@ namespace Game.Editor.WorldEditorV2.Data
             };
             depth.SetPixelData(result.Depth, 0);
             depth.Apply(false, false);
-            // A variant holding only this tile's depth map, so edits to the base material show on every lake at once.
+            Texture2D rockMap = null;
+            if (TerrainTileWaterRocks.Build(rocks) is { } map)
+            {
+                rockMap = new Texture2D(TerrainTileWaterRocks.SIDE, map.Length / (4 * TerrainTileWaterRocks.SIDE), TextureFormat.RGBAHalf, false, true)
+                {
+                    name = "WaterRocks", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Point
+                };
+                rockMap.SetPixelData(map, 0);
+                rockMap.Apply(false, false);
+            }
+            // A variant holding only this tile's maps, so edits to the base material show on every lake at once.
             var material = new Material(baseMaterial) { name = OBJECT_NAME, parent = baseMaterial };
             material.RevertAllPropertyOverrides();
             material.SetTexture("_DepthMap", depth);
+            if (rockMap != null) material.SetTexture("_RockMap", rockMap);
             AssetDatabase.CreateAsset(mesh, assetPath);
             AssetDatabase.AddObjectToAsset(depth, assetPath);
+            if (rockMap != null) AssetDatabase.AddObjectToAsset(rockMap, assetPath);
             AssetDatabase.AddObjectToAsset(material, assetPath);
             AssetDatabase.SaveAssets();
 
