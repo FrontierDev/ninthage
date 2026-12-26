@@ -45,13 +45,14 @@ namespace Game.Editor.WorldEditorV2.Data
         internal readonly float Season;    // 0 even all year .. 1 dry between floods
         internal readonly float Hard;      // -1 rock that washes away easily .. 0 average .. 1 the most resistant
         internal readonly float Blocks;    // 0 rock that breaks down to mud .. 1 rock that breaks into boulders
+        internal readonly float Ledge;     // 0 rock that wears to a smooth slope .. 1 level beds that wear back into broad steps
 
-        internal RiverSite(float flow, float season, float hard, float blocks)
+        internal RiverSite(float flow, float season, float hard, float blocks, float ledge)
         {
-            Flow = flow; Season = season; Hard = hard; Blocks = blocks;
+            Flow = flow; Season = season; Hard = hard; Blocks = blocks; Ledge = ledge;
         }
 
-        internal static RiverSite Average => new(AVERAGE_FLOW, AVERAGE_SEASON, 0f, AVERAGE_BLOCKS);
+        internal static RiverSite Average => new(AVERAGE_FLOW, AVERAGE_SEASON, 0f, AVERAGE_BLOCKS, 0f);
     }
 
     /// <summary>
@@ -91,11 +92,13 @@ namespace Game.Editor.WorldEditorV2.Data
         public float Area;
         /// <summary>0 open valley .. 1 a gorge with sheer walls, freshly cut by the waterfall at its head.</summary>
         public float Gorge;
+        /// <summary>0..1: how far the rock here wears into ledges, as in RiverSite.</summary>
+        public float Ledge;
 
         internal bool Same(in RiverPoint other)
             => Position.x == other.Position.x && Position.y == other.Position.y && Level == other.Level && HalfWidth == other.HalfWidth && Depth == other.Depth
                 && Bend == other.Bend && Speed == other.Speed && White == other.White && Plain == other.Plain && Fade == other.Fade && Reach == other.Reach
-                && Bar == other.Bar && Rise == other.Rise && Braid == other.Braid && Hard == other.Hard && Blocks == other.Blocks && Area == other.Area && Gorge == other.Gorge;
+                && Bar == other.Bar && Rise == other.Rise && Braid == other.Braid && Hard == other.Hard && Blocks == other.Blocks && Area == other.Area && Gorge == other.Gorge && Ledge == other.Ledge;
     }
 
     /// <summary>A river's course: the limits and small sums that everything reading or making one shares. RiverCourse_Solver works it out.</summary>

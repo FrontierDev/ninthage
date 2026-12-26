@@ -18,6 +18,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float LIP_TRIM = 0.3f;       // metres a fall's water ends nearer the middle than a river's: no bank covers its edge
         private const float CLEARING_WIDTHS = 2f;   // river widths below a drop over which its foam thins out
         private const float ONSET = 5f;            // metres over which white water sets in before a drop that is not a fall
+        private const float BREAK_UP = 2.4f;       // metres water falls before it has all broken up into white strands
         private const float MIX_WIDTHS = 3f;       // river widths before a lake's shore over which a river takes on the lake's colour
         private const float MIN_AREA = 1e-3f;      // square metres; smaller clipped pieces are dropped
 
@@ -274,13 +275,15 @@ namespace Game.Editor.WorldEditorV2.Data
         private static float[] Rush(List<RiverPoint> course)
         {
             var rush = new float[course.Count];
-            var foam = 0f;
+            float foam = 0f, lip = 0f;
             for (var i = 0; i < course.Count; i++)
             {
                 RiverPoint point = course[i], back = course[Math.Max(i - 1, 0)], ahead = course[Math.Min(i + 1, course.Count - 1)];
                 foam *= Mathf.Exp(-Vector2.Distance(back.Position, point.Position) / Mathf.Max(CLEARING_WIDTHS * 2f * point.HalfWidth, 0.1f));
                 var run = Vector2.Distance(ahead.Position, back.Position);
-                var drop = point.Reach == RiverReach.Fall ? 1f : RiverCourse.SmoothStep(0.03f, 0.25f, run > 0f ? (back.Level - ahead.Level) / run : 0f);
+                // Water leaves a lip as clear as it came, and breaks up as it falls.
+                if (ahead.Level < point.Level && (back.Reach != RiverReach.Fall || back.Level <= point.Level)) lip = point.Level;
+                var drop = point.Reach == RiverReach.Fall ? ahead.Level < point.Level ? RiverCourse.SmoothStep(0f, BREAK_UP, lip - point.Level) : 1f : RiverCourse.SmoothStep(0.03f, 0.25f, run > 0f ? (back.Level - ahead.Level) / run : 0f);
                 foam = Mathf.Max(foam, drop);
                 rush[i] = point.White * Mathf.Lerp(0.5f, 1f, foam);
             }

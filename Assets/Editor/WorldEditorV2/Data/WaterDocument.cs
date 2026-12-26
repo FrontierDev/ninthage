@@ -228,7 +228,7 @@ namespace Game.Editor.WorldEditorV2.Data
     [Serializable]
     internal sealed class WaterDocument
     {
-        internal const int FORMAT = 8;
+        internal const int FORMAT = 9;
         internal const int MIN_VERTICES = 3;
         internal const int MAX_VERTICES = 256;
         internal const int MAX_NAME_LENGTH = 48;

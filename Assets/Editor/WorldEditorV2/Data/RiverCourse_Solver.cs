@@ -49,6 +49,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float NARROWING = 0.12f;       // metres of half width a river may lose per metre below a fall
         private const float FLARE = 0.6f;            // share by which a river is wider where it meets a lake or the sea
         private const float FLARE_IN_WATER = 1.6f;   // and by which it spreads further inside it, until it has faded out
+        private const float MOUTH_WIDTHS = 4f;       // river widths over which it fades out inside it where it runs in as white water, and where calm.
+        private const float MOUTH_WIDTHS_CALM = 0.75f;   // Calm water is as good as a lake's already
         private const float FLARE_WIDTHS = 2.5f;     // river widths before the shore over which it opens out
         private const float CARRY_WIDTHS = 2f;       // river widths over which its rush and foam die away in still water
         private const float MOUTH_ROOM = 6f;            // metres, besides 4 widths, a river runs on into open water to fade out
@@ -629,7 +631,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     Speed = Speed(depth, slope),
                     Plain = Mathf.Min(river.Plain * PLAIN_WIDTHS * full * Mathf.Exp(-HARD_PLAIN * land.Hard[i]), RiverBed.MAX_PLAIN) * (1f - SmoothStep(0.02f, 0.08f, slope)) * (1f - gorge[i]) * Mathf.Lerp(0.6f, 1f, TerrainTileDetail.Noise(i * SPACING / 45f, river.ID, 632u)),
                     Reach = slope < RIFFLE_SLOPE ? RiverReach.Calm : slope < RAPIDS_SLOPE ? RiverReach.Riffle : slope < CASCADE_SLOPE ? RiverReach.Rapids : RiverReach.Cascade,
-                    Bar = 0.5f * full * (1f - land.Wet[i]) * (1f - braids[i]), Gorge = gorge[i], Rise = rise, Braid = braids[i], Hard = land.Hard[i], Blocks = land.Blocks[i], Area = land.Area[i]
+                    Bar = 0.5f * full * (1f - land.Wet[i]) * (1f - braids[i]), Gorge = gorge[i], Rise = rise, Braid = braids[i], Hard = land.Hard[i], Blocks = land.Blocks[i], Ledge = land.Ledge[i], Area = land.Area[i]
                 };
 
                 var fall = falls.Find(candidate => candidate.Top == i);
@@ -647,7 +649,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var arc = Mathf.Min(LIP_SPEED * Mathf.Sqrt(2f * drop / GRAVITY), 0.6f * length);
                     point.Reach = RiverReach.Fall;
                     point.Plain = point.Bar = point.Braid = 0f;
-                    foreach (var share in new[] { 0f, 0.3f, 0.5f, 0.7f, 0.85f, 1f })
+                    foreach (var share in new[] { 0f, 0.08f, 0.17f, 0.3f, 0.5f, 0.7f, 0.85f, 1f })
                     {
                         point.Position = line.At(from + share * arc / SPACING);
                         point.Level = lip - share * share * drop;
@@ -884,12 +886,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (points[i].Position == leave) start = i;
                 if (points[i].Position == meet) { end = i; break; }
             }
+            // Water only draws together where it leaves a lake, and any white water begins further down, so its strip hardly reaches in.
             var before = 0f;
             for (var i = start - 1; i >= 0 && leaves; i--)
             {
                 var point = points[i];
                 before += Vector2.Distance(point.Position, points[i + 1].Position);
-                var share = Mathf.Clamp01(before / Mathf.Max(6f * points[start].HalfWidth, 8f));
+                var share = Mathf.Clamp01(before / Mathf.Max(2f * MOUTH_WIDTHS_CALM * points[start].HalfWidth, 3f));
                 point.Fade = 1f - SmoothStep(0f, 1f, share);
                 point.HalfWidth = Mathf.Min(point.HalfWidth * (1f + 0.5f * FLARE + share), MAX_WIDTH);
                 point.White = point.Bar = point.Rise = point.Braid = 0f;
@@ -898,7 +901,8 @@ namespace Game.Editor.WorldEditorV2.Data
             var after = 0f;
             var along = 0f;
             for (var i = end + 1; i < points.Count && meets; i++) along += Vector2.Distance(points[i].Position, points[i - 1].Position);
-            var mouth = Mathf.Max(Mathf.Min(along, (joins ? 2f : 8f) * points[end].HalfWidth), 2f);
+            var widths = Mathf.Lerp(MOUTH_WIDTHS_CALM, MOUTH_WIDTHS, SmoothStep(0.05f, 0.4f, points[end].White));
+            var mouth = Mathf.Max(Mathf.Min(along, 2f * (joins ? 1f : widths) * points[end].HalfWidth), 2f);
             for (var i = end + 1; i < points.Count && meets; i++)
             {
                 var point = points[i];

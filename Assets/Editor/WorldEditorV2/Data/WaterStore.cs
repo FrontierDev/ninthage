@@ -22,6 +22,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const string OLD_KEPT_FILE = OLD_FILE + ".legacy-v7.bak";
         private static readonly List<RiverPoint> NO_COURSE = new();
         private const int FIRST_BY_REGION = 8;   // the format that began to save by region
+        private const int FIRST_LEDGES = 9;      // the format that added RiverPoint.Ledge, the last field, to courses
 
         /// <summary>One region's file.</summary>
         [Serializable]
@@ -76,6 +77,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             document = Read<WaterDocument>(world);
             if (document == null || document.Bodies == null) throw new InvalidDataException($"{world} has an unknown format.");
+            if (document.Format >= FIRST_BY_REGION && document.Format < WaterDocument.FORMAT) document.Format = WaterDocument.FORMAT;   // the regions say what is older
             var seen = new HashSet<int>();
             foreach (var path in RegionFiles.Regions(folder))
             {
@@ -86,7 +88,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (body == null) throw new InvalidDataException($"{path} has an empty body.");
                     // A save that was cut off can leave a body in the file of the region it came from too: the newer file counts.
                     if (!seen.Add(body.ID)) continue;
-                    Unpack(body, path);
+                    Unpack(body, path, region.Format);
                     document.Bodies.Add(body);
                     document.NextID = Math.Max(document.NextID, body.ID + 1);
                 }
@@ -185,12 +187,21 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        private static void Unpack(WaterBody body, string path)
+        private static void Unpack(WaterBody body, string path, int format)
         {
             if (string.IsNullOrEmpty(body.CourseData)) return;
             byte[] data;
             try { data = Convert.FromBase64String(body.CourseData); }
             catch (FormatException e) { throw new InvalidDataException($"{path} has a river with an unreadable course: {body.ID}.", e); }
+            if (format < FIRST_LEDGES)
+            {
+                // The same course without ledges, until it is worked out again.
+                int size = MemoryMarshal.AsBytes<RiverPoint>(new RiverPoint[1]).Length, old = size - sizeof(float);
+                var longer = new byte[data.Length / old * size];
+                for (var i = 0; i < data.Length / old; i++) Array.Copy(data, i * old, longer, i * size, old);
+                if (data.Length % old == 0) data = longer;
+                body.Stale = true;
+            }
             var points = MemoryMarshal.Cast<byte, RiverPoint>(data).ToArray();
             if (MemoryMarshal.AsBytes<RiverPoint>(points).Length != data.Length) throw new InvalidDataException($"{path} has a river with an unreadable course: {body.ID}.");
             body.Course = new List<RiverPoint>(points);
@@ -284,7 +295,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidDataException($"River {river.ID} has no course or too long a one.");
             foreach (var point in river.Course)
                 if (!float.IsFinite(point.Position.x) || !float.IsFinite(point.Position.y) || !float.IsFinite(point.Level) || !float.IsFinite(point.Depth)
-                    || !float.IsFinite(point.Speed) || !float.IsFinite(point.Bar + point.Rise + point.Braid + point.Hard + point.Blocks + point.Area + point.Gorge) || !(point.HalfWidth >= 0f && point.HalfWidth <= RiverCourse.MAX_WIDTH))
+                    || !float.IsFinite(point.Speed) || !float.IsFinite(point.Bar + point.Rise + point.Braid + point.Hard + point.Blocks + point.Area + point.Gorge + point.Ledge) || !(point.HalfWidth >= 0f && point.HalfWidth <= RiverCourse.MAX_WIDTH))
                     throw new InvalidDataException($"River {river.ID} has a bad point in its course.");
         }
     }

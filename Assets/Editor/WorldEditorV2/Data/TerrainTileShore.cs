@@ -198,7 +198,7 @@ namespace Game.Editor.WorldEditorV2.Data
             return change;
         }
 
-        private static void Write(TerrainData data, string name, TextureFormat format, float[] pixels)
+        internal static void Write(TerrainData data, string name, TextureFormat format, float[] pixels)
         {
             var texture = Find(data, name);
             if (texture == null)
@@ -211,7 +211,7 @@ namespace Game.Editor.WorldEditorV2.Data
             EditorUtility.SetDirty(texture);
         }
 
-        private static Texture2D Find(TerrainData data, string name)
+        internal static Texture2D Find(TerrainData data, string name)
         {
             foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(AssetDatabase.GetAssetPath(data)))
                 if (asset is Texture2D texture && texture.name == name) return texture;

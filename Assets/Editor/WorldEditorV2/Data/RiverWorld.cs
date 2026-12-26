@@ -18,6 +18,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float SNOW_FULL = 0.8f;           // a season of floods,
         private const float SNOW_SEASON = 0.75f;        // at least this strong
         private const float ROCK_DEPTH = 2f;            // metres below the ground the rock is read at
+        private const float LEDGE_DIP = 35f;            // degrees of tilt at which beds no longer make level steps
+        private const float LEDGE_THICK = 25f;          // metres of one kind of rock from which its steps are as broad as they get
+        private const float LEDGE_MASSIVE = 0.55f;      // how far rock without beds breaks into steps along its cracks, as a share of level beds
 
         // By a word in a biome's name; the first that fits. Flow follows the runoff of real climates, with a temperate forest as 1.
         private static readonly (string Word, float Flow, float Season)[] DEFAULTS =
@@ -100,15 +103,21 @@ namespace Game.Editor.WorldEditorV2.Data
                 flow *= Mathf.Lerp(FLOW_LOW, FLOW_HIGH, up);
                 season = Mathf.Lerp(season, Mathf.Max(season, SNOW_SEASON), RiverCourse.SmoothStep(SNOW_FROM, SNOW_FULL, up));
 
-                float hard = 0f, blocks = RiverSite.AVERAGE_BLOCKS;
+                float hard = 0f, blocks = RiverSite.AVERAGE_BLOCKS, ledge = 0f;
                 if (geology != null && geology.TrySampleAt(place.x, height - ROCK_DEPTH, place.y, out var sample))
                 {
                     float competence = (float)sample.Material.Competence, wear = (float)sample.Material.Hydraulic, fracture = (float)sample.Material.Fracture;
                     hard = Mathf.Clamp(0.5f * (competence - 0.6f) / 0.3f + 0.5f * (0.45f - wear) / 0.3f, -1f, 1f);
                     // Strong rock with some cracks falls in blocks; weak rock crumbles.
                     blocks = Mathf.Clamp01(RiverCourse.SmoothStep(0.2f, 0.75f, competence) * Mathf.Lerp(0.6f, 1.1f, fracture) + 0.05f);
+                    // Strong rock keeps an edge where it breaks. Level beds break into broad steps, tilted ones into a rough slope, and
+                    // rock without beds only along its cracks. Weak rock wears smooth.
+                    var beds = sample.HasBedding
+                        ? (1f - RiverCourse.SmoothStep(0.3f * LEDGE_DIP, LEDGE_DIP, Mathf.Abs((float)sample.Dip))) * Mathf.Lerp(0.5f, 1f, Mathf.Clamp01((float)sample.EffectiveThickness / LEDGE_THICK))
+                        : LEDGE_MASSIVE * Mathf.Lerp(0.7f, 1.2f, fracture);
+                    ledge = Mathf.Clamp01(RiverCourse.SmoothStep(0.3f, 0.6f, competence) * beds);
                 }
-                return new RiverSite(flow, season, hard, blocks);
+                return new RiverSite(flow, season, hard, blocks, ledge);
             };
         }
 

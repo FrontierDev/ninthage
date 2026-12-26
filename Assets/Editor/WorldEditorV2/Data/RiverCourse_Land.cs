@@ -35,7 +35,7 @@ namespace Game.Editor.WorldEditorV2.Data
             internal readonly float[] Width;    // of the river in flood, in metres
             internal readonly float[] Wet;      // the width of its water now over that
             internal readonly float[] Deep;     // its depth now over its depth in flood
-            internal readonly float[] Season, Hard, Blocks;
+            internal readonly float[] Season, Hard, Blocks, Ledge;
             internal readonly float[] Area;     // square kilometres that drain into it
             internal readonly bool Known;       // false when no tile says how much does
             internal readonly float Brings;     // the water at its end, as square kilometres of average land
@@ -51,6 +51,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 Season = new float[n];
                 Hard = new float[n];
                 Blocks = new float[n];
+                Ledge = new float[n];
                 var height = float.NaN;
                 for (var i = 0; i < n && float.IsNaN(height); i++)
                     if (upstream.Height(line[i], out var found)) height = found;
@@ -76,12 +77,14 @@ namespace Game.Editor.WorldEditorV2.Data
                     Season[i] = season;
                     Hard[i] = land.Hard;
                     Blocks[i] = land.Blocks;
+                    Ledge[i] = land.Ledge;
                     Brings = Area[i] * flow * river.Water;
                 }
                 // It widens over a few widths below another river, not all at once.
                 Width = Mean(Mean(Width, JOIN_RADIUS), JOIN_RADIUS);
                 Hard = Mean(Mean(Hard, ROCK_RADIUS), ROCK_RADIUS);
                 Blocks = Mean(Mean(Blocks, ROCK_RADIUS), ROCK_RADIUS);
+                Ledge = Mean(Mean(Ledge, ROCK_RADIUS), ROCK_RADIUS);
                 for (var i = 0; i < n; i++) Width[i] = Mathf.Clamp(Width[i] * (1f - HARD_WIDTHS * Hard[i]), LEAST_WIDTH, MAX_WIDTH);
             }
         }

@@ -47,6 +47,10 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float GORGE_HEAD = 0.45f;         // metres the wall beside a waterfall stands forward of its lip per metre away from it, so the head of a
         private const float GORGE_HEAD_WIDTH = 14f;     // gorge is a horseshoe; over this many metres
         private const float GORGE_HEAD_RAGGED = 5f;     // metres it is uneven by
+        private const float LEDGE_REACH = 20f;          // metres beside steep water, about, over which the rock that makes the broadest ledges is laid bare in steps
+        private const float LEDGE_THIN = 2f;            // metres from one ledge to the next in rock that only just makes them,
+        private const float LEDGE_THICK = 4f;           // and in rock that makes the broadest
+        private const float LEDGE_TREAD = 0.55f;        // share of a step that is its top
         private const float FALL_BACK = 1.2f;           // metres the rock stands behind the falling water
 
         /// <summary>For every sample of a field near a river: where along its course it lies and how far to the side.</summary>
@@ -261,7 +265,26 @@ namespace Game.Editor.WorldEditorV2.Data
             height += Mathf.Tan(steep * Mathf.Deg2Rad) * climb;
             // The lower of the two, rounded where they are close.
             var close = Mathf.Max(ROUND - Mathf.Abs(ground - height), 0f) / ROUND;
-            return Mathf.Min(ground, height) - 0.25f * ROUND * close * close * Mathf.Clamp01(beyond);
+            height = Mathf.Min(ground, height) - 0.25f * ROUND * close * close * Mathf.Clamp01(beyond);
+
+            // Beside steep water, strong rock is worn into ledges: level steps that run on across the hillside on both sides and die out.
+            var ledge = Mathf.Lerp(a.Ledge, b.Ledge, t);
+            var reach = LEDGE_REACH * (0.4f + 0.6f * ledge) * Mathf.Lerp(0.45f, 1.25f, Noise(wx / 14f, wz / 14f, 671u));
+            var worn = RiverCourse.SmoothStep(0.1f, 0.4f, ledge) * RiverCourse.SmoothStep(0.25f, 0.6f, side.z) * (1f - gorge)
+                * RiverCourse.SmoothStep(EDGE, BANK_HOLD + 1f, beyond) * (1f - RiverCourse.SmoothStep(0.55f * reach, reach, beyond));
+            if (worn <= 0f) return height;
+            var top = Mathf.Lerp(Tread(height, LEDGE_THIN, wx, wz), Tread(height, LEDGE_THICK, wx, wz), RiverCourse.SmoothStep(0.5f, 0.9f, ledge));
+            // The bank still holds the water in.
+            return Mathf.Lerp(height, Mathf.Max(top, Mathf.Min(height, level + 0.3f)), worn);
+        }
+
+        // A height brought down to the top of the ledge it is on. Ledges lie at the same heights on both banks, as beds of rock do, and
+        // only waver a little.
+        private static float Tread(float height, float step, int wx, int wz)
+        {
+            var steps = height / step + 0.35f * (Noise(wx / 12f, wz / 12f, 672u) - 0.5f);
+            var whole = Mathf.Floor(steps);
+            return height + (whole + RiverCourse.SmoothStep(LEDGE_TREAD, 1f, steps - whole) - steps) * step;
         }
 
         // How much of a gorge every point of a course is in or close above, 0..1.
