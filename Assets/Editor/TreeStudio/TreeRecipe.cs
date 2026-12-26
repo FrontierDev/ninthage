@@ -5,11 +5,17 @@ namespace Game.Editor.TreeStudio
 {
     public enum TreeArchetype { RoundBroadleaf, TieredFir, TallPine }
 
+    /// <summary>What has become of a tree. Every species has all four.</summary>
+    public enum TreeForm { Grown, Sapling, Dead, Fallen }
+
     /// <summary>Everything that decides one tree. The same recipe and seed always give the same tree.</summary>
     [Serializable]
     public sealed class TreeRecipe
     {
         public TreeArchetype Archetype = TreeArchetype.RoundBroadleaf;
+        [NonSerialized] public TreeForm Form;   // set by As; a species' own recipe is always that of a grown tree
+        [NonSerialized] public float Broken;    // dead and fallen: the share of the trunk that is left, 1 for all of it
+        [NonSerialized] public bool Uprooted;   // fallen: torn out with its roots, not snapped off above a stump
         public int Seed = 1;
         public float Height = 22f;          // metres, ground to treetop
         public float CrownRadius = 10f;     // metres, widest part of the crown
@@ -45,6 +51,14 @@ namespace Game.Editor.TreeStudio
             ClumpSize *= Mathf.Sqrt(times);
         }
 
+        /// <summary>A copy with roots that reach this many trunk radii.</summary>
+        public TreeRecipe With(float rootReach)
+        {
+            TreeRecipe copy = (TreeRecipe)MemberwiseClone();
+            copy.RootReach = rootReach;
+            return copy;
+        }
+
         // Height, crown radius and bare trunk of each variant against the recipe. One row per tree, repeated with new seeds.
         private static readonly float[,] BROADLEAF_SHAPES = { { 1f, 1f, 1f }, { 0.86f, 1.25f, 0.9f }, { 1.25f, 0.8f, 0.8f }, { 1.1f, 1.02f, 1.5f } };
         private static readonly float[,] FIR_SHAPES = { { 1f, 1f, 1f }, { 0.72f, 1.05f, 0.6f }, { 1.22f, 0.92f, 1.2f }, { 0.95f, 1.35f, 1f } };
@@ -63,6 +77,36 @@ namespace Game.Editor.TreeStudio
             v.Height *= Mathf.LerpUnclamped(1f, shapes[row, 0], variety);
             v.CrownRadius *= Mathf.LerpUnclamped(1f, shapes[row, 1], variety);
             v.TrunkFraction *= Mathf.LerpUnclamped(1f, shapes[row, 2], variety);
+            return v;
+        }
+
+        /// <summary>The recipe of one tree of the set in another form. <paramref name="saplingHeight"/> is in metres.</summary>
+        public TreeRecipe As(TreeForm form, int index, float variety, float saplingHeight)
+        {
+            // A dead tree has the shape of one that is alive.
+            TreeRecipe v = Variant(index, form == TreeForm.Sapling ? 0f : variety);
+            v.Form = form;
+            v.Seed += (int)form * 211;
+            TreeRng rng = new TreeRng(v.Seed * 5 + 3);
+            switch (form)
+            {
+                case TreeForm.Sapling:
+                    bool fir = Archetype == TreeArchetype.TieredFir, pine = Archetype == TreeArchetype.TallPine;
+                    v.Height = saplingHeight * (1f + variety * (index % 3 == 0 ? 0f : index % 3 == 1 ? -0.22f : 0.2f));
+                    v.CrownRadius = v.Height * (fir ? 0.26f : pine ? 0.2f : 0.24f);
+                    v.TrunkRadius = v.Height * 0.011f;
+                    v.TrunkFraction = fir ? 0.12f : pine ? 0.3f : 0.34f;
+                    v.ClumpSize = v.Height * (pine ? 0.075f : 0.09f);
+                    v.RootCount = 0;
+                    break;
+                case TreeForm.Dead:
+                    v.Broken = index % 2 == 0 ? rng.Range(0.88f, 1f) : rng.Range(0.5f, 0.66f);
+                    break;
+                case TreeForm.Fallen:
+                    v.Broken = rng.Range(0.62f, 0.8f);
+                    v.Uprooted = index % 2 == 0;
+                    break;
+            }
             return v;
         }
     }

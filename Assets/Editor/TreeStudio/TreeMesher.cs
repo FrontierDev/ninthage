@@ -17,12 +17,36 @@ namespace Game.Editor.TreeStudio
         public int LimbSides;         // 0 leaves the limbs out
         public bool MainLimbsOnly;    // drops the small limbs but keeps the crown joined to its trunk
 
+        public int Forks;             // of dead wood: how many times a limb is followed as it divides
+
+        /// <summary>The settings of a distance level: 0 near, 1 middle, 2 far.</summary>
+        public static LodSettings Of(TreeForm form, int level)
+        {
+            LodSettings lod = level == 0 ? Near : level == 1 ? Mid : Far;
+            lod.Forks = 2 - level;
+            if (form == TreeForm.Sapling)
+            {
+                lod.CardsPerClump = level == 0 ? 9 : level == 1 ? 5 : 2;
+                lod.CardScale = level == 0 ? 1.7f : level == 1 ? 2.1f : 3f;
+                lod.SolidCores = false;
+                lod.TrunkSides = level == 0 ? 6 : 3;
+                lod.LimbSides = level == 0 ? 4 : 3;
+                lod.BoughSegments = level == 0 ? 2 : 1;
+            }
+            else if (form != TreeForm.Grown)
+            {
+                if (level == 0) lod.LimbSides = 6;
+                if (level == 2) lod.TrunkSides = 6;
+            }
+            return lod;
+        }
+
         public static LodSettings Near => new LodSettings { CardsPerClump = 30, CardScale = 1f, SolidCores = true, BoughSegments = 3, BoughKeep = 1f, TrunkSides = 20, LimbSides = 7, RootSides = 6, RootForks = true };
         public static LodSettings Mid => new LodSettings { CardsPerClump = 11, CardScale = 1.4f, SolidCores = true, BoughSegments = 1, BoughKeep = 0.72f, TrunkSides = 10, LimbSides = 3, RootSides = 3 };
         public static LodSettings Far => new LodSettings { CardsPerClump = 4, CardScale = 2.05f, SolidCores = false, BoughSegments = 1, BoughKeep = 0.34f, TrunkSides = 4, LimbSides = 3, MainLimbsOnly = true };
     }
 
-    internal static class TreeMesher
+    internal static partial class TreeMesher
     {
         // Half a texel in from each tile edge.
         private const float LEAF_U0 = 0.001f, LEAF_U1 = 0.499f, BOUGH_U0 = 0.501f, BOUGH_U1 = 0.999f;
@@ -30,7 +54,8 @@ namespace Game.Editor.TreeStudio
         private static float Wind(TreeSkeleton s, Vector3 p)
         {
             float h = Mathf.Clamp01(p.y / s.Height);
-            return Mathf.Clamp01(h * h * 0.6f + 0.4f * h * Mathf.Sqrt(p.x * p.x + p.z * p.z) / Mathf.Max(0.1f, s.CrownRadii.x));
+            float still = s.Form == TreeForm.Grown ? 1f : s.Form == TreeForm.Sapling ? 0.22f : s.Form == TreeForm.Dead ? 0.3f : 0f;
+            return still * Mathf.Clamp01(h * h * 0.6f + 0.4f * h * Mathf.Sqrt(p.x * p.x + p.z * p.z) / Mathf.Max(0.1f, s.CrownRadii.x));
         }
 
         // ------------------------------------------------------------------ wood
@@ -41,10 +66,12 @@ namespace Game.Editor.TreeStudio
             {
                 Branch b = s.Branches[bi];
                 int sides = bi == 0 ? lod.TrunkSides : lod.LimbSides;   // the trunk is always the first branch
-                if (sides < 3 || (lod.MainLimbsOnly && !b.Main)) continue;
+                if (sides < 3 || (lod.MainLimbsOnly && !b.Main) || (s.Bare && b.Level > lod.Forks)) continue;
                 int first = m.VertexCount, last = b.Points.Count - 1;
                 float run = 0f;
                 int tiles = Mathf.Max(1, Mathf.RoundToInt(b.Radii[0] * 6.283f / 1.6f));
+                // Bark goes once round a thin stem at least, so there it has to be shorter as well.
+                float bark = s.Form == TreeForm.Grown ? 2.4f : 2.4f * Mathf.Clamp(b.Radii[0] * 6.283f / 1.6f, 0.12f, 1f);
                 for (int i = 0; i <= last; i++)
                 {
                     Vector3 along = (b.Points[Mathf.Min(i + 1, last)] - b.Points[Mathf.Max(i - 1, 0)]).normalized;
@@ -61,15 +88,15 @@ namespace Game.Editor.TreeStudio
                             // The trunk swells toward each of its roots.
                             // It dies out before the fork, however short the trunk is.
                             float up = Mathf.Max(0f, b.Points[i].y);
-                            float low = Mathf.Exp(-up / (1.5f * b.Radii[1])) * Mathf.Clamp01(1f - up / b.Points[last].y);
+                            float low = Mathf.Exp(-up / (1.5f * s.TrunkRadius)) * Mathf.Clamp01(1f - up / s.FlareTop);
                             radius *= 1f + low * (0.16f + 0.62f * RootSwell(s, Mathf.Atan2(n.z, n.x)));
                             n = (n + Vector3.up * (low * 0.55f)).normalized;
                         }
                         Vector3 p = b.Points[i] + (side * Mathf.Cos(a) + other * Mathf.Sin(a)) * radius;
                         // R: open sky reaching the bark. Wood inside the crown and right at the ground is in shade.
-                        float open = Mathf.Lerp(1f, 0.4f, Mathf.InverseLerp(s.CrownCenter.y - s.CrownRadii.y, s.CrownCenter.y, p.y))
+                        float open = (s.Bare ? 1f : Mathf.Lerp(1f, 0.4f, Mathf.InverseLerp(s.CrownCenter.y - s.CrownRadii.y, s.CrownCenter.y, p.y)))
                             * Mathf.Lerp(0.5f, 1f, Mathf.Clamp01(p.y / 0.7f));
-                        m.AddVertex(p, n, new Vector2(k / (float)sides * tiles, run / 2.4f), new Vector2(0f, 0f), new Vector4(open, Mathf.Clamp01(p.y / s.Height), Wind(s, b.Points[i]), b.Tone));
+                        m.AddVertex(p, n, new Vector2(k / (float)sides * tiles, run / bark), new Vector2(0f, 0f), new Vector4(open, Mathf.Clamp01(p.y / s.Height), Wind(s, b.Points[i]), b.Tone));
                     }
                 }
                 for (int i = 0; i < last; i++)
@@ -79,7 +106,11 @@ namespace Game.Editor.TreeStudio
                         m.AddTriangle(a, c + 1, a + 1);
                         m.AddTriangle(a, c, c + 1);
                     }
+                if (b.SnappedEnd) AddBreak(m, first + last * (sides + 1), sides, (b.Points[last] - b.Points[last - 1]).normalized, bi + 1);
+                if (b.SnappedStart) AddBreak(m, first, sides, (b.Points[0] - b.Points[1]).normalized, bi + 77);
             }
+            if (s.Uprooted) AddRootPlate(m, s, lod);
+            if (s.Form == TreeForm.Fallen) Lay(m, s);
             return m;
         }
 
@@ -92,7 +123,7 @@ namespace Game.Editor.TreeStudio
                 if (!root.Main) continue;
                 float off = Mathf.Abs(angle - Mathf.Atan2(root.Points[0].z, root.Points[0].x));
                 if (off > Mathf.PI) off = Mathf.Abs(off - 2f * Mathf.PI);
-                most = Mathf.Max(most, Mathf.Exp(-off * off / 0.14f) * Mathf.Clamp01(root.Thickest / (0.4f * s.Branches[0].Radii[1])));
+                most = Mathf.Max(most, Mathf.Exp(-off * off / 0.14f) * Mathf.Clamp01(root.Thickest / (0.4f * s.TrunkRadius)));
             }
             return most;
         }
@@ -105,7 +136,14 @@ namespace Game.Editor.TreeStudio
         {
             const float ARC = 2.2f;   // radians from the top down each side
             TreeMeshData m = new TreeMeshData();
-            float trunk = s.Branches[0].Radii[1];
+            if (s.Form == TreeForm.Fallen) return s.Stump != null ? BuildStump(s.Stump, lod) : m;
+            AddRoots(m, s, lod, ARC);
+            return m;
+        }
+
+        private static void AddRoots(TreeMeshData m, TreeSkeleton s, LodSettings lod, float arc)
+        {
+            float trunk = s.TrunkRadius;
             foreach (Branch b in s.Roots)
             {
                 if (lod.RootSides == 0 || (!b.Main && !lod.RootForks)) continue;
@@ -124,15 +162,15 @@ namespace Game.Editor.TreeStudio
                     float deep = b.Main ? 1f + 0.9f * Mathf.Exp(-Mathf.Max(0f, out1 - trunk) / trunk) : 1f;
                     for (int k = 0; k <= sides; k++)
                     {
-                        float a = Mathf.Lerp(-ARC, ARC, k / (float)sides);
+                        float a = Mathf.Lerp(-arc, arc, k / (float)sides);
                         float knot = 1f + 0.12f * Mathf.Sin(a * 3f + b.Tone * 20f + run * 3f);
                         Vector3 p = b.Points[i] + (side * Mathf.Sin(a) + top * (Mathf.Cos(a) * deep)) * (b.Radii[i] * knot);
                         Vector3 n = (side * (Mathf.Sin(a) * deep) + top * Mathf.Cos(a)).normalized;
                         // Shaded like the trunk where the two meet, so no line shows between them.
-                        n = Vector3.Lerp(n, new Vector3(p.x, 0f, p.z).normalized, 0.7f * Mathf.Clamp01(2.2f - 1.4f * out1 / trunk)).normalized;
+                        if (!s.Uprooted) n = Vector3.Lerp(n, new Vector3(p.x, 0f, p.z).normalized, 0.7f * Mathf.Clamp01(2.2f - 1.4f * out1 / trunk)).normalized;
                         // Darkest in the corner where the root meets the ground.
                         float open = Mathf.Lerp(0.4f, 1f, Mathf.Clamp01(p.y / 0.3f + 0.15f)) * Mathf.Lerp(0.75f, 1f, Mathf.Clamp01(out1 / trunk - 1f));
-                        m.AddVertex(p, n, new Vector2(k / (float)sides * ARC * 2f * girth / 1.6f, run / 2.4f), new Vector2(0f, 0f),
+                        m.AddVertex(p, n, new Vector2(k / (float)sides * arc * 2f * girth / 1.6f, run / 2.4f), new Vector2(0f, 0f),
                             new Vector4(open, 0f, 0f, b.Tone));
                     }
                 }
@@ -144,7 +182,6 @@ namespace Game.Editor.TreeStudio
                         m.AddTriangle(a, c + 1, a + 1);
                     }
             }
-            return m;
         }
 
         // ------------------------------------------------------------------ foliage
@@ -263,6 +300,13 @@ namespace Game.Editor.TreeStudio
         /// <summary>The hidden mesh that casts the tree's shadow: one low ellipsoid per foliage mass plus a thin trunk.</summary>
         public static TreeMeshData BuildShadowProxy(TreeSkeleton s)
         {
+            if (s.Bare)
+            {
+                LodSettings simple = new LodSettings { TrunkSides = 6, LimbSides = 3, Forks = 1 };
+                TreeMeshData wood = BuildWood(s, simple);
+                if (s.Stump != null) wood.Append(BuildStump(s.Stump, simple));
+                return wood;
+            }
             TreeMeshData m = BuildWood(s, new LodSettings { TrunkSides = 4, LimbSides = 0 });
             foreach (Clump c in s.ShadowMasses) AddEllipsoid(m, s, c, 0.86f, TreeRng.Hash01(c.Id), false);
             return m;

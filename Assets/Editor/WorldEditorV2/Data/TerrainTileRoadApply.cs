@@ -33,7 +33,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const string STONE_MATERIAL_PATH = "Assets/Materials/mat_road_stone.mat";
         private const string STONE_SHADER = "Ninth Age/Road Stone";
         // Raise this with every change to how roads shape, paint or build a tile: the next Apply then builds them all.
-        internal const int BUILD = 5;
+        internal const int BUILD = 6;
 
         private const int R = TerrainChunkExport.HEIGHTMAP_RESOLUTION;
         private const int CHUNK = TerrainChunkExport.CHUNK_METRES;

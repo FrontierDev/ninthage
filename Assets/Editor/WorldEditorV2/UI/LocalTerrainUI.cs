@@ -292,7 +292,7 @@ namespace Game.Editor.WorldEditorV2.UI
             => style.borderTopLeftRadius = style.borderTopRightRadius = style.borderBottomLeftRadius = style.borderBottomRightRadius = radius;
 
         // Every label column in a panel has the same width.
-        private static void Name(VisualElement label)
+        internal static void Name(VisualElement label)
         {
             label.style.width = label.style.minWidth = LABEL_WIDTH;
             label.style.flexShrink = 0f;

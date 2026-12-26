@@ -1,0 +1,82 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.UIElements;
+using Object = UnityEngine.Object;
+
+namespace Game.Editor.TreeStudio
+{
+    internal enum SceneLayout { Row, Groups }
+
+    /// <summary>What a kind made to be looked at: things standing at the origin, and the meshes and materials they use.</summary>
+    internal sealed class StudioModels
+    {
+        internal readonly List<GameObject> Things = new();
+        internal readonly List<Object> Assets = new();   // not saved anywhere, so they go with the things
+
+        internal void Destroy()
+        {
+            foreach (var thing in Things)
+                if (thing != null) Object.DestroyImmediate(thing);
+            foreach (var asset in Assets)
+                if (asset != null) Object.DestroyImmediate(asset);
+            Things.Clear();
+            Assets.Clear();
+        }
+    }
+
+    /// <summary>
+    /// One kind of thing the studio makes, such as trees. The window has the library, the view and the buttons; a kind says what is
+    /// in the library, builds the models and lays out the settings. To add a kind, write one of these and name it in the window's
+    /// list.
+    /// </summary>
+    internal abstract class StudioKind
+    {
+        /// <summary>The heading in the library.</summary>
+        internal abstract string Title { get; }
+
+        /// <summary>What one entry of the library is called, in small letters.</summary>
+        internal abstract string Noun { get; }
+
+        /// <summary>The tabs over the view: the forms every entry of this kind has.</summary>
+        internal abstract IReadOnlyList<string> Forms { get; }
+
+        /// <summary>The library's entries, by name.</summary>
+        internal abstract IReadOnlyList<ScriptableObject> Items { get; }
+
+        /// <summary>Reads the entries from the project again.</summary>
+        internal abstract void Find();
+
+        /// <summary>Makes the entries to start from, when there are none.</summary>
+        internal abstract void AddStarters();
+
+        /// <summary>Makes a new entry from one that exists, and returns it.</summary>
+        internal abstract ScriptableObject Duplicate(ScriptableObject item);
+
+        /// <summary>The colour that stands for an entry in the library.</summary>
+        internal abstract Color Swatch(ScriptableObject item);
+
+        /// <summary>How many different models an entry has in a form.</summary>
+        internal abstract int Count(ScriptableObject item, int form);
+
+        /// <summary>Lays out the settings of one form of an entry.</summary>
+        internal abstract void BuildSettings(VisualElement panel, ScriptableObject item, int form, StudioFields fields);
+
+        /// <summary>Builds every model of one form of an entry, or says in <paramref name="problem"/> why it can't.</summary>
+        internal abstract StudioModels BuildModels(ScriptableObject item, int form, out string problem);
+
+        /// <summary>Gives models that are shown the entry's colours as they are now.</summary>
+        internal abstract void Recolour(ScriptableObject item);
+
+        /// <summary>Stands models on the ground of the open scene. Returns what went wrong, or null.</summary>
+        internal abstract string ShowInScene(ScriptableObject item, SceneLayout layout, Vector3 spot);
+
+        internal abstract void ClearScene();
+
+        /// <summary>Whether an entry's prefabs are missing or older than its settings.</summary>
+        internal abstract bool NeedsSaving(ScriptableObject item);
+
+        /// <summary>Writes an entry's prefabs. Returns their folder, or null with what went wrong.</summary>
+        internal abstract string Save(ScriptableObject item, out string problem);
+    }
+}

@@ -15,6 +15,7 @@ namespace Game.Editor.TreeStudio
     [Serializable]
     public sealed class TreeRootLayout
     {
+        public string Tree;            // the name of its prefab
         public TreeRootPath[] Roots;
     }
 
@@ -24,14 +25,49 @@ namespace Game.Editor.TreeStudio
         private const int FORMAT = 1;            // 0: the first trees, which were half as tall as they should be beside the player
         private const float OLD_ROOT_REACH = 6f, ROOT_REACH = 4.5f;
 
+        private static readonly Color DEAD_DARK = new Color32(66, 60, 53, 255), DEAD_LIGHT = new Color32(136, 126, 112, 255);
+
         [SerializeField, HideInInspector] private int _format;
         public TreeRecipe Recipe = new();
         [Range(1, 8)] public int Variants = 4;
         [Range(0f, 1.5f)] public float Variety = 1f;
+        [Range(0, 6)] public int Saplings = 3, Dead = 2, Fallen = 2;      // how many of each; Variants is the number of grown trees
+        [Range(0.5f, 5f)] public float SaplingHeight = 2f;                // about as tall as the player
         public Color LeafDark, LeafMid, LeafLight, LeafTip;
         public Color BarkDark, BarkLight;
+        public Color DeadBarkDark = DEAD_DARK, DeadBarkLight = DEAD_LIGHT;
         [Range(0f, 1f)] public float Wind = 0.35f;
-        [HideInInspector] public TreeRootLayout[] RootLayouts = Array.Empty<TreeRootLayout>();   // one for each saved tree, written with the prefabs
+        [SerializeField, HideInInspector] private string _savedAs = "";   // the settings its prefabs were written with
+        [HideInInspector] public TreeRootLayout[] RootLayouts = Array.Empty<TreeRootLayout>();   // one for each saved tree that has roots in the ground, grown trees first
+
+        /// <summary>Whether the prefabs are missing, or older than the settings or the generator.</summary>
+        public bool NeedsSaving => _savedAs != Settings();
+
+        /// <summary>Notes that the prefabs were written with the settings as they are now.</summary>
+        public void MarkSaved() => _savedAs = Settings();
+
+        /// <summary>For a copy, which has no prefabs of its own yet.</summary>
+        public void ForgetPrefabs()
+        {
+            _savedAs = "";
+            RootLayouts = Array.Empty<TreeRootLayout>();
+        }
+
+        // Everything the prefabs depend on.
+        private string Settings() => Hash128.Compute(string.Join("|", TreeBaker.BUILD, JsonUtility.ToJson(Recipe), Variants, Saplings, Dead, Fallen, new Vector3(Variety, SaplingHeight, Wind).ToString("F4"),
+            LeafDark, LeafMid, LeafLight, LeafTip, BarkDark, BarkLight, DeadBarkDark, DeadBarkLight)).ToString();
+
+        /// <summary>How many different trees the species has in a form.</summary>
+        public int Count(TreeForm form) => form switch
+        {
+            TreeForm.Sapling => Saplings,
+            TreeForm.Dead => Dead,
+            TreeForm.Fallen => Fallen,
+            _ => Variants
+        };
+
+        /// <summary>The recipe of one tree of the species.</summary>
+        public TreeRecipe Tree(TreeForm form, int index) => Recipe.As(form, index, Variety, SaplingHeight);
 
         /// <summary>Sets everything to the starting values of a type.</summary>
         public void SetType(TreeArchetype type)
@@ -54,6 +90,8 @@ namespace Game.Editor.TreeStudio
         /// <summary>Sets only the colours to the starting values of a type. They are muted to sit with the terrain's grass and rock.</summary>
         public void SetColours(TreeArchetype type)
         {
+            DeadBarkDark = DEAD_DARK;
+            DeadBarkLight = DEAD_LIGHT;
             switch (type)
             {
                 case TreeArchetype.TieredFir:

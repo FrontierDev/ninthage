@@ -29,6 +29,28 @@ uint2 NARoadStoneMaterials(float2 centreLocal, float centreY)
     return uint2(rock, soil);
 }
 
+// The rock of a hewn cut, drawn like the rock of the cliffs: the local rock's own material at its own size, lying as it lies in the
+// hillside, and never repeating visibly. albedo, normal, smoothness, occlusion and metallic come back.
+NATerrainLayer NARoadHewnRock(uint id, float3 positionWS, float3 n)
+{
+    float3 absolutePosition = positionWS + _NAWorldOffset.xyz;
+    float cameraDistance = distance(positionWS, GetCameraPositionWS());
+    NAProjectionSetup setup;
+    setup.dpdx = ddx(positionWS);
+    setup.dpdy = ddy(positionWS);
+    setup.sideIsX = abs(n.x) > abs(n.z);
+    setup.sideWeight = 1.0 - smoothstep(NA_SIDE_COS_FULL, NA_SIDE_COS_NONE, abs(n.y));
+    setup.far = smoothstep(NA_FAR_START_METRES, NA_FAR_END_METRES, cameraDistance);
+    setup.stochastic = 1.0 - smoothstep(NA_STOCHASTIC_START_METRES, NA_STOCHASTIC_END_METRES, cameraDistance);
+    setup.topPatch = NAGetStochasticPatch(absolutePosition.xz);
+    setup.sidePatch = NAGetStochasticPatch(setup.sideIsX ? absolutePosition.zy : absolutePosition.xy);
+    NATerrainLayer rock = NASampleTerrainLayer(id, positionWS, absolutePosition.xz, n, setup, true);
+    float mottling = NARuleValueNoise(absolutePosition.xz / NA_MACRO_LARGE_METRES, 601u) * NA_MACRO_LARGE_WEIGHT
+        + NARuleValueNoise(absolutePosition.xz / NA_MACRO_MEDIUM_METRES, 602u) * (1.0 - NA_MACRO_LARGE_WEIGHT);
+    rock.albedo *= lerp(NA_MACRO_DARKEST, NA_MACRO_LIGHTEST, mottling);
+    return rock;
+}
+
 // materials: from NARoadStoneMaterials; local: metres from the stone's middle, along the world's axes; n: its mesh normal;
 // above: metres above the ground; own: a number 0..1 of the stone's own.
 NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, float3 local, float3 n, float above, float own)
@@ -65,6 +87,15 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
     normal.xz = mul(normal.xz, way);   // turned back
     float smoothness = dot(w, float3(nsX.b, nsY.b, nsZ.b));
     float occlusion = dot(w, float3(nsX.a, nsY.a, nsZ.a));
+    [branch]
+    if (hewn)
+    {
+        NATerrainLayer rock = NARoadHewnRock(id, positionWS, n);
+        ah = float4(rock.albedo, rock.height);
+        normal = rock.normalWS;
+        smoothness = rock.smoothness;
+        occlusion = rock.occlusion;
+    }
 
     // Metres across the side of the stone that is looked at, for marks on it: what depended on x and z alone would run down a
     // steep side in stripes.
@@ -89,15 +120,18 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
             0.7 * NARoadNoise(q + float2(0.0, STEP), 0.13, 1801u) + 0.3 * NARoadNoise(q + float2(0.0, STEP), 0.05, 1802u)) - here;
         normal = normalize(normal - pitted * 0.016 / STEP * (rise.x * across + rise.y * up));
 
-        // The furrows of the pick, slanting one way in one row and another in the next, and worn away in places.
-        if (hewn && size.y < 0.6)
+        // Strokes of the pick: short furrows here and there, slanting one way in one row and another in the next. Only close by, where
+        // they are wider than a pixel.
+        float close = 1.0 - smoothstep(3.0, 11.0, distance(positionWS, GetCameraPositionWS()));
+        if (hewn && size.y < 0.6 && close > 0.0)
         {
-            float row = floor(q.y / NA_STONE_STROKE_ROW + 0.35 * NARoadNoise(q, 0.9, 1805u));
-            float slant = (NARuleHash01((uint)(int)row + 1806u) - 0.5) * 1.3;
-            float furrow = (q.x + slant * q.y + 0.03 * NARoadNoise(q, 0.2, 1807u)) * 6.2831853 / NA_STONE_STROKE;
-            float left = NARuleSS(0.42, 0.78, NARoadNoise(q, 1.7, 1808u)) * pitted;
-            normal = normalize(normal + pitted * left * NA_STONE_STROKE_SLOPE * cos(furrow) * across);
-            occlusion *= 1.0 - 0.25 * pitted * left * (0.5 - 0.5 * sin(furrow));
+            float row = floor(q.y / NA_STONE_STROKE_ROW + 0.8 * NARoadNoise(q, 0.6, 1805u));
+            float slant = (NARuleHash01((uint)(int)row + 1806u) - 0.5) * 1.6;
+            float furrow = (q.x + slant * q.y + 0.09 * NARoadNoise(q, 0.25, 1807u)) / NA_STONE_STROKE;
+            float struck = step(0.55, NARuleLattice(int2((int)floor(furrow), (int)row), 1809u));
+            float left = close * struck * NARuleSS(0.4, 0.7, NARoadNoise(q, 0.8, 1808u));
+            normal = normalize(normal + left * NA_STONE_STROKE_SLOPE * sin(frac(furrow) * 6.2831853) * across);
+            occlusion *= 1.0 - 0.25 * left * sin(frac(furrow) * 3.14159265);
         }
     }
 
@@ -121,11 +155,20 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
     float ragged = above + 0.03 * (NARoadNoise(absoluteXZ, 0.09, 1803u) - 0.5) + 0.03 * (NARoadNoise(absoluteXZ, 0.3, 1804u) - 0.5);
     float low = NARoadFall(NA_STONE_SOIL_FULL, NA_STONE_SOIL_FROM, ragged);
     float3 albedo = ah.rgb;
-    NARoadStoneWear(mark, own, low, green, rubbed, soil, albedo, smoothness);
+    if (hewn)
+    {
+        // It keeps the rock's own colour. Only soil against its foot and crest, and moss beside an overgrown road.
+        float patches = 0.65 * NARoadNoise(mark, 0.55, 1793u) + 0.35 * NARoadNoise(mark, 0.13, 1794u);
+        float moss = green * NARuleSS(0.88 - 0.32 * green - 0.3 * low, 0.98 - 0.32 * green - 0.3 * low, patches);
+        albedo = lerp(albedo, soil, 0.6 * low);
+        albedo = lerp(albedo, float3(0.072, 0.082, 0.026) * lerp(0.6, 1.4, patches), 0.75 * moss);
+        smoothness *= 1.0 - 0.7 * max(moss, 0.6 * low);
+    }
+    else NARoadStoneWear(mark, own, low, green, rubbed, soil, albedo, smoothness);
     float buried = NARoadFall(-0.004, 0.012, ragged);
     albedo = lerp(albedo, soil, buried);
     smoothness *= 1.0 - 0.7 * buried;
-    occlusion *= lerp(NA_STONE_SOIL_AO, 1.0, smoothstep(-0.01, 0.045, above));
+    if (!hewn || size.y < 0.4) occlusion *= lerp(NA_STONE_SOIL_AO, 1.0, smoothstep(-0.01, 0.045, above));   // the soil on a hewn crest lies open
 
     surface.albedo = (half3)albedo;
     surface.normalWS = (half3)normal;

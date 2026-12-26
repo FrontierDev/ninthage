@@ -30,6 +30,13 @@ namespace Game.Editor.TreeStudio
 
         public void AddQuad(int a, int b, int c, int d) { AddTriangle(a, b, c); AddTriangle(a, c, d); }
 
+        public void Append(TreeMeshData other)
+        {
+            int first = VertexCount;
+            Positions.AddRange(other.Positions); Normals.AddRange(other.Normals); Uv0.AddRange(other.Uv0); Uv1.AddRange(other.Uv1); Colors.AddRange(other.Colors);
+            foreach (int index in other.Indices) Indices.Add(first + index);
+        }
+
         /// <summary>Bytes the mesh takes once packed: float3 position, 10-10-10-2 normal, half2 uv0, half2 uv1, 4 byte colour, 16-bit indices.</summary>
         public int PackedBytes() => VertexCount * (12 + 4 + 4 + 4 + 4) + Indices.Count * (VertexCount < 65536 ? 2 : 4);
     }

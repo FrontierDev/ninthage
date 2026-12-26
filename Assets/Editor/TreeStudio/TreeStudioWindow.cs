@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using Game.Editor.WorldEditorV2.UI;
 using UnityEditor;
@@ -9,26 +8,38 @@ using UnityEngine.UIElements;
 namespace Game.Editor.TreeStudio
 {
     /// <summary>
-    /// Shapes the game's trees. The trees stand on the ground of the open scene while they are edited, and Save writes them as
-    /// prefabs.
+    /// Makes what grows and lies about in the world. On the left is the library, in the middle a view of what is selected, on the
+    /// right its settings. Each kind of thing is a <see cref="StudioKind"/>.
     /// </summary>
     internal sealed class TreeStudioWindow : EditorWindow
     {
         private const string TITLE = "Tree Studio";
-        private const string SPECIES_FOLDER = "Assets/Editor/TreeStudio/Species";
-        private const float MAX_HEIGHT = 60f;        // metres
-        private const long REBUILD_DELAY_MS = 120;   // a dragged slider rebuilds the trees at most this often
+        private const float WIDE = 780f;                 // pixels from which the three parts lie beside each other
+        private const float LIBRARY_WIDTH = 190f, SETTINGS_WIDTH = 330f;
+        private const float LIBRARY_HEIGHT = 128f, VIEW_HEIGHT = 280f;   // when they lie below each other
+        private const long VIEW_DELAY_MS = 80;           // a dragged slider rebuilds the models at most this often
+        private const long SCENE_DELAY_MS = 400;         // and those in the scene once it rests
+        private static readonly string[] LEVELS = { "Near", "Middle", "Far" };
 
-        [SerializeField] private TreeSpecies _selected;
-        [SerializeField] private bool _shown;
-        [SerializeField] private TreePreviewLayout _layout;
+        [SerializeField] private ScriptableObject _selected;
+        [SerializeField] private int _form;
+        [SerializeField] private int _model = StudioViewport.ALL;
+        [SerializeField] private int _level;
+        [SerializeField] private bool _wind;
+        [SerializeField] private bool _inScene;
+        [SerializeField] private SceneLayout _layout;
         [SerializeField] private Vector3 _spot;
 
-        private readonly TreePreview _preview = new();
-        private readonly List<TreeSpecies> _all = new();
-        private readonly List<Action> _syncs = new();
-        private IVisualElementScheduledItem _rebuild;
-        private Label _message;
+        private readonly StudioKind[] _kinds = { new TreeKind() };   // bushes, flowers, logs and boulders come here
+        private readonly StudioFields _fields = new();
+        private readonly List<System.Action> _rows = new();          // show the library's lines again
+        private StudioKind _kind;                                    // the kind of what is selected
+        private StudioViewport _view;
+        private VisualElement _body, _library, _middle, _side, _forms, _bar, _settings, _dot;
+        private ScrollView _list;
+        private Label _message, _facts, _state;
+        private Button _saveAll, _clear;
+        private IVisualElementScheduledItem _viewLater, _sceneLater;
 
         [MenuItem("Tools/Tree Studio")]
         private static void OpenWindow() => GetWindow<TreeStudioWindow>(TITLE);
@@ -37,276 +48,387 @@ namespace Game.Editor.TreeStudio
 
         private void OnEnable()
         {
-            minSize = new Vector2(340f, 400f);
+            minSize = new Vector2(360f, 600f);
             Undo.undoRedoPerformed += OnUndo;
+            _fields.ShapeChanged += OnShapeChanged;
+            _fields.LookChanged += OnLookChanged;
         }
 
-        // Also runs before scripts reload. CreateGUI then shows the preview again.
+        // Also runs before scripts reload. CreateGUI then shows everything again.
         private void OnDisable()
         {
             Undo.undoRedoPerformed -= OnUndo;
-            _preview.Clear();
+            _fields.ShapeChanged -= OnShapeChanged;
+            _fields.LookChanged -= OnLookChanged;
+            _view?.Dispose();
+            _view = null;
+            foreach (var kind in _kinds) kind.ClearScene();
         }
 
         private void CreateGUI()
         {
-            FindSpecies();
-            Build();
-            if (_shown && _selected != null) Rebuild();
+            BuildFrame();
+            foreach (var kind in _kinds) kind.Find();
+            Select(_selected);
+            if (_inScene && _selected != null) ShowInScene();
         }
 
         private void OnUndo()
         {
-            foreach (var sync in _syncs) sync();
-            QueueRebuild();
+            if (_selected == null || _view == null) return;
+            _fields.Sync();
+            OnShapeChanged();
         }
 
-        #endregion
-
-        #region Species
-
-        private void FindSpecies()
+        // Entries may have been added, renamed or deleted in the Project window.
+        private void OnProjectChange()
         {
-            _all.Clear();
-            foreach (var guid in AssetDatabase.FindAssets($"t:{nameof(TreeSpecies)}"))
+            if (_view == null) return;
+            var before = Names();
+            foreach (var kind in _kinds) kind.Find();
+            if (Names() != before) Select(_selected);
+        }
+
+        private string Names()
+        {
+            var names = "";
+            foreach (var kind in _kinds)
+                foreach (var item in kind.Items) names += item != null ? $"{item.GetInstanceID()} {item.name}\n" : "gone\n";
+            return names;
+        }
+
+        private void OnShapeChanged()
+        {
+            _viewLater?.Pause();
+            _viewLater = rootVisualElement.schedule.Execute(ShowModels).StartingIn(VIEW_DELAY_MS);
+            if (_inScene)
             {
-                var species = AssetDatabase.LoadAssetAtPath<TreeSpecies>(AssetDatabase.GUIDToAssetPath(guid));
-                if (species.Upgrade())
-                {
-                    EditorUtility.SetDirty(species);
-                    AssetDatabase.SaveAssetIfDirty(species);
-                }
-                _all.Add(species);
+                _sceneLater?.Pause();
+                _sceneLater = rootVisualElement.schedule.Execute(ShowInScene).StartingIn(SCENE_DELAY_MS);
             }
-            _all.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
-            if (!_all.Contains(_selected)) _selected = _all.Count > 0 ? _all[0] : null;
+            SyncState();
         }
 
-        private void AddStarters()
+        private void OnLookChanged()
         {
-            AddSpecies("Broadleaf", TreeArchetype.RoundBroadleaf);
-            AddSpecies("Fir", TreeArchetype.TieredFir);
-            AddSpecies("Pine", TreeArchetype.TallPine);
-            AssetDatabase.SaveAssets();
-            FindSpecies();
-            Build();
-        }
-
-        private static TreeSpecies AddSpecies(string name, TreeArchetype type)
-        {
-            System.IO.Directory.CreateDirectory(SPECIES_FOLDER);
-            AssetDatabase.Refresh();
-            var species = CreateInstance<TreeSpecies>();
-            species.SetType(type);
-            AssetDatabase.CreateAsset(species, AssetDatabase.GenerateUniqueAssetPath($"{SPECIES_FOLDER}/{name}.asset"));
-            return species;
-        }
-
-        // A copy of the selected species under a new name, to make a second kind from.
-        private void Duplicate()
-        {
-            var copy = AddSpecies(_selected.name, _selected.Recipe.Archetype);
-            var name = copy.name;
-            EditorUtility.CopySerialized(_selected, copy);
-            copy.name = name;
-            copy.Recipe.Seed += 500;
-            EditorUtility.SetDirty(copy);
-            AssetDatabase.SaveAssets();
-            FindSpecies();
-            Select(copy);
-        }
-
-        private void Select(TreeSpecies species)
-        {
-            _selected = species;
-            Build();
-            if (_shown) Rebuild();
-        }
-
-        private void Edit(Action change)
-        {
-            Undo.RecordObject(_selected, "Edit Tree");
-            change();
-            EditorUtility.SetDirty(_selected);
+            _kind.Recolour(_selected);
+            _view.Repaint();
+            SyncState();
         }
 
         #endregion
 
-        #region Panel
+        #region Frame
 
-        private void Build()
+        private void BuildFrame()
         {
-            _syncs.Clear();
+            _view?.Dispose();
             rootVisualElement.Clear();
-            if (_selected == null)
-            {
-                var card = LocalTerrainUI.Card();
-                card.Add(LocalTerrainUI.Muted("There are no trees yet. This adds a round broadleaf, a tiered fir and a tall pine to start from."));
-                card.Add(LocalTerrainUI.MainButton("Add the starter trees", $"Creates three species in {SPECIES_FOLDER}.", AddStarters));
-                rootVisualElement.Add(card);
-                return;
-            }
-
-            var bar = new Toolbar();
-            bar.style.height = 26f;
-            bar.style.flexShrink = 0f;
-            foreach (var species in _all)
-            {
-                var tab = LocalTerrainUI.Tab(species.name, () => Select(species));
-                LocalTerrainUI.MarkTab(tab, species == _selected);
-                bar.Add(tab);
-            }
-            bar.Add(LocalTerrainUI.Spring());
-            bar.Add(LocalTerrainUI.BarButton("Duplicate", "Makes a new species from the one that is open.", Duplicate));
-            rootVisualElement.Add(bar);
-
-            var panel = new ScrollView();
-            panel.style.flexGrow = 1f;
-            LocalTerrainUI.Pad(panel.contentContainer.style, 8f, 8f);
-            rootVisualElement.Add(panel);
-            BuildPreview(panel);
-            BuildShape(panel);
-            BuildVariety(panel);
-            BuildColours(panel);
-            BuildSave(panel);
+            _body = new VisualElement();
+            _body.style.flexGrow = 1f;
+            LocalTerrainUI.Pad(_body.style, 8f, 8f);
+            _body.Add(BuildLibrary());
+            _body.Add(BuildMiddle());
+            _body.Add(BuildSide());
+            rootVisualElement.Add(_body);
+            _body.RegisterCallback<GeometryChangedEvent>(changed => Arrange(changed.newRect.width >= WIDE));
+            Arrange(true);
         }
 
-        private void BuildPreview(VisualElement panel)
+        private void Arrange(bool wide)
         {
-            var card = LocalTerrainUI.Card();
-            card.Add(LocalTerrainUI.Heading("In the open scene"));
-            card.Add(LocalTerrainUI.Muted("Trees stand round the middle of the Scene view, on your ground and in your light. They are not part of the scene and are not saved with it."));
-            var row = LocalTerrainUI.Row(true);
-            row.Add(LocalTerrainUI.MainButton("Show side by side", "Every tree of this species in a row.", () => ShowHere(TreePreviewLayout.Row)));
-            row.Add(LocalTerrainUI.MainButton("Show groups", "Loose groups of all your species, with open ground between them.", () => ShowHere(TreePreviewLayout.Groups)));
-            row.Add(LocalTerrainUI.Button("Clear", "Takes the trees away.", ClearPreview));
-            card.Add(row);
+            _body.style.flexDirection = wide ? FlexDirection.Row : FlexDirection.Column;
+            _library.style.width = wide ? new StyleLength(LIBRARY_WIDTH) : new StyleLength(StyleKeyword.Auto);
+            _library.style.height = wide ? new StyleLength(StyleKeyword.Auto) : new StyleLength(LIBRARY_HEIGHT);
+            _library.style.marginRight = wide ? 8f : 0f;
+            _library.style.marginBottom = wide ? 0f : 8f;
+            _middle.style.flexGrow = wide ? 1f : 0f;
+            _middle.style.flexBasis = wide ? new StyleLength(0f) : new StyleLength(StyleKeyword.Auto);
+            _middle.style.height = wide ? new StyleLength(StyleKeyword.Auto) : new StyleLength(VIEW_HEIGHT);
+            _side.style.width = wide ? new StyleLength(SETTINGS_WIDTH) : new StyleLength(StyleKeyword.Auto);
+            _side.style.flexGrow = wide ? 0f : 1f;
+            _side.style.flexBasis = wide ? new StyleLength(StyleKeyword.Auto) : new StyleLength(0f);
+            _side.style.marginLeft = wide ? 8f : 0f;
+            _side.style.marginTop = wide ? 0f : 8f;
+        }
+
+        private VisualElement BuildLibrary()
+        {
+            _library = new VisualElement();
+            _library.style.flexShrink = 0f;
+            _list = LocalTerrainUI.Well();
+            _list.style.flexGrow = 1f;
+            _library.Add(_list);
+            var buttons = LocalTerrainUI.Row();
+            buttons.style.marginTop = 4f;
+            buttons.Add(LocalTerrainUI.Button("Duplicate", "Makes a new entry from the one that is selected.", () =>
+            {
+                if (_selected != null) Select(_kind.Duplicate(_selected));
+            }));
+            _saveAll = LocalTerrainUI.Button("Save all", "Writes the prefabs of every entry that has changed since they were last saved.", SaveAll);
+            buttons.Add(_saveAll);
+            _library.Add(buttons);
+            return _library;
+        }
+
+        private VisualElement BuildMiddle()
+        {
+            _middle = new VisualElement();
+            _middle.style.flexShrink = 0f;
+            _forms = new Toolbar();
+            _forms.style.height = 26f;
+            _forms.style.flexShrink = 0f;
+            _middle.Add(_forms);
+            _view = new StudioViewport();
+            _view.style.flexGrow = 1f;
+            _view.style.flexBasis = 0f;
+            _view.tooltip = "Drag to turn, scroll to come closer, drag with the right button to move, double-click to go back. The figure is 2 m tall, like the player.";
+            _middle.Add(_view);
+            _bar = new Toolbar();
+            _bar.style.height = 24f;
+            _bar.style.flexShrink = 0f;
+            _middle.Add(_bar);
+
+            var scene = LocalTerrainUI.Row(true);
+            scene.style.marginTop = 4f;
+            var where = LocalTerrainUI.Muted("In the open scene:");
+            where.style.marginRight = 6f;
+            scene.Add(where);
+            scene.Add(LocalTerrainUI.Button("Side by side", "Stands every form of what is selected round the middle of the Scene view, on your ground and in your light. It is not saved with the scene.", () => ShowHere(SceneLayout.Row)));
+            scene.Add(LocalTerrainUI.Button("Groups", "Stands loose groups of everything of this kind there, with open ground between them.", () => ShowHere(SceneLayout.Groups)));
+            _clear = LocalTerrainUI.Button("Clear", "Takes them away again.", ClearScene);
+            scene.Add(_clear);
+            _facts = LocalTerrainUI.Muted("");
+            scene.Add(LocalTerrainUI.Spring());
+            scene.Add(_facts);
+            _middle.Add(scene);
             _message = LocalTerrainUI.Muted("");
             _message.style.color = LocalTerrainUI.WarningColour;
-            LocalTerrainUI.Show(_message, false);
-            card.Add(_message);
-            panel.Add(card);
+            _middle.Add(_message);
+            Say(null);
+            return _middle;
         }
 
-        private void BuildShape(VisualElement panel)
+        private VisualElement BuildSide()
         {
-            var section = LocalTerrainUI.Section("Shape");
-            var type = _selected.Recipe.Archetype;
-            var normal = TreeRecipe.Preset(type, 0);
-            _syncs.Add(LocalTerrainUI.Slider(section, "Whole tree", "Makes the whole tree bigger or smaller in the same proportions. The number is its height in metres; the player is 2 m tall.", 4f, MAX_HEIGHT, normal.Height, () => _selected.Recipe.Height, value =>
-            {
-                Edit(() => _selected.Recipe.Resize(Mathf.Max(1f, value) / _selected.Recipe.Height));
-                foreach (var sync in _syncs) sync();
-                QueueRebuild();
-            }));
-            Shape(section, "Height", "Metres from the ground to the top. Stretches the tree without widening it.", 4f, MAX_HEIGHT, normal.Height, r => r.Height, (r, v) => r.Height = v);
-            Shape(section, "Crown radius", "Metres from the trunk to the widest part of the crown.", 1f, 20f, normal.CrownRadius, r => r.CrownRadius, (r, v) => r.CrownRadius = v);
-            Shape(section, "Trunk radius", "Metres, above the roots.", 0.1f, 4f, normal.TrunkRadius, r => r.TrunkRadius, (r, v) => r.TrunkRadius = v);
-            Shape(section, "Roots", "How many main roots leave the trunk. Each one forks once or twice.", 0f, 12f, normal.RootCount, r => r.RootCount, (r, v) => r.RootCount = Mathf.RoundToInt(v));
-            Shape(section, "Root reach", "How far the longest roots run, in trunk radii.", 2f, 10f, normal.RootReach, r => r.RootReach, (r, v) => r.RootReach = v);
-            Shape(section, "Bare trunk", "Share of the height below the crown. Raise it to see under the tree, lower it to block sight.", 0.02f, 0.7f, normal.TrunkFraction, r => r.TrunkFraction, (r, v) => r.TrunkFraction = v);
-            if (type != TreeArchetype.TieredFir)
-                Shape(section, "Clump size", "Metres, the radius of one mass of leaves.", 0.6f, 5f, normal.ClumpSize, r => r.ClumpSize, (r, v) => r.ClumpSize = v);
-            Shape(section, "Density", "How many masses of leaves or boughs there are.", 0.5f, 1.5f, normal.Density, r => r.Density, (r, v) => r.Density = v);
-            panel.Add(section);
-        }
+            _side = new VisualElement();
+            _side.style.flexShrink = 0f;
+            var scroll = new ScrollView();
+            scroll.style.flexGrow = 1f;
+            scroll.style.flexBasis = 0f;
+            _settings = scroll.contentContainer;
+            _settings.style.paddingRight = 6f;
+            _side.Add(scroll);
 
-        private void Shape(VisualElement parent, string label, string tooltip, float from, float to, float normal, Func<TreeRecipe, float> get, Action<TreeRecipe, float> set) =>
-            _syncs.Add(LocalTerrainUI.Slider(parent, label, tooltip, from, to, normal, () => get(_selected.Recipe), value =>
-            {
-                Edit(() => set(_selected.Recipe, value));
-                foreach (var sync in _syncs) sync();
-                QueueRebuild();
-            }));
-
-        private void BuildVariety(VisualElement panel)
-        {
-            var section = LocalTerrainUI.Section("Variety");
-            var count = new SliderInt("Trees", 1, 8) { showInputField = true, tooltip = "How many different trees this species has. Each one costs memory; turn and size add more variety for free." };
-            count.style.marginLeft = 0f;
-            count.RegisterValueChangedCallback(changed =>
-            {
-                Edit(() => _selected.Variants = Mathf.Clamp(changed.newValue, 1, 8));
-                QueueRebuild();
-            });
-            section.Add(count);
-            void SyncCount() => count.SetValueWithoutNotify(_selected.Variants);
-            SyncCount();
-            _syncs.Add(SyncCount);
-            _syncs.Add(LocalTerrainUI.Slider(section, "Difference", "How far the trees differ in height, spread and bare trunk.", 0f, 1.5f, 1f, () => _selected.Variety, value =>
-            {
-                Edit(() => _selected.Variety = value);
-                QueueRebuild();
-            }));
-            section.Add(LocalTerrainUI.Button("Grow others", "Same shape settings, different trees.", () =>
-            {
-                Edit(() => _selected.Recipe.Seed += 1);
-                QueueRebuild();
-            }));
-            panel.Add(section);
-        }
-
-        private void BuildColours(VisualElement panel)
-        {
-            var section = LocalTerrainUI.Section("Colours and wind");
-            Colour(section, "Deep shade", () => _selected.LeafDark, c => _selected.LeafDark = c);
-            Colour(section, "Middle", () => _selected.LeafMid, c => _selected.LeafMid = c);
-            Colour(section, "Light", () => _selected.LeafLight, c => _selected.LeafLight = c);
-            Colour(section, "Sunlit tips", () => _selected.LeafTip, c => _selected.LeafTip = c);
-            Colour(section, "Bark cracks", () => _selected.BarkDark, c => _selected.BarkDark = c);
-            Colour(section, "Bark", () => _selected.BarkLight, c => _selected.BarkLight = c);
-            section.Add(LocalTerrainUI.Button("Reset colours", "Back to the starting colours of this type.", () =>
-            {
-                Edit(() => _selected.SetColours(_selected.Recipe.Archetype));
-                foreach (var sync in _syncs) sync();
-                _preview.Recolour(_selected);
-            }));
-            _syncs.Add(LocalTerrainUI.Slider(section, "Wind", "How strongly the trees sway. Turn on Always Refresh in the Scene view to see it move.", 0f, 1f, 0.35f, () => _selected.Wind, value =>
-            {
-                Edit(() => _selected.Wind = value);
-                _preview.Recolour(_selected);
-            }));
-            panel.Add(section);
-        }
-
-        private void Colour(VisualElement parent, string label, Func<Color> get, Action<Color> set)
-        {
-            var field = new ColorField(label) { showAlpha = false };
-            field.style.marginLeft = 0f;
-            field.RegisterValueChangedCallback(changed =>
-            {
-                Edit(() => set(changed.newValue));
-                _preview.Recolour(_selected);
-            });
-            parent.Add(field);
-            void Sync() => field.SetValueWithoutNotify(get());
-            Sync();
-            _syncs.Add(Sync);
-        }
-
-        private void BuildSave(VisualElement panel)
-        {
-            var section = LocalTerrainUI.Section("Prefabs");
-            section.Add(LocalTerrainUI.Muted($"Written to {TreeBaker.FOLDER}/{_selected.name}. Saving again updates the same prefabs, and every tree already placed from them."));
-            section.Add(LocalTerrainUI.MainButton("Save prefabs", "Saves every tree of this species with its distance levels, shadow mesh and trunk collider.", () =>
-            {
-                var folder = TreeBaker.Save(_selected);
-                if (folder == null)
-                {
-                    Say(TreePreview.SHADERS_MISSING);
-                    return;
-                }
-                if (_shown) Rebuild();
-                EditorGUIUtility.PingObject(AssetDatabase.LoadMainAssetAtPath(folder));
-            }));
-            panel.Add(section);
+            var card = LocalTerrainUI.Card();
+            card.style.marginTop = 8f;
+            var row = LocalTerrainUI.Row();
+            _dot = LocalTerrainUI.Dot(LocalTerrainUI.GoodColour);
+            _state = new Label();
+            _state.style.flexShrink = 1f;
+            _state.style.whiteSpace = WhiteSpace.Normal;
+            row.Add(_dot);
+            row.Add(_state);
+            row.Add(LocalTerrainUI.Spring());
+            var save = LocalTerrainUI.MainButton("Save prefabs", "Writes every form with its distance levels, shadow mesh and colliders. Saving again updates the same prefabs, and everything already placed from them.", () => Save(_kind, _selected, true));
+            save.style.marginRight = 0f;
+            save.style.flexShrink = 0f;
+            row.Add(save);
+            card.Add(row);
+            _side.Add(card);
+            return _side;
         }
 
         #endregion
 
-        #region Preview
+        #region Library
 
-        private void ShowHere(TreePreviewLayout layout)
+        private void Select(ScriptableObject item)
+        {
+            _selected = null;
+            foreach (var kind in _kinds)
+                foreach (var entry in kind.Items)
+                    if (_selected == null || entry == item)
+                    {
+                        _selected = entry;
+                        _kind = kind;
+                    }
+            ListItems();
+            var any = _selected != null;
+            _middle.visible = any;
+            _side.visible = any;
+            if (!any) return;
+            _form = Mathf.Clamp(_form, 0, _kind.Forms.Count - 1);
+            BuildSettings();
+            ShowModels();
+        }
+
+        private void ListItems()
+        {
+            _list.Clear();
+            _rows.Clear();
+            foreach (var kind in _kinds)
+            {
+                var heading = LocalTerrainUI.Heading(kind.Title);
+                LocalTerrainUI.Pad(heading.style, 8f, 6f);
+                _list.Add(heading);
+                foreach (var item in kind.Items) _list.Add(BuildItem(kind, item));
+                if (kind.Items.Count > 0) continue;
+                var empty = LocalTerrainUI.Card();
+                empty.Add(LocalTerrainUI.Muted("Nothing here yet."));
+                empty.Add(LocalTerrainUI.MainButton($"Add starting {kind.Noun}", "Makes the ones to start from.", () =>
+                {
+                    kind.AddStarters();
+                    Select(kind.Items[0]);
+                }));
+                _list.Add(empty);
+            }
+        }
+
+        private VisualElement BuildItem(StudioKind kind, ScriptableObject item)
+        {
+            var row = LocalTerrainUI.Row();
+            row.style.height = 24f;
+            LocalTerrainUI.Pad(row.style, 10f, 0f);
+            row.Add(LocalTerrainUI.Dot(kind.Swatch(item)));
+            var name = new Label(item.name);
+            name.style.flexShrink = 1f;
+            row.Add(name);
+            row.Add(LocalTerrainUI.Spring());
+            var changed = LocalTerrainUI.Muted("Not saved");
+            changed.tooltip = "Its prefabs are missing or older than its settings.";
+            changed.style.color = LocalTerrainUI.WarningColour;
+            row.Add(changed);
+            LocalTerrainUI.Hover(row, () => LocalTerrainUI.RowColour(item == _selected), () => LocalTerrainUI.RowHoverColour(item == _selected));
+            row.RegisterCallback<ClickEvent>(_ => Select(item));
+            void Sync() => LocalTerrainUI.Show(changed, kind.NeedsSaving(item));
+            Sync();
+            _rows.Add(Sync);
+            return row;
+        }
+
+        #endregion
+
+        #region Selection
+
+        // The tabs, the settings and the line under the view, for the form that is open.
+        private void BuildSettings()
+        {
+            _forms.Clear();
+            for (var i = 0; i < _kind.Forms.Count; i++)
+            {
+                var form = i;
+                var tab = LocalTerrainUI.Tab($"{_kind.Forms[i]}  {_kind.Count(_selected, i)}", () =>
+                {
+                    _form = form;
+                    _model = StudioViewport.ALL;
+                    BuildSettings();
+                    ShowModels();
+                });
+                LocalTerrainUI.MarkTab(tab, i == _form);
+                _forms.Add(tab);
+            }
+            _settings.Clear();
+            _fields.Start(_selected);
+            _kind.BuildSettings(_settings, _selected, _form, _fields);
+            SyncState();
+        }
+
+        private void BuildBar()
+        {
+            _bar.Clear();
+            var count = _kind.Count(_selected, _form);
+            if (_model >= count) _model = StudioViewport.ALL;
+            if (count > 1)
+            {
+                AddChoice("All", "All of them side by side.", _model == StudioViewport.ALL, () => _model = StudioViewport.ALL);
+                for (var i = 0; i < count; i++)
+                {
+                    var model = i;
+                    AddChoice($"{i + 1}", "Only this one.", _model == i, () => _model = model);
+                }
+            }
+            _bar.Add(LocalTerrainUI.Spring());
+            AddChoice("Wind", "Lets the wind blow in the view.", _wind, () => _wind = !_wind);
+            for (var i = 0; i < LEVELS.Length; i++)
+            {
+                var level = i;
+                AddChoice(LEVELS[i], "The model that is drawn at this distance, seen close up.", _level == i, () => _level = level);
+            }
+        }
+
+        private void AddChoice(string text, string tooltip, bool on, System.Action choose)
+        {
+            var button = LocalTerrainUI.BarButton(text, tooltip, () =>
+            {
+                choose();
+                SyncView();
+            });
+            LocalTerrainUI.MarkTab(button, on);
+            _bar.Add(button);
+        }
+
+        private void ShowModels()
+        {
+            if (_view == null || _selected == null) return;
+            _view.Show(_kind.BuildModels(_selected, _form, out var problem));
+            Say(problem);
+            for (var i = 0; i < _kind.Forms.Count; i++) ((Button)_forms[i]).text = $"{_kind.Forms[i]}  {_kind.Count(_selected, i)}";
+            SyncView();
+        }
+
+        private void SyncView()
+        {
+            BuildBar();
+            _view.Pick(_model, _level);
+            _view.PlayWind(_wind);
+            _facts.text = _view.Facts();
+        }
+
+        private void SyncState()
+        {
+            foreach (var row in _rows) row();
+            var waiting = _kind.NeedsSaving(_selected);
+            _dot.style.backgroundColor = waiting ? LocalTerrainUI.WarningColour : LocalTerrainUI.GoodColour;
+            _state.text = waiting ? "Prefabs are not up to date" : "Prefabs are up to date";
+            LocalTerrainUI.Show(_clear, _inScene);
+            var others = false;
+            foreach (var kind in _kinds)
+                foreach (var item in kind.Items) others |= item != _selected && kind.NeedsSaving(item);
+            _saveAll.SetEnabled(others);
+        }
+
+        private void Say(string text)
+        {
+            _message.text = text ?? "";
+            LocalTerrainUI.Show(_message, !string.IsNullOrEmpty(text));
+        }
+
+        #endregion
+
+        #region Saving
+
+        private bool Save(StudioKind kind, ScriptableObject item, bool point)
+        {
+            var folder = kind.Save(item, out var problem);
+            Say(problem);
+            if (folder != null && point) EditorGUIUtility.PingObject(AssetDatabase.LoadMainAssetAtPath(folder));
+            SyncState();
+            return folder != null;
+        }
+
+        private void SaveAll()
+        {
+            foreach (var kind in _kinds)
+                foreach (var item in kind.Items)
+                    if (kind.NeedsSaving(item) && !Save(kind, item, false)) return;
+        }
+
+        #endregion
+
+        #region Open scene
+
+        private void ShowHere(SceneLayout layout)
         {
             var view = SceneView.lastActiveSceneView;
             if (view == null)
@@ -316,29 +438,23 @@ namespace Game.Editor.TreeStudio
             }
             _spot = view.pivot;
             _layout = layout;
-            _shown = true;
-            Rebuild();
+            _inScene = true;
+            ShowInScene();
         }
 
-        private void ClearPreview()
+        private void ShowInScene()
         {
-            _shown = false;
-            _preview.Clear();
+            foreach (var kind in _kinds)
+                if (kind != _kind) kind.ClearScene();
+            Say(_kind.ShowInScene(_selected, _layout, _spot));
+            SyncState();
         }
 
-        private void QueueRebuild()
+        private void ClearScene()
         {
-            if (!_shown || _selected == null) return;
-            _rebuild?.Pause();
-            _rebuild = rootVisualElement.schedule.Execute(Rebuild).StartingIn(REBUILD_DELAY_MS);
-        }
-
-        private void Rebuild() => Say(_preview.Show(_selected, _all, _layout, _spot));
-
-        private void Say(string text)
-        {
-            _message.text = text ?? "";
-            LocalTerrainUI.Show(_message, !string.IsNullOrEmpty(text));
+            _inScene = false;
+            _kind.ClearScene();
+            SyncState();
         }
 
         #endregion

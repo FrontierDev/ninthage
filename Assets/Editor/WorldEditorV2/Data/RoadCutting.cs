@@ -6,8 +6,10 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>
     /// The rock beside a road where it was cut into a hillside. Beside a paved road it was hewn: one face that follows the road, as
-    /// high as the hillside was cut, with a narrow bench across it where it is very high. It was split off piece by piece, so it is a
-    /// little uneven. Where the cut grows shallow the face sinks back into the hillside, so it has no open ends.
+    /// high as the hillside was cut, with a narrow bench across it where it is very high. It was split off piece by piece, and every
+    /// piece broke along the beds and cracks of the rock, so its face is a patchwork of rough plates. Its crest has weathered: it is
+    /// broken down unevenly and slopes back to the hillside under a cover of soil. Where the cut grows shallow the face sinks back
+    /// into the hillside, so it has no open ends.
     /// An old road's faces are rougher: edges have broken off and pieces have fallen out. RoadGrade keeps the ground behind them
     /// (<see cref="RoadGrade.HEWN_SLOPE"/>), and where a cut is too shallow the ground covers them. Beside other roads nobody
     /// dressed the rock: where RoadGrade has it stand out of the bank (<see cref="RoadGrade.Rock"/>), broken ends of its tilted beds
@@ -24,18 +26,24 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int MAX_TIERS = 5;
         private const float BENCH_WANDER = 2.6f;        // metres by which the height of a bench changes along the road, following the beds of the rock
         private const float BENCH = 0.55f;              // its width at most; in places there is none
-        private const float MIN_COLUMN = 1.6f, MAX_COLUMN = 5f;           // metres along the road that were split off at a time
+        private const float MIN_COLUMN = 1.2f, MAX_COLUMN = 4f;           // metres along the road that were split off at a time
         private const float MIN_PIECE = 1.1f;           // metres of height of the lowest piece of a column
         private const float MIN_HEIGHT = 0.5f;          // no face where the cut is shallower than this
         private const float LEAN = 0.35f;               // metres along the road that a joint leans for each metre up, at most
         private const float SLANT = 0.22f;              // the same for the split across a column
-        private const float PROUD = 0.16f;              // metres by which one piece stands out from another, on a road in good repair
+        private const float PROUD = 0.07f;              // metres by which one piece stands out from another, on a road in good repair
         private const float BATTER = 0.17f;             // metres a face leans back for each metre up
         private const float RECEDE = 0.7f, RECEDE_HEIGHT = 2.5f;          // metres a face sinks into the hillside where the cut ends, and height of the cut from which it no longer does
         private const float UNEVEN = 0.7f;              // metres by which the face as a whole stands out in some places and lies back in others
-        private const float FACET = 0.24f;              // metres the middle of a piece stands out or lies back, so that it is not one flat plane
-        private const float CREST_RISE = 0.8f;          // metres at most by which the top of a face rises towards the ground behind it
-        private const float RIM = 0.03f;                // width and depth of a piece's broken edge
+        private const float CELL = 0.45f;               // size of the facets a face is made of, in metres
+        private const float PLATE_LONG = 2.1f, PLATE_HIGH = 1.15f;        // size of the plates the rock broke into, along the road and up,
+        private const float PLATE_PROUD = 0.3f;         // metres by which one stands out from another at most,
+        private const float PLATE_TURN = 0.3f;          // and how far each is turned out of the plane of the face, as a slope
+        private const float ROUGH = 0.07f;              // metres of finer unevenness
+        private const float CREST_DROP = 1.4f, CREST_SHARE = 0.42f;       // metres the crest has broken down at most, and as a share of the height of the cut
+        private const int CREST_STEPS = 3;              // facets from there up to the hillside
+        private const float SOFT = 0.45f;               // how much a facet's edges are rounded by the light, 0 = not at all
+        private const float RIM = 0.04f;                // metres a piece's broken edges lie back
         private const float HEWN = 2f;                  // added to a stone's own number to tell the shader that masons dressed it (NA_STONE_HEWN)
         private const float BURIED = 0.6f;              // metres the lowest pieces reach below the ground
         private const float DEEPEST = 3.6f;             // metres a piece reaches back at most, to end inside the ground
@@ -147,6 +155,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private sealed class Face
         {
             private const float SPACING = 0.5f;     // metres along the road between the places where the cut is measured
+            private const float LIP_SLOPE = 1.1f;   // ground steeper than this above the face is still the slope that was cut
             private const int NARROW = 3, EVEN = 5; // places to either side over which its height is held down to the lowest, and then evened out
 
             internal readonly Road Road;
@@ -155,7 +164,7 @@ namespace Game.Editor.WorldEditorV2.Data
             private readonly Func<float, float, float> _ground;
             private readonly IReadOnlyList<RoadBridge> _bridges;
             private readonly uint _seed;
-            private readonly Dictionary<int, float> _measured = new(), _heights = new();
+            private readonly Dictionary<int, float> _measured = new(), _heights = new(), _lips = new();
 
             internal Face(Road road, TerrainTileRoadMesh.Section section, int side, Func<float, float, float> ground, IReadOnlyList<RoadBridge> bridges)
             {
@@ -222,6 +231,60 @@ namespace Game.Editor.WorldEditorV2.Data
                 return height;
             }
 
+            /// <summary>The height of the face itself. From there its broken crest slopes back up to where the hillside was cut (<see cref="Height"/>).</summary>
+            internal float Crest(float s)
+            {
+                var height = Height(s);
+                var broken = 0.6f * TerrainTileDetail.Noise(s / 3.1f, 0.5f, _seed + 3u) + 0.4f * TerrainTileDetail.Noise(s / 1.1f, 0.5f, _seed + 4u);
+                return height - Mathf.Min(CREST_DROP, CREST_SHARE * height) * Mathf.Lerp(0.3f, 1f, broken);
+            }
+
+            /// <summary>Metres behind the foot of the face at which the hillside begins that was not cut: where the steep ground ends.</summary>
+            internal float Rear(float s)
+            {
+                var at = s / SPACING;
+                var i = Mathf.FloorToInt(at);
+                return Mathf.Lerp(Lip(i), Lip(i + 1), at - i);
+            }
+
+            private float Lip(int i)
+            {
+                if (_lips.TryGetValue(i, out var lip)) return lip;
+                var s = Mathf.Clamp(i * SPACING, 0f, Section.Length);
+                lip = Inside(Height(s)) - 0.4f;
+                var end = lip + 3f;
+                while (lip < end && Ground(s, lip + 0.5f) - Ground(s, lip) > 0.5f * LIP_SLOPE) lip += 0.25f;
+                return _lips[i] = lip + 0.2f;
+            }
+
+            /// <summary>Metres behind the foot of the face that are inside the ground behind it, at a height.</summary>
+            internal static float Inside(float up) => RoadGrade.HEWN_BACK + Mathf.Max(0f, up) / RoadGrade.HEWN_SLOPE + 0.4f;
+
+            /// <summary>Metres the rock lies back behind the plane of the face: its plates, and finer unevenness.</summary>
+            internal float Relief(float s, float up)
+            {
+                float x = s / PLATE_LONG, y = up / PLATE_HIGH + 1.5f * TerrainTileDetail.Noise(s / 8f, 0.5f, _seed + 5u);
+                var row = Mathf.FloorToInt(y);
+                float back = 0f, sum = 0f;
+                for (var j = row - 1; j <= row + 1; j++)
+                {
+                    var shift = Hash(j, 60, _seed);
+                    var column = Mathf.FloorToInt(x + shift);
+                    for (var i = column - 1; i <= column + 1; i++)
+                    {
+                        var key = i * 131 + j;
+                        float dx = x + shift - i - 0.15f - 0.7f * Hash(key, 61, _seed), dy = y - j - 0.2f - 0.6f * Hash(key, 62, _seed);
+                        // The nearest plate counts for nearly all, except close to the line where two meet.
+                        var weight = Mathf.Exp(-14f * (dx * dx + dy * dy));
+                        sum += weight;
+                        back += weight * (PLATE_PROUD * (Hash(key, 63, _seed) - 0.5f)
+                            + PLATE_TURN * ((2f * Hash(key, 64, _seed) - 1f) * dx * PLATE_LONG + (2f * Hash(key, 65, _seed) - 0.6f) * dy * PLATE_HIGH));
+                    }
+                }
+                back /= Mathf.Max(1e-9f, sum);
+                return Mathf.Clamp(back, -0.6f * PLATE_PROUD, 0.8f * PLATE_PROUD) + ROUGH * (2f * TerrainTileDetail.Noise(s / 0.7f, up / 0.5f, _seed + 6u) - 1f);
+            }
+
             /// <summary>Where a bench runs, in metres above the road; the lowest is the road's own level.</summary>
             internal float Bench(int number, float s) => number == 0 ? 0f : TIER * number + BENCH_WANDER * (TerrainTileDetail.Noise(s / 11f, 3.7f * number, _seed) - 0.5f);
 
@@ -245,13 +308,13 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var seed = (uint)face.Road.Seed + 300u;
             var worn = face.Road.Disrepair;
-            float height0 = face.Height(s0), height1 = face.Height(s1);
+            float height0 = face.Crest(s0), height1 = face.Crest(s1);
             float foot0 = face.Bench(tier, s0), foot1 = face.Bench(tier, s1);
             float bench0 = face.Bench(tier + 1, s0), bench1 = face.Bench(tier + 1, s1);
             // The top is the next bench, or the edge of the cut, which slopes with the hillside.
             float head0 = Mathf.Max(0f, Mathf.Min(bench0, height0) - foot0), head1 = Mathf.Max(0f, Mathf.Min(bench1, height1) - foot1);
             var tall = 0.5f * (head0 + head1);
-            if (tall < 0.3f || Mathf.Max(height0, height1) < MIN_HEIGHT) return false;
+            if (tall < 0.15f || Mathf.Max(face.Height(s0), face.Height(s1)) < MIN_HEIGHT) return false;
 
             // Split across at one or two places, or not at all.
             // The joints on either side lean, each its own way, and so do the splits across. Neighbours share them.
@@ -269,21 +332,156 @@ namespace Game.Editor.WorldEditorV2.Data
                 var proud = -PROUD * (1f + worn) * Hash(key, 3, seed);
                 // From an old face pieces have split off, mostly at the top.
                 if (Hash(key, 2, seed) < 0.3f * worn * (last ? 1f : 0.4f)) proud += 0.3f;
-                var rough = 0.02f + 0.05f * worn;
                 var under = piece > 0 ? 0.03f : tier > 0 ? 0.5f : BURIED;
                 // Bottom left, bottom right, top right, top left, seen from the road.
                 var ends = new[] { s0 + lean0 * (from0 - 0.5f) * head0, s1 + lean1 * (from1 - 0.5f) * head1, s1 + lean1 * (to1 - 0.5f) * head1, s0 + lean0 * (to0 - 0.5f) * head0 };
                 var up = new[] { foot0 + from0 * head0 - under, foot1 + from1 * head1 - under, foot1 + to1 * head1, foot0 + to0 * head0 };
-                var back = new float[4];
-                for (var i = 0; i < 4; i++)
-                {
-                    if (last && i >= 2) up[i] -= 0.35f * worn * Hash(key, 6 + i, seed) * Hash(key, 10 + i, seed);
-                    back[i] = Mathf.Max(-0.2f, face.Front(ends[i], up[i], tier) + proud + rough * (2f * Hash(key, 14 + i, seed) - 1f));
-                }
-                Piece(part, face.Road, face.Section, face.Side, ends, up, back, face.Base(s0), face.Base(s1), key, tier, min, originY, null, face.Ground, true, last && up[2] >= Mathf.Min(height0, height1) - 1f);
+                Hewn(part, face, tier, ends, up, proud, key, piece > 0 || tier > 0, last, min, originY);
                 (from, from0, from1) = (to, to0, to1);
             }
             return true;
+        }
+
+        // Adds one piece of a hewn face from its four corners, given as metres along the road and above its verge: its broken face, its
+        // two ends, and its top and underside, all back to inside the ground. Where the piece is the last below the edge of the cut its
+        // top is the crest, which slopes back to the hillside.
+        private static void Hewn(RoadStones.Part part, Face face, int tier, float[] ends, float[] up, float proud, int key, bool open, bool last, Vector2 min, float originY)
+        {
+            var seed = (uint)face.Road.Seed + 300u;
+            float s0 = ends[0], s1 = ends[1], mid = 0.5f * (s0 + s1), base0 = face.Base(s0), base1 = face.Base(s1);
+            var mass = Mathf.FloorToInt(mid / MASS + 0.37f * tier);
+            var centre = face.Section.Place(Mathf.Clamp((mass + 0.5f) * MASS, 0f, face.Section.Length), face.Side * Line(face.Road, face.Section, mid)) - min;
+            var own = HEWN + 0.44f + 0.07f * Hash(mass, tier, seed + 1u);
+            Vector3 At(float s, float w, float y)
+            {
+                var p = face.Section.Place(s, face.Side * (Line(face.Road, face.Section, s) + w));
+                return new Vector3(p.x - min.x, Mathf.LerpUnclamped(base0, base1, (s - s0) / (s1 - s0)) + y - originY, p.y - min.y);
+            }
+            // Broken rock is nearly flat between its edges, so triangles do not share normals; they only lean towards the smooth ones. "above" is what the shader takes for the
+            // height over the ground: near 0 there is soil.
+            void Facet(Vector3 a, Vector3 b, Vector3 c, Vector3 towards, float aboveA, float aboveB, float aboveC, Vector3 softA = default, Vector3 softB = default, Vector3 softC = default)
+            {
+                var normal = Vector3.Cross(b - a, c - a);
+                if (normal.sqrMagnitude < 1e-8f) return;
+                normal = normal.normalized;
+                if (Vector3.Dot(normal, towards) < 0f) normal = -normal;
+                var v = part.Vertices.Count;
+                part.Vertices.Add(a); part.Vertices.Add(b); part.Vertices.Add(c);
+                for (var i = 0; i < 3; i++)
+                {
+                    part.Normals.Add((normal + SOFT * (i == 0 ? softA : i == 1 ? softB : softC)).normalized);
+                    part.Centres.Add(centre);
+                    part.States.Add(new Vector2(i == 0 ? aboveA : i == 1 ? aboveB : aboveC, own));
+                }
+                RoadStones.Triangle(part, v, v + 1, v + 2);
+            }
+            void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 towards, bool turned, float aboveA, float aboveB, float aboveC, float aboveD)
+            {
+                if (turned)
+                {
+                    Facet(a, b, d, towards, aboveA, aboveB, aboveD);
+                    Facet(b, c, d, towards, aboveB, aboveC, aboveD);
+                }
+                else
+                {
+                    Facet(a, b, c, towards, aboveA, aboveB, aboveC);
+                    Facet(a, c, d, towards, aboveA, aboveC, aboveD);
+                }
+            }
+
+            Vector2 run = face.Section.Place(s1, 0f) - face.Section.Place(s0, 0f), beside = face.Section.Place(mid, 0f) - face.Section.Place(mid, face.Side);
+            Vector3 alongRoad = new Vector3(run.x, 0f, run.y).normalized, outward = new Vector3(beside.x, 0f, beside.y).normalized;
+
+            // The face, in facets whose corners lie anywhere but in rows.
+            int nx = Mathf.Max(1, Mathf.RoundToInt((s1 - s0) / CELL)), ny = Mathf.Max(1, Mathf.RoundToInt(0.5f * (up[2] + up[3] - up[0] - up[1]) / CELL));
+            float[,] along = new float[nx + 1, ny + 1], height = new float[nx + 1, ny + 1], back = new float[nx + 1, ny + 1];
+            var points = new Vector3[nx + 1, ny + 1];
+            for (var i = 0; i <= nx; i++)
+            for (var j = 0; j <= ny; j++)
+            {
+                var cell = key * 1024 + i * 32 + j;
+                bool endX = i == 0 || i == nx, endY = j == 0 || j == ny;
+                float u = (i + (endX ? 0f : 0.5f * (Hash(cell, 70, seed) - 0.5f))) / nx, v = (j + (endY ? 0f : 0.5f * (Hash(cell, 71, seed) - 0.5f))) / ny;
+                var s = Mathf.Lerp(Mathf.Lerp(ends[0], ends[1], u), Mathf.Lerp(ends[3], ends[2], u), v);
+                // The crest follows the edge of the cut from place to place, not only from corner to corner.
+                var top = last ? Mathf.Lerp(up[3], up[2], u) + Mathf.Min(0f, Mathf.Min(face.Bench(tier + 1, s), face.Crest(s)) - Mathf.Lerp(up[3], up[2], u)) : Mathf.Lerp(up[3], up[2], u);
+                var bottom = Mathf.Lerp(up[0], up[1], u);
+                var y = Mathf.Lerp(bottom, Mathf.Max(bottom + 0.05f, top), v);
+                var w = Mathf.Max(-0.3f, face.Front(s, y, tier) + proud + face.Relief(s, y)) + (endX || endY ? RIM * (0.6f + face.Road.Disrepair) : 0f);
+                (along[i, j], height[i, j], back[i, j], points[i, j]) = (s, y, w, At(s, w, y));
+            }
+            var toRoad = outward + 0.2f * Vector3.up;
+            Vector3 Soft(int i, int j)
+            {
+                var normal = Vector3.Cross(points[Mathf.Min(i + 1, nx), j] - points[Mathf.Max(i - 1, 0), j], points[i, Mathf.Min(j + 1, ny)] - points[i, Mathf.Max(j - 1, 0)]).normalized;
+                return Vector3.Dot(normal, toRoad) < 0f ? -normal : normal;
+            }
+            for (var i = 0; i < nx; i++)
+            for (var j = 0; j < ny; j++)
+            {
+                // Which way a cell is split: at random, so that no direction repeats.
+                int m = i + 1, n = j + 1;
+                if (Hash(key * 1024 + i * 32 + j, 72, seed) < 0.5f)
+                {
+                    Facet(points[i, j], points[m, j], points[i, n], toRoad, height[i, j], height[m, j], height[i, n], Soft(i, j), Soft(m, j), Soft(i, n));
+                    Facet(points[m, j], points[m, n], points[i, n], toRoad, height[m, j], height[m, n], height[i, n], Soft(m, j), Soft(m, n), Soft(i, n));
+                }
+                else
+                {
+                    Facet(points[i, j], points[m, j], points[m, n], toRoad, height[i, j], height[m, j], height[m, n], Soft(i, j), Soft(m, j), Soft(m, n));
+                    Facet(points[i, j], points[m, n], points[i, n], toRoad, height[i, j], height[m, n], height[i, n], Soft(i, j), Soft(m, n), Soft(i, n));
+                }
+            }
+
+            // Its two ends.
+            for (var j = 0; j < ny; j++)
+            foreach (var i in new[] { 0, nx })
+            {
+                var way = i == 0 ? -alongRoad : alongRoad;
+                Vector3 low = At(along[i, j], Mathf.Max(back[i, j] + 0.1f, Face.Inside(height[i, j])), height[i, j]), high = At(along[i, j + 1], Mathf.Max(back[i, j + 1] + 0.1f, Face.Inside(height[i, j + 1])), height[i, j + 1]);
+                Quad(points[i, j], points[i, j + 1], high, low, way, false, height[i, j], height[i, j + 1], height[i, j + 1], height[i, j]);
+            }
+
+            // A place on the crest above a place on the edge of the face. Neighbours share it, so it depends on the place alone.
+            Vector3 Slope(float at, float y, float w, int step, out float above)
+            {
+                var share = step / (float)CREST_STEPS;
+                var end = step == CREST_STEPS;
+                if (!end) share += 0.2f * (TerrainTileDetail.Noise(at / 0.8f, 7.5f * step, seed + 46u) - 0.5f);
+                var rear = Mathf.Max(w + 0.3f, face.Rear(at));
+                w = Mathf.Lerp(w, rear, share);
+                var level = Mathf.LerpUnclamped(base0, base1, (at - s0) / (s1 - s0));
+                var hill = Mathf.Max(y, face.Ground(at, rear) - level + 0.03f);
+                y = Mathf.Max(Mathf.Lerp(y, hill, share), Mathf.Min(hill, face.Ground(at, w) - level + 0.06f));
+                if (!end) w += 0.8f * Mathf.Min(0f, face.Relief(at, y));
+                above = end ? -0.05f : 0.35f * (1f - share) + 0.3f * TerrainTileDetail.Noise(at / 1.3f, 3.5f * step, seed + 47u) - 0.2f;
+                return At(at, w, y);
+            }
+
+            for (var i = 0; i < nx; i++)
+            {
+                Vector3 a = points[i, ny], b = points[i + 1, ny];
+                float s = along[i, ny], t = along[i + 1, ny], ya = height[i, ny], yb = height[i + 1, ny];
+                var crest = last && ya + yb < face.Bench(tier + 1, s) + face.Bench(tier + 1, t) - 0.02f;
+                if (crest)
+                {
+                    // Up to the hillside in three steps, the further ones under soil.
+                    Vector3 c = a, d = b;
+                    float aboveC = 0.3f, aboveD = 0.3f;
+                    for (var step = 1; step <= CREST_STEPS; step++)
+                    {
+                        Vector3 f = Slope(s, ya, back[i, ny], step, out var aboveF), g = Slope(t, yb, back[i + 1, ny], step, out var aboveG);
+                        Quad(c, d, g, f, Vector3.up + 0.3f * outward, Hash(key * 1024 + i * 8 + step, 73, seed) < 0.5f, aboveC, aboveD, aboveG, aboveF);
+                        (c, d, aboveC, aboveD) = (f, g, aboveF, aboveG);
+                    }
+                }
+                else Quad(a, b, At(t, Mathf.Max(back[i + 1, ny] + 0.1f, Face.Inside(yb)), yb), At(s, Mathf.Max(back[i, ny] + 0.1f, Face.Inside(ya)), ya), Vector3.up, false, ya, yb, yb, ya);
+
+                // What stands out over the piece below.
+                if (!open) continue;
+                (a, b, s, t, ya, yb) = (points[i, 0], points[i + 1, 0], along[i, 0], along[i + 1, 0], height[i, 0], height[i + 1, 0]);
+                Quad(a, b, At(t, Mathf.Max(back[i + 1, 0] + 0.1f, Face.Inside(yb)), yb), At(s, Mathf.Max(back[i, 0] + 0.1f, Face.Inside(ya)), ya), Vector3.down, false, ya, yb, yb, ya);
+            }
         }
 
         // Adds the pieces of undressed rock that stand out of a bank between two places along the road. False when there are none.
@@ -356,14 +554,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 up[i] = high ? top - 0.55f * Hash(key, 10 + i, seed) + (i == 2 ? dip : -dip) : bottom;
                 back[i] = front + (i == 1 || i == 2 ? turn : -turn) + (high ? 0.22f * (top - bottom) : 0f) + 0.22f * (2f * Hash(key, 14 + i, seed) - 1f);
             }
-            Piece(part, road, section, side, ends, up, back, level, level, key, key % 8 / 4, min, originY, ground, Ground, false, false);
+            Piece(part, road, section, side, ends, up, back, level, key, key % 8 / 4, min, originY, ground, Ground);
         }
 
-        // Adds one piece from its four corners, given as metres along the road, above its verge (which is at base0 and base1 at the
-        // piece's two ends) and behind the foot of the faces: its face with a broken edge, its top and underside as far back as the
+        // Adds a piece of undressed rock from its four corners, given as metres along the road, above its verge (at world Y level) and
+        // behind the foot of the bank: its face with a broken edge, its top and underside as far back as the
         // ground, and its two ends.
         private static void Piece(RoadStones.Part part, Road road, TerrainTileRoadMesh.Section section, int side, float[] ends, float[] up, float[] back,
-            float base0, float base1, int key, int tier, Vector2 min, float originY, Func<float, float, float> ground, Func<float, float, float> behind, bool hewn, bool crest)
+            float level, int key, int tier, Vector2 min, float originY, Func<float, float, float> ground, Func<float, float, float> behind)
         {
             var seed = (uint)road.Seed + 300u;
             float s0 = ends[0], s1 = ends[1], mid = 0.5f * (s0 + s1);
@@ -371,22 +569,18 @@ namespace Game.Editor.WorldEditorV2.Data
             Vector2 At(float s, float w) => section.Place(s, side * (Line(road, section, s) + w));
             var mass = Mathf.FloorToInt(mid / MASS + 0.37f * tier);
             var centre = section.Place(Mathf.Clamp((mass + 0.5f) * MASS, 0f, section.Length), side * Line(road, section, mid)) - min;
-            var own = 0.44f + 0.07f * Hash(mass, tier, seed + 1u) + (hewn ? HEWN : 0.05f * Hash(key, 30, seed));
-            float Level(float along) => Mathf.Lerp(base0, base1, Mathf.InverseLerp(s0, s1, along));
+            var own = 0.44f + 0.07f * Hash(mass, tier, seed + 1u) + 0.05f * Hash(key, 30, seed);
             Vector3 Corner(float along, float w, float y)
             {
                 var p = At(along, w);
-                return new Vector3(p.x - min.x, Level(along) + y - originY, p.y - min.y);
+                return new Vector3(p.x - min.x, level + y - originY, p.y - min.y);
             }
-            var start = At(s0, 0f);
             int Vertex(Vector3 p, Vector3 normal)
             {
                 part.Vertices.Add(p);
                 part.Normals.Add(normal.normalized);
                 part.Centres.Add(centre);
-                // Height over the road beside hewn rock, so that its texture runs on from piece to piece, and over the ground beside other rock.
-                var share = Vector2.Dot(new Vector2(p.x, p.z) + min - start, run) / Mathf.Max(1e-4f, run.sqrMagnitude);
-                part.States.Add(new Vector2(p.y + originY - (hewn ? Mathf.LerpUnclamped(base0, base1, share) : ground(p.x + min.x, p.z + min.y)), own));
+                part.States.Add(new Vector2(p.y + originY - ground(p.x + min.x, p.z + min.y), own));
                 return part.Vertices.Count - 1;
             }
             void Quad(int a, int b, int c, int d)
@@ -400,7 +594,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var alongRoad = new Vector3(run.x, 0f, run.y).normalized;
 
             // The face, and round it the edge that broke when the piece was split off.
-            var rim = hewn ? RIM * (0.7f + 1.2f * road.Disrepair) : 0.09f;
+            const float rim = 0.09f;
             var inner = new Vector3[4];
             for (var i = 0; i < 4; i++)
             {
@@ -409,17 +603,9 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             var face = Vector3.Cross(inner[1] - inner[0], inner[3] - inner[0]).normalized;
             if (Vector3.Dot(face, outward) < 0f) face = -face;
-            // It broke in four facets that meet near its middle.
-            var hub = Vector3.Lerp(Vector3.Lerp(inner[0], inner[1], 0.25f + 0.5f * Hash(key, 40, seed)), Vector3.Lerp(inner[3], inner[2], 0.25f + 0.5f * Hash(key, 41, seed)), 0.25f + 0.5f * Hash(key, 42, seed))
-                + face * (hewn ? FACET * (2f * Hash(key, 43, seed) - 0.7f) : 0f);
-            for (var i = 0; i < 4; i++)
-            {
-                Vector3 a = inner[i], b = inner[(i + 1) % 4];
-                var facet = Vector3.Cross(b - a, hub - a).normalized;
-                if (facet.sqrMagnitude < 0.5f) continue;
-                if (Vector3.Dot(facet, face) < 0f) facet = -facet;
-                RoadStones.Triangle(part, Vertex(a, facet), Vertex(b, facet), Vertex(hub, facet));
-            }
+            var f = part.Vertices.Count;
+            for (var i = 0; i < 4; i++) Vertex(inner[i], face);
+            Quad(f, f + 1, f + 2, f + 3);
             var edge = new Vector3[4];
             for (var i = 0; i < 4; i++) edge[i] = Corner(ends[i], back[i] + rim * (0.7f + 0.6f * Hash(key, 24 + i, seed)), up[i]);
             for (var i = 0; i < 4; i++)
@@ -434,19 +620,11 @@ namespace Game.Editor.WorldEditorV2.Data
             float Depth(float along, float from, float y)
             {
                 var w = from + 0.4f;
-                var level = Level(along) + y;
-                while (w < from + DEEPEST && behind(along, w) < level + 0.05f) w += 0.2f;
+                while (w < from + DEEPEST && behind(along, w) < level + y + 0.05f) w += 0.2f;
                 return w + 0.2f;
             }
             float deep0 = Depth(ends[3], back[3], up[3]), deep1 = Depth(ends[2], back[2], up[2]);
-            // The top of a hewn face rises to the ground behind it, so that there is no level shelf.
-            float rise0 = 0f, rise1 = 0f;
-            if (crest)
-            {
-                rise0 = Mathf.Clamp(behind(ends[3], deep0) - Level(ends[3]) - up[3] - 0.1f, 0f, CREST_RISE);
-                rise1 = Mathf.Clamp(behind(ends[2], deep1) - Level(ends[2]) - up[2] - 0.1f, 0f, CREST_RISE);
-            }
-            Vector3 rear0 = Corner(ends[3], deep0, up[3] + rise0), rear1 = Corner(ends[2], deep1, up[2] + rise1);
+            Vector3 rear0 = Corner(ends[3], deep0, up[3]), rear1 = Corner(ends[2], deep1, up[2]);
             Quad(Vertex(edge[3], Vector3.up + 0.3f * outward), Vertex(edge[2], Vector3.up + 0.3f * outward), Vertex(rear1, Vector3.up), Vertex(rear0, Vector3.up));
             Vector3 under0 = Corner(ends[0], deep0, up[0]), under1 = Corner(ends[1], deep1, up[1]);
             Quad(Vertex(edge[0], -alongRoad), Vertex(edge[3], -alongRoad), Vertex(rear0, -alongRoad), Vertex(under0, -alongRoad));

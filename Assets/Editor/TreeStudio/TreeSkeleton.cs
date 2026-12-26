@@ -9,6 +9,8 @@ namespace Game.Editor.TreeStudio
         public readonly List<float> Radii = new List<float>();
         public float Tone;
         public bool Main;    // trunk and heavy limbs: these stay at every distance
+        public int Level;    // 0 for wood that grows from the trunk, one more for each fork
+        public bool SnappedStart, SnappedEnd;   // splintered there
 
         public float Thickest
         {
@@ -43,7 +45,7 @@ namespace Game.Editor.TreeStudio
     }
 
     /// <summary>Branches and foliage masses built from a recipe. No meshes yet.</summary>
-    internal sealed class TreeSkeleton
+    internal sealed partial class TreeSkeleton
     {
         internal const float GOLDEN_ANGLE = 2.39996f;   // radians; steps of it never line up
         private const int MAX_CLUMPS = 72;
@@ -57,17 +59,39 @@ namespace Game.Editor.TreeStudio
         public Vector3 CrownCenter;
         public Vector3 CrownRadii;
         public float Height;
+        public TreeForm Form;
+        public float TrunkRadius;
+        public float FlareTop;                                     // height up to which the trunk swells toward its roots
+        public TreeSkeleton Stump;                                 // of a fallen tree that snapped
+        public bool Uprooted;
+
+        public bool Bare => Form == TreeForm.Dead || Form == TreeForm.Fallen;
+
+        // How a fallen tree lies: along +X, from the height CutAt of the standing tree.
+        public float CutAt, LiesFrom, LiesTo, LieLength;           // LiesFrom, LiesTo: heights of its middle at the two ends
 
         public static TreeSkeleton Build(TreeRecipe r)
         {
-            TreeSkeleton s = new TreeSkeleton { Height = r.Height };
+            TreeSkeleton s = new TreeSkeleton { Height = r.Height, Form = r.Form, TrunkRadius = r.TrunkRadius };
             TreeRng rng = new TreeRng(r.Seed);
+            if (r.Form == TreeForm.Dead || r.Form == TreeForm.Fallen)
+            {
+                s.GrowDead(r, rng);
+                return s;
+            }
+            if (r.Form == TreeForm.Sapling)
+            {
+                s.GrowSapling(r, rng);
+                s.FlareTop = s.Branches[0].Points[s.Branches[0].Points.Count - 1].y;
+                return s;
+            }
             switch (r.Archetype)
             {
                 case TreeArchetype.TieredFir: s.GrowFir(r, rng); break;
                 case TreeArchetype.TallPine: s.GrowPine(r, rng); break;
                 default: s.GrowBroadleaf(r, rng); break;
             }
+            s.FlareTop = s.Branches[0].Points[s.Branches[0].Points.Count - 1].y;
             s.GrowRoots(r);
             return s;
         }
@@ -105,7 +129,7 @@ namespace Game.Editor.TreeStudio
                 // Rings are packed near the ground, where the roots spread. The first one is buried so slopes never show a gap.
                 float u = i == 0 ? 0f : Mathf.Pow((i - 1f) / (RINGS - 1f), 1.7f);
                 float s1 = bow * u * u, s2 = bow * 0.35f * (Mathf.Sin(u * 5f + phase) - Mathf.Sin(phase)) * u;
-                t.Points.Add(new Vector3(Mathf.Cos(a) * s1 + Mathf.Cos(b) * s2, i == 0 ? -1.2f * radius : u * height, Mathf.Sin(a) * s1 + Mathf.Sin(b) * s2));
+                t.Points.Add(new Vector3(Mathf.Cos(a) * s1 + Mathf.Cos(b) * s2, i == 0 ? Mathf.Min(-1.2f * radius, -0.2f) : u * height, Mathf.Sin(a) * s1 + Mathf.Sin(b) * s2));
                 t.Radii.Add(radius * Mathf.Lerp(1f, topShare, u));
             }
             Branches.Add(t);

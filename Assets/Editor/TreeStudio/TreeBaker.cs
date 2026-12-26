@@ -13,10 +13,12 @@ namespace Game.Editor.TreeStudio
     /// </summary>
     internal static class TreeBaker
     {
+        internal const int BUILD = 1;                // raise it when the same settings give other trees: every species then asks to be saved again
         internal const string FOLDER = "Assets/Generated/Trees";
         internal const float MID_METRES = 70f;       // the middle level takes over here, for a camera of 60 degrees
         internal const float FAR_METRES = 150f;
         internal const float CULL_METRES = 800f;
+        private const float YOUNG_MID_METRES = 12f, YOUNG_FAR_METRES = 30f, YOUNG_CULL_METRES = 120f;   // the same for saplings
         private const float FADE_WIDTH = 0.2f;       // share of a level's range spent fading into the next
         private const float REFERENCE_FOV = 60f;
         private const float SWAY_METRES = 1f;        // added to the mesh bounds, for wind
@@ -49,31 +51,34 @@ namespace Game.Editor.TreeStudio
             public ushort U, V, Phase, Card;
         }
 
-        /// <summary>The leaf and bark materials of one species.</summary>
+        /// <summary>The materials of one species: leaves, bark, and the bark of its dead and fallen trees.</summary>
         internal readonly struct Materials
         {
-            public readonly Material Leaves, Bark;
+            public readonly Material Leaves, Bark, DeadBark;
 
-            public Materials(Material leaves, Material bark)
+            public Materials(Material leaves, Material bark, Material deadBark)
             {
                 Leaves = leaves;
                 Bark = bark;
+                DeadBark = deadBark;
             }
 
-            public bool Ready => Leaves != null && Bark != null;
+            public bool Ready => Leaves != null && Bark != null && DeadBark != null;
         }
 
         #region Materials and textures
 
-        /// <summary>New materials that are not saved anywhere, or an empty pair when the tree shaders are missing.</summary>
+        /// <summary>New materials that are not saved anywhere, or an empty set when the tree shaders are missing.</summary>
         internal static Materials NewMaterials(TreeSpecies species)
         {
             var leaves = Shader.Find("Ninth Age/Tree Foliage");
             var bark = Shader.Find("Ninth Age/Tree Bark");
             if (leaves == null || bark == null) return default;
-            var materials = new Materials(new Material(leaves), new Material(bark));
+            var materials = new Materials(new Material(leaves), new Material(bark), new Material(bark));
             materials.Leaves.SetTexture(LEAF_MASK, SharedTexture("tex_tree_leaves", MakeLeafMask, false));
-            materials.Bark.SetTexture(BARK_MAP, SharedTexture("tex_tree_bark", MakeBark, false));
+            var map = SharedTexture("tex_tree_bark", MakeBark, false);
+            materials.Bark.SetTexture(BARK_MAP, map);
+            materials.DeadBark.SetTexture(BARK_MAP, map);
             Colour(materials, species);
             return materials;
         }
@@ -86,10 +91,16 @@ namespace Game.Editor.TreeStudio
             materials.Leaves.SetColor(TIP, species.LeafTip);
             materials.Leaves.SetFloat(WIND, species.Wind);
             materials.Leaves.enableInstancing = true;
-            materials.Bark.SetColor(DARK, species.BarkDark);
-            materials.Bark.SetColor(LIGHT, species.BarkLight);
-            materials.Bark.SetFloat(WIND, species.Wind);
-            materials.Bark.enableInstancing = true;
+            ColourBark(materials.Bark, species.BarkDark, species.BarkLight, species.Wind);
+            ColourBark(materials.DeadBark, species.DeadBarkDark, species.DeadBarkLight, species.Wind);
+        }
+
+        private static void ColourBark(Material bark, Color dark, Color light, float wind)
+        {
+            bark.SetColor(DARK, dark);
+            bark.SetColor(LIGHT, light);
+            bark.SetFloat(WIND, wind);
+            bark.enableInstancing = true;
         }
 
         // The texture every species shares. It is made the first time it is needed, and again when a species is saved.
@@ -127,27 +138,32 @@ namespace Game.Editor.TreeStudio
         /// <summary>
         /// Builds one tree in the open scene, with meshes that are not saved anywhere. The LOD meshes carry the bark in sub-mesh 0
         /// and the leaves in sub-mesh 1 and cast no shadow; the hidden Shadow child casts it for all of them. The roots are a child of
-        /// their own, so that <see cref="LayRoots"/> can tilt them with the ground; the far level has none.
+        /// their own, so that <see cref="LayRoots"/> can tilt them with the ground; the far level has none. A fallen tree lies along
+        /// its own X axis, and all of it is in that child.
         /// </summary>
         internal static GameObject Build(TreeRecipe recipe, string name, Materials materials)
         {
             var skeleton = TreeSkeleton.Build(recipe);
             var root = new GameObject(name);
-            var levels = new[] { LodSettings.Near, LodSettings.Mid, LodSettings.Far };
-            var metres = new[] { MID_METRES, FAR_METRES, CULL_METRES };
-            var lods = new LOD[levels.Length];
+            var metres = recipe.Form == TreeForm.Sapling ? new[] { YOUNG_MID_METRES, YOUNG_FAR_METRES, YOUNG_CULL_METRES } : new[] { MID_METRES, FAR_METRES, CULL_METRES };
+            var bark = skeleton.Bare ? materials.DeadBark : materials.Bark;
+            var lods = new LOD[metres.Length];
             var roots = new GameObject(ROOTS).transform;
             roots.SetParent(root.transform, false);
-            for (var i = 0; i < levels.Length; i++)
+            var body = recipe.Form == TreeForm.Fallen ? roots : root.transform;
+            for (var i = 0; i < lods.Length; i++)
             {
-                var mesh = ToMesh($"LOD{i}", TreeMesher.BuildWood(skeleton, levels[i]), TreeMesher.BuildFoliage(skeleton, recipe, levels[i]));
-                var renderer = AddRenderer(root.transform, mesh, ShadowCastingMode.Off, materials.Bark, materials.Leaves);
+                var level = LodSettings.Of(recipe.Form, i);
+                var wood = TreeMesher.BuildWood(skeleton, level);
+                var renderer = skeleton.Bare
+                    ? AddRenderer(body, ToMesh($"LOD{i}", wood), ShadowCastingMode.Off, bark)
+                    : AddRenderer(body, ToMesh($"LOD{i}", wood, TreeMesher.BuildFoliage(skeleton, recipe, level)), ShadowCastingMode.Off, bark, materials.Leaves);
                 var renderers = new List<Renderer> { renderer };
-                var laid = TreeMesher.BuildRoots(skeleton, levels[i]);
-                if (laid.VertexCount > 0) renderers.Add(AddRenderer(roots, ToMesh($"{ROOTS}{i}", laid), ShadowCastingMode.Off, materials.Bark));
+                var laid = TreeMesher.BuildRoots(skeleton, level);
+                if (laid.VertexCount > 0) renderers.Add(AddRenderer(roots, ToMesh($"{ROOTS}{i}", laid), ShadowCastingMode.Off, bark));
                 lods[i] = new LOD(0.5f / (i + 1), renderers.ToArray()) { fadeTransitionWidth = FADE_WIDTH };
             }
-            AddRenderer(root.transform, ToMesh(SHADOW, TreeMesher.BuildShadowProxy(skeleton)), ShadowCastingMode.ShadowsOnly, materials.Leaves);
+            AddRenderer(body, ToMesh(SHADOW, TreeMesher.BuildShadowProxy(skeleton)), ShadowCastingMode.ShadowsOnly, materials.Leaves);
 
             var group = root.AddComponent<LODGroup>();
             group.fadeMode = LODFadeMode.CrossFade;
@@ -161,17 +177,26 @@ namespace Game.Editor.TreeStudio
             return root;
         }
 
-        /// <summary>Tilts the roots of a placed tree to lie along the ground. The trunk stays upright.</summary>
+        /// <summary>
+        /// Tilts the roots of a placed tree to lie along the ground. The trunk stays upright, unless the tree has fallen: then all of it tilts.
+        /// </summary>
         internal static void LayRoots(GameObject tree, Vector3 groundNormal)
         {
             var roots = tree.transform.Find(ROOTS);
             if (roots != null) roots.rotation = Quaternion.FromToRotation(Vector3.up, groundNormal) * tree.transform.rotation;
         }
 
-        private static TreeRootLayout Layout(TreeRecipe recipe)
+        /// <summary>How far a fallen tree reaches along its own X axis, in metres before scale. 0 for a tree that stands.</summary>
+        internal static float LyingLength(GameObject tree)
+        {
+            var log = tree.transform.Find($"{ROOTS}/{MAIN_MESH}");
+            return log != null ? log.GetComponent<MeshFilter>().sharedMesh.bounds.max.x : 0f;
+        }
+
+        private static TreeRootLayout Layout(TreeRecipe recipe, string name)
         {
             var roots = TreeSkeleton.Build(recipe).Roots;
-            var layout = new TreeRootLayout { Roots = new TreeRootPath[roots.Count] };
+            var layout = new TreeRootLayout { Tree = name, Roots = new TreeRootPath[roots.Count] };
             for (var i = 0; i < roots.Count; i++)
             {
                 var points = new Vector4[roots[i].Points.Count];
@@ -263,26 +288,29 @@ namespace Game.Editor.TreeStudio
             var folder = $"{FOLDER}/{species.name}";
             SharedTexture("tex_tree_leaves", MakeLeafMask, true);
             SharedTexture("tex_tree_bark", MakeBark, true);
-            var materials = new Materials(Store(made.Leaves, $"{folder}/mat_tree_{species.name}_leaves.mat"), Store(made.Bark, $"{folder}/mat_tree_{species.name}_bark.mat"));
-            var layouts = new TreeRootLayout[species.Variants];
-            for (var i = 0; i < species.Variants; i++)
-            {
-                var name = $"tree_{species.name}_{i + 1}";
-                var recipe = species.Recipe.Variant(i, species.Variety);
-                layouts[i] = Layout(recipe);
-                var tree = Build(recipe, name, materials);
-                try
+            var materials = new Materials(Store(made.Leaves, $"{folder}/mat_tree_{species.name}_leaves.mat"), Store(made.Bark, $"{folder}/mat_tree_{species.name}_bark.mat"),
+                Store(made.DeadBark, $"{folder}/mat_tree_{species.name}_bark_dead.mat"));
+            var layouts = new List<TreeRootLayout>();
+            foreach (TreeForm form in System.Enum.GetValues(typeof(TreeForm)))
+                for (var i = 0; i < species.Count(form); i++)
                 {
-                    StoreMeshes(tree, $"{folder}/mesh_{name}.asset");
-                    AddTrunkCollider(tree, recipe);
-                    PrefabUtility.SaveAsPrefabAsset(tree, $"{folder}/{name}.prefab");
+                    var name = form == TreeForm.Grown ? $"tree_{species.name}_{i + 1}" : $"tree_{species.name}_{form.ToString().ToLowerInvariant()}_{i + 1}";
+                    var recipe = species.Tree(form, i);
+                    if (form is TreeForm.Grown or TreeForm.Dead) layouts.Add(Layout(recipe, name));
+                    var tree = Build(recipe, name, materials);
+                    try
+                    {
+                        StoreMeshes(tree, $"{folder}/mesh_{name}.asset");
+                        AddColliders(tree, recipe);
+                        PrefabUtility.SaveAsPrefabAsset(tree, $"{folder}/{name}.prefab");
+                    }
+                    finally
+                    {
+                        Object.DestroyImmediate(tree);
+                    }
                 }
-                finally
-                {
-                    Object.DestroyImmediate(tree);
-                }
-            }
-            species.RootLayouts = layouts;
+            species.RootLayouts = layouts.ToArray();
+            species.MarkSaved();
             EditorUtility.SetDirty(species);
             AssetDatabase.SaveAssets();
             return folder;
@@ -291,7 +319,11 @@ namespace Game.Editor.TreeStudio
         // All meshes of a tree go into one file: LOD0 is the file's own mesh, the others lie inside it.
         private static void StoreMeshes(GameObject tree, string path)
         {
-            foreach (var filter in tree.GetComponentsInChildren<MeshFilter>())
+            // The file has to exist before anything can go inside it.
+            var filters = new List<MeshFilter>(tree.GetComponentsInChildren<MeshFilter>());
+            var main = filters.FindIndex(filter => filter.sharedMesh.name == MAIN_MESH);
+            (filters[0], filters[main]) = (filters[main], filters[0]);
+            foreach (var filter in filters)
             {
                 var made = filter.sharedMesh;
                 var saved = SavedMesh(path, made.name);
@@ -341,13 +373,46 @@ namespace Game.Editor.TreeStudio
             return saved;
         }
 
-        // Players bump into the trunk and walk under the crown.
-        private static void AddTrunkCollider(GameObject tree, TreeRecipe recipe)
+        // Players bump into the trunk and walk under the crown. They push through saplings, and climb over or go round a fallen tree.
+        private static void AddColliders(GameObject tree, TreeRecipe recipe)
         {
+            if (recipe.Form == TreeForm.Sapling) return;
+            if (recipe.Form == TreeForm.Fallen)
+            {
+                AddLogColliders(tree.transform.Find(ROOTS), recipe);
+                return;
+            }
             var collider = tree.AddComponent<CapsuleCollider>();
             collider.radius = recipe.TrunkRadius * 1.05f;
             collider.height = Mathf.Max(4f, recipe.Height * recipe.TrunkFraction + 1f);
             collider.center = new Vector3(0f, collider.height * 0.5f - collider.radius, 0f);
+        }
+
+        private static void AddLogColliders(Transform parent, TreeRecipe recipe)
+        {
+            const int PIECES = 4;
+            var skeleton = TreeSkeleton.Build(recipe);
+            var from = skeleton.LogAt(0f, out var thick);
+            if (skeleton.Stump != null) AddCapsule(parent, Vector3.down * recipe.TrunkRadius, Vector3.up * skeleton.CutAt, recipe.TrunkRadius * 1.1f);
+            else AddCapsule(parent, from - Vector3.forward * recipe.TrunkRadius, from + Vector3.forward * recipe.TrunkRadius, recipe.TrunkRadius * 1.5f);
+            for (var i = 1; i <= PIECES; i++)
+            {
+                var to = skeleton.LogAt(i / (float)PIECES, out var thin);
+                AddCapsule(parent, from, to, (thick + thin) * 0.5f);
+                from = to;
+                thick = thin;
+            }
+        }
+
+        private static void AddCapsule(Transform parent, Vector3 from, Vector3 to, float radius)
+        {
+            var part = new GameObject("Collider");
+            part.transform.SetParent(parent, false);
+            part.transform.localPosition = (from + to) * 0.5f;
+            part.transform.localRotation = Quaternion.FromToRotation(Vector3.up, to - from);
+            var collider = part.AddComponent<CapsuleCollider>();
+            collider.radius = radius;
+            collider.height = (to - from).magnitude + radius;
         }
 
         #endregion
