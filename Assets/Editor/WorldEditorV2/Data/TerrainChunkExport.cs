@@ -992,35 +992,41 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     if (!meshes.TryGetValue(TerrainTileTalus.Lod0Name(sx, sz), out var lod0) || lod0.vertexCount == 0) continue;
                     meshes.TryGetValue(TerrainTileTalus.Lod1Name(sx, sz), out var lod1);
-                    AddRockSection(child, $"Section {sx} {sz}", lod0, lod1, material, layer, TALUS_LOD1_METRES, TALUS_CULL_METRES, renderers);
+                    AddRockSection(child, $"Section {sx} {sz}", material, layer, renderers, (lod0, TALUS_LOD1_METRES), (lod1, TALUS_CULL_METRES));
                 }
             return renderers.ToArray();
         }
 
-        // One draw section of rocks (talus or river boulders) with a cross-fading LODGroup: lod0 to lod1Metres, lod1 without
-        // shadows to cullMetres, then nothing. Its renderers are added to the list.
-        internal static void AddRockSection(Transform parent, string name, Mesh lod0, Mesh lod1, Material material, int layer,
-            float lod1Metres, float cullMetres, List<Renderer> renderers)
+        // One draw section of rocks (talus or river boulders) with a cross-fading LODGroup: each mesh to its distance, the first with
+        // shadows, then nothing. Levels without a mesh are left out. The renderers are added to the list.
+        internal static void AddRockSection(Transform parent, string name, Material material, int layer, List<Renderer> renderers, params (Mesh Mesh, float ToMetres)[] levels)
         {
             var section = new GameObject(name) { layer = layer };
             section.transform.SetParent(parent, false);
-            var full = AddTalusRenderer(section.transform, "LOD0", lod0, material, ShadowCastingMode.On, layer);
-            var simple = lod1 != null && lod1.vertexCount > 0
-                ? AddTalusRenderer(section.transform, "LOD1", lod1, material, ShadowCastingMode.Off, layer)
-                : full;
+            var lods = new List<LOD>();
+            var reaches = new List<float>();
+            foreach (var (mesh, metres) in levels)
+            {
+                if (mesh == null || mesh.vertexCount == 0) continue;
+                var renderer = AddTalusRenderer(section.transform, $"LOD{lods.Count}", mesh, material, lods.Count == 0 ? ShadowCastingMode.On : ShadowCastingMode.Off, layer);
+                lods.Add(new LOD(0.5f / (lods.Count + 1), new[] { renderer }) { fadeTransitionWidth = TALUS_FADE_WIDTH });
+                reaches.Add(metres);
+                renderers.Add(renderer);
+            }
             var group = section.AddComponent<LODGroup>();
             group.fadeMode = LODFadeMode.CrossFade;
             group.animateCrossFading = false;
             // Bounds come from the LOD renderers, so set them once, measure, then set the real transition heights.
-            group.SetLODs(new[] { new LOD(0.5f, new Renderer[] { full }), new LOD(0.1f, new Renderer[] { simple }) });
+            group.SetLODs(lods.ToArray());
             group.RecalculateBounds();
-            group.SetLODs(new[]
+            for (var i = 0; i < lods.Count; i++)
             {
-                new LOD(TalusScreenHeight(group.size, lod1Metres), new Renderer[] { full }) { fadeTransitionWidth = TALUS_FADE_WIDTH },
-                new LOD(TalusScreenHeight(group.size, cullMetres), new Renderer[] { simple }) { fadeTransitionWidth = TALUS_FADE_WIDTH }
-            });
-            renderers.Add(full);
-            if (simple != full) renderers.Add(simple);
+                var lod = lods[i];
+                // Each must be lower than the one before it.
+                lod.screenRelativeTransitionHeight = Mathf.Min(TalusScreenHeight(group.size, reaches[i]), i > 0 ? 0.95f * lods[i - 1].screenRelativeTransitionHeight : 1f);
+                lods[i] = lod;
+            }
+            group.SetLODs(lods.ToArray());
         }
 
         private static Renderer AddTalusRenderer(Transform section, string name, Mesh mesh, Material material, ShadowCastingMode shadows, int layer)

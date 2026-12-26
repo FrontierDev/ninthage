@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using Game.Client.Rendering;
 using UnityEditor;
@@ -15,8 +16,9 @@ namespace Game.Editor.WorldEditorV2.Data
     /// Applies the saved water bodies to the exported tiles: shapes the ground along every shore (TerrainTileShore), rebuilds
     /// the form map, cliffs and talus there, builds each tile's water (TerrainTileWater) and river boulders (TerrainTileBoulders)
     /// as Water and Boulders children of its Terrain object, and repaints the shores. Water is the last layer on a tile, over the World Editor's export and the terrain edits made in
-    /// Unity: only the Water Editor puts it on or takes it off. The export and Terrain Edits change the ground beneath, and run
-    /// it again with the bodies last applied only while water is on.
+    /// Unity: only the Local Terrain Editor puts it on or takes it off. The export and Terrain Edits change the ground beneath, and run
+    /// it again with the bodies last applied only while water is on. What the tiles hold is recorded (WaterStore.APPLIED_FOLDER), so
+    /// only the tiles that a change reaches are built again.
     /// </summary>
     internal static class TerrainTileWaterApply
     {
@@ -28,12 +30,27 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int R = TerrainChunkExport.HEIGHTMAP_RESOLUTION;
         private const int CHUNK = TerrainChunkExport.CHUNK_METRES;
         private const int CACHED_TILES = 256;   // tiles of heights kept in memory at once
+        private const int PART_TILES = 64;      // tiles, about, that are finished and recorded before the next are begun
+        // Raise this with every change to the code that gives other tiles for the same water: the next Apply then builds them all.
+        internal const int BUILD = 1;
+        private const float SHORE = TerrainTileForm.REACH;                  // metres past a body's erosion range that it may change
+        private const float FAR = WaterShore.REACH + MarshBed.REACH;        // metres within which it has a say in what another one's shore is like
 
         internal sealed class Report
         {
             internal int Shaped, Built;                       // tiles whose ground water shapes; tiles that hold water
             internal readonly List<string> Notes = new();     // one sentence per tile or body left out
             internal bool PaintSkipped;
+            internal int Tiles;                               // tiles that were looked at
+            internal bool Stopped;                            // by the user, before all were done
+            internal WaterDocument Applied;                   // what the tiles hold now
+        }
+
+        // Changed bodies whose tiles must be built together, and those tiles.
+        private sealed class Part
+        {
+            internal readonly HashSet<int> IDs = new();
+            internal readonly HashSet<Vector2Int> Tiles = new();
         }
 
         private static readonly Regex AssetName = new(@"^WaterTile_(-?\d+)_(-?\d+)\.asset$", RegexOptions.Compiled);
@@ -44,100 +61,285 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static WaterDocument Applied()
         {
             WaterDocument document;
-            if (File.Exists(WaterStore.APPLIED_FILE)) document = WaterStore.Open(WaterStore.APPLIED_FILE);
-            // Tiles from before that file existed hold the saved bodies.
-            else if (Directory.Exists(FOLDER) && Directory.GetFiles(FOLDER, "WaterTile_*.asset").Length > 0) document = WaterStore.Open();
+            if (WaterStore.Exists(WaterStore.APPLIED_FOLDER)) document = WaterStore.Open(WaterStore.APPLIED_FOLDER);
+            // Tiles from before that was recorded hold the saved bodies.
+            else if (Directory.Exists(FOLDER) && Directory.GetFiles(FOLDER, "WaterTile_*.asset").Length > 0)
+            {
+                document = WaterStore.Open();
+                document.Build = 0;   // so the next Apply builds them all
+            }
             else return null;
-            return document.Bodies.Count > 0 ? document : null;
+            return document.Bodies.Count > 0 || document.Unfinished.Count > 0 ? document : null;
+        }
+
+        /// <summary>
+        /// Brings the exported tiles up to date with the document. Rivers and marshes that changed, or whose ground did, are worked out
+        /// first; then only the tiles that a changed body reaches, or reached before, are built. With <paramref name="everything"/>
+        /// all of them are. Works in parts, and records each as applied, so it can be stopped between two and go on another time.
+        /// Scenes that are not open are opened and closed again, and every changed scene is saved; the caller has already asked
+        /// about unsaved scenes. Throws <see cref="InvalidOperationException"/> when the base material or the export manifest is missing.
+        /// </summary>
+        internal static Report Apply(WaterDocument document, bool everything = false)
+        {
+            var report = new Report();
+            var ground = WaterGround.Open() ?? throw new InvalidOperationException($"{TerrainChunkExport.MANIFEST_PATH} is missing: export the terrain first.");
+            var applied = Applied() ?? new WaterDocument();
+            everything |= applied.Build != BUILD;
+            // A terrain edit or an export marks what is applied there, because the saved bodies were not open then.
+            var changed = document.Bodies.FindAll(body => everything || body.Stale || applied.Find(body.ID) is not { Stale: false });
+            try
+            {
+                if (changed.Count > 0)
+                {
+                    EditorUtility.DisplayProgressBar("Applying water", "Finding the rivers' courses", 0f);
+                    var site = RiverWorld.Open(document, ground, out var unknown);
+                    if (unknown != null && document.Bodies.Exists(body => body.Kind != WaterKind.Lake)) report.Notes.Add(unknown);
+                    var settled = RiverCourse.Settle(document, changed, ground.Height, ground.Sea, ground.Drainage, site,
+                        (done, all) => EditorUtility.DisplayProgressBar("Applying water", $"Finding the rivers' courses: {done:N0} of {all:N0}", (float)done / all));
+                    foreach (var body in document.Bodies)
+                        if (settled.Contains(body))
+                            foreach (var note in body.Notes) report.Notes.Add($"{RiverCourse.Name(body)}: {note}");
+                }
+            }
+            finally { EditorUtility.ClearProgressBar(); }
+            if (document.Bodies.Count > 0)
+            {
+                // Each body takes the World Editor's wind at its centre.
+                var winds = WaterWind.Open(out var problem);
+                foreach (var body in document.Bodies)
+                    body.Wind = winds != null ? WaterWind.Direction(winds, body.Centre().y) : Vector2.zero;
+                if (winds == null) report.Notes.Add(problem + " The waves run in a default direction.");
+            }
+            Bring(document, applied, everything, report);
+            return report;
         }
 
         /// <summary>
         /// Takes all water off the exported tiles: the ground goes back to exactly what it was before water, terrain edits
         /// included, and the Water objects are removed. The saved bodies are kept.
         /// </summary>
-        internal static Report Remove() => Run(new WaterDocument());
-
-        /// <summary>
-        /// Every tile water may change: those within any body's erosion range (and the form map's reach past it), plus tiles that
-        /// already have a water asset and the tiles around them, so old water and old shores can be cleaned up.
-        /// </summary>
-        internal static List<Vector2Int> Tiles(WaterDocument document)
+        internal static Report Remove()
         {
-            var tiles = new HashSet<Vector2Int>();
-            foreach (var body in document.Bodies) body.AddChunks(tiles, body.ErosionRange + TerrainTileForm.REACH);
-            if (Directory.Exists(FOLDER))
-                foreach (var file in Directory.GetFiles(FOLDER, "WaterTile_*.asset"))
-                {
-                    var match = AssetName.Match(Path.GetFileName(file));
-                    if (!match.Success) continue;
-                    int x = int.Parse(match.Groups[1].Value), z = int.Parse(match.Groups[2].Value);
-                    for (var dz = -1; dz <= 1; dz++)
-                        for (var dx = -1; dx <= 1; dx++) tiles.Add(new Vector2Int(x + dx, z + dz));
-                }
-            var list = new List<Vector2Int>(tiles);
-            list.Sort((a, b) => a.y != b.y ? a.y.CompareTo(b.y) : a.x.CompareTo(b.x));
-            return list;
+            var report = new Report();
+            Bring(new WaterDocument(), Applied() ?? new WaterDocument(), true, report);
+            return report;
         }
 
         /// <summary>
-        /// Applies the document to every tile water may change or is on now, and records it as applied; or, for a document that is
-        /// already applied, only runs it again on the tiles in <paramref name="around"/> and the eight around each.
-        /// Scenes that are not open are opened and closed again, and every changed scene is saved; the caller has
-        /// already asked about unsaved scenes. Running it again without changes gives the same ground.
-        /// Throws <see cref="InvalidOperationException"/> when the base material or the export manifest is missing.
+        /// Builds applied water again on the tiles in <paramref name="around"/>, whose ground has changed, and the eight around each.
+        /// Rivers keep the courses and bodies the wind they have, so these tiles still match the ones around them; the next
+        /// Apply finds out whether the new ground gives other courses.
         /// </summary>
-        internal static Report Run(WaterDocument document, IEnumerable<Vector2Int> around = null)
+        internal static Report Run(WaterDocument applied, IEnumerable<Vector2Int> around)
         {
-            var report = new Report();
-            // Rivers find their way over the ground as it is now. Running applied water again keeps the courses it has, so the
-            // tiles run again still match the ones around them.
-            if (around == null && document.Bodies.Exists(body => body.Kind != WaterKind.Lake))
+            var report = new Report { Applied = applied };
+            var wanted = new HashSet<Vector2Int>();
+            foreach (var tile in around)
+                for (var dz = -1; dz <= 1; dz++)
+                    for (var dx = -1; dx <= 1; dx++) wanted.Add(new Vector2Int(tile.x + dx, tile.y + dz));
+            foreach (var body in applied.Bodies)
+                if (body.Kind != WaterKind.Lake && Reach(body, FAR).Overlaps(wanted)) body.Stale = true;
+            WaterStore.Save(applied, WaterStore.APPLIED_FOLDER);
+            wanted.IntersectWith(Shores(applied, wanted));
+            Build(applied, wanted, report, (text, done) => EditorUtility.DisplayProgressBar("Applying water", text, done));
+            return report;
+        }
+
+        // Turns what the tiles hold, which is `applied`, into `document`, part by part.
+        private static void Bring(WaterDocument document, WaterDocument applied, bool everything, Report report)
+        {
+            report.Applied = applied;
+            if (everything)
+                foreach (var body in applied.Bodies) body.Stale = true;   // until its turn comes, also when that is in another run
+            var parts = new List<Part>();
+            void Add(int id, WaterBody was, WaterBody now)
             {
-                var ground = WaterGround.Open() ?? throw new InvalidOperationException($"{TerrainChunkExport.MANIFEST_PATH} is missing: export the terrain first.");
-                EditorUtility.DisplayProgressBar("Applying water", "Finding the rivers' courses", 0f);
-                try
+                var part = new Part();
+                part.IDs.Add(id);
+                if (was != null) part.Tiles.UnionWith(Reach(was, FAR));
+                if (now != null) part.Tiles.UnionWith(Reach(now, FAR));
+                parts.Add(part);
+            }
+            foreach (var body in document.Bodies)
+            {
+                var was = applied.Find(body.ID);
+                if (was == null || was.Wind != body.Wind || !was.SameOnTiles(body)) Add(body.ID, was, body);
+                else applied.Put(body.Copy());
+            }
+            foreach (var body in applied.Bodies)
+                if (document.Find(body.ID) == null) Add(body.ID, body, null);
+
+            var reached = new HashSet<Vector2Int>();
+            foreach (var part in parts) reached.UnionWith(part.Tiles);
+            if (everything)
+                foreach (var body in applied.Bodies) reached.UnionWith(Reach(body, FAR));
+            var shores = Shores(document, reached);
+            shores.UnionWith(Shores(applied, reached));
+            // Tiles that must be built whatever changed: those an earlier run left, and with everything also all others on a shore and
+            // those with water that no body accounts for. They are recorded, so a run that was stopped goes on where it was.
+            var open = new HashSet<Vector2Int>(applied.Unfinished);
+            if (everything)
+            {
+                open.UnionWith(shores);
+                open.UnionWith(Built());
+            }
+            shores.UnionWith(open);
+            foreach (var tile in open)
+            {
+                var part = new Part();
+                part.Tiles.Add(tile);
+                parts.Add(part);
+            }
+
+            applied.Build = BUILD;
+            applied.NextID = Math.Max(applied.NextID, document.NextID);
+            applied.Stage = document.Stage;
+            applied.Climates = document.Climates.ConvertAll(climate => climate.Copy());
+            var batches = Batches(parts, shores);
+            for (var i = 0; i < batches.Count; i++)
+            {
+                var batch = batches[i];
+                // Recorded before the first tile changes, so a run that stops halfway can still be finished or removed.
+                foreach (var id in batch.IDs)
+                    if (document.Find(id) is { } body) applied.Put(body.Copy());
+                    else applied.Take(id);
+                open.UnionWith(batch.Tiles);
+                applied.Unfinished = new List<Vector2Int>(open);
+                WaterStore.Save(applied, WaterStore.APPLIED_FOLDER);
+
+                var part = batches.Count > 1 ? $"Part {i + 1:N0} of {batches.Count:N0}. " : "";
+                Build(document, batch.Tiles, report, (text, done) =>
                 {
-                    var site = RiverWorld.Open(document, ground, out var unknown);
-                    if (unknown != null) report.Notes.Add(unknown);
-                    foreach (var (id, problems) in RiverCourse.SolveAll(document, ground.Height, ground.Sea, ground.Drainage, site))
-                        foreach (var problem in problems) report.Notes.Add($"{RiverCourse.Name(document.Find(id))}: {problem}");
-                }
-                finally { EditorUtility.ClearProgressBar(); }
+                    if (batches.Count == 1) EditorUtility.DisplayProgressBar("Applying water", text, done);
+                    else if (EditorUtility.DisplayCancelableProgressBar(report.Stopped ? "Stopping after this part" : "Applying water", part + text, (i + done) / batches.Count))
+                        report.Stopped = true;
+                });
+                open.ExceptWith(batch.Tiles);
+                applied.Unfinished = new List<Vector2Int>(open);
+                report.Stopped &= i + 1 < batches.Count;
+                WaterStore.Save(applied, WaterStore.APPLIED_FOLDER);
+                if (report.Stopped) return;
+                if (batches.Count > 1) EditorUtility.UnloadUnusedAssetsImmediate();
             }
-            var tiles = Tiles(document);
-            if (around == null)
+            if (batches.Count == 0) WaterStore.Save(applied, WaterStore.APPLIED_FOLDER);
+        }
+
+        // Joins parts that share a tile, leaves only tiles on a shore in them, and puts small ones that lie close together into one.
+        private static List<Part> Batches(List<Part> parts, HashSet<Vector2Int> shores)
+        {
+            var owners = new Dictionary<Vector2Int, int>();
+            var roots = Enumerable.Range(0, parts.Count).ToArray();
+            int Root(int part)
             {
-                var old = Applied();
-                if (old != null)
-                    foreach (var tile in Tiles(old))
-                        if (!tiles.Contains(tile)) tiles.Add(tile);
+                while (roots[part] != part) part = roots[part] = roots[roots[part]];
+                return part;
             }
-            else
+            for (var i = 0; i < parts.Count; i++)
+                foreach (var tile in parts[i].Tiles)
+                    if (owners.TryGetValue(tile, out var other)) roots[Root(i)] = Root(other);
+                    else owners[tile] = i;
+            var joined = new Dictionary<int, Part>();
+            for (var i = 0; i < parts.Count; i++)
             {
-                var wanted = new HashSet<Vector2Int>();
-                foreach (var tile in around)
-                    for (var dz = -1; dz <= 1; dz++)
-                        for (var dx = -1; dx <= 1; dx++) wanted.Add(new Vector2Int(tile.x + dx, tile.y + dz));
-                tiles.RemoveAll(tile => !wanted.Contains(tile));
+                var root = Root(i);
+                if (!joined.TryGetValue(root, out var whole)) joined[root] = whole = new Part();
+                whole.IDs.UnionWith(parts[i].IDs);
+                foreach (var tile in parts[i].Tiles)
+                    if (shores.Contains(tile)) whole.Tiles.Add(tile);
             }
-            if (tiles.Count == 0) return report;
+            static int Row(Part part) => part.Tiles.Count > 0 ? RegionFiles.Of((Vector2)part.Tiles.First() * CHUNK).y : int.MinValue;
+            static int Column(Part part) => part.Tiles.Count > 0 ? part.Tiles.First().x : 0;
+            var batches = new List<Part>();
+            foreach (var part in joined.Values.OrderBy(Row).ThenBy(Column))
+            {
+                if (batches.Count == 0 || batches[^1].Tiles.Count + part.Tiles.Count > PART_TILES) batches.Add(new Part());
+                batches[^1].IDs.UnionWith(part.IDs);
+                batches[^1].Tiles.UnionWith(part.Tiles);
+            }
+            return batches;
+        }
+
+        private static HashSet<Vector2Int> Reach(WaterBody body, float metres)
+        {
+            var tiles = new HashSet<Vector2Int>();
+            if (body.Kind != WaterKind.River || body.Course.Count > 0) body.AddChunks(tiles, metres);
+            return tiles;
+        }
+
+        // Those of these tiles whose ground the document's bodies may change: within a body's erosion range, and the form map's reach past it.
+        private static HashSet<Vector2Int> Shores(WaterDocument document, HashSet<Vector2Int> tiles)
+        {
+            var shores = new HashSet<Vector2Int>();
+            foreach (var body in Around(document, tiles))
+                foreach (var tile in Reach(body, body.ErosionRange + SHORE))
+                    if (tiles.Contains(tile)) shores.Add(tile);
+            return shores;
+        }
+
+        // The bodies whose bounds come near any of these tiles' bounds.
+        private static List<WaterBody> Around(WaterDocument document, HashSet<Vector2Int> tiles)
+        {
+            if (tiles.Count == 0) return new List<WaterBody>();
+            int x0 = tiles.Min(tile => tile.x), x1 = tiles.Max(tile => tile.x), z0 = tiles.Min(tile => tile.y), z1 = tiles.Max(tile => tile.y);
+            const float MARGIN = FAR + RiverBed.REACH;
+            var area = Rect.MinMaxRect((x0 - 0.5f) * CHUNK - MARGIN, (z0 - 0.5f) * CHUNK - MARGIN, (x1 + 0.5f) * CHUNK + MARGIN, (z1 + 0.5f) * CHUNK + MARGIN);
+            return document.Bodies.FindAll(body => (body.Kind != WaterKind.River || body.Course.Count > 0) && body.Bounds().Overlaps(area));
+        }
+
+        // Tiles that have water now, and the ones around them.
+        private static HashSet<Vector2Int> Built()
+        {
+            var tiles = new HashSet<Vector2Int>();
+            if (!Directory.Exists(FOLDER)) return tiles;
+            foreach (var file in Directory.GetFiles(FOLDER, "WaterTile_*.asset"))
+            {
+                var match = AssetName.Match(Path.GetFileName(file));
+                if (!match.Success) continue;
+                int x = int.Parse(match.Groups[1].Value), z = int.Parse(match.Groups[2].Value);
+                for (var dz = -1; dz <= 1; dz++)
+                    for (var dx = -1; dx <= 1; dx++) tiles.Add(new Vector2Int(x + dx, z + dz));
+            }
+            return tiles;
+        }
+
+        // Shapes the ground of these tiles and puts the document's water on them, or takes it off where there is none. Building a tile
+        // again without changes gives the same tile. `progress` is told what is being done and how far that is, 0..1.
+        private static void Build(WaterDocument document, HashSet<Vector2Int> chosen, Report report, Action<string, float> progress)
+        {
+            if (chosen.Count == 0) return;
+            var tiles = new List<Vector2Int>(chosen);
+            tiles.Sort((a, b) => a.y != b.y ? a.y.CompareTo(b.y) : a.x.CompareTo(b.x));
+            report.Tiles += tiles.Count;
 
             var baseMaterial = AssetDatabase.LoadAssetAtPath<Material>(BASE_MATERIAL_PATH);
             if (baseMaterial == null && document.Bodies.Count > 0) throw new InvalidOperationException($"{BASE_MATERIAL_PATH} is missing.");
             if (!TerrainChunkExport.TryReadHeightRange(out var baseY, out var range))
                 throw new InvalidOperationException($"{TerrainChunkExport.MANIFEST_PATH} is missing: export the terrain first.");
 
-            var bodies = new List<WaterBody>();
-            foreach (var body in document.Bodies)
-                if (body.Kind == WaterKind.River)
-                {
-                    if (body.Course.Count > 1) bodies.Add(body);
-                }
-                else if (WaterGeometry.IsSimple(body.Outline)) bodies.Add(body);
-                else report.Notes.Add($"{(body.Name.Length > 0 ? body.Name : $"#{body.ID}")}: not built because its outline crosses itself.");
-
+            // For each tile, the bodies that have a say in it, with those they are joined to, in the order of their IDs.
+            var bodies = new Dictionary<Vector2Int, SortedSet<WaterBody>>();
             var wet = new HashSet<Vector2Int>();   // tiles a body lies over
-            foreach (var body in bodies) body.AddChunks(wet, 0f);
+            foreach (var tile in tiles) bodies[tile] = new SortedSet<WaterBody>(WaterDocument.BY_ID);
+            foreach (var body in Around(document, chosen))
+            {
+                var reach = Reach(body, FAR);
+                if (!reach.Overlaps(chosen)) continue;
+                if (!Whole(body))
+                {
+                    if (body.Kind != WaterKind.River) report.Notes.Add($"{RiverCourse.Name(body)}: not built because its outline crosses itself.");
+                    continue;
+                }
+                foreach (var tile in reach)
+                {
+                    if (!bodies.TryGetValue(tile, out var near)) continue;
+                    near.Add(body);
+                    if (document.Find(body.FromID) is { } from && Whole(from)) near.Add(from);
+                    // All the way down to the lake or the sea: rivers are drawn in an order that follows from that, and it must be
+                    // the same on every tile.
+                    for (var into = document.Find(body.IntoID); into != null && Whole(into) && near.Add(into);) into = document.Find(into.IntoID);
+                }
+                body.AddChunks(wet, 0f);
+            }
 
             // A tile's data when it is exported and shares the current height range, else null.
             TerrainData Data(int x, int z)
@@ -157,18 +359,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 };
             }
 
-            // Each body takes the World Editor's wind at its centre. Running applied water again keeps the wind it has, so the
-            // tiles run again still match the ones around them.
-            if (around == null && document.Bodies.Count > 0)
-            {
-                var winds = WaterWind.Open(out var problem);
-                foreach (var body in document.Bodies)
-                    body.Wind = winds != null ? WaterWind.Direction(winds, body.Centre().y) : Vector2.zero;
-                if (winds == null) report.Notes.Add(problem + " The waves run in a default direction.");
-            }
-
-            // Recorded before the first tile changes, so a run that stops halfway can still be removed.
-            if (around == null && document.Bodies.Count > 0) WaterStore.Save(document, WaterStore.APPLIED_FILE);
             try
             {
                 // Ground first, for every tile. Each is worked from heights before water, so the order does not matter.
@@ -177,14 +367,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var i = 0; i < tiles.Count; i++)
                 {
                     var tile = tiles[i];
-                    EditorUtility.DisplayProgressBar("Shaping shores", $"World_{tile.x}_{tile.y}", (float)i / tiles.Count);
+                    progress($"Shaping World_{tile.x}_{tile.y}", 0.5f * i / tiles.Count);
                     var data = Data(tile.x, tile.y);
                     if (data == null)
                     {
                         if (wet.Contains(tile)) report.Notes.Add($"World_{tile.x}_{tile.y}: not exported at the current height range, skipped.");
                         continue;
                     }
-                    var change = TerrainTileShore.Shape(data, tile.x, tile.y, baseY, bodies, before);
+                    var change = TerrainTileShore.Shape(data, tile.x, tile.y, baseY, bodies[tile].ToList(), before);
                     if (!change.Any) continue;
                     changes[tile] = change;
                     report.Shaped++;
@@ -200,25 +390,26 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var i = 0; i < tiles.Count; i++)
                 {
                     var tile = tiles[i];
-                    EditorUtility.DisplayProgressBar("Applying water", $"World_{tile.x}_{tile.y}", (float)i / tiles.Count);
+                    progress($"Building World_{tile.x}_{tile.y}", 0.5f + 0.5f * i / tiles.Count);
                     if (Data(tile.x, tile.y) == null) continue;
                     var reshaped = NearShaped(changes, tile, out var mask);
                     if (!reshaped && !changes.ContainsKey(tile) && !wet.Contains(tile) && !File.Exists(AssetPath(tile.x, tile.y))
                         && !File.Exists(TerrainTileBoulderObjects.AssetPath(tile.x, tile.y))) continue;
-                    var note = Finish(tile, bodies, baseMaterial, reshaped, mask, changes.TryGetValue(tile, out var own) ? own.Painted : null,
+                    var note = Finish(tile, bodies[tile].ToList(), baseMaterial, reshaped, mask, changes.TryGetValue(tile, out var own) ? own.Painted : null,
                         after, baseY, range, painter, tables, cliffs, out var built);
                     if (note != null) report.Notes.Add(note);
                     if (built) report.Built++;
                 }
-                if (around == null && document.Bodies.Count == 0) WaterStore.Save(document, WaterStore.APPLIED_FILE);
             }
             finally
             {
                 EditorUtility.ClearProgressBar();
                 AssetDatabase.SaveAssets();
             }
-            return report;
         }
+
+        // Whether a body can be built: a lake or marsh whose outline crosses itself can't.
+        private static bool Whole(WaterBody body) => body.Kind == WaterKind.River ? body.Course.Count > 1 : WaterGeometry.IsSimple(body.Outline);
 
         // Marks the tile's samples within the form map's reach of ground water has shaped, in this tile or the eight around it.
         // False when there are none.

@@ -16,8 +16,9 @@ namespace Game.Editor.WorldEditorV2.Data
     internal static class TerrainTileBoulderObjects
     {
         internal const string OBJECT_NAME = "Boulders";
-        private const float LOD1_METRES = 50f;      // full boulders to here, then simple ones without shadows
-        private const float CULL_METRES = 220f;     // none drawn past here
+        private const float LOD1_METRES = 35f;      // full boulders to here, then simple ones without shadows
+        private const float LOD2_METRES = 80f;      // to here, then only the large ones, simpler still
+        private const float CULL_METRES = 200f;     // none drawn past here
 
         internal static string AssetPath(int x, int z) => $"{TerrainTileWaterApply.FOLDER}/BoulderTile_{x}_{z}.asset";
 
@@ -50,10 +51,15 @@ namespace Game.Editor.WorldEditorV2.Data
             var renderers = new List<Renderer>();
             foreach (var section in result.Sections)
             {
-                Mesh lod0 = Write(section.Lod0, $"Boulders {section.X} {section.Z} LOD0"), lod1 = Write(section.Lod1, $"Boulders {section.X} {section.Z} LOD1");
-                AssetDatabase.AddObjectToAsset(lod0, assetPath);
-                AssetDatabase.AddObjectToAsset(lod1, assetPath);
-                TerrainChunkExport.AddRockSection(child, $"Section {section.X} {section.Z}", lod0, lod1, material, terrainObject.layer, LOD1_METRES, CULL_METRES, renderers);
+                Mesh Level(TerrainTileBoulders.MeshData data, int level)
+                {
+                    if (data.Vertices.Count == 0) return null;
+                    var mesh = Write(data, $"Boulders {section.X} {section.Z} LOD{level}");
+                    AssetDatabase.AddObjectToAsset(mesh, assetPath);
+                    return mesh;
+                }
+                TerrainChunkExport.AddRockSection(child, $"Section {section.X} {section.Z}", material, terrainObject.layer, renderers,
+                    (Level(section.Lod0, 0), LOD1_METRES), (Level(section.Lod1, 1), LOD2_METRES), (Level(section.Lod2, 2), CULL_METRES));
             }
             AssetDatabase.SaveAssets();
             child.gameObject.AddComponent<MeshCollider>().sharedMesh = collision;

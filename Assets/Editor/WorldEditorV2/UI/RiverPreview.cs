@@ -30,8 +30,19 @@ namespace Game.Editor.WorldEditorV2.UI
         private readonly List<(bool Missing, Vector3[] Line)> _tiles = new();
         private readonly float[] _metres = new float[ReachColours.Length];
 
-        /// <summary>One line on the river's length, fall and rough water.</summary>
-        internal string Summary { get; }
+        /// <summary>Metres: along the river, from its narrowest to its widest water, down from its start to its end, and along its braided channels and its gorges.</summary>
+        internal float Length { get; }
+        internal float Narrowest { get; }
+        internal float Widest { get; }
+        internal float Drop { get; }
+        internal float Braided { get; }
+        internal float Gorge { get; }
+        internal int Falls => _falls.Count;
+        internal float TallestFall { get; }
+
+        internal static Color Colour(RiverReach reach) => ReachColours[(int)reach];
+        /// <summary>Metres of river that are like this.</summary>
+        internal float Metres(RiverReach reach) => _metres[(int)reach];
 
         internal RiverPreview(WaterBody river, WaterGround ground)
         {
@@ -85,13 +96,14 @@ namespace Game.Editor.WorldEditorV2.UI
                 _tiles.Add((missing, line));
             }
 
-            if (count < 2) { Summary = "No course yet."; return; }
-            Summary = $"{(length < 1000f ? $"{length:0} m" : $"{length / 1000f:0.0} km")} long, {narrowest:0.#} to {widest:0.#} m wide, drops {_course[0].Level - _course[^1].Level:0} m, {_course[^1].Area:0.#} km² drain into it"
-                + (braided >= 1f ? $", {braided:0} m of braided channels" : "")
-                + (gorge >= 1f ? $", {gorge:0} m of gorge" : "")
-                + (_metres[(int)RiverReach.Rapids] >= 1f ? $", {_metres[(int)RiverReach.Rapids]:0} m of rapids" : "")
-                + (_metres[(int)RiverReach.Cascade] >= 1f ? $", {_metres[(int)RiverReach.Cascade]:0} m of cascades" : "")
-                + (_falls.Count > 0 ? $", {_falls.Count} waterfall{(_falls.Count > 1 ? "s" : "")}" : "") + ".";
+            Length = length;
+            if (count < 2) return;
+            foreach (var (_, height) in _falls) TallestFall = Mathf.Max(TallestFall, height);
+            Narrowest = narrowest;
+            Widest = widest;
+            Drop = _course[0].Level - _course[^1].Level;
+            Braided = braided;
+            Gorge = gorge;
         }
 
         /// <summary>Whether this is still what the river's course looks like.</summary>

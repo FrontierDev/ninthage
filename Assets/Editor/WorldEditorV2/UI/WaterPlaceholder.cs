@@ -67,15 +67,15 @@ namespace Game.Editor.WorldEditorV2.UI
         }
 
         /// <summary>
-        /// Shows every body of <paramref name="document"/> that differs from the one baked on the tiles
+        /// Shows those of <paramref name="bodies"/> that differ from the ones baked on the tiles
         /// (<paramref name="applied"/>, null when none is), and drops the rest. Only changed bodies are rebuilt.
         /// A river's bed is not cut yet, so its surface is laid over <paramref name="ground"/>; without that, rivers are left out.
         /// </summary>
-        internal void Show(WaterDocument document, WaterDocument applied, WaterGround ground = null)
+        internal void Show(IReadOnlyList<WaterBody> bodies, WaterDocument applied, WaterGround ground = null)
         {
             var stale = new HashSet<int>(_surfaces.Keys);
-            if (document != null)
-                foreach (var body in document.Bodies)
+            if (bodies != null)
+                foreach (var body in bodies)
                 {
                     if (body.Kind == WaterKind.Marsh) continue;   // its pools are only known once it is printed
                     var baked = applied?.Find(body.ID);

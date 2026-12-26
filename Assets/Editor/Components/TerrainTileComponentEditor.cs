@@ -191,7 +191,7 @@ namespace Game.Editor.Components
             {
                 var terrain = ((TerrainTileComponent)selected).GetComponentInChildren<Terrain>();
                 if (terrain == null || terrain.transform.Find(TerrainTileWaterApply.OBJECT_NAME) == null) continue;
-                EditorGUILayout.HelpBox("Water is on this ground. Sculpt first and add water last: take it off with Tools > Water Editor > Remove water from tiles, sculpt, then apply it again.", MessageType.Info);
+                EditorGUILayout.HelpBox("Water is on this ground. Sculpt first and add water last: take it off with Tools > Local Terrain Editor > Remove water, sculpt, then apply it again.", MessageType.Info);
                 break;
             }
             using (new EditorGUILayout.HorizontalScope())

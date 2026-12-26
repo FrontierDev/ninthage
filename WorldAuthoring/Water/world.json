@@ -1,0 +1,88 @@
+{
+    "Format": 8,
+    "NextID": 18,
+    "Bodies": [],
+    "Stage": 0.5,
+    "Climates": [
+        {
+            "BiomeID": 1,
+            "Name": "Hot desert",
+            "Flow": 0.11999999731779099,
+            "Season": 1.0
+        },
+        {
+            "BiomeID": 2,
+            "Name": "Cold desert",
+            "Flow": 0.20000000298023225,
+            "Season": 0.8999999761581421
+        },
+        {
+            "BiomeID": 3,
+            "Name": "Savanna",
+            "Flow": 0.5,
+            "Season": 0.8500000238418579
+        },
+        {
+            "BiomeID": 4,
+            "Name": "Grassland",
+            "Flow": 0.5,
+            "Season": 0.550000011920929
+        },
+        {
+            "BiomeID": 5,
+            "Name": "Tropical seasonal forest",
+            "Flow": 1.399999976158142,
+            "Season": 0.75
+        },
+        {
+            "BiomeID": 6,
+            "Name": "Temperate deciduous forest",
+            "Flow": 1.0,
+            "Season": 0.3499999940395355
+        },
+        {
+            "BiomeID": 7,
+            "Name": "Tropical rainforest",
+            "Flow": 2.5,
+            "Season": 0.15000000596046449
+        },
+        {
+            "BiomeID": 8,
+            "Name": "Temperate rainforest",
+            "Flow": 2.0,
+            "Season": 0.25
+        },
+        {
+            "BiomeID": 9,
+            "Name": "Taiga",
+            "Flow": 0.8999999761581421,
+            "Season": 0.6000000238418579
+        },
+        {
+            "BiomeID": 10,
+            "Name": "Tundra",
+            "Flow": 0.699999988079071,
+            "Season": 0.75
+        },
+        {
+            "BiomeID": 11,
+            "Name": "Glacier",
+            "Flow": 1.2999999523162842,
+            "Season": 0.8500000238418579
+        },
+        {
+            "BiomeID": 12,
+            "Name": "Wetland",
+            "Flow": 1.2000000476837159,
+            "Season": 0.10000000149011612
+        },
+        {
+            "BiomeID": 14,
+            "Name": "Cursed",
+            "Flow": 1.0,
+            "Season": 0.3499999940395355
+        }
+    ],
+    "Unfinished": [],
+    "Build": 1
+}

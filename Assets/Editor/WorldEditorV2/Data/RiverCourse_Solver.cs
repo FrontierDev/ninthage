@@ -41,6 +41,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float ROUGHNESS = 0.045f;         // Manning's n for a stony mountain stream
         private const float JOIN_REACH = 8f;            // metres from another river's water at which an end joins it
         private const float JOIN_HOLD = 40f;
+        private const string THROUGH = "It runs through ";
+        private const int SETTLE_ROUNDS = 3;            // times rivers are joined and worked out, at most, until no join changes
         private const float DEPTH_CALM = 0.42f;         // metres of water in a channel 1 m wide, on gentle ground and on steep,
         private const float DEPTH_STEEP = 0.26f;        // growing with the width to the power 0.62
         private const float LIP_REACH = 6f;          // metres above a fall in which the river keeps its width up to the lip
@@ -64,52 +66,201 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float DEEP_CUT = 12f;             // metres; deeper cuts are reported
 
         /// <summary>
-        /// Works out every river of the document, those that others run into first, and stores each result in the body's Course. Surveys
-        /// the marshes too.
-        /// Returns what needs the user's attention, by body ID. <paramref name="sea"/> is the world Y of the sea, or NaN;
-        /// <paramref name="drainage"/> is null where nothing is known about the land upstream, and
-        /// <paramref name="site"/> is null where nothing is known about the land.
+        /// Brings the document up to date after changes to <paramref name="changed"/>: joins rivers to the water their ends lie in, and
+        /// works out again the changed rivers and marshes, the rivers their water runs on into, and those that run into a river which
+        /// now has another course where they do. All others are left as they are. The result is the same as when everything is worked
+        /// out again. What needs the user's attention is left in each body's Notes. Returns the bodies that were worked out.
+        /// <paramref name="sea"/> is the world Y of the sea, or NaN; <paramref name="drainage"/> is null where nothing is known about
+        /// the land upstream, and <paramref name="site"/> is null where nothing is known about the land.
+        /// <paramref name="progress"/> is told how many are done, of how many.
         /// </summary>
-        internal static Dictionary<int, List<string>> SolveAll(WaterDocument document, Ground ground, float sea, Drainage drainage, Site site)
+        internal static HashSet<WaterBody> Settle(WaterDocument document, IEnumerable<WaterBody> changed, Ground ground, float sea, Drainage drainage, Site site, Action<int, int> progress = null)
         {
-            foreach (var body in document.Bodies)
-                if (body.Kind == WaterKind.Marsh) MarshBed.Survey(body, ground, site);
-            var problems = new Dictionary<int, List<string>>();
-            var upstream = new Upstream(document, ground, drainage, site);
-            var waiting = new List<WaterBody>();
-            foreach (var body in document.Bodies)
-                if (body.Kind == WaterKind.River) waiting.Add(body);
-            while (waiting.Count > 0)
+            var all = new HashSet<WaterBody>();
+            var next = new HashSet<WaterBody>(changed);
+            // A river that has moved can catch the end of another one, so rivers are joined again after the first time.
+            for (var round = 0; round < SETTLE_ROUNDS && next.Count > 0; round++)
             {
-                var next = waiting.Find(river => !waiting.Exists(other => other != river && other.ID == river.IntoID));
-                var loop = next == null;
-                next ??= waiting[0];
-                waiting.Remove(next);
-                var notes = problems[next.ID] = new List<string>();
-                if (loop) notes.Add("It runs into a river that runs back into it, so the join is left out.");
-                next.Course = Solve(next, document.Find(next.FromID), loop ? null : document.Find(next.IntoID), upstream, ground, sea, document.Stage, notes);
-                foreach (var lake in document.Bodies)
-                    if (lake.Kind == WaterKind.Lake && lake.ID != next.FromID && lake.ID != next.IntoID
-                        && next.Course.Exists(point => ground(point.Position.x, point.Position.y, out var bed) && Within(lake, point.Position, bed)))
-                        notes.Add($"It runs through {Name(lake)}: end it there, and start another river where the water leaves.");
+                var joined = Link(document, next);
+                if (round == 0) next.UnionWith(joined);
+                else next = joined;
+                if (next.Count == 0) break;
+                next = Solve(document, next, ground, sea, drainage, site, progress);
+                all.UnionWith(next);
             }
-            return problems;
+            return all;
         }
 
-        /// <summary>
-        /// Joins every river to the water its ends lie in: the lake or marsh its first node is in, and the lake, other river or marsh its
-        /// last node is in or beside.
-        /// </summary>
-        internal static void Link(WaterDocument document)
+        /// <summary>Works out the changed bodies and what follows from them, as <see cref="Settle"/> does, with the rivers joined as they are.</summary>
+        internal static HashSet<WaterBody> Solve(WaterDocument document, IEnumerable<WaterBody> changed, Ground ground, float sea, Drainage drainage, Site site, Action<int, int> progress = null)
         {
+            var into = new Dictionary<int, List<WaterBody>>();   // rivers by the body they run into,
+            var from = new Dictionary<int, List<WaterBody>>();   // and by the one they come from
+            var lakes = new List<(WaterBody Lake, Rect Bounds)>();
+            var crossed = new List<(WaterBody River, Rect Bounds)>();
+            foreach (var body in document.Bodies)
+            {
+                if (body.Kind == WaterKind.Lake) lakes.Add((body, body.Bounds()));
+                if (body.Kind != WaterKind.River) continue;
+                if (body.IntoID != 0) Listed(into, body.IntoID).Add(body);
+                if (body.FromID != 0) Listed(from, body.FromID).Add(body);
+                if (body.Nodes.Count > 0) crossed.Add((body, body.Bounds()));
+            }
+
+            // Changed rivers, those at changed lakes and marshes, and every river their water runs on into.
+            var solved = new HashSet<WaterBody>();
+            var rivers = new List<WaterBody>();
+            var wanted = new HashSet<WaterBody>();
+            var open = new Queue<WaterBody>();
+            void Want(WaterBody river)
+            {
+                if (!wanted.Add(river)) return;
+                river.Brings = -1f;
+                rivers.Add(river);
+                open.Enqueue(river);
+            }
+            foreach (var body in changed)
+            {
+                if (body.Kind == WaterKind.River)
+                {
+                    Want(body);
+                    continue;
+                }
+                if (body.Kind == WaterKind.Marsh) MarshBed.Survey(body, ground, site);
+                else
+                {
+                    // A river has a note about every lake in its way.
+                    var area = body.Bounds();
+                    foreach (var (river, bounds) in crossed)
+                        if (bounds.Overlaps(area) || river.Notes.Exists(note => note.StartsWith(THROUGH))) Want(river);
+                }
+                body.Stale = false;
+                solved.Add(body);
+                foreach (var river in Listed(into, body.ID)) Want(river);
+                foreach (var river in Listed(from, body.ID)) Want(river);
+            }
+            while (open.Count > 0)
+            {
+                var river = open.Dequeue();
+                if (river.IntoID == 0) continue;
+                if (document.Find(river.IntoID) is { Kind: WaterKind.River } main) Want(main);
+                foreach (var next in Listed(from, river.IntoID)) Want(next);
+            }
+
+            var upstream = new Upstream(into, ground, drainage, site);
+            var started = new HashSet<WaterBody>();
+            void Work(WaterBody river)
+            {
+                if (!started.Add(river)) return;
+                var main = document.Find(river.IntoID);
+                var loop = false;
+                // A course follows the level of the river it joins, so that one comes first.
+                if (main is { Kind: WaterKind.River } && wanted.Contains(main))
+                {
+                    Work(main);
+                    loop = !solved.Contains(main);
+                }
+                var notes = new List<string>();
+                if (loop) notes.Add("It runs into a river that runs back into it, so the join is left out.");
+                var before = river.Course;
+                river.Course = Solve(river, document.Find(river.FromID), loop ? null : main, upstream, ground, sea, document.Stage, notes);
+                upstream.Bring(river);
+                foreach (var (lake, bounds) in lakes)
+                    if (lake.ID != river.FromID && lake.ID != river.IntoID && Runs(river.Course, lake, bounds, ground))
+                        notes.Add($"{THROUGH}{Name(lake)}: end it there, and start another river where the water leaves.");
+                river.Notes = notes;
+                river.Stale = false;
+                solved.Add(river);
+                progress?.Invoke(solved.Count, wanted.Count);
+
+                var moved = Moved(before, river.Course);
+                if (moved.Count == 0) return;
+                foreach (var side in Listed(into, river.ID))
+                    if (!wanted.Contains(side) && Reaches(side, moved))
+                    {
+                        wanted.Add(side);
+                        rivers.Add(side);
+                    }
+            }
+            for (var i = 0; i < rivers.Count; i++) Work(rivers[i]);
+            return solved;
+        }
+
+        private static List<WaterBody> Listed(Dictionary<int, List<WaterBody>> lists, int id)
+        {
+            if (!lists.TryGetValue(id, out var list)) lists[id] = list = new List<WaterBody>();
+            return list;
+        }
+
+        private static bool Runs(List<RiverPoint> course, WaterBody lake, Rect bounds, Ground ground)
+        {
+            foreach (var point in course)
+                if (bounds.Contains(point.Position) && ground(point.Position.x, point.Position.y, out var bed) && Within(lake, point.Position, bed)) return true;
+            return false;
+        }
+
+        // The places where one of two courses of a river has a point and the other has none like it.
+        private static List<Vector2> Moved(List<RiverPoint> before, List<RiverPoint> now)
+        {
+            var moved = new List<Vector2>();
+            var old = new Dictionary<(float, float), RiverPoint>(before.Count);
+            foreach (var point in before) old[(point.Position.x, point.Position.y)] = point;
+            foreach (var point in now)
+                if (!old.Remove((point.Position.x, point.Position.y), out var was) || was.Level != point.Level || was.HalfWidth != point.HalfWidth) moved.Add(point.Position);
+            foreach (var point in old.Values) moved.Add(point.Position);
+            return moved;
+        }
+
+        // Whether a river comes so close to one of these places that its course may depend on what the river it joins does there.
+        private static bool Reaches(WaterBody river, List<Vector2> places)
+        {
+            var bounds = river.Bounds();
+            const float NEAR = 6f * MAX_WIDTH;
+            foreach (var place in places)
+                if (place.x > bounds.xMin - NEAR && place.x < bounds.xMax + NEAR && place.y > bounds.yMin - NEAR && place.y < bounds.yMax + NEAR) return true;
+            return false;
+        }
+
+        // Joins rivers to the water their ends lie in: the lake or marsh the first node is in, and the lake, other river or marsh the
+        // last node is in or beside. Looks at the changed bodies, the rivers joined to them, and those with an end close to them.
+        // Returns the bodies whose joins, or the water that comes to them, are different now.
+        private static HashSet<WaterBody> Link(WaterDocument document, HashSet<WaterBody> changed)
+        {
+            const float NEAR = MAX_WIDTH + JOIN_HOLD;
+            var ids = new HashSet<int>();
+            var areas = new List<Rect>();
+            foreach (var body in changed)
+            {
+                ids.Add(body.ID);
+                var bounds = body.Kind != WaterKind.River || body.Nodes.Count > 0 ? body.Bounds() : default;
+                areas.Add(Rect.MinMaxRect(bounds.xMin - NEAR, bounds.yMin - NEAR, bounds.xMax + NEAR, bounds.yMax + NEAR));
+            }
+            var others = new List<(WaterBody Body, Rect Bounds)>();
+            var ends = new List<WaterBody>();
+            foreach (var body in document.Bodies)
+            {
+                if (body.Kind != WaterKind.River) others.Add((body, body.Bounds()));
+                else if (body.Course.Count > 1)
+                {
+                    var bounds = body.Bounds();
+                    others.Add((body, Rect.MinMaxRect(bounds.xMin - NEAR, bounds.yMin - NEAR, bounds.xMax + NEAR, bounds.yMax + NEAR)));
+                }
+                if (body.Kind == WaterKind.River
+                    && (ids.Contains(body.ID) || ids.Contains(body.FromID) || ids.Contains(body.IntoID)
+                        || body.Nodes.Count >= MIN_NODES && areas.Exists(area => area.Contains(body.Nodes[0].Position) || area.Contains(body.Nodes[^1].Position)))) ends.Add(body);
+            }
+
             int LakeAt(Vector2 place)
             {
-                WaterBody highest = null;
-                foreach (var body in document.Bodies)
-                    if (body.Kind == WaterKind.Lake && (highest == null || body.Level > highest.Level) && WaterGeometry.Contains(body.Outline, place)) highest = body;
+                WaterBody highest = null, marsh = null;
+                foreach (var (body, bounds) in others)
+                {
+                    if (body.Kind == WaterKind.River || !bounds.Contains(place) || !WaterGeometry.Contains(body.Outline, place)) continue;
+                    if (body.Kind == WaterKind.Marsh) marsh ??= body;
+                    else if (highest == null || body.Level > highest.Level) highest = body;
+                }
                 // A marsh drains into the lake or river that lies in it, so those come first.
-                highest ??= document.Bodies.Find(body => body.Kind == WaterKind.Marsh && WaterGeometry.Contains(body.Outline, place));
-                return highest?.ID ?? 0;
+                return (highest ?? marsh)?.ID ?? 0;
             }
             bool RunsInto(WaterBody river, int id)
             {
@@ -120,29 +271,42 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 return false;
             }
-            foreach (var river in document.Bodies)
+            var different = new HashSet<WaterBody>();
+            foreach (var river in ends)
             {
-                if (river.Kind != WaterKind.River) continue;
-                var before = river.IntoID;
+                int source = river.FromID, before = river.IntoID;
                 river.FromID = river.IntoID = 0;
-                if (river.Nodes.Count < MIN_NODES) continue;
-                river.FromID = LakeAt(river.Nodes[0].Position);
-                var end = river.Nodes[^1].Position;
-                var lake = LakeAt(end);
-                if (lake != river.FromID) river.IntoID = lake;
-                if (lake != 0 && document.Find(lake).Kind == WaterKind.Lake) continue;
-                var nearest = float.PositiveInfinity;
-                foreach (var other in document.Bodies)
+                if (river.Nodes.Count >= MIN_NODES)
                 {
-                    if (other.Kind != WaterKind.River || other.Course.Count < 2 || RunsInto(other, river.ID)) continue;
-                    var point = other.Course[Nearest(other.Course, end)];
-                    // A join holds on a little when the other river's course shifts.
-                    var gap = Vector2.Distance(point.Position, end) - point.HalfWidth - (other.ID == before ? JOIN_HOLD : JOIN_REACH);
-                    if (gap > 0f || gap >= nearest) continue;
-                    nearest = gap;
-                    river.IntoID = other.ID;
+                    river.FromID = LakeAt(river.Nodes[0].Position);
+                    var end = river.Nodes[^1].Position;
+                    var lake = LakeAt(end);
+                    if (lake != river.FromID) river.IntoID = lake;
+                    if (lake == 0 || document.Find(lake).Kind != WaterKind.Lake)
+                    {
+                        var nearest = float.PositiveInfinity;
+                        foreach (var (other, bounds) in others)
+                        {
+                            if (other.Kind != WaterKind.River || !bounds.Contains(end) || RunsInto(other, river.ID)) continue;
+                            var point = other.Course[Nearest(other.Course, end)];
+                            // A join holds on a little when the other river's course shifts.
+                            var gap = Vector2.Distance(point.Position, end) - point.HalfWidth - (other.ID == before ? JOIN_HOLD : JOIN_REACH);
+                            if (gap > 0f || gap >= nearest) continue;
+                            nearest = gap;
+                            river.IntoID = other.ID;
+                        }
+                    }
                 }
+                if (river.FromID == source && river.IntoID == before) continue;
+                different.Add(river);
+                // What it ran into has less water now. Where its water goes now is found from the river itself.
+                if (before == river.IntoID || before == 0) continue;
+                if (document.Find(before) is { Kind: WaterKind.River } main) different.Add(main);
+                else
+                    foreach (var body in document.Bodies)
+                        if (body.Kind == WaterKind.River && body.FromID == before) different.Add(body);
             }
+            return different;
         }
 
         private static List<RiverPoint> Solve(WaterBody river, WaterBody from, WaterBody into, Upstream upstream, Ground ground, float sea, float stage, List<string> problems)
@@ -543,8 +707,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // Moves waterfalls upstream, as they do in the real world: the water undercuts the foot of a fall and its lip breaks away, so
         // a gorge that is nearly level grows below it while the river above it stays where it was. A short fall that comes up
-        // against another one joins it, so many short ones end up as a few tall ones with calm water between them. Lowers level
-        // and returns how much of a gorge each point is in, 0..1.
+        // against another one joins it, so many short ones end up as a few tall ones with calm water between them. The node nearest
+        // to a fall says how far it goes. Lowers level and returns how much of a gorge each point is in, 0..1.
         private static float[] CutBack(WaterBody river, Line line, Land land, float[] level, int first, int last, bool meets, List<string> problems)
         {
             var before = (float[])level.Clone();
@@ -565,6 +729,28 @@ namespace Game.Editor.WorldEditorV2.Data
             float Grade(int foot, int lip) => Mathf.Clamp(0.7f * (before[lip] - before[foot]) / Mathf.Max((foot - lip) * SPACING, 1f), 0.001f, GORGE_GRADE);
 
             var falls = Falls(before, first, last);
+
+            // Moves one fall upstream as far as its node says, but not past limit.
+            void Retreat(Fall fall, int limit)
+            {
+                free = fall.Top;
+                var cut = river.Nodes[line.Nearest(fall.Top)].CutBack;
+                if (cut <= 0f) return;
+                var way = cut * Mathf.Clamp(RETREAT * Mathf.Pow(Mathf.Max(land.Area[fall.Top], 0.05f) / 2f, RETREAT_AREA) * Mathf.Exp(-RETREAT_HARD * land.Hard[fall.Top]), RETREAT_MIN, RETREAT_MAX);
+                int bottom = fall.Bottom, end = Math.Max(fall.Top - Mathf.RoundToInt(way / SPACING), limit), top = fall.Top;
+                // Every other fall it reaches, or nearly reaches, becomes part of it.
+                foreach (var other in falls)
+                    if (other.Top < end && other.Top >= limit && other.Bottom >= end - RETREAT_CATCH * way / SPACING) end = other.Top;
+                // As far as it can go without growing too tall, and never to a place halfway up another fall.
+                for (var i = fall.Top - 1; i >= end; i--)
+                {
+                    if (before[i] - before[bottom] - Grade(bottom, i) * (bottom - i) * SPACING > GORGE_DEEPEST) break;
+                    if (!falls.Exists(other => other.Top < i && other.Bottom > i)) top = i;
+                }
+                Cut(bottom, top, Grade(bottom, top));
+                free = top;
+            }
+
             // Where steep water runs straight into a lake, the sea or another river, a fall starts at the shore.
             var shore = last - Mathf.RoundToInt(20f / SPACING);
             if (meets && shore > first && before[shore] - before[last] > FALL_MIN && !falls.Exists(fall => fall.Bottom > shore)) falls.Add(new Fall { Top = last - 1, Bottom = last });
@@ -585,28 +771,26 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var fall = falls[f];
                     if (fall.Bottom > free || fall.Top < foot) continue;
-                    var drop = before[fall.Top] - before[fall.Bottom];
-                    if (river.CutBack <= 0f || drop > GORGE_DEEPEST) { free = fall.Top; continue; }
-                    var way = Mathf.Clamp(RETREAT * Mathf.Pow(Mathf.Max(land.Area[fall.Top], 0.05f) / 2f, RETREAT_AREA) * Mathf.Exp(-RETREAT_HARD * land.Hard[fall.Top]), RETREAT_MIN, RETREAT_MAX)
-                        * river.CutBack * Mathf.Lerp(0.6f, 1.4f, TerrainTileDetail.Noise(fall.Top * 0.31f, river.ID, 671u));
-                    // Some stop growing sooner than others, so no two gorges are alike.
-                    var tallest = GORGE_DEEPEST * Mathf.Lerp(0.4f, 1f, TerrainTileDetail.Noise(fall.Top * 0.17f, river.ID, 672u));
-                    int bottom = fall.Bottom, end = Math.Max(fall.Top - Mathf.RoundToInt(way / SPACING), foot), top = fall.Top;
-                    // Every other fall it reaches, or nearly reaches, becomes part of it.
-                    foreach (var other in falls)
-                        if (other.Top < end && other.Top >= foot && other.Bottom >= end - RETREAT_CATCH * way / SPACING) end = other.Top;
-                    // As far as it can go without growing too tall, and never to a place halfway up another fall.
-                    for (var i = fall.Top - 1; i >= end; i--)
+                    if (before[fall.Top] - before[fall.Bottom] <= GORGE_DEEPEST)
                     {
-                        if (before[i] - before[bottom] - Grade(bottom, i) * (bottom - i) * SPACING > tallest) break;
-                        if (!falls.Exists(other => other.Top < i && other.Bottom > i)) top = i;
+                        Retreat(fall, foot);
+                        continue;
                     }
-                    Cut(bottom, top, Grade(bottom, top));
-                    free = top;
+                    free = fall.Top;
+                    if (river.Nodes[line.Nearest(fall.Top)].CutBack > 0f)
+                        problems.Add($"The waterfall near node {line.Nearest(fall.Top) + 1} is taller than {GORGE_DEEPEST:0} m, so it does not cut back.");
                 }
-                if (foot > lip) Cut(foot, lip, Grade(foot, lip));
+                if (foot > lip)
+                {
+                    Cut(foot, lip, Grade(foot, lip));
+                    // From there it goes on upstream if its node says so, but leaves the next one its place.
+                    Retreat(new Fall { Top = lip, Bottom = foot }, next > 0 ? (lips[next - 1] + lip) / 2 : first);
+                }
                 free = Math.Min(free, lip);
             }
+            for (var a = 0; a < river.Nodes.Count; a++)
+                if (river.Nodes[a].CutBack > 0f && !lips.Contains(line.Anchors[a]) && !falls.Exists(fall => line.Nearest(fall.Top) == a))
+                    problems.Add($"Cut back does nothing at node {a + 1}: no waterfall is nearest to it.");
             // A gorge opens out over a few metres rather than at once.
             return Mean(gorge, 2);
         }
@@ -920,6 +1104,14 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 var node = 1;
                 while (node < Anchors.Count - 1 && Anchors[node] <= i) node++;
+                return node;
+            }
+
+            /// <summary>Index of the node nearest to a point along the line.</summary>
+            internal int Nearest(int i)
+            {
+                var node = 0;
+                while (node < Anchors.Count - 1 && Anchors[node + 1] - i < i - Anchors[node]) node++;
                 return node;
             }
 

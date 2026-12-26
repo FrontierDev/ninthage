@@ -15,9 +15,11 @@ namespace Game.Editor.WorldEditorV2.Data
         public Vector2 Position;
         /// <summary>The drops below this node, down to the next such node, are gathered into one waterfall here, with a gorge below it.</summary>
         public bool Waterfall;
+        /// <summary>How far the waterfalls nearest to this node have worn their way back upstream. 0 leaves them where the ground drops; 1 is what the river's size and the rock call for.</summary>
+        public float CutBack;
     }
 
-    /// <summary>What rivers do in one biome. The Water Editor edits it; RiverWorld fills in a biome that has none.</summary>
+    /// <summary>What rivers do in one biome. The Local Terrain Editor edits it; RiverWorld fills in a biome that has none.</summary>
     [Serializable]
     internal sealed class RiverClimate
     {
@@ -30,6 +32,8 @@ namespace Game.Editor.WorldEditorV2.Data
         public float Flow = RiverSite.AVERAGE_FLOW;
         /// <summary>0..1: how much of that water comes at once. 0 is even all year, 1 is a dry bed between floods.</summary>
         public float Season = RiverSite.AVERAGE_SEASON;
+
+        internal RiverClimate Copy() => (RiverClimate)MemberwiseClone();
     }
 
     /// <summary>What the land at one place makes of a river there.</summary>
@@ -50,7 +54,10 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static RiverSite Average => new(AVERAGE_FLOW, AVERAGE_SEASON, 0f, AVERAGE_BLOCKS);
     }
 
-    /// <summary>One cross-section of a worked-out river, square to its flow.</summary>
+    /// <summary>
+    /// One cross-section of a worked-out river, square to its flow. WaterStore saves these as they lie in memory, so any change to
+    /// the fields needs a new WaterDocument.FORMAT.
+    /// </summary>
     [Serializable]
     internal struct RiverPoint
     {
@@ -84,6 +91,11 @@ namespace Game.Editor.WorldEditorV2.Data
         public float Area;
         /// <summary>0 open valley .. 1 a gorge with sheer walls, freshly cut by the waterfall at its head.</summary>
         public float Gorge;
+
+        internal bool Same(in RiverPoint other)
+            => Position.x == other.Position.x && Position.y == other.Position.y && Level == other.Level && HalfWidth == other.HalfWidth && Depth == other.Depth
+                && Bend == other.Bend && Speed == other.Speed && White == other.White && Plain == other.Plain && Fade == other.Fade && Reach == other.Reach
+                && Bar == other.Bar && Rise == other.Rise && Braid == other.Braid && Hard == other.Hard && Blocks == other.Blocks && Area == other.Area && Gorge == other.Gorge;
     }
 
     /// <summary>A river's course: the limits and small sums that everything reading or making one shares. RiverCourse_Solver works it out.</summary>

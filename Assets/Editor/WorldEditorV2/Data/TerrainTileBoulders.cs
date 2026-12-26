@@ -10,7 +10,8 @@ namespace Game.Editor.WorldEditorV2.Data
     /// and cascades, on both sides of a waterfall's lip, and around the pool at its foot. Calm water has a few along its banks. The rock
     /// decides how many there are and how large: strong, cracked rock falls in blocks, shale has hardly any. Placement depends
     /// only on world position, the rivers' stored courses and the tile's final ground, so building again gives the same rocks.
-    /// Like talus, they are drawn in SECTION-metre sections with two levels of detail, and collide as one mesh.
+    /// Like talus, they are flat-faced, drawn in SECTION-metre sections with levels of detail, and collide as one mesh. A large
+    /// boulder has at most 36 triangles close by, then 20, then 8; a small one has 20, then 8, then none.
     /// </summary>
     internal static class TerrainTileBoulders
     {
@@ -30,9 +31,20 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float STEEP_FROM = 42f, STEEP_NONE = 56f;      // degrees: none come to rest on steeper ground
         private const float WET_ABOVE = 0.1f, WET_WHITE = 0.35f;     // metres above the water a boulder is wet, and how much more in white water
         private const float WET_FADE = 0.35f;
-        private const int CUTS = 12;                    // flat faces broken off each
+        private const float FACE_NEAR = 0.6f, FACE_FAR = 0.92f;      // how far a boulder's flat faces lie from its middle, as a share of its size
+        private const float FACE_TILT = 0.4f;           // how unevenly they are turned
+        private const float WELD = 0.09f;               // corners closer than this become one
+        private const float BULK_20 = 1.04f, BULK_8 = 1.12f;         // the simple shapes are grown to keep the full one's bulk
 
-        private static readonly (Vector3[] Points, int[] Faces) COARSE = Sphere(0), MIDDLE = Sphere(1), FINE = Sphere(2);
+        // The 12 corners and 20 faces of an icosahedron, and the 6 and 8 of an octahedron, facing outwards.
+        private static readonly Vector3[] CORNERS_20 = Icosahedron();
+        private static readonly int[] FACES_20 =
+        {
+            0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
+            3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1
+        };
+        private static readonly Vector3[] CORNERS_8 = { new(1, 0, 0), new(-1, 0, 0), new(0, 1, 0), new(0, -1, 0), new(0, 0, 1), new(0, 0, -1) };
+        private static readonly int[] FACES_8 = { 2, 4, 0, 2, 0, 5, 2, 5, 1, 2, 1, 4, 3, 0, 4, 3, 5, 0, 3, 1, 5, 3, 4, 1 };
 
         /// <summary>Vertex lists for one mesh, written to a Mesh with WriteTo.</summary>
         internal sealed class MeshData
@@ -59,7 +71,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal sealed class Section
         {
             internal int X, Z;
-            internal readonly MeshData Lod0 = new(), Lod1 = new();
+            internal readonly MeshData Lod0 = new(), Lod1 = new(), Lod2 = new();   // Lod2 has the large ones only
         }
 
         internal sealed class Result
@@ -155,9 +167,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 int sx = Mathf.Min((int)(x / SECTION), SECTIONS - 1), sz = Mathf.Min((int)(z / SECTION), SECTIONS - 1);
                 var section = sections[sz * SECTIONS + sx];
                 if (section == null) result.Sections.Add(section = sections[sz * SECTIONS + sx] = new Section { X = sx, Z = sz });
-                Rock(section.Lod0, large ? FINE : MIDDLE, seed, hard, scale, turn, centre, foot, normal, wet);
-                Rock(section.Lod1, large ? MIDDLE : COARSE, seed, hard, scale, turn, centre, foot, normal, wet);
-                Rock(result.Collision, large ? MIDDLE : COARSE, seed, hard, scale, turn, centre, foot, normal, wet);
+                var planes = Planes(seed, hard);
+                var simple = Simple(planes, CORNERS_20, FACES_20, BULK_20);
+                var simplest = Simple(planes, CORNERS_8, FACES_8, BULK_8);
+                var full = large ? Block(planes) : simple;
+                Rock(section.Lod0, full, hard, scale, turn, centre, foot, normal, wet);
+                Rock(section.Lod1, large ? simple : simplest, hard, scale, turn, centre, foot, normal, wet);
+                if (large) Rock(section.Lod2, simplest, hard, scale, turn, centre, foot, normal, wet);
+                Rock(result.Collision, full, hard, scale, turn, centre, foot, normal, wet);
                 result.Count++;
                 return true;
             }
@@ -180,77 +197,118 @@ namespace Game.Editor.WorldEditorV2.Data
             return near;
         }
 
-        // One boulder: a ball with flat faces broken off it, the same ones at every level of detail. Water has rounded weak rock more.
-        private static void Rock(MeshData mesh, (Vector3[] Points, int[] Faces) ball, uint seed, float hard, Vector3 scale, Quaternion turn, Vector3 centre, Vector3 foot, Vector3 ground, float wet)
+        // The flat faces a boulder is broken along: the way each one faces (xyz) and how far it lies from the middle (w). Water has
+        // rounded weak rock more, so its faces lie at more even distances.
+        private static Vector4[] Planes(uint seed, float hard)
         {
-            var first = mesh.Vertices.Count;
-            var points = new Vector3[ball.Points.Length];
-            for (var i = 0; i < points.Length; i++) points[i] = ball.Points[i];
-            for (var cut = 0u; cut < CUTS; cut++)
+            var planes = new Vector4[CORNERS_20.Length];
+            for (var i = 0u; i < planes.Length; i++)
             {
-                var y = 2f * Random01(seed, 30u + 3u * cut) - 1f;
-                var angle = 6.2831853f * Random01(seed, 31u + 3u * cut);
-                var flat = Mathf.Sqrt(1f - y * y);
-                var face = new Vector3(flat * Mathf.Cos(angle), y, flat * Mathf.Sin(angle));
-                var at = Mathf.Lerp(0.46f + 0.12f * (1f - hard), 0.9f, Random01(seed, 32u + 3u * cut));
-                for (var i = 0; i < points.Length; i++) points[i] -= face * (0.92f * Mathf.Max(Vector3.Dot(points[i], face) - at, 0f));
+                var tilt = new Vector3(Random01(seed, 30u + 4u * i) - 0.5f, Random01(seed, 31u + 4u * i) - 0.5f, Random01(seed, 32u + 4u * i) - 0.5f);
+                var face = (CORNERS_20[i] + 2f * FACE_TILT * tilt).normalized;
+                planes[i] = new Vector4(face.x, face.y, face.z, Mathf.Lerp(FACE_NEAR + 0.06f * (1f - hard), FACE_FAR, Random01(seed, 33u + 4u * i)));
             }
-            for (var i = 0; i < points.Length; i++) points[i] = turn * Vector3.Scale(points[i], scale) + centre;
-            var normals = new Vector3[points.Length];
-            for (var f = 0; f < ball.Faces.Length; f += 3)
+            return planes;
+        }
+
+        // The full boulder: the block between all the planes, one outward-facing polygon for each that shows.
+        private static List<List<Vector3>> Block(Vector4[] planes)
+        {
+            var faces = new List<List<Vector3>>();
+            var corners = new List<Vector3>();
+            foreach (var plane in planes)
             {
-                int a = ball.Faces[f], b = ball.Faces[f + 1], c = ball.Faces[f + 2];
-                var cross = Vector3.Cross(points[b] - points[a], points[c] - points[a]);
-                normals[a] += cross;
-                normals[b] += cross;
-                normals[c] += cross;
-                mesh.Triangles.Add(first + a);
-                mesh.Triangles.Add(first + b);
-                mesh.Triangles.Add(first + c);
+                Vector3 face = plane, side = Vector3.Cross(face, Mathf.Abs(face.y) < 0.9f ? Vector3.up : Vector3.right).normalized, up = Vector3.Cross(side, face);
+                var polygon = new List<Vector3>();
+                for (var c = 0; c < 4; c++) polygon.Add(plane.w * face + 4f * ((c is 0 or 3 ? -1f : 1f) * side + (c < 2 ? -1f : 1f) * up));
+                if (Vector3.Dot(Vector3.Cross(polygon[1] - polygon[0], polygon[2] - polygon[0]), face) < 0f) polygon.Reverse();
+                foreach (var other in planes)
+                    if (other != plane) polygon = Clip(polygon, other);
+                // Corners that nearly meet become one, the same one for every face, so there are no slivers and no gaps.
+                var welded = new List<Vector3>();
+                foreach (var point in polygon)
+                {
+                    var at = corners.FindIndex(corner => (corner - point).sqrMagnitude < WELD * WELD);
+                    if (at < 0) corners.Add(point);
+                    var corner = at < 0 ? point : corners[at];
+                    if (!welded.Contains(corner)) welded.Add(corner);
+                }
+                if (welded.Count >= 3) faces.Add(welded);
             }
+            return faces;
+        }
+
+        // The part of a polygon behind a plane.
+        private static List<Vector3> Clip(List<Vector3> polygon, Vector4 plane)
+        {
+            var kept = new List<Vector3>();
+            for (var i = 0; i < polygon.Count; i++)
+            {
+                Vector3 a = polygon[i], b = polygon[(i + 1) % polygon.Count];
+                float overA = Vector3.Dot(a, plane) - plane.w, overB = Vector3.Dot(b, plane) - plane.w;
+                if (overA <= 0f) kept.Add(a);
+                if (overA <= 0f != overB <= 0f) kept.Add(Vector3.Lerp(a, b, overA / (overA - overB)));
+            }
+            return kept;
+        }
+
+        // The same boulder with fewer triangles: a simple solid whose corners lie on the block's surface.
+        private static List<List<Vector3>> Simple(Vector4[] planes, Vector3[] corners, int[] triangles, float bulk)
+        {
+            var points = new Vector3[corners.Length];
             for (var i = 0; i < points.Length; i++)
             {
-                mesh.Vertices.Add(points[i]);
-                mesh.Normals.Add(normals[i].normalized);
-                mesh.Centres.Add(new Vector2(foot.x, foot.z));
-                mesh.States.Add(new Vector2(Vector3.Dot(points[i] - foot, ground), 1f - RiverCourse.SmoothStep(0f, WET_FADE, points[i].y - wet)));
+                var reach = 1.3f;
+                foreach (var plane in planes)
+                {
+                    var towards = Vector3.Dot(corners[i], plane);
+                    if (towards > 0f) reach = Mathf.Min(reach, plane.w / towards);
+                }
+                points[i] = corners[i] * (reach * bulk);
+            }
+            var faces = new List<List<Vector3>>();
+            for (var t = 0; t < triangles.Length; t += 3) faces.Add(new List<Vector3> { points[triangles[t]], points[triangles[t + 1]], points[triangles[t + 2]] });
+            return faces;
+        }
+
+        // Writes one boulder. Every face has its own corners, so its edges are sharp; the light rolls over it a little all the same,
+        // more in weak rock.
+        private static void Rock(MeshData mesh, List<List<Vector3>> faces, float hard, Vector3 scale, Quaternion turn, Vector3 centre, Vector3 foot, Vector3 ground, float wet)
+        {
+            var round = 0.3f - 0.15f * hard;
+            foreach (var face in faces)
+            {
+                var first = mesh.Vertices.Count;
+                foreach (var point in face) mesh.Vertices.Add(turn * Vector3.Scale(point, scale) + centre);
+                var flat = Vector3.zero;
+                for (var i = 2; i < face.Count; i++)
+                {
+                    flat += Vector3.Cross(mesh.Vertices[first + i - 1] - mesh.Vertices[first], mesh.Vertices[first + i] - mesh.Vertices[first]);
+                    mesh.Triangles.Add(first);
+                    mesh.Triangles.Add(first + i - 1);
+                    mesh.Triangles.Add(first + i);
+                }
+                flat = flat.normalized;
+                for (var i = first; i < mesh.Vertices.Count; i++)
+                {
+                    var point = mesh.Vertices[i];
+                    mesh.Normals.Add(Vector3.Lerp(flat, (point - centre).normalized, round).normalized);
+                    mesh.Centres.Add(new Vector2(foot.x, foot.z));
+                    mesh.States.Add(new Vector2(Vector3.Dot(point - foot, ground), 1f - RiverCourse.SmoothStep(0f, WET_FADE, point.y - wet)));
+                }
             }
         }
 
-        // A ball of 20 triangles, each split in four as many times as asked, facing outwards.
-        private static (Vector3[], int[]) Sphere(int splits)
+        private static Vector3[] Icosahedron()
         {
             var g = 0.5f * (1f + Mathf.Sqrt(5f));
-            var points = new List<Vector3>
+            var corners = new Vector3[]
             {
                 new(-1, g, 0), new(1, g, 0), new(-1, -g, 0), new(1, -g, 0), new(0, -1, g), new(0, 1, g),
                 new(0, -1, -g), new(0, 1, -g), new(g, 0, -1), new(g, 0, 1), new(-g, 0, -1), new(-g, 0, 1)
             };
-            for (var i = 0; i < points.Count; i++) points[i] = points[i].normalized;
-            var faces = new List<int>
-            {
-                0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
-                3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1
-            };
-            for (var split = 0; split < splits; split++)
-            {
-                var middles = new Dictionary<(int, int), int>();
-                int Middle(int a, int b)
-                {
-                    var key = (Math.Min(a, b), Math.Max(a, b));
-                    if (middles.TryGetValue(key, out var found)) return found;
-                    points.Add((points[a] + points[b]).normalized);
-                    return middles[key] = points.Count - 1;
-                }
-                var finer = new List<int>();
-                for (var f = 0; f < faces.Count; f += 3)
-                {
-                    int a = faces[f], b = faces[f + 1], c = faces[f + 2], ab = Middle(a, b), bc = Middle(b, c), ca = Middle(c, a);
-                    finer.AddRange(new[] { a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca });
-                }
-                faces = finer;
-            }
-            return (points.ToArray(), faces.ToArray());
+            for (var i = 0; i < corners.Length; i++) corners[i] = corners[i].normalized;
+            return corners;
         }
 
         private static uint Hash(uint x)

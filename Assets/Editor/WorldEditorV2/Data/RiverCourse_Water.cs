@@ -68,17 +68,17 @@ namespace Game.Editor.WorldEditorV2.Data
         // before any course is worked out, because a course follows the level of the river it joins.
         private sealed class Upstream
         {
-            private readonly WaterDocument _document;
+            private readonly Dictionary<int, List<WaterBody>> _into;   // rivers by the body they run into
             private readonly Ground _ground;
             private readonly Drainage _drainage;
             private readonly Dictionary<int, List<Vector2>[]> _ways = new();
-            private readonly Dictionary<int, float> _brings = new();
+            private readonly HashSet<int> _asked = new();
 
             internal Site Site { get; }
 
-            internal Upstream(WaterDocument document, Ground ground, Drainage drainage, Site site)
+            internal Upstream(Dictionary<int, List<WaterBody>> into, Ground ground, Drainage drainage, Site site)
             {
-                _document = document;
+                _into = into;
                 _ground = ground;
                 _drainage = drainage;
                 Site = site;
@@ -101,25 +101,26 @@ namespace Game.Editor.WorldEditorV2.Data
             internal Dictionary<int, float> Joining(Line line, WaterBody river)
             {
                 var joining = new Dictionary<int, float>();
-                foreach (var other in _document.Bodies)
+                void Join(WaterBody other, int at)
                 {
-                    if (other.Kind != WaterKind.River || other.ID == river.ID || other.IntoID == 0 || other.Nodes.Count < MIN_NODES) continue;
-                    var at = 0;
-                    if (other.IntoID == river.ID) at = line.Nearest(other.Nodes[^1].Position);
-                    else if (other.IntoID != river.FromID) continue;   // else it runs into the lake this one comes from
-                    joining[at] = joining.GetValueOrDefault(at) + Brings(other);
+                    if (other.ID != river.ID && other.Nodes.Count >= MIN_NODES) joining[at] = joining.GetValueOrDefault(at) + Bring(other);
                 }
+                foreach (var other in Listed(_into, river.ID)) Join(other, other.ID != river.ID && other.Nodes.Count >= MIN_NODES ? line.Nearest(other.Nodes[^1].Position) : 0);
+                // What runs into the lake this one comes from.
+                if (river.FromID != 0)
+                    foreach (var other in Listed(_into, river.FromID)) Join(other, 0);
                 return joining;
             }
 
-            private float Brings(WaterBody river)
+            /// <summary>The water a river has at its end. It is only worked out for rivers that don't know theirs.</summary>
+            internal float Bring(WaterBody river)
             {
-                if (_brings.TryGetValue(river.ID, out var water)) return water;
-                _brings[river.ID] = 0f;   // for rivers that run in a circle
+                if (river.Brings >= 0f) return river.Brings;
+                if (!_asked.Add(river.ID) || river.Nodes.Count < MIN_NODES) return 0f;   // it runs in a circle, or nowhere yet
                 var stops = new List<Vector2>();
                 foreach (var node in river.Nodes) stops.Add(node.Position);
                 var line = Line.Through(stops, Ways(river));
-                return _brings[river.ID] = line.Count > MAX_POINTS ? 0f : new Land(line, river, this, 1f).Brings;
+                return river.Brings = line.Count > MAX_POINTS ? 0f : new Land(line, river, this, 1f).Brings;
             }
         }
     }
