@@ -41,13 +41,19 @@ namespace Game.Editor.WorldEditorV2.Data
             else File.Move(temp, path);
         }
 
-        // Format 1 had no erosion settings. Format 2 had no rivers.
+        // Format 1 had no erosion settings. Format 2 had no rivers. Rivers knew nothing of the land around them in format 3, and
+        // had their widths set by hand up to format 4.
         private static void Upgrade(WaterDocument document)
         {
-            if (document == null || document.Format != 1 && document.Format != 2 || document.Bodies == null) return;
+            if (document == null || document.Format < 1 || document.Format >= WaterDocument.FORMAT || document.Bodies == null) return;
+            if (document.Format < 4) document.Stage = WaterDocument.DEFAULT_STAGE;
+            document.Climates ??= new List<RiverClimate>();
             foreach (var body in document.Bodies)
             {
-                if (body == null || document.Format != 1) continue;
+                if (body == null) continue;
+                body.Water = body.Plain = 1f;
+                if (document.Format < 4) body.Boulders = WaterBody.DEFAULT_BOULDERS;
+                if (document.Format != 1) continue;
                 body.ErosionHeight = WaterBody.DEFAULT_EROSION_HEIGHT;
                 body.ErosionRange = WaterBody.DEFAULT_EROSION_RANGE;
             }
@@ -60,6 +66,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidDataException($"{file} has an unknown format.");
             if (document.Bodies.Count > WaterDocument.MAX_BODIES)
                 throw new InvalidDataException($"{file} holds more than {WaterDocument.MAX_BODIES} bodies.");
+            if (!(document.Stage >= 0f && document.Stage <= 1f) || document.Climates == null || document.Climates.Count > WaterDocument.MAX_CLIMATES)
+                throw new InvalidDataException($"{file} has a time of year or a list of biomes out of bounds.");
+            foreach (var climate in document.Climates)
+                if (climate == null || !(climate.Flow >= 0f && climate.Flow <= RiverClimate.MAX_FLOW) || !(climate.Season >= 0f && climate.Season <= 1f))
+                    throw new InvalidDataException($"{file} has a biome with a flow or season out of bounds.");
             var seen = new HashSet<int>();
             foreach (var body in document.Bodies)
             {
@@ -94,11 +105,12 @@ namespace Game.Editor.WorldEditorV2.Data
             if (river.Nodes == null || river.Nodes.Count < RiverCourse.MIN_NODES || river.Nodes.Count > RiverCourse.MAX_NODES)
                 throw new InvalidDataException($"River {river.ID} needs {RiverCourse.MIN_NODES} to {RiverCourse.MAX_NODES} nodes.");
             foreach (var node in river.Nodes)
-                if (node == null || !float.IsFinite(node.Position.x) || !float.IsFinite(node.Position.y)
-                    || !(node.Width >= RiverNode.MIN_WIDTH && node.Width <= RiverNode.MAX_WIDTH))
-                    throw new InvalidDataException($"River {river.ID} has a node with a bad position or width.");
-            if (!(river.Meander >= 0f && river.Meander <= 1f) || !(river.FloodPlain >= 0f && river.FloodPlain <= RiverBed.MAX_PLAIN))
+                if (node == null || !float.IsFinite(node.Position.x) || !float.IsFinite(node.Position.y))
+                    throw new InvalidDataException($"River {river.ID} has a node with a bad position.");
+            if (!(river.Meander >= 0f && river.Meander <= 1f) || !(river.Plain >= 0f && river.Plain <= WaterBody.MAX_PLAIN))
                 throw new InvalidDataException($"River {river.ID} has a meander or flood plain out of bounds.");
+            if (!(river.Water >= WaterBody.MIN_WATER && river.Water <= WaterBody.MAX_WATER) || !(river.Boulders >= 0f && river.Boulders <= WaterBody.MAX_BOULDERS))
+                throw new InvalidDataException($"River {river.ID} has a water or boulders setting out of bounds.");
             if (river.FromID != 0 && (document.Find(river.FromID) == null || river.FromID == river.ID)
                 || river.IntoID != 0 && (document.Find(river.IntoID) == null || river.IntoID == river.ID))
                 throw new InvalidDataException($"River {river.ID} is joined to water that does not exist.");
@@ -106,7 +118,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidDataException($"River {river.ID} has no course or too long a one.");
             foreach (var point in river.Course)
                 if (!float.IsFinite(point.Position.x) || !float.IsFinite(point.Position.y) || !float.IsFinite(point.Level) || !float.IsFinite(point.Depth)
-                    || !float.IsFinite(point.Speed) || !(point.HalfWidth >= 0f && point.HalfWidth <= RiverNode.MAX_WIDTH))
+                    || !float.IsFinite(point.Speed) || !float.IsFinite(point.Bar + point.Rise + point.Braid + point.Hard + point.Blocks + point.Area) || !(point.HalfWidth >= 0f && point.HalfWidth <= RiverCourse.MAX_WIDTH))
                     throw new InvalidDataException($"River {river.ID} has a bad point in its course.");
         }
     }

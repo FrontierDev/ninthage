@@ -17,6 +17,9 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>World Y of the ground before water, or false where no tile is exported.</summary>
         internal delegate bool Ground(float x, float z, out float height);
 
+        /// <summary>What the land makes of a river at a place whose ground is at a height.</summary>
+        internal delegate RiverSite Site(Vector2 place, float height);
+
         private const float SPACING = 2f;               // metres between points, except on waterfalls
         private const int ROUTE_CELLS = 120;            // route search cells along the straight line between two nodes
         private const float ROUTE_MIN_CELL = 4f;
@@ -28,6 +31,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float MEANDER_FLAT = 0.006f, MEANDER_STEEP = 0.035f;   // slopes between which meanders die out
         private const float WANDER_WIDTHS = 1.3f;       // how far any river strays from a smooth line, steep or not
         private const float MEANDER_RISE = 1.5f;        // metres of higher ground a meander may cut into
+        private const float ROUTE_SMOOTH = 8f;          // metres over which its corners are rounded
         private const float RIFFLE_SLOPE = 0.015f, RAPIDS_SLOPE = 0.03f, CASCADE_SLOPE = 0.065f;
         private const float FALL_SLOPE = 0.5f;          // steeper than this over FALL_MIN metres of height is a waterfall
         private const float FALL_MIN = 2.5f;
@@ -46,15 +50,19 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float FLARE_WIDTHS = 2.5f;     // river widths before the shore over which it opens out
         private const float CARRY_WIDTHS = 2f;       // river widths over which its rush and foam die away in still water
         private const float MOUTH_ROOM = 6f;            // metres, besides 4 widths, a river runs on into open water to fade out
+        private const float BAR_CUT = 0.8f;             // share of what floods add to its depth by which a river lies lower in the ground
         private const float DEEP_CUT = 12f;             // metres; deeper cuts are reported
 
         /// <summary>
         /// Works out every river of the document, those that others run into first, and stores each result in the body's Course.
-        /// Returns what needs the user's attention, by body ID. <paramref name="sea"/> is the world Y of the sea, or NaN.
+        /// Returns what needs the user's attention, by body ID. <paramref name="sea"/> is the world Y of the sea, or NaN;
+        /// <paramref name="drainage"/> is null where nothing is known about the land upstream, and
+        /// <paramref name="site"/> is null where nothing is known about the land.
         /// </summary>
-        internal static Dictionary<int, List<string>> SolveAll(WaterDocument document, Ground ground, float sea)
+        internal static Dictionary<int, List<string>> SolveAll(WaterDocument document, Ground ground, float sea, Drainage drainage, Site site)
         {
             var problems = new Dictionary<int, List<string>>();
+            var upstream = new Upstream(document, ground, drainage, site);
             var waiting = new List<WaterBody>();
             foreach (var body in document.Bodies)
                 if (body.Kind == WaterKind.River) waiting.Add(body);
@@ -66,7 +74,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 waiting.Remove(next);
                 var notes = problems[next.ID] = new List<string>();
                 if (loop) notes.Add("It runs into a river that runs back into it, so the join is left out.");
-                next.Course = Solve(next, document.Find(next.FromID), loop ? null : document.Find(next.IntoID), ground, sea, notes);
+                next.Course = Solve(next, document.Find(next.FromID), loop ? null : document.Find(next.IntoID), upstream, ground, sea, document.Stage, notes);
                 foreach (var lake in document.Bodies)
                     if (lake.Kind == WaterKind.Lake && lake.ID != next.FromID && lake.ID != next.IntoID
                         && next.Course.Exists(point => ground(point.Position.x, point.Position.y, out var bed) && Within(lake, point.Position, bed)))
@@ -122,12 +130,12 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        private static List<RiverPoint> Solve(WaterBody river, WaterBody from, WaterBody into, Ground ground, float sea, List<string> problems)
+        private static List<RiverPoint> Solve(WaterBody river, WaterBody from, WaterBody into, Upstream upstream, Ground ground, float sea, float stage, List<string> problems)
         {
-            var nodes = river.Nodes;
-            if (nodes.Count < MIN_NODES) return new List<RiverPoint>();
+            if (river.Nodes.Count < MIN_NODES) return new List<RiverPoint>();
             var stops = new List<Vector2>();
-            foreach (var node in nodes) stops.Add(node.Position);
+            foreach (var node in river.Nodes) stops.Add(node.Position);
+            var ways = upstream.Ways(river);
             var joins = into != null && into.Kind == WaterKind.River && into.Course.Count > 1;
             if (joins)
             {
@@ -137,30 +145,29 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var length = 0f; ahead + 1 < into.Course.Count && length < 2.5f * into.Course[at].HalfWidth; ahead++)
                     length += Vector2.Distance(into.Course[ahead].Position, into.Course[ahead + 1].Position);
                 stops[^1] = into.Course[ahead].Position;
+                ways = (List<Vector2>[])ways.Clone();
+                ways[^1] = Route(stops[^2], stops[^1], ground);
             }
 
             // The line on the map.
-            var line = new List<Vector2> { stops[0] };
-            var anchors = new List<int> { 0 };
-            for (var i = 0; i + 1 < stops.Count; i++)
-            {
-                line.AddRange(Route(stops[i], stops[i + 1], ground));
-                anchors.Add(line.Count - 1);
-            }
-            var course = Line.Along(line, anchors, SPACING);
-            course.Smooth(Mathf.Max(8f, 0.8f * MeanWidth(nodes)), stops);
+            var course = Line.Through(stops, ways);
             if (course.Count > MAX_POINTS)
             {
                 problems.Add($"It is longer than {MAX_POINTS * SPACING / 1000f:0} km: split it into several rivers.");
                 return new List<RiverPoint>();
             }
-            course = Bends(course, river, stops, ground);
+            // Bigger rivers swing wider, so its size at the nodes comes first, and at every point once it has its bends.
+            var land = new Land(course, river, upstream, stage);
+            var sizes = course.Anchors.ConvertAll(anchor => land.Width[anchor]);
+            course = Bends(course, river, sizes, stops, ground);
             // Carry on into open water, so the river has room to fade out however near the shore its end node is.
-            var room = 4f * nodes[^1].Width + MOUTH_ROOM;
+            var room = 4f * sizes[^1] + MOUTH_ROOM;
             if (into != null && into.Kind != WaterKind.River) course.Extend(room, place => ground(place.x, place.y, out var height) && Within(into, place, height));
             else if (into == null && !float.IsNaN(sea)) course.Extend(room, place => !ground(place.x, place.y, out var height) || height < sea);
 
-            var widths = course.Spread(nodes);
+            land = new Land(course, river, upstream, stage);
+            if (!land.Known) problems.Add("The tiles it crosses were exported without painting, so they don't say how much land drains into it. Its size is worked out from its length instead.");
+            var widths = land.Width;
             var n = course.Count;
             var bed = Lowest(course, widths, ground, out var middle, out var missing);
             if (missing == n)
@@ -215,7 +222,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 else if (i >= last && meets) level[i] = endLevel;
                 else
                 {
-                    running = Mathf.Min(running, bed[i] - Freeboard(widths[i]));
+                    running = Mathf.Min(running, bed[i] - Freeboard(widths[i]) - BAR_CUT * DEPTH_CALM * Mathf.Pow(widths[i], 0.62f) * (1f - land.Deep[i]));
                     level[i] = Mathf.Max(running, endLevel);
                     flooded = Mathf.Max(flooded, level[i] - bed[i]);
                 }
@@ -227,7 +234,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (middle[deepest] - level[deepest] > DEEP_CUT)
                 problems.Add($"It cuts {middle[deepest] - level[deepest]:0} m deep between node {course.NodeAt(deepest)} and node {course.NodeAt(deepest) + 1}: add a node to lead it around the high ground.");
 
-            return Shape(river, course, widths, level, first, last, from != null, meets, joins);
+            return Shape(river, course, land, Room(course, widths, level, ground), widths, level, first, last, from != null, meets, joins);
         }
 
         // Finds the cheapest way downhill between two places on a grid: climbing costs most, then running across a slope.
@@ -302,10 +309,10 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // Swings the line from side to side where the ground is flat enough, less where there is higher ground to cut into, and
         // not at the nodes. Tried again with smaller swings until no loop comes back to touch the river.
-        private static Line Bends(Line line, WaterBody river, List<Vector2> stops, Ground ground)
+        private static Line Bends(Line line, WaterBody river, List<float> sizes, List<Vector2> stops, Ground ground)
         {
             var n = line.Count;
-            var widths = line.Spread(river.Nodes);
+            var widths = line.Spread(sizes);
             var slopes = new float[n];
             for (var i = 0; i < n; i++)
             {
@@ -350,9 +357,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 var result = Line.Along(bent, line.Anchors, SPACING);
                 result.Smooth(3f, stops);
-                if (!result.Touches(1.3f * MaxWidth(river.Nodes))) return result.Open(river.Nodes, stops);
+                if (!result.Touches(1.3f * Mathf.Max(sizes.ToArray()))) return result.Open(sizes, stops);
             }
-            return line.Open(river.Nodes, stops);
+            return line.Open(sizes, stops);
         }
 
         // The lowest ground across the channel at every point, and the ground in the middle averaged along the river. Ground
@@ -395,7 +402,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // Turns the falling water surface into pools, riffles, rapids, cascades and falls, and gives every point its width,
         // depth and speed.
-        private static List<RiverPoint> Shape(WaterBody river, Line line, float[] widths, float[] level, int first, int last, bool leaves, bool meets, bool joins)
+        private static List<RiverPoint> Shape(WaterBody river, Line line, Land land, float[] room, float[] widths, float[] level, int first, int last, bool leaves, bool meets, bool joins)
         {
             var n = line.Count;
             var falls = Falls(level, first, last);
@@ -411,6 +418,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 slopes[i] = b > a ? (level[a] - level[b]) / ((b - a) * SPACING) : 0f;
             }
             slopes = Mean(slopes, 2);
+            var braids = Braids(line, land, room, widths, slopes);
             var stepped = Steps(level, slopes, widths, falls, first, last, out var drops);
 
             var points = new List<RiverPoint>(n + falls.Count * 8);
@@ -418,12 +426,16 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < n; i++)
             {
                 var slope = slopes[i];
-                var width = widths[i] * Mathf.Lerp(1f, 0.72f, SmoothStep(RIFFLE_SLOPE, 0.2f, slope))
-                    * Mathf.Lerp(0.88f, 1.12f, TerrainTileDetail.Noise(i * SPACING / (3f * widths[i]), river.ID, 631u));
+                // full is the channel a flood fills, width the water in it now.
+                var full = Mathf.Max(widths[i] * Mathf.Lerp(1f, 0.72f, SmoothStep(RIFFLE_SLOPE, 0.2f, slope))
+                    * Mathf.Lerp(0.88f, 1.12f, TerrainTileDetail.Noise(i * SPACING / (3f * widths[i]), river.ID, 631u)), LEAST_WIDTH);
+                var width = full * land.Wet[i] * (1f + BRAID_WIDER * braids[i]);
                 var bend = line.Bend(i, 0.5f * width);
                 // Pools and shallows take turns every six widths or so; bends are deeper.
-                var depth = Mathf.Lerp(DEPTH_CALM, DEPTH_STEEP, SmoothStep(RIFFLE_SLOPE, CASCADE_SLOPE, slope)) * Mathf.Pow(width, 0.62f) * (1f + 0.35f * Mathf.Abs(bend)
+                var depth = Mathf.Lerp(DEPTH_CALM, DEPTH_STEEP, SmoothStep(RIFFLE_SLOPE, CASCADE_SLOPE, slope)) * Mathf.Pow(full, 0.62f) * (1f + HARD_WIDTHS * land.Hard[i]) * (1f + 0.35f * Mathf.Abs(bend)
                     + 0.3f * (1f - SmoothStep(RIFFLE_SLOPE, RAPIDS_SLOPE, slope)) * Mathf.Sin(6.2831853f * i * SPACING / (6f * widths[i])));
+                var rise = depth * (1f - land.Deep[i]);
+                depth = (depth - rise) * Mathf.Lerp(1f, BRAID_SHALLOWER, braids[i]);
                 var white = Mathf.Max(0.85f * SmoothStep(0.012f, 0.09f, slope), drops[i]);
                 white = Mathf.Max(white, foam);
                 foam *= Mathf.Exp(-SPACING / foamLength);
@@ -432,8 +444,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     Position = line[i], Level = stepped[i], HalfWidth = 0.5f * width, Depth = depth + plunge, Bend = bend, White = white, Fade = 1f,
                     Speed = Speed(depth, slope),
-                    Plain = river.FloodPlain * (1f - SmoothStep(0.02f, 0.08f, slope)) * Mathf.Lerp(0.6f, 1f, TerrainTileDetail.Noise(i * SPACING / 45f, river.ID, 632u)),
-                    Reach = slope < RIFFLE_SLOPE ? RiverReach.Calm : slope < RAPIDS_SLOPE ? RiverReach.Riffle : slope < CASCADE_SLOPE ? RiverReach.Rapids : RiverReach.Cascade
+                    Plain = Mathf.Min(river.Plain * PLAIN_WIDTHS * full * Mathf.Exp(-HARD_PLAIN * land.Hard[i]), RiverBed.MAX_PLAIN) * (1f - SmoothStep(0.02f, 0.08f, slope)) * Mathf.Lerp(0.6f, 1f, TerrainTileDetail.Noise(i * SPACING / 45f, river.ID, 632u)),
+                    Reach = slope < RIFFLE_SLOPE ? RiverReach.Calm : slope < RAPIDS_SLOPE ? RiverReach.Riffle : slope < CASCADE_SLOPE ? RiverReach.Rapids : RiverReach.Cascade,
+                    Bar = 0.5f * full * (1f - land.Wet[i]) * (1f - braids[i]), Rise = rise, Braid = braids[i], Hard = land.Hard[i], Blocks = land.Blocks[i], Area = land.Area[i]
                 };
 
                 var fall = falls.Find(candidate => candidate.Top == i);
@@ -450,7 +463,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     float lip = At(level, from), drop = lip - At(level, to), length = (to - from) * SPACING;
                     var arc = Mathf.Min(LIP_SPEED * Mathf.Sqrt(2f * drop / GRAVITY), 0.6f * length);
                     point.Reach = RiverReach.Fall;
-                    point.Plain = 0f;
+                    point.Plain = point.Bar = point.Braid = 0f;
                     foreach (var share in new[] { 0f, 0.3f, 0.5f, 0.7f, 0.85f, 1f })
                     {
                         point.Position = line.At(from + share * arc / SPACING);
@@ -477,6 +490,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             MatchFalls(points);
             Finish(points, line, first, last, leaves, meets, joins);
+            Narrow(points);
             return points;
         }
 
@@ -603,8 +617,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 before += Vector2.Distance(point.Position, points[i + 1].Position);
                 var share = Mathf.Clamp01(before / Mathf.Max(6f * points[start].HalfWidth, 8f));
                 point.Fade = 1f - SmoothStep(0f, 1f, share);
-                point.HalfWidth = Mathf.Min(point.HalfWidth * (1f + 0.5f * FLARE + share), RiverNode.MAX_WIDTH);
-                point.White = 0f;
+                point.HalfWidth = Mathf.Min(point.HalfWidth * (1f + 0.5f * FLARE + share), MAX_WIDTH);
+                point.White = point.Bar = point.Rise = point.Braid = 0f;
                 points[i] = point;
             }
             var after = 0f;
@@ -617,8 +631,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 after += Vector2.Distance(point.Position, points[i - 1].Position);
                 var share = Mathf.Clamp01(after / mouth);
                 point.Fade = 1f - SmoothStep(0f, 1f, share);
-                if (!joins) point.HalfWidth = Mathf.Min(point.HalfWidth * (1f + FLARE + FLARE_IN_WATER * share), RiverNode.MAX_WIDTH);
+                if (!joins) point.HalfWidth = Mathf.Min(point.HalfWidth * (1f + FLARE + FLARE_IN_WATER * share), MAX_WIDTH);
                 point.White *= 1f - share;
+                point.Bar = point.Rise = point.Braid = 0f;
                 points[i] = point;
             }
             if (meets && !joins) Carry(points, end);
@@ -674,7 +689,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var point = points[i];
                 var share = 1f - back / length;
                 var wider = 1f + most * share * share;
-                point.HalfWidth = Mathf.Min(point.HalfWidth * wider, RiverNode.MAX_WIDTH);
+                point.HalfWidth = Mathf.Min(point.HalfWidth * wider, MAX_WIDTH);
                 point.Bend *= wider;   // half the width over the same radius
                 points[i] = point;
                 if (i + step >= 0 && i + step < points.Count) back += Vector2.Distance(points[i].Position, points[i + step].Position);
@@ -689,6 +704,9 @@ namespace Game.Editor.WorldEditorV2.Data
             point.HalfWidth *= Mathf.Lerp(0.25f, 1f, share);
             point.Depth *= Mathf.Lerp(0.35f, 1f, share);
             point.Plain *= share;
+            point.Bar *= share;
+            point.Rise *= share;
+            point.Braid *= share;
             point.Fade = Mathf.Min(point.Fade, SmoothStep(0f, 0.15f, share));
             points[i] = point;
         }
@@ -700,20 +718,6 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private static float Speed(float depth, float slope)
             => Mathf.Clamp(Mathf.Pow(Mathf.Max(0.6f * depth, 0.05f), 2f / 3f) * Mathf.Sqrt(Mathf.Max(slope, 0.0004f)) / ROUGHNESS, 0.35f, 4.5f);
-
-        private static float MeanWidth(List<RiverNode> nodes)
-        {
-            var sum = 0f;
-            foreach (var node in nodes) sum += node.Width;
-            return sum / nodes.Count;
-        }
-
-        private static float MaxWidth(List<RiverNode> nodes)
-        {
-            var most = 0f;
-            foreach (var node in nodes) most = Mathf.Max(most, node.Width);
-            return most;
-        }
 
         private static float At(float[] field, float index)
         {
@@ -770,6 +774,21 @@ namespace Game.Editor.WorldEditorV2.Data
                 return line;
             }
 
+            /// <summary>The routes from each stop to the next as one smooth line.</summary>
+            internal static Line Through(List<Vector2> stops, List<Vector2>[] ways)
+            {
+                var points = new List<Vector2> { stops[0] };
+                var anchors = new List<int> { 0 };
+                foreach (var way in ways)
+                {
+                    points.AddRange(way);
+                    anchors.Add(points.Count - 1);
+                }
+                var line = Along(points, anchors, SPACING);
+                line.Smooth(ROUTE_SMOOTH, stops);
+                return line;
+            }
+
             /// <summary>Runs straight on from the last point for up to this many metres, while the places it comes to are allowed.</summary>
             internal void Extend(float metres, Predicate<Vector2> allowed)
             {
@@ -790,6 +809,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 return along.sqrMagnitude > 0f ? along.normalized : Vector2.right;
             }
 
+            internal int Nearest(Vector2 place)
+            {
+                var nearest = 0;
+                for (var i = 1; i < _points.Count; i++)
+                    if ((_points[i] - place).sqrMagnitude < (_points[nearest] - place).sqrMagnitude) nearest = i;
+                return nearest;
+            }
+
             /// <summary>Points to the nearest node, along the line.</summary>
             internal int FromNode(int i)
             {
@@ -806,13 +833,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 return node;
             }
 
-            /// <summary>The nodes' widths spread evenly along the line between them.</summary>
-            internal float[] Spread(List<RiverNode> nodes)
+            /// <summary>The widths at the nodes spread evenly along the line between them.</summary>
+            internal float[] Spread(List<float> sizes)
             {
                 var widths = new float[Count];
                 for (var a = 0; a + 1 < Anchors.Count; a++)
                     for (var i = Anchors[a]; i <= Anchors[a + 1]; i++)
-                        widths[i] = Mathf.Lerp(nodes[a].Width, nodes[a + 1].Width, SmoothStep(0f, 1f, (float)(i - Anchors[a]) / Math.Max(Anchors[a + 1] - Anchors[a], 1)));
+                        widths[i] = Mathf.Lerp(sizes[a], sizes[a + 1], SmoothStep(0f, 1f, (float)(i - Anchors[a]) / Math.Max(Anchors[a + 1] - Anchors[a], 1)));
                 return widths;
             }
 
@@ -840,12 +867,12 @@ namespace Game.Editor.WorldEditorV2.Data
             }
 
             /// <summary>Opens bends tighter than the channel can turn, then spaces the points evenly again.</summary>
-            internal Line Open(List<RiverNode> nodes, List<Vector2> stops)
+            internal Line Open(List<float> sizes, List<Vector2> stops)
             {
                 var line = Along(_points, Anchors, SPACING);
                 for (var pass = 0; pass < 24; pass++)
                 {
-                    var widths = line.Spread(nodes);
+                    var widths = line.Spread(sizes);
                     var tight = false;
                     for (var i = 0; i < line.Count && !tight; i++) tight = Mathf.Abs(line.Bend(i, 1f)) * (0.5f * widths[i] + 2f) > 0.8f;
                     if (!tight) break;

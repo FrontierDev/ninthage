@@ -18,6 +18,8 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float MAX_EROSION_RANGE = 64f;
         internal const float DEFAULT_EROSION_HEIGHT = 2f;
         internal const float DEFAULT_EROSION_RANGE = 10f;
+        internal const float MIN_WATER = 0.25f, MAX_WATER = 4f, MAX_PLAIN = 3f;
+        internal const float DEFAULT_BOULDERS = 1f, MAX_BOULDERS = 2f;
 
         public int ID;
         public string Name = "";
@@ -40,8 +42,12 @@ namespace Game.Editor.WorldEditorV2.Data
         public int IntoID;
         /// <summary>0..1: how far a river swings from side to side on flat ground.</summary>
         public float Meander = 0.6f;
-        /// <summary>Metres of flat ground a river lays on each side where its valley is gentle.</summary>
-        public float FloodPlain = 10f;
+        /// <summary>How much water a river has. 1 is what the land gives it, and its width and depth follow from that.</summary>
+        public float Water = 1f;
+        /// <summary>How wide the flat ground beside a river is where its valley is gentle. 1 is what its size and rock call for.</summary>
+        public float Plain = 1f;
+        /// <summary>How many boulders a river has. 1 is what its slope and rock call for.</summary>
+        public float Boulders = DEFAULT_BOULDERS;
         /// <summary>What RiverCourse made of the nodes. Kept with the river, so tiles built at different times still match.</summary>
         public List<RiverPoint> Course = new();
 
@@ -112,16 +118,16 @@ namespace Game.Editor.WorldEditorV2.Data
 
         /// <summary>
         /// Writes this body's surface height into every sample of a side x side field it covers, where no higher surface is
-        /// written yet, <paramref name="index"/> into owner there, into rush how white the water is (0..1), and into reach what share
-        /// of ErosionRange its shore takes.
+        /// written yet, <paramref name="index"/> into owner there, into rush how white the water is (0..1), and into reach and high what
+        /// shares of ErosionRange and ErosionHeight its shore takes.
         /// Sample (j, k) is at world (originX + j, originZ + k).
         /// This is all the shore shaping and painting know about a body: a kind whose surface slopes writes its own heights here.
         /// </summary>
-        internal void Fill(float[] level, int[] owner, float[] rush, float[] reach, int index, int side, int originX, int originZ, IReadOnlyList<WaterBody> bodies)
+        internal void Fill(float[] level, int[] owner, float[] rush, float[] reach, float[] high, int index, int side, int originX, int originZ, IReadOnlyList<WaterBody> bodies)
         {
             if (Kind == WaterKind.River)
             {
-                RiverBed.Fill(this, level, owner, rush, reach, index, side, originX, originZ, bodies);
+                RiverBed.Fill(this, level, owner, rush, reach, high, index, side, originX, originZ, bodies);
                 return;
             }
             var bounds = Bounds();
@@ -149,6 +155,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         owner[s] = index;
                         rush[s] = 0f;
                         reach[s] = 1f;
+                        high[s] = 1f;
                     }
                 }
             }
@@ -161,16 +168,22 @@ namespace Game.Editor.WorldEditorV2.Data
     [Serializable]
     internal sealed class WaterDocument
     {
-        internal const int FORMAT = 3;
+        internal const int FORMAT = 5;
         internal const int MAX_BODIES = 64;
         internal const int MIN_VERTICES = 3;
         internal const int MAX_VERTICES = 256;
         internal const int MAX_NAME_LENGTH = 48;
+        internal const int MAX_CLIMATES = 1024;
+        internal const float DEFAULT_STAGE = 0.5f;
 
         public int Format = FORMAT;
         /// <summary>The ID the next body gets; IDs are never reused.</summary>
         public int NextID = 1;
         public List<WaterBody> Bodies = new();
+        /// <summary>0 the driest time of year .. 1 rivers in flood. Rivers in a biome with a Season rise and fall with it.</summary>
+        public float Stage = DEFAULT_STAGE;
+        /// <summary>What rivers do in each biome.</summary>
+        public List<RiverClimate> Climates = new();
 
         /// <summary>Incremented by every change; not saved.</summary>
         internal int Version { get; private set; }

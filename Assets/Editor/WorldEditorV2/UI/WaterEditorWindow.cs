@@ -25,14 +25,15 @@ namespace Game.Editor.WorldEditorV2.UI
         private WaterDocument _applied;   // the bodies they hold, null when none or unreadable
         private AzgaarEnvironmentalFields _wind;   // the World Editor's saved wind, or null and why
         private string _windProblem;
+        private string _landProblem;   // what of the biomes and the geology rivers do without, or null
         private WaterPlaceholder _placeholder;
         [SerializeField] private bool _showPlaceholder = true;
         private WaterGround _ground;   // what rivers find their way over; null until needed, or when nothing is exported
         private DateTime _groundStamp;
         private bool _solve;           // a river, or something rivers depend on, has changed since their courses were worked out
         private bool _placing;         // clicks in the Scene view add nodes to the end of the selected river
-        private int _node;             // the selected river's selected node
         private Dictionary<int, List<string>> _problems = new();   // by river ID
+        [SerializeField] private bool _showClimates;
         private readonly Dictionary<int, RiverPreview> _previews = new();
         private string _error, _status;
         private Vector2 _scroll;
@@ -126,7 +127,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (_ground != null)
             {
                 RiverCourse.Link(_document);
-                _problems = RiverCourse.SolveAll(_document, _ground.Height, _ground.Sea);
+                _problems = RiverCourse.SolveAll(_document, _ground.Height, _ground.Sea, _ground.Drainage, RiverWorld.Open(_document, _ground, out _landProblem));
             }
             UpdatePlaceholder();
             Repaint();
@@ -195,6 +196,8 @@ namespace Game.Editor.WorldEditorV2.UI
             using (new EditorGUI.DisabledScope(!_onTiles))
                 if (GUILayout.Button(new GUIContent("Remove water from tiles", "Takes the water and its erosion off every tile. The ground goes back to your terrain edits. The lakes and rivers stay in this window, so you can apply them again."))) RunOnTiles(true);
             EditorGUILayout.HelpBox("Order: export from the World Editor, edit the terrain, then apply water. To edit the terrain again, remove the water first.", MessageType.None);
+
+            if (_document.Bodies.Exists(body => body.Kind == WaterKind.River)) DrawLand();
 
             _scroll = EditorGUILayout.BeginScrollView(_scroll, GUILayout.MaxHeight(180));
             foreach (var body in _document.Bodies)
@@ -314,7 +317,6 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (id != _selected) StopPlacing();
             _selected = id;
-            _node = 0;
         }
 
         /// <summary>The terrain point under the Scene view centre; the pivot when no terrain collider is there (tiles not open).</summary>
@@ -324,6 +326,46 @@ namespace Game.Editor.WorldEditorV2.UI
             if (view == null) return Vector3.zero;
             var eye = view.camera.transform;
             return Physics.Raycast(eye.position, eye.forward, out var hit, 20000f) ? hit.point : view.pivot;
+        }
+
+        // What the land does to every river: the time of year, and the water in each biome.
+        private void DrawLand()
+        {
+            EditorGUI.BeginChangeCheck();
+            var stage = EditorGUILayout.Slider(new GUIContent("Time of year", "0 is the driest, 1 is when rivers flood. A river in a biome with strong seasons shrinks between bare gravel banks as this goes down. Apply water afterwards."), _document.Stage, 0f, 1f);
+            if (EditorGUI.EndChangeCheck())
+            {
+                _document.Stage = stage;
+                Changed();
+            }
+            if (_landProblem != null) EditorGUILayout.HelpBox(_landProblem, MessageType.Info);
+            if (_document.Climates.Count == 0) return;
+            _showClimates = EditorGUILayout.Foldout(_showClimates, new GUIContent("River water by biome", "Water: how much a river carries over a year; 1 is a temperate forest. Seasons: 0 is even all year, 1 is dry between floods."), true);
+            if (!_showClimates) return;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.Label("Biome", EditorStyles.miniLabel, GUILayout.Width(150));
+                GUILayout.Label("Water", EditorStyles.miniLabel);
+                GUILayout.Label("Seasons", EditorStyles.miniLabel);
+            }
+            foreach (var climate in _document.Climates)
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.Label(climate.Name, GUILayout.Width(150));
+                    EditorGUI.BeginChangeCheck();
+                    var flow = EditorGUILayout.Slider(climate.Flow, 0f, RiverClimate.MAX_FLOW);
+                    var season = EditorGUILayout.Slider(climate.Season, 0f, 1f);
+                    if (!EditorGUI.EndChangeCheck()) continue;
+                    climate.Flow = flow;
+                    climate.Season = season;
+                    Changed();
+                }
+            if (GUILayout.Button("Put these back to their defaults"))
+            {
+                for (var i = 0; i < _document.Climates.Count; i++)
+                    _document.Climates[i] = RiverWorld.Default(_document.Climates[i].BiomeID, _document.Climates[i].Name);
+                Changed();
+            }
         }
 
         private void DrawRiver(WaterBody river)
@@ -350,36 +392,17 @@ namespace Game.Editor.WorldEditorV2.UI
 
             EditorGUILayout.Space();
             EditorGUI.BeginChangeCheck();
+            var water = EditorGUILayout.Slider(new GUIContent("Water", "1 is what the biome, the altitude and the land upstream give this river. Its width and depth follow from that. Only change it for a river you want bigger or smaller than it should be."), river.Water, WaterBody.MIN_WATER, WaterBody.MAX_WATER);
+            var boulders = EditorGUILayout.Slider(new GUIContent("Boulders", "1 is as many as the slope and the rock call for. 0 is none."), river.Boulders, 0f, WaterBody.MAX_BOULDERS);
             var meander = EditorGUILayout.Slider(new GUIContent("Bends", "How far the river swings from side to side. It only does on gentle ground: steep water runs straighter."), river.Meander, 0f, 1f);
-            var plain = EditorGUILayout.Slider(new GUIContent("Flood plain (m)", "Flat ground laid on each side of the water where the valley is gentle."), river.FloodPlain, 0f, RiverBed.MAX_PLAIN);
+            var plain = EditorGUILayout.Slider(new GUIContent("Flood plain", "Flat ground laid on each side of the water where the valley is gentle. 1 is what the river's size and the rock call for: wider in soft rock, narrower in hard. 0 is none."), river.Plain, 0f, WaterBody.MAX_PLAIN);
             if (EditorGUI.EndChangeCheck())
             {
+                river.Water = water;
+                river.Boulders = boulders;
                 river.Meander = meander;
-                river.FloodPlain = plain;
+                river.Plain = plain;
                 Changed();
-            }
-            if (river.Nodes.Count > 0)
-            {
-                _node = Mathf.Clamp(_node, 0, river.Nodes.Count - 1);
-                EditorGUI.BeginChangeCheck();
-                var node = EditorGUILayout.IntSlider(new GUIContent("Node", "1 is where the river starts."), _node + 1, 1, river.Nodes.Count) - 1;
-                if (EditorGUI.EndChangeCheck())
-                {
-                    _node = node;
-                    SceneView.RepaintAll();
-                }
-                EditorGUI.BeginChangeCheck();
-                var width = EditorGUILayout.Slider(new GUIContent("Width there (m)", "The width between two nodes runs evenly from one to the other."), river.Nodes[_node].Width, RiverNode.MIN_WIDTH, RiverNode.MAX_WIDTH);
-                if (EditorGUI.EndChangeCheck())
-                {
-                    river.Nodes[_node].Width = width;
-                    Changed();
-                }
-                if (GUILayout.Button("Use this width for the whole river"))
-                {
-                    foreach (var each in river.Nodes) each.Width = river.Nodes[_node].Width;
-                    Changed();
-                }
             }
             DrawErosion(river);
 
@@ -620,8 +643,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 else if (now.type == EventType.MouseDown && now.button == 0 && !now.alt && nodes.Count < RiverCourse.MAX_NODES)
                 {
                     var spot = OnGround(now.mousePosition, last);
-                    nodes.Add(new RiverNode { Position = new Vector2(spot.x, spot.z), Width = nodes.Count > 0 ? nodes[^1].Width : RiverNode.DEFAULT_WIDTH });
-                    _node = nodes.Count - 1;
+                    nodes.Add(new RiverNode { Position = new Vector2(spot.x, spot.z) });
                     now.Use();
                     Changed();
                 }
@@ -644,18 +666,11 @@ namespace Game.Editor.WorldEditorV2.UI
                     continue;
                 }
                 var exported = _ground != null && _ground.Height(nodes[i].Position.x, nodes[i].Position.y, out _);
-                Handles.color = !exported ? Color.red : i == _node ? Color.yellow : Color.white;
+                Handles.color = exported ? Color.white : Color.red;
                 Handles.Label(places[i] + eye.up * size * 3f, i == 0 ? "1 (start)" : i == places.Length - 1 ? $"{i + 1} (end)" : $"{i + 1}");
-                var held = GUIUtility.hotControl;
                 EditorGUI.BeginChangeCheck();
                 Handles.Slider2D(places[i], eye.forward, eye.right, eye.up, size * 1.4f, Handles.CubeHandleCap, Vector2.zero);
-                var moved = EditorGUI.EndChangeCheck();
-                if (held == 0 && GUIUtility.hotControl != 0)
-                {
-                    _node = i;
-                    Repaint();
-                }
-                if (!moved) continue;
+                if (!EditorGUI.EndChangeCheck()) continue;
                 var spot = OnGround(now.mousePosition, places[i].y);
                 nodes[i].Position = new Vector2(spot.x, spot.z);
                 Changed();
@@ -672,8 +687,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 var size = HandleUtility.GetHandleSize(middle) * HANDLE_SIZE;
                 Handles.color = OutlineColour;
                 if (!Handles.Button(middle, Quaternion.identity, size * 0.6f, size * 0.9f, Handles.SphereHandleCap)) continue;
-                nodes.Insert(i + 1, new RiverNode { Position = point.Position, Width = 0.5f * (nodes[i].Width + nodes[i + 1].Width) });
-                _node = i + 1;
+                nodes.Insert(i + 1, new RiverNode { Position = point.Position });
                 Changed();
                 return;
             }

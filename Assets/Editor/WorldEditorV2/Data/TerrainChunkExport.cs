@@ -49,7 +49,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int ID_MAP_SIDE = 33;
         private const int ID_MAP_MARGIN_METRES = 128;
         private const float BASEMAP_DISTANCE = 100000f;
-        private const string FIELDS_NAME = "Fields", IDS_NAME = "IDs";
+        internal const string FIELDS_NAME = "Fields";
+        private const string IDS_NAME = "IDs";
         internal const string FORM_NAME = "Form", SOURCE_NAME = "Source", EXPORTED_NAME = "Exported Source";
         private const int AUTO_PAINT_BLOCK = 8;
 
@@ -991,27 +992,35 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     if (!meshes.TryGetValue(TerrainTileTalus.Lod0Name(sx, sz), out var lod0) || lod0.vertexCount == 0) continue;
                     meshes.TryGetValue(TerrainTileTalus.Lod1Name(sx, sz), out var lod1);
-                    var section = new GameObject($"Section {sx} {sz}") { layer = layer };
-                    section.transform.SetParent(child, false);
-                    var full = AddTalusRenderer(section.transform, "LOD0", lod0, material, ShadowCastingMode.On, layer);
-                    var simple = lod1 != null && lod1.vertexCount > 0
-                        ? AddTalusRenderer(section.transform, "LOD1", lod1, material, ShadowCastingMode.Off, layer)
-                        : full;
-                    var group = section.AddComponent<LODGroup>();
-                    group.fadeMode = LODFadeMode.CrossFade;
-                    group.animateCrossFading = false;
-                    // Bounds come from the LOD renderers, so set them once, measure, then set the real transition heights.
-                    group.SetLODs(new[] { new LOD(0.5f, new Renderer[] { full }), new LOD(0.1f, new Renderer[] { simple }) });
-                    group.RecalculateBounds();
-                    group.SetLODs(new[]
-                    {
-                        new LOD(TalusScreenHeight(group.size, TALUS_LOD1_METRES), new Renderer[] { full }) { fadeTransitionWidth = TALUS_FADE_WIDTH },
-                        new LOD(TalusScreenHeight(group.size, TALUS_CULL_METRES), new Renderer[] { simple }) { fadeTransitionWidth = TALUS_FADE_WIDTH }
-                    });
-                    renderers.Add(full);
-                    if (simple != full) renderers.Add(simple);
+                    AddRockSection(child, $"Section {sx} {sz}", lod0, lod1, material, layer, TALUS_LOD1_METRES, TALUS_CULL_METRES, renderers);
                 }
             return renderers.ToArray();
+        }
+
+        // One draw section of rocks (talus or river boulders) with a cross-fading LODGroup: lod0 to lod1Metres, lod1 without
+        // shadows to cullMetres, then nothing. Its renderers are added to the list.
+        internal static void AddRockSection(Transform parent, string name, Mesh lod0, Mesh lod1, Material material, int layer,
+            float lod1Metres, float cullMetres, List<Renderer> renderers)
+        {
+            var section = new GameObject(name) { layer = layer };
+            section.transform.SetParent(parent, false);
+            var full = AddTalusRenderer(section.transform, "LOD0", lod0, material, ShadowCastingMode.On, layer);
+            var simple = lod1 != null && lod1.vertexCount > 0
+                ? AddTalusRenderer(section.transform, "LOD1", lod1, material, ShadowCastingMode.Off, layer)
+                : full;
+            var group = section.AddComponent<LODGroup>();
+            group.fadeMode = LODFadeMode.CrossFade;
+            group.animateCrossFading = false;
+            // Bounds come from the LOD renderers, so set them once, measure, then set the real transition heights.
+            group.SetLODs(new[] { new LOD(0.5f, new Renderer[] { full }), new LOD(0.1f, new Renderer[] { simple }) });
+            group.RecalculateBounds();
+            group.SetLODs(new[]
+            {
+                new LOD(TalusScreenHeight(group.size, lod1Metres), new Renderer[] { full }) { fadeTransitionWidth = TALUS_FADE_WIDTH },
+                new LOD(TalusScreenHeight(group.size, cullMetres), new Renderer[] { simple }) { fadeTransitionWidth = TALUS_FADE_WIDTH }
+            });
+            renderers.Add(full);
+            if (simple != full) renderers.Add(simple);
         }
 
         private static Renderer AddTalusRenderer(Transform section, string name, Mesh mesh, Material material, ShadowCastingMode shadows, int layer)

@@ -13,8 +13,8 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>
     /// Applies the saved water bodies to the exported tiles: shapes the ground along every shore (TerrainTileShore), rebuilds
-    /// the form map, cliffs and talus there, builds each tile's water (TerrainTileWater) as a Water child of its Terrain object,
-    /// and repaints the shores. Water is the last layer on a tile, over the World Editor's export and the terrain edits made in
+    /// the form map, cliffs and talus there, builds each tile's water (TerrainTileWater) and river boulders (TerrainTileBoulders)
+    /// as Water and Boulders children of its Terrain object, and repaints the shores. Water is the last layer on a tile, over the World Editor's export and the terrain edits made in
     /// Unity: only the Water Editor puts it on or takes it off. The export and Terrain Edits change the ground beneath, and run
     /// it again with the bodies last applied only while water is on.
     /// </summary>
@@ -97,7 +97,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 EditorUtility.DisplayProgressBar("Applying water", "Finding the rivers' courses", 0f);
                 try
                 {
-                    foreach (var (id, problems) in RiverCourse.SolveAll(document, ground.Height, ground.Sea))
+                    var site = RiverWorld.Open(document, ground, out var unknown);
+                    if (unknown != null) report.Notes.Add(unknown);
+                    foreach (var (id, problems) in RiverCourse.SolveAll(document, ground.Height, ground.Sea, ground.Drainage, site))
                         foreach (var problem in problems) report.Notes.Add($"{RiverCourse.Name(document.Find(id))}: {problem}");
                 }
                 finally { EditorUtility.ClearProgressBar(); }
@@ -201,7 +203,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     EditorUtility.DisplayProgressBar("Applying water", $"World_{tile.x}_{tile.y}", (float)i / tiles.Count);
                     if (Data(tile.x, tile.y) == null) continue;
                     var reshaped = NearShaped(changes, tile, out var mask);
-                    if (!reshaped && !changes.ContainsKey(tile) && !wet.Contains(tile) && !File.Exists(AssetPath(tile.x, tile.y))) continue;
+                    if (!reshaped && !changes.ContainsKey(tile) && !wet.Contains(tile) && !File.Exists(AssetPath(tile.x, tile.y))
+                        && !File.Exists(TerrainTileBoulderObjects.AssetPath(tile.x, tile.y))) continue;
                     var note = Finish(tile, bodies, baseMaterial, reshaped, mask, changes.TryGetValue(tile, out var own) ? own.Painted : null,
                         after, baseY, range, painter, tables, cliffs, out var built);
                     if (note != null) report.Notes.Add(note);
@@ -308,6 +311,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
 
                 built = BuildWater(terrainObject, terrain, x, z, bodies, baseMaterial);
+                TerrainTileBoulderObjects.Apply(terrain, x, z, bodies);
 
                 if (painter != null && terrainObject.TryGetComponent<TerrainTilePaint>(out _) && (reshaped || shorePaint != null))
                 {

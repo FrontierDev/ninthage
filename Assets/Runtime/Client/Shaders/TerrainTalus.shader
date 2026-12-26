@@ -4,7 +4,8 @@ Shader "Ninth Age/Terrain Talus"
     // from the terrain arrays with the local rock's Rock face material, darkened, dusted with the ground's colour on top,
     // and blended into the ground material at its base, like the scattered stones. Both materials are looked up per rock
     // from the tile's paint maps (the property block TerrainTilePaint binds on this renderer).
-    // UV0 = the rock's centre (terrain-local X, Z); UV1.x = the vertex's height above the ground (metres).
+    // River boulders (TerrainTileBoulders) use it too, and are wet where the water reaches them.
+    // UV0 = the rock's centre (terrain-local X, Z); UV1 = the vertex's height above the ground (metres), 0 dry .. 1 wet.
     Properties
     {
         // Read by URP's shadow and depth passes; never shown.
@@ -51,6 +52,8 @@ Shader "Ninth Age/Terrain Talus"
             #define NA_TALUS_DARKEN 0.75         // loose rock is dirtier and darker than the clean rock face
             #define NA_TALUS_DUST 0.3            // share of the ground's (half-desaturated) colour dusted onto upward faces
             #define NA_TALUS_GROUND_BLEND 0.15   // metres above the ground over which the base takes the ground's look
+            #define NA_TALUS_WET_DARKEN 0.55     // colour of wet rock, as a share of dry
+            #define NA_TALUS_WET_SMOOTH 0.72     // smoothness of wet rock
             #define NA_TALUS_CONTACT_AO 0.5      // occlusion where the rock meets the ground, rising to 1 above the blend
 
             struct TalusAttributes
@@ -58,7 +61,7 @@ Shader "Ninth Age/Terrain Talus"
                 float4 positionOS : POSITION;
                 float3 normalOS : NORMAL;
                 float2 centre : TEXCOORD0;
-                float2 height : TEXCOORD1;
+                float2 state : TEXCOORD1;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -68,7 +71,7 @@ Shader "Ninth Age/Terrain Talus"
                 float3 positionWS : TEXCOORD0;
                 float3 normalWS : TEXCOORD1;
                 nointerpolation uint2 materials : TEXCOORD2;   // rock, ground (palette ids)
-                float aboveGround : TEXCOORD3;
+                float2 state : TEXCOORD3;                      // metres above the ground, wet
                 float fogFactor : TEXCOORD4;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -97,8 +100,8 @@ Shader "Ninth Age/Terrain Talus"
                 output.positionWS = TransformObjectToWorld(input.positionOS.xyz);
                 output.positionCS = TransformWorldToHClip(output.positionWS);
                 output.normalWS = TransformObjectToWorldNormal(input.normalOS);
-                output.materials = NATalusMaterials(input.centre, output.positionWS.y - input.height.x);
-                output.aboveGround = input.height.x;
+                output.materials = NATalusMaterials(input.centre, output.positionWS.y - input.state.x);
+                output.state = input.state;
                 output.fogFactor = ComputeFogFactor(output.positionCS.z);
                 return output;
             }
@@ -144,8 +147,10 @@ Shader "Ninth Age/Terrain Talus"
 
                 // Dirty the rock: darker overall, dust on upward faces, and its base taking the ground's colour, normal and
                 // occlusion, so it sits in the terrain.
-                float base = 1.0 - smoothstep(0.0, NA_TALUS_GROUND_BLEND, input.aboveGround);
-                float dust = NA_TALUS_DUST * smoothstep(0.3, 0.9, n.y) * (1.0 - base);
+                // Water washes the dust off and leaves no soil at the foot.
+                float wet = saturate(input.state.y);
+                float base = (1.0 - smoothstep(0.0, NA_TALUS_GROUND_BLEND, input.state.x)) * (1.0 - 0.7 * wet);
+                float dust = NA_TALUS_DUST * smoothstep(0.3, 0.9, n.y) * (1.0 - base) * (1.0 - wet);
                 float3 dustAlbedo = lerp(groundAH.rgb, dot(groundAH.rgb, float3(0.3, 0.59, 0.11)).xxx, 0.5);
                 albedo *= NA_TALUS_DARKEN;
                 albedo = lerp(albedo, dustAlbedo, dust);
@@ -154,7 +159,9 @@ Shader "Ninth Age/Terrain Talus"
                 normal = normalize(lerp(normal, groundNormal, 0.6 * base));
                 smoothness = lerp(smoothness, groundNS.b, base);
                 occlusion = lerp(occlusion, groundNS.a, base)
-                    * lerp(NA_TALUS_CONTACT_AO, 1.0, smoothstep(0.0, NA_TALUS_GROUND_BLEND, input.aboveGround));
+                    * lerp(NA_TALUS_CONTACT_AO, 1.0, smoothstep(0.0, NA_TALUS_GROUND_BLEND, input.state.x));
+                albedo *= lerp(1.0, NA_TALUS_WET_DARKEN, wet);
+                smoothness = lerp(smoothness, max(smoothness, NA_TALUS_WET_SMOOTH), wet);
 
                 InputData inputData = (InputData)0;
                 inputData.positionWS = input.positionWS;

@@ -1,0 +1,77 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Game.Client.Rendering;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Game.Editor.WorldEditorV2.Data
+{
+    /// <summary>
+    /// Puts a tile's river boulders (TerrainTileBoulders) into its scene as a Boulders child of the Terrain object, built like
+    /// Talus: one collision mesh on the ground layer, and cross-fading draw sections with the talus material. Their meshes lie in
+    /// an asset beside the tile's water. They belong to the water: applied, rebuilt and removed with it.
+    /// </summary>
+    internal static class TerrainTileBoulderObjects
+    {
+        internal const string OBJECT_NAME = "Boulders";
+        private const float LOD1_METRES = 50f;      // full boulders to here, then simple ones without shadows
+        private const float CULL_METRES = 220f;     // none drawn past here
+
+        internal static string AssetPath(int x, int z) => $"{TerrainTileWaterApply.FOLDER}/BoulderTile_{x}_{z}.asset";
+
+        /// <summary>Rebuilds the boulders of an open tile on its ground as it is now, or removes them when no river has any there. Does not save the scene.</summary>
+        internal static void Apply(Terrain terrain, int x, int z, IReadOnlyList<WaterBody> bodies)
+        {
+            var terrainObject = terrain.gameObject;
+            var originY = terrainObject.transform.position.y;
+            var result = TerrainTileBoulders.Build(bodies, x, z, originY, (wx, wz) => terrain.SampleHeight(new Vector3(wx, 0f, wz)) + originY);
+            var assetPath = AssetPath(x, z);
+            var child = terrainObject.transform.Find(OBJECT_NAME);
+            if (child != null) UnityEngine.Object.DestroyImmediate(child.gameObject);
+            if (File.Exists(assetPath)) AssetDatabase.DeleteAsset(assetPath);
+            var painted = terrainObject.TryGetComponent<TerrainTilePaint>(out var paint);
+            if (result == null)
+            {
+                if (painted) Assign(paint, Array.Empty<Renderer>());
+                return;
+            }
+
+            if (!AssetDatabase.IsValidFolder(TerrainTileWaterApply.FOLDER))
+                AssetDatabase.CreateFolder(TerrainChunkExport.SCENE_FOLDER, TerrainTileWaterApply.FOLDER_NAME);
+            var collision = Write(result.Collision, OBJECT_NAME);
+            AssetDatabase.CreateAsset(collision, assetPath);
+            child = new GameObject(OBJECT_NAME) { layer = terrainObject.layer }.transform;
+            child.SetParent(terrainObject.transform, false);
+            var material = painted
+                ? AssetDatabase.LoadAssetAtPath<Material>(TerrainChunkExport.TALUS_MATERIAL_PATH)
+                : GraphicsSettings.currentRenderPipeline.defaultMaterial;
+            var renderers = new List<Renderer>();
+            foreach (var section in result.Sections)
+            {
+                Mesh lod0 = Write(section.Lod0, $"Boulders {section.X} {section.Z} LOD0"), lod1 = Write(section.Lod1, $"Boulders {section.X} {section.Z} LOD1");
+                AssetDatabase.AddObjectToAsset(lod0, assetPath);
+                AssetDatabase.AddObjectToAsset(lod1, assetPath);
+                TerrainChunkExport.AddRockSection(child, $"Section {section.X} {section.Z}", lod0, lod1, material, terrainObject.layer, LOD1_METRES, CULL_METRES, renderers);
+            }
+            AssetDatabase.SaveAssets();
+            child.gameObject.AddComponent<MeshCollider>().sharedMesh = collision;
+            if (painted) Assign(paint, renderers.ToArray());
+        }
+
+        private static void Assign(TerrainTilePaint paint, Renderer[] renderers)
+        {
+            paint.EditorAssignBoulders(renderers);
+            paint.Rebind();
+            EditorUtility.SetDirty(paint);
+        }
+
+        private static Mesh Write(TerrainTileBoulders.MeshData data, string name)
+        {
+            var mesh = new Mesh { name = name };
+            data.WriteTo(mesh);
+            return mesh;
+        }
+    }
+}

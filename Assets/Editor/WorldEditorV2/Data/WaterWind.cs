@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
-    /// <summary>The World Editor's saved prevailing wind, for the water on the exported tiles.</summary>
+    /// <summary>The World Editor's saved environmental data, and the prevailing wind in it, for the water on the exported tiles.</summary>
     internal static class WaterWind
     {
         private static AzgaarEnvironmentalFields _fields;
@@ -15,6 +15,15 @@ namespace Game.Editor.WorldEditorV2.Data
         /// the reason in <paramref name="problem"/>.
         /// </summary>
         internal static AzgaarEnvironmentalFields Open(out string problem)
+        {
+            var fields = Fields(out problem);
+            if (fields == null || fields.HasPrevailingWind) return fields;
+            problem = "The World Editor's environmental data holds no prevailing wind: import the Azgaar JSON again.";
+            return null;
+        }
+
+        /// <summary>The same, with or without a wind.</summary>
+        internal static AzgaarEnvironmentalFields Fields(out string problem)
         {
             problem = null;
             try
@@ -33,12 +42,11 @@ namespace Game.Editor.WorldEditorV2.Data
                     _fields = AzgaarEnvironmentalFields.Open(path, world, key, out _);
                     _stamp = stamp;
                 }
-                if (_fields != null && _fields.HasPrevailingWind) return _fields;
-                problem = "The World Editor's environmental data holds no prevailing wind: import the Azgaar JSON again.";
+                return _fields;
             }
             catch (Exception e) when (e is IOException || e is InvalidDataException || e is ArgumentException)
             {
-                problem = $"The World Editor's wind could not be read: {e.Message}";
+                problem = $"The World Editor's environmental data could not be read: {e.Message}";
             }
             return null;
         }

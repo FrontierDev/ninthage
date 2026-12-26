@@ -202,14 +202,16 @@ float2 WaterCurrent(float2 drift, float2 p, float2 along, float speed, float whi
 }
 
 // Foam on a river, 0..1: lace carried by the current, thick where the water is white and streaming on below it.
-float WaterRapids(float2 drift, float2 p, float white, float footprint)
+// x: foam on the surface. y: bubbles in the water under it, in wider and softer clouds.
+float2 WaterRapids(float2 drift, float2 p, float white, float footprint)
 {
-    if (white < 0.02) return 0.0;
+    if (white < 0.02) return float2(0.0, 0.0);
     float patches = 0.5 + 0.55 * WaterNoise(drift, 64, 733u) + 0.35 * WaterNoise(drift, 256, 739u);
     float standing = 0.5 + 0.6 * WaterNoise(p, 128, 743u);
-    float density = white * (1.25 * patches + 0.6 * standing - 0.25) - 0.2 * (1.0 - white);
+    float plunge = smoothstep(0.8, 1.0, white);
+    float density = white * (1.3 * patches + 0.7 * standing - 0.5 + 0.4 * plunge) - 0.12 * (1.0 - white);
     float lace = WaterFoam(drift * float2(0.8, 1.0), saturate(density), footprint, 6.0 * footprint);
-    return saturate(lace + smoothstep(0.85, 1.0, white) * 0.55 * patches);
+    return float2(saturate(lace + plunge * 0.3 * patches), saturate(white * (0.9 * patches + 0.7 * standing - 0.35 + 0.4 * plunge)));
 }
 
 // Falling water. Because drift is measured in time these cells are metres tall on a fall but only a hand wide: strands.

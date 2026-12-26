@@ -40,6 +40,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float WANDER_METRES = 19f, WANDER_FINE_METRES = 6f;
         private const float MIN_PAINT_HEIGHT = 0.5f;    // metres: with erosion off, painting still covers this much
         private const float MIN_PAINT_RANGE = 2f;
+        private const float LOW_GROUND = 0.3f;          // metres: on a river's gravel, dry ground this little below the water,
+        private const int LOW_NEAR = 4;                 // and this near it, is still painted as its shore
+        private const float LOW_REACH = 0.5f;           // the share of ErosionRange from which a river has such gravel
         private const int SLOPE_RADIUS = 3;             // metres either side for the slope that tells rock from soil
         private const float SOIL_DEGREES = 30f;         // ground up to this steep before erosion has soil banks,
         private const float ROCK_DEGREES = 42f;         // from this steep, rock
@@ -65,8 +68,9 @@ namespace Game.Editor.WorldEditorV2.Data
             var owner = new int[count];
             var rush = new float[count];
             var reach = new float[count];
+            var high = new float[count];
             Array.Fill(level, float.NegativeInfinity);
-            for (var b = 0; b < bodies.Count; b++) bodies[b].Fill(level, owner, rush, reach, b, side, originX, originZ, bodies);
+            for (var b = 0; b < bodies.Count; b++) bodies[b].Fill(level, owner, rush, reach, high, b, side, originX, originZ, bodies);
             var wet = new bool[count];
             var any = false;
             for (var i = 0; i < count; i++) any |= wet[i] = level[i] > ground[i];
@@ -81,12 +85,14 @@ namespace Game.Editor.WorldEditorV2.Data
                     var i = z * side + x;
                     under[i] = wet[i] || line.Nearest(x, z, out var surface, out _) && ground[i] < surface;
                 }
+            var beside = Near(wet, side, LOW_NEAR);
             // Fast water washes sand and mud away as an open shore does.
             var open = OpenWater(wet, side);
             for (var i = 0; i < count; i++) open[i] = Mathf.Max(open[i], Mathf.Lerp(0f, EXPOSED + 0.1f, rush[i] * 1.6f));
             var openness = line.AtShore(open, 0.5f);
             var rushing = line.AtShore(rush, 0f, true);
             var reaches = line.AtShore(reach, 1f, true);
+            var heights = line.AtShore(high, 1f, true);
             var away = line.SignedDistances(under);
             var broad = Average(Average(ground, side, BROAD_RADIUS), side, BROAD_RADIUS);
 
@@ -140,11 +146,11 @@ namespace Game.Editor.WorldEditorV2.Data
                     var alongRange = distance / (Mathf.Max(body.ErosionRange * Mathf.Min(reaches[i], 1f), MIN_PAINT_RANGE) * wander);
                     // The lie of the land, not the sample's own height: a bump or a gully gets the same shore as the ground around it.
                     var height = Mathf.Max(under[i] ? surface - broad[i] : broad[i] - surface, 0f);
-                    var alongHeight = height / (Mathf.Max(body.ErosionHeight, MIN_PAINT_HEIGHT) * wander);
+                    var alongHeight = height / (Mathf.Max(body.ErosionHeight * heights[i], MIN_PAINT_HEIGHT) * wander);
                     var edge = Mathf.Sqrt(Mathf.Sqrt(alongRange * alongRange * alongRange * alongRange + alongHeight * alongHeight * alongHeight * alongHeight));
                     var exposure = SmoothStep(SHELTERED, EXPOSED, openness[i]);
                     var soil = Soil(ground, side, x, z);
-                    if (o >= 0 && (wet[i] || edge < 1f && !under[i]))
+                    if (o >= 0 && (wet[i] || edge < 1f && (!under[i] || beside[i] && rise[i] < LOW_GROUND && reaches[i] > LOW_REACH && body.Kind == WaterKind.River)))
                     {
                         result.Level[o] = surface;
                         result.Edge[o] = wet[i] ? -edge : edge;
@@ -152,6 +158,8 @@ namespace Game.Editor.WorldEditorV2.Data
                         result.Soil[o] = soil;
                     }
                     if (edge >= 1f || body.ErosionHeight <= 0f || body.ErosionRange <= 0f) continue;
+                    // RiverBed has laid a river's bed already. A shelf as wide as the river would fill a small one up.
+                    if (body.Kind == WaterKind.River && under[i]) continue;
 
                     // A gentle slope away from the waterline, handing back to the ground as it was over the outer part of the
                     // reach: a beach and a bank on land, a shelf and a drop-off under water. Ground gentler than that is kept.
@@ -175,6 +183,30 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (shaped[i] < rise[i]) result.Ground[k * inner + j] += under[i] ? rise[i] - shaped[i] : shaped[i] - rise[i];
                 }
             return result;
+        }
+
+        // Marks every sample with a marked one no more than radius away along X and along Z.
+        private static bool[] Near(bool[] marked, int side, int radius)
+        {
+            var rows = new bool[marked.Length];
+            var near = new bool[marked.Length];
+            for (var pass = 0; pass < 2; pass++)
+            {
+                bool[] from = pass == 0 ? marked : rows, to = pass == 0 ? rows : near;
+                int step = pass == 0 ? 1 : side, next = pass == 0 ? side : 1;
+                for (var line = 0; line < side; line++)
+                    for (var direction = 1; direction >= -1; direction -= 2)
+                    {
+                        var since = radius + 1;
+                        for (var n = 0; n < side; n++)
+                        {
+                            var i = line * next + (direction > 0 ? n : side - 1 - n) * step;
+                            since = from[i] ? 0 : since + 1;
+                            to[i] |= since <= radius;
+                        }
+                    }
+            }
+            return near;
         }
 
         // Puts back ground wherever the cut left a bank steeper than fall: every sample is at least as high (under water, as

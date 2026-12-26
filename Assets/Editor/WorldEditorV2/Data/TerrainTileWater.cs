@@ -12,10 +12,12 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileWater
     {
-        internal const int VERSION = 5;
+        internal const int VERSION = 6;
         internal const int DEPTH_SIDE = 128;       // depth map texels per tile side
         internal const float MAX_DEPTH = 16f;      // metres stored as 255; the water shader uses the same number
         private const float LIP_TRIM = 0.3f;       // metres a fall's water ends nearer the middle than a river's: no bank covers its edge
+        private const float CLEARING_WIDTHS = 2f;   // river widths below a drop over which its foam thins out
+        private const float ONSET = 5f;            // metres over which white water sets in before a drop that is not a fall
         private const float MIX_WIDTHS = 3f;       // river widths before a lake's shore over which a river takes on the lake's colour
         private const float MIN_AREA = 1e-3f;      // square metres; smaller clipped pieces are dropped
 
@@ -156,6 +158,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var seconds = 0f;
             var from = into != null ? Side(into.Course, course[0].Position) : 0f;
             var calm = Calm(river, into != null);
+            var rush = Rush(course);
             Corner[] before = null;
             for (var i = 0; i < course.Count; i++)
             {
@@ -198,7 +201,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     row[k] = new Corner
                     {
                         Place = place, Level = level, Normal = normal,
-                        Flow = new Vector4(seconds, aside, point.White, 1f - fade),
+                        Flow = new Vector4(seconds, aside, rush[i], 1f - fade),
                         Current = new Vector4(direction.x * point.Speed, direction.y * point.Speed, point.HalfWidth - (point.Reach == RiverReach.Fall ? LIP_TRIM : 0f), calm[i])
                     };
                 }
@@ -210,6 +213,26 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                 before = row;
             }
+        }
+
+        // For every point of a river's course, how white its water is, 0..1: whitest where it drops, then clearing towards the next drop.
+        private static float[] Rush(List<RiverPoint> course)
+        {
+            var rush = new float[course.Count];
+            var foam = 0f;
+            for (var i = 0; i < course.Count; i++)
+            {
+                RiverPoint point = course[i], back = course[Math.Max(i - 1, 0)], ahead = course[Math.Min(i + 1, course.Count - 1)];
+                foam *= Mathf.Exp(-Vector2.Distance(back.Position, point.Position) / Mathf.Max(CLEARING_WIDTHS * 2f * point.HalfWidth, 0.1f));
+                var run = Vector2.Distance(ahead.Position, back.Position);
+                var drop = point.Reach == RiverReach.Fall ? 1f : RiverCourse.SmoothStep(0.03f, 0.25f, run > 0f ? (back.Level - ahead.Level) / run : 0f);
+                foam = Mathf.Max(foam, drop);
+                rush[i] = point.White * Mathf.Lerp(0.5f, 1f, foam);
+            }
+            for (var i = course.Count - 2; i >= 0; i--)
+                if (course[i + 1].Reach != RiverReach.Fall)
+                    rush[i] = Mathf.Max(rush[i], rush[i + 1] - Vector2.Distance(course[i].Position, course[i + 1].Position) / ONSET);
+            return rush;
         }
 
         // For every point of a river's course, how far its water has turned into that of a lake it leaves or runs into: 0 well away

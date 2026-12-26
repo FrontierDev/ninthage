@@ -33,6 +33,8 @@ namespace Game.Client.Rendering
         [SerializeField] private Renderer _cliffs;     // the exported cliff mesh, painted with the same block, or none
         [SerializeField] private Renderer[] _talus;    // the exported talus section renderers, painted with the same block
 
+        [SerializeField] private Renderer[] _boulders; // the river boulders' section renderers, painted with the same block
+
         private MaterialPropertyBlock _block;
         private bool _acquired;
 
@@ -88,6 +90,9 @@ namespace Game.Client.Rendering
             if (_talus != null)
                 foreach (var talusRenderer in _talus)
                     if (talusRenderer != null) talusRenderer.SetPropertyBlock(_block);
+            if (_boulders != null)
+                foreach (var boulderRenderer in _boulders)
+                    if (boulderRenderer != null) boulderRenderer.SetPropertyBlock(_block);
         }
 
         /// <summary>Refills the property block and applies it again, after the control maps change.</summary>
@@ -139,6 +144,11 @@ namespace Game.Client.Rendering
         public void EditorAssignTalus(Renderer[] talus)
         {
             _talus = talus;
+        }
+
+        public void EditorAssignBoulders(Renderer[] boulders)
+        {
+            _boulders = boulders;
         }
 #endif
     }

@@ -11,12 +11,41 @@ namespace Game.Editor.WorldEditorV2.Data
     [Serializable]
     internal sealed class RiverNode
     {
-        internal const float MIN_WIDTH = 1.5f, MAX_WIDTH = 60f, DEFAULT_WIDTH = 6f;
-
         /// <summary>World X and Z.</summary>
         public Vector2 Position;
-        /// <summary>Metres from bank to bank here; it changes evenly between nodes.</summary>
-        public float Width = DEFAULT_WIDTH;
+    }
+
+    /// <summary>What rivers do in one biome. The Water Editor edits it; RiverWorld fills in a biome that has none.</summary>
+    [Serializable]
+    internal sealed class RiverClimate
+    {
+        internal const float MAX_FLOW = 4f;
+
+        /// <summary>The biome's ID and name in the World Editor's environmental data.</summary>
+        public int BiomeID;
+        public string Name = "";
+        /// <summary>Water over a whole year; 1 is a temperate forest.</summary>
+        public float Flow = RiverSite.AVERAGE_FLOW;
+        /// <summary>0..1: how much of that water comes at once. 0 is even all year, 1 is a dry bed between floods.</summary>
+        public float Season = RiverSite.AVERAGE_SEASON;
+    }
+
+    /// <summary>What the land at one place makes of a river there.</summary>
+    internal readonly struct RiverSite
+    {
+        internal const float AVERAGE_FLOW = 1f, AVERAGE_SEASON = 0.35f, AVERAGE_BLOCKS = 0.5f;
+
+        internal readonly float Flow;      // water over a year, 1 = average
+        internal readonly float Season;    // 0 even all year .. 1 dry between floods
+        internal readonly float Hard;      // -1 rock that washes away easily .. 0 average .. 1 the most resistant
+        internal readonly float Blocks;    // 0 rock that breaks down to mud .. 1 rock that breaks into boulders
+
+        internal RiverSite(float flow, float season, float hard, float blocks)
+        {
+            Flow = flow; Season = season; Hard = hard; Blocks = blocks;
+        }
+
+        internal static RiverSite Average => new(AVERAGE_FLOW, AVERAGE_SEASON, 0f, AVERAGE_BLOCKS);
     }
 
     /// <summary>One cross-section of a worked-out river, square to its flow.</summary>
@@ -41,12 +70,23 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>1 = all river, falling to 0 where it has become the water it runs into, or has not yet left the water it comes from.</summary>
         public float Fade;
         public RiverReach Reach;
+        /// <summary>Metres of bare gravel beside the water, averaged over both sides: bed that only floods cover.</summary>
+        public float Bar;
+        /// <summary>Metres from the water up to where a flood reaches.</summary>
+        public float Rise;
+        /// <summary>0 one channel .. 1 many, winding around gravel islands.</summary>
+        public float Braid;
+        /// <summary>-1..1 and 0..1: the rock here, as in RiverSite.</summary>
+        public float Hard, Blocks;
+        /// <summary>Square kilometres of land that drain into the river above here.</summary>
+        public float Area;
     }
 
     /// <summary>A river's course: the limits and small sums that everything reading or making one shares. RiverCourse_Solver works it out.</summary>
     internal static partial class RiverCourse
     {
         internal const int MIN_NODES = 2, MAX_NODES = 256, MAX_POINTS = 16384;
+        internal const float MAX_WIDTH = 60f;
 
         /// <summary>The index of the point of a course nearest to a place.</summary>
         internal static int Nearest(List<RiverPoint> course, Vector2 place)

@@ -30,6 +30,7 @@ Shader "Ninth Age/Water"
         _RiverChop("River Ripples", Range(0, 2)) = 1
         _RiverClarity("River Clarity (share of Clarity)", Range(0.1, 1)) = 0.45
         _Rapids("White Water", Range(0, 2)) = 1
+        _Bubbles("Bubbles under White Water (higher = harder to see through)", Range(0, 4)) = 1.4
 
         [Header(Reflection)]
         _SceneMirror("Reflect Nearby Scene", Range(0, 1)) = 1
@@ -96,6 +97,7 @@ Shader "Ninth Age/Water"
                 float _RiverChop;
                 float _RiverClarity;
                 float _Rapids;
+                float _Bubbles;
                 float _SceneMirror;
                 float _Mirror;
                 float _Glint;
@@ -206,6 +208,9 @@ Shader "Ninth Age/Water"
                 float still = river ? input.flow.w : 1.0;   // 1 = lake water, 0 = river
                 float calm = river ? saturate(input.current.w) : 1.0;   // how far a river has taken on the look of the lake it is near
                 float white = river ? saturate(input.flow.z * _Rapids) * (1.0 - still) : 0.0;
+                float2 drift = river ? WaterDrift(input.flow.x, input.flow.y, t) : float2(0.0, 0.0);
+                // White water does not begin or end in a line across the river.
+                if (white > 0.0) white = saturate(white + 1.6 * white * (1.0 - white) * (0.8 * WaterNoise(local, 128, 787u) + 0.6 * WaterNoise(local, 256, 797u) + 0.5 * WaterNoise(drift, 512, 809u)));
                 float3 up = river ? normalize(input.normalWS) : float3(0.0, 1.0, 0.0);
                 float mu = max(-dot(view, up), 0.02);
                 float eyeDepth = LinearEyeDepth(input.positionWS, GetWorldToViewMatrix());
@@ -220,7 +225,6 @@ Shader "Ninth Age/Water"
                 float chop = _Chop * lerp(saturate(0.1 + input.current.z / 30.0), 1.0, max(still, 0.6 * calm)) * lerp(0.6, 1.0, saturate(shelf / 1.5));
                 float2 heading = normalize(view.xz + 1e-5);
                 WaterRipples waves = WaterWaves(local, t, wind, force, chop, _WindSpeed, heading, pixel, mu);
-                float2 drift = float2(0.0, 0.0);
                 // A pixel's size in the pattern the river carries. Seen from low down it is much longer than it is wide, and lines thinner
                 // than it would break up into dots.
                 float2 grainX = ddx(input.flow.xy) * float2(NA_WATER_PACE, 1.0), grainY = ddy(input.flow.xy) * float2(NA_WATER_PACE, 1.0);
@@ -229,7 +233,6 @@ Shader "Ninth Age/Water"
                 {
                     float speed = length(input.current.xy);
                     float2 along = input.current.xy / max(speed, 0.01);
-                    drift = WaterDrift(input.flow.x, input.flow.y, t);
                     float2 current = WaterCurrent(drift, local, along, speed, white, footprint) * _RiverChop * (1.0 - still);
                     waves.slope += along * current.x + float2(-along.y, along.x) * current.y;
                     waves.variance += 0.5 * white * white * 0.02;
@@ -276,18 +279,22 @@ Shader "Ninth Age/Water"
                 against *= against;
                 half3 body = _Scatter.rgb * (light + 0.55 * smoothstep(0.02, 0.12, waves.height) * against * against * sunlight);
 
-                // Bubbles under white water scatter light before it can sink.
-                body = lerp(body, _FoamTint.rgb * float3(0.62, 0.8, 0.8) * light, 0.4 * white * white);
+                // Bubbles under white water scatter light before it can sink: hardly any in shallow water, more the deeper it is.
+                float fall = river ? smoothstep(0.93, 0.7, up.y) * (1.0 - still) : 0.0;
+                float2 rapids = float2(0.0, 0.0);
+                [branch] if (white > 0.0) rapids = WaterRapids(drift, local, white, grain);
+                float air = max(rapids.y, fall);
+                body = lerp(body, _FoamTint.rgb * float3(0.62, 0.8, 0.8) * light, 0.5 * air);
 
                 // The bed: focused sunlight, then red lost first over the way down and back up.
                 half3 bed = SceneColourAt(bedUV);
                 if (_Caustics > 0.0 && depth < 8.0)
                 {
                     float2 bedLocal = local + view.xz * path + sun.direction.xz * (depth / max(sun.direction.y, 0.3)) * 0.75;
-                    float direct = _Caustics * min(force.y, 1.0) * (1.0 - white) * smoothstep(0.0, 0.28, sun.direction.y) * sunlight.g / max(light.g, 1e-3);
+                    float direct = _Caustics * min(force.y, 1.0) * (1.0 - air) * (1.0 - 0.85 * saturate(2.5 * white)) * smoothstep(0.0, 0.28, sun.direction.y) * sunlight.g / max(light.g, 1e-3);
                     bed *= max(0.0, 1.0 + direct * (WaterCaustic(bedLocal, t, wind, _WindSpeed, depth, footprint) - 1.0));
                 }
-                half3 left = exp(-_Absorption.rgb / (_Clarity * lerp(_RiverClarity, 1.0, calm)) * (path + 0.54 * depth)) * (1.0 - 0.6 * white);
+                half3 left = exp(-_Absorption.rgb / (_Clarity * lerp(_RiverClarity, 1.0, max(calm, 0.8 * saturate(2.0 * white)))) * (path + 0.54 * depth) - _Bubbles * air * path);
                 half3 through = lerp(body, bed, left);
 
                 // The mirror: the scene where the ray finds it, otherwise the sky or a reflection probe.
@@ -328,13 +335,12 @@ Shader "Ninth Age/Water"
                 }
                 [branch] if (white > 0.0)
                 {
-                    foam = max(foam, WaterRapids(drift, local, white, grain));
+                    foam = max(foam, rapids.x);
                     // Steep water hangs in strands, darker between them, and frays at its sides.
-                    float fall = smoothstep(0.93, 0.7, up.y) * (1.0 - still);
                     float3 curtain = WaterCurtain(drift, footprint);
                     foam = lerp(foam, curtain.x, fall);
                     light = lerp(light, ambient + sunlight * saturate(0.35 + 0.65 * dot(up, sun.direction)), fall) * lerp(1.0, curtain.y, max(fall, 0.6 * white));
-                    side *= 1.0 - fall * smoothstep(-0.3, 0.35, abs(input.flow.y) - input.current.z + 0.8 * curtain.z);
+                    side = lerp(side, 1.0 - smoothstep(0.2, 0.55, abs(input.flow.y) - input.current.z + curtain.z - 0.16), fall);
                 }
                 colour = lerp(colour, _FoamTint.rgb * light, foam);
 

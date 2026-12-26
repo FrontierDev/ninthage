@@ -137,7 +137,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private static bool SameCourse(WaterBody river, WaterBody baked)
         {
-            if (river.Course.Count != baked.Course.Count || river.FloodPlain != baked.FloodPlain) return false;
+            if (river.Course.Count != baked.Course.Count || river.Plain != baked.Plain) return false;
             for (var i = 0; i < river.Course.Count; i++)
             {
                 RiverPoint a = river.Course[i], b = baked.Course[i];
