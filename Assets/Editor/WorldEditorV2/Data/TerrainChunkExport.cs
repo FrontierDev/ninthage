@@ -691,6 +691,11 @@ namespace Game.Editor.WorldEditorV2.Data
             const int side = HEIGHTMAP_RESOLUTION + 2 * E;
             int originX = x * CHUNK_METRES - CHUNK_METRES / 2, originZ = y * CHUNK_METRES - CHUNK_METRES / 2;
             var wet = bodies != null ? RiverBed.Corridor(bodies, side, originX - E, originZ - E) : null;
+            // The faces of hewn road cuts stand there already.
+            var hewn = RoadCutting.Hewn(TerrainTileRoadApply.On(x, y), field, side, originX - E, originZ - E);
+            if (wet == null) wet = hewn;
+            else if (hewn != null)
+                for (var i = 0; i < wet.Length; i++) wet[i] |= hewn[i];
             TerrainTileCliffs.Build(field, wet, side, E, originX, originZ,
                 data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), data.size.y,
                 cliffs, mesh, collision);

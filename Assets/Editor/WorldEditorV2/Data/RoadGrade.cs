@@ -6,7 +6,8 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>
     /// How a road sits in the ground: the surface across it, the shoulders and ditches beside it, and the cut and fill banks that
-    /// meet the old ground. <see cref="Apply"/> grades a field of ground heights for every road near it; <see cref="Surface"/> gives
+    /// meet the old ground. A deep cut depends on who made it: paths and rural roads have worn and slumped into the hillside, so
+    /// their banks are uneven, with rock standing out of them; paved roads were hewn into it, in benches that RoadCutting faces with rock. <see cref="Apply"/> grades a field of ground heights for every road near it; <see cref="Surface"/> gives
     /// the height of the road itself, for the mesh that is laid over it.
     /// </summary>
     internal static class RoadGrade
@@ -16,13 +17,24 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private const float SHOULDER = 0.4f;            // flat verge beside the surface, in metres
         private const float PAVED_SHOULDER = 1.4f;      // the same beside a paved road, whose outer stones must stand on level ground though the heights are 1 m apart
-        private const float DITCH_WIDTH = 1.6f, DITCH_DEPTH = 0.45f;
-        private const float MAX_RUN = 20f;              // furthest a bank runs out from the verge or ditch
+        internal const float DITCH_WIDTH = 1.6f;
+        private const float DITCH_DEPTH = 0.45f;
+        internal const float MAX_RUN = 20f;             // furthest a bank runs out from the verge or ditch
         private const float CUT_SLOPE = 1f, BANK_SLOPE = 2f, FILL_SLOPE = 0.7f;   // rise per metre out: 1 in 1, 1 in 0.5, 1 in 1.4
         private const float BANK_EASE = 1.2f;           // metres over which a bank steepens to its slope
         private const float BANK_ROUND = 0.8f;          // metres of height over which the top of a bank is rounded into the old ground
         private const float LOW_BANK = 0.4f, HIGH_BANK = 3f;   // share of its slope that the lowest bank has, and the height from which it has all
+        private const float DEEP_FROM = 0.8f, DEEP_RANGE = 2f;       // depth of a cut from which it looks worn or hewn instead of a plain bank, and metres over which it changes
+        private const float EARTH_FACE = 1.15f, ROCK_FACE = 2f;       // slope of the foot of a worn cut, where it is earth and where rock stands out
+        private const float FACE_LOW = 1.5f, FACE_HIGH = 5f;         // metres above the road where that foot ends and the bank lies back
+        private const float LAID_BACK = 0.95f, OVER_HILL = 0.5f;     // slope of the bank above it: the first, or this much more than the hillside's, so that it soon meets the old ground
+        private const float BAY = 3f;                 // metres by which the foot of a worn cut stands further back in some places than in others
+        private const float LEDGE = 2.6f, LEDGE_SHARE = 0.7f;         // height of the ledges between rock and earth, and how much of the slope they take up
+        private const float GULLY = 1.9f, FAN = 0.9f;   // depth of the gullies rain has cut in it, and height of the earth that has slid to its foot, in metres
+        internal const float HEWN_SLOPE = 3.2f;         // slope of the ground behind the hewn faces of a paved road
+        internal const float HEWN_BACK = 1f;            // metres it begins behind their foot, so that it stays hidden behind them
         private const float MAX_STEP = 2f;             // steepest change of height between two samples 1 m apart that grading leaves, in metres
+        private const float MAX_HEWN_STEP = 3.6f;      // the same on hewn slopes, whose rock faces hide them
         private const float END_FADE = 12f;             // metres from either end of a road over which grading fades in
         private const float HOLLOW_TAPER = 20f;         // metres from either end over which a sunken lane rises to the ground
         private const float CROWN_SHARE = 0.03f;        // how much higher the middle is than the edge, as a share of half the width
@@ -88,7 +100,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static float[] Apply(float[] ground, int side, int originX, int originZ, IReadOnlyList<Road> roads, IReadOnlyList<RoadBridge> bridges = null)
         {
             float[] result = null;
-            bool[] forced = null;
+            bool[] forced = null, hewn = null;
             float[] key = null;
             foreach (var road in roads)
             {
@@ -101,6 +113,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     result = (float[])ground.Clone();
                     forced = new bool[side * side];
+                    hewn = new bool[side * side];
                     key = new float[side * side];
                 }
 
@@ -185,12 +198,21 @@ namespace Game.Editor.WorldEditorV2.Data
                         else
                         {
                             if (ditch) run -= DITCH_WIDTH;
-                            if (cut)
+                            if (cut && old - edge > DEEP_FROM && !RoadPaint.IsPaved(road))
+                                h = Worn(ground, side, s, old, edge, run, sunk, distance, originX, originZ, road);
+                            else if (cut)
                             {
                                 var wobble = 0.85f + 0.3f * TerrainTileDetail.Noise((originX + s % side) * 0.12f, (originZ + s / side) * 0.12f, (uint)road.Seed);
+                                var bare = run;
                                 run = Ease(run);
                                 var slope = Mathf.Lerp(CUT_SLOPE, BANK_SLOPE, Mathf.Clamp01(sunk)) * (1f - 0.35f * wear.Slumping) * wobble * Low(old - edge);
                                 h = Rounded(old, edge + slope * run, run, -1f);
+                                // Hewn: a plain steep slope, hidden behind the faces that RoadCutting builds.
+                                if (RoadPaint.IsPaved(road))
+                                {
+                                    hewn[s] |= old - edge > DEEP_FROM;
+                                    h = Mathf.Min(old, Mathf.Lerp(h, edge + HEWN_SLOPE * Mathf.Max(0f, bare - HEWN_BACK), Smooth((old - edge - DEEP_FROM) / DEEP_RANGE * 2f)));
+                                }
                             }
                             else h = Rounded(old, edge - FILL_SLOPE * (1f - 0.2f * wear.Slumping) * Low(edge - old) * Ease(run), run, 1f);
                         }
@@ -209,29 +231,70 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
             }
             if (result == null) return ground;
-            Limit(result, forced, side);
+            Limit(result, forced, hewn, side);
             return result;
+        }
+
+        /// <summary>How much rock there is at a place in the bank of a cut that nobody dressed: 0 earth .. 1 rock.</summary>
+        internal static float Rock(Road road, float x, float z) => Smooth((TerrainTileDetail.Noise(x / 13f, z / 13f, (uint)road.Seed + 62u) - 0.3f) / 0.35f);
+
+        // The bank of a deep cut that nobody dressed: rain, frost and feet have made it. Its foot is steep, more so where rock stands
+        // out, and stands further back in some places than in others; above it the bank lies back until it meets the hillside.
+        // Rock breaks in ledges, rain has cut gullies down the earth, and what came down them lies at the foot.
+        private static float Worn(float[] ground, int side, int s, float old, float edge, float run, float sunk, float along, int originX, int originZ, Road road)
+        {
+            int x = s % side, z = s / side;
+            float wx = originX + x, wz = originZ + z;
+            var seed = (uint)road.Seed;
+            var deep = Smooth((old - edge - DEEP_FROM) / DEEP_RANGE);
+
+            // How steep the hillside is here.
+            int x0 = Mathf.Max(0, x - 3), x1 = Mathf.Min(side - 1, x + 3), z0 = Mathf.Max(0, z - 3), z1 = Mathf.Min(side - 1, z + 3);
+            float gx = (ground[z * side + x1] - ground[z * side + x0]) / (x1 - x0), gz = (ground[z1 * side + x] - ground[z0 * side + x]) / (z1 - z0);
+            var hill = Mathf.Sqrt(gx * gx + gz * gz);
+
+            var from = Mathf.Max(0f, run - BAY * deep * TerrainTileDetail.Noise(wx / 7f, wz / 7f, seed + 61u));
+            var rock = Rock(road, wx, wz);
+            var foot = Mathf.Lerp(EARTH_FACE, ROCK_FACE, Mathf.Max(rock, Mathf.Clamp01(sunk) * 0.6f)) * (1f - 0.25f * road.Wear.Slumping * (1f - rock));
+            // Rock stands nearly the whole height of the cut.
+            var top = Mathf.Lerp(FACE_LOW, FACE_HIGH, TerrainTileDetail.Noise(wx / 10f, wz / 10f, seed + 63u)) + 20f * rock * rock;
+            var rise = foot * Ease(from);
+            if (rise > top) rise = top + (rise - top) / foot * Mathf.Max(LAID_BACK, hill + OVER_HILL);
+
+            // Ledges: the beds of the rock dip a little along the road.
+            var bed = rise / LEDGE + 1.6f * TerrainTileDetail.Noise(wx / 19f, wz / 19f, seed + 64u);
+            var whole = Mathf.Floor(bed);
+            rise += (whole + Smooth((bed - whole - 0.45f) / 0.55f) - bed) * LEDGE * LEDGE_SHARE * 4f * rock * (1f - rock) * deep * Smooth(from / 1.5f);
+
+            var ridge = 1f - Mathf.Abs(2f * TerrainTileDetail.Noise(along / 4.6f, run / 12f, seed + 65u) - 1f);
+            rise -= GULLY * ridge * ridge * ridge * deep * (1f - 0.6f * rock) * Smooth(run / 4f);
+            rise += FAN * Smooth((TerrainTileDetail.Noise(along / 5.3f, 7.5f, seed + 66u) - 0.45f) / 0.3f) * deep * Smooth(run / 1.2f) * Mathf.Exp(-from / 1.4f);
+
+            // Shallow banks beside it are plain ones, so it changes into them without a step.
+            var plain = Mathf.Lerp(CUT_SLOPE, BANK_SLOPE, Mathf.Clamp01(sunk)) * (1f - 0.35f * road.Wear.Slumping) * Low(old - edge) * Ease(run);
+            return Rounded(old, edge + Mathf.Lerp(plain, rise, deep), run * (1f + TerrainTileDetail.Noise(wx / 5f, wz / 5f, seed + 67u)), -1f);
         }
 
         // Where banks of different roads or a road and a tall old slope meet, the grade can step by several metres between two samples.
         // Sweeps over the field keep the change from one sample to the next within MAX_STEP, moving only samples that are not under
-        // a road's surface: the bank becomes a steep slope instead of a wall. A bank that steep wants a retaining wall (a later issue).
-        private static void Limit(float[] height, bool[] forced, int side)
+        // a road's surface: the bank becomes a steep slope instead of a wall. Hewn slopes may be steeper.
+        private static void Limit(float[] height, bool[] forced, bool[] hewn, int side)
         {
             for (var round = 0; round < 6; round++)
             {
                 for (var z = 0; z < side; z++)
-                    for (var x = 0; x < side; x++) Pull(height, forced, side, z * side + x, x > 0 ? z * side + x - 1 : -1, z > 0 ? (z - 1) * side + x : -1);
+                    for (var x = 0; x < side; x++) Pull(height, forced, hewn, z * side + x, x > 0 ? z * side + x - 1 : -1, z > 0 ? (z - 1) * side + x : -1);
                 for (var z = side - 1; z >= 0; z--)
-                    for (var x = side - 1; x >= 0; x--) Pull(height, forced, side, z * side + x, x < side - 1 ? z * side + x + 1 : -1, z < side - 1 ? (z + 1) * side + x : -1);
+                    for (var x = side - 1; x >= 0; x--) Pull(height, forced, hewn, z * side + x, x < side - 1 ? z * side + x + 1 : -1, z < side - 1 ? (z + 1) * side + x : -1);
             }
         }
 
-        private static void Pull(float[] height, bool[] forced, int side, int at, int a, int b)
+        private static void Pull(float[] height, bool[] forced, bool[] hewn, int at, int a, int b)
         {
             if (forced[at]) return;
-            if (a >= 0) height[at] = Mathf.Clamp(height[at], height[a] - MAX_STEP, height[a] + MAX_STEP);
-            if (b >= 0) height[at] = Mathf.Clamp(height[at], height[b] - MAX_STEP, height[b] + MAX_STEP);
+            var step = hewn[at] ? MAX_HEWN_STEP : MAX_STEP;
+            if (a >= 0) height[at] = Mathf.Clamp(height[at], height[a] - step, height[a] + step);
+            if (b >= 0) height[at] = Mathf.Clamp(height[at], height[b] - step, height[b] + step);
         }
 
         // A bank leaves the road's level gently, over the first metres, rather than at an angle.

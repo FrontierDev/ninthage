@@ -307,7 +307,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // One triangle, turned so that its front is on the side its corners' normals point to.
-        private static void Triangle(Part part, int a, int b, int c)
+        internal static void Triangle(Part part, int a, int b, int c)
         {
             var face = Vector3.Cross(part.Vertices[b] - part.Vertices[a], part.Vertices[c] - part.Vertices[a]);
             if (face.sqrMagnitude < 1e-12f) return;

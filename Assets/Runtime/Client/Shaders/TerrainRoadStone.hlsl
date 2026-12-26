@@ -9,6 +9,10 @@
 #define NA_STONE_SOIL_FROM 0.05      // metres above the ground at which the earth against a stone ends, and where it is thickest
 #define NA_STONE_SOIL_FULL 0.004
 #define NA_STONE_SOIL_AO 0.5         // occlusion where a stone meets the ground
+#define NA_STONE_HEWN 2.0            // what the rock of hewn cuts has added to its own number (HEWN in RoadCutting)
+#define NA_STONE_STROKE 0.075        // metres between the furrows a mason's pick left in it,
+#define NA_STONE_STROKE_ROW 0.42     // and height of the rows they were cut in
+#define NA_STONE_STROKE_SLOPE 0.22   // how steep their sides are
 
 // The palette ids a stone needs: the local rock's Rock face (else Scree) material, and the earth of the road it lies in.
 uint2 NARoadStoneMaterials(float2 centreLocal, float centreY)
@@ -30,6 +34,8 @@ uint2 NARoadStoneMaterials(float2 centreLocal, float centreY)
 NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, float3 local, float3 n, float above, float own)
 {
     NATerrainArraySurface surface;
+    bool hewn = own >= NA_STONE_HEWN - 0.5;
+    if (hewn) own -= NA_STONE_HEWN;
     float2 absoluteXZ = positionWS.xz + _NAWorldOffset.xz;
     float4 props = _NATerrainMaterialProps[2 * materials.x];
     float t = props.x * NA_STONE_UV_SCALE;
@@ -60,17 +66,39 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
     float smoothness = dot(w, float3(nsX.b, nsY.b, nsZ.b));
     float occlusion = dot(w, float3(nsX.a, nsY.a, nsZ.a));
 
+    // Metres across the side of the stone that is looked at, for marks on it: what depended on x and z alone would run down a
+    // steep side in stripes.
+    float3 absolutePosition = positionWS + _NAWorldOffset.xyz, size = abs(n);
+    float3 across = float3(1.0, 0.0, 0.0), up = float3(0.0, 0.0, 1.0);
+    if (size.y < 0.6)
+    {
+        up = float3(0.0, 1.0, 0.0);
+        if (size.x > size.z) across = float3(0.0, 0.0, 1.0);
+    }
+    float2 mark = float2(dot(absolutePosition, across), dot(absolutePosition, up));
+
     // The pits and dents a mason and the weather leave, which the rock material is too large to have.
     float pitted = 1.0 - smoothstep(8.0, 25.0, distance(positionWS, GetCameraPositionWS()));
     [branch]
     if (pitted > 0.0)
     {
         const float STEP = 0.015625;
-        float2 q = absoluteXZ;
+        float2 q = mark;
         float here = 0.7 * NARoadNoise(q, 0.13, 1801u) + 0.3 * NARoadNoise(q, 0.05, 1802u);
         float2 rise = float2(0.7 * NARoadNoise(q + float2(STEP, 0.0), 0.13, 1801u) + 0.3 * NARoadNoise(q + float2(STEP, 0.0), 0.05, 1802u),
             0.7 * NARoadNoise(q + float2(0.0, STEP), 0.13, 1801u) + 0.3 * NARoadNoise(q + float2(0.0, STEP), 0.05, 1802u)) - here;
-        normal = normalize(normal - pitted * 0.016 / STEP * float3(rise.x, 0.0, rise.y));
+        normal = normalize(normal - pitted * 0.016 / STEP * (rise.x * across + rise.y * up));
+
+        // The furrows of the pick, slanting one way in one row and another in the next, and worn away in places.
+        if (hewn && size.y < 0.6)
+        {
+            float row = floor(q.y / NA_STONE_STROKE_ROW + 0.35 * NARoadNoise(q, 0.9, 1805u));
+            float slant = (NARuleHash01((uint)(int)row + 1806u) - 0.5) * 1.3;
+            float furrow = (q.x + slant * q.y + 0.03 * NARoadNoise(q, 0.2, 1807u)) * 6.2831853 / NA_STONE_STROKE;
+            float left = NARuleSS(0.42, 0.78, NARoadNoise(q, 1.7, 1808u)) * pitted;
+            normal = normalize(normal + pitted * left * NA_STONE_STROKE_SLOPE * cos(furrow) * across);
+            occlusion *= 1.0 - 0.25 * pitted * left * (0.5 - 0.5 * sin(furrow));
+        }
     }
 
     // The road's earth, as the terrain draws it.
@@ -93,7 +121,7 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
     float ragged = above + 0.03 * (NARoadNoise(absoluteXZ, 0.09, 1803u) - 0.5) + 0.03 * (NARoadNoise(absoluteXZ, 0.3, 1804u) - 0.5);
     float low = NARoadFall(NA_STONE_SOIL_FULL, NA_STONE_SOIL_FROM, ragged);
     float3 albedo = ah.rgb;
-    NARoadStoneWear(absoluteXZ, own, low, green, rubbed, soil, albedo, smoothness);
+    NARoadStoneWear(mark, own, low, green, rubbed, soil, albedo, smoothness);
     float buried = NARoadFall(-0.004, 0.012, ragged);
     albedo = lerp(albedo, soil, buried);
     smoothness *= 1.0 - 0.7 * buried;

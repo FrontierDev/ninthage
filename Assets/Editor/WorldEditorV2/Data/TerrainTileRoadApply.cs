@@ -14,7 +14,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>
     /// Applies the saved roads to the exported tiles: grades the ground (TerrainTileRoad) under the water, if there is any, puts
     /// the water back over it, rebuilds the form map, cliffs and talus where the ground changed, builds each tile's Road child
-    /// (TerrainTileRoadMesh: bridges and walls) and Road Stones child (RoadStones: slabs and kerbs), and gives the terrain the maps
+    /// (TerrainTileRoadMesh: bridges), Road Stones child (RoadStones: slabs and kerbs) and Road Cutting child (RoadCutting: the rock of cuts), and gives the terrain the maps
     /// it draws roads from (RoadPaint). Roads are a layer between the World Editor's export (with the
     /// terrain edits made in Unity) and water. What the tiles hold is recorded (<see cref="APPLIED_PATH"/>, with every road as it
     /// was applied), so only the tiles a change reaches are built again, and the export and terrain edits can put the roads back
@@ -29,10 +29,11 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const string MATERIAL_PATH = "Assets/Materials/mat_road.mat";
         internal const string SHADER = "Ninth Age/Road Surface";
         private const string STONES_OBJECT_NAME = "Road Stones";
+        private const string CUTTING_OBJECT_NAME = "Road Cutting";
         private const string STONE_MATERIAL_PATH = "Assets/Materials/mat_road_stone.mat";
         private const string STONE_SHADER = "Ninth Age/Road Stone";
         // Raise this with every change to how roads shape, paint or build a tile: the next Apply then builds them all.
-        internal const int BUILD = 3;
+        internal const int BUILD = 5;
 
         private const int R = TerrainChunkExport.HEIGHTMAP_RESOLUTION;
         private const int CHUNK = TerrainChunkExport.CHUNK_METRES;
@@ -75,6 +76,24 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal static string AssetPath(int x, int z) => $"{FOLDER}/RoadTile_{x}_{z}.asset";
         private static string StonesPath(int x, int z) => $"{FOLDER}/RoadStones_{x}_{z}.asset";
+        private static string CuttingPath(int x, int z) => $"{FOLDER}/RoadCutting_{x}_{z}.asset";
+
+        private static List<Road> _recorded;       // the roads of the record as it was when last read, for On
+        private static DateTime _recordedAt;
+
+        /// <summary>The applied roads that reach tile (x, z).</summary>
+        internal static List<Road> On(int x, int z)
+        {
+            if (!File.Exists(APPLIED_PATH)) return new List<Road>();
+            var at = File.GetLastWriteTimeUtc(APPLIED_PATH);
+            if (_recorded == null || at != _recordedAt)
+            {
+                _recorded = ReadRecord().Roads.ConvertAll(Read);
+                _recordedAt = at;
+            }
+            var area = Rect.MinMaxRect((x - 0.5f) * CHUNK, (z - 0.5f) * CHUNK, (x + 0.5f) * CHUNK, (z + 0.5f) * CHUNK);
+            return _recorded.FindAll(road => Inflate(road.Bounds(), RoadGrade.Reach(road) + TerrainTileCliffs.REACH).Overlaps(area));
+        }
 
         /// <summary>The roads on the tiles; null when there are none and no run that was stopped has tiles left. Throws <see cref="InvalidDataException"/> when the record can't be read.</summary>
         internal static State Applied()
@@ -230,7 +249,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidOperationException($"{TerrainChunkExport.MANIFEST_PATH} is missing: export the terrain first.");
             var material = roads.Count > 0 ? LoadMaterial(MATERIAL_PATH, SHADER) : null;
             var paved = roads.Exists(RoadPaint.IsPaved);
-            var stoneMaterial = paved ? LoadMaterial(STONE_MATERIAL_PATH, STONE_SHADER) : null;
+            var stoneMaterial = roads.Count > 0 ? LoadMaterial(STONE_MATERIAL_PATH, STONE_SHADER) : null;
             var cobbles = paved ? RoadStones.Cobbles() : null;
             var boxes = roads.ToDictionary(road => road, road => Inflate(road.Bounds(), RoadGrade.Reach(road) + TerrainTileRoad.REACH));
 
@@ -363,7 +382,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 built = BuildRoad(terrainObject, x, z, roads, bridges, material, after, range);
                 // Like the talus, the stones are drawn grey on a tile that has no paint.
                 var stones = BuildStones(terrainObject, x, z, roads, bridges, painted ? stoneMaterial : GraphicsSettings.currentRenderPipeline.defaultMaterial, after, range, out var stoneMap);
-                built |= stones.Length > 0;
+                var cutting = BuildCutting(terrainObject, x, z, roads, bridges, painted ? stoneMaterial : GraphicsSettings.currentRenderPipeline.defaultMaterial, after, range);
+                built |= stones.Length > 0 || cutting.Length > 0;
 
                 if (painted)
                 {
@@ -371,7 +391,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (painter != null && reshaped) TerrainTileAutoPainter.PaintTileWithin(terrain, painter, mask);
                     var (roadMap, wearMap) = RoadPaint.Write(terrain.terrainData, maps);
                     paint.EditorAssignRoad(roadMap, wearMap, materials.Dirt, materials.Gravel);
-                    paint.EditorAssignRoadStones(RoadPaint.WriteStones(terrain.terrainData, stoneMap), cobbles, stones);
+                    paint.EditorAssignRoadStones(RoadPaint.WriteStones(terrain.terrainData, stoneMap), cobbles, stones.Concat(cutting).ToArray());
                     EditorUtility.SetDirty(paint);
                     AssetDatabase.SaveAssetIfDirty(terrain.terrainData);
                     paint.Rebind();
@@ -417,21 +437,57 @@ namespace Game.Editor.WorldEditorV2.Data
 
             Mesh Store(RoadStones.Part part, string name)
             {
-                var mesh = new Mesh { name = name, indexFormat = part.Vertices.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
-                mesh.SetVertices(part.Vertices);
-                mesh.SetNormals(part.Normals);
-                mesh.SetUVs(0, part.Centres);
-                mesh.SetUVs(1, part.States);
-                mesh.SetTriangles(part.Triangles, 0);
-                mesh.RecalculateBounds();
-                if (stored) AssetDatabase.AddObjectToAsset(mesh, assetPath);
-                else AssetDatabase.CreateAsset(mesh, assetPath);
+                var mesh = Stored(part, name, assetPath, !stored);
                 stored = true;
                 return mesh;
             }
         }
 
-        // The tile's bridges and walls and the Road child that draws them; removes both when it has none. Returns whether it has any.
+        // The rock of the tile's road cuts: a Road Cutting child with one child per draw section, which also collides. Removed when the
+        // tile has none. Returns the section renderers.
+        private static Renderer[] BuildCutting(GameObject terrainObject, int x, int z, List<Road> roads, List<RoadBridge> bridges, Material material, Func<int, int, float[,]> after, float range)
+        {
+            var originY = terrainObject.transform.position.y;
+            var parts = RoadCutting.Build(roads, x, z, originY, (wx, wz) => originY + range * Sample(after, wx, wz), bridges);
+            var assetPath = CuttingPath(x, z);
+            var child = terrainObject.transform.Find(CUTTING_OBJECT_NAME);
+            if (child != null) UnityEngine.Object.DestroyImmediate(child.gameObject);
+            if (File.Exists(assetPath)) AssetDatabase.DeleteAsset(assetPath);
+            if (parts == null) return Array.Empty<Renderer>();
+
+            if (!AssetDatabase.IsValidFolder(FOLDER)) AssetDatabase.CreateFolder(TerrainChunkExport.SCENE_FOLDER, FOLDER_NAME);
+            child = new GameObject(CUTTING_OBJECT_NAME) { layer = terrainObject.layer }.transform;
+            child.SetParent(terrainObject.transform, false);
+            var renderers = new List<Renderer>();
+            for (var i = 0; i < parts.Length; i++)
+            {
+                if (parts[i] == null) continue;
+                var name = $"Section {i % RoadCutting.SECTIONS} {i / RoadCutting.SECTIONS}";
+                var mesh = Stored(parts[i], name, assetPath, renderers.Count == 0);
+                TerrainChunkExport.AddRockSection(child, name, material, terrainObject.layer, renderers, (mesh, RoadCutting.CULL_METRES));
+                renderers[renderers.Count - 1].gameObject.AddComponent<MeshCollider>().sharedMesh = mesh;
+            }
+            foreach (var renderer in renderers) renderer.lightProbeUsage = LightProbeUsage.Off;
+            AssetDatabase.SaveAssets();
+            return renderers.ToArray();
+        }
+
+        // A part's mesh, saved as an asset of its own when it is the first of its file, else added to that.
+        private static Mesh Stored(RoadStones.Part part, string name, string assetPath, bool first)
+        {
+            var mesh = new Mesh { name = name, indexFormat = part.Vertices.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
+            mesh.SetVertices(part.Vertices);
+            mesh.SetNormals(part.Normals);
+            mesh.SetUVs(0, part.Centres);
+            mesh.SetUVs(1, part.States);
+            mesh.SetTriangles(part.Triangles, 0);
+            mesh.RecalculateBounds();
+            if (first) AssetDatabase.CreateAsset(mesh, assetPath);
+            else AssetDatabase.AddObjectToAsset(mesh, assetPath);
+            return mesh;
+        }
+
+        // The tile's bridges and the Road child that draws them; removes both when it has none. Returns whether it has any.
         private static bool BuildRoad(GameObject terrainObject, int x, int z, List<Road> roads, List<RoadBridge> bridges, Material material, Func<int, int, float[,]> after, float range)
         {
             var originY = terrainObject.transform.position.y;
