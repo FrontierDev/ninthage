@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.IO;
+using Game.Client.Rendering;
 using Game.Editor.WorldEditorV2.Data;
 using UnityEditor;
 using UnityEditor.UIElements;
@@ -9,275 +10,757 @@ using UnityEngine.UIElements;
 
 namespace Game.Editor.WorldEditorV2.UI
 {
+    // The roads tab's panel, laid out as the water tab's: the state of the tiles on top, the list of roads below it, and the
+    // settings of what is selected. Beside each other when the window is wide. Parts are built once and then only show new values,
+    // so a slider can be dragged while everything else follows.
     internal sealed partial class RoadTool
     {
-        private VisualElement _root, _list, _editor;
-        private Label _problem, _statusLabel, _notesLabel, _onTilesLabel, _placingCard;
-        private readonly List<Action> _syncs = new();
-        private string _listKey;
+        private const int PAINT = -1;                // selects the materials all roads are painted with
+        private const float WIDE = 660f;             // pixels from which the list lies beside the settings
+        private const float LIST_WIDTH = 250f, LIST_HEIGHT = 206f;
+        private const float ROW_HEIGHT = 24f;
+        private const float FIELD_LABEL_WIDTH = 104f;
+        private const int MAX_ROWS = 200;            // the nearest ones; the others are found by searching or by moving the view
+        private const int NEARBY = 0, ANYWHERE = 1, NOT_APPLIED = 2, WITH_PROBLEMS = 3;   // what the list shows, in the order of its menu
+        private static readonly List<string> FILTERS = new() { "Near the view", "Everywhere", "Not applied yet", "With problems" };
+        private static readonly List<string> SURFACES = new() { "Dirt", "Gravel", "Cobble", "Flagstone" };   // by RoadSurface
+
+        // One line of the list. Lines are reused: the ID is that of the road it shows now.
+        private sealed class Row
+        {
+            internal int ID;
+            internal VisualElement Root, Dot, Pending;
+            internal Label Name, Detail, Problems;
+        }
+
+        private VisualElement _root, _broken, _whole, _split, _side, _inspector, _notes, _tilesDot;
+        private Label _brokenText, _tilesTitle, _tilesText;
+        private Button _apply, _remove, _rebuild;
+        private ToolbarSearchField _search;
+        private DropdownField _filter;
+        private Label _count;
+        private Row _paint;
+        private bool _relist;                           // what the list shows has to be picked again
+        private ScrollView _list;
+        private readonly List<Row> _rows = new();
+        private readonly List<Action> _syncs = new();   // show the selection's values again
+        private RoadDocument _shownDocument;            // what the settings were built for
+        private int _shown;
+        private string _shownNotes;
+        private bool _wide;
 
         internal override VisualElement Build()
         {
             _root = new VisualElement();
-            var scroll = new ScrollView();
-            scroll.style.flexGrow = 1f;
-            _root.Add(scroll);
-            var body = scroll.contentContainer;
-            LocalTerrainUI.Pad(body.style, 8f, 8f);
+            _rows.Clear();
+            _syncs.Clear();
+            _shownDocument = null;
+            _shownNotes = null;
+            _relist = true;
+            _wide = false;
 
-            _problem = LocalTerrainUI.Muted("");
-            _problem.style.color = LocalTerrainUI.WarningColour;
-            body.Add(_problem);
+            _broken = new VisualElement();
+            LocalTerrainUI.Pad(_broken.style, 12f, 12f);
+            _brokenText = new Label();
+            _brokenText.style.whiteSpace = WhiteSpace.Normal;
+            _brokenText.style.marginBottom = 8f;
+            _broken.Add(LocalTerrainUI.Heading("The saved roads can't be read"));
+            _broken.Add(_brokenText);
+            var again = LocalTerrainUI.Button("Try again", "Reads the files again.", Reload);
+            again.style.alignSelf = Align.FlexStart;
+            _broken.Add(again);
+            _root.Add(_broken);
 
-            // New roads.
-            var make = LocalTerrainUI.Card();
-            make.Add(LocalTerrainUI.Heading("New road"));
-            var kinds = LocalTerrainUI.Row(true);
-            foreach (var kind in new[] { RoadKind.DirtPath, RoadKind.AncientRoad, RoadKind.RuralRoad, RoadKind.MaintainedRoad })
-            {
-                var chosen = kind;
-                kinds.Add(LocalTerrainUI.Button(KindName(kind), "Click its nodes in the Scene view, then press Enter.", () => StartPlacing(chosen)));
-            }
-            make.Add(kinds);
-            _placingCard = LocalTerrainUI.Muted("");
-            make.Add(_placingCard);
-            body.Add(make);
+            _whole = new VisualElement();
+            _whole.style.flexGrow = 1f;
+            LocalTerrainUI.Pad(_whole.style, 8f, 8f);
+            _whole.Add(BuildTiles());
+            _notes = new VisualElement();
+            _notes.style.flexShrink = 0f;
+            _whole.Add(_notes);
+            _split = new VisualElement();
+            _split.style.flexGrow = 1f;
+            _split.style.flexBasis = 0f;
+            _split.style.marginTop = 8f;
+            _split.Add(BuildSide());
+            var settings = new ScrollView();
+            settings.style.flexGrow = 1f;
+            settings.style.flexBasis = 0f;
+            _inspector = settings.contentContainer;
+            _inspector.style.paddingRight = 6f;
+            _split.Add(settings);
+            _whole.Add(_split);
+            _root.Add(_whole);
 
-            // The roads near the view.
-            var near = LocalTerrainUI.Card();
-            near.style.marginTop = 6f;
-            near.Add(LocalTerrainUI.Heading("Roads near the view"));
-            _list = new VisualElement();
-            near.Add(_list);
-            near.Add(LocalTerrainUI.Muted("Only roads within 1.5 km of the Scene view are listed. Fly to another place to open the roads there."));
-            body.Add(near);
-
-            // The selected road.
-            _editor = LocalTerrainUI.Card();
-            _editor.style.marginTop = 6f;
-            BuildEditor(_editor);
-            body.Add(_editor);
-
-            // The tiles.
-            body.Add(BuildTiles());
-            _statusLabel = LocalTerrainUI.Muted("");
-            _notesLabel = LocalTerrainUI.Muted("");
-            body.Add(_statusLabel);
-            body.Add(_notesLabel);
+            _root.RegisterCallback<GeometryChangedEvent>(changed => Arrange(changed.newRect.width >= WIDE));
+            Arrange(false);
             Sync();
             return _root;
         }
 
-        private void BuildEditor(VisualElement card)
+        private void Arrange(bool wide)
         {
-            var title = LocalTerrainUI.Heading("");
-            card.Add(title);
-            _syncs.Add(() => title.text = Selected != null ? Label(Selected) : "");
+            if (wide == _wide && _side.style.marginBottom.keyword != StyleKeyword.Null) return;
+            _wide = wide;
+            _split.style.flexDirection = wide ? FlexDirection.Row : FlexDirection.Column;
+            _side.style.width = wide ? new StyleLength(LIST_WIDTH) : new StyleLength(StyleKeyword.Auto);
+            _side.style.marginRight = wide ? 12f : 0f;
+            _side.style.marginBottom = wide ? 0f : 8f;
+            _list.style.flexGrow = wide ? 1f : 0f;
+            _list.style.maxHeight = wide ? new StyleLength(StyleKeyword.None) : new StyleLength(LIST_HEIGHT);
+        }
 
-            var name = new TextField("Name") { isDelayed = true };
-            name.style.marginLeft = 0f;
+        // Whether the roads here are on the tiles, and the two buttons that change that.
+        private VisualElement BuildTiles()
+        {
+            var card = LocalTerrainUI.Card();
+            var top = LocalTerrainUI.Row(true);
+            _tilesDot = LocalTerrainUI.Dot(LocalTerrainUI.GoodColour);
+            _tilesTitle = LocalTerrainUI.Heading("");
+            top.Add(_tilesDot);
+            top.Add(_tilesTitle);
+            top.Add(LocalTerrainUI.Spring());
+            _remove = LocalTerrainUI.Button("Remove roads", "Takes the roads off every tile. The ground goes back to your terrain edits. Everything stays in this list, so you can apply it again.", () => RunOnTiles(true));
+            _apply = LocalTerrainUI.MainButton("", "Grades the ground, builds the road and paints its dirt and gravel on the exported tiles that your changes touch. Applying again starts from the ground as it was before roads, so it is never cut twice.", () => Apply());
+            _apply.style.marginRight = 0f;
+            top.Add(_remove);
+            top.Add(_apply);
+            card.Add(top);
+            _tilesText = LocalTerrainUI.Muted("");
+            _tilesText.style.flexGrow = _tilesText.style.flexShrink = 1f;
+            _tilesText.style.flexBasis = 0f;
+            var bottom = LocalTerrainUI.Row();
+            bottom.style.marginTop = 4f;
+            bottom.Add(_tilesText);
+            _rebuild = LocalTerrainUI.Button("Rebuild all", "Builds every tile with a road, not only those that changed. Applying does that by itself after an update that needs it.", () => Apply(true));
+            _rebuild.style.marginRight = 0f;
+            _rebuild.style.flexShrink = 0f;
+            bottom.Add(_rebuild);
+            card.Add(bottom);
+            return card;
+        }
+
+        private VisualElement BuildSide()
+        {
+            _side = new VisualElement();
+            _side.style.flexShrink = 0f;
+            void AddPair(RoadKind left, RoadKind right)
+            {
+                var pair = LocalTerrainUI.Row();
+                foreach (var kind in new[] { left, right })
+                {
+                    var button = LocalTerrainUI.Button($"+ {KindName(kind)}", "Then click the terrain to place its nodes. Enter or Escape finishes.", () => NewRoad(kind));
+                    button.style.flexGrow = 1f;
+                    button.style.flexBasis = 0f;
+                    button.style.paddingLeft = button.style.paddingRight = 2f;
+                    pair.Add(button);
+                }
+                pair[1].style.marginRight = 0f;
+                _side.Add(pair);
+            }
+            AddPair(RoadKind.DirtPath, RoadKind.RuralRoad);
+            AddPair(RoadKind.AncientRoad, RoadKind.MaintainedRoad);
+
+            void Relist()
+            {
+                _relist = true;
+                SyncRows();
+            }
+            var find = LocalTerrainUI.Row();
+            find.style.marginTop = find.style.marginBottom = 2f;
+            _search = new ToolbarSearchField { tooltip = "Finds roads by their name, in the whole world." };
+            _search.style.width = StyleKeyword.Auto;
+            _search.style.flexGrow = _search.style.flexShrink = 1f;
+            _search.style.flexBasis = 0f;
+            _search.style.marginLeft = 0f;
+            _search.style.marginRight = 4f;
+            _search.RegisterValueChangedCallback(_ => Relist());
+            find.Add(_search);
+            _filter = new DropdownField(FILTERS, NEARBY) { tooltip = $"What the list shows, nearest first. Near is within {NEAR / 1000f:0.#} km of the Scene view." };
+            _filter.style.width = 112f;
+            _filter.style.flexShrink = 0f;
+            _filter.style.marginLeft = _filter.style.marginRight = 0f;
+            _filter.RegisterValueChangedCallback(_ => Relist());
+            find.Add(_filter);
+            _side.Add(find);
+
+            _list = LocalTerrainUI.Well();
+            _list.style.marginTop = 2f;
+            _side.Add(_list);
+            _count = LocalTerrainUI.Muted("");
+            _count.style.marginTop = 3f;
+            _side.Add(_count);
+            _paint = NewRow();
+            _paint.ID = PAINT;
+            _paint.Root.style.marginTop = 4f;
+            _paint.Dot.style.backgroundColor = Color.gray;
+            _paint.Name.text = "Dirt and gravel";
+            _paint.Detail.text = "all roads";
+            _paint.Pending.style.visibility = Visibility.Hidden;
+            _side.Add(_paint.Root);
+
+            var preview = new Toggle { text = "Preview what is not on the tiles", value = _showPlaceholder };
+            preview.tooltip = "Shows roads that are not on the tiles yet, or have changed since, as a blank surface. The orange lines are the edges of the road.";
+            preview.style.marginLeft = 0f;
+            preview.style.marginTop = 4f;
+            preview.RegisterValueChangedCallback(changed =>
+            {
+                _showPlaceholder = changed.newValue;
+                EditorPrefs.SetBool(PLACEHOLDER_KEY, _showPlaceholder);
+                UpdatePlaceholder();
+                SceneView.RepaintAll();
+            });
+            _side.Add(preview);
+            return _side;
+        }
+
+        // Shows everything as it is now.
+        private void Sync()
+        {
+            RaiseStateChanged();
+            if (_look && _document != null) LookAround();
+            if (_root == null) return;
+            LocalTerrainUI.Show(_broken, _document == null);
+            LocalTerrainUI.Show(_whole, _document != null);
+            if (_document == null)
+            {
+                _brokenText.text = _error ?? "No roads are loaded.";
+                return;
+            }
+            SyncTiles();
+            SyncRows();
+            if (_shownDocument != _document || _shown != _selected) BuildInspector();
+            else foreach (var sync in _syncs) sync();
+            SyncNotes();
+        }
+
+        private void SyncTiles()
+        {
+            var changed = 0;
+            foreach (var road in _document.Roads)
+                if (!IsApplied(road)) changed++;
+            if (_applied != null)
+                foreach (var id in _applied.Roads.Keys)
+                    if (_document.Find(id) == null) changed++;
+            var left = _applied?.Unfinished ?? 0;   // by a run that was stopped
+            _tilesDot.style.backgroundColor = _onTiles && changed == 0 && left == 0 ? LocalTerrainUI.GoodColour : LocalTerrainUI.WarningColour;
+            LocalTerrainUI.Show(_tilesDot, _onTiles || _document.Roads.Count > 0);
+            _tilesTitle.text = !_onTiles ? "Not on the tiles" : changed > 0 ? $"{Count(changed, "change")} to apply" : left > 0 ? $"{Count(left, "tile")} left to build" : "On the tiles";
+            _tilesText.text = _document.Roads.Count == 0 && !_onTiles ? "Export from the World Editor and sculpt the ground first, then lay roads over it."
+                : changed > 0 || left > 0 ? "What you see in the Scene view is a preview. Apply it to cut the road into the ground, build it and paint it."
+                : "To sculpt the ground again, remove the roads first.";
+            _apply.text = Dirty ? "Save and apply" : "Apply to tiles";
+            _apply.SetEnabled(_document.Roads.Count > 0 || _onTiles);
+            _remove.SetEnabled(_onTiles);
+            LocalTerrainUI.Show(_rebuild, _onTiles);
+        }
+
+        // Picks what the list shows, nearest first.
+        private void List()
+        {
+            _relist = false;
+            var wanted = _search.value ?? "";
+            var filter = Mathf.Max(_filter.index, 0);
+            // A search is never only for what is near.
+            if (filter == NEARBY && wanted.Length > 0) filter = ANYWHERE;
+            var found = (filter == NEARBY ? _near : _document.Roads).FindAll(road =>
+                (wanted.Length == 0 || Name(road).IndexOf(wanted, StringComparison.OrdinalIgnoreCase) >= 0)
+                && (filter != NOT_APPLIED || !IsApplied(road)) && (filter != WITH_PROBLEMS || Problems(road).Count > 0));
+            found.Sort((a, b) => _distances[a.ID] != _distances[b.ID] ? _distances[a.ID].CompareTo(_distances[b.ID]) : a.ID.CompareTo(b.ID));
+            var total = found.Count;
+            if (total > MAX_ROWS) found.RemoveRange(MAX_ROWS, total - MAX_ROWS);
+            // The selection is always there, so it can be seen what the settings are for.
+            if (Selected is { } selected && !found.Contains(selected)) found.Insert(0, selected);
+
+            while (_rows.Count < found.Count)
+            {
+                var row = NewRow();
+                _rows.Add(row);
+                _list.Add(row.Root);
+            }
+            for (var i = 0; i < _rows.Count; i++)
+            {
+                LocalTerrainUI.Show(_rows[i].Root, i < found.Count);
+                _rows[i].ID = i < found.Count ? found[i].ID : 0;
+            }
+            var all = _document.Roads.Count;
+            _count.text = all == 0 ? "No roads yet. Add one of the four kinds."
+                : total > MAX_ROWS ? $"The nearest {MAX_ROWS:N0} of {total:N0}. Search to find others."
+                : total == all ? $"All {all:N0} in the world."
+                : filter == NEARBY ? $"{total:N0} near the view, {all:N0} in the world."
+                : $"{total:N0} of {all:N0} in the world.";
+        }
+
+        private void SyncRows()
+        {
+            if (_list == null || _document == null) return;
+            if (_look) LookAround();
+            if (_relist) List();
+            LocalTerrainUI.Show(_paint.Problems, PaintProblem() != null);
+            Mark(_paint);
+            foreach (var row in _rows)
+            {
+                if (_document.Find(row.ID) is not { } road) continue;
+                Mark(row);
+                row.Dot.style.backgroundColor = Colour(road.Kind);
+                row.Name.text = Name(road);
+                row.Detail.text = Detail(road);
+                var problems = Problems(road).Count;
+                row.Problems.text = problems > 1 ? $"! {problems}" : "!";
+                LocalTerrainUI.Show(row.Problems, problems > 0);
+                row.Pending.style.visibility = IsApplied(road) ? Visibility.Hidden : Visibility.Visible;
+            }
+        }
+
+        private void Mark(Row row)
+        {
+            var selected = row.ID == _selected;
+            row.Root.style.backgroundColor = LocalTerrainUI.RowColour(selected);
+            row.Name.style.unityFontStyleAndWeight = selected ? FontStyle.Bold : FontStyle.Normal;
+        }
+
+        private Row NewRow()
+        {
+            var row = new Row { Root = LocalTerrainUI.Row() };
+            row.Root.style.height = ROW_HEIGHT;
+            row.Root.style.flexShrink = 0f;
+            row.Root.style.paddingLeft = row.Root.style.paddingRight = 8f;
+            LocalTerrainUI.Hover(row.Root, () => LocalTerrainUI.RowColour(row.ID == _selected), () => LocalTerrainUI.RowHoverColour(row.ID == _selected));
+            row.Root.focusable = true;   // so a number typed before the click is taken first
+            row.Root.RegisterCallback<ClickEvent>(click =>
+            {
+                Select(row.ID);
+                if (click.clickCount == 2 && _document.Find(row.ID) is { } road) Frame(road);
+            });
+            row.Dot = LocalTerrainUI.Dot(Color.gray);
+            row.Name = new Label();
+            row.Name.style.flexGrow = row.Name.style.flexShrink = 1f;
+            row.Name.style.overflow = Overflow.Hidden;
+            row.Name.style.textOverflow = TextOverflow.Ellipsis;
+            row.Problems = LocalTerrainUI.Heading("!");
+            row.Problems.style.color = LocalTerrainUI.WarningColour;
+            row.Problems.style.flexShrink = 0f;
+            row.Problems.style.marginRight = 6f;
+            row.Detail = LocalTerrainUI.Muted("");
+            row.Detail.style.whiteSpace = WhiteSpace.NoWrap;
+            row.Detail.style.flexShrink = 0f;
+            row.Pending = LocalTerrainUI.Dot(LocalTerrainUI.WarningColour);
+            row.Pending.tooltip = "Not on the tiles as it is here: apply it.";
+            row.Pending.style.width = row.Pending.style.height = 6f;
+            row.Pending.style.marginLeft = 8f;
+            row.Pending.style.marginRight = 0f;
+            row.Root.Add(row.Dot);
+            row.Root.Add(row.Name);
+            row.Root.Add(row.Problems);
+            row.Root.Add(row.Detail);
+            row.Root.Add(row.Pending);
+            return row;
+        }
+
+        // A few words on a road for the list. Its kind is only said when its name doesn't.
+        private static string Detail(Road road)
+        {
+            var length = 0f;
+            for (var i = 1; i < road.Course.Count; i++) length += Vector2.Distance(road.Course[i - 1].Position, road.Course[i].Position);
+            var kind = string.IsNullOrEmpty(road.Name) ? "" : KindName(road.Kind).ToLowerInvariant();
+            return length == 0f ? kind : kind.Length > 0 ? $"{kind}, {Metres(length)}" : Metres(length);
+        }
+
+        private static string Metres(float metres) => metres < 1000f ? $"{metres:0} m" : $"{metres / 1000f:0.0} km";
+
+        // What is wrong with a road, one sentence each.
+        private List<string> Problems(Road road)
+        {
+            var found = new List<string>();
+            if (_ground == null) found.Add("No tiles are exported, so there is no ground to lay the road over. Export the terrain from the World Editor first.");
+            if (_problems.TryGetValue(road.ID, out var problem)) found.Add(problem);
+            if (_previews.TryGetValue(road.ID, out var preview) && road.Course.Count > 1)
+                foreach (var bridge in preview.Bridges)
+                    if (bridge.Clearance < RoadCrossings.LOW_CLEARANCE)
+                        found.Add($"Its bridge over {bridge.RiverName} is only {Mathf.Max(0f, bridge.Clearance):0.0} m above the water, so floods will reach it. Move a node so that it crosses higher up.");
+            return found;
+        }
+
+        // Why roads would not be painted, or null.
+        private static string PaintProblem()
+            => string.IsNullOrEmpty(RoadPaintSettings.DirtGuid) ? "No dirt material is chosen, so roads will be cut and built but not painted. Choose one under \"Dirt and gravel\", below the list." : null;
+
+        // Errors, the report of the last run, and what is wrong with the selection.
+        private void SyncNotes()
+        {
+            var problems = Selected is { } road ? Problems(road) : new List<string>();
+            if (_document.Roads.Count > 0 && PaintProblem() is { } paint) problems.Add(paint);
+            var all = $"{_error}\n{_status}\n{string.Join("\n", problems)}";
+            if (all == _shownNotes) return;
+            _shownNotes = all;
+            _notes.Clear();
+            void Note(string text, HelpBoxMessageType type)
+            {
+                var note = new HelpBox(text, type);
+                note.style.marginLeft = note.style.marginRight = 0f;
+                note.style.marginTop = 6f;
+                note.style.marginBottom = 0f;
+                _notes.Add(note);
+            }
+            if (!string.IsNullOrEmpty(_error)) Note(_error, HelpBoxMessageType.Error);
+            if (!string.IsNullOrEmpty(_status)) Note(_status, HelpBoxMessageType.Info);
+            foreach (var problem in problems) Note(problem, HelpBoxMessageType.Warning);
+        }
+
+        private void BuildInspector()
+        {
+            _shownDocument = _document;
+            _shown = _selected;
+            _syncs.Clear();
+            _inspector.Clear();
+            if (_selected == PAINT)
+            {
+                BuildPaint();
+                return;
+            }
+            var road = Selected;
+            if (road != null) BuildHeader(road);
+            BuildPlacing();
+            if (road != null)
+            {
+                BuildRoad(road);
+                return;
+            }
+            var nothing = LocalTerrainUI.Muted("Pick a road from the list, or click its dot in the Scene view.");
+            nothing.style.unityTextAlign = TextAnchor.MiddleCenter;
+            LocalTerrainUI.Pad(nothing.style, 16f, 24f);
+            _inspector.Add(nothing);
+            void SyncNothing() => LocalTerrainUI.Show(nothing, !_placing);
+            SyncNothing();
+            _syncs.Add(SyncNothing);
+        }
+
+        // The selection's name, and what can be done with all of it.
+        private void BuildHeader(Road road)
+        {
+            var name = new TextField { tooltip = "Name", maxLength = RoadDocument.MAX_NAME_LENGTH };
+            name.style.marginLeft = name.style.marginRight = 0f;
+            name.style.fontSize = 14f;
+            name.style.unityFontStyleAndWeight = FontStyle.Bold;
             name.RegisterValueChangedCallback(changed =>
             {
-                if (Selected == null || changed.newValue == Selected.Name) return;
-                Selected.Name = changed.newValue.Length > RoadDocument.MAX_NAME_LENGTH ? changed.newValue.Substring(0, RoadDocument.MAX_NAME_LENGTH) : changed.newValue;
-                Edited(Selected, false);
+                road.Name = changed.newValue == Name(road) ? road.Name : changed.newValue;
+                _version++;
+                Sync();
             });
-            card.Add(name);
-            _syncs.Add(() => name.SetValueWithoutNotify(Selected?.Name ?? ""));
-
-            _syncs.Add(LocalTerrainUI.Fact(card, "Course", "What the solver found, and what it could not keep to.", CourseText));
-            _syncs.Add(LocalTerrainUI.Fact(card, "Nodes", "Drag a node in the Scene view to move it.", () => Selected == null ? null : $"{Selected.Nodes.Count} (node {_node + 1} was touched last)"));
-
-            var surface = new EnumField("Surface", RoadSurface.Gravel);
-            surface.style.marginLeft = 0f;
-            surface.RegisterValueChangedCallback(changed =>
+            void SyncName()
             {
-                if (Selected == null || (RoadSurface)changed.newValue == Selected.Surface) return;
-                Selected.Surface = (RoadSurface)changed.newValue;
-                Edited(Selected, false);
+                // Not while it is only being typed: an emptied field would fill again at once.
+                if (name.value != road.Name && !(string.IsNullOrEmpty(road.Name) && name.value == "")) name.SetValueWithoutNotify(Name(road));
+            }
+            name.SetValueWithoutNotify(Name(road));
+            _syncs.Add(SyncName);
+            _inspector.Add(name);
+
+            var actions = LocalTerrainUI.Row(true);
+            actions.style.marginTop = 2f;
+            actions.style.marginBottom = 6f;
+            var solve = LocalTerrainUI.MainButton("Solve course", "Tries again to find the road's course over the ground.", () => SolveAgain(road));
+            actions.Add(solve);
+            actions.Add(LocalTerrainUI.Button("Frame", "Shows all of it in the Scene view. Double-clicking it in the list does the same.", () => Frame(road)));
+            var open = LocalTerrainUI.Button("Open tiles", "Opens the exported tile scenes it touches.", () => OpenTiles(road));
+            actions.Add(open);
+            actions.Add(LocalTerrainUI.Spring());
+            actions.Add(LocalTerrainUI.Button("Delete", "Takes it off this list. It goes from the tiles when you apply.", () => Delete(road)));
+            _inspector.Add(actions);
+            void SyncActions()
+            {
+                // Courses are worked out by themselves; this is for when that failed or was stopped.
+                LocalTerrainUI.Show(solve, !_placing && _ground != null && road.Course.Count < 2 && _problems.ContainsKey(road.ID));
+                open.SetEnabled(road.Course.Count > 1);
+            }
+            SyncActions();
+            _syncs.Add(SyncActions);
+        }
+
+        private void BuildPlacing()
+        {
+            var placing = LocalTerrainUI.Card();
+            placing.style.marginBottom = 8f;
+            var title = LocalTerrainUI.Heading("");
+            var text = LocalTerrainUI.Muted("");
+            placing.Add(title);
+            placing.Add(text);
+            var done = LocalTerrainUI.MainButton("Finish", "", StopPlacing);
+            done.style.alignSelf = Align.FlexStart;
+            done.style.marginTop = 6f;
+            placing.Add(done);
+            _inspector.Add(placing);
+            void SyncPlacing()
+            {
+                LocalTerrainUI.Show(placing, _placing);
+                title.text = Selected != null ? "Placing nodes" : $"Placing a new {KindName(_placeKind).ToLowerInvariant()}";
+                text.text = Selected != null ? "Click the terrain to go on from the last node. Press Enter or Escape in the Scene view to finish."
+                    : _first == null ? "Click the terrain where the road begins." : "Click where it goes next. The road finds its own way over the ground between nodes.";
+            }
+            SyncPlacing();
+            _syncs.Add(SyncPlacing);
+        }
+
+        private void BuildRoad(Road road)
+        {
+            var course = Section("Course");
+            BuildStretches(course, road);
+            Fact(course, "Size", "", () => Preview(road) is { } now ? $"{Metres(now.Length)} long, {road.Width:0.#} m wide" : _problems.ContainsKey(road.ID) ? "not found" : _placing ? "worked out when you finish" : "not worked out yet");
+            Fact(course, "Climbs", "From its start to its end.", () => Preview(road) is { } now ? $"{now.Climb:0} m up, {now.Descent:0} m down" : "");
+            Fact(course, "Steepest", "The steepest it gets, and what it may be at most.", () => Preview(road) is { } now ? $"{now.Steepest * 100f:0.#} % of {road.MaxGrade * 100f:0.#} % allowed" : "");
+            Fact(course, "Turns", "", () =>
+            {
+                if (Preview(road) is not { TightestTurn: > 0f } now) return "";
+                var radius = $"tightest radius {now.TightestTurn:0.#} m";
+                return now.Hairpins > 0 ? $"{Count(now.Hairpins, "hairpin")}, {radius}" : radius;
             });
-            card.Add(surface);
-            _syncs.Add(() => surface.SetValueWithoutNotify(Selected?.Surface ?? RoadSurface.Gravel));
+            Fact(course, "Ground", "In the Scene view, red posts go down to the road where it is cut in, and blue ones up to it where it is banked.",
+                () => Preview(road) is { } now ? $"cut in up to {now.DeepestCut:0.#} m, banked up to {now.HighestBank:0.#} m" : "");
+            Fact(course, "Bridges", "Where it crosses a river that is on the tiles.", () =>
+            {
+                if (Preview(road) is not { Bridges: { Count: > 0 } bridges }) return "";
+                var parts = new List<string>();
+                foreach (var bridge in bridges) parts.Add($"{bridge.To - bridge.From:0} m over {bridge.RiverName}");
+                return string.Join(", ", parts);
+            });
+            Fact(course, "Tiles", "", () =>
+            {
+                if (road.Course.Count < 2) return "";
+                var tiles = RoadPreview.Tiles(road);
+                var missing = 0;
+                foreach (var tile in tiles)
+                    if (!File.Exists(TerrainChunkExport.ScenePath(tile.x, tile.y))) missing++;
+                return missing > 0 ? $"{tiles.Count:N0}, {missing:N0} of them not exported" : $"{tiles.Count:N0}";
+            });
 
-            var limits = LocalTerrainUI.Section("Shape of the road");
-            card.Add(limits);
-            Slider(limits, "Width (m)", "The driven surface.", RoadDocument.MIN_WIDTH, RoadDocument.MAX_WIDTH, road => road.Width, (road, value) => road.Width = value, true);
-            Slider(limits, "Steepest grade", "A road never climbs faster than this; steeper ground is crossed by hairpins.", RoadDocument.MIN_GRADE, RoadDocument.MAX_GRADE,
-                road => road.MaxGrade, (road, value) => { road.MaxGrade = value; road.PreferredGrade = Mathf.Min(road.PreferredGrade, value); }, true);
-            Slider(limits, "Easy grade", "The grade the road likes to keep to.", RoadDocument.MIN_GRADE, RoadDocument.MAX_GRADE,
-                road => road.PreferredGrade, (road, value) => road.PreferredGrade = Mathf.Min(value, road.MaxGrade), true);
-            Slider(limits, "Tightest turn (m)", "The smallest radius of a bend; a hairpin is turned at about this.", RoadDocument.MIN_RADIUS, RoadDocument.MAX_RADIUS,
-                road => road.MinRadius, (road, value) => road.MinRadius = value, true);
-            Slider(limits, "Wheel gauge (m)", "Distance between the ruts; 0 for a path with none.", 0f, RoadDocument.MAX_GAUGE, road => road.Gauge, (road, value) => road.Gauge = value, false);
+            var normal = new Road();
+            RoadPresets.Apply(normal, road.Kind);
+            var shape = Section("Road");
+            var surface = new DropdownField("Surface", SURFACES, (int)road.Surface) { tooltip = "What it is made of. Dirt and gravel are painted on the ground; cobbles and slabs are built." };
+            surface.style.marginLeft = 0f;
+            surface.labelElement.style.width = surface.labelElement.style.minWidth = FIELD_LABEL_WIDTH;
+            surface.RegisterValueChangedCallback(_ =>
+            {
+                road.Surface = (RoadSurface)surface.index;
+                Changed(road, false);
+            });
+            _syncs.Add(() => surface.SetValueWithoutNotify(SURFACES[(int)road.Surface]));
+            shape.Add(surface);
+            Slider(shape, road, "Width", "Metres of road that are driven on.", RoadDocument.MIN_WIDTH, RoadDocument.MAX_WIDTH, () => normal.Width, () => road.Width, value => road.Width = value, true);
+            Slider(shape, road, "Steepest", "Percent. It never climbs faster than this: steeper ground is crossed by going round or by hairpins.",
+                100f * RoadDocument.MIN_GRADE, 100f * RoadDocument.MAX_GRADE, () => 100f * normal.MaxGrade, () => 100f * road.MaxGrade, value =>
+                {
+                    road.MaxGrade = Mathf.Clamp(value / 100f, RoadDocument.MIN_GRADE, RoadDocument.MAX_GRADE);
+                    road.PreferredGrade = Mathf.Min(road.PreferredGrade, road.MaxGrade);
+                }, true);
+            Slider(shape, road, "Easy", "Percent. The climb it likes to keep to: lower goes further round to spare the horses. Steeper stretches are yellow in the Scene view.",
+                100f * RoadDocument.MIN_GRADE, 100f * RoadDocument.MAX_GRADE, () => 100f * normal.PreferredGrade, () => 100f * road.PreferredGrade,
+                value => road.PreferredGrade = Mathf.Clamp(value / 100f, RoadDocument.MIN_GRADE, road.MaxGrade), true);
+            Slider(shape, road, "Tightest turn", "Metres of radius. A hairpin is turned at about this.", RoadDocument.MIN_RADIUS, RoadDocument.MAX_RADIUS,
+                () => normal.MinRadius, () => road.MinRadius, value => road.MinRadius = value, true);
+            Slider(shape, road, "Wheel gauge", "Metres between the two ruts that carts wear. 0 for a path that has none.", 0f, RoadDocument.MAX_GAUGE, () => normal.Gauge, () => road.Gauge, value => road.Gauge = value, false);
 
-            var wear = LocalTerrainUI.Section("Disrepair");
-            card.Add(wear);
-            Slider(wear, "Disrepair", "How run down the road is. Moving it sets every wear below to what this kind of road has at that level.", 0f, 1f,
-                road => road.Disrepair, (road, value) =>
+            BuildWear(road, normal);
+            BuildNodes(road);
+
+            var hints = Section("Scene view controls", false);
+            LocalTerrainUI.Hint(hints, "Click a node", "selects it");
+            LocalTerrainUI.Hint(hints, "Drag a node", "moves it over the terrain");
+            LocalTerrainUI.Hint(hints, "Click a dot", "adds a node there");
+            LocalTerrainUI.Hint(hints, "Ctrl-click", "deletes a node");
+        }
+
+        // A bar with the road's kinds of stretch, as long as their share of it and in the colours they have in the Scene view.
+        private void BuildStretches(VisualElement parent, Road road)
+        {
+            var bar = LocalTerrainUI.Row();
+            bar.style.height = 8f;
+            bar.style.marginTop = 2f;
+            bar.style.marginBottom = 4f;
+            var legend = LocalTerrainUI.Row(true);
+            legend.style.marginBottom = 6f;
+            var parts = new List<(RoadStretch Stretch, VisualElement Part, VisualElement Entry, Label Text)>();
+            foreach (RoadStretch stretch in Enum.GetValues(typeof(RoadStretch)))
+            {
+                var part = new VisualElement();
+                part.style.height = 8f;
+                part.style.flexBasis = 0f;
+                part.style.backgroundColor = RoadPreview.Colour(stretch);
+                bar.Add(part);
+                var entry = LocalTerrainUI.Row();
+                entry.style.marginRight = 12f;
+                entry.Add(LocalTerrainUI.Dot(RoadPreview.Colour(stretch)));
+                var text = LocalTerrainUI.Muted("");
+                entry.Add(text);
+                legend.Add(entry);
+                parts.Add((stretch, part, entry, text));
+            }
+            parent.Add(bar);
+            parent.Add(legend);
+            void Sync()
+            {
+                var preview = Preview(road);
+                LocalTerrainUI.Show(bar, preview != null);
+                LocalTerrainUI.Show(legend, preview != null);
+                if (preview == null) return;
+                foreach (var (stretch, part, entry, text) in parts)
+                {
+                    var metres = preview.Metres(stretch);
+                    part.style.flexGrow = metres;
+                    LocalTerrainUI.Show(part, metres > 0f);
+                    LocalTerrainUI.Show(entry, metres >= 1f);
+                    text.text = $"{stretch} {Metres(metres)}";
+                }
+            }
+            Sync();
+            _syncs.Add(Sync);
+        }
+
+        private void BuildWear(Road road, Road normal)
+        {
+            var section = Section("Disrepair");
+            Slider(section, road, "Disrepair", "How run down it is, from new to ruined. Moving it sets every kind of wear below to what this kind of road has by then.", 0f, 1f,
+                () => normal.Disrepair, () => road.Disrepair, value =>
                 {
                     road.Disrepair = value;
                     road.Wear = RoadPresets.Wear(road.Kind, value);
                 }, false);
-            var detail = LocalTerrainUI.Section("Each kind of wear", false);
-            wear.Add(detail);
-            WearSlider(detail, "Surface lost", "Paving or gravel gone, showing earth.", w => w.SurfaceLoss, (w, v) => w.SurfaceLoss = v);
-            WearSlider(detail, "Ruts", "Depth of the wheel tracks.", w => w.Ruts, (w, v) => w.Ruts = v);
-            WearSlider(detail, "Potholes", "How many, and how deep.", w => w.Potholes, (w, v) => w.Potholes = v);
-            WearSlider(detail, "Ragged edges", "Edges eaten away, the road narrowed.", w => w.EdgeErosion, (w, v) => w.EdgeErosion = v);
-            WearSlider(detail, "Washouts", "Gullies where rain ran down the road.", w => w.Washouts, (w, v) => w.Washouts = v);
-            WearSlider(detail, "Overgrowth", "Grass and weeds on the road and its edges.", w => w.Overgrowth, (w, v) => w.Overgrowth = v);
-            WearSlider(detail, "Flat crown", "The camber worn flat and the ditches filled.", w => w.CamberLoss, (w, v) => w.CamberLoss = v);
-            WearSlider(detail, "Slumping", "Banks fallen onto the road.", w => w.Slumping, (w, v) => w.Slumping = v);
-
-            var buttons = LocalTerrainUI.Row(true);
-            buttons.Add(LocalTerrainUI.MainButton("Solve course", "Finds the road over the ground. A steep slope can take a minute; the bar can stop it.", () =>
+            var each = LocalTerrainUI.Section("Each kind of wear", false);
+            section.Add(each);
+            void Wear(string label, string tooltip, Func<RoadWear, float> get, Action<RoadWear, float> set)
+                => Slider(each, road, label, tooltip, 0f, 1f, () => get(RoadPresets.Wear(road.Kind, road.Disrepair)), () => get(road.Wear), value => set(road.Wear, value), false);
+            Wear("Surface lost", "Paving or gravel gone, with the earth showing.", wear => wear.SurfaceLoss, (wear, value) => wear.SurfaceLoss = value);
+            Wear("Ruts", "How deep the wheels have worn in.", wear => wear.Ruts, (wear, value) => wear.Ruts = value);
+            Wear("Potholes", "How many there are, and how deep.", wear => wear.Potholes, (wear, value) => wear.Potholes = value);
+            Wear("Ragged edges", "How far the edges are eaten away.", wear => wear.EdgeErosion, (wear, value) => wear.EdgeErosion = value);
+            Wear("Washouts", "Gullies where rain ran down the road.", wear => wear.Washouts, (wear, value) => wear.Washouts = value);
+            Wear("Overgrowth", "Grass and weeds on the road and its edges.", wear => wear.Overgrowth, (wear, value) => wear.Overgrowth = value);
+            Wear("Flat crown", "How flat the camber is worn, and how full the ditches are.", wear => wear.CamberLoss, (wear, value) => wear.CamberLoss = value);
+            Wear("Slumping", "Banks and walls that have fallen onto the road.", wear => wear.Slumping, (wear, value) => wear.Slumping = value);
+            var other = LocalTerrainUI.Button("Wear it differently", "The same amount of wear, with the potholes and broken places elsewhere.", () =>
             {
-                if (Selected != null) Solve(new[] { Selected });
-            }));
-            buttons.Add(LocalTerrainUI.Button("New variation", "Changes where the potholes, ruts and worn places fall, not the course.", () =>
-            {
-                if (Selected == null) return;
-                Selected.Seed = unchecked(Selected.Seed * 31 + 7);
-                Edited(Selected, false);
-            }));
-            buttons.Add(LocalTerrainUI.Button("Delete", "Removes the road from the saved roads.", () =>
-            {
-                if (Selected != null) Delete(Selected);
-            }));
-            card.Add(buttons);
-            var unsolved = LocalTerrainUI.Button("Solve every road without a course", "Solves the roads in the list that have none.", () =>
-                Solve(Near().Where(road => road.Course.Count < 2)));
-            card.Add(unsolved);
-
-            var hints = LocalTerrainUI.Section("In the Scene view", false);
-            LocalTerrainUI.Hint(hints, "Drag", "a node to move it.");
-            LocalTerrainUI.Hint(hints, "Dot between nodes", "adds a node there.");
-            LocalTerrainUI.Hint(hints, "Ctrl-click", "a node to delete it.");
-            LocalTerrainUI.Hint(hints, "Enter / Esc", "while placing a new road: make it / drop it.");
-            card.Add(hints);
+                road.Seed = unchecked(road.Seed * 31 + 7);
+                Changed(road, false);
+            });
+            other.style.alignSelf = Align.FlexStart;
+            section.Add(other);
         }
 
-        // A slider on the selected road's field. A change to the limits makes the course stale.
-        private void Slider(VisualElement parent, string label, string tooltip, float from, float to, Func<Road, float> get, Action<Road, float> set, bool course)
+        private void BuildNodes(Road road)
         {
-            _syncs.Add(PlainSlider(parent, label, tooltip, from, to, () => Selected != null ? get(Selected) : from, value =>
-            {
-                if (Selected == null) return;
-                set(Selected, value);
-                Edited(Selected, course);
-            }));
-        }
+            var section = Section("Nodes");
+            var strip = LocalTerrainUI.Row(true);
+            section.Add(strip);
+            var chips = new List<Button>();
+            var all = LocalTerrainUI.Row();
+            all.style.marginBottom = 6f;
+            var add = LocalTerrainUI.Button("+ Add at the end", "Then click the terrain. Enter or Escape finishes.", StartPlacing);
+            all.Add(add);
+            all.Add(LocalTerrainUI.Button("Reverse", "Swaps its start and its end, so that nodes can be added at the other one.", () => Reverse(road)));
+            section.Add(all);
 
-        private void WearSlider(VisualElement parent, string label, string tooltip, Func<RoadWear, float> get, Action<RoadWear, float> set)
-        {
-            _syncs.Add(PlainSlider(parent, label, tooltip, 0f, 1f, () => Selected != null ? get(Selected.Wear) : 0f, value =>
-            {
-                if (Selected == null) return;
-                set(Selected.Wear, value);
-                Edited(Selected, false);
-            }));
-        }
+            var one = LocalTerrainUI.Card();
+            var top = LocalTerrainUI.Row();
+            var title = LocalTerrainUI.Heading("");
+            top.Add(title);
+            top.Add(LocalTerrainUI.Spring());
+            var delete = LocalTerrainUI.Button("Delete node", "", () => DeleteNode(road, _node));
+            delete.style.marginRight = 0f;
+            top.Add(delete);
+            one.Add(top);
+            Vector2 Here() => road.Nodes[Mathf.Clamp(_node, 0, road.Nodes.Count - 1)].Position;
+            Number(one, "Position X", "World X.", () => Here().x, value => MoveNode(road, _node, new Vector2(value, Here().y)));
+            Number(one, "Position Z", "World Z.", () => Here().y, value => MoveNode(road, _node, new Vector2(Here().x, value)));
+            section.Add(one);
 
-        // A slider with its number. The returned action shows the value again after something else has changed it.
-        private static Action PlainSlider(VisualElement parent, string label, string tooltip, float from, float to, Func<float> get, Action<float> set)
-        {
-            var slider = new Slider(label, from, to) { showInputField = true, tooltip = tooltip };
-            slider.style.marginLeft = 0f;
-            slider.RegisterValueChangedCallback(changed => set(changed.newValue));
-            parent.Add(slider);
-            return () => slider.SetValueWithoutNotify(get());
-        }
-
-        private string CourseText()
-        {
-            var road = Selected;
-            if (road == null) return null;
-            if (road.Course.Count < 2) return "none yet: press Solve course";
-            var length = 0f;
-            var steepest = 0f;
-            var hairpins = 0;
-            for (var i = 0; i < road.Course.Count; i++)
+            void SyncNodes()
             {
-                if (i > 0) length += Vector2.Distance(road.Course[i].Position, road.Course[i - 1].Position);
-                steepest = Mathf.Max(steepest, Mathf.Abs(road.Course[i].Grade));
-                if (road.Course[i].Hairpin > 0.5f && (i == 0 || road.Course[i - 1].Hairpin <= 0.5f)) hairpins++;
+                var nodes = road.Nodes;
+                _node = Mathf.Clamp(_node, 0, nodes.Count - 1);
+                while (chips.Count > nodes.Count)
+                {
+                    chips[^1].RemoveFromHierarchy();
+                    chips.RemoveAt(chips.Count - 1);
+                }
+                while (chips.Count < nodes.Count)
+                {
+                    var index = chips.Count;
+                    var chip = LocalTerrainUI.Button($"{index + 1}", "", () =>
+                    {
+                        _node = index;
+                        Sync();
+                        SceneView.RepaintAll();
+                    });
+                    chips.Add(chip);
+                    strip.Add(chip);
+                }
+                for (var i = 0; i < chips.Count; i++)
+                {
+                    var chip = chips[i];
+                    chip.style.width = 30f;
+                    chip.style.paddingLeft = chip.style.paddingRight = 0f;
+                    chip.style.unityFontStyleAndWeight = i == _node ? FontStyle.Bold : FontStyle.Normal;
+                    LocalTerrainUI.Border(chip.style, i == _node ? NODE_COLOUR : Color.gray, i == _node ? 2f : 1f, 4f);
+                    chip.tooltip = i == 0 ? "Start" : i == nodes.Count - 1 ? "End" : $"Node {i + 1}";
+                }
+                LocalTerrainUI.Show(all, !_placing);
+                LocalTerrainUI.Show(one, !_placing);
+                title.text = _node == 0 ? "Node 1, the start" : _node == nodes.Count - 1 ? $"Node {_node + 1}, the end" : $"Node {_node + 1} of {nodes.Count}";
+                delete.SetEnabled(nodes.Count > RoadDocument.MIN_NODES);
+                add.SetEnabled(nodes.Count < RoadDocument.MAX_NODES);
             }
-            return $"{length:N0} m, steepest {steepest * 100f:0.#}%, {hairpins} hairpin{(hairpins == 1 ? "" : "s")}";
+            SyncNodes();
+            _syncs.Add(SyncNodes);
         }
 
-        private VisualElement BuildTiles()
+        // The materials every road is painted with.
+        private void BuildPaint()
         {
-            var card = LocalTerrainUI.Card();
-            card.style.marginTop = 6f;
-            card.Add(LocalTerrainUI.Heading("On the tiles"));
-            _onTilesLabel = LocalTerrainUI.Muted("");
-            card.Add(_onTilesLabel);
-
-            var paint = LocalTerrainUI.Section("Paint", false);
-            paint.Add(LocalTerrainUI.Muted("Roads paint these terrain materials: dirt under every road and on dirt paths, gravel on gravel roads."));
-            paint.Add(MaterialField("Dirt", "Painted under every road, and on dirt paths.", () => RoadPaintSettings.DirtGuid, guid => RoadPaintSettings.DirtGuid = guid));
-            paint.Add(MaterialField("Gravel", "Painted on gravel roads. Left empty, gravel roads get the dirt.", () => RoadPaintSettings.GravelGuid, guid => RoadPaintSettings.GravelGuid = guid));
-            card.Add(paint);
-
-            var buttons = LocalTerrainUI.Row(true);
-            buttons.Add(LocalTerrainUI.MainButton("Apply roads", "Grades the ground, builds the road meshes and paints dirt and gravel, on the tiles the saved roads reach. Saves first.", () => ApplyToTiles(false)));
-            buttons.Add(LocalTerrainUI.Button("Remove roads", "Takes every road off the tiles. The saved roads stay.", () => ApplyToTiles(true)));
-            card.Add(buttons);
-            return card;
+            var title = LocalTerrainUI.Heading("Dirt and gravel");
+            title.style.fontSize = 14f;
+            title.style.marginBottom = 2f;
+            _inspector.Add(title);
+            var about = LocalTerrainUI.Muted("The terrain materials that every road is painted with. After changing one, use Rebuild all to paint the roads that are already on the tiles.");
+            about.style.marginBottom = 8f;
+            _inspector.Add(about);
+            var section = Section("Materials");
+            section.Add(MaterialField("Dirt", "Painted under every road, and on dirt paths.", () => RoadPaintSettings.DirtGuid, guid => RoadPaintSettings.DirtGuid = guid));
+            section.Add(MaterialField("Gravel", "Painted on gravel roads. Left empty, those get the dirt.", () => RoadPaintSettings.GravelGuid, guid => RoadPaintSettings.GravelGuid = guid));
         }
 
-        private static ObjectField MaterialField(string label, string tooltip, Func<string> get, Action<string> set)
+        private ObjectField MaterialField(string label, string tooltip, Func<string> get, Action<string> set)
         {
             var field = new ObjectField(label) { objectType = typeof(TerrainMaterial), allowSceneObjects = false, tooltip = tooltip };
             field.style.marginLeft = 0f;
+            field.labelElement.style.width = field.labelElement.style.minWidth = FIELD_LABEL_WIDTH;
             var guid = get();
             if (!string.IsNullOrEmpty(guid)) field.SetValueWithoutNotify(AssetDatabase.LoadAssetAtPath<TerrainMaterial>(AssetDatabase.GUIDToAssetPath(guid)));
-            field.RegisterValueChangedCallback(changed => set(changed.newValue == null ? "" : AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(changed.newValue))));
+            field.RegisterValueChangedCallback(changed =>
+            {
+                set(changed.newValue == null ? "" : AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(changed.newValue)));
+                Sync();
+            });
             return field;
         }
 
-        // Shows the document again: the problem, the list, and the selected road.
-        private void Sync()
+        private Foldout Section(string title, bool open = true)
         {
-            if (_root == null) return;
-            _problem.text = _error ?? "";
-            LocalTerrainUI.Show(_problem, !string.IsNullOrEmpty(_error));
-            _placingCard.text = _placing ? $"Placing a {KindName(_placeKind).ToLowerInvariant()}: {_pending.Count} node{(_pending.Count == 1 ? "" : "s")}. Click to add, Enter to make it, Escape to drop it." : "";
-            LocalTerrainUI.Show(_placingCard, _placing);
-            RebuildList();
-            LocalTerrainUI.Show(_editor, Selected != null);
-            foreach (var sync in _syncs) sync();
-            _onTilesLabel.text = _onTiles ? "The exported tiles hold roads." : "No roads are on the exported tiles yet.";
-            _statusLabel.text = _status ?? "";
-            LocalTerrainUI.Show(_statusLabel, !string.IsNullOrEmpty(_status));
-            _notesLabel.text = string.Join("\n", _notes.Take(MAX_NOTES)) + (_notes.Count > MAX_NOTES ? $"\n… and {_notes.Count - MAX_NOTES:N0} more." : "");
-            LocalTerrainUI.Show(_notesLabel, _notes.Count > 0);
+            var section = LocalTerrainUI.Section(title, open);
+            _inspector.Add(section);
+            return section;
         }
 
-        private void RebuildList()
-        {
-            var roads = Near();
-            var key = string.Join(",", roads.Select(road => $"{road.ID}:{road.Name}:{road.Kind}:{road.Course.Count > 1}")) + "|" + _selected;
-            if (key == _listKey) return;
-            _listKey = key;
-            _list.Clear();
-            if (roads.Count == 0) _list.Add(LocalTerrainUI.Muted("No roads here. Make one above."));
-            foreach (var road in roads)
+        private void Fact(VisualElement parent, string label, string tooltip, Func<string> get) => _syncs.Add(LocalTerrainUI.Fact(parent, label, tooltip, get));
+
+        private void Slider(VisualElement parent, Road road, string label, string tooltip, float from, float to, Func<float> normal, Func<float> get, Action<float> set, bool course)
+            => _syncs.Add(LocalTerrainUI.Slider(parent, label, tooltip, from, to, normal, get, value =>
             {
-                var id = road.ID;
-                var row = LocalTerrainUI.Row();
-                var selected = id == _selected;
-                row.style.backgroundColor = LocalTerrainUI.RowColour(selected);
-                LocalTerrainUI.Pad(row.style, 6f, 3f);
-                LocalTerrainUI.Hover(row, () => LocalTerrainUI.RowColour(selected), () => LocalTerrainUI.RowHoverColour(selected));
-                row.Add(LocalTerrainUI.Dot(road.Course.Count > 1 ? ColourOf(road.Kind) : Color.red));
-                var text = new Label(Label(road));
-                text.style.flexGrow = 1f;
-                row.Add(text);
-                if (road.Course.Count < 2) row.Add(LocalTerrainUI.Muted("no course"));
-                row.RegisterCallback<ClickEvent>(_ => Select(id));
-                _list.Add(row);
-            }
-        }
+                set(value);
+                Changed(road, course);
+            }));
+
+        private void Number(VisualElement parent, string label, string tooltip, Func<float> get, Action<float> set)
+            => _syncs.Add(LocalTerrainUI.Number(parent, label, tooltip, get, set));
     }
 }

@@ -1,101 +1,119 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using Game.Editor.WorldEditorV2.Data;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
-using UnityEngine.UIElements;
 
 namespace Game.Editor.WorldEditorV2.UI
 {
     /// <summary>
-    /// The Local Terrain Editor's roads tab: dirt paths and roads of three states of repair. Editing changes the saved roads only;
-    /// Apply puts them on the exported tiles and Remove takes them off again. Only the roads within NEAR of the Scene view are open,
-    /// and more are opened as the view moves, so the world can hold any number.
+    /// The Local Terrain Editor's roads tab: dirt paths and roads of three states of repair. A road's course over the ground is
+    /// worked out again by itself after every change to its nodes or its limits. Editing changes the saved roads only; Apply puts
+    /// them on the exported tiles and Remove takes them off again.
     /// </summary>
     internal sealed partial class RoadTool : LocalTerrainTool
     {
-        private const float NEAR = 1500f;           // metres from the Scene view within which roads are listed and drawn in full
-        private const float LOOK_STEP = 500f;       // metres the view moves before more regions are opened
-        private const float HANDLE_SIZE = 0.09f;
-        private const float LIFT = 0.4f;            // metres a drawn course floats above the surface
-        private const int MAX_NOTES = 12;
-
-        private static readonly Color DIRT_COLOUR = new(0.78f, 0.56f, 0.3f), ANCIENT_COLOUR = new(0.72f, 0.72f, 0.85f),
-            RURAL_COLOUR = new(0.92f, 0.82f, 0.4f), MAINTAINED_COLOUR = new(0.4f, 0.82f, 1f), NODE_COLOUR = new(1f, 0.55f, 0.1f);
+        private const float NEAR = 1500f;            // metres from the Scene view within which roads are listed, worked out and shown in full;
+        private const float FAR = 8000f;             // up to here a road is only a line
+        private const float LOOK_STEP = 150f;        // metres the view moves before that is sorted out again
+        private const int MAX_NOTES = 12;            // of the last run that are shown
+        private const double SOLVE_DELAY = 0.2d;     // seconds without a change before courses are worked out again
+        private const double BAR_AFTER = 0.5d;       // seconds of that before a bar shows that can stop it
+        private const double BAR_STEP = 0.1d;        // seconds between two looks at the bar
+        private const string STOPPED = "Its course was not worked out, because you stopped it. Press Solve course to try again, or change the road.";
+        private const string UNSOLVED = "It was saved before its course was worked out. Press Solve course.";
+        private const string PLACEHOLDER_KEY = "NinthAge.LocalTerrainEditor.RoadPlaceholder";
 
         private RoadDocument _document;
         private int _version, _savedVersion;
-        private int _selected;                      // ID of the selected road, or 0
-        private int _node;                          // the node of the selected road that was touched last
-        private bool _placing;                      // clicks in the Scene view add nodes to a new road
-        private RoadKind _placeKind;
-        private readonly List<Vector2> _pending = new();
-        private WaterGround _ground;                // what roads are routed over; null until needed, or when nothing is exported
-        private Vector2 _centre;                    // where the view was when regions were last opened
-        private bool _onTiles;                      // the exported tiles hold roads
-        private bool _busy;
+        private int _selected;           // ID of the selected road, PAINT, or 0 for none
+        private int _node;               // the node of the selected road that the panel shows
+        private bool _placing;           // clicks in the Scene view add nodes: to the end of the selected road, or to a new one
+        private RoadKind _placeKind;     // of the new one,
+        private Vector2? _first;         // and its first node: a road needs two before it can be made
+        private TerrainTileRoadApply.State _applied;   // the roads the tiles hold, null when none or unreadable,
+        private DateTime _appliedStamp;   // and when that was recorded
+        private bool _onTiles;           // the exported tiles hold roads
+        private bool _running;           // courses are worked out, or tiles are built
+        private RoadPlaceholder _placeholder;
+        private bool _showPlaceholder;
+        private WaterGround _ground;     // the ground without roads and water, which roads are laid over; null until needed, or when nothing is exported
+        private DateTime _groundStamp;
+        private Func<Vector2, bool> _blocked;   // the lakes and marshes roads keep out of, or null
+        private DateTime _blockedStamp;
+        private List<WaterBody> _rivers;   // on the tiles: what roads are bridged over
+        private DateTime _riversStamp;
+        private bool _solve;             // some roads wait for their course
+        private double _solveAt;
+        private readonly RoadRouter.Legs _legs = new();
+        private readonly Dictionary<int, string> _problems = new();   // what the last try at a road's course had to say, by road ID
+        private readonly Dictionary<int, string> _texts = new();      // what of each road goes on the tiles, by road ID
+        private readonly Dictionary<int, RoadPreview> _previews = new();
+        private List<Road> _near = new();   // what is within NEAR of the view, and the selection
+        private List<(Color Colour, Vector3[] Line)> _far = new();   // what is within FAR
+        private readonly Dictionary<int, float> _distances = new();   // metres from the view, by road ID
+        private Vector2 _pivot, _eye;   // where the view was when that was sorted out
+        private bool _look;             // it has to be sorted out again
         private string _error, _status;
-        private readonly List<string> _notes = new();
 
         internal override string Title => "Roads";
         internal override bool Dirty => _document != null && _version != _savedVersion;
 
         internal override void Enable()
         {
-            _placeKind = RoadKind.RuralRoad;
+            _showPlaceholder = EditorPrefs.GetBool(PLACEHOLDER_KEY, true);
+            TerrainCallbacks.heightmapChanged += OnHeightsChanged;
+            Undo.undoRedoPerformed += OnUndo;
+            _placeholder = new RoadPlaceholder();
             Reload();
         }
 
-        internal override void Disable() { }
+        internal override void Disable()
+        {
+            TerrainCallbacks.heightmapChanged -= OnHeightsChanged;
+            Undo.undoRedoPerformed -= OnUndo;
+            _placeholder?.Dispose();
+            _placeholder = null;
+        }
 
         internal override void Leave() => StopPlacing();
 
         internal override void Reload()
         {
             _error = _status = null;
-            _notes.Clear();
-            _centre = View();
-            try { _document = RoadStore.OpenNear(new Rect(_centre.x, _centre.y, 0f, 0f)); }
+            try { _document = RoadStore.Open(); }
             catch (InvalidDataException e)
             {
                 _document = null;
                 _error = e.Message;
             }
             _version = _savedVersion = 0;
+            _problems.Clear();
+            _texts.Clear();
+            _previews.Clear();
+            // These are not tried again by themselves: the last try may have taken a minute, and scripts reload often.
+            if (_document != null)
+                foreach (var road in _document.Roads)
+                    if (road.Course.Count < 2) _problems[road.ID] = UNSOLVED;
+            _appliedStamp = default;
             _selected = 0;
             _node = 0;
             _placing = false;
-            _pending.Clear();
+            _first = null;
+            _look = true;
             RefreshOnTiles();
             Sync();
             SceneView.RepaintAll();
         }
 
-        // An export or a manual delete may have changed the ground and what is on the tiles.
+        // An export, an Apply of the water or a manual delete may have changed the ground and what is on the tiles.
         internal override void Focus()
         {
-            _ground = null;
             RefreshOnTiles();
             Sync();
-        }
-
-        internal override void Update()
-        {
-            if (_document == null || _busy) return;
-            if (Vector2.Distance(View(), _centre) < LOOK_STEP) return;
-            _centre = View();
-            try
-            {
-                var low = RegionFiles.Of(_centre - Vector2.one * RoadDocument.MAX_SPAN);
-                var high = RegionFiles.Of(_centre + Vector2.one * RoadDocument.MAX_SPAN);
-                for (var z = low.y; z <= high.y; z++)
-                    for (var x = low.x; x <= high.x; x++) RoadStore.Load(_document, new Vector2Int(x, z));
-                Sync();
-            }
-            catch (InvalidDataException e) { Fail(e.Message); }
         }
 
         internal override bool Save()
@@ -116,207 +134,470 @@ namespace Game.Editor.WorldEditorV2.UI
             }
         }
 
-        // Where the Scene view looks, as X and Z.
-        private static Vector2 View()
-        {
-            var view = SceneView.lastActiveSceneView;
-            return view != null ? new Vector2(view.pivot.x, view.pivot.z) : Vector2.zero;
-        }
-
-        private void RefreshOnTiles()
-        {
-            try { _onTiles = TerrainTileRoadApply.IsApplied(); }
-            catch (InvalidDataException e)
-            {
-                _onTiles = false;
-                Fail(e.Message);
-            }
-        }
-
-        private void Fail(string message)
-        {
-            _error = message;
-            Sync();
-            SceneView.RepaintAll();
-        }
-
         private Road Selected => _document?.Find(_selected);
 
-        // The roads within NEAR of the view, nearest first.
-        private List<Road> Near()
-        {
-            if (_document == null) return new List<Road>();
-            var eye = View();
-            float Distance(Road road)
-            {
-                var box = road.Bounds();
-                var dx = Mathf.Max(box.xMin - eye.x, 0f, eye.x - box.xMax);
-                var dz = Mathf.Max(box.yMin - eye.y, 0f, eye.y - box.yMax);
-                return Mathf.Sqrt(dx * dx + dz * dz);
-            }
-            return _document.Roads.Where(road => road.ID == _selected || Distance(road) <= NEAR).OrderBy(Distance).ThenBy(road => road.ID).ToList();
-        }
-
-        // After an edit. A change to the nodes or the limits makes the course stale; one to the wear or the surface does not.
-        private void Edited(Road road, bool course)
+        // After a change to a road. One to its nodes or limits calls for another course; one to its surface or wear does not.
+        private void Changed(Road road, bool course)
         {
             if (course)
             {
                 road.Course = new List<RoadPoint>();
-                road.Pack();
+                road.Packed = "";
+                _problems.Remove(road.ID);
+                SolveSoon();
             }
+            _texts.Remove(road.ID);
+            Touched();
+        }
+
+        private void Touched()
+        {
             _version++;
-            _status = null;
-            RaiseStateChanged();
+            _error = _status = null;
+            UpdatePlaceholder();
             Sync();
             SceneView.RepaintAll();
         }
 
-        private void Select(int id)
+        private void SolveSoon()
         {
-            if (_selected == id) return;
-            _selected = id;
-            _node = 0;
+            _solve = true;
+            _solveAt = EditorApplication.timeSinceStartup + SOLVE_DELAY;
+        }
+
+        // Finds what is near the Scene view. The rest of the world is left alone: it can hold thousands of roads.
+        private void LookAround()
+        {
+            _look = false;
+            if (Moved(out var pivot, out var eye)) (_pivot, _eye) = (pivot, eye);
+            _near = new List<Road>();
+            _far = new List<(Color, Vector3[])>();
+            _distances.Clear();
+            foreach (var road in _document.Roads)
+            {
+                var bounds = road.Bounds();
+                var distance = Mathf.Min(Distance(bounds, _pivot), Distance(bounds, _eye));
+                _distances[road.ID] = distance;
+                if (distance < NEAR || road.ID == _selected) _near.Add(road);
+                else if (distance < FAR && FarLine(road) is { } line) _far.Add((Colour(road.Kind), line));
+            }
+            foreach (var id in new List<int>(_previews.Keys))
+                if (!_near.Exists(road => road.ID == id)) _previews.Remove(id);
+            // Not between two clicks: a course that took too long was dropped, and would be tried over and over.
+            if (!_placing && _near.Exists(Waits)) SolveSoon();
+            _relist = true;
+        }
+
+        private bool Moved(out Vector2 pivot, out Vector2 eye)
+        {
+            (pivot, eye) = (_pivot, _eye);
+            var view = SceneView.lastActiveSceneView;
+            if (view == null) return false;
+            var camera = view.camera.transform.position;
+            pivot = new Vector2(view.pivot.x, view.pivot.z);
+            eye = new Vector2(camera.x, camera.z);
+            return Vector2.Distance(pivot, _pivot) > LOOK_STEP || Vector2.Distance(eye, _eye) > LOOK_STEP;
+        }
+
+        private static float Distance(Rect bounds, Vector2 place)
+            => Vector2.Distance(place, new Vector2(Mathf.Clamp(place.x, bounds.xMin, bounds.xMax), Mathf.Clamp(place.y, bounds.yMin, bounds.yMax)));
+
+        // Works out the courses that are missing near the view once a drag has ended or a slider rests.
+        internal override void Update()
+        {
+            if (_running) return;
+            if (_document != null && GUIUtility.hotControl == 0 && (_look || Moved(out _, out _)))
+            {
+                LookAround();
+                UpdatePlaceholder();
+                Sync();
+                SceneView.RepaintAll();
+            }
+            if (!_solve || GUIUtility.hotControl != 0 || EditorApplication.timeSinceStartup < _solveAt || _document == null) return;
+            _solve = false;
+            Solve(_near.FindAll(Waits));
+        }
+
+        // Whether a road still needs a course that nothing is known to stand in the way of.
+        private bool Waits(Road road) => road.Course.Count < 2 && !_problems.ContainsKey(road.ID);
+
+        // Works out the courses of these roads. The panel says what came of it.
+        private void Solve(List<Road> roads)
+        {
+            _ground ??= WaterGround.Open(true);
+            if (_ground != null && roads.Count > 0)
+            {
+                _running = true;
+                var clock = Stopwatch.StartNew();
+                var looked = BAR_AFTER;
+                var name = "";
+                try
+                {
+                    RoadRouter.Progress = share =>
+                    {
+                        if (clock.Elapsed.TotalSeconds < looked) return false;
+                        // Between two clicks nobody wants to wait: it is worked out when the last node is placed.
+                        if (_placing) return true;
+                        looked = clock.Elapsed.TotalSeconds + BAR_STEP;
+                        return EditorUtility.DisplayCancelableProgressBar("Working out roads", $"{name}. A steep slope can take a minute.", share);
+                    };
+                    foreach (var road in roads)
+                    {
+                        name = Name(road);
+                        if (RoadRouter.Solve(road, _ground.Height, _ground.Sea, _blocked, out var problem, _legs))
+                        {
+                            road.Pack();
+                            _texts.Remove(road.ID);
+                            _version++;
+                        }
+                        else if (problem == RoadRouter.STOPPED)
+                        {
+                            if (_placing) break;
+                            foreach (var other in roads)
+                                if (Waits(other)) _problems[other.ID] = STOPPED;
+                            break;
+                        }
+                        if (problem != null) _problems[road.ID] = problem;
+                    }
+                }
+                catch (Exception e)
+                {
+                    // Not tried again until something changes, and never lost: this runs from the editor's update.
+                    foreach (var road in roads)
+                        if (Waits(road)) _problems[road.ID] = $"Its course could not be worked out: {e.Message}";
+                    UnityEngine.Debug.LogException(e);
+                }
+                finally
+                {
+                    RoadRouter.Progress = null;
+                    EditorUtility.ClearProgressBar();
+                    _running = false;
+                }
+                _look = true;
+            }
+            UpdatePlaceholder();
             Sync();
             SceneView.RepaintAll();
         }
 
-        private void StartPlacing(RoadKind kind)
+        private void SolveAgain(Road road)
         {
-            if (_document == null) return;
+            _problems.Remove(road.ID);
+            Solve(new List<Road> { road });
+        }
+
+        // While a brush stroke is still on the GPU the heights can't be read; the last call of a stroke has them.
+        private void OnHeightsChanged(Terrain terrain, RectInt region, bool synched)
+        {
+            if (synched && !_running) GroundChanged(terrain);
+        }
+
+        private void OnUndo()
+        {
+            foreach (var terrain in Terrain.activeTerrains) GroundChanged(terrain);
+        }
+
+        // Roads keep the course they have when the ground under them is sculpted, but they are cut into it differently.
+        private void GroundChanged(Terrain terrain)
+        {
+            if (_document == null || _ground == null || terrain.name != TerrainChunkExport.TERRAIN_OBJECT_NAME) return;
+            _ground.Forget(terrain);
+            _legs.Clear();
+            const float C = TerrainChunkExport.CHUNK_METRES;
+            var corner = terrain.transform.position;
+            var tile = new Rect(corner.x, corner.z, C, C);
+            if (!_near.Exists(road => road.Bounds().Overlaps(tile))) return;
+            LayAgain();
+            UpdatePlaceholder();
+            Sync();
+        }
+
+        private void LayAgain()
+        {
+            _previews.Clear();
+            _placeholder?.Clear();
+        }
+
+        // The lines and figures of a road's course. While it is being worked out again these are the old ones; null when there are none.
+        private RoadPreview Preview(Road road)
+        {
+            _previews.TryGetValue(road.ID, out var preview);
+            if (_ground == null || _problems.ContainsKey(road.ID) && road.Course.Count < 2) return null;
+            if (road.Course.Count < 2) return preview;
+            var built = IsApplied(road);
+            if (preview == null || !preview.Shows(road, built)) _previews[road.ID] = preview = new RoadPreview(road, _ground, _rivers, built);
+            return preview;
+        }
+
+        // Whether the tiles hold this road as it is set up now.
+        private bool IsApplied(Road road)
+        {
+            if (_applied == null || !_applied.Current || road.Course.Count < 2 || !_applied.Roads.TryGetValue(road.ID, out var there)) return false;
+            if (!_texts.TryGetValue(road.ID, out var here)) _texts[road.ID] = here = TerrainTileRoadApply.Text(road);
+            return here == there;
+        }
+
+        // Saves first: what is put on the tiles is always what is in the files.
+        private void Apply(bool everything = false)
+        {
+            StopPlacing();
+            var waiting = _document.Roads.FindAll(Waits);
+            if (waiting.Count > 0) Solve(waiting);
+            if (!Dirty || Save()) RunOnTiles(false, everything);
+        }
+
+        // Grades, builds and paints the tiles that changes to the roads reach, or all with `everything`, or takes all roads off again.
+        // Tile scenes are opened, changed, saved and closed in turn.
+        private void RunOnTiles(bool remove, bool everything = false)
+        {
+            _error = _status = null;
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            _running = true;
+            try
+            {
+                var report = remove ? TerrainTileRoadApply.Remove() : TerrainTileRoadApply.Apply(_document, everything);
+                _status = (report.Stopped ? "Stopped before all of it was done: the rest waits for the next time.\n" : "")
+                    + (remove ? $"Roads removed; put the ground back on {Count(report.Tiles, "tile")}."
+                        : report.Tiles == 0 ? "The tiles already hold these roads: nothing had to be built."
+                        : $"Built {Count(report.Tiles, "tile")}: a road on {report.Built:N0}, ground graded on {report.Shaped:N0}.")
+                    + (report.PaintSkipped ? "\nNothing was painted: TerrainTileAutoPaint.compute was not found." : "")
+                    + (report.Notes.Count > 0 ? "\n" + string.Join("\n", report.Notes.GetRange(0, Mathf.Min(report.Notes.Count, MAX_NOTES))) : "")
+                    + (report.Notes.Count > MAX_NOTES ? $"\nAnd {report.Notes.Count - MAX_NOTES:N0} more." : "");
+            }
+            catch (Exception e) when (e is InvalidOperationException || e is InvalidDataException || e is IOException) { _error = e.Message; }
+            finally { _running = false; }
+            _appliedStamp = default;
+            RefreshOnTiles();
+            Sync();
+            SceneView.RepaintAll();
+        }
+
+        private void RefreshOnTiles()
+        {
+            var recorded = File.GetLastWriteTimeUtc(TerrainTileRoadApply.APPLIED_PATH);
+            if (recorded != _appliedStamp)
+            {
+                _appliedStamp = recorded;
+                try
+                {
+                    _applied = TerrainTileRoadApply.Applied();
+                    _onTiles = _applied != null;
+                }
+                catch (InvalidDataException e)
+                {
+                    _applied = null;
+                    _onTiles = true;
+                    _error = e.Message;
+                }
+            }
+            var stamp = File.GetLastWriteTimeUtc(TerrainChunkExport.MANIFEST_PATH);
+            if (stamp != _groundStamp)
+            {
+                // The tiles have been exported again.
+                _groundStamp = stamp;
+                _ground = null;
+                _legs.Clear();
+                LayAgain();
+            }
+            RefreshWater();
+            _ground ??= WaterGround.Open(true);
+            UpdatePlaceholder();
+        }
+
+        // What roads need to know of the water: the saved lakes and marshes they go round, and the rivers on the tiles they are bridged over.
+        private void RefreshWater()
+        {
+            var saved = WaterStore.Saved(WaterStore.FOLDER);
+            if (saved != _blockedStamp)
+            {
+                _blockedStamp = saved;
+                _legs.Clear();
+                _blocked = null;
+                try
+                {
+                    var still = WaterStore.Open().Bodies.FindAll(body => body.Kind != WaterKind.River && body.Outline.Count > 2).ConvertAll(body => (Box: body.Bounds(), body.Outline));
+                    if (still.Count > 0) _blocked = place => still.Exists(body => body.Box.Contains(place) && WaterGeometry.Contains(body.Outline, place));
+                }
+                catch (Exception e) when (e is InvalidDataException || e is IOException) { }   // the water tab reports it
+            }
+            var recorded = WaterStore.Saved(WaterStore.APPLIED_FOLDER);
+            if (recorded == _riversStamp) return;
+            _riversStamp = recorded;
+            _rivers = null;
+            try { _rivers = TerrainTileWaterApply.Applied()?.Bodies.FindAll(body => body.Kind == WaterKind.River && body.Course.Count > 1); }
+            catch (Exception e) when (e is InvalidDataException || e is IOException) { }   // the water tab reports it
+            _previews.Clear();
+        }
+
+        private void UpdatePlaceholder()
+        {
+            if (_look && _document != null) LookAround();
+            _placeholder?.Show(_showPlaceholder && _document != null ? _near.FindAll(road => (road.Course.Count > 1 || Waits(road)) && !IsApplied(road)) : null, _ground);
+        }
+
+        private void Fail(string error)
+        {
+            _error = error;
+            Sync();
+            SceneView.RepaintAll();
+        }
+
+        // The road itself is made when its second node is placed.
+        private void NewRoad(RoadKind kind)
+        {
+            StopPlacing();
+            Select(0);
             _placeKind = kind;
+            StartPlacing();
+        }
+
+        private void StartPlacing()
+        {
             _placing = true;
-            _pending.Clear();
-            _selected = 0;
             Sync();
             SceneView.RepaintAll();
+            if (SceneView.lastActiveSceneView != null) SceneView.lastActiveSceneView.Focus();
+        }
+
+        private void PlaceNode(Vector2 spot)
+        {
+            var road = Selected;
+            var start = road != null ? road.Nodes[0].Position : _first ?? spot;
+            if (Mathf.Max(Mathf.Abs(spot.x - start.x), Mathf.Abs(spot.y - start.y)) > RoadDocument.MAX_SPAN)
+            {
+                Fail($"A road can reach {RoadDocument.MAX_SPAN / 1000f:0} km from its first node at most. End it here and begin another.");
+                return;
+            }
+            if (road != null)
+            {
+                if (road.Nodes.Count >= RoadDocument.MAX_NODES) return;
+                road.Nodes.Add(new RoadNode { Position = spot });
+                _node = road.Nodes.Count - 1;
+                Changed(road, true);
+                return;
+            }
+            if (_first is not { } first)
+            {
+                _first = spot;
+                _error = null;
+                Sync();
+                return;
+            }
+            try
+            {
+                RoadStore.Load(_document, RegionFiles.Of(first));
+                road = _document.Add(_placeKind, new[] { first, spot });
+            }
+            catch (Exception e) when (e is InvalidOperationException || e is InvalidDataException)
+            {
+                Fail(e.Message);
+                return;
+            }
+            _first = null;
+            _selected = road.ID;
+            _node = 1;
+            _look = true;
+            Changed(road, true);
         }
 
         private void StopPlacing()
         {
             if (!_placing) return;
             _placing = false;
-            _pending.Clear();
+            _first = null;
+            SolveSoon();
             Sync();
             SceneView.RepaintAll();
         }
 
-        // Makes a road of the pending nodes, then works out its course.
-        private void FinishPlacing()
+        private void Select(int id)
         {
-            var positions = _pending.ToList();
-            _placing = false;
-            _pending.Clear();
-            if (positions.Count < RoadDocument.MIN_NODES)
+            if (id != _selected)
             {
-                Sync();
+                StopPlacing();
+                _node = 0;
+                _error = _status = null;
+            }
+            _selected = id;
+            _look = true;
+            Sync();
+            SceneView.RepaintAll();
+        }
+
+        private void Reverse(Road road)
+        {
+            // It is filed under its first node, which is another one now.
+            try { RoadStore.Load(_document, RegionFiles.Of(road.Nodes[^1].Position)); }
+            catch (InvalidDataException e)
+            {
+                Fail(e.Message);
                 return;
             }
-            try
-            {
-                RoadStore.Load(_document, RegionFiles.Of(positions[0]));
-                var road = _document.Add(_placeKind, positions);
-                _selected = road.ID;
-                _node = 0;
-                Edited(road, false);
-                Solve(new[] { road });
-            }
-            catch (Exception e) when (e is InvalidOperationException || e is ArgumentException || e is InvalidDataException) { Fail(e.Message); }
+            road.Nodes.Reverse();
+            _node = road.Nodes.Count - 1 - _node;
+            Changed(road, true);
         }
 
         private void Delete(Road road)
         {
-            if (!EditorUtility.DisplayDialog("Roads", $"Delete {Label(road)}? It stays on the tiles until you apply.", "Delete", "Keep")) return;
+            if (!EditorUtility.DisplayDialog("Local Terrain Editor", $"Delete \"{Name(road)}\"?", "Delete", "Cancel")) return;
+            _placing = false;
             _document.Remove(road);
+            _problems.Remove(road.ID);
+            _texts.Remove(road.ID);
             _selected = 0;
-            Edited(road, false);
+            _node = 0;
+            _look = true;
+            Touched();
         }
 
-        private void DeleteNode(Road road, int index)
+        private void MoveNode(Road road, int node, Vector2 to)
         {
-            if (road.Nodes.Count <= RoadDocument.MIN_NODES) return;
-            road.Nodes.RemoveAt(index);
-            _node = Mathf.Clamp(_node, 0, road.Nodes.Count - 1);
-            Edited(road, true);
-        }
-
-        // Works out the courses of these roads over the exported ground, with a bar that can stop it.
-        private void Solve(IEnumerable<Road> roads)
-        {
-            var ground = _ground ??= WaterGround.Open();
-            if (ground == null)
+            if (node == 0)
             {
-                Fail($"{TerrainChunkExport.MANIFEST_PATH} is missing: roads are routed over the exported ground, so export the terrain first.");
-                return;
-            }
-            var blocked = Lakes();
-            _busy = true;
-            _notes.Clear();
-            try
-            {
-                foreach (var road in roads)
+                try { RoadStore.Load(_document, RegionFiles.Of(to)); }
+                catch (InvalidDataException e)
                 {
-                    var name = Label(road);
-                    EditorUtility.DisplayProgressBar("Solving roads", name, 0f);
-                    RoadRouter.Progress = share => EditorUtility.DisplayCancelableProgressBar("Solving roads", $"{name}. This can take a while on a steep slope.", share);
-                    var found = RoadRouter.Solve(road, ground.Height, ground.Sea, blocked, out var problem);
-                    if (found)
-                    {
-                        road.Pack();
-                        _version++;
-                    }
-                    if (problem != null) _notes.Add($"{name}: {problem}");
-                    if (problem == "Stopped.") break;
+                    Fail(e.Message);
+                    return;
                 }
             }
-            catch (Exception e) when (e is InvalidOperationException || e is ArgumentException) { _error = e.Message; }
-            finally
+            road.Nodes[node].Position = to;
+            Changed(road, true);
+        }
+
+        private void DeleteNode(Road road, int node)
+        {
+            if (node == 0)
             {
-                RoadRouter.Progress = null;
-                EditorUtility.ClearProgressBar();
-                _busy = false;
+                MoveNode(road, 0, road.Nodes[1].Position);
+                node = 1;
             }
-            RaiseStateChanged();
-            Sync();
-            SceneView.RepaintAll();
+            road.Nodes.RemoveAt(node);
+            if (_node >= node && _node > 0) _node--;
+            Changed(road, true);
         }
 
-        // Where a road cannot go: inside a saved lake or marsh. Null when there is no water.
-        private static Func<Vector2, bool> Lakes()
+        private void OpenTiles(Road road)
         {
-            WaterDocument water;
-            try { water = WaterStore.Open(); }
-            catch (Exception e) when (e is InvalidDataException || e is IOException) { return null; }
-            var lakes = water.Bodies.Where(body => body.Kind != WaterKind.River && body.Outline.Count > 2).Select(body => (Box: body.Bounds(), body.Outline)).ToList();
-            if (lakes.Count == 0) return null;
-            return place => lakes.Exists(lake => lake.Box.Contains(place) && WaterGeometry.Contains(lake.Outline, place));
-        }
-
-        // Puts the saved roads on the exported tiles, or takes them off. Works from the saved roads of the whole world, not only those open.
-        private void ApplyToTiles(bool remove)
-        {
-            if (_document == null || _busy) return;
-            if (Dirty && !Save()) return;
-            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
-            _busy = true;
-            _notes.Clear();
+            _error = null;
             try
             {
-                var report = remove ? TerrainTileRoadApply.Remove() : TerrainTileRoadApply.Apply(RoadStore.Open());
-                _notes.AddRange(report.Notes);
-                _status = remove
-                    ? $"Roads taken off {report.Tiles:N0} tiles."
-                    : $"{report.Shaped:N0} tiles graded, {report.Built:N0} hold a road mesh{(report.Stopped ? "; stopped, apply again to go on" : "")}.";
-                if (report.PaintSkipped) _notes.Add("Auto-Paint is missing, so no tile was painted.");
-                _error = null;
+                int opened = 0, missing = 0;
+                foreach (var tile in RoadPreview.Tiles(road))
+                {
+                    opened += TerrainTileScenes.Load(tile.x, tile.y, 1, 1, out var absent);
+                    missing += absent;
+                }
+                _status = $"Opened {Count(opened, "tile")}." + (missing > 0 ? $" {Count(missing, "tile")} not exported yet." : "");
             }
-            catch (Exception e) when (e is InvalidOperationException || e is InvalidDataException || e is IOException) { _error = e.Message; }
-            finally { _busy = false; }
-            RefreshOnTiles();
+            catch (InvalidOperationException e) { _error = e.Message; }
             Sync();
         }
 
-        private static string Label(Road road) => string.IsNullOrEmpty(road.Name) ? $"{KindName(road.Kind)} {road.ID}" : road.Name;
+        private static string Name(Road road) => string.IsNullOrEmpty(road.Name) ? $"{KindName(road.Kind)} {road.ID}" : road.Name;
+
+        private static string Count(int count, string what) => $"{count:N0} {what}{(count == 1 ? "" : "s")}";
 
         private static string KindName(RoadKind kind) => kind switch
         {
@@ -326,12 +607,12 @@ namespace Game.Editor.WorldEditorV2.UI
             _ => "Maintained road"
         };
 
-        private static Color ColourOf(RoadKind kind) => kind switch
+        private static Color Colour(RoadKind kind) => kind switch
         {
-            RoadKind.DirtPath => DIRT_COLOUR,
-            RoadKind.AncientRoad => ANCIENT_COLOUR,
-            RoadKind.RuralRoad => RURAL_COLOUR,
-            _ => MAINTAINED_COLOUR
+            RoadKind.DirtPath => new Color(0.8f, 0.55f, 0.3f, 1f),
+            RoadKind.AncientRoad => new Color(0.7f, 0.65f, 0.9f, 1f),
+            RoadKind.RuralRoad => new Color(0.95f, 0.8f, 0.35f, 1f),
+            _ => new Color(0.75f, 0.85f, 0.9f, 1f)
         };
     }
 }

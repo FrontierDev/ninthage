@@ -166,6 +166,10 @@ namespace Game.Editor.WorldEditorV2.UI
         /// action shows the value again after something else has changed it.
         /// </summary>
         internal static Action Slider(VisualElement parent, string label, string tooltip, float from, float to, float normal, Func<float> get, Action<float> set)
+            => Slider(parent, label, tooltip, from, to, () => normal, get, set);
+
+        /// <summary>The same for a normal value that can change.</summary>
+        internal static Action Slider(VisualElement parent, string label, string tooltip, float from, float to, Func<float> normal, Func<float> get, Action<float> set)
         {
             var row = Row();
             var slider = new Slider(label, from, to) { showInputField = true, tooltip = tooltip };
@@ -173,7 +177,7 @@ namespace Game.Editor.WorldEditorV2.UI
             slider.style.flexShrink = 1f;
             slider.style.marginLeft = 0f;
             Name(slider.labelElement);
-            var reset = new Button { text = "Reset", tooltip = $"Back to {normal:0.##}." };
+            var reset = new Button { text = "Reset" };
             reset.style.fontSize = 10f;
             reset.style.width = 44f;
             reset.style.height = 18f;
@@ -187,7 +191,8 @@ namespace Game.Editor.WorldEditorV2.UI
             void Sync()
             {
                 if (slider.value != get()) slider.SetValueWithoutNotify(get());
-                reset.style.visibility = Mathf.Approximately(get(), normal) ? Visibility.Hidden : Visibility.Visible;
+                reset.tooltip = $"Back to {normal():0.##}.";
+                reset.style.visibility = Mathf.Approximately(get(), normal()) ? Visibility.Hidden : Visibility.Visible;
             }
             slider.RegisterValueChangedCallback(changed =>
             {
@@ -196,7 +201,7 @@ namespace Game.Editor.WorldEditorV2.UI
             });
             reset.clicked += () =>
             {
-                set(normal);
+                set(normal());
                 Sync();
             };
             Sync();

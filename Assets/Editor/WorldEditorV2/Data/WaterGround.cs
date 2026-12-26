@@ -22,6 +22,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly Dictionary<(int, int), float[,]> _tiles = new();
         private readonly Dictionary<(int, int), byte[]> _areas = new();
         private readonly float _baseY, _range;
+        private readonly bool _withoutRoads;
 
         /// <summary>World Y of the sea, or NaN when no export has recorded it yet.</summary>
         internal float Sea { get; }
@@ -29,16 +30,20 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>World Y of the highest ground the export can hold.</summary>
         internal float Top => _baseY + _range;
 
-        private WaterGround(float baseY, float range, float sea)
+        private WaterGround(float baseY, float range, float sea, bool withoutRoads)
         {
+            _withoutRoads = withoutRoads;
             _baseY = baseY;
             _range = range;
             Sea = sea;
         }
 
-        /// <summary>The ground of the current export, or null when nothing is exported.</summary>
-        internal static WaterGround Open()
-            => TerrainChunkExport.TryReadHeightRange(out var baseY, out var range) ? new WaterGround(baseY, range, TerrainChunkExport.ReadSeaLevel()) : null;
+        /// <summary>
+        /// The ground of the current export, or null when nothing is exported. Rivers take it with the roads on it; with
+        /// <paramref name="withoutRoads"/> it is as it was before those too, which is what roads themselves are laid over.
+        /// </summary>
+        internal static WaterGround Open(bool withoutRoads = false)
+            => TerrainChunkExport.TryReadHeightRange(out var baseY, out var range) ? new WaterGround(baseY, range, TerrainChunkExport.ReadSeaLevel(), withoutRoads) : null;
 
         /// <summary>Reads every tile again when it is next needed.</summary>
         internal void Forget()
@@ -123,7 +128,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var path = TerrainChunkExport.DataPath(x, z);
             var held = AssetDatabase.IsMainAssetAtPathLoaded(path);
             var data = AssetDatabase.LoadAssetAtPath<TerrainData>(path);
-            if (data != null && data.heightmapResolution == R && Mathf.Approximately(data.size.y, _range)) heights = TerrainTileShore.Before(data);
+            if (data != null && data.heightmapResolution == R && Mathf.Approximately(data.size.y, _range)) heights = _withoutRoads ? TerrainTileRoad.Ground(data) : TerrainTileShore.Before(data);
             if (data != null)
                 foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
                 {

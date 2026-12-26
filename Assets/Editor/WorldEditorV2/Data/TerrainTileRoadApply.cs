@@ -61,13 +61,34 @@ namespace Game.Editor.WorldEditorV2.Data
             public List<Vector2Int> Unfinished = new();   // tiles still to build, from a run that was stopped
         }
 
+        /// <summary>What the tiles hold.</summary>
+        internal sealed class State
+        {
+            internal readonly Dictionary<int, string> Roads = new();   // the <see cref="Text"/> of each road, by ID
+            internal int Unfinished;                                   // tiles still to build, from a run that was stopped
+            internal bool Current;                                     // built the way this version builds them
+        }
+
         internal static string AssetPath(int x, int z) => $"{FOLDER}/RoadTile_{x}_{z}.asset";
 
-        /// <summary>Whether any road is on the tiles, or a run that was stopped has tiles left.</summary>
-        internal static bool IsApplied()
+        /// <summary>The roads on the tiles; null when there are none and no run that was stopped has tiles left. Throws <see cref="InvalidDataException"/> when the record can't be read.</summary>
+        internal static State Applied()
         {
             var record = ReadRecord();
-            return record.Roads.Count > 0 || record.Unfinished.Count > 0;
+            if (record.Roads.Count == 0 && record.Unfinished.Count == 0) return null;
+            var state = new State { Unfinished = record.Unfinished.Count, Current = record.Build == BUILD };
+            foreach (var road in record.Roads) state.Roads[road.ID] = road.Json;
+            return state;
+        }
+
+        /// <summary>What of a road goes on the tiles, as text: all but its name.</summary>
+        internal static string Text(Road road)
+        {
+            var name = road.Name;
+            road.Name = "";
+            road.Pack();
+            try { return JsonUtility.ToJson(road); }
+            finally { road.Name = name; }
         }
 
         /// <summary>
@@ -91,8 +112,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     report.Notes.Add($"{Name(road)}: has no course yet, so it is not applied.");
                     continue;
                 }
-                road.Pack();
-                var json = JsonUtility.ToJson(road);
+                var json = Text(road);
                 // A road whose bridges change counts as changed.
                 var hash = Hash128.Compute(json + "|" + RoadCrossings.Text(bridges, road.ID)).ToString();
                 wanted.Add(new AppliedRoad { ID = road.ID, Json = json, Hash = hash, Tiles = TilesOf(road).ToArray() });

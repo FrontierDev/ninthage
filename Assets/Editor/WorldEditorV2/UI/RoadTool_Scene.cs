@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Game.Editor.WorldEditorV2.Data;
 using UnityEditor;
 using UnityEngine;
@@ -6,119 +5,133 @@ using UnityEngine.Rendering;
 
 namespace Game.Editor.WorldEditorV2.UI
 {
+    // The roads tab in the Scene view: roads' courses, and the nodes of the selected road.
     internal sealed partial class RoadTool
     {
+        private const float HANDLE_SIZE = 0.07f;
+        private const float FAR_LIFT = 0.4f;
+        private const int FAR_POINTS = 16;           // points of a course to one of its line far away
+        private static readonly Color LINE_COLOUR = new(1f, 0.85f, 0.55f, 1f);
+        private static readonly Color DIM_LINE_COLOUR = new(1f, 0.85f, 0.55f, 0.5f);
+        private static readonly Color NODE_COLOUR = new(1f, 0.85f, 0.1f, 1f);
+        private static readonly Color PROBLEM_COLOUR = new(1f, 0.25f, 0.2f, 1f);
+
+        private void Frame(Road road)
+        {
+            var view = SceneView.lastActiveSceneView;
+            if (view == null) return;
+            var bounds = road.Bounds();
+            var level = road.Course.Count > 0 ? road.Course[road.Course.Count / 2].Level
+                : _ground != null && _ground.Height(road.Nodes[0].Position.x, road.Nodes[0].Position.y, out var height) ? height : view.pivot.y;
+            view.Frame(new Bounds(new Vector3(bounds.center.x, level, bounds.center.y), new Vector3(Mathf.Max(bounds.width, 8f), 8f, Mathf.Max(bounds.height, 8f))), false);
+        }
+
         internal override void OnSceneGui(SceneView view)
         {
             if (_document == null) return;
-            var previous = Handles.zTest;
+            if (_look) LookAround();
+            var previousTest = Handles.zTest;
             Handles.zTest = CompareFunction.Always;
-            var now = Event.current;
-            foreach (var road in Near())
-            {
-                var selected = road.ID == _selected;
-                Draw(road, selected);
-                if (!selected) Pick(road);
-            }
-            var road2 = Selected;
-            if (_placing) Place(view);
-            else if (road2 != null) Edit(road2, view);
-            Handles.zTest = previous;
-            if (now.type == EventType.MouseMove) view.Repaint();
-        }
-
-        // The course, or straight lines between the nodes while there is none.
-        private void Draw(Road road, bool selected)
-        {
-            if (Event.current.type != EventType.Repaint) return;
-            var colour = ColourOf(road.Kind);
-            if (road.Course.Count > 1)
-            {
-                var line = new Vector3[road.Course.Count];
-                for (var i = 0; i < line.Length; i++) line[i] = new Vector3(road.Course[i].Position.x, road.Course[i].Level + LIFT, road.Course[i].Position.y);
-                Handles.color = selected ? colour : new Color(colour.r, colour.g, colour.b, 0.6f);
-                Handles.DrawAAPolyLine(selected ? 5f : 3f, line);
-                if (selected)
+            if (Event.current.type == EventType.Repaint)
+                foreach (var (colour, line) in _far)
                 {
-                    // Hairpins, where the road turns back on itself.
-                    Handles.color = Color.white;
-                    for (var i = 0; i < road.Course.Count; i += 6)
-                        if (road.Course[i].Hairpin > 0.5f) Handles.DrawWireDisc(line[i], Vector3.up, 1.2f);
+                    Handles.color = colour;
+                    Handles.DrawAAPolyLine(2f, line);
                 }
-                return;
-            }
-            var places = Places(road);
-            Handles.color = selected ? Color.red : new Color(1f, 0.3f, 0.3f, 0.6f);
-            for (var i = 0; i + 1 < places.Length; i++) Handles.DrawDottedLine(places[i], places[i + 1], 4f);
+            foreach (var road in _near) DrawRoad(road, road.ID == _selected);
+            if (_placing) Place(view);
+            else if (Selected is { } selected) Edit(selected, view);
+            Handles.zTest = previousTest;
         }
 
-        // A button at the road's first node that selects it.
-        private void Pick(Road road)
+        // A road seen from far away: its middle, at the height of its surface. Null without a course.
+        private static Vector3[] FarLine(Road road)
         {
-            var places = Places(road);
-            if (places.Length == 0) return;
-            var size = HandleUtility.GetHandleSize(places[0]) * HANDLE_SIZE;
-            Handles.color = ColourOf(road.Kind);
-            if (Handles.Button(places[0], Quaternion.identity, size, size * 1.5f, Handles.SphereHandleCap)) Select(road.ID);
+            if (road.Course.Count < 2) return null;
+            var line = new Vector3[(road.Course.Count - 1) / FAR_POINTS + 2];
+            for (var i = 0; i < line.Length; i++)
+            {
+                var point = road.Course[Mathf.Min(i * FAR_POINTS, road.Course.Count - 1)];
+                line[i] = new Vector3(point.Position.x, point.Level + FAR_LIFT, point.Position.y);
+            }
+            return line;
         }
 
+        private void DrawRoad(Road road, bool selected)
+        {
+            var preview = Preview(road);
+            var solved = road.Course.Count > 1;
+            Vector3 middle;
+            if (preview != null && solved)
+            {
+                if (Event.current.type == EventType.Repaint) preview.Draw(selected, false);
+                var point = road.Course[road.Course.Count / 2];
+                middle = RoadPreview.Lay(_ground, point.Position, point.Level, IsApplied(road));
+            }
+            else
+            {
+                // No course, or it is being worked out: the old one faintly, and straight from node to node.
+                var places = Places(road);
+                if (Event.current.type == EventType.Repaint)
+                {
+                    preview?.Draw(selected, true);
+                    Handles.color = _problems.ContainsKey(road.ID) ? PROBLEM_COLOUR : selected ? LINE_COLOUR : DIM_LINE_COLOUR;
+                    for (var i = 0; i + 1 < places.Length; i++) Handles.DrawDottedLine(places[i], places[i + 1], 4f);
+                }
+                middle = (places[(places.Length - 1) / 2] + places[places.Length / 2]) * 0.5f;
+            }
+            Handles.color = selected ? LINE_COLOUR : DIM_LINE_COLOUR;
+            Handles.Label(middle + Vector3.up * HandleUtility.GetHandleSize(middle) * 0.3f, Name(road));
+            if (selected || _placing) return;
+            var size = HandleUtility.GetHandleSize(middle) * HANDLE_SIZE;
+            if (Handles.Button(middle, Quaternion.identity, size, size * 1.5f, Handles.SphereHandleCap)) Select(road.ID);
+        }
+
+        // Where a road's nodes lie on the ground. Where no tile is exported, a node takes the height of the one before.
         private Vector3[] Places(Road road)
         {
-            var places = new Vector3[road.Nodes.Count];
             var last = SceneView.lastActiveSceneView != null ? SceneView.lastActiveSceneView.pivot.y : 0f;
-            for (var i = 0; i < places.Length; i++)
-            {
-                var position = road.Nodes[i].Position;
-                if (_ground != null && _ground.Height(position.x, position.y, out var height)) last = height;
-                places[i] = new Vector3(position.x, last, position.y);
-            }
+            var places = new Vector3[road.Nodes.Count];
+            for (var i = 0; i < places.Length; i++) places[i] = OnNode(road.Nodes[i].Position, ref last);
             return places;
         }
 
-        // Clicks add the nodes of a new road; Enter makes it and Escape drops it.
+        private Vector3 OnNode(Vector2 node, ref float last)
+        {
+            if (_ground != null && _ground.Height(node.x, node.y, out var height)) last = height;
+            return new Vector3(node.x, last, node.y);
+        }
+
+        // Clicks add nodes to the end of the selected road, or are the first nodes of a new one.
         private void Place(SceneView view)
         {
             var now = Event.current;
-            _ground ??= WaterGround.Open();
             if (now.type == EventType.Layout) HandleUtility.AddDefaultControl(GUIUtility.GetControlID(FocusType.Passive));
             var last = view.pivot.y;
-            var places = new List<Vector3>();
-            foreach (var position in _pending)
-            {
-                if (_ground != null && _ground.Height(position.x, position.y, out var height)) last = height;
-                places.Add(new Vector3(position.x, last, position.y));
-            }
-            Handles.color = ColourOf(_placeKind);
+            var places = Selected is { } road ? Places(road) : _first is { } first ? new[] { OnNode(first, ref last) } : new Vector3[0];
+            if (places.Length > 0) last = places[^1].y;
+            Handles.color = LINE_COLOUR;
             if (now.type == EventType.Repaint)
-            {
                 foreach (var place in places) Handles.CubeHandleCap(0, place, Quaternion.identity, HandleUtility.GetHandleSize(place) * HANDLE_SIZE * 1.4f, EventType.Repaint);
-                for (var i = 0; i + 1 < places.Count; i++) Handles.DrawAAPolyLine(3f, places[i], places[i + 1]);
-                if (places.Count > 0) Handles.DrawDottedLine(places[^1], OnGround(now.mousePosition, last), 4f);
-            }
-            if (now.type == EventType.KeyDown && (now.keyCode == KeyCode.Return || now.keyCode == KeyCode.KeypadEnter))
-            {
-                now.Use();
-                FinishPlacing();
-            }
-            else if (now.type == EventType.KeyDown && now.keyCode == KeyCode.Escape)
+            if (now.type == EventType.KeyDown && (now.keyCode == KeyCode.Return || now.keyCode == KeyCode.KeypadEnter || now.keyCode == KeyCode.Escape))
             {
                 now.Use();
                 StopPlacing();
             }
-            else if (now.type == EventType.MouseDown && now.button == 0 && !now.alt && _pending.Count < RoadDocument.MAX_NODES)
+            else if (now.type == EventType.MouseMove) view.Repaint();
+            else if (now.type == EventType.Repaint && places.Length > 0) Handles.DrawDottedLine(places[^1], OnGround(now.mousePosition, last), 4f);
+            else if (now.type == EventType.MouseDown && now.button == 0 && !now.alt)
             {
                 var spot = OnGround(now.mousePosition, last);
-                _pending.Add(new Vector2(spot.x, spot.z));
                 now.Use();
-                Sync();
+                PlaceNode(new Vector2(spot.x, spot.z));
             }
         }
 
-        // The selected road's nodes: drag one to move it, Ctrl-click to delete it, click a dot between two to add one.
+        // The selected road's nodes: drag one to move it, Ctrl-click to delete it, click a dot on the course to add one there.
         private void Edit(Road road, SceneView view)
         {
             var now = Event.current;
-            _ground ??= WaterGround.Open();
             var places = Places(road);
             var eye = view.camera.transform;
             for (var i = 0; i < places.Length; i++)
@@ -136,8 +149,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
                 var exported = _ground != null && _ground.Height(road.Nodes[i].Position.x, road.Nodes[i].Position.y, out _);
                 Handles.color = !exported ? Color.red : i == _node ? NODE_COLOUR : Color.white;
-                var label = i == 0 ? "1 (start)" : i == places.Length - 1 ? $"{i + 1} (end)" : $"{i + 1}";
-                Handles.Label(places[i] + eye.up * size * 3f, label);
+                Handles.Label(places[i] + eye.up * size * 3f, i == 0 ? "1 (start)" : i == places.Length - 1 ? $"{i + 1} (end)" : $"{i + 1}");
                 var free = GUIUtility.hotControl == 0;
                 EditorGUI.BeginChangeCheck();
                 Handles.Slider2D(places[i], eye.forward, eye.right, eye.up, (i == _node ? 1.9f : 1.4f) * size, Handles.CubeHandleCap, Vector2.zero);
@@ -148,25 +160,30 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
                 if (!EditorGUI.EndChangeCheck()) continue;
                 var spot = OnGround(now.mousePosition, places[i].y);
-                road.Nodes[i].Position = new Vector2(spot.x, spot.z);
-                Edited(road, true);
+                MoveNode(road, i, new Vector2(spot.x, spot.z));
             }
 
-            if (now.control || road.Nodes.Count >= RoadDocument.MAX_NODES) return;
-            for (var i = 0; i + 1 < places.Length; i++)
+            if (now.control || road.Nodes.Count >= RoadDocument.MAX_NODES || road.Course.Count < 2 || _ground == null) return;
+            var built = IsApplied(road);
+            var at = 0;
+            for (var i = 0; i + 1 < road.Nodes.Count; i++)
             {
-                var middle = (places[i] + places[i + 1]) * 0.5f;
+                var next = i + 2 == road.Nodes.Count ? road.Course.Count - 1 : RoadPreview.Nearest(road.Course, road.Nodes[i + 1].Position);
+                var point = road.Course[(at + next) / 2];
+                at = next;
+                var middle = RoadPreview.Lay(_ground, point.Position, point.Level, built);
                 var size = HandleUtility.GetHandleSize(middle) * HANDLE_SIZE;
-                Handles.color = ColourOf(road.Kind);
+                Handles.color = LINE_COLOUR;
                 if (!Handles.Button(middle, Quaternion.identity, size * 0.6f, size * 0.9f, Handles.SphereHandleCap)) continue;
-                road.Nodes.Insert(i + 1, new RoadNode { Position = new Vector2(middle.x, middle.z) });
+                road.Nodes.Insert(i + 1, new RoadNode { Position = point.Position });
                 _node = i + 1;
-                Edited(road, true);
+                Changed(road, true);
                 return;
             }
         }
 
-        // The place on the terrain under the mouse, whether its tile is open or only exported. Where there is neither, the place at the given height.
+        // The place on the terrain under the mouse, whether its tile is open or only exported. Where there is neither, the place
+        // at the given height.
         private Vector3 OnGround(Vector2 mouse, float height)
         {
             var ray = HandleUtility.GUIPointToWorldRay(mouse);
@@ -174,7 +191,6 @@ namespace Game.Editor.WorldEditorV2.UI
             foreach (var hit in Physics.RaycastAll(ray, 20000f))
                 if (hit.collider is TerrainCollider && (nearest == null || hit.distance < nearest.Value.distance)) nearest = hit;
             if (nearest != null) return nearest.Value.point;
-            _ground ??= WaterGround.Open();
             if (_ground != null && _ground.Look(ray, out var place)) return place;
             return new Plane(Vector3.up, new Vector3(0f, height, 0f)).Raycast(ray, out var distance) ? ray.GetPoint(Mathf.Min(distance, 6000f)) : ray.GetPoint(100f);
         }

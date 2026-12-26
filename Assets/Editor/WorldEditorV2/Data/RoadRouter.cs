@@ -26,6 +26,33 @@ namespace Game.Editor.WorldEditorV2.Data
         /// </summary>
         internal static Func<float, bool> Progress;
 
+        /// <summary>The problem of a solve that <see cref="Progress"/> stopped.</summary>
+        internal const string STOPPED = "Stopped.";
+
+        /// <summary>
+        /// The ways found from node to node, so that a road whose one node moved only searches beside that node. They hold for one
+        /// ground and one set of blocked places: clear them when either changes.
+        /// </summary>
+        internal sealed class Legs
+        {
+            private const int MAX = 2048;
+
+            private readonly Dictionary<(Vector2, Vector2, float, float, float, float), (List<Vector3> Path, bool Crossed)> _found = new();
+
+            internal void Clear() => _found.Clear();
+
+            internal bool TryGet(Road road, Vector2 a, Vector2 b, out (List<Vector3> Path, bool Crossed) leg) => _found.TryGetValue(Key(road, a, b), out leg);
+
+            internal void Add(Road road, Vector2 a, Vector2 b, List<Vector3> path, bool crossed)
+            {
+                if (_found.Count >= MAX) _found.Clear();
+                _found[Key(road, a, b)] = (path, crossed);
+            }
+
+            // Everything of a road that the search looks at.
+            private static (Vector2, Vector2, float, float, float, float) Key(Road road, Vector2 a, Vector2 b) => (a, b, road.Width, road.MaxGrade, road.PreferredGrade, road.MinRadius);
+        }
+
         private const int HEADINGS = 16;
         private const float OFFSET_STEP = 0.2f;     // metres between the road heights tried at one place
         private const int OFFSET_LEVELS = 25;         // either side of the ground: 5 m
@@ -63,17 +90,24 @@ namespace Game.Editor.WorldEditorV2.Data
         /// Works out <see cref="Road.Course"/> from <see cref="Road.Nodes"/>. <paramref name="sea"/> is the world Y of the sea, or NaN;
         /// <paramref name="blocked"/> (may be null) says where a road cannot go, given x = X and y = Z. Returns false with a
         /// sentence in <paramref name="problem"/>, and leaves the course as it was, when no road can be found; a true result may
-        /// still carry a sentence about a grade that could not be kept.
+        /// still carry a sentence about a grade that could not be kept. <paramref name="legs"/> (may be null) gives the ways already found and takes the new ones.
         /// </summary>
-        internal static bool Solve(Road road, GroundHeight ground, float sea, Func<Vector2, bool> blocked, out string problem)
+        internal static bool Solve(Road road, GroundHeight ground, float sea, Func<Vector2, bool> blocked, out string problem, Legs legs = null)
         {
             problem = null;
             var raw = new List<Vector3>();   // x, road height, z
             var crossed = false;
             for (var i = 0; i + 1 < road.Nodes.Count; i++)
             {
-                if (!Segment(road, road.Nodes[i].Position, road.Nodes[i + 1].Position, ground, sea, blocked, raw, out problem, out var over)) return false;
-                crossed |= over;
+                Vector2 a = road.Nodes[i].Position, b = road.Nodes[i + 1].Position;
+                if (legs == null || !legs.TryGet(road, a, b, out var leg))
+                {
+                    leg.Path = new List<Vector3>();
+                    if (!Segment(road, a, b, ground, sea, blocked, leg.Path, out problem, out leg.Crossed)) return false;
+                    legs?.Add(road, a, b, leg.Path, leg.Crossed);
+                }
+                for (var k = raw.Count > 0 ? 1 : 0; k < leg.Path.Count; k++) raw.Add(leg.Path[k]);   // the first point is already there
+                crossed |= leg.Crossed;
             }
             road.Course = Fit(road, raw, ground, out problem);
             if (crossed && problem == null) problem = "The road passes over itself where it climbs. Add a node to steer it, or allow a steeper grade; a bridge would be needed.";
@@ -82,7 +116,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private enum Result { Found, NoRoad, TooLarge, Unusable, Stopped }
 
-        // Adds the road from a to b (not repeating the point already in raw, if any) to raw. The search starts in a narrow strip
+        // Puts the road from a to b into raw. The search starts in a narrow strip
         // along the straight line and widens it, since a steep face needs long legs to the side.
         private static bool Segment(Road road, Vector2 a, Vector2 b, GroundHeight ground, float sea, Func<Vector2, bool> blocked, List<Vector3> raw, out string problem, out bool crossed)
         {
@@ -108,7 +142,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (result == Result.Found)
                 {
                     crossed = crossings.Count > 0;
-                    for (var i = raw.Count > 0 ? 1 : 0; i < path.Count; i++) raw.Add(path[i]);
+                    raw.AddRange(path);
                     return true;
                 }
                 if (result == Result.Unusable || result == Result.Stopped) return false;
@@ -206,7 +240,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 heap.Pop(out var key, out var s);
                 if ((++popped & 4095) == 0 && Progress != null && Progress(Mathf.Min(1f, popped / 8_000_000f)))
                 {
-                    problem = "Stopped.";
+                    problem = STOPPED;
                     return Result.Stopped;
                 }
                 var o = s % LEVELS - OFFSET_LEVELS;
