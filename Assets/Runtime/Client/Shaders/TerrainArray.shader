@@ -140,6 +140,8 @@ Shader "Ninth Age/Terrain Array"
             #pragma vertex SplatmapVert
             #pragma fragment NinthAgeTerrainArrayDepthNormalsFragment
 
+            #define NA_NO_ROADS 1   // see TerrainArraySurface.hlsl
+
             #define _METALLICSPECGLOSSMAP 1
             #define _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A 1
 

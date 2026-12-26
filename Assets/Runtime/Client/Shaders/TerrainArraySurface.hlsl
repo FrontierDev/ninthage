@@ -31,7 +31,11 @@ TEXTURE2D(_NATileForm);                      // export form map, RGBA8 linear: R
 float4 _NATileFormParams;                    // tile min X, tile min Z, texel spacing 1, side 257; all zero when none is bound
 float4 _NATileRoadMaterials;                 // material ids of the dirt (x) and gravel (y) of roads; below 0 = the biome's own
 
-#ifndef NA_ARRAY_MESH
+// Roads are drawn only where the ground is seen. Cliff meshes have none, and the depth and normals pass leaves them out: a
+// road does not move the ground's depth, and the pass has to compile fast, because until it has, the terrain is missing
+// from the depth texture that the clouds and the grass read.
+#if !defined(NA_ARRAY_MESH) && !defined(NA_NO_ROADS)
+#define NA_ROADS
 #include "TerrainRoad.hlsl"
 #endif
 
@@ -428,7 +432,7 @@ NATerrainRuleResult NAEvaluateRulePath(float3 absolutePosition, float3 n)
     return NAEvaluateRegionBlend(absolutePosition, n, fields, texel, texelWeight);
 }
 
-#ifndef NA_ARRAY_MESH
+#ifdef NA_ROADS
 // Lays the road's own earth and gravel over the materials of the ground: those chosen for roads, or else the biome's own.
 // `laid` tells which of the three materials are the road's.
 NATerrainRuleResult NARoadMaterials(NATerrainRuleResult r, NARoadSurface road, float2 absoluteXZ, out float3 laid)
@@ -473,7 +477,7 @@ NATerrainRuleResult NARoadMaterials(NATerrainRuleResult r, NARoadSurface road, f
 }
 #endif
 
-#ifndef NA_ARRAY_MESH
+#ifdef NA_ROADS
 // Lays the stones of a paved road over the finished ground: cobbles, standing out of the earth as far as `road.soil` leaves them,
 // and slabs, which here are only what is seen of them from far off (near by their meshes stand in the same places).
 // ground: the slope of the road itself. The rock is the local one, as on cliffs.
@@ -599,7 +603,7 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     float3 base = n;
     float packed = 0.0, hollow = 0.0, dust = 0.0;
     float3 laid = 0.0;
-#ifndef NA_ARRAY_MESH
+#ifdef NA_ROADS
     NARoadSurface road = (NARoadSurface)0;
     [branch]
     if (_NATileRoadParams.w > 0.0)
@@ -715,7 +719,7 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     detail = normalize(lerp(detail, base, NA_WET_FILM_FLATTEN * film));
 
     float finalOcclusion = pow(saturate(occlusion * inverse), 1.0 + NA_FORM_WEATHER_AO * weathering);
-#ifndef NA_ARRAY_MESH
+#ifdef NA_ROADS
     [branch]
     if (road.cobbled + road.slab > 0.0 || (road.gap > 0.0 && road.gap < NA_ROAD_SLAB_SHADE))
         NARoadStones(road, positionWS, absolutePosition, base, dpdx, dpdy, cameraDistance, albedo, detail, finalSmoothness, finalOcclusion);
