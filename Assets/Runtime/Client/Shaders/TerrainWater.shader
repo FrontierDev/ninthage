@@ -46,6 +46,7 @@ Shader "Ninth Age/Water"
         _ShoreFoam("Shore Foam", Range(0, 2)) = 0.6
         _FoamReach("Shore Foam Depth (m)", Range(0.01, 1)) = 0.12
         _FoamTint("Foam Colour", Color) = (0.9, 0.95, 0.97, 1)
+        _Wakes("Foam round Rocks and Other Objects", Range(0, 2)) = 1
     }
 
     SubShader
@@ -84,6 +85,8 @@ Shader "Ninth Age/Water"
             #define MAX_DEPTH 16.0        // must equal TerrainTileWater.MAX_DEPTH
             #define MIRROR_STEPS 14       // samples along a reflected ray
             #define MIRROR_REFINES 4      // halvings once it passes behind something
+            #define SHORE_UNEVEN 0.05     // metres
+            #define WAKE_FAR 70.0         // metres from the camera at which water stops looking for objects standing in it
 
             TEXTURE2D(_DepthMap);
             SAMPLER(sampler_DepthMap);
@@ -110,6 +113,7 @@ Shader "Ninth Age/Water"
                 float _Glint;
                 float _ShoreFoam;
                 float _FoamReach;
+                float _Wakes;
             CBUFFER_END
 
             float4 _NAWind;   // set by weather; see the top of this file
@@ -199,6 +203,38 @@ Shader "Ninth Age/Water"
                 return float3(0.0, 0.0, 0.0);
             }
 
+            // Whether something the camera drew stands out of the water at a place on its surface, 0..1. Anything counts that is in the depth
+            // texture: rocks, posts, a wading player. A flat shore does not, nor something close to the camera that only hides the place.
+            float Standing(float3 place)
+            {
+                float4 clip = TransformWorldToHClip(place);
+                if (clip.w <= _ProjectionParams.y) return 0.0;
+                float2 uv = ScreenOf(clip);
+                if (any(uv <= 0.0) || any(uv >= 1.0)) return 0.0;
+                float3 camera = GetCameraPositionWS();
+                float3 before = (camera - place) * (1.0 - min(SceneDepthAt(uv) / clip.w, 1.0));   // from the place to what hides it
+                return smoothstep(0.03, 0.13, before.y) * (1.0 - smoothstep(0.7, 1.6, length(before.xz)));
+            }
+
+            // How the water at a place is disturbed by what stands in it. x: churned water against and behind it. y: water piling up
+            // in front of it. along: the way the water runs. pace: 0 still water .. 1 fast. grain: 0..1, different for every patch.
+            float2 Wake(float3 place, float2 along, float pace, float grain)
+            {
+                float2 across = float2(-along.y, along.x);
+                float close = 0.12 + 0.22 * grain;
+                float front = Standing(place + float3(along.x, 0.0, along.y) * close * 1.4);
+                float touch = max(front, max(Standing(place + float3(across.x, 0.0, across.y) * close), Standing(place - float3(across.x, 0.0, across.y) * close)));
+                float reach = 0.4 + 2.6 * pace, trail = 0.0;   // reach: metres the wake trails
+                [unroll] for (int i = 0; i < 4; i++)
+                {
+                    float share = (float(i) + 0.35 + 0.65 * grain) / 4.0;
+                    // The trail closes in behind what makes it.
+                    float2 back = place.xz - along * (share * reach) + across * ((grain - 0.5) * 0.5 * share);
+                    trail = max(trail, Standing(float3(back.x, place.y, back.y)) * (1.0 - share));
+                }
+                return float2(max(touch * (0.35 + 0.65 * pace), trail * (0.25 + 0.75 * pace)), front * pace);
+            }
+
             half4 Frag(Varyings input) : SV_Target
             {
                 float2 screenUV = GetNormalizedScreenSpaceUV(input.positionCS);
@@ -245,6 +281,17 @@ Shader "Ninth Age/Water"
                     waves.slope += along * current.x + float2(-along.y, along.x) * current.y;
                     waves.variance += 0.5 * white * white * 0.02;
                 }
+                // Rocks and other objects: the water piles up in front of them, parts round them and closes in behind.
+                float2 wake = float2(0.0, 0.0);
+                float broken = 0.5 + 0.55 * WaterNoise(river ? drift : local - wind * (t * _WindSpeed * 0.3), 256, 821u) + 0.35 * WaterNoise(river ? drift : local, 512, 823u);
+                [branch] if (_Wakes > 0.0 && distance < WAKE_FAR && up.y > 0.8)
+                {
+                    float speed = river ? length(input.current.xy) * (1.0 - still) : 0.0;
+                    float pace = max(saturate(speed / 2.5), 0.12 * force.y);
+                    float2 onward = speed > 0.15 ? normalize(input.current.xy) : wind;
+                    wake = Wake(input.positionWS, onward, pace, saturate(broken)) * (_Wakes * (1.0 - smoothstep(0.7 * WAKE_FAR, WAKE_FAR, distance)));
+                    waves.slope += onward * (0.2 * wake.y) + WaterNoise3(river ? drift : local, 512, 827u).xy * (0.25 * wake.x);
+                }
                 float3 normalWS = normalize(up + float3(-waves.slope.x, 0.0, -waves.slope.y));
 
                 // Bend the picture under the water. Skip a neighbour that stands in front of the surface.
@@ -255,6 +302,9 @@ Shader "Ninth Age/Water"
                 if (bedDepth > eyeDepth) path = (bedDepth - eyeDepth) * distance / eyeDepth;
                 else bedUV = screenUV;
                 float depth = path * mu - _Lap * still * (1.0 - peat) * saturate(0.5 - waves.height / 0.12);   // the waterline moves with the long waves
+                // The ground meets the water in straight pieces a metre long. Its own small unevenness hides them.
+                float uneven = 0.5 + 0.45 * WaterNoise(local, 512, 829u) + 0.35 * WaterNoise(local, 1024, 839u);
+                depth -= SHORE_UNEVEN * saturate(uneven) * still * (1.0 - peat);
                 clip(depth);
 
                 Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS), input.positionWS, half4(1.0, 1.0, 1.0, 1.0));
@@ -288,10 +338,12 @@ Shader "Ninth Age/Water"
                 half3 body = lerp(_Scatter.rgb, _Peat.rgb, peat) * (light + 0.55 * smoothstep(0.02, 0.12, waves.height) * against * against * sunlight);
 
                 // Bubbles under white water scatter light before it can sink: hardly any in shallow water, more the deeper it is.
-                float fall = river ? smoothstep(0.93, 0.7, up.y) * (1.0 - still) : 0.0;
+                float fall = river ? smoothstep(0.95, 0.4, up.y) * (1.0 - still) : 0.0;
+                // It bends over the lip as a clear sheet and breaks up on the way down, some strands long before others.
+                float torn = fall > 0.0 ? smoothstep(0.35, 0.85, input.flow.z + 0.45 * WaterNoise(float2(0.12, 1.0) * drift, 512, 863u) + 0.2 * WaterNoise(drift, 640, 757u)) : 0.0;
                 float2 rapids = float2(0.0, 0.0);
                 [branch] if (white > 0.0) rapids = WaterRapids(drift, local, white, grain);
-                float air = max(rapids.y, fall);
+                float air = max(rapids.y, fall * torn);
                 body = lerp(body, _FoamTint.rgb * float3(0.62, 0.8, 0.8) * light, 0.5 * air);
 
                 // The bed: focused sunlight, then red lost first over the way down and back up.
@@ -330,9 +382,14 @@ Shader "Ninth Age/Water"
                 }
                 half3 colour = lerp(through, reflected, share) + min(glitter * _Glint * share, 8.0);
 
-                // Foam where the water thins out at the shore and round stones.
+                // Foam where the water thins out at the shore. It comes in with one small wave after another and dies away between them, more in
+                // some places than in others, and is too thin to see from afar.
                 float wash = 1.0 - smoothstep(0.0, _FoamReach * (0.7 + 0.6 * saturate(0.5 + waves.height / 0.12)), depth);
-                float foam = WaterFoam(local - waves.slope * 0.6 - wind * (t * _WindSpeed * 0.05), wash * _ShoreFoam * (1.0 - peat) * lerp(0.4, 1.0, force.y) * lerp(0.25 + 0.75 * saturate(2.0 * white), 1.0, calm), footprint);
+                float beat = 0.5 + 0.5 * sin(NA_WATER_TAU * (0.8 * depth / max(_FoamReach, 0.01) + 0.14 * t * _WindSpeed + 0.9 * WaterNoise(local, 32, 853u)));
+                float stretch = smoothstep(-0.35, 0.45, WaterNoise(local - wind * (t * _WindSpeed * 0.1), 32, 857u) + 0.4 * WaterNoise(local, 128, 859u));
+                wash *= lerp(1.0, 1.7 * (0.3 + 0.7 * beat) * (0.25 + 0.75 * stretch) * (1.0 - 0.7 * smoothstep(0.06, 0.4, footprint)), calm);
+                float foam = WaterFoam(local - waves.slope * 0.6 - wind * (t * _WindSpeed * 0.05), wash * _ShoreFoam * (1.0 - peat) * lerp(0.4, 1.0, force.y) * lerp(0.25 + 0.75 * saturate(2.0 * white), 1.0, calm), footprint, 3.0 * footprint * calm);
+                foam = max(foam, WaterFoam(river ? drift * float2(0.8, 1.0) : local, saturate(wake.x * (0.1 + 0.8 * broken) + 0.1 * wake.y), footprint, 3.0 * footprint));
                 // A river ends at its own ragged edge, not where its mesh does: nothing past it hangs over lower ground.
                 float side = 1.0, blend = 1.0 - still;
                 if (river)
@@ -348,14 +405,15 @@ Shader "Ninth Age/Water"
                     foam = max(foam, rapids.x);
                     // Steep water hangs in strands, darker between them, and frays at its sides.
                     float3 curtain = WaterCurtain(drift, footprint);
-                    foam = lerp(foam, curtain.x, fall);
-                    light = lerp(light, ambient + sunlight * saturate(0.35 + 0.65 * dot(up, sun.direction)), fall) * lerp(1.0, curtain.y, max(fall, 0.6 * white));
+                    foam = lerp(foam, lerp(0.12, 1.0, torn) * curtain.x, fall);
+                    light = lerp(light, ambient + sunlight * saturate(0.35 + 0.65 * dot(up, sun.direction)), fall) * lerp(1.0, curtain.y, max(fall * torn, 0.6 * white * (1.0 - fall)));
                     side = lerp(side, 1.0 - smoothstep(0.2, 0.55, abs(input.flow.y) - input.current.z + curtain.z - 0.16), fall);
                 }
                 colour = lerp(colour, _FoamTint.rgb * light, foam);
 
                 colour = MixFog(colour, input.fogFactor);
-                float alpha = smoothstep(0.0, min(0.08, 0.012 + footprint), depth);
+                float alpha = smoothstep(0.0, max(min(0.08, 0.012 + footprint), 0.07 * still * (1.0 - peat)), depth);   // a lake thins out to nothing over its shore
+                alpha = max(alpha, foam * still * smoothstep(0.0, 0.015, depth));
                 return half4(colour, river ? alpha * side * blend : alpha);
             }
             ENDHLSL

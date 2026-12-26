@@ -23,6 +23,19 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float HOLLOW_TAPER = 20f;         // metres from either end over which a sunken lane rises to the ground
         private const float CROWN_SHARE = 0.03f;        // how much higher the middle is than the edge, as a share of half the width
 
+        /// <summary>How deep each point of the road's course has sunk (<see cref="Hollow"/>), tapering to nothing over the last <see cref="HOLLOW_TAPER"/> metres at each end.</summary>
+        internal static float[] Hollows(Road road)
+        {
+            var course = road.Course;
+            var n = course.Count;
+            var arc = new float[n];
+            for (var i = 1; i < n; i++) arc[i] = arc[i - 1] + Vector2.Distance(course[i].Position, course[i - 1].Position);
+            var hollow = new float[n];
+            for (var i = 0; i < n; i++)
+                hollow[i] = Hollow(road, course[i].Grade) * Smooth(Mathf.Min(arc[i], arc[n - 1] - arc[i]) / HOLLOW_TAPER);
+            return hollow;
+        }
+
         /// <summary>The distance from a road's centre line beyond which it does not change the ground.</summary>
         internal static float Reach(Road road) => road.Width * 0.5f + SHOULDER + DITCH_WIDTH + MAX_RUN;
 
@@ -88,9 +101,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var n = course.Count;
                 var arc = new float[n];
                 for (var i = 1; i < n; i++) arc[i] = arc[i - 1] + Vector2.Distance(course[i].Position, course[i - 1].Position);
-                var hollow = new float[n];
-                for (var i = 0; i < n; i++)
-                    hollow[i] = Hollow(road, course[i].Grade) * Smooth(Mathf.Min(arc[i], arc[n - 1] - arc[i]) / HOLLOW_TAPER);
+                var hollow = Hollows(road);
 
                 // The nearest place on the course to every sample within reach.
                 var near = new float[side * side];
