@@ -75,10 +75,10 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <paramref name="originX"/>, <paramref name="originZ"/>, 1 m apart) graded for every road in <paramref name="roads"/>.
         /// Within a road's surface and verge the ground is the road's; beside it the ground drops into a ditch where the land
         /// is higher, and then a cut bank or a fill bank runs out to meet the old ground. Grading fades in over the first
-        /// <see cref="END_FADE"/> metres from either end of a road. Where roads overlap, the one the sample is nearest to
+        /// <see cref="END_FADE"/> metres from either end of a road. Under a bridge (<paramref name="bridges"/>, may be null) the ground is left alone. Where roads overlap, the one the sample is nearest to
         /// (as a share of its half width) sets the surface; elsewhere the lower ground wins. Returns <paramref name="ground"/> itself when no road is near.
         /// </summary>
-        internal static float[] Apply(float[] ground, int side, int originX, int originZ, IReadOnlyList<Road> roads)
+        internal static float[] Apply(float[] ground, int side, int originX, int originZ, IReadOnlyList<Road> roads, IReadOnlyList<RoadBridge> bridges = null)
         {
             float[] result = null;
             bool[] forced = null;
@@ -144,6 +144,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var half = Mathf.Lerp(p0.HalfWidth, p1.HalfWidth, t);
                     var sunk = Mathf.Lerp(hollow[i], hollow[i + 1], t);
                     var distance = Mathf.Lerp(arc[i], arc[i + 1], t);
+                    if (RoadCrossings.On(bridges, road.ID, distance)) continue;   // a bridge: the ground under it is left as it is
                     var share = Smooth(Mathf.Min(distance, arc[n - 1] - distance) / END_FADE);
                     var wear = road.Wear;
                     var crown = Crown(road, half);

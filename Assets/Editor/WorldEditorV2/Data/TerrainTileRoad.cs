@@ -64,7 +64,7 @@ namespace Game.Editor.WorldEditorV2.Data
         /// and the road heights map. <paramref name="before"/> returns a tile's heights before roads, or null where no tile was
         /// exported. With no road near, the tile goes back to its heights before roads.
         /// </summary>
-        internal static Change Shape(TerrainData data, int x, int z, float baseY, IReadOnlyList<Road> roads, Func<int, int, float[,]> before)
+        internal static Change Shape(TerrainData data, int x, int z, float baseY, IReadOnlyList<Road> roads, IReadOnlyList<RoadBridge> bridges, Func<int, int, float[,]> before)
         {
             var range = data.size.y;
             var own = before(x, z);
@@ -81,7 +81,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     field[a * SIDE + b] = baseY + height * range;
                 }
             int originX = x * CHUNK - CHUNK / 2 - REACH, originZ = z * CHUNK - CHUNK / 2 - REACH;
-            var graded = RoadGrade.Apply(field, SIDE, originX, originZ, roads);
+            var graded = RoadGrade.Apply(field, SIDE, originX, originZ, roads, bridges);
 
             var change = new Change { Shaped = new bool[R * R] };
             var old = Find(data);
