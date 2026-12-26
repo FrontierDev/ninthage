@@ -14,9 +14,9 @@ namespace Game.Editor.TreeStudio
     internal static class TreeBaker
     {
         internal const string FOLDER = "Assets/Generated/Trees";
-        internal const float MID_METRES = 45f;       // the middle level takes over here, for a camera of 60 degrees
-        internal const float FAR_METRES = 100f;
-        internal const float CULL_METRES = 500f;
+        internal const float MID_METRES = 70f;       // the middle level takes over here, for a camera of 60 degrees
+        internal const float FAR_METRES = 150f;
+        internal const float CULL_METRES = 800f;
         private const float FADE_WIDTH = 0.2f;       // share of a level's range spent fading into the next
         private const float REFERENCE_FOV = 60f;
         private const float SWAY_METRES = 1f;        // added to the mesh bounds, for wind

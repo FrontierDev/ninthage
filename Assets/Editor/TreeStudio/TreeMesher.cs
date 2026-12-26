@@ -17,7 +17,7 @@ namespace Game.Editor.TreeStudio
         public int LimbSides;         // 0 leaves the limbs out
         public bool MainLimbsOnly;    // drops the small limbs but keeps the crown joined to its trunk
 
-        public static LodSettings Near => new LodSettings { CardsPerClump = 30, CardScale = 1f, SolidCores = true, BoughSegments = 3, BoughKeep = 1f, TrunkSides = 20, LimbSides = 6, RootSides = 6, RootForks = true };
+        public static LodSettings Near => new LodSettings { CardsPerClump = 30, CardScale = 1f, SolidCores = true, BoughSegments = 3, BoughKeep = 1f, TrunkSides = 20, LimbSides = 7, RootSides = 6, RootForks = true };
         public static LodSettings Mid => new LodSettings { CardsPerClump = 11, CardScale = 1.4f, SolidCores = true, BoughSegments = 1, BoughKeep = 0.72f, TrunkSides = 10, LimbSides = 3, RootSides = 3 };
         public static LodSettings Far => new LodSettings { CardsPerClump = 4, CardScale = 2.05f, SolidCores = false, BoughSegments = 1, BoughKeep = 0.34f, TrunkSides = 4, LimbSides = 3, MainLimbsOnly = true };
     }

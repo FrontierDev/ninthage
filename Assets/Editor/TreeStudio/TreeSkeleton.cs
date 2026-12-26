@@ -46,6 +46,7 @@ namespace Game.Editor.TreeStudio
     internal sealed class TreeSkeleton
     {
         internal const float GOLDEN_ANGLE = 2.39996f;   // radians; steps of it never line up
+        private const int MAX_CLUMPS = 72;
 
         public readonly List<Branch> Branches = new List<Branch>();
         public readonly List<Branch> Roots = new List<Branch>();   // Main: grows from the trunk. The others fork off one.
@@ -104,7 +105,7 @@ namespace Game.Editor.TreeStudio
                 // Rings are packed near the ground, where the roots spread. The first one is buried so slopes never show a gap.
                 float u = i == 0 ? 0f : Mathf.Pow((i - 1f) / (RINGS - 1f), 1.7f);
                 float s1 = bow * u * u, s2 = bow * 0.35f * (Mathf.Sin(u * 5f + phase) - Mathf.Sin(phase)) * u;
-                t.Points.Add(new Vector3(Mathf.Cos(a) * s1 + Mathf.Cos(b) * s2, i == 0 ? -0.6f : u * height, Mathf.Sin(a) * s1 + Mathf.Sin(b) * s2));
+                t.Points.Add(new Vector3(Mathf.Cos(a) * s1 + Mathf.Cos(b) * s2, i == 0 ? -1.2f * radius : u * height, Mathf.Sin(a) * s1 + Mathf.Sin(b) * s2));
                 t.Radii.Add(radius * Mathf.Lerp(1f, topShare, u));
             }
             Branches.Add(t);
@@ -224,7 +225,8 @@ namespace Game.Editor.TreeStudio
             }
 
             // Clumps sit on a golden-angle spiral over the crown so they cover it evenly, then get pushed about.
-            int count = Mathf.RoundToInt(30 * r.Density);
+            // The smaller they are beside the crown, the more it takes to cover it.
+            int count = Mathf.Clamp(Mathf.RoundToInt(4.65f * r.Density * r.CrownRadius * half / (r.ClumpSize * r.ClumpSize)), 12, MAX_CLUMPS);
             float roll = rng.Range(0f, 6.283f);
             for (int i = 0; i < count; i++)
             {
@@ -250,7 +252,7 @@ namespace Game.Editor.TreeStudio
             Branch trunk = AddTrunk(r.Height * 0.95f, r.TrunkRadius, 0.3f, r.CrownRadius * 0.3f, rng);
 
             // Few limbs with flat clouds of foliage at their ends: the gaps between the clouds are what makes it a pine.
-            int limbs = Mathf.RoundToInt(13 * r.Density);
+            int limbs = Mathf.Clamp(Mathf.RoundToInt(3.15f * r.Density * Mathf.Pow(r.CrownRadius / r.ClumpSize, 1.5f)), 6, MAX_CLUMPS / 2);
             float roll = rng.Range(0f, 6.283f);
             for (int i = 0; i < limbs; i++)
             {
@@ -268,7 +270,7 @@ namespace Game.Editor.TreeStudio
             }
             Vector3 top = trunk.Points[trunk.Points.Count - 1];
             AddClump(top + Vector3.up * 0.1f, r.ClumpSize * 0.85f, 0.6f, rng);
-            AddClump(top + rng.OnSphere() * 0.7f - Vector3.up * 0.9f, r.ClumpSize * 0.9f, 0.55f, rng);
+            AddClump(top + (rng.OnSphere() * 0.45f - Vector3.up * 0.6f) * r.ClumpSize, r.ClumpSize * 0.9f, 0.55f, rng);
         }
 
         // ---------------------------------------------------------------- tiered fir
@@ -277,18 +279,20 @@ namespace Game.Editor.TreeStudio
             float bare = r.Height * r.TrunkFraction;
             CrownCenter = new Vector3(0f, bare + (r.Height - bare) * 0.35f, 0f);
             CrownRadii = new Vector3(r.CrownRadius, (r.Height - bare) * 0.75f, r.CrownRadius);
-            Branch trunk = AddTrunk(r.Height * 0.97f, r.TrunkRadius, 0.06f, 0.35f, rng);
+            Branch trunk = AddTrunk(r.Height * 0.97f, r.TrunkRadius, 0.06f, r.Height * 0.022f, rng);
 
             float y = bare, roll = rng.Range(0f, 6.283f);
             int tier = 0;
+            // A tall fir has longer boughs, further apart, but also more of them.
+            float grown = Mathf.Sqrt(r.Height / 16f);
             // A few long boughs and thin patches on one side or another keep it from being a clean cone.
             float lean = rng.Range(0f, 6.283f);
-            while (y < r.Height - 0.3f)
+            while (y < r.Height - 0.3f * grown)
             {
                 float u = (y - bare) / (r.Height - bare);
-                float cone = r.CrownRadius * Mathf.Pow(1f - u, 0.86f) * Mathf.Lerp(0.78f, 1f, Mathf.Clamp01(u * 7f)) + 0.2f;
-                float step = Mathf.Lerp(0.62f, 0.34f, u);
-                int n = Mathf.RoundToInt(Mathf.Lerp(9f, 5f, u) * Mathf.Lerp(0.85f, 1f, r.Density));
+                float cone = r.CrownRadius * Mathf.Pow(1f - u, 0.86f) * Mathf.Lerp(0.78f, 1f, Mathf.Clamp01(u * 7f)) + 0.2f * grown;
+                float step = Mathf.Lerp(0.62f, 0.34f, u) * grown;
+                int n = Mathf.RoundToInt(Mathf.Lerp(9f * grown, 5f, u) * Mathf.Lerp(0.85f, 1f, r.Density));
                 Vector3 axis = PointAt(trunk, y);
                 for (int k = 0; k < n; k++)
                 {
@@ -296,13 +300,13 @@ namespace Game.Editor.TreeStudio
                     float side = 1f + 0.14f * Mathf.Cos(a - lean + u * 5f);
                     float len = cone * side * (rng.Chance(0.16f) ? rng.Range(1.1f, 1.3f) : rng.Range(0.62f, 1.05f));
                     // Every bough leaves the trunk at its own height, so no level rings show.
-                    float at = Mathf.Min(y + rng.Range(-0.75f, 0.75f) * step, r.Height - 0.3f);
+                    float at = Mathf.Min(y + rng.Range(-0.75f, 0.75f) * step, r.Height - 0.3f * grown);
                     Boughs.Add(new Bough
                     {
                         Root = PointAt(trunk, at),
                         Out = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)),
                         Length = len,
-                        Width = Mathf.Clamp(6.283f * cone / n * 1.2f, 0.55f, 2.2f) * rng.Range(0.8f, 1.15f),
+                        Width = Mathf.Clamp(6.283f * cone / n * 1.2f, 0.55f * grown, 2.2f * grown) * rng.Range(0.8f, 1.15f),
                         Drop = len * Mathf.Lerp(0.55f, 0.32f, u) * rng.Range(0.7f, 1.25f),
                         Tone = rng.Value(),
                         Id = Boughs.Count
@@ -312,7 +316,7 @@ namespace Game.Editor.TreeStudio
                 }
                 if (tier % 2 == 0)
                 {
-                    ShadowMasses.Add(new Clump { Center = axis - Vector3.up * cone * 0.28f, Radii = new Vector3(cone * 0.92f, Mathf.Max(0.5f, step * 1.4f), cone * 0.92f), Tone = 0.5f, Id = tier });
+                    ShadowMasses.Add(new Clump { Center = axis - Vector3.up * cone * 0.28f, Radii = new Vector3(cone * 0.92f, Mathf.Max(0.5f * grown, step * 1.4f), cone * 0.92f), Tone = 0.5f, Id = tier });
                     Cores.Add(new Clump { Center = axis - Vector3.up * cone * 0.12f, Radii = new Vector3(cone * 0.5f, step * 2f, cone * 0.5f), Tone = 0.2f, Id = tier });
                 }
                 roll += GOLDEN_ANGLE;

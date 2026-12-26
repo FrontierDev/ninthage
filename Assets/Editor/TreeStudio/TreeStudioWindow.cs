@@ -16,6 +16,7 @@ namespace Game.Editor.TreeStudio
     {
         private const string TITLE = "Tree Studio";
         private const string SPECIES_FOLDER = "Assets/Editor/TreeStudio/Species";
+        private const float MAX_HEIGHT = 60f;        // metres
         private const long REBUILD_DELAY_MS = 120;   // a dragged slider rebuilds the trees at most this often
 
         [SerializeField] private TreeSpecies _selected;
@@ -68,7 +69,15 @@ namespace Game.Editor.TreeStudio
         {
             _all.Clear();
             foreach (var guid in AssetDatabase.FindAssets($"t:{nameof(TreeSpecies)}"))
-                _all.Add(AssetDatabase.LoadAssetAtPath<TreeSpecies>(AssetDatabase.GUIDToAssetPath(guid)));
+            {
+                var species = AssetDatabase.LoadAssetAtPath<TreeSpecies>(AssetDatabase.GUIDToAssetPath(guid));
+                if (species.Upgrade())
+                {
+                    EditorUtility.SetDirty(species);
+                    AssetDatabase.SaveAssetIfDirty(species);
+                }
+                _all.Add(species);
+            }
             _all.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
             if (!_all.Contains(_selected)) _selected = _all.Count > 0 ? _all[0] : null;
         }
@@ -184,14 +193,20 @@ namespace Game.Editor.TreeStudio
             var section = LocalTerrainUI.Section("Shape");
             var type = _selected.Recipe.Archetype;
             var normal = TreeRecipe.Preset(type, 0);
-            Shape(section, "Height", "Metres from the ground to the top.", 4f, 30f, normal.Height, r => r.Height, (r, v) => r.Height = v);
-            Shape(section, "Crown radius", "Metres from the trunk to the widest part of the crown.", 1f, 10f, normal.CrownRadius, r => r.CrownRadius, (r, v) => r.CrownRadius = v);
-            Shape(section, "Trunk radius", "Metres, above the roots.", 0.1f, 2f, normal.TrunkRadius, r => r.TrunkRadius, (r, v) => r.TrunkRadius = v);
+            _syncs.Add(LocalTerrainUI.Slider(section, "Whole tree", "Makes the whole tree bigger or smaller in the same proportions. The number is its height in metres; the player is 2 m tall.", 4f, MAX_HEIGHT, normal.Height, () => _selected.Recipe.Height, value =>
+            {
+                Edit(() => _selected.Recipe.Resize(Mathf.Max(1f, value) / _selected.Recipe.Height));
+                foreach (var sync in _syncs) sync();
+                QueueRebuild();
+            }));
+            Shape(section, "Height", "Metres from the ground to the top. Stretches the tree without widening it.", 4f, MAX_HEIGHT, normal.Height, r => r.Height, (r, v) => r.Height = v);
+            Shape(section, "Crown radius", "Metres from the trunk to the widest part of the crown.", 1f, 20f, normal.CrownRadius, r => r.CrownRadius, (r, v) => r.CrownRadius = v);
+            Shape(section, "Trunk radius", "Metres, above the roots.", 0.1f, 4f, normal.TrunkRadius, r => r.TrunkRadius, (r, v) => r.TrunkRadius = v);
             Shape(section, "Roots", "How many main roots leave the trunk. Each one forks once or twice.", 0f, 12f, normal.RootCount, r => r.RootCount, (r, v) => r.RootCount = Mathf.RoundToInt(v));
             Shape(section, "Root reach", "How far the longest roots run, in trunk radii.", 2f, 10f, normal.RootReach, r => r.RootReach, (r, v) => r.RootReach = v);
             Shape(section, "Bare trunk", "Share of the height below the crown. Raise it to see under the tree, lower it to block sight.", 0.02f, 0.7f, normal.TrunkFraction, r => r.TrunkFraction, (r, v) => r.TrunkFraction = v);
             if (type != TreeArchetype.TieredFir)
-                Shape(section, "Clump size", "Metres, the radius of one mass of leaves.", 0.6f, 3.5f, normal.ClumpSize, r => r.ClumpSize, (r, v) => r.ClumpSize = v);
+                Shape(section, "Clump size", "Metres, the radius of one mass of leaves.", 0.6f, 5f, normal.ClumpSize, r => r.ClumpSize, (r, v) => r.ClumpSize = v);
             Shape(section, "Density", "How many masses of leaves or boughs there are.", 0.5f, 1.5f, normal.Density, r => r.Density, (r, v) => r.Density = v);
             panel.Add(section);
         }
@@ -200,6 +215,7 @@ namespace Game.Editor.TreeStudio
             _syncs.Add(LocalTerrainUI.Slider(parent, label, tooltip, from, to, normal, () => get(_selected.Recipe), value =>
             {
                 Edit(() => set(_selected.Recipe, value));
+                foreach (var sync in _syncs) sync();
                 QueueRebuild();
             }));
 

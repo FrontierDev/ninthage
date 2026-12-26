@@ -12,17 +12,18 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a6843e599e4b416bab40225fe25d390e, type: 3}
   m_Name: Pine
   m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.TreeSpecies
+  _format: 1
   Recipe:
     Archetype: 2
     Seed: 2100
-    Height: 14
-    CrownRadius: 4
-    TrunkRadius: 0.52
+    Height: 28
+    CrownRadius: 8
+    TrunkRadius: 1.04
     TrunkFraction: 0.36
-    ClumpSize: 1.55
+    ClumpSize: 2.192031
     Density: 1
     RootCount: 7
-    RootReach: 6
+    RootReach: 4.5
   Variants: 4
   Variety: 1
   LeafDark: {r: 0.15686275, g: 0.19607843, b: 0.13333334, a: 1}

@@ -14,10 +14,11 @@ namespace Game.Editor.TreeStudio
     {
         internal const string SHADERS_MISSING = "The tree shaders are missing. Add TreeFoliage.shader and TreeBark.shader first.";
         private const string ROOT = "Tree Studio preview";
-        private const float GROUP_SPACING = 34f;     // metres between the middles of neighbouring groups
+        private const float GROUP_SPACING = 7.5f;    // between the middles of neighbouring groups, in crown radii
+        private const float TREE_SPACING = 1.5f;     // between the trees of a group, in crown radii
         private const int GROUPS_A_SIDE = 3;
         private const float RAY_FROM = 5000f;        // metres above the spot, to look for ground
-        private const float SLOPE_REACH = 2f;        // metres from the trunk, where the slope under the roots is measured
+        private const float SLOPE_REACH = 4f;        // metres from the trunk, where the slope under the roots is measured
 
         private readonly List<Object> _made = new();   // meshes and materials to destroy with the preview
         private readonly Dictionary<TreeSpecies, TreeBaker.Materials> _materials = new();
@@ -52,7 +53,12 @@ namespace Game.Editor.TreeStudio
                 }
             }
             if (layout == TreePreviewLayout.Row) PlaceRow(templates, selected, spot);
-            else PlaceGroups(templates, spot);
+            else
+            {
+                var crown = 0f;
+                foreach (var species in all) crown += species.Recipe.CrownRadius / all.Count;
+                PlaceGroups(templates, spot, crown);
+            }
             foreach (var part in _root.GetComponentsInChildren<Transform>(true)) part.gameObject.hideFlags = HideFlags.HideAndDontSave;
             SceneView.RepaintAll();
             return null;
@@ -85,20 +91,21 @@ namespace Game.Editor.TreeStudio
         }
 
         // Groups of three to five trees with open ground between them: enough to hide what is behind, with room to play in.
-        private static void PlaceGroups(List<GameObject> templates, Vector3 spot)
+        private static void PlaceGroups(List<GameObject> templates, Vector3 spot, float crown)
         {
             var random = new TreeRng(4);
+            float spacing = GROUP_SPACING * crown, apart = TREE_SPACING * crown;
             for (var gz = 0; gz < GROUPS_A_SIDE; gz++)
                 for (var gx = 0; gx < GROUPS_A_SIDE; gx++)
                 {
                     var middle = spot + new Vector3(
-                        (gx - (GROUPS_A_SIDE - 1) * 0.5f + random.Range(-0.25f, 0.25f)) * GROUP_SPACING, 0f,
-                        (gz - (GROUPS_A_SIDE - 1) * 0.5f + random.Range(-0.25f, 0.25f)) * GROUP_SPACING);
+                        (gx - (GROUPS_A_SIDE - 1) * 0.5f + random.Range(-0.25f, 0.25f)) * spacing, 0f,
+                        (gz - (GROUPS_A_SIDE - 1) * 0.5f + random.Range(-0.25f, 0.25f)) * spacing);
                     var count = 3 + (int)(random.Value() * 3f);
                     for (var i = 0; i < count; i++)
                     {
                         var angle = i * TreeSkeleton.GOLDEN_ANGLE + random.Value();
-                        var distance = i == 0 ? 0f : 7f * (0.55f + 0.28f * Mathf.Sqrt(i)) * random.Range(0.85f, 1.15f);
+                        var distance = i == 0 ? 0f : apart * (0.55f + 0.28f * Mathf.Sqrt(i)) * random.Range(0.85f, 1.15f);
                         var template = templates[(int)(random.Value() * templates.Count)];
                         var tree = Object.Instantiate(template, template.transform.parent);
                         Place(tree, middle + new Vector3(Mathf.Cos(angle) * distance, 0f, Mathf.Sin(angle) * distance), random.Range(0f, 360f), random.Range(0.85f, 1.08f));

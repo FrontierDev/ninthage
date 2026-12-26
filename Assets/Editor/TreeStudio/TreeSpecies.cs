@@ -21,6 +21,10 @@ namespace Game.Editor.TreeStudio
     /// <summary>One kind of tree as the Tree Studio saves it: its shape, how many different trees it gives, and its colours.</summary>
     public sealed class TreeSpecies : ScriptableObject
     {
+        private const int FORMAT = 1;            // 0: the first trees, which were half as tall as they should be beside the player
+        private const float OLD_ROOT_REACH = 6f, ROOT_REACH = 4.5f;
+
+        [SerializeField, HideInInspector] private int _format;
         public TreeRecipe Recipe = new();
         [Range(1, 8)] public int Variants = 4;
         [Range(0f, 1.5f)] public float Variety = 1f;
@@ -33,7 +37,18 @@ namespace Game.Editor.TreeStudio
         public void SetType(TreeArchetype type)
         {
             Recipe = TreeRecipe.Preset(type, 100 + (int)type * 1000);
+            _format = FORMAT;
             SetColours(type);
+        }
+
+        /// <summary>Doubles the size of a species made before trees were sized to the player. Returns whether it changed anything.</summary>
+        public bool Upgrade()
+        {
+            if (_format >= FORMAT) return false;
+            _format = FORMAT;
+            Recipe.Resize(2f);
+            if (Mathf.Approximately(Recipe.RootReach, OLD_ROOT_REACH)) Recipe.RootReach = ROOT_REACH;
+            return true;
         }
 
         /// <summary>Sets only the colours to the starting values of a type. They are muted to sit with the terrain's grass and rock.</summary>
