@@ -39,6 +39,12 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float JOIN_HOLD = 40f;
         private const float DEPTH_CALM = 0.42f;         // metres of water in a channel 1 m wide, on gentle ground and on steep,
         private const float DEPTH_STEEP = 0.26f;        // growing with the width to the power 0.62
+        private const float LIP_REACH = 6f;          // metres above a fall in which the river keeps its width up to the lip
+        private const float NARROWING = 0.12f;       // metres of half width a river may lose per metre below a fall
+        private const float FLARE = 0.6f;            // share by which a river is wider where it meets a lake or the sea
+        private const float FLARE_IN_WATER = 1.6f;   // and by which it spreads further inside it, until it has faded out
+        private const float FLARE_WIDTHS = 2.5f;     // river widths before the shore over which it opens out
+        private const float CARRY_WIDTHS = 2f;       // river widths over which its rush and foam die away in still water
         private const float MOUTH_ROOM = 6f;            // metres, besides 4 widths, a river runs on into open water to fade out
         private const float DEEP_CUT = 12f;             // metres; deeper cuts are reported
 
@@ -469,8 +475,36 @@ namespace Game.Editor.WorldEditorV2.Data
                 plunge = Mathf.Min(0.3f * tallest, 3f);
                 i = fall.Bottom;
             }
+            MatchFalls(points);
             Finish(points, line, first, last, leaves, meets, joins);
             return points;
+        }
+
+        // A fall is as wide as the river that runs over it: the water does not draw in just before the lip, and below the fall it
+        // narrows only bit by bit.
+        private static void MatchFalls(List<RiverPoint> points)
+        {
+            for (var i = 1; i < points.Count; i++)
+            {
+                if (points[i].Reach != RiverReach.Fall || points[i - 1].Reach == RiverReach.Fall) continue;
+                var widest = i;
+                var back = 0f;
+                for (var k = i - 1; k >= 0; k--)
+                {
+                    back += Vector2.Distance(points[k].Position, points[k + 1].Position);
+                    if (back > LIP_REACH || points[k].Reach == RiverReach.Fall) break;
+                    if (points[k].HalfWidth > points[widest].HalfWidth) widest = k;
+                }
+                var half = points[widest].HalfWidth;
+                for (var k = widest; k < points.Count; k++)
+                {
+                    if (k > i && points[k].Reach != RiverReach.Fall) half -= NARROWING * Vector2.Distance(points[k].Position, points[k - 1].Position);
+                    if (k > i && half <= points[k].HalfWidth) break;
+                    var point = points[k];
+                    point.HalfWidth = Mathf.Max(point.HalfWidth, half);
+                    points[k] = point;
+                }
+            }
         }
 
         // A stretch steep and tall enough to be a waterfall: the points it starts and ends at, and where between them each of its
@@ -569,7 +603,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 before += Vector2.Distance(point.Position, points[i + 1].Position);
                 var share = Mathf.Clamp01(before / Mathf.Max(6f * points[start].HalfWidth, 8f));
                 point.Fade = 1f - SmoothStep(0f, 1f, share);
-                point.HalfWidth *= 1f + 0.5f * share;
+                point.HalfWidth = Mathf.Min(point.HalfWidth * (1f + 0.5f * FLARE + share), RiverNode.MAX_WIDTH);
                 point.White = 0f;
                 points[i] = point;
             }
@@ -583,10 +617,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 after += Vector2.Distance(point.Position, points[i - 1].Position);
                 var share = Mathf.Clamp01(after / mouth);
                 point.Fade = 1f - SmoothStep(0f, 1f, share);
-                point.HalfWidth *= 1f + (joins ? 0f : 0.7f) * share;
+                if (!joins) point.HalfWidth = Mathf.Min(point.HalfWidth * (1f + FLARE + FLARE_IN_WATER * share), RiverNode.MAX_WIDTH);
                 point.White *= 1f - share;
                 points[i] = point;
             }
+            if (meets && !joins) Carry(points, end);
+            // Its banks open out towards a lake or the sea, and a little where it leaves a lake, so they turn into the shore without a corner.
+            if (meets && !joins) Flare(points, end, -1, FLARE);
+            if (leaves) Flare(points, start, 1, 0.5f * FLARE);
             float source = 0f, sink = 0f;
             for (var i = 0; i < points.Count && !leaves; i++)
             {
@@ -603,6 +641,44 @@ namespace Game.Editor.WorldEditorV2.Data
             if (meets && gone >= 0) points.RemoveRange(gone + 1, points.Count - gone - 1);
             var born = leaves ? points.FindLastIndex(start, point => point.Fade <= 0f) : -1;
             if (born > 0) points.RemoveRange(0, born);
+        }
+
+        // The river's rush and its foam carry on into still water and die away there, rather than stop at the shore.
+        private static void Carry(List<RiverPoint> points, int shore)
+        {
+            var width = 2f * points[shore].HalfWidth;
+            var first = shore;
+            for (var back = 0f; first > 0 && back < CARRY_WIDTHS * width; first--) back += Vector2.Distance(points[first].Position, points[first - 1].Position);
+            float white = 0f, speed = 0f;
+            for (var i = first; i < points.Count; i++)
+            {
+                var point = points[i];
+                var kept = i > first ? Mathf.Exp(-Vector2.Distance(point.Position, points[i - 1].Position) / (CARRY_WIDTHS * width)) : 0f;
+                if (point.Reach != RiverReach.Fall)
+                {
+                    point.White = Mathf.Max(point.White, white * kept);
+                    point.Speed = Mathf.Max(point.Speed, speed * kept);
+                }
+                (white, speed) = (point.White, point.Reach == RiverReach.Fall ? LIP_SPEED : point.Speed);
+                points[i] = point;
+            }
+        }
+
+        // Widens the points from the shore back along the river, most at the shore itself.
+        private static void Flare(List<RiverPoint> points, int shore, int step, float most)
+        {
+            var length = FLARE_WIDTHS * 2f * points[shore].HalfWidth;
+            var back = 0f;
+            for (var i = shore; i >= 0 && i < points.Count && back < length; i += step)
+            {
+                var point = points[i];
+                var share = 1f - back / length;
+                var wider = 1f + most * share * share;
+                point.HalfWidth = Mathf.Min(point.HalfWidth * wider, RiverNode.MAX_WIDTH);
+                point.Bend *= wider;   // half the width over the same radius
+                points[i] = point;
+                if (i + step >= 0 && i + step < points.Count) back += Vector2.Distance(points[i].Position, points[i + step].Position);
+            }
         }
 
         private static void Taper(List<RiverPoint> points, int i, float distance)

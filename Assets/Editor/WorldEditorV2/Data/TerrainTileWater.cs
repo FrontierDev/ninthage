@@ -12,9 +12,10 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileWater
     {
-        internal const int VERSION = 3;
+        internal const int VERSION = 4;
         internal const int DEPTH_SIDE = 128;       // depth map texels per tile side
         internal const float MAX_DEPTH = 16f;      // metres stored as 255; the water shader uses the same number
+        private const float MIX_WIDTHS = 3f;       // river widths before a lake's shore over which a river takes on the lake's colour
         private const float MIN_AREA = 1e-3f;      // square metres; smaller clipped pieces are dropped
 
         internal sealed class Result
@@ -23,7 +24,7 @@ namespace Game.Editor.WorldEditorV2.Data
             internal Vector2[] Uvs;        // tile-local 0..1
             internal Vector3[] Normals;
             internal Vector4[] Flows;      // rivers: seconds the water has travelled, metres left of the middle, white water 0..1, 1 - Fade; lakes: 0
-            internal Vector4[] Currents;   // rivers: the way it flows in world X and Z times its metres per second, half the width, depth; lakes: 0
+            internal Vector4[] Currents;   // rivers: the way it flows in world X and Z times its metres per second, half the width, how much it looks like the lake it is near 0..1; lakes: 0
             internal Vector2[] Winds;      // the wind of the lake each vertex belongs to; one value per lake, so its waves meet at tile edges
             internal int[] Triangles;      // clockwise seen from above (front faces up)
             internal byte[] Depth;         // DEPTH_SIDE * DEPTH_SIDE, row = Z, column = X
@@ -153,6 +154,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var course = river.Course;
             var seconds = 0f;
             var from = into != null ? Side(into.Course, course[0].Position) : 0f;
+            var calm = Calm(river, into != null);
             Corner[] before = null;
             for (var i = 0; i < course.Count; i++)
             {
@@ -196,7 +198,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         Place = place, Level = level, Normal = normal,
                         Flow = new Vector4(seconds, aside, point.White, 1f - fade),
-                        Current = new Vector4(direction.x * point.Speed, direction.y * point.Speed, point.HalfWidth, point.Depth)
+                        Current = new Vector4(direction.x * point.Speed, direction.y * point.Speed, point.HalfWidth, calm[i])
                     };
                 }
                 if (before != null)
@@ -207,6 +209,30 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                 before = row;
             }
+        }
+
+        // For every point of a river's course, how far its water has turned into that of a lake it leaves or runs into: 0 well away
+        // from the shore, 1 at the shore and past it.
+        private static float[] Calm(WaterBody river, bool joins)
+        {
+            var course = river.Course;
+            var calm = new float[course.Count];
+            void Mix(int from, int step)
+            {
+                // The course fades only inside the lake, so the shore is the first point that has not begun to.
+                var i = from;
+                for (; i >= 0 && i < course.Count && course[i].Fade < 1f; i += step) calm[i] = 1f;
+                if (i < 0 || i >= course.Count) return;
+                var length = MIX_WIDTHS * 2f * course[i].HalfWidth;
+                for (var back = 0f; i >= 0 && i < course.Count && back < length; i += step)
+                {
+                    calm[i] = Mathf.Max(calm[i], RiverCourse.SmoothStep(length, 0f, back));
+                    if (i + step >= 0 && i + step < course.Count) back += Vector2.Distance(course[i].Position, course[i + step].Position);
+                }
+            }
+            if (river.FromID != 0) Mix(0, 1);
+            if (river.IntoID != 0 && !joins) Mix(course.Count - 1, -1);
+            return calm;
         }
 
         // 1 when a place is to the left of a course, else -1.

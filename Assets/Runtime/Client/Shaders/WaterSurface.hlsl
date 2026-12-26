@@ -159,7 +159,8 @@ float WaterMirror(float cosine, float variance)
 }
 
 // Lace of foam: dense at 1, breaking into rims, threads and holes as it thins.
-float WaterFoam(float2 p, float density, float footprint)
+// soften: how much the pattern changes across a pixel. Lines thinner than a pixel become wider and fainter with it, not rows of dots.
+float WaterFoam(float2 p, float density, float footprint, float soften)
 {
     if (density < 0.006) return 0.0;
     float roll = WaterNoise(p, 256, 237u);
@@ -172,13 +173,15 @@ float WaterFoam(float2 p, float density, float footprint)
     float field = abs(roll + 0.62 * curl + 0.35 * eddy + 0.19 * film);
     float aa = clamp(0.014 + 0.68 * footprint, 0.014, 0.18);
     float width = 0.009 + 0.086 * air;
-    float rim = 1.0 - smoothstep(width - aa, width + aa, field);
-    float threads = 1.0 - smoothstep(0.007, 0.051 + aa, abs(eddy + 0.44 * film + 0.36 * curl));
+    float rim = (1.0 - smoothstep(width - aa, width + aa + soften, field)) * (width + aa) / (width + aa + 0.5 * soften);
+    float threads = (1.0 - smoothstep(0.007, 0.051 + aa + soften, abs(eddy + 0.44 * film + 0.36 * curl))) * (0.051 + aa) / (0.051 + aa + 0.5 * soften);
     float rafts = smoothstep(0.39, 1.16, air + 0.49 * curl + 0.24 * film - 0.52 * field);
     float web = (rim + 0.54 * threads * detail) * (0.44 + 0.28 * film + 0.23 * eddy);
     float coverage = (0.15 + 0.51 * air + 0.49 * sqrt(air)) * (web + 0.69 * rafts + 0.072 * air);
     return saturate(smoothstep(0.0, 0.12, density) * lerp(coverage, 0.36 * air, smoothstep(0.05, 0.23, footprint)));
 }
+
+float WaterFoam(float2 p, float density, float footprint) { return WaterFoam(p, density, footprint, 0.0); }
 
 // Where a patch of river water is in the pattern it carries, in metres: x along the flow, y to the left of the middle.
 // seconds: how long the water has travelled from the source. Measured in time, so the pattern moves exactly as fast as the water
@@ -205,7 +208,7 @@ float WaterRapids(float2 drift, float2 p, float white, float footprint)
     float patches = 0.5 + 0.55 * WaterNoise(drift, 64, 733u) + 0.35 * WaterNoise(drift, 256, 739u);
     float standing = 0.5 + 0.6 * WaterNoise(p, 128, 743u);
     float density = white * (1.25 * patches + 0.6 * standing - 0.25) - 0.2 * (1.0 - white);
-    float lace = WaterFoam(drift * float2(0.8, 1.0), saturate(density), footprint);
+    float lace = WaterFoam(drift * float2(0.8, 1.0), saturate(density), footprint, 6.0 * footprint);
     return saturate(lace + smoothstep(0.85, 1.0, white) * 0.55 * patches);
 }
 
