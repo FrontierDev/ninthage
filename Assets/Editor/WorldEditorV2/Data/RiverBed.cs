@@ -39,6 +39,14 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float THREAD_SWING = 0.7f;        // how far each strays from the middle, as a share of half the river
         private const float ISLAND_RISE = 0.3f;         // metres, besides Rise, by which gravel islands stand out of the water
         private const float ROUND = 1.2f;               // metres of height over which a valley side curves into the hill
+        private const float GORGE_DEGREES_SOFT = 60f;   // walls of a fresh gorge, in the weakest rock and in the hardest. Older ones lean back towards
+        private const float GORGE_DEGREES_HARD = 76f;   // the slope of an ordinary valley side
+        private const float GORGE_SCREE = 7f;           // metres of fallen rock at the foot of old walls; fresh ones have next to none
+        private const float GORGE_SCREE_DEGREES = 34f;
+        private const float GORGE_SHORE = 0.25f;        // share of its shore a river keeps between gorge walls
+        private const float GORGE_HEAD = 0.45f;         // metres the wall beside a waterfall stands forward of its lip per metre away from it, so the head of a
+        private const float GORGE_HEAD_WIDTH = 14f;     // gorge is a horseshoe; over this many metres
+        private const float GORGE_HEAD_RAGGED = 5f;     // metres it is uneven by
         private const float FALL_BACK = 1.2f;           // metres the rock stands behind the falling water
 
         /// <summary>For every sample of a field near a river: where along its course it lies and how far to the side.</summary>
@@ -121,14 +129,17 @@ namespace Game.Editor.WorldEditorV2.Data
                 var rock = Rock(body.Course);
                 var sides = Sides(body.Course);
                 var metres = Metres(body.Course);
+                var heads = Heads(body.Course, metres);
                 for (var z = 0; z < side; z++)
                     for (var x = 0; x < side; x++)
                     {
                         var s = z * side + x;
                         var i = lanes.Point[s];
                         if (i < 0) continue;
-                        var lift = Lift(into, main, s, Mathf.Lerp(body.Course[i].Level, body.Course[i + 1].Level, lanes.Along[s]));
-                        var height = Height(body.Course[i], body.Course[i + 1], rock[i], rock[i + 1], sides[i], sides[i + 1], lanes.Along[s], lanes.Aside[s], Mathf.Lerp(metres[i], metres[i + 1], lanes.Along[s]), lift, originX + x, originZ + z, ground[s], out var share);
+                        var t = lanes.Along[s];
+                        var lift = Lift(into, main, s, Mathf.Lerp(body.Course[i].Level, body.Course[i + 1].Level, t));
+                        if (heads[i] > 0f || heads[i + 1] > 0f) Bow(body.Course, metres, Mathf.Lerp(heads[i], heads[i + 1], t), Mathf.Abs(lanes.Aside[s]), originX + x, originZ + z, ref i, ref t);
+                        var height = Height(body.Course[i], body.Course[i + 1], rock[i], rock[i + 1], sides[i], sides[i + 1], t, lanes.Aside[s], Mathf.Lerp(metres[i], metres[i + 1], t), lift, originX + x, originZ + z, ground[s], out var share);
                         // Two rivers may share ground where they meet: the lower one wins.
                         carved[s] = Mathf.Min(carved[s], Mathf.Lerp(ground[s], height, share));
                     }
@@ -165,6 +176,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 high[s] = 1f - HARD_HEIGHT * hard;
                 // What floods cover stays bare.
                 reach[s] = Mathf.Lerp(reach[s], 1f, Mathf.Lerp(a.Braid, b.Braid, t));
+                reach[s] *= Mathf.Lerp(1f, GORGE_SHORE, Mathf.Lerp(a.Gorge, b.Gorge, t));
                 var bare = Gravel(Mathf.Lerp(a.Bar, b.Bar, t), -inside);
                 if (bare > 0.3f && body.ErosionRange > 0f) reach[s] = Mathf.Clamp01(Mathf.Max(reach[s], (1.5f * bare + 1f) / body.ErosionRange));
             }
@@ -222,6 +234,9 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             // Away from the water the ground follows the river's general fall, not its every step.
             var side = Vector3.Lerp(sideA, sideB, t);
+            var gorge = Mathf.Lerp(a.Gorge, b.Gorge, t);
+            // Between gorge walls it follows the river itself: the ground above the next fall says nothing about the ground below it.
+            side.x = Mathf.Lerp(side.x, level - lift, RiverCourse.SmoothStep(0f, 0.3f, gorge));
             float hard = Mathf.Lerp(a.Hard, b.Hard, t), rise = Mathf.Lerp(a.Rise, b.Rise, t), gravel = Gravel(Mathf.Lerp(a.Bar, b.Bar, t), outside);
             float plain = side.y, bank = Mathf.Clamp(0.45f + 0.03f * half, 0.45f, 1.2f) * (1f + HARD_BANK * hard);
             // Gravel comes up out of the water and runs on nearly level to the bank.
@@ -232,10 +247,42 @@ namespace Game.Editor.WorldEditorV2.Data
                 + PLAIN_RIPPLE * RiverCourse.SmoothStep(1f, 8f, beyond) * RiverCourse.SmoothStep(0f, 6f, plain) * (Noise(wx / 13f, wz / 13f, 653u) - 0.3f);
             var steep = Mathf.Lerp(SIDE_DEGREES, SIDE_DEGREES_STEEP, RiverCourse.SmoothStep(0.35f, 0.85f, side.z)) + HARD_SIDES * hard;
             steep *= Mathf.Lerp(0.88f, 1.12f, Noise(wx / 17f, wz / 17f, 654u));
-            height += Mathf.Tan(steep * Mathf.Deg2Rad) * Mathf.Max(0f, dry - bankWidth - plain * Mathf.Lerp(0.6f, 1.2f, Noise(wx / 23f, wz / 23f, 655u)));
+            var climb = Mathf.Max(0f, dry - bankWidth - plain * Mathf.Lerp(0.6f, 1.2f, Noise(wx / 23f, wz / 23f, 655u)));
+            if (gorge > 0f)
+            {
+                // Fallen rock at the foot, then the wall, which buttresses and clefts bring forward and set back.
+                var wall = Mathf.Lerp(GORGE_DEGREES_SOFT, GORGE_DEGREES_HARD, 0.5f + 0.5f * hard) * Mathf.Lerp(0.94f, 1.04f, Noise(wx / 11f, wz / 11f, 661u));
+                steep = Mathf.Lerp(steep, wall, gorge);
+                climb = Mathf.Max(0f, climb - gorge * (3f * Noise(wx / 9f, wz / 9f, 662u) + 1.2f * Noise(wx / 3.5f, wz / 3.5f, 663u) - 1f));
+                var scree = Mathf.Min(climb, GORGE_SCREE * (1f - gorge) * gorge * 2f * Mathf.Lerp(0.5f, 1.5f, Noise(wx / 14f, wz / 14f, 664u)));
+                height += Mathf.Tan(GORGE_SCREE_DEGREES * Mathf.Deg2Rad) * scree;
+                climb -= scree;
+            }
+            height += Mathf.Tan(steep * Mathf.Deg2Rad) * climb;
             // The lower of the two, rounded where they are close.
             var close = Mathf.Max(ROUND - Mathf.Abs(ground - height), 0f) / ROUND;
             return Mathf.Min(ground, height) - 0.25f * ROUND * close * close * Mathf.Clamp01(beyond);
+        }
+
+        // How much of a gorge every point of a course is in or close above, 0..1.
+        private static float[] Heads(List<RiverPoint> course, float[] metres)
+        {
+            var heads = new float[course.Count];
+            for (var i = heads.Length - 1; i >= 0; i--)
+                heads[i] = i + 1 < heads.Length ? Mathf.Max(course[i].Gorge, heads[i + 1] - (metres[i + 1] - metres[i]) / GORGE_HEAD_WIDTH) : course[i].Gorge;
+            return heads;
+        }
+
+        // Makes a place beside a river take after the river a little further up it, the further from the water the more, which bows the
+        // wall a waterfall comes over into a ragged horseshoe around the pool.
+        private static void Bow(List<RiverPoint> course, float[] metres, float head, float distance, int wx, int wz, ref int i, ref float t)
+        {
+            var beside = Mathf.Clamp(distance - Mathf.Lerp(course[i].HalfWidth, course[i + 1].HalfWidth, t) - EDGE, 0f, GORGE_HEAD_WIDTH);
+            if (beside <= 0f) return;
+            var at = Mathf.Lerp(metres[i], metres[i + 1], t) + head * (GORGE_HEAD_RAGGED * Mathf.Clamp01(beside / 3f) * (Noise(wx / 6f, wz / 6f, 665u) - 0.4f) - GORGE_HEAD * beside);
+            while (i > 0 && at < metres[i]) i--;
+            while (i + 2 < metres.Length && at > metres[i + 1]) i++;
+            t = Mathf.Clamp01((at - metres[i]) / Mathf.Max(metres[i + 1] - metres[i], 1e-4f));
         }
 
         // Metres of gravel between the water and one bank: most of it lies inside a bend, hardly any outside.

@@ -57,6 +57,20 @@ namespace Game.Editor.WorldEditorV2.Data
             internal float[] Soil;       // 1 = banks are soil, 0 = rock
         }
 
+        /// <summary>The result for a field, sized as for <see cref="Shape"/>, that no water stands in.</summary>
+        internal static Result None(float[] ground, int side)
+        {
+            var inner = side - 2 * REACH;
+            var result = new Result
+            {
+                Ground = new float[inner * inner], Level = new float[inner * inner], Edge = new float[inner * inner],
+                Exposure = new float[inner * inner], Soil = new float[inner * inner]
+            };
+            for (var k = 0; k < inner; k++) Array.Copy(ground, (k + REACH) * side + REACH, result.Ground, k * inner, inner);
+            Array.Fill(result.Edge, NO_SHORE);
+            return result;
+        }
+
         /// <summary>
         /// Shapes the shore in a side x side field of world-metre heights whose sample (j, k) is at world (originX + j, originZ + k).
         /// The result covers the field less REACH samples on every side. Returns null when no water stands in the field.

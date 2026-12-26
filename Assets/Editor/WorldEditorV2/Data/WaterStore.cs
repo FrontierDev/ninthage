@@ -42,7 +42,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // Format 1 had no erosion settings. Format 2 had no rivers. Rivers knew nothing of the land around them in format 3, and
-        // had their widths set by hand up to format 4.
+        // had their widths set by hand up to format 4. Waterfalls stayed where the ground drops up to format 5. Format 6 had no marshes.
         private static void Upgrade(WaterDocument document)
         {
             if (document == null || document.Format < 1 || document.Format >= WaterDocument.FORMAT || document.Bodies == null) return;
@@ -51,7 +51,9 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var body in document.Bodies)
             {
                 if (body == null) continue;
-                body.Water = body.Plain = 1f;
+                body.Pools = 1f;
+                if (document.Format < 6) body.CutBack = 1f;
+                if (document.Format < 5) body.Water = body.Plain = 1f;
                 if (document.Format < 4) body.Boulders = WaterBody.DEFAULT_BOULDERS;
                 if (document.Format != 1) continue;
                 body.ErosionHeight = WaterBody.DEFAULT_EROSION_HEIGHT;
@@ -92,6 +94,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     ValidateRiver(document, body);
                     continue;
                 }
+                if (!(body.Pools >= 0f && body.Pools <= WaterBody.MAX_POOLS) || !float.IsFinite(body.Step) || !(body.Open >= 0f && body.Open <= 1f))
+                    throw new InvalidDataException($"Water body {body.ID} has a pools setting out of bounds.");
                 if (body.Outline == null || body.Outline.Count < WaterDocument.MIN_VERTICES || body.Outline.Count > WaterDocument.MAX_VERTICES)
                     throw new InvalidDataException($"Water body {body.ID} needs {WaterDocument.MIN_VERTICES} to {WaterDocument.MAX_VERTICES} outline vertices.");
                 foreach (var point in body.Outline)
@@ -109,8 +113,9 @@ namespace Game.Editor.WorldEditorV2.Data
                     throw new InvalidDataException($"River {river.ID} has a node with a bad position.");
             if (!(river.Meander >= 0f && river.Meander <= 1f) || !(river.Plain >= 0f && river.Plain <= WaterBody.MAX_PLAIN))
                 throw new InvalidDataException($"River {river.ID} has a meander or flood plain out of bounds.");
-            if (!(river.Water >= WaterBody.MIN_WATER && river.Water <= WaterBody.MAX_WATER) || !(river.Boulders >= 0f && river.Boulders <= WaterBody.MAX_BOULDERS))
-                throw new InvalidDataException($"River {river.ID} has a water or boulders setting out of bounds.");
+            if (!(river.Water >= WaterBody.MIN_WATER && river.Water <= WaterBody.MAX_WATER) || !(river.Boulders >= 0f && river.Boulders <= WaterBody.MAX_BOULDERS)
+                || !(river.CutBack >= 0f && river.CutBack <= WaterBody.MAX_CUT_BACK))
+                throw new InvalidDataException($"River {river.ID} has a water, cut back or boulders setting out of bounds.");
             if (river.FromID != 0 && (document.Find(river.FromID) == null || river.FromID == river.ID)
                 || river.IntoID != 0 && (document.Find(river.IntoID) == null || river.IntoID == river.ID))
                 throw new InvalidDataException($"River {river.ID} is joined to water that does not exist.");
@@ -118,7 +123,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidDataException($"River {river.ID} has no course or too long a one.");
             foreach (var point in river.Course)
                 if (!float.IsFinite(point.Position.x) || !float.IsFinite(point.Position.y) || !float.IsFinite(point.Level) || !float.IsFinite(point.Depth)
-                    || !float.IsFinite(point.Speed) || !float.IsFinite(point.Bar + point.Rise + point.Braid + point.Hard + point.Blocks + point.Area) || !(point.HalfWidth >= 0f && point.HalfWidth <= RiverCourse.MAX_WIDTH))
+                    || !float.IsFinite(point.Speed) || !float.IsFinite(point.Bar + point.Rise + point.Braid + point.Hard + point.Blocks + point.Area + point.Gorge) || !(point.HalfWidth >= 0f && point.HalfWidth <= RiverCourse.MAX_WIDTH))
                     throw new InvalidDataException($"River {river.ID} has a bad point in its course.");
         }
     }

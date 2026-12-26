@@ -28,7 +28,7 @@ SamplerState sampler_linear_clamp;
 
 RWTexture2D<float4> _Control;           // ids / 255
 RWTexture2D<float4> _Weights;           // weights, and wetness in A (0 dry, 0.5 wet at the waterline, 1 under water)
-RWTexture2D<float4> _Cover;             // grass density, stone density, stone material id / 255 (255 = none), unused
+RWTexture2D<float4> _Cover;             // grass density, stone density, stone material id / 255 (255 = none), how much of the grass is tall sedge
 
 float HeightAt(int i, int j) { return _Heights[(j + 1) * HEIGHT_SIDE + (i + 1)]; }
 
@@ -92,5 +92,6 @@ void AutoPaint(uint3 id : SV_DispatchThreadID)
     uint stoneMaterial = NARuleStoneMaterial(float3(p.x, h, p.y), NADecodeRuleIDs(texel[nearest]));
     float2 cover = NARuleCover(r);
     cover.x *= 1.0 - saturate(2.0 * wetness);   // no grass on wet ground or under water
-    _Cover[id.xy] = float4(cover.x, cover.y, (stoneMaterial == NA_RULE_MISSING ? 255.0 : (float)stoneMaterial) / 255.0, 0.0);
+    if (fields.marsh > 0.0) cover.x = lerp(cover.x, NARuleSedge(r, fields, p), fields.marsh);   // but sedge in marshes
+    _Cover[id.xy] = float4(cover.x, cover.y, (stoneMaterial == NA_RULE_MISSING ? 255.0 : (float)stoneMaterial) / 255.0, fields.marsh);
 }

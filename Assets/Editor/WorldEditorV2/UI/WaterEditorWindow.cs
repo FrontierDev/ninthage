@@ -10,13 +10,19 @@ using UnityEngine.TerrainTools;
 
 namespace Game.Editor.WorldEditorV2.UI
 {
-    /// <summary>Creates and edits water bodies in the Scene view. Edits the saved lakes file only; touches no scene.</summary>
+    /// <summary>Creates and edits lakes, rivers and marshes in the Scene view. Edits the saved lakes file only; touches no scene.</summary>
     internal sealed class WaterEditorWindow : EditorWindow
     {
         private const float HANDLE_SIZE = 0.07f;
         private const float START_HALF_SIZE = 32f;
+        private const float MARSH_REACH = 80f;       // metres a new marsh spreads to at most
+        private const float DRAPE_STEP = 6f;         // metres between the points of a line laid over the ground
+        private const float DRAPE_LIFT = 0.4f;
         private static readonly Color OutlineColour = new(0.25f, 0.8f, 1f, 1f);
         private static readonly Color DimColour = new(0.25f, 0.8f, 1f, 0.45f);
+        private static readonly Color MarshColour = new(0.75f, 0.85f, 0.2f, 1f);
+        private static readonly Color DimMarshColour = new(0.75f, 0.85f, 0.2f, 0.5f);
+        private static readonly Color WaterfallColour = new(1f, 0.35f, 0.9f, 1f);
 
         private WaterDocument _document;
         private int _savedVersion;
@@ -122,7 +128,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!_solve || GUIUtility.hotControl != 0 || _document == null) return;
             _solve = false;
             _problems.Clear();
-            if (!_document.Bodies.Exists(body => body.Kind == WaterKind.River)) return;
+            if (!_document.Bodies.Exists(body => body.Kind != WaterKind.Lake)) return;
             _ground ??= WaterGround.Open();
             if (_ground != null)
             {
@@ -183,6 +189,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (GUILayout.Button("New lake at the Scene view centre")) NewLake();
                 if (GUILayout.Button("New river")) NewRiver();
             }
+            if (GUILayout.Button(new GUIContent("New marsh at the Scene view centre", "Spreads over the gentle ground around that place. Drag its outline afterwards."))) NewMarsh(SceneCentreOnTerrain(), $"Marsh {_document.NextID}");
             EditorGUI.BeginChangeCheck();
             _showPlaceholder = EditorGUILayout.Toggle(new GUIContent("Placeholder surface", "Shows water that is not on the tiles yet, or has changed since, as a blank surface. The orange lines are where it meets the ground: for a lake on the open tiles, for a river once its bed is cut."), _showPlaceholder);
             if (EditorGUI.EndChangeCheck())
@@ -197,11 +204,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (GUILayout.Button(new GUIContent("Remove water from tiles", "Takes the water and its erosion off every tile. The ground goes back to your terrain edits. The lakes and rivers stay in this window, so you can apply them again."))) RunOnTiles(true);
             EditorGUILayout.HelpBox("Order: export from the World Editor, edit the terrain, then apply water. To edit the terrain again, remove the water first.", MessageType.None);
 
-            if (_document.Bodies.Exists(body => body.Kind == WaterKind.River)) DrawLand();
+            if (_document.Bodies.Exists(body => body.Kind != WaterKind.Lake)) DrawLand();
 
             _scroll = EditorGUILayout.BeginScrollView(_scroll, GUILayout.MaxHeight(180));
             foreach (var body in _document.Bodies)
-                if (GUILayout.Toggle(body.ID == _selected, $"{(body.Name.Length > 0 ? body.Name : "(unnamed)")}   {(body.Kind == WaterKind.River ? "river" : $"y {body.Level:0.##}")}{(_problems.TryGetValue(body.ID, out var problems) && problems.Count > 0 ? "   (!)" : "")}", EditorStyles.miniButton) && body.ID != _selected)
+                if (GUILayout.Toggle(body.ID == _selected, $"{(body.Name.Length > 0 ? body.Name : "(unnamed)")}   {(body.Kind == WaterKind.River ? "river" : body.Kind == WaterKind.Marsh ? "marsh" : $"y {body.Level:0.##}")}{(_problems.TryGetValue(body.ID, out var problems) && problems.Count > 0 ? "   (!)" : "")}", EditorStyles.miniButton) && body.ID != _selected)
                 {
                     Select(body.ID);
                     SceneView.RepaintAll();
@@ -210,8 +217,9 @@ namespace Game.Editor.WorldEditorV2.UI
 
             var selected = _document.Find(_selected);
             if (selected != null && selected.Kind == WaterKind.River) DrawRiver(selected);
+            else if (selected != null && selected.Kind == WaterKind.Marsh) DrawMarsh(selected);
             else if (selected != null) DrawSelected(selected);
-            else EditorGUILayout.HelpBox("Nothing selected. Create a lake or river, or pick one from the list or click its dot in the Scene view.", MessageType.Info);
+            else EditorGUILayout.HelpBox("Nothing selected. Create a lake, river or marsh, or pick one from the list or click its dot in the Scene view.", MessageType.Info);
         }
 
         // Shapes, builds and paints every tile water touches, from the saved bodies, or takes all of that off again. Tile scenes
@@ -269,6 +277,24 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             var spot = SceneCentreOnTerrain();
             var body = _document.AddLake($"Lake {_document.NextID}", new Vector2(spot.x, spot.z), Mathf.Round(spot.y * 100f) / 100f, START_HALF_SIZE);
+            if (body == null)
+            {
+                _error = $"A world holds at most {WaterDocument.MAX_BODIES} water bodies.";
+                return;
+            }
+            Select(body.ID);
+            Changed();
+        }
+
+        private void NewMarsh(Vector3 spot, string name)
+        {
+            _ground ??= WaterGround.Open();
+            if (_ground == null || !_ground.Height(spot.x, spot.z, out _))
+            {
+                _error = "There is no exported tile there, so a marsh has no ground to spread over.";
+                return;
+            }
+            var body = _document.AddMarsh(WaterDocument.CleanName(name), MarshBed.Spread(new Vector2(spot.x, spot.z), MARSH_REACH, _ground.Height));
             if (body == null)
             {
                 _error = $"A world holds at most {WaterDocument.MAX_BODIES} water bodies.";
@@ -396,8 +422,10 @@ namespace Game.Editor.WorldEditorV2.UI
             var boulders = EditorGUILayout.Slider(new GUIContent("Boulders", "1 is as many as the slope and the rock call for. 0 is none."), river.Boulders, 0f, WaterBody.MAX_BOULDERS);
             var meander = EditorGUILayout.Slider(new GUIContent("Bends", "How far the river swings from side to side. It only does on gentle ground: steep water runs straighter."), river.Meander, 0f, 1f);
             var plain = EditorGUILayout.Slider(new GUIContent("Flood plain", "Flat ground laid on each side of the water where the valley is gentle. 1 is what the river's size and the rock call for: wider in soft rock, narrower in hard. 0 is none."), river.Plain, 0f, WaterBody.MAX_PLAIN);
+            var cutBack = EditorGUILayout.Slider(new GUIContent("Cut back", "How far waterfalls have worn their way upstream, leaving a gorge with calm water below them. 1 is what the river's size and the rock call for: further for big rivers and soft rock. Higher values join short waterfalls into fewer, taller ones. 0 leaves every fall where the ground drops."), river.CutBack, 0f, WaterBody.MAX_CUT_BACK);
             if (EditorGUI.EndChangeCheck())
             {
+                river.CutBack = cutBack;
                 river.Water = water;
                 river.Boulders = boulders;
                 river.Meander = meander;
@@ -426,6 +454,13 @@ namespace Game.Editor.WorldEditorV2.UI
                         Changed();
                     }
             }
+            using (new EditorGUI.DisabledScope(_placing || river.FromID != 0 || river.Nodes.Count < RiverCourse.MIN_NODES))
+                if (GUILayout.Button(new GUIContent("Make a marsh at its start", "Lays a marsh over the gentle ground around the first node, for the river to gather in.")))
+                {
+                    var start = river.Nodes[0].Position;
+                    NewMarsh(new Vector3(start.x, 0f, start.y), $"{river.Name} source");
+                    GUIUtility.ExitGUI();
+                }
             using (new EditorGUILayout.HorizontalScope())
             {
                 using (new EditorGUI.DisabledScope(river.Nodes.Count == 0))
@@ -437,7 +472,8 @@ namespace Game.Editor.WorldEditorV2.UI
             EditorGUILayout.HelpBox(_placing
                 ? "Scene view: click the terrain to add nodes, from the high end of the river to the low end. Press Enter or Escape to finish."
                 : "Scene view: drag a white cube to move a node over the terrain. Click a blue dot to add a node there. Ctrl-click a node (it turns red) to delete it. "
-                    + "Put the first node in a lake to flow out of it. Put the last in a lake, on another river or in the sea to flow into it.", MessageType.None);
+                    + "Shift-click a node (it turns pink) to gather the drops below it into one waterfall there; again to undo that. "
+                    + "Put the first node in a lake or marsh to flow out of it. Put the last in a lake, on another river or in the sea to flow into it.", MessageType.None);
         }
 
         private void Delete(WaterBody body)
@@ -447,6 +483,34 @@ namespace Game.Editor.WorldEditorV2.UI
             Select(_document.Bodies.Count > 0 ? _document.Bodies[0].ID : 0);
             Changed();
             GUIUtility.ExitGUI();
+        }
+
+        private void DrawMarsh(WaterBody marsh)
+        {
+            EditorGUILayout.Space();
+            EditorGUI.BeginChangeCheck();
+            var name = EditorGUILayout.TextField("Name", marsh.Name);
+            var pools = EditorGUILayout.Slider(new GUIContent("Pools", "How much of it is open water. 1 is what the biome calls for. 0 is wet ground without pools. Pools only form where the ground is gentler than about 1 in 15."), marsh.Pools, 0f, WaterBody.MAX_POOLS);
+            if (EditorGUI.EndChangeCheck())
+            {
+                marsh.Name = WaterDocument.CleanName(name);
+                marsh.Pools = pools;
+                Changed();
+            }
+            if (_ground == null && !_solve) EditorGUILayout.HelpBox("No tiles are exported, so there is no ground to lay the marsh on. Export the terrain from the World Editor first.", MessageType.Warning);
+            if (!WaterGeometry.IsSimple(marsh.Outline))
+                EditorGUILayout.HelpBox("The outline crosses itself or has repeated points. It is drawn red and will not be built.", MessageType.Warning);
+            var tiles = new HashSet<Vector2Int>();
+            marsh.AddChunks(tiles, 0f);
+            EditorGUILayout.LabelField("Tiles", $"{tiles.Count:N0} touched");
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("Frame")) Frame(marsh);
+                if (GUILayout.Button("Open tiles")) OpenTiles(tiles);
+                if (GUILayout.Button("Delete marsh") && EditorUtility.DisplayDialog("Delete marsh", $"Delete \"{marsh.Name}\"?", "Delete", "Cancel")) Delete(marsh);
+            }
+            EditorGUILayout.HelpBox("Scene view: drag a white cube to move a corner. Click a dot on an edge to add one. Ctrl-click a corner (it turns red) to delete it. "
+                + "Drag the yellow cube to move the marsh. Its pools show once you save and apply water. A river whose first node is inside begins there.", MessageType.None);
         }
 
         private void DrawSelected(WaterBody body)
@@ -537,7 +601,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var view = SceneView.lastActiveSceneView;
             if (view == null) return;
             var bounds = body.Bounds();
-            var level = body.Kind != WaterKind.River ? body.Level : body.Course.Count > 0 ? body.Course[body.Course.Count / 2].Level : view.pivot.y;
+            var level = body.Kind != WaterKind.River ? Height(body, body.Centre()) : body.Course.Count > 0 ? body.Course[body.Course.Count / 2].Level : view.pivot.y;
             var centre = new Vector3(bounds.center.x, level, bounds.center.y);
             view.Frame(new Bounds(centre, new Vector3(Mathf.Max(bounds.width, 8f), 8f, Mathf.Max(bounds.height, 8f))), false);
         }
@@ -557,20 +621,38 @@ namespace Game.Editor.WorldEditorV2.UI
             Handles.zTest = previousTest;
         }
 
+        // The world Y a body's outline is drawn at: a lake's surface, or the ground a marsh lies on.
+        private float Height(WaterBody body, Vector2 place)
+        {
+            if (body.Kind != WaterKind.Marsh) return body.Level;
+            if (_ground != null && _ground.Height(place.x, place.y, out var height)) return height + DRAPE_LIFT;
+            return SceneView.lastActiveSceneView != null ? SceneView.lastActiveSceneView.pivot.y : 0f;
+        }
+
         private void DrawBody(WaterBody body, bool selected)
         {
             var simple = WaterGeometry.IsSimple(body.Outline);
-            var points = new Vector3[body.Outline.Count + 1];
-            for (var i = 0; i <= body.Outline.Count; i++)
+            var marsh = body.Kind == WaterKind.Marsh;
+            var points = new List<Vector3>();
+            for (var i = 0; i <= body.Outline.Count && Event.current.type == EventType.Repaint; i++)
             {
                 var point = body.Outline[i % body.Outline.Count];
-                points[i] = new Vector3(point.x, body.Level, point.y);
+                points.Add(new Vector3(point.x, Height(body, point), point.y));
+                if (!marsh || i == body.Outline.Count) continue;
+                // A marsh's outline follows the ground between its corners.
+                var next = body.Outline[(i + 1) % body.Outline.Count];
+                var steps = Mathf.Clamp(Mathf.CeilToInt(Vector2.Distance(point, next) / DRAPE_STEP), 1, 64);
+                for (var s = 1; s < steps; s++)
+                {
+                    var between = Vector2.Lerp(point, next, (float)s / steps);
+                    points.Add(new Vector3(between.x, Height(body, between), between.y));
+                }
             }
-            Handles.color = !simple ? Color.red : selected ? OutlineColour : DimColour;
-            Handles.DrawAAPolyLine(selected ? 4f : 2f, points);
+            Handles.color = !simple ? Color.red : marsh ? selected ? MarshColour : DimMarshColour : selected ? OutlineColour : DimColour;
+            if (points.Count > 1) Handles.DrawAAPolyLine(selected ? 4f : 2f, points.ToArray());
             var centre = body.Centre();
-            var centre3 = new Vector3(centre.x, body.Level, centre.y);
-            Handles.Label(centre3 + Vector3.up * HandleUtility.GetHandleSize(centre3) * 0.3f, $"{body.Name}  y {body.Level:0.##}");
+            var centre3 = new Vector3(centre.x, Height(body, centre), centre.y);
+            Handles.Label(centre3 + Vector3.up * HandleUtility.GetHandleSize(centre3) * 0.3f, marsh ? body.Name : $"{body.Name}  y {body.Level:0.##}");
 
             if (!selected)
             {
@@ -583,7 +665,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 return;
             }
 
-            if (Event.current.type != EventType.Repaint) return;
+            if (Event.current.type != EventType.Repaint || marsh) return;
             // Where the lake will be split: the 256 m tile edges it crosses.
             body.ChunkRange(out var x0, out var z0, out var x1, out var z1);
             const float C = TerrainChunkExport.CHUNK_METRES;
@@ -665,9 +747,22 @@ namespace Game.Editor.WorldEditorV2.UI
                     }
                     continue;
                 }
+                // A waterfall needs river above and below it.
+                if (now.shift && i > 0 && i < places.Length - 1)
+                {
+                    Handles.color = WaterfallColour;
+                    if (Handles.Button(places[i], Quaternion.identity, size, size * 1.5f, Handles.SphereHandleCap))
+                    {
+                        nodes[i].Waterfall = !nodes[i].Waterfall;
+                        Changed();
+                        return;
+                    }
+                    continue;
+                }
                 var exported = _ground != null && _ground.Height(nodes[i].Position.x, nodes[i].Position.y, out _);
-                Handles.color = exported ? Color.white : Color.red;
-                Handles.Label(places[i] + eye.up * size * 3f, i == 0 ? "1 (start)" : i == places.Length - 1 ? $"{i + 1} (end)" : $"{i + 1}");
+                var waterfall = nodes[i].Waterfall && i > 0 && i < places.Length - 1;
+                Handles.color = !exported ? Color.red : waterfall ? WaterfallColour : Color.white;
+                Handles.Label(places[i] + eye.up * size * 3f, i == 0 ? "1 (start)" : i == places.Length - 1 ? $"{i + 1} (end)" : waterfall ? $"{i + 1} (waterfall)" : $"{i + 1}");
                 EditorGUI.BeginChangeCheck();
                 Handles.Slider2D(places[i], eye.forward, eye.right, eye.up, size * 1.4f, Handles.CubeHandleCap, Vector2.zero);
                 if (!EditorGUI.EndChangeCheck()) continue;
@@ -715,7 +810,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
             for (var i = 0; i < outline.Count; i++)
             {
-                var position = new Vector3(outline[i].x, body.Level, outline[i].y);
+                var position = new Vector3(outline[i].x, Height(body, outline[i]), outline[i].y);
                 var size = HandleUtility.GetHandleSize(position) * HANDLE_SIZE;
                 if (deleting)
                 {
@@ -743,7 +838,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     var a = outline[i];
                     var b = outline[(i + 1) % outline.Count];
-                    var middle = new Vector3((a.x + b.x) * 0.5f, body.Level, (a.y + b.y) * 0.5f);
+                    var middle = new Vector3((a.x + b.x) * 0.5f, Height(body, (a + b) * 0.5f), (a.y + b.y) * 0.5f);
                     var size = HandleUtility.GetHandleSize(middle) * HANDLE_SIZE;
                     Handles.color = OutlineColour;
                     if (Handles.Button(middle, Quaternion.identity, size * 0.6f, size * 0.9f, Handles.SphereHandleCap))
@@ -755,7 +850,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 }
 
             var centre = body.Centre();
-            var centre3 = new Vector3(centre.x, body.Level, centre.y);
+            var centre3 = new Vector3(centre.x, Height(body, centre), centre.y);
             var grip = HandleUtility.GetHandleSize(centre3);
             Handles.color = Color.yellow;
             EditorGUI.BeginChangeCheck();
@@ -766,12 +861,15 @@ namespace Game.Editor.WorldEditorV2.UI
                 for (var i = 0; i < outline.Count; i++) outline[i] += delta;
                 changed = true;
             }
-            EditorGUI.BeginChangeCheck();
-            var raised = Handles.Slider(centre3, Vector3.up, grip * 0.8f, Handles.ArrowHandleCap, 0f);
-            if (EditorGUI.EndChangeCheck())
+            if (body.Kind == WaterKind.Lake)
             {
-                body.Level = Mathf.Round(raised.y * 100f) / 100f;
-                changed = true;
+                EditorGUI.BeginChangeCheck();
+                var raised = Handles.Slider(centre3, Vector3.up, grip * 0.8f, Handles.ArrowHandleCap, 0f);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    body.Level = Mathf.Round(raised.y * 100f) / 100f;
+                    changed = true;
+                }
             }
             if (changed) Changed();
         }

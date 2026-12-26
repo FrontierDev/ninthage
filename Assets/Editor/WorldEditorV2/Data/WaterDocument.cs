@@ -4,12 +4,13 @@ using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
-    /// <summary>What a water body is. Oceans and marshes will be added here.</summary>
-    internal enum WaterKind { Lake = 0, River = 1 }
+    /// <summary>What a water body is. Oceans will be added here.</summary>
+    internal enum WaterKind { Lake = 0, River = 1, Marsh = 2 }
 
     /// <summary>
     /// One water body. A lake is a flat outline in world X/Z metres at one world height. A river is a list of nodes in flow order,
-    /// from which RiverCourse works out its course; it uses neither Level nor Outline.
+    /// from which RiverCourse works out its course; it uses neither Level nor Outline. A marsh is an outline that MarshBed prints
+    /// pools and wet ground into, wherever the ground lies; it does not use Level.
     /// </summary>
     [Serializable]
     internal sealed class WaterBody
@@ -18,7 +19,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float MAX_EROSION_RANGE = 64f;
         internal const float DEFAULT_EROSION_HEIGHT = 2f;
         internal const float DEFAULT_EROSION_RANGE = 10f;
-        internal const float MIN_WATER = 0.25f, MAX_WATER = 4f, MAX_PLAIN = 3f;
+        internal const float MIN_WATER = 0.25f, MAX_WATER = 4f, MAX_PLAIN = 3f, MAX_CUT_BACK = 5f, MAX_POOLS = 2f;
         internal const float DEFAULT_BOULDERS = 1f, MAX_BOULDERS = 2f;
 
         public int ID;
@@ -36,9 +37,9 @@ namespace Game.Editor.WorldEditorV2.Data
         public List<Vector2> Outline = new();
         /// <summary>A river's nodes, from where it rises to where it ends.</summary>
         public List<RiverNode> Nodes = new();
-        /// <summary>ID of the lake a river flows out of, or 0.</summary>
+        /// <summary>ID of the lake or marsh a river flows out of, or 0.</summary>
         public int FromID;
-        /// <summary>ID of the lake or river a river flows into, or 0. A river that ends below sea level needs none.</summary>
+        /// <summary>ID of the lake, river or marsh a river flows into, or 0. A river that ends below sea level needs none.</summary>
         public int IntoID;
         /// <summary>0..1: how far a river swings from side to side on flat ground.</summary>
         public float Meander = 0.6f;
@@ -48,6 +49,12 @@ namespace Game.Editor.WorldEditorV2.Data
         public float Plain = 1f;
         /// <summary>How many boulders a river has. 1 is what its slope and rock call for.</summary>
         public float Boulders = DEFAULT_BOULDERS;
+        /// <summary>How far a river's waterfalls have worn their way back upstream. 1 is what its water and rock call for; 0 leaves them where the ground drops.</summary>
+        public float CutBack = 1f;
+        /// <summary>How much of a marsh is open water. 1 is what the biome and the slope call for; 0 is wet ground only.</summary>
+        public float Pools = 1f;
+        /// <summary>What MarshBed.Survey found for a marsh: metres from one pool down to the next, and the share of flat ground that is open water, 0..1.</summary>
+        public float Step, Open;
         /// <summary>What RiverCourse made of the nodes. Kept with the river, so tiles built at different times still match.</summary>
         public List<RiverPoint> Course = new();
 
@@ -130,6 +137,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 RiverBed.Fill(this, level, owner, rush, reach, high, index, side, originX, originZ, bodies);
                 return;
             }
+            if (Kind == WaterKind.Marsh) return;   // its pools have no shores: MarshBed made their banks
             var bounds = Bounds();
             if (bounds.xMax < originX || bounds.xMin > originX + side - 1 || bounds.yMax < originZ || bounds.yMin > originZ + side - 1) return;
             int first = Math.Max(0, Mathf.CeilToInt(bounds.yMin - originZ)), last = Math.Min(side - 1, Mathf.FloorToInt(bounds.yMax - originZ));
@@ -168,7 +176,7 @@ namespace Game.Editor.WorldEditorV2.Data
     [Serializable]
     internal sealed class WaterDocument
     {
-        internal const int FORMAT = 5;
+        internal const int FORMAT = 7;
         internal const int MAX_BODIES = 64;
         internal const int MIN_VERTICES = 3;
         internal const int MAX_VERTICES = 256;
@@ -208,6 +216,16 @@ namespace Game.Editor.WorldEditorV2.Data
             body.Outline.Add(centre + new Vector2(-halfSize, halfSize));
             body.Outline.Add(centre + new Vector2(halfSize, halfSize));
             body.Outline.Add(centre + new Vector2(halfSize, -halfSize));
+            Bodies.Add(body);
+            Version++;
+            return body;
+        }
+
+        /// <summary>Adds a marsh with this outline; null when MAX_BODIES is reached.</summary>
+        internal WaterBody AddMarsh(string name, List<Vector2> outline)
+        {
+            if (Bodies.Count >= MAX_BODIES) return null;
+            var body = new WaterBody { ID = NextID++, Name = CleanName(name), Kind = WaterKind.Marsh, Outline = outline };
             Bodies.Add(body);
             Version++;
             return body;

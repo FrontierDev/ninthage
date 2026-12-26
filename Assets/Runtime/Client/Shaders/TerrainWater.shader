@@ -7,6 +7,7 @@ Shader "Ninth Age/Water"
     // The waves, foam and caustics are in WaterSurface.hlsl.
     // Rivers are strips in the same mesh: UV2 = seconds travelled, metres left of the middle, white water, how far it has become the
     // water it joins (it fades out over that); UV3 = flow in world X/Z (metres per second), half the width, depth. Both are 0 for lakes.
+    // Pools in marshes have UV2.z = 1 and nothing else: still water stained brown by peat.
     // Weather sets how hard the wind blows, for all water at once, with the global vector _NAWind: x = strength (0 calm,
     // 0.5 a fresh breeze, 1 a storm), y = 1. While nothing sets it, the material's _WindStrength is used.
     Properties
@@ -31,6 +32,10 @@ Shader "Ninth Age/Water"
         _RiverClarity("River Clarity (share of Clarity)", Range(0.1, 1)) = 0.45
         _Rapids("White Water", Range(0, 2)) = 1
         _Bubbles("Bubbles under White Water (higher = harder to see through)", Range(0, 4)) = 1.4
+
+        [Header(Marshes)]
+        _Peat("Marsh Water Colour", Color) = (0.05, 0.034, 0.014, 1)
+        _PeatStain("Marsh Water Stain (higher = harder to see through)", Range(0, 3)) = 1
 
         [Header(Reflection)]
         _SceneMirror("Reflect Nearby Scene", Range(0, 1)) = 1
@@ -87,6 +92,8 @@ Shader "Ninth Age/Water"
                 half4 _Scatter;
                 float4 _Absorption;
                 half4 _FoamTint;
+                half4 _Peat;
+                float _PeatStain;
                 float _Clarity;
                 float _Refraction;
                 float _Caustics;
@@ -205,6 +212,7 @@ Shader "Ninth Age/Water"
                 float distance = length(toWater);
                 float3 view = toWater / distance;
                 bool river = input.current.z > 0.0;
+                float peat = river ? 0.0 : saturate(input.flow.z);
                 float still = river ? input.flow.w : 1.0;   // 1 = lake water, 0 = river
                 float calm = river ? saturate(input.current.w) : 1.0;   // how far a river has taken on the look of the lake it is near
                 float white = river ? saturate(input.flow.z * _Rapids) * (1.0 - still) : 0.0;
@@ -222,7 +230,7 @@ Shader "Ninth Age/Water"
                 // Waves, calmer over the shallows. The baked map is smooth where the scene behind is not.
                 float shelf = SAMPLE_TEXTURE2D(_DepthMap, sampler_DepthMap, input.uv).r * MAX_DEPTH;
                 // The wind needs room to raise waves: a stream has hardly any.
-                float chop = _Chop * lerp(saturate(0.1 + input.current.z / 30.0), 1.0, max(still, 0.6 * calm)) * lerp(0.6, 1.0, saturate(shelf / 1.5));
+                float chop = _Chop * lerp(saturate(0.1 + input.current.z / 30.0), 1.0, max(still, 0.6 * calm)) * lerp(0.6, 1.0, saturate(shelf / 1.5)) * lerp(1.0, 0.12, peat);
                 float2 heading = normalize(view.xz + 1e-5);
                 WaterRipples waves = WaterWaves(local, t, wind, force, chop, _WindSpeed, heading, pixel, mu);
                 // A pixel's size in the pattern the river carries. Seen from low down it is much longer than it is wide, and lines thinner
@@ -246,7 +254,7 @@ Shader "Ninth Age/Water"
                 float bedDepth = SceneDepthAt(bedUV);
                 if (bedDepth > eyeDepth) path = (bedDepth - eyeDepth) * distance / eyeDepth;
                 else bedUV = screenUV;
-                float depth = path * mu - _Lap * still * saturate(0.5 - waves.height / 0.12);   // the waterline moves with the long waves
+                float depth = path * mu - _Lap * still * (1.0 - peat) * saturate(0.5 - waves.height / 0.12);   // the waterline moves with the long waves
                 clip(depth);
 
                 Light sun = GetMainLight(TransformWorldToShadowCoord(input.positionWS), input.positionWS, half4(1.0, 1.0, 1.0, 1.0));
@@ -277,7 +285,7 @@ Shader "Ninth Age/Water"
                 // Light from the water itself: the body colour, brighter through a crest that stands against the sun.
                 float against = saturate(dot(view, sun.direction));
                 against *= against;
-                half3 body = _Scatter.rgb * (light + 0.55 * smoothstep(0.02, 0.12, waves.height) * against * against * sunlight);
+                half3 body = lerp(_Scatter.rgb, _Peat.rgb, peat) * (light + 0.55 * smoothstep(0.02, 0.12, waves.height) * against * against * sunlight);
 
                 // Bubbles under white water scatter light before it can sink: hardly any in shallow water, more the deeper it is.
                 float fall = river ? smoothstep(0.93, 0.7, up.y) * (1.0 - still) : 0.0;
@@ -294,7 +302,9 @@ Shader "Ninth Age/Water"
                     float direct = _Caustics * min(force.y, 1.0) * (1.0 - air) * (1.0 - 0.85 * saturate(2.5 * white)) * smoothstep(0.0, 0.28, sun.direction.y) * sunlight.g / max(light.g, 1e-3);
                     bed *= max(0.0, 1.0 + direct * (WaterCaustic(bedLocal, t, wind, _WindSpeed, depth, footprint) - 1.0));
                 }
-                half3 left = exp(-_Absorption.rgb / (_Clarity * lerp(_RiverClarity, 1.0, max(calm, 0.8 * saturate(2.0 * white)))) * (path + 0.54 * depth) - _Bubbles * air * path);
+                half3 loss = _Absorption.rgb / (_Clarity * lerp(_RiverClarity, 1.0, max(calm, 0.8 * saturate(2.0 * white))));
+                loss = lerp(loss, float3(1.1, 2.0, 3.6) * _PeatStain, peat);   // peat takes the blue out first
+                half3 left = exp(-loss * (path + 0.54 * depth) - _Bubbles * air * path);
                 half3 through = lerp(body, bed, left);
 
                 // The mirror: the scene where the ray finds it, otherwise the sky or a reflection probe.
@@ -322,7 +332,7 @@ Shader "Ninth Age/Water"
 
                 // Foam where the water thins out at the shore and round stones.
                 float wash = 1.0 - smoothstep(0.0, _FoamReach * (0.7 + 0.6 * saturate(0.5 + waves.height / 0.12)), depth);
-                float foam = WaterFoam(local - waves.slope * 0.6 - wind * (t * _WindSpeed * 0.05), wash * _ShoreFoam * lerp(0.4, 1.0, force.y) * lerp(0.25 + 0.75 * saturate(2.0 * white), 1.0, calm), footprint);
+                float foam = WaterFoam(local - waves.slope * 0.6 - wind * (t * _WindSpeed * 0.05), wash * _ShoreFoam * (1.0 - peat) * lerp(0.4, 1.0, force.y) * lerp(0.25 + 0.75 * saturate(2.0 * white), 1.0, calm), footprint);
                 // A river ends at its own ragged edge, not where its mesh does: nothing past it hangs over lower ground.
                 float side = 1.0, blend = 1.0 - still;
                 if (river)

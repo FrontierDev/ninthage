@@ -7,7 +7,7 @@
 float4 _NAWorldOffset;   // the floating origin, set by the renderer
 
 Texture2D<float4> _Heightmap;
-Texture2D<float4> _NATileCover;     // Auto-Paint cover map: R grass density, one texel per metre from the tile corner
+Texture2D<float4> _NATileCover;     // Auto-Paint cover map: R grass density, A share of tall sedge, one texel per metre from the tile corner
 Texture2D<float4> _Holes;
 SamplerState sampler_linear_clamp;
 AppendStructuredBuffer<GrassBlade> _Blades;
@@ -41,15 +41,18 @@ float2 TexelCentredUV(float2 uv, float2 dimensions)
     return (uv * (dimensions - 1.0) + 0.5) / dimensions;
 }
 
-// Grass density at a terrain-local position, bilinear between cover texels. Texel (i, j) sits at terrain-local metre (i, j).
-float GrassDensityAt(float2 localXZ)
+#define SEDGE_HEIGHT 1.9   // times the height of grass
+#define SEDGE_WIDTH 1.25
+
+// Grass density (x) and share of tall sedge (y) at a terrain-local position, bilinear between cover texels. Texel (i, j) sits at terrain-local metre (i, j).
+float2 GrassDensityAt(float2 localXZ)
 {
     uint width, height;
     _NATileCover.GetDimensions(width, height);
     float2 size = float2(width, height);
     float2 offset = _TerrainOrigin.xz + _NAWorldOffset.xz;   // terrain-local to absolute
     float2 t = clamp(NAControlWarpedXZ(localXZ + offset) - offset, 0.0, size - 1.0);
-    return saturate(_NATileCover.SampleLevel(sampler_linear_clamp, (t + 0.5) / size, 0).r);
+    return saturate(_NATileCover.SampleLevel(sampler_linear_clamp, (t + 0.5) / size, 0).ra);
 }
 
 bool GrassRootInsideFrustum(float3 positionWS)
@@ -89,8 +92,8 @@ void GenerateGrassByLayer(uint3 id : SV_DispatchThreadID)
 
     float2 uv = localXZ / _TerrainSize.xz;
 
-    float density = GrassDensityAt(localXZ);
-    if (GrassRandom(seed, 3u) >= density)
+    float2 density = GrassDensityAt(localXZ);
+    if (GrassRandom(seed, 3u) >= density.x)
         return;
 
     uint holesWidth, holesHeight;
@@ -121,9 +124,9 @@ void GenerateGrassByLayer(uint3 id : SV_DispatchThreadID)
 
     GrassBlade blade;
     blade.rootHeight = float4(root, lerp(
-        _GrassHeightWidth.x, _GrassHeightWidth.y, GrassRandom(seed, 5u)));
+        _GrassHeightWidth.x, _GrassHeightWidth.y, GrassRandom(seed, 5u)) * lerp(1.0, SEDGE_HEIGHT, density.y));
     blade.shape = float4(
-        lerp(_GrassHeightWidth.z, _GrassHeightWidth.w, GrassRandom(seed, 6u)),
+        lerp(_GrassHeightWidth.z, _GrassHeightWidth.w, GrassRandom(seed, 6u)) * lerp(1.0, SEDGE_WIDTH, density.y),
         c, s, lerp(_GrassLean.x, _GrassLean.y, GrassRandom(seed, 7u)));
     _Blades.Append(blade);
 }

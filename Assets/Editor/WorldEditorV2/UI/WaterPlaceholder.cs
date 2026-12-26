@@ -77,6 +77,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (document != null)
                 foreach (var body in document.Bodies)
                 {
+                    if (body.Kind == WaterKind.Marsh) continue;   // its pools are only known once it is printed
                     var baked = applied?.Find(body.ID);
                     if (body.Kind == WaterKind.River)
                     {

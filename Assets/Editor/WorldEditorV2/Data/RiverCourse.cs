@@ -13,6 +13,8 @@ namespace Game.Editor.WorldEditorV2.Data
     {
         /// <summary>World X and Z.</summary>
         public Vector2 Position;
+        /// <summary>The drops below this node, down to the next such node, are gathered into one waterfall here, with a gorge below it.</summary>
+        public bool Waterfall;
     }
 
     /// <summary>What rivers do in one biome. The Water Editor edits it; RiverWorld fills in a biome that has none.</summary>
@@ -80,6 +82,8 @@ namespace Game.Editor.WorldEditorV2.Data
         public float Hard, Blocks;
         /// <summary>Square kilometres of land that drain into the river above here.</summary>
         public float Area;
+        /// <summary>0 open valley .. 1 a gorge with sheer walls, freshly cut by the waterfall at its head.</summary>
+        public float Gorge;
     }
 
     /// <summary>A river's course: the limits and small sums that everything reading or making one shares. RiverCourse_Solver works it out.</summary>

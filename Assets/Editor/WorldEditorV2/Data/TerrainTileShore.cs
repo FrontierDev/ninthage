@@ -10,13 +10,16 @@ namespace Game.Editor.WorldEditorV2.Data
     /// (j, k) at the terrain sample of the same index. Shore Heights (RGFloat): R the height before water shaped it, G the
     /// height the shaping wrote, both as the terrain stores them (0..1). Shaping always starts from R, so applying water again
     /// never erodes twice and moving a lake puts the old shore back. Shore Map (RGBAFloat), read by Auto-Paint: R the water
-    /// surface in world metres, G edge, B exposure, A soil (WaterShore.Result). A tile away from water has neither.
+    /// surface in world metres, G edge, B exposure, A soil (WaterShore.Result). In a marsh R is the water in the ground, open water where
+    /// the ground is lower, and A is MARSH plus how far the ground has turned into marsh, 0..1. A tile away from water has neither.
     /// </summary>
     internal static class TerrainTileShore
     {
         internal const string HEIGHTS_NAME = "Shore Heights", MAP_NAME = "Shore Map";
         private const int R = TerrainChunkExport.HEIGHTMAP_RESOLUTION;
         private const int CHUNK = TerrainChunkExport.CHUNK_METRES;
+        private const float MARSH = 2f;           // TerrainRules.hlsl uses the same number
+        private const float MARSH_SHORE = 0.15f;  // share of a shore's reach that keeps its own look inside a marsh
         private const float SAME = 1e-6f;   // stored heights closer than this are the same 16-bit value
 
         /// <summary>What one tile's shaping changed. Samples are R x R, row = Z.</summary>
@@ -64,6 +67,26 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static Texture2D Map(TerrainData data) => Find(data, MAP_NAME);
 
         /// <summary>
+        /// The world Y of the open water in the marshes of a tile, R x R, row = Z, or null when there is none;
+        /// MarshBed.NO_POOL where the ground is dry. <paramref name="baseY"/> is the Terrain object's world Y.
+        /// </summary>
+        internal static float[] Pools(TerrainData data, float baseY)
+        {
+            var map = Map(data);
+            if (map == null) return null;
+            var pixels = map.GetPixelData<float>(0);
+            var heights = data.GetHeights(0, 0, R, R);
+            float[] pools = null;
+            for (var i = 0; i < R * R; i++)
+            {
+                if (pixels[i * 4 + 3] < MARSH || pixels[i * 4] <= baseY + heights[i / R, i % R] * data.size.y) continue;
+                if (pools == null) Array.Fill(pools = new float[R * R], MarshBed.NO_POOL);
+                pools[i] = pixels[i * 4];
+            }
+            return pools;
+        }
+
+        /// <summary>
         /// Shapes tile (x, z) from its heights before water and its neighbours', and writes its heights and shore maps.
         /// <paramref name="before"/> returns a tile's heights before water, or null where no tile was exported.
         /// </summary>
@@ -72,21 +95,46 @@ namespace Game.Editor.WorldEditorV2.Data
             var range = data.size.y;
             var own = before(x, z);
             const int REACH = WaterShore.REACH, SIDE = R + 2 * REACH;
-            var field = new float[SIDE * SIDE];
-            for (var a = 0; a < SIDE; a++)
-                for (var b = 0; b < SIDE; b++)
-                {
-                    int v = a - REACH, u = b - REACH;
-                    int dz = v < 0 ? -1 : v >= R ? 1 : 0, dx = u < 0 ? -1 : u >= R ? 1 : 0;
-                    var source = dx == 0 && dz == 0 ? own : before(x + dx, z + dz);
-                    // Beyond the exported tiles: repeat this tile's nearest sample.
-                    var height = source != null ? source[v - dz * CHUNK, u - dx * CHUNK] : own[Math.Clamp(v, 0, R - 1), Math.Clamp(u, 0, R - 1)];
-                    field[a * SIDE + b] = baseY + height * range;
-                }
-            // Rivers cut their channels and flood plains first; then every shore is shaped alike.
+            // The heights of the tile and reach metres around it.
+            float[] Field(int reach)
+            {
+                var side = R + 2 * reach;
+                var heights = new float[side * side];
+                for (var a = 0; a < side; a++)
+                    for (var b = 0; b < side; b++)
+                    {
+                        int v = a - reach, u = b - reach;
+                        int dz = v < 0 ? -1 : v >= R ? 1 : 0, dx = u < 0 ? -1 : u >= R ? 1 : 0;
+                        var source = dx == 0 && dz == 0 ? own : before(x + dx, z + dz);
+                        // Beyond the exported tiles: repeat this tile's nearest sample.
+                        var height = source != null ? source[v - dz * CHUNK, u - dx * CHUNK] : own[Math.Clamp(v, 0, R - 1), Math.Clamp(u, 0, R - 1)];
+                        heights[a * side + b] = baseY + height * range;
+                    }
+                return heights;
+            }
+            var field = Field(REACH);
+            // Rivers cut their channels and flood plains first, and marshes are laid around them; then every shore is shaped alike.
             int originX = x * CHUNK - CHUNK / 2 - REACH, originZ = z * CHUNK - CHUNK / 2 - REACH;
-            var carved = RiverBed.Carve(field, SIDE, originX, originZ, bodies);
-            var shore = WaterShore.Shape(carved, SIDE, originX, originZ, bodies);
+            const int WIDE = MarshBed.REACH, WIDE_SIDE = SIDE + 2 * WIDE;
+            var marsh = MarshBed.Near(bodies, SIDE, originX, originZ)
+                ? MarshBed.Print(RiverBed.Carve(Field(REACH + WIDE), WIDE_SIDE, originX - WIDE, originZ - WIDE, bodies), WIDE_SIDE, originX - WIDE, originZ - WIDE, bodies)
+                : null;
+            var laid = marsh != null ? marsh.Ground : RiverBed.Carve(field, SIDE, originX, originZ, bodies);
+            var shore = WaterShore.Shape(laid, SIDE, originX, originZ, bodies);
+            if (marsh != null)
+            {
+                shore ??= WaterShore.None(laid, SIDE);
+                for (var i = 0; i < R * R; i++)
+                {
+                    var wide = (i / R + REACH) * SIDE + i % R + REACH;
+                    var share = marsh.Share[wide];
+                    if (share <= 0f || shore.Edge[i] < Mathf.Lerp(1f, MARSH_SHORE, share)) continue;
+                    // A shore cut through a pool drains it.
+                    shore.Level[i] = shore.Ground[i] < laid[wide] - 0.05f ? Mathf.Min(marsh.Level[wide], shore.Ground[i] - 0.1f) : marsh.Level[wide];
+                    shore.Edge[i] = 0.5f;
+                    shore.Soil[i] = MARSH + share;
+                }
+            }
 
             var change = new Change { Shaped = new bool[R * R], Painted = new bool[R * R] };
             var oldHeights = Find(data, HEIGHTS_NAME);

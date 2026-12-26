@@ -13,7 +13,8 @@ namespace Game.Editor.WorldEditorV2.UI
     {
         private const float LIFT = 0.3f;          // metres above the ground
         private const int EDGE_STEPS = 32;        // pieces a tile edge is drawn in
-        private const float BRAIDED = 0.3f;       // Braid from which a river counts as braided
+        private const float BRAIDED = 0.3f;       // Braid from which a river counts as braided,
+        private const float GORGE = 0.3f;         // and Gorge from which it runs in one
         private static readonly Color BankColour = new(1f, 0.42f, 0.05f, 1f);
         private static readonly Color TileColour = new(1f, 1f, 1f, 0.35f);
         private static readonly Color MissingColour = new(1f, 0.15f, 0.1f, 0.9f);
@@ -39,7 +40,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _left = new Vector3[count];
             _right = new Vector3[count];
             var middle = new Vector3[count];
-            float length = 0f, braided = 0f, narrowest = float.PositiveInfinity, widest = 0f;
+            float length = 0f, braided = 0f, gorge = 0f, narrowest = float.PositiveInfinity, widest = 0f;
             for (var i = 0; i < count; i++)
             {
                 var point = _course[i];
@@ -54,6 +55,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 length += step;
                 _metres[(int)point.Reach] += step;
                 if (point.Braid > BRAIDED) braided += step;
+                if (point.Gorge > GORGE) gorge += step;
             }
             for (var i = 0; i + 1 < count;)
             {
@@ -86,6 +88,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (count < 2) { Summary = "No course yet."; return; }
             Summary = $"{(length < 1000f ? $"{length:0} m" : $"{length / 1000f:0.0} km")} long, {narrowest:0.#} to {widest:0.#} m wide, drops {_course[0].Level - _course[^1].Level:0} m, {_course[^1].Area:0.#} km² drain into it"
                 + (braided >= 1f ? $", {braided:0} m of braided channels" : "")
+                + (gorge >= 1f ? $", {gorge:0} m of gorge" : "")
                 + (_metres[(int)RiverReach.Rapids] >= 1f ? $", {_metres[(int)RiverReach.Rapids]:0} m of rapids" : "")
                 + (_metres[(int)RiverReach.Cascade] >= 1f ? $", {_metres[(int)RiverReach.Cascade]:0} m of cascades" : "")
                 + (_falls.Count > 0 ? $", {_falls.Count} waterfall{(_falls.Count > 1 ? "s" : "")}" : "") + ".";

@@ -5,14 +5,14 @@ using UnityEngine;
 namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>
-    /// Water for one exported tile: the lakes and rivers cut to the tile square as one mesh in the Terrain object's local space, and a depth
+    /// Water for one exported tile: the lakes, marsh pools and rivers cut to the tile square as one mesh in the Terrain object's local space, and a depth
     /// map (R8, DEPTH_SIDE square over the tile) of how far each lake's surface is above the ground. Rivers are drawn after the lakes, and a
     /// river after the one it runs into, so each fades out over the water it joins.
     /// Depends only on the bodies, the tile and the ground heights, so a re-bake gives the same result.
     /// </summary>
     internal static class TerrainTileWater
     {
-        internal const int VERSION = 6;
+        internal const int VERSION = 7;
         internal const int DEPTH_SIDE = 128;       // depth map texels per tile side
         internal const float MAX_DEPTH = 16f;      // metres stored as 255; the water shader uses the same number
         private const float LIP_TRIM = 0.3f;       // metres a fall's water ends nearer the middle than a river's: no bank covers its edge
@@ -26,8 +26,8 @@ namespace Game.Editor.WorldEditorV2.Data
             internal Vector3[] Vertices;   // terrain-local metres
             internal Vector2[] Uvs;        // tile-local 0..1
             internal Vector3[] Normals;
-            internal Vector4[] Flows;      // rivers: seconds the water has travelled, metres left of the middle, white water 0..1, 1 - Fade; lakes: 0
-            internal Vector4[] Currents;   // rivers: the way it flows in world X and Z times its metres per second, half the width, how much it looks like the lake it is near 0..1; lakes: 0
+            internal Vector4[] Flows;      // rivers: seconds the water has travelled, metres left of the middle, white water 0..1, 1 - Fade; lakes: 0; marsh pools: 0, 0, 1, 0
+            internal Vector4[] Currents;   // rivers: the way it flows in world X and Z times its metres per second, half the width, how much it looks like the lake it is near 0..1; lakes and marsh pools: 0
             internal Vector2[] Winds;      // the wind of the lake each vertex belongs to; one value per lake, so its waves meet at tile edges
             internal int[] Triangles;      // clockwise seen from above (front faces up)
             internal byte[] Depth;         // DEPTH_SIDE * DEPTH_SIDE, row = Z, column = X
@@ -36,9 +36,9 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>
         /// Bakes tile (<paramref name="chunkX"/>, <paramref name="chunkZ"/>). <paramref name="originY"/> is the Terrain object's world Y;
         /// <paramref name="ground"/> returns the world Y of the ground at a world X, Z. Returns null when no water touches the tile.
-        /// Bodies whose outline is not simple are skipped; the caller reports them.
+        /// Bodies whose outline is not simple are skipped; the caller reports them. <paramref name="pools"/> is TerrainTileShore.Pools.
         /// </summary>
-        internal static Result Build(IReadOnlyList<WaterBody> bodies, int chunkX, int chunkZ, float originY, Func<float, float, float> ground)
+        internal static Result Build(IReadOnlyList<WaterBody> bodies, int chunkX, int chunkZ, float originY, Func<float, float, float> ground, float[] pools = null)
         {
             const float SIZE = TerrainChunkExport.CHUNK_METRES;
             float minX = (chunkX - 0.5f) * SIZE, minZ = (chunkZ - 0.5f) * SIZE, maxX = minX + SIZE, maxZ = minZ + SIZE;
@@ -54,7 +54,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
             foreach (var body in bodies)
             {
-                if (body.Kind == WaterKind.River) continue;
+                if (body.Kind != WaterKind.Lake) continue;
                 var bounds = body.Bounds();
                 if (bounds.xMax <= minX || bounds.xMin >= maxX || bounds.yMax <= minZ || bounds.yMin >= maxZ) continue;
                 var fan = WaterGeometry.Triangulate(body.Outline);
@@ -84,6 +84,27 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                 }
                 if (triangles.Count > before) used.Add(body);
+            }
+            if (pools != null)
+            {
+                var wind = Vector2.zero;
+                foreach (var body in bodies)
+                    if (body.Kind == WaterKind.Marsh && body.Bounds().Overlaps(Rect.MinMaxRect(minX, minZ, maxX, maxZ))) wind = body.Wind;
+                foreach (var (area, level) in Sheets(pools))
+                {
+                    var first = vertices.Count;
+                    for (var corner = 0; corner < 4; corner++)
+                    {
+                        var point = new Vector2(corner is 1 or 2 ? area.xMax : area.xMin, corner >= 2 ? area.yMax : area.yMin);
+                        vertices.Add(new Vector3(point.x, level - originY, point.y));
+                        uvs.Add(point / SIZE);
+                        winds.Add(wind);
+                        normals.Add(Vector3.up);
+                        flows.Add(new Vector4(0f, 0f, 1f, 0f));
+                        currents.Add(Vector4.zero);
+                    }
+                    foreach (var corner in new[] { 0, 2, 1, 0, 3, 2 }) triangles.Add(first + corner);
+                }
             }
             foreach (var river in InDrawOrder(bodies))
                 foreach (var (a, b, c) in Ribbon(river, RiverBed.Joined(river, bodies), minX, minZ, maxX, maxZ))
@@ -123,6 +144,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var x = minX + (i + 0.5f) / DEPTH_SIDE * SIZE;
                     var point = new Vector2(x, z);
+                    if (pools != null)
+                    {
+                        // The pools are kept at the same 1 m samples as the ground.
+                        var level = pools[Mathf.RoundToInt(z - minZ) * ((int)SIZE + 1) + Mathf.RoundToInt(x - minX)];
+                        if (level > MarshBed.NO_POOL) depth[j * DEPTH_SIDE + i] = (byte)Mathf.RoundToInt(Mathf.Clamp(level - ground(x, z), 0f, MAX_DEPTH) / MAX_DEPTH * 255f);
+                    }
                     foreach (var body in used)
                     {
                         if (!WaterGeometry.Contains(body.Outline, point)) continue;
@@ -137,6 +164,34 @@ namespace Game.Editor.WorldEditorV2.Data
                 Vertices = vertices.ToArray(), Uvs = uvs.ToArray(), Winds = winds.ToArray(), Normals = normals.ToArray(), Flows = flows.ToArray(),
                 Currents = currents.ToArray(), Triangles = triangles.ToArray(), Depth = depth
             };
+        }
+
+        // The pools of a tile as level rectangles in tile metres: every 1 m square of ground with a wet corner, joined up along X and
+        // then along Z. The ground around a pool hides what runs past its waterline.
+        private static IEnumerable<(Rect Area, float Level)> Sheets(float[] pools)
+        {
+            const int CELLS = TerrainChunkExport.CHUNK_METRES, SIDE = CELLS + 1;
+            var open = new Dictionary<(int From, int To, float Level), int>();   // strips of the row before, and the row each began in
+            for (var z = 0; z <= CELLS; z++)
+            {
+                var row = new Dictionary<(int, int, float), int>();
+                for (var x = 0; x < CELLS && z < CELLS;)
+                {
+                    var level = Cell(x, z);
+                    var from = x++;
+                    if (level <= MarshBed.NO_POOL) continue;
+                    while (x < CELLS && Cell(x, z) == level) x++;
+                    var strip = (from, x, level);
+                    row[strip] = open.Remove(strip, out var began) ? began : z;
+                }
+                foreach (var ((from, to, level), began) in open) yield return (Rect.MinMaxRect(from, began, to, z), level);
+                open = row;
+            }
+            float Cell(int x, int z)
+            {
+                var i = z * SIDE + x;
+                return Mathf.Max(Mathf.Max(pools[i], pools[i + 1]), Mathf.Max(pools[i + SIDE], pools[i + SIDE + 1]));
+            }
         }
 
         private struct Corner

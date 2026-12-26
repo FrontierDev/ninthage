@@ -82,6 +82,15 @@ static const float NA_RULE_STONE_COVER[NA_RULE_SLOTS] = { 0.0, 1.0, 0.008, 0.35,
 #define NA_RULE_SHORE_WET_NONE 0.45          // and where the ground is dry
 #define NA_RULE_SHORE_WET_FROM 0.15          // share of the shore's reach where wet ground starts drying whatever its height
 #define NA_RULE_SHORE_WET_TO 0.4             // and where it is dry
+// Marshes (TerrainTileShore writes them into the shore map: soil from NA_RULE_MARSH up). Pools and the hollows beside them are mud,
+// everything that stands out of the water is green, with bare peat here and there.
+#define NA_RULE_MARSH 2.0                    // must equal TerrainTileShore.MARSH
+#define NA_RULE_MARSH_MUD_FULL -0.16         // metres above the pools' water where the ground is all mud
+#define NA_RULE_MARSH_MUD_NONE 0.07          // and where it is all green
+#define NA_RULE_MARSH_PEAT 0.55              // share of bare earth in the barest patches
+#define NA_RULE_MARSH_DAMP_NONE 0.55         // metres above the water where marsh ground is only damp
+#define NA_RULE_MARSH_SEDGE_FROM -0.3        // metres above the water where sedge and reeds start: they stand in the edges of pools
+#define NA_RULE_MARSH_SEDGE_FULL 0.0
 #define NA_RULE_SHORE_COVERS 0xE8u           // the Dirt, Sand, Gravel and Mud slots
 
 struct NATerrainRuleFields
@@ -98,6 +107,7 @@ struct NATerrainRuleFields
     float shoreAbove;    // metres above the water surface, below 0 under it
     float shoreExposure; // 0 sheltered cove or narrow stream .. 1 headland
     float shoreSoil;     // 1 = soil banks, 0 = rock
+    float marsh;         // 0 none .. 1 all marsh; shoreAbove is then the height above the water in its pools
 };
 struct NATerrainRuleIDs    { uint region; uint rockLow; uint rockHigh; float boundaryHeight; bool hasBoundary; };
 struct NATerrainRuleResult
@@ -126,6 +136,7 @@ NATerrainRuleFields NADecodeRuleFields(float4 rgba)
     f.shoreAbove = 1000.0;
     f.shoreExposure = 0.0;
     f.shoreSoil = 0.0;
+    f.marsh = 0.0;
     return f;
 }
 
@@ -143,8 +154,10 @@ void NAApplyRuleForm(inout NATerrainRuleFields f, float4 form)
 void NAApplyRuleShore(inout NATerrainRuleFields f, float4 shore, float height)
 {
     if (shore.g >= 1.0) return;   // away from water
-    f.shoreEdge = shore.g;
     f.shoreAbove = height - shore.r;
+    f.marsh = saturate(shore.a - NA_RULE_MARSH);
+    if (shore.a >= NA_RULE_MARSH) return;   // a marsh, not a shore
+    f.shoreEdge = shore.g;
     f.shoreExposure = shore.b;
     f.shoreSoil = shore.a;
 }
@@ -212,6 +225,11 @@ float NARuleShoreRagged(float2 positionXZ)
 // How wet the ground is: 0 dry .. 0.5 wet at the waterline .. 1 under water. Stored in the weights map's alpha.
 float NARuleShoreWetness(NATerrainRuleFields f, float2 positionXZ)
 {
+    if (f.marsh > 0.0)
+    {
+        float over = f.shoreAbove + 0.12 * NARuleShoreRagged(positionXZ);
+        return f.marsh * (0.5 * lerp(1.0, 0.35, NARuleSS(0.0, NA_RULE_MARSH_DAMP_NONE, over)) + 0.5 * (1.0 - NARuleSS(-0.2, -0.03, f.shoreAbove)));
+    }
     if (f.shoreEdge >= 1.0) return 0.0;
     float above = f.shoreAbove + 0.25 * NARuleShoreRagged(positionXZ);
     // On flat ground the height alone would leave whole meadows wet, so it also ends some way from the water.
@@ -371,6 +389,19 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
     scores[8] = inland * snow;
     scores[9] = inland * ice;
     scores[mainSlot] += inland * saturate(1.0 - soilSum);   // the main cover takes what the other soil scores leave
+
+    if (f.marsh > 0.0)
+    {
+        float ragged = NARuleShoreRagged(positionWS.xz);
+        float wetMud = 1.0 - NARuleSS(NA_RULE_MARSH_MUD_FULL, NA_RULE_MARSH_MUD_NONE, f.shoreAbove + 0.1 * ragged);
+        float peat = NA_RULE_MARSH_PEAT * NARuleSS(0.62, 0.8, NARuleValueNoise(positionWS.xz / 11.0, 421u) + 0.25 * ragged);
+        float covered = cold * dry;   // snow lies on everything out of the water
+        for (uint m = 0; m < NA_RULE_SLOTS; m++) scores[m] *= 1.0 - f.marsh;
+        scores[7] += f.marsh * wetMud;
+        scores[2] += f.marsh * (1.0 - wetMud) * (1.0 - covered) * (1.0 - peat);
+        scores[3] += f.marsh * (1.0 - wetMud) * (1.0 - covered) * peat;
+        scores[8] += f.marsh * (1.0 - wetMud) * covered;
+    }
 
     uint filled = 0;
     for (uint slot = 0; slot < NA_RULE_SLOTS; slot++)
@@ -573,6 +604,14 @@ NATerrainRuleResult NAEvaluateRegionBlend(float3 position, float3 n, NATerrainRu
         }
     }
     return r;
+}
+
+// How thickly sedge and reeds grow in a marsh: in tussocks, and out into the edges of its pools. None where the biome has no grass.
+float NARuleSedge(NATerrainRuleResult r, NATerrainRuleFields f, float2 positionXZ)
+{
+    float clump = 0.6 * NARuleValueNoise(positionXZ / 2.3, 431u) + 0.4 * NARuleValueNoise(positionXZ / 7.0, 432u);
+    return NARuleSS(NA_RULE_MARSH_SEDGE_FROM, NA_RULE_MARSH_SEDGE_FULL, f.shoreAbove - 0.25 * (1.0 - clump))
+        * lerp(0.25, 1.0, NARuleSS(0.3, 0.6, clump)) * NARuleSS(0.02, 0.35, r.slotScores[2]);
 }
 
 // Grass and stone density (0..1) from a result's slot scores.

@@ -91,7 +91,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var report = new Report();
             // Rivers find their way over the ground as it is now. Running applied water again keeps the courses it has, so the
             // tiles run again still match the ones around them.
-            if (around == null && document.Bodies.Exists(body => body.Kind == WaterKind.River))
+            if (around == null && document.Bodies.Exists(body => body.Kind != WaterKind.Lake))
             {
                 var ground = WaterGround.Open() ?? throw new InvalidOperationException($"{TerrainChunkExport.MANIFEST_PATH} is missing: export the terrain first.");
                 EditorUtility.DisplayProgressBar("Applying water", "Finding the rivers' courses", 0f);
@@ -334,7 +334,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private static bool BuildWater(GameObject terrainObject, Terrain terrain, int x, int z, List<WaterBody> bodies, Material baseMaterial)
         {
             var originY = terrainObject.transform.position.y;
-            var result = TerrainTileWater.Build(bodies, x, z, originY, (wx, wz) => terrain.SampleHeight(new Vector3(wx, 0f, wz)) + originY);
+            var result = TerrainTileWater.Build(bodies, x, z, originY, (wx, wz) => terrain.SampleHeight(new Vector3(wx, 0f, wz)) + originY,
+                TerrainTileShore.Pools(terrain.terrainData, originY));
             var assetPath = AssetPath(x, z);
             var child = terrainObject.transform.Find(OBJECT_NAME);
 

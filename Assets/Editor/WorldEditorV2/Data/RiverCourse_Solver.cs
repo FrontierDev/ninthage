@@ -51,16 +51,29 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float CARRY_WIDTHS = 2f;       // river widths over which its rush and foam die away in still water
         private const float MOUTH_ROOM = 6f;            // metres, besides 4 widths, a river runs on into open water to fade out
         private const float BAR_CUT = 0.8f;             // share of what floods add to its depth by which a river lies lower in the ground
+        private const float RETREAT = 120f;             // metres a waterfall wears its way back where 2 square km drain into it and the rock is average,
+        private const float RETREAT_AREA = 0.5f;        // growing with the land drained to this power (waterfalls of the Roan Plateau: 0.54)
+        private const float RETREAT_HARD = 0.9f;        // and falling by e^-this in the hardest rock (Baynes and others, 2018: rock strength decides most)
+        private const float RETREAT_MIN = 8f, RETREAT_MAX = 600f;
+        private const float RETREAT_CATCH = 0.35f;      // share of its way within which it catches up with the next waterfall upstream, and the two become one
+        private const float GORGE_GRADE = 0.018f;       // how steeply the river runs in the gorge below it
+        private const float GORGE_DEEPEST = 30f;        // metres; a waterfall never grows taller, and one that is taller stays where it is
+        private const float GORGE_FROM = 1f, GORGE_FULL = 6f;   // metres cut down between which a valley becomes a gorge
+        private const float GORGE_AGED = 0.5f;          // how sheer its walls still are at its old end, where they have had longest to fall back
+        private const float GATHER_REACH = 400f;        // metres below a waterfall node whose drops it gathers
         private const float DEEP_CUT = 12f;             // metres; deeper cuts are reported
 
         /// <summary>
-        /// Works out every river of the document, those that others run into first, and stores each result in the body's Course.
+        /// Works out every river of the document, those that others run into first, and stores each result in the body's Course. Surveys
+        /// the marshes too.
         /// Returns what needs the user's attention, by body ID. <paramref name="sea"/> is the world Y of the sea, or NaN;
         /// <paramref name="drainage"/> is null where nothing is known about the land upstream, and
         /// <paramref name="site"/> is null where nothing is known about the land.
         /// </summary>
         internal static Dictionary<int, List<string>> SolveAll(WaterDocument document, Ground ground, float sea, Drainage drainage, Site site)
         {
+            foreach (var body in document.Bodies)
+                if (body.Kind == WaterKind.Marsh) MarshBed.Survey(body, ground, site);
             var problems = new Dictionary<int, List<string>>();
             var upstream = new Upstream(document, ground, drainage, site);
             var waiting = new List<WaterBody>();
@@ -84,8 +97,8 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         /// <summary>
-        /// Joins every river to the water its ends lie in: the lake its first node is in, and the lake or other river its last
-        /// node is in or beside.
+        /// Joins every river to the water its ends lie in: the lake or marsh its first node is in, and the lake, other river or marsh its
+        /// last node is in or beside.
         /// </summary>
         internal static void Link(WaterDocument document)
         {
@@ -94,6 +107,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 WaterBody highest = null;
                 foreach (var body in document.Bodies)
                     if (body.Kind == WaterKind.Lake && (highest == null || body.Level > highest.Level) && WaterGeometry.Contains(body.Outline, place)) highest = body;
+                // A marsh drains into the lake or river that lies in it, so those come first.
+                highest ??= document.Bodies.Find(body => body.Kind == WaterKind.Marsh && WaterGeometry.Contains(body.Outline, place));
                 return highest?.ID ?? 0;
             }
             bool RunsInto(WaterBody river, int id)
@@ -115,7 +130,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var end = river.Nodes[^1].Position;
                 var lake = LakeAt(end);
                 if (lake != river.FromID) river.IntoID = lake;
-                if (lake != 0) continue;
+                if (lake != 0 && document.Find(lake).Kind == WaterKind.Lake) continue;
                 var nearest = float.PositiveInfinity;
                 foreach (var other in document.Bodies)
                 {
@@ -136,6 +151,9 @@ namespace Game.Editor.WorldEditorV2.Data
             var stops = new List<Vector2>();
             foreach (var node in river.Nodes) stops.Add(node.Position);
             var ways = upstream.Ways(river);
+            // A river gathers in a marsh, or loses itself in one, on the marsh's own ground: there is no surface to meet.
+            bool rises = from != null && from.Kind == WaterKind.Marsh, seeps = into != null && into.Kind == WaterKind.Marsh;
+            if (rises) from = null;
             var joins = into != null && into.Kind == WaterKind.River && into.Course.Count > 1;
             if (joins)
             {
@@ -162,7 +180,7 @@ namespace Game.Editor.WorldEditorV2.Data
             course = Bends(course, river, sizes, stops, ground);
             // Carry on into open water, so the river has room to fade out however near the shore its end node is.
             var room = 4f * sizes[^1] + MOUTH_ROOM;
-            if (into != null && into.Kind != WaterKind.River) course.Extend(room, place => ground(place.x, place.y, out var height) && Within(into, place, height));
+            if (into != null && into.Kind == WaterKind.Lake) course.Extend(room, place => ground(place.x, place.y, out var height) && Within(into, place, height));
             else if (into == null && !float.IsNaN(sea)) course.Extend(room, place => !ground(place.x, place.y, out var height) || height < sea);
 
             land = new Land(course, river, upstream, stage);
@@ -196,7 +214,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     (last, endLevel, meets) = (i, into.Course[at].Level, true);
                 }
             }
-            else if (into != null && into.Kind != WaterKind.River)
+            else if (into != null && into.Kind == WaterKind.Lake)
             {
                 for (var i = first; i < n && !meets; i++)
                     if (Within(into, course[i], middle[i])) (last, endLevel, meets) = (i, into.Level, true);
@@ -206,7 +224,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var i = first; i < n && !meets; i++)
                     if (middle[i] < sea) (last, endLevel, meets) = (i, sea, true);
             if (!meets) sinks = true;
-            if (sinks && into == null) problems.Add("Its last node is on dry land: end it in a lake, a river or the sea.");
+            if (sinks && into == null) problems.Add("Its last node is on dry land: end it in a lake, a marsh, a river or the sea.");
             if (meets && startLevel < endLevel) problems.Add($"It would run uphill: it starts at {startLevel:0.0} m and ends at {endLevel:0.0} m. Reverse it.");
             else if (bed[last] > bed[first] + 1f && from == null) problems.Add($"It would run uphill: the ground at its end is {bed[last] - bed[first]:0} m higher than at its start. Reverse it.");
 
@@ -234,7 +252,8 @@ namespace Game.Editor.WorldEditorV2.Data
             if (middle[deepest] - level[deepest] > DEEP_CUT)
                 problems.Add($"It cuts {middle[deepest] - level[deepest]:0} m deep between node {course.NodeAt(deepest)} and node {course.NodeAt(deepest) + 1}: add a node to lead it around the high ground.");
 
-            return Shape(river, course, land, Room(course, widths, level, ground), widths, level, first, last, from != null, meets, joins);
+            var gorge = CutBack(river, course, land, level, first, last, meets, problems);
+            return Shape(river, course, land, Room(course, widths, level, ground), widths, level, gorge, first, last, from != null, meets, joins);
         }
 
         // Finds the cheapest way downhill between two places on a grid: climbing costs most, then running across a slope.
@@ -402,7 +421,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // Turns the falling water surface into pools, riffles, rapids, cascades and falls, and gives every point its width,
         // depth and speed.
-        private static List<RiverPoint> Shape(WaterBody river, Line line, Land land, float[] room, float[] widths, float[] level, int first, int last, bool leaves, bool meets, bool joins)
+        private static List<RiverPoint> Shape(WaterBody river, Line line, Land land, float[] room, float[] widths, float[] level, float[] gorge, int first, int last, bool leaves, bool meets, bool joins)
         {
             var n = line.Count;
             var falls = Falls(level, first, last);
@@ -444,9 +463,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     Position = line[i], Level = stepped[i], HalfWidth = 0.5f * width, Depth = depth + plunge, Bend = bend, White = white, Fade = 1f,
                     Speed = Speed(depth, slope),
-                    Plain = Mathf.Min(river.Plain * PLAIN_WIDTHS * full * Mathf.Exp(-HARD_PLAIN * land.Hard[i]), RiverBed.MAX_PLAIN) * (1f - SmoothStep(0.02f, 0.08f, slope)) * Mathf.Lerp(0.6f, 1f, TerrainTileDetail.Noise(i * SPACING / 45f, river.ID, 632u)),
+                    Plain = Mathf.Min(river.Plain * PLAIN_WIDTHS * full * Mathf.Exp(-HARD_PLAIN * land.Hard[i]), RiverBed.MAX_PLAIN) * (1f - SmoothStep(0.02f, 0.08f, slope)) * (1f - gorge[i]) * Mathf.Lerp(0.6f, 1f, TerrainTileDetail.Noise(i * SPACING / 45f, river.ID, 632u)),
                     Reach = slope < RIFFLE_SLOPE ? RiverReach.Calm : slope < RAPIDS_SLOPE ? RiverReach.Riffle : slope < CASCADE_SLOPE ? RiverReach.Rapids : RiverReach.Cascade,
-                    Bar = 0.5f * full * (1f - land.Wet[i]) * (1f - braids[i]), Rise = rise, Braid = braids[i], Hard = land.Hard[i], Blocks = land.Blocks[i], Area = land.Area[i]
+                    Bar = 0.5f * full * (1f - land.Wet[i]) * (1f - braids[i]), Gorge = gorge[i], Rise = rise, Braid = braids[i], Hard = land.Hard[i], Blocks = land.Blocks[i], Area = land.Area[i]
                 };
 
                 var fall = falls.Find(candidate => candidate.Top == i);
@@ -477,6 +496,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     point.Depth = depth + Mathf.Min(0.3f * drop, 3f);
                     point.Speed = LIP_SPEED;
                     point.White = 0.95f;
+                    point.Gorge = gorge[Math.Min(fall.Bottom, n - 1)];
                     for (var at = arc / SPACING + 0.75f; from + at < to - 0.5f; at += 1f)
                     {
                         point.Position = line.At(from + at);
@@ -519,6 +539,76 @@ namespace Game.Editor.WorldEditorV2.Data
                     points[k] = point;
                 }
             }
+        }
+
+        // Moves waterfalls upstream, as they do in the real world: the water undercuts the foot of a fall and its lip breaks away, so
+        // a gorge that is nearly level grows below it while the river above it stays where it was. A short fall that comes up
+        // against another one joins it, so many short ones end up as a few tall ones with calm water between them. Lowers level
+        // and returns how much of a gorge each point is in, 0..1.
+        private static float[] CutBack(WaterBody river, Line line, Land land, float[] level, int first, int last, bool meets, List<string> problems)
+        {
+            var before = (float[])level.Clone();
+            var gorge = new float[level.Length];
+            var free = last;   // no fall reaches below this point any more; falls are worked from the river's end up
+            var lips = new List<int>();
+            for (var a = 1; a + 1 < river.Nodes.Count; a++)
+                if (river.Nodes[a].Waterfall && line.Anchors[a] > first && line.Anchors[a] < last) lips.Add(line.Anchors[a]);
+
+            // Cuts from the foot up to the lip, the last point that keeps its height.
+            void Cut(int foot, int lip, float grade)
+            {
+                for (var i = foot - 1; i > lip; i--) level[i] = Mathf.Min(level[i], level[i + 1] + grade * SPACING);
+                for (var i = foot; i > lip; i--)
+                    gorge[i] = SmoothStep(GORGE_FROM, GORGE_FULL, before[i] - level[i]) * Mathf.Lerp(1f, GORGE_AGED, (float)(i - lip) / Math.Max(foot - lip, 1));
+            }
+            // The grade of the gorge's floor: always gentler than the river it was cut from, so the fall never dies out.
+            float Grade(int foot, int lip) => Mathf.Clamp(0.7f * (before[lip] - before[foot]) / Mathf.Max((foot - lip) * SPACING, 1f), 0.001f, GORGE_GRADE);
+
+            var falls = Falls(before, first, last);
+            // Where steep water runs straight into a lake, the sea or another river, a fall starts at the shore.
+            var shore = last - Mathf.RoundToInt(20f / SPACING);
+            if (meets && shore > first && before[shore] - before[last] > FALL_MIN && !falls.Exists(fall => fall.Bottom > shore)) falls.Add(new Fall { Top = last - 1, Bottom = last });
+            for (var next = lips.Count - 1; next >= -1; next--)
+            {
+                // First the falls between the last gathered one and this node's reach, then the node itself.
+                int lip = next >= 0 ? lips[next] : first, foot = lip;
+                if (next >= 0)
+                {
+                    while (foot < free && (foot - lip) * SPACING < GATHER_REACH && before[lip] - before[foot + 1] - Grade(foot + 1, lip) * (foot + 1 - lip) * SPACING <= GORGE_DEEPEST) foot++;
+                    if (foot > lip && before[lip] - before[foot] - Grade(foot, lip) * (foot - lip) * SPACING < FALL_MIN)
+                    {
+                        problems.Add($"The ground below node {line.NodeAt(lip)} drops too little for a waterfall there.");
+                        foot = lip;
+                    }
+                }
+                for (var f = falls.Count - 1; f >= 0; f--)
+                {
+                    var fall = falls[f];
+                    if (fall.Bottom > free || fall.Top < foot) continue;
+                    var drop = before[fall.Top] - before[fall.Bottom];
+                    if (river.CutBack <= 0f || drop > GORGE_DEEPEST) { free = fall.Top; continue; }
+                    var way = Mathf.Clamp(RETREAT * Mathf.Pow(Mathf.Max(land.Area[fall.Top], 0.05f) / 2f, RETREAT_AREA) * Mathf.Exp(-RETREAT_HARD * land.Hard[fall.Top]), RETREAT_MIN, RETREAT_MAX)
+                        * river.CutBack * Mathf.Lerp(0.6f, 1.4f, TerrainTileDetail.Noise(fall.Top * 0.31f, river.ID, 671u));
+                    // Some stop growing sooner than others, so no two gorges are alike.
+                    var tallest = GORGE_DEEPEST * Mathf.Lerp(0.4f, 1f, TerrainTileDetail.Noise(fall.Top * 0.17f, river.ID, 672u));
+                    int bottom = fall.Bottom, end = Math.Max(fall.Top - Mathf.RoundToInt(way / SPACING), foot), top = fall.Top;
+                    // Every other fall it reaches, or nearly reaches, becomes part of it.
+                    foreach (var other in falls)
+                        if (other.Top < end && other.Top >= foot && other.Bottom >= end - RETREAT_CATCH * way / SPACING) end = other.Top;
+                    // As far as it can go without growing too tall, and never to a place halfway up another fall.
+                    for (var i = fall.Top - 1; i >= end; i--)
+                    {
+                        if (before[i] - before[bottom] - Grade(bottom, i) * (bottom - i) * SPACING > tallest) break;
+                        if (!falls.Exists(other => other.Top < i && other.Bottom > i)) top = i;
+                    }
+                    Cut(bottom, top, Grade(bottom, top));
+                    free = top;
+                }
+                if (foot > lip) Cut(foot, lip, Grade(foot, lip));
+                free = Math.Min(free, lip);
+            }
+            // A gorge opens out over a few metres rather than at once.
+            return Mean(gorge, 2);
         }
 
         // A stretch steep and tall enough to be a waterfall: the points it starts and ends at, and where between them each of its
