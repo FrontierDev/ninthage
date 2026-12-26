@@ -12,9 +12,10 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileWater
     {
-        internal const int VERSION = 4;
+        internal const int VERSION = 5;
         internal const int DEPTH_SIDE = 128;       // depth map texels per tile side
         internal const float MAX_DEPTH = 16f;      // metres stored as 255; the water shader uses the same number
+        private const float LIP_TRIM = 0.3f;       // metres a fall's water ends nearer the middle than a river's: no bank covers its edge
         private const float MIX_WIDTHS = 3f;       // river widths before a lake's shore over which a river takes on the lake's colour
         private const float MIN_AREA = 1e-3f;      // square metres; smaller clipped pieces are dropped
 
@@ -198,7 +199,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         Place = place, Level = level, Normal = normal,
                         Flow = new Vector4(seconds, aside, point.White, 1f - fade),
-                        Current = new Vector4(direction.x * point.Speed, direction.y * point.Speed, point.HalfWidth, calm[i])
+                        Current = new Vector4(direction.x * point.Speed, direction.y * point.Speed, point.HalfWidth - (point.Reach == RiverReach.Fall ? LIP_TRIM : 0f), calm[i])
                     };
                 }
                 if (before != null)
