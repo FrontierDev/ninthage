@@ -1,0 +1,355 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Game.Editor.TreeStudio
+{
+    /// <summary>
+    /// Turns recipes into Unity objects: packed meshes, the two shared textures, materials, and a tree with its distance levels.
+    /// The preview and the saved prefabs come from the same code, so they look the same.
+    /// </summary>
+    internal static class TreeBaker
+    {
+        internal const string FOLDER = "Assets/Generated/Trees";
+        internal const float MID_METRES = 45f;       // the middle level takes over here, for a camera of 60 degrees
+        internal const float FAR_METRES = 100f;
+        internal const float CULL_METRES = 500f;
+        private const float FADE_WIDTH = 0.2f;       // share of a level's range spent fading into the next
+        private const float REFERENCE_FOV = 60f;
+        private const float SWAY_METRES = 1f;        // added to the mesh bounds, for wind
+        private const string MAIN_MESH = "LOD0", SHADOW = "Shadow", ROOTS = "Roots";
+
+        private static readonly int LEAF_MASK = Shader.PropertyToID("_LeafMask");
+        private static readonly int BARK_MAP = Shader.PropertyToID("_BarkMap");
+        private static readonly int DARK = Shader.PropertyToID("_DarkColor");
+        private static readonly int MID = Shader.PropertyToID("_MidColor");
+        private static readonly int LIGHT = Shader.PropertyToID("_LightColor");
+        private static readonly int TIP = Shader.PropertyToID("_TipColor");
+        private static readonly int WIND = Shader.PropertyToID("_WindStrength");
+
+        private static readonly VertexAttributeDescriptor[] LAYOUT =
+        {
+            new(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
+            new(VertexAttribute.Normal, VertexAttributeFormat.SNorm8, 4),
+            new(VertexAttribute.Color, VertexAttributeFormat.UNorm8, 4),
+            new(VertexAttribute.TexCoord0, VertexAttributeFormat.Float16, 2),
+            new(VertexAttribute.TexCoord1, VertexAttributeFormat.Float16, 2)
+        };
+
+        // 28 bytes, in the order of LAYOUT.
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Vertex
+        {
+            public Vector3 Position;
+            public sbyte NormalX, NormalY, NormalZ, NormalW;
+            public Color32 Baked;
+            public ushort U, V, Phase, Card;
+        }
+
+        /// <summary>The leaf and bark materials of one species.</summary>
+        internal readonly struct Materials
+        {
+            public readonly Material Leaves, Bark;
+
+            public Materials(Material leaves, Material bark)
+            {
+                Leaves = leaves;
+                Bark = bark;
+            }
+
+            public bool Ready => Leaves != null && Bark != null;
+        }
+
+        #region Materials and textures
+
+        /// <summary>New materials that are not saved anywhere, or an empty pair when the tree shaders are missing.</summary>
+        internal static Materials NewMaterials(TreeSpecies species)
+        {
+            var leaves = Shader.Find("Ninth Age/Tree Foliage");
+            var bark = Shader.Find("Ninth Age/Tree Bark");
+            if (leaves == null || bark == null) return default;
+            var materials = new Materials(new Material(leaves), new Material(bark));
+            materials.Leaves.SetTexture(LEAF_MASK, SharedTexture("tex_tree_leaves", MakeLeafMask, false));
+            materials.Bark.SetTexture(BARK_MAP, SharedTexture("tex_tree_bark", MakeBark, false));
+            Colour(materials, species);
+            return materials;
+        }
+
+        internal static void Colour(Materials materials, TreeSpecies species)
+        {
+            materials.Leaves.SetColor(DARK, species.LeafDark);
+            materials.Leaves.SetColor(MID, species.LeafMid);
+            materials.Leaves.SetColor(LIGHT, species.LeafLight);
+            materials.Leaves.SetColor(TIP, species.LeafTip);
+            materials.Leaves.SetFloat(WIND, species.Wind);
+            materials.Leaves.enableInstancing = true;
+            materials.Bark.SetColor(DARK, species.BarkDark);
+            materials.Bark.SetColor(LIGHT, species.BarkLight);
+            materials.Bark.SetFloat(WIND, species.Wind);
+            materials.Bark.enableInstancing = true;
+        }
+
+        // The texture every species shares. It is made the first time it is needed, and again when a species is saved.
+        private static Texture2D SharedTexture(string name, System.Func<Texture2D> make, bool remake)
+        {
+            var path = $"{FOLDER}/{name}.asset";
+            var saved = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+            return saved != null && !remake ? saved : Store(make(), path);
+        }
+
+        private static Texture2D MakeLeafMask() =>
+            MakeTexture(LeafAtlas.WIDTH, LeafAtlas.HEIGHT, TextureFormat.RG16, TextureFormat.BC5, LeafAtlas.Build(7));
+
+        private static Texture2D MakeBark() =>
+            MakeTexture(BarkTexture.WIDTH, BarkTexture.HEIGHT, TextureFormat.RGBA32, TextureFormat.BC7, BarkTexture.Build(3));
+
+        private static Texture2D MakeTexture(int width, int height, TextureFormat from, TextureFormat to, byte[] pixels)
+        {
+            var texture = new Texture2D(width, height, from, true, true)
+            {
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Trilinear,
+                anisoLevel = 4
+            };
+            texture.SetPixelData(pixels, 0);
+            texture.Apply(true, false);
+            EditorUtility.CompressTexture(texture, to, TextureCompressionQuality.Best);
+            return texture;
+        }
+
+        #endregion
+
+        #region Trees
+
+        /// <summary>
+        /// Builds one tree in the open scene, with meshes that are not saved anywhere. The LOD meshes carry the bark in sub-mesh 0
+        /// and the leaves in sub-mesh 1 and cast no shadow; the hidden Shadow child casts it for all of them. The roots are a child of
+        /// their own, so that <see cref="LayRoots"/> can tilt them with the ground; the far level has none.
+        /// </summary>
+        internal static GameObject Build(TreeRecipe recipe, string name, Materials materials)
+        {
+            var skeleton = TreeSkeleton.Build(recipe);
+            var root = new GameObject(name);
+            var levels = new[] { LodSettings.Near, LodSettings.Mid, LodSettings.Far };
+            var metres = new[] { MID_METRES, FAR_METRES, CULL_METRES };
+            var lods = new LOD[levels.Length];
+            var roots = new GameObject(ROOTS).transform;
+            roots.SetParent(root.transform, false);
+            for (var i = 0; i < levels.Length; i++)
+            {
+                var mesh = ToMesh($"LOD{i}", TreeMesher.BuildWood(skeleton, levels[i]), TreeMesher.BuildFoliage(skeleton, recipe, levels[i]));
+                var renderer = AddRenderer(root.transform, mesh, ShadowCastingMode.Off, materials.Bark, materials.Leaves);
+                var renderers = new List<Renderer> { renderer };
+                var laid = TreeMesher.BuildRoots(skeleton, levels[i]);
+                if (laid.VertexCount > 0) renderers.Add(AddRenderer(roots, ToMesh($"{ROOTS}{i}", laid), ShadowCastingMode.Off, materials.Bark));
+                lods[i] = new LOD(0.5f / (i + 1), renderers.ToArray()) { fadeTransitionWidth = FADE_WIDTH };
+            }
+            AddRenderer(root.transform, ToMesh(SHADOW, TreeMesher.BuildShadowProxy(skeleton)), ShadowCastingMode.ShadowsOnly, materials.Leaves);
+
+            var group = root.AddComponent<LODGroup>();
+            group.fadeMode = LODFadeMode.CrossFade;
+            group.animateCrossFading = false;
+            // The size comes from the renderers, so set them once, measure, then set the real switching heights.
+            group.SetLODs(lods);
+            group.RecalculateBounds();
+            for (var i = 0; i < lods.Length; i++)
+                lods[i].screenRelativeTransitionHeight = Mathf.Min(ScreenHeight(group.size, metres[i]), i > 0 ? 0.95f * lods[i - 1].screenRelativeTransitionHeight : 1f);
+            group.SetLODs(lods);
+            return root;
+        }
+
+        /// <summary>Tilts the roots of a placed tree to lie along the ground. The trunk stays upright.</summary>
+        internal static void LayRoots(GameObject tree, Vector3 groundNormal)
+        {
+            var roots = tree.transform.Find(ROOTS);
+            if (roots != null) roots.rotation = Quaternion.FromToRotation(Vector3.up, groundNormal) * tree.transform.rotation;
+        }
+
+        private static TreeRootLayout Layout(TreeRecipe recipe)
+        {
+            var roots = TreeSkeleton.Build(recipe).Roots;
+            var layout = new TreeRootLayout { Roots = new TreeRootPath[roots.Count] };
+            for (var i = 0; i < roots.Count; i++)
+            {
+                var points = new Vector4[roots[i].Points.Count];
+                for (var k = 0; k < points.Length; k++)
+                {
+                    var point = roots[i].Points[k];
+                    points[k] = new Vector4(point.x, point.y, point.z, roots[i].Radii[k]);
+                }
+                layout.Roots[i] = new TreeRootPath { Main = roots[i].Main, Points = points };
+            }
+            return layout;
+        }
+
+        // The LODGroup screen height at which a group of this size is the given distance away. Unity multiplies what it measures by the
+        // Quality setting's LOD Bias, so that is in here too: the distances above are the real ones for the project as it is set now.
+        private static float ScreenHeight(float size, float metres) =>
+            Mathf.Min(0.99f, QualitySettings.lodBias * size * 0.5f / (metres * Mathf.Tan(REFERENCE_FOV * 0.5f * Mathf.Deg2Rad)));
+
+        private static Renderer AddRenderer(Transform root, Mesh mesh, ShadowCastingMode shadows, params Material[] materials)
+        {
+            var part = new GameObject(mesh.name);
+            part.transform.SetParent(root, false);
+            part.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = part.AddComponent<MeshRenderer>();
+            renderer.sharedMaterials = materials;
+            renderer.shadowCastingMode = shadows;
+            return renderer;
+        }
+
+        // One sub-mesh for each part.
+        private static Mesh ToMesh(string name, params TreeMeshData[] parts)
+        {
+            var vertices = new List<Vertex>();
+            var indices = new List<ushort>();
+            var ranges = new List<SubMeshDescriptor>();
+            foreach (var part in parts)
+            {
+                int first = vertices.Count, start = indices.Count;
+                for (var i = 0; i < part.VertexCount; i++) vertices.Add(Pack(part, i));
+                foreach (var index in part.Indices) indices.Add(checked((ushort)(first + index)));
+                ranges.Add(new SubMeshDescriptor(start, part.Indices.Count));
+            }
+            var mesh = new Mesh { name = name };
+            mesh.SetVertexBufferParams(vertices.Count, LAYOUT);
+            mesh.SetVertexBufferData(vertices, 0, 0, vertices.Count);
+            mesh.SetIndexBufferParams(indices.Count, IndexFormat.UInt16);
+            mesh.SetIndexBufferData(indices, 0, 0, indices.Count);
+            mesh.subMeshCount = ranges.Count;
+            for (var i = 0; i < ranges.Count; i++) mesh.SetSubMesh(i, ranges[i]);
+            mesh.RecalculateBounds();
+            var bounds = mesh.bounds;
+            bounds.Expand(SWAY_METRES);
+            mesh.bounds = bounds;
+            return mesh;
+        }
+
+        private static Vertex Pack(TreeMeshData data, int i)
+        {
+            Vector3 normal = data.Normals[i].normalized;
+            Vector4 baked = data.Colors[i];
+            return new Vertex
+            {
+                Position = data.Positions[i],
+                NormalX = Signed(normal.x),
+                NormalY = Signed(normal.y),
+                NormalZ = Signed(normal.z),
+                Baked = new Color(baked.x, baked.y, baked.z, baked.w),
+                U = Mathf.FloatToHalf(data.Uv0[i].x),
+                V = Mathf.FloatToHalf(data.Uv0[i].y),
+                Phase = Mathf.FloatToHalf(data.Uv1[i].x),
+                Card = Mathf.FloatToHalf(data.Uv1[i].y)
+            };
+        }
+
+        private static sbyte Signed(float value) => (sbyte)Mathf.RoundToInt(value * 127f);
+
+        #endregion
+
+        #region Saving
+
+        /// <summary>
+        /// Saves every tree of the species as a prefab, with its meshes and materials, and returns the folder, or null when
+        /// the tree shaders are missing. Saving again writes over the same assets, so trees already placed in scenes change with them.
+        /// </summary>
+        internal static string Save(TreeSpecies species)
+        {
+            var made = NewMaterials(species);
+            if (!made.Ready) return null;
+            var folder = $"{FOLDER}/{species.name}";
+            SharedTexture("tex_tree_leaves", MakeLeafMask, true);
+            SharedTexture("tex_tree_bark", MakeBark, true);
+            var materials = new Materials(Store(made.Leaves, $"{folder}/mat_tree_{species.name}_leaves.mat"), Store(made.Bark, $"{folder}/mat_tree_{species.name}_bark.mat"));
+            var layouts = new TreeRootLayout[species.Variants];
+            for (var i = 0; i < species.Variants; i++)
+            {
+                var name = $"tree_{species.name}_{i + 1}";
+                var recipe = species.Recipe.Variant(i, species.Variety);
+                layouts[i] = Layout(recipe);
+                var tree = Build(recipe, name, materials);
+                try
+                {
+                    StoreMeshes(tree, $"{folder}/mesh_{name}.asset");
+                    AddTrunkCollider(tree, recipe);
+                    PrefabUtility.SaveAsPrefabAsset(tree, $"{folder}/{name}.prefab");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(tree);
+                }
+            }
+            species.RootLayouts = layouts;
+            EditorUtility.SetDirty(species);
+            AssetDatabase.SaveAssets();
+            return folder;
+        }
+
+        // All meshes of a tree go into one file: LOD0 is the file's own mesh, the others lie inside it.
+        private static void StoreMeshes(GameObject tree, string path)
+        {
+            foreach (var filter in tree.GetComponentsInChildren<MeshFilter>())
+            {
+                var made = filter.sharedMesh;
+                var saved = SavedMesh(path, made.name);
+                if (saved != null) saved = Overwrite(made, saved);
+                else if (made.name == MAIN_MESH) saved = Store(made, path);
+                else
+                {
+                    AssetDatabase.AddObjectToAsset(made, path);
+                    saved = made;
+                }
+                // Scripts never read these meshes, so builds need not keep a second copy of them in memory.
+                saved.UploadMeshData(true);
+                EditorUtility.SetDirty(saved);
+                filter.sharedMesh = saved;
+            }
+        }
+
+        // Unity names the main mesh after its file, so that one is known by being the main one.
+        private static Mesh SavedMesh(string path, string part)
+        {
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path))
+                if (asset is Mesh mesh && (AssetDatabase.IsMainAsset(mesh) ? part == MAIN_MESH : mesh.name == part)) return mesh;
+            return null;
+        }
+
+        private static T Store<T>(T made, string path) where T : Object
+        {
+            var saved = AssetDatabase.LoadAssetAtPath<T>(path);
+            if (saved == null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                AssetDatabase.CreateAsset(made, path);
+                saved = made;
+            }
+            else saved = Overwrite(made, saved);
+            return saved;
+        }
+
+        // Keeps the saved asset, and so every reference to it, and gives it the new content.
+        private static T Overwrite<T>(T made, T saved) where T : Object
+        {
+            var name = saved.name;
+            EditorUtility.CopySerialized(made, saved);
+            saved.name = name;
+            EditorUtility.SetDirty(saved);
+            Object.DestroyImmediate(made);
+            return saved;
+        }
+
+        // Players bump into the trunk and walk under the crown.
+        private static void AddTrunkCollider(GameObject tree, TreeRecipe recipe)
+        {
+            var collider = tree.AddComponent<CapsuleCollider>();
+            collider.radius = recipe.TrunkRadius * 1.05f;
+            collider.height = Mathf.Max(4f, recipe.Height * recipe.TrunkFraction + 1f);
+            collider.center = new Vector3(0f, collider.height * 0.5f - collider.radius, 0f);
+        }
+
+        #endregion
+    }
+}
