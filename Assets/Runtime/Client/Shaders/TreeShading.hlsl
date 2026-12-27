@@ -44,6 +44,19 @@ float3 TreeBarkNormal(float3 n, float2 packedXY, float3 dpdx, float3 dpdy, float
     return normalize(n + (t * xy.x + b * xy.y) * inv * 1.1);
 }
 
+// What glows by itself. Solid parts carry how much as a negative card flag; leaf cards and known plants have none.
+float3 TreeGlow(float card, float3 glow, float strength, float hash, float time)
+{
+    return glow * (saturate(-card) * strength * (0.85 + 0.15 * sin(time * 0.8 + hash * 6.2831)));
+}
+
+// Fire or light deep in the cracks of the bark. tone: the bark's, 0 in a crack .. 1 on a ridge.
+float3 TreeBarkGlow(float tone, float3 glow, float strength, float hash, float time)
+{
+    float deep = saturate(1.0 - tone * 1.9);
+    return glow * (deep * deep * strength * (0.8 + 0.2 * sin(time * 0.8 + hash * 6.2831)));
+}
+
 // A number 0..1 of the tree's own, from its turn and scale. Its position would not do: that changes when the floating origin moves.
 float TreeHash(float3 objectXAxisWS)
 {

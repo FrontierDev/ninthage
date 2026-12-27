@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Game.Editor.WorldEditorV2.UI;
-using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -14,28 +13,27 @@ namespace Game.Editor.TreeStudio
         private const int MOST_OTHERS = 6;
         private static readonly string[] FORMS = { "Grown", "Saplings", "Dead", "Fallen" };   // by TreeForm
 
+        private static readonly List<StudioStarter> STARTERS = new()
+        {
+            Starter("Broadleaf", false, species => species.SetType(TreeArchetype.RoundBroadleaf)),
+            Starter("Fir", false, species => species.SetType(TreeArchetype.TieredFir)),
+            Starter("Pine", false, species => species.SetType(TreeArchetype.TallPine))
+        };
+
         private readonly TreePreview _scene = new();
+
+        static TreeKind()
+        {
+            foreach (WildType type in Enum.GetValues(typeof(WildType)))
+                if (!WildPresets.IsBush(type)) STARTERS.Add(Starter(type.ToString(), true, species => species.SetType(type)));
+        }
 
         internal override string Title => "Trees";
         internal override IReadOnlyList<string> Forms => FORMS;
         protected override string PrefabFolder => TreeBaker.FOLDER;
         protected override PlantScene Scene => _scene;
 
-        internal override void AddStarters()
-        {
-            AddStarter("Broadleaf", TreeArchetype.RoundBroadleaf);
-            AddStarter("Fir", TreeArchetype.TieredFir);
-            AddStarter("Pine", TreeArchetype.TallPine);
-            AssetDatabase.SaveAssets();
-            Find();
-        }
-
-        private static void AddStarter(string name, TreeArchetype type)
-        {
-            var species = Add(name);
-            species.SetType(type);
-            EditorUtility.SetDirty(species);
-        }
+        internal override IReadOnlyList<StudioStarter> Starters => STARTERS;
 
         internal override int Count(ScriptableObject item, int form) => ((TreeSpecies)item).Count((TreeForm)form);
 
@@ -65,8 +63,16 @@ namespace Game.Editor.TreeStudio
                     BuildFallen(panel, species, fields);
                     break;
                 default:
+                    if (species.Invented != null) WildSettings.BuildInvent(panel, species, fields);
                     BuildShape(panel, species, fields);
+                    if (species.Invented != null)
+                    {
+                        WildSettings.BuildTrunk(panel, species, fields);
+                        WildSettings.BuildLimbs(panel, species, fields);
+                        WildSettings.BuildCrown(panel, species, species.NormalShape, fields);
+                    }
                     BuildVariety(panel, species, fields, "Trees", "How many different grown trees this species has. Each one costs memory; turn and size add more variety for free.", "How far the trees differ in height, spread and bare trunk. Saplings, dead and fallen trees follow it.");
+                    if (species.Invented != null) WildSettings.BuildGlow(panel, species, fields);
                     BuildLeaves(panel, species, fields);
                     BuildBark(panel, species, fields);
                     break;
@@ -77,7 +83,7 @@ namespace Game.Editor.TreeStudio
         {
             var section = LocalTerrainUI.Section("Shape");
             var type = species.Recipe.Archetype;
-            var normal = TreeRecipe.Preset(type, 0);
+            var normal = species.Normal;
             fields.Shape(section, "Whole tree", "Makes the whole tree bigger or smaller in the same proportions. The number is its height in metres; the player is 2 m tall.", 4f, MAX_HEIGHT, normal.Height,
                 () => species.Recipe.Height, value => species.Recipe.Resize(Mathf.Max(1f, value) / species.Recipe.Height));
             void Slider(string label, string tooltip, float from, float to, Func<TreeRecipe, float> get, Action<TreeRecipe, float> set) =>
@@ -87,8 +93,8 @@ namespace Game.Editor.TreeStudio
             Slider("Trunk radius", "Metres, above the roots.", 0.1f, 4f, r => r.TrunkRadius, (r, v) => r.TrunkRadius = v);
             Slider("Bare trunk", "Share of the height below the crown. Raise it to see under the tree, lower it to block sight.", 0.02f, 0.7f, r => r.TrunkFraction, (r, v) => r.TrunkFraction = v);
             if (type != TreeArchetype.TieredFir)
-                Slider("Clump size", "Metres, the radius of one mass of leaves.", 0.6f, 5f, r => r.ClumpSize, (r, v) => r.ClumpSize = v);
-            Slider("Density", "How many masses of leaves or boughs there are.", 0.5f, 1.5f, r => r.Density, (r, v) => r.Density = v);
+                Slider("Clump size", "Metres, the radius of one mass of leaves, or of whatever else grows at the ends.", 0.6f, 5f, r => r.ClumpSize, (r, v) => r.ClumpSize = v);
+            Slider("Density", "How many masses of leaves or boughs there are. On invented trees, how many leaves, plumes or crystals each limb carries.", 0.5f, 1.5f, r => r.Density, (r, v) => r.Density = v);
             Slider("Roots", "How many main roots leave the trunk. Each one forks once or twice.", 0f, 12f, r => r.RootCount, (r, v) => r.RootCount = Mathf.RoundToInt(v));
             Slider("Root reach", "How far the longest roots run, in trunk radii.", 2f, 10f, r => r.RootReach, (r, v) => r.RootReach = v);
             section.Add(Note("Dead and fallen trees take their shape from here too."));

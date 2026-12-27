@@ -13,6 +13,12 @@ namespace Game.Editor.TreeStudio
         {
             TreeSkeleton s = new TreeSkeleton { Height = r.Height, Seed = r.Seed, Sway = BUSH_SWAY, TrunkRadius = r.StemRadius };
             TreeRng rng = new TreeRng(r.Seed);
+            if (r.Archetype == BushArchetype.Invented)
+            {
+                s.GrowWildBush(r, rng);
+                s.FlareTop = s.Branches[0].Points[s.Branches[0].Points.Count - 1].y;
+                return s;
+            }
             s._bumpPhase = rng.Range(0f, 6.283f);
             s._bumpDepth = r.Ragged;
             float foot = r.Height * r.Openness, half = (r.Height - foot) * 0.5f;

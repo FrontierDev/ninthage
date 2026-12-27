@@ -31,10 +31,10 @@ TEXTURE2D(_NATileForm);                      // export form map, RGBA8 linear: R
 float4 _NATileFormParams;                    // tile min X, tile min Z, texel spacing 1, side 257; all zero when none is bound
 float4 _NATileRoadMaterials;                 // material ids of the dirt (x) and gravel (y) of roads; below 0 = the biome's own
 
-// Roads are drawn only where the ground is seen. Cliff meshes have none, and the depth and normals pass leaves them out: a
+// Roads are drawn only where the ground is seen, and on bridges (NA_ROAD_DECK). Cliff meshes have none, and the depth and normals pass leaves them out: a
 // road does not move the ground's depth, and the pass has to compile fast, because until it has, the terrain is missing
 // from the depth texture that the clouds and the grass read.
-#if !defined(NA_ARRAY_MESH) && !defined(NA_NO_ROADS)
+#if (!defined(NA_ARRAY_MESH) || defined(NA_ROAD_DECK)) && !defined(NA_NO_ROADS)
 #define NA_ROADS
 #include "TerrainRoad.hlsl"
 #endif

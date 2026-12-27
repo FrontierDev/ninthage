@@ -10,7 +10,7 @@ struct TreeAttributes
     float3 normalOS : NORMAL;
     float4 baked : COLOR;          // R open sky, G height, B wind weight, A tone
     float2 uv : TEXCOORD0;
-    float2 wind : TEXCOORD1;       // X wind phase, Y 1 on leaf cards and 0 on solid parts
+    float2 wind : TEXCOORD1;       // X wind phase, Y 1 on leaf cards, 0 on solid parts, below 0 on solid parts that glow
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 

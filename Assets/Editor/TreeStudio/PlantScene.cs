@@ -10,7 +10,7 @@ namespace Game.Editor.TreeStudio
     /// </summary>
     internal abstract class PlantScene
     {
-        internal const string SHADERS_MISSING = "The tree shaders are missing. Add TreeFoliage.shader and TreeBark.shader first.";
+        internal const string SHADERS_MISSING = "A shader is missing. TreeFoliage.shader, TreeBark.shader and Flower.shader have to be in the project.";
         private const string ROOT = "Tree Studio preview";
         private const int GROUPS_A_SIDE = 3;
         private const float GROUP_SPACING = 7.5f;    // between the middles of neighbouring groups, in radii of a plant
@@ -92,6 +92,13 @@ namespace Game.Editor.TreeStudio
             at.y = Ground(at, at.y);
             plant.transform.SetPositionAndRotation(at, Quaternion.Euler(0f, turn, 0f));
             plant.transform.localScale = Vector3.one * scale;
+        }
+
+        /// <summary>Leans a standing plant with the ground that lies within its reach. 1 lies along it, 0 stays upright.</summary>
+        protected static void Tilt(GameObject plant, float reach, float lean)
+        {
+            var tilt = Quaternion.FromToRotation(Vector3.up, GroundNormal(plant.transform, reach, reach, reach));
+            plant.transform.rotation = Quaternion.Slerp(Quaternion.identity, tilt, lean) * plant.transform.rotation;
         }
 
         /// <summary>The way up from the ground under a standing plant, from the heights this far before, behind and beside it.</summary>

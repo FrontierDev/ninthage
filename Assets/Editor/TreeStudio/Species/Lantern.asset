@@ -1,0 +1,62 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 36137072bc064d14929d686113cd3a20, type: 3}
+  m_Name: Lantern
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.FlowerSpecies
+  Variants: 4
+  Variety: 1
+  LeafDark: {r: 0.11764706, g: 0.19607843, b: 0.1882353, a: 1}
+  LeafMid: {r: 0.16470589, g: 0.28235295, b: 0.25882354, a: 1}
+  LeafLight: {r: 0.24313726, g: 0.4, b: 0.34509805, a: 1}
+  LeafTip: {r: 0.40784314, g: 0.54901963, b: 0.4392157, a: 1}
+  BarkDark: {r: 0.19607843, g: 0.17254902, b: 0.24313726, a: 1}
+  BarkLight: {r: 0.3764706, g: 0.32941177, b: 0.4392157, a: 1}
+  Wind: 0.35
+  _savedAs: 
+  Recipe:
+    Seed: 5100
+    Stems: 5
+    Spread: 0.4
+    Height: 1.05
+    StemRadius: 0.011
+    Lean: 0.3
+    Nod: 0.85
+    Coil: 0
+    Growth: 0
+    Heads: 8
+    HeadSize: 0.2
+    Petals: 6
+    Layers: 1
+    PetalWidth: 0.6
+    Open: 0.78
+    Curl: -0.85
+    Point: 0.75
+    Twist: 0
+    Fold: 0.2
+    HeartSize: 0.42
+    HeartHeight: 1.5
+    Threads: 5
+    ThreadLength: 1.7
+    Leaves: 4
+    LeafCount: 2
+    LeafLength: 0.55
+    LeafWidth: 0.07
+  Type: 5
+  PetalFoot: {r: 0.34509805, g: 0.21176471, b: 0.43137255, a: 1}
+  PetalMid: {r: 0.24313726, g: 0.28235295, b: 0.5019608, a: 1}
+  PetalTip: {r: 0.2901961, g: 0.54901963, b: 0.5882353, a: 1}
+  HeartDark: {r: 0.9019608, g: 0.50980395, b: 0.15686275, a: 1}
+  HeartLight: {r: 1, g: 0.80784315, b: 0.43137255, a: 1}
+  Glow: {r: 1, g: 0.5882353, b: 0.19607843, a: 1}
+  Stripe: 0.6
+  GlowStrength: 1.6
+  GlowSpread: 0.35

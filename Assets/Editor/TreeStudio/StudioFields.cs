@@ -55,6 +55,17 @@ namespace Game.Editor.TreeStudio
             AddSync(() => count.SetValueWithoutNotify(get()));
         }
 
+        /// <summary>One of a few named choices that changes the shape.</summary>
+        internal void Choice(VisualElement parent, string label, string tooltip, string[] names, Func<int> get, Action<int> set)
+        {
+            var field = new DropdownField(label, new List<string>(names), get()) { tooltip = tooltip };
+            field.style.marginLeft = 0f;
+            LocalTerrainUI.Name(field.labelElement);
+            field.RegisterValueChangedCallback(changed => ChangeShape(() => set(Array.IndexOf(names, changed.newValue))));
+            parent.Add(field);
+            AddSync(() => field.SetValueWithoutNotify(names[get()]));
+        }
+
         internal void Colour(VisualElement parent, string label, Func<Color> get, Action<Color> set)
         {
             var field = new ColorField(label) { showAlpha = false };

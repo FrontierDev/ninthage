@@ -7,6 +7,8 @@ Shader "Ninth Age/Tree Bark"
         [NoScaleOffset] _BarkMap("Bark (R tone, GB normal, A occlusion)", 2D) = "grey" {}
         _DarkColor("Cracks", Color) = (0.196, 0.165, 0.141, 1)
         _LightColor("Plates", Color) = (0.478, 0.416, 0.353, 1)
+        _GlowColor("Glow", Color) = (1, 1, 1, 1)
+        _GlowStrength("Glow strength in the cracks", Range(0, 4)) = 0
         _WindAngle("Wind towards (degrees)", Range(0, 360)) = 60
         _WindStrength("Wind strength", Range(0, 1)) = 0.35
     }
@@ -64,6 +66,7 @@ Shader "Ninth Age/Tree Bark"
 
                 half4 colour = UniversalFragmentPBR(inputData, albedo, 0.0h, half3(0.0h, 0.0h, 0.0h), 0.12h,
                     bark.a * input.baked.r, half3(0.0h, 0.0h, 0.0h), 1.0h);
+                colour.rgb += TreeBarkGlow(bark.r, _GlowColor.rgb, _GlowStrength, input.fogHash.y, _Time.y);
                 colour.rgb = MixFog(colour.rgb, input.fogHash.x);
                 return half4(colour.rgb, 1.0h);
             }

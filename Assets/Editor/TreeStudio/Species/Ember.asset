@@ -1,0 +1,62 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 36137072bc064d14929d686113cd3a20, type: 3}
+  m_Name: Ember
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.FlowerSpecies
+  Variants: 4
+  Variety: 1
+  LeafDark: {r: 0.13333334, g: 0.10980392, b: 0.10980392, a: 1}
+  LeafMid: {r: 0.21176471, g: 0.16470589, b: 0.14901961, a: 1}
+  LeafLight: {r: 0.32941177, g: 0.23529412, b: 0.1882353, a: 1}
+  LeafTip: {r: 0.49411765, g: 0.32941177, b: 0.21960784, a: 1}
+  BarkDark: {r: 0.15686275, g: 0.1254902, b: 0.11764706, a: 1}
+  BarkLight: {r: 0.34509805, g: 0.2509804, b: 0.20392157, a: 1}
+  Wind: 0.35
+  _savedAs: 
+  Recipe:
+    Seed: 7100
+    Stems: 6
+    Spread: 0.38
+    Height: 0.55
+    StemRadius: 0.009
+    Lean: 0.3
+    Nod: 0
+    Coil: 0
+    Growth: 0
+    Heads: 8
+    HeadSize: 0.13
+    Petals: 11
+    Layers: 2
+    PetalWidth: 0.2
+    Open: 0.7
+    Curl: -0.35
+    Point: 1
+    Twist: 0
+    Fold: 0.5
+    HeartSize: 0.42
+    HeartHeight: 1.1
+    Threads: 9
+    ThreadLength: 0.85
+    Leaves: 2
+    LeafCount: 4
+    LeafLength: 0.24
+    LeafWidth: 0.13
+  Type: 7
+  PetalFoot: {r: 0.5882353, g: 0.17254902, b: 0.0627451, a: 1}
+  PetalMid: {r: 0.2901961, g: 0.11764706, b: 0.101960786, a: 1}
+  PetalTip: {r: 0.1882353, g: 0.13333334, b: 0.13333334, a: 1}
+  HeartDark: {r: 0.9019608, g: 0.3137255, b: 0.078431375, a: 1}
+  HeartLight: {r: 1, g: 0.7058824, b: 0.27450982, a: 1}
+  Glow: {r: 1, g: 0.32941177, b: 0.07058824, a: 1}
+  Stripe: 0.8
+  GlowStrength: 2.2
+  GlowSpread: 0.3

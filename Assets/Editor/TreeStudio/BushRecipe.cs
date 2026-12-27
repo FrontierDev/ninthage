@@ -3,13 +3,14 @@ using UnityEngine;
 
 namespace Game.Editor.TreeStudio
 {
-    public enum BushArchetype { Shrub, Thicket, Scrub }
+    public enum BushArchetype { Shrub, Thicket, Scrub, Invented }
 
     /// <summary>Everything that decides one bush. The same recipe and seed always give the same bush.</summary>
     [Serializable]
     public sealed class BushRecipe
     {
         public BushArchetype Archetype = BushArchetype.Shrub;
+        [NonSerialized] public WildShape Wild;   // of invented bushes; the species keeps it
         public int Seed = 1;
         public float Height = 2.8f;       // metres
         public float Radius = 2f;         // metres, widest part

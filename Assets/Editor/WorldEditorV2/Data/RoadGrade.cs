@@ -15,7 +15,8 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>How far the ground under the road lies below the road's surface, so that the mesh never sinks into it, in metres.</summary>
         internal const float SINK = 0.04f;
         private const float BRIDGE_RAMP = 9f;      // metres before a bridge over which a sunken road rises to it
-        private const float UNDER_BRIDGE = 0.8f;   // metres the ground under a bridge lies below its deck at least
+        private const float UNDER_BRIDGE = 0.8f;   // metres the ground under a bridge lies below its deck at least,
+        private const float BESIDE_BRIDGE = 2.2f;  // and beside it to this many metres from the edge of the road
 
         private const float SHOULDER = 0.4f;            // flat verge beside the surface, in metres
         private const float PAVED_SHOULDER = 1.4f;      // the same beside a paved road, whose outer stones must stand on level ground though the heights are 1 m apart
@@ -171,7 +172,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (RoadCrossings.Past(bridges, road.ID, distance, d > half + RoadCrossings.WALL ? 0f : RoadCrossings.BEARING) > 0f)
                     {
                         // A bridge: the ground under it is left as it is, but for what would come through the deck.
-                        ground[s] = Mathf.Min(ground[s], level - UNDER_BRIDGE + Mathf.Max(0f, d - half - UNDER_BRIDGE));
+                        result[s] = Mathf.Min(result[s], level - UNDER_BRIDGE + Mathf.Max(0f, d - half - BESIDE_BRIDGE));
                         continue;
                     }
                     var share = Smooth(Mathf.Min(distance, arc[n - 1] - distance) / END_FADE);

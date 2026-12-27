@@ -13,8 +13,8 @@ TEXTURE2D(_LeafMask);
 SAMPLER(sampler_LeafMask);
 
 CBUFFER_START(UnityPerMaterial)
-    float4 _DarkColor, _MidColor, _LightColor, _TipColor;
-    float _Cutoff, _Transmission, _WindAngle, _WindStrength;
+    float4 _DarkColor, _MidColor, _LightColor, _TipColor, _GlowColor;
+    float _Cutoff, _Transmission, _WindAngle, _WindStrength, _GlowStrength;
 CBUFFER_END
 
 #include "TreeVertex.hlsl"
@@ -29,7 +29,7 @@ float TreeCutLeaves(TreeVaryings input)
     float3 flatNormal = normalize(cross(ddx(input.positionWS), ddy(input.positionWS)));
     float facing = abs(dot(flatNormal, GetWorldSpaceNormalizeViewDir(input.positionWS)));
     if (input.uvCard.z > 0.5) clip(mask.r - TreeCardCutoff(facing, _Cutoff));
-    return lerp(0.35, mask.g, input.uvCard.z);
+    return lerp(0.35, mask.g, saturate(input.uvCard.z));   // below 0 on solid parts that glow
 }
 
 #endif

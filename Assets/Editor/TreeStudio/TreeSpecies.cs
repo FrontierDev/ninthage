@@ -33,7 +33,24 @@ namespace Game.Editor.TreeStudio
         [Range(0, 6)] public int Saplings = 3, Dead = 2, Fallen = 2;      // how many of each; Variants is the number of grown trees
         [Range(0.05f, 0.6f)] public float SaplingShare = SAPLING_SHARE;   // height of a sapling, as a share of a grown tree's
         public Color DeadBarkDark = DEAD_DARK, DeadBarkLight = DEAD_LIGHT;
+        public WildGrowth Wild = new();          // of invented trees only
         [HideInInspector] public TreeRootLayout[] RootLayouts = Array.Empty<TreeRootLayout>();   // one for each saved tree that has roots in the ground, grown trees first
+
+        public override WildGrowth Invented => Recipe.Archetype == TreeArchetype.Invented ? Wild : null;
+
+        /// <summary>The recipe its type starts from.</summary>
+        internal TreeRecipe Normal
+        {
+            get
+            {
+                if (Invented == null) return TreeRecipe.Preset(Recipe.Archetype, 0);
+                WildPresets.Tree(Wild.Type, 0, out var recipe);
+                return recipe;
+            }
+        }
+
+        /// <summary>The same for the shape of an invented tree.</summary>
+        internal WildShape NormalShape => WildPresets.Tree(Wild.Type, 0, out _);
 
         public override void Reseed(int by) => Recipe.Seed += by;
 
@@ -56,7 +73,11 @@ namespace Game.Editor.TreeStudio
         };
 
         /// <summary>The recipe of one tree of the species.</summary>
-        public TreeRecipe Tree(TreeForm form, int index) => Recipe.As(form, index, Variety, SaplingShare);
+        public TreeRecipe Tree(TreeForm form, int index)
+        {
+            Recipe.Wild = Invented?.Shape;
+            return Recipe.As(form, index, Variety, SaplingShare);
+        }
 
         /// <summary>Sets everything to the starting values of a type.</summary>
         public void SetType(TreeArchetype type)
@@ -65,6 +86,18 @@ namespace Game.Editor.TreeStudio
             _format = FORMAT;
             ResetColours();
         }
+
+        /// <summary>The same for an invented tree.</summary>
+        public void SetType(WildType type)
+        {
+            Wild = new WildGrowth { Type = type, Shape = WildPresets.Tree(type, 10000 + (int)type * 1000, out Recipe) };
+            _format = FORMAT;
+            ResetColours();
+        }
+
+        public override void InventShape() => Wild.Shape = WildPresets.InventTree(NextSeed(Recipe.Seed), out Recipe);
+
+        public override void InventColours() => Paint(WildPresets.InventColours(NextSeed(LeafMid.GetHashCode() ^ BarkLight.GetHashCode() ^ Recipe.Seed)));
 
         /// <summary>Doubles the size of a species made before trees were sized to the player. Returns whether it changed anything.</summary>
         public bool Upgrade()
@@ -81,6 +114,11 @@ namespace Game.Editor.TreeStudio
         {
             DeadBarkDark = DEAD_DARK;
             DeadBarkLight = DEAD_LIGHT;
+            if (Invented != null)
+            {
+                Paint(WildPresets.Colours(Wild.Type));
+                return;
+            }
             switch (Recipe.Archetype)
             {
                 case TreeArchetype.TieredFir:

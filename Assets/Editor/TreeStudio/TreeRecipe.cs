@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Game.Editor.TreeStudio
 {
-    public enum TreeArchetype { RoundBroadleaf, TieredFir, TallPine }
+    public enum TreeArchetype { RoundBroadleaf, TieredFir, TallPine, Invented }
 
     /// <summary>What has become of a tree. Every species has all four.</summary>
     public enum TreeForm { Grown, Sapling, Dead, Fallen }
@@ -16,6 +16,7 @@ namespace Game.Editor.TreeStudio
         [NonSerialized] public TreeForm Form;   // set by As; a species' own recipe is always that of a grown tree
         [NonSerialized] public float Broken;    // dead and fallen: the share of the trunk that is left, 1 for all of it
         [NonSerialized] public bool Uprooted;   // fallen: torn out with its roots, not snapped off above a stump
+        [NonSerialized] public WildShape Wild;  // of invented trees; the species keeps it
         public int Seed = 1;
         public float Height = 22f;          // metres, ground to treetop
         public float CrownRadius = 10f;     // metres, widest part of the crown
@@ -98,6 +99,14 @@ namespace Game.Editor.TreeStudio
                     v.TrunkFraction = fir ? 0.12f : pine ? 0.3f : 0.34f;
                     v.ClumpSize = v.Height * (pine ? 0.066f : 0.08f);
                     v.RootCount = 0;
+                    if (Archetype == TreeArchetype.Invented)
+                    {
+                        // Slender, with the proportions of the grown one.
+                        v.CrownRadius = v.Height * Mathf.Min(0.42f, 0.8f * CrownRadius / Height);
+                        v.TrunkRadius = v.Height * Mathf.Clamp(0.45f * TrunkRadius / Height, 0.012f, 0.03f);
+                        v.TrunkFraction = TrunkFraction * 0.8f;
+                        v.ClumpSize = ClumpSize * v.Height / Height * 1.25f;
+                    }
                     break;
                 case TreeForm.Dead:
                     v.Broken = index % 2 == 0 ? rng.Range(0.88f, 1f) : rng.Range(0.5f, 0.66f);

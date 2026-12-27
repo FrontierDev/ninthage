@@ -9,6 +9,7 @@ namespace Game.Editor.TreeStudio
         public readonly List<float> Radii = new List<float>();
         public float Tone;
         public bool Main;    // trunk and heavy limbs: these stay at every distance
+        public bool Trunk;   // one of the trunks of an invented tree; the first branch always is one
         public int Level;    // 0 for wood that grows from the trunk, one more for each fork
         public bool SnappedStart, SnappedEnd;   // splintered there
 
@@ -77,6 +78,12 @@ namespace Game.Editor.TreeStudio
             float sway = r.Form == TreeForm.Grown ? 1f : r.Form == TreeForm.Sapling ? 0.4f : r.Form == TreeForm.Dead ? 0.3f : 0f;
             TreeSkeleton s = new TreeSkeleton { Height = r.Height, Seed = r.Seed, Sway = sway, Form = r.Form, TrunkRadius = r.TrunkRadius };
             TreeRng rng = new TreeRng(r.Seed);
+            if (r.Archetype == TreeArchetype.Invented)
+            {
+                s.GrowWild(r, rng);
+                if (r.Form == TreeForm.Grown || r.Form == TreeForm.Sapling) s.FlareTop = s.Branches[0].Points[s.Branches[0].Points.Count - 1].y;
+                return s;
+            }
             if (r.Form == TreeForm.Dead || r.Form == TreeForm.Fallen)
             {
                 s.GrowDead(r, rng);

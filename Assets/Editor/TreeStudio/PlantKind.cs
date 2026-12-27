@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using Game.Editor.WorldEditorV2.UI;
 using UnityEditor;
 using UnityEngine;
@@ -65,8 +66,72 @@ namespace Game.Editor.TreeStudio
             return copy;
         }
 
+        internal sealed override string Rename(ScriptableObject item, string name)
+        {
+            var old = item.name;
+            var error = AssetDatabase.RenameAsset(AssetDatabase.GetAssetPath(item), name);
+            if (error != "") return error;
+            // What it saved moves with it, under the new name, so saving again writes over the same assets and trees already placed keep their prefabs.
+            var folder = $"{PrefabFolder}/{old}";
+            if (AssetDatabase.IsValidFolder(folder))
+            {
+                var paths = new List<string>();
+                foreach (var guid in AssetDatabase.FindAssets("", new[] { folder })) paths.Add(AssetDatabase.GUIDToAssetPath(guid));
+                foreach (var path in paths)
+                {
+                    var file = Path.GetFileNameWithoutExtension(path);
+                    error = AssetDatabase.RenameAsset(path, Regex.Replace(file, $"_{Regex.Escape(old)}(?=_|$)", _ => $"_{name}"));
+                    if (error != "") return error;
+                }
+                error = AssetDatabase.RenameAsset(folder, name);
+                if (error != "") return error;
+            }
+            Find();
+            return null;
+        }
+
+        internal sealed override ScriptableObject Add(StudioStarter starter)
+        {
+            var species = Start(starter);
+            AssetDatabase.SaveAssets();
+            Find();
+            return species;
+        }
+
+        internal sealed override void AddMissing()
+        {
+            foreach (var starter in Starters)
+                if (!_species.Exists(species => species.name == starter.Name)) Start(starter);
+            AssetDatabase.SaveAssets();
+            Find();
+        }
+
+        internal sealed override ScriptableObject Invent()
+        {
+            var seed = Random.Range(1, 1000000);
+            var species = Add(WildGrowth.Name(seed));
+            species.Reseed(seed);
+            species.InventShape();
+            species.InventColours();
+            EditorUtility.SetDirty(species);
+            AssetDatabase.SaveAssets();
+            Find();
+            return species;
+        }
+
+        private static T Start(StudioStarter starter)
+        {
+            var species = Add(starter.Name);
+            starter.Set(species);
+            EditorUtility.SetDirty(species);
+            return species;
+        }
+
+        /// <summary>Something a species can start from. <paramref name="set"/> gives a new one its values.</summary>
+        protected static StudioStarter Starter(string name, bool invented, System.Action<T> set) => new(name, invented, item => set((T)item));
+
         /// <summary>Makes a new species asset, still empty.</summary>
-        protected static T Add(string name)
+        private static T Add(string name)
         {
             Directory.CreateDirectory(SPECIES_FOLDER);
             AssetDatabase.Refresh();
@@ -75,7 +140,7 @@ namespace Game.Editor.TreeStudio
             return species;
         }
 
-        internal sealed override Color Swatch(ScriptableObject item) => ((T)item).LeafTip;
+        internal sealed override Color Swatch(ScriptableObject item) => ((T)item).Swatch;
 
         internal override int Count(ScriptableObject item, int form) => ((T)item).Variants;
 

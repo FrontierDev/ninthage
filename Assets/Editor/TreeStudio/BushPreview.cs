@@ -68,9 +68,7 @@ namespace Game.Editor.TreeStudio
         private static void Place(GameObject bush, Template template, Vector3 at, float turn, float scale)
         {
             Stand(bush, at, turn, scale);
-            var reach = template.Radius * scale * 0.8f;
-            var tilt = Quaternion.FromToRotation(Vector3.up, GroundNormal(bush.transform, reach, reach, reach));
-            bush.transform.rotation = Quaternion.Slerp(Quaternion.identity, tilt, template.Lean) * bush.transform.rotation;
+            Tilt(bush, template.Radius * scale * 0.8f, template.Lean);
         }
     }
 }

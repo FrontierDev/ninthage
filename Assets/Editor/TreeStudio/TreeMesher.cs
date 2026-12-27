@@ -44,6 +44,8 @@ namespace Game.Editor.TreeStudio
         /// <summary>The same for a bush.</summary>
         public static LodSettings OfBush(int level) => new LodSettings
         {
+            BoughSegments = level == 0 ? 3 : 1,
+            BoughKeep = level == 0 ? 1f : level == 1 ? 0.72f : 0.4f,
             CardsPerClump = level == 0 ? 16 : level == 1 ? 9 : 4,
             CardScale = level == 0 ? 1.25f : level == 1 ? 1.75f : 2.3f,
             SolidCores = level == 0,
@@ -59,7 +61,8 @@ namespace Game.Editor.TreeStudio
     internal static partial class TreeMesher
     {
         // Half a texel in from each tile edge.
-        private const float LEAF_U0 = 0.001f, LEAF_U1 = 0.499f, BOUGH_U0 = 0.501f, BOUGH_U1 = 0.999f;
+        internal const float LEAF_U0 = 0.001f, LEAF_U1 = 0.499f;
+        private const float BOUGH_U0 = 0.501f, BOUGH_U1 = 0.999f;
 
         private static float Wind(TreeSkeleton s, Vector3 p)
         {
@@ -74,17 +77,24 @@ namespace Game.Editor.TreeStudio
             for (int bi = 0; bi < s.Branches.Count; bi++)
             {
                 Branch b = s.Branches[bi];
-                int sides = bi == 0 ? lod.TrunkSides : lod.LimbSides;   // the trunk is always the first branch
+                int sides = bi == 0 || b.Trunk ? lod.TrunkSides : lod.LimbSides;   // the trunk is always the first branch
                 if (sides < 3 || (lod.MainLimbsOnly && !b.Main) || (s.Bare && b.Level > lod.Forks)) continue;
                 int first = m.VertexCount, last = b.Points.Count - 1;
                 float run = 0f;
                 int tiles = Mathf.Max(1, Mathf.RoundToInt(b.Radii[0] * 6.283f / 1.6f));
                 // Bark goes once round a thin stem at least, so there it has to be shorter as well.
+                Vector3 carried = Vector3.zero;
                 float bark = s.Form == TreeForm.Grown ? 2.4f : 2.4f * Mathf.Clamp(b.Radii[0] * 6.283f / 1.6f, 0.12f, 1f);
                 for (int i = 0; i <= last; i++)
                 {
                     Vector3 along = (b.Points[Mathf.Min(i + 1, last)] - b.Points[Mathf.Max(i - 1, 0)]).normalized;
                     Vector3 side = Vector3.Cross(along, Mathf.Abs(along.y) > 0.9f ? Vector3.right : Vector3.up).normalized;
+                    if (s.Wild != null)
+                    {
+                        // Winding wood carries its frame along, or it would be wrung where the frame turns over.
+                        if (i > 0) side = (carried - along * Vector3.Dot(carried, along)).normalized;
+                        carried = side;
+                    }
                     Vector3 other = Vector3.Cross(side, along);
                     if (i > 0) run += (b.Points[i] - b.Points[i - 1]).magnitude;
                     for (int k = 0; k <= sides; k++)
@@ -202,6 +212,7 @@ namespace Game.Editor.TreeStudio
                 foreach (Clump c in s.Cores) AddEllipsoid(m, s, c, 1f, TreeRng.Hash01(c.Id), true);
             foreach (Bough b in s.Boughs)
                 if (TreeRng.Hash01(b.Id * 13 + 5) <= lod.BoughKeep * Mathf.Lerp(1f, 2.4f, b.Root.y / s.Height)) AddBough(m, s, b, lod);
+            if (s.Wild != null) AddWild(m, s, lod);
             return m;
         }
 
@@ -243,7 +254,7 @@ namespace Game.Editor.TreeStudio
                 {
                     float sx = k == 0 || k == 3 ? -1f : 1f, sy = k < 2 ? -1f : 1f;
                     Vector3 q = p + right * (half * sx) + up * (half * sy);
-                    m.AddVertex(q, ClumpNormal(s, c, q), new Vector2(sx < 0 ? LEAF_U0 : LEAF_U1, sy < 0 ? 0.001f : 0.999f), new Vector2(phase, 1f),
+                    m.AddVertex(q, ClumpNormal(s, c, q), new Vector2(sx < 0 ? s.LeafTile.x : s.LeafTile.y, sy < 0 ? s.LeafTile.z : s.LeafTile.w), new Vector2(phase, 1f),
                         new Vector4(ClumpExposure(s, c, q), Mathf.Clamp01(q.y / s.Height), Wind(s, q), tone));
                 }
                 m.AddQuad(v, v + 1, v + 2, v + 3);

@@ -11,10 +11,11 @@ namespace Game.Editor.TreeStudio
     /// Turns recipes into Unity objects: packed meshes, the two shared textures, materials, and a plant with its distance levels.
     /// The preview and the saved prefabs come from the same code, so they look the same.
     /// </summary>
-    internal static class TreeBaker
+    internal static partial class TreeBaker
     {
         internal const int BUILD = 2;                // raise it when the same settings give other trees: every species then asks to be saved again
         internal const int BUSH_BUILD = 1;           // the same for bushes
+        internal const int WILD_BUILD = 1;           // and for invented trees and bushes
         internal const string FOLDER = "Assets/Generated/Trees", BUSH_FOLDER = "Assets/Generated/Bushes";
         internal const float MID_METRES = 70f;       // the middle level takes over here, for a camera of 60 degrees
         internal const float FAR_METRES = 150f;
@@ -53,7 +54,7 @@ namespace Game.Editor.TreeStudio
             public ushort U, V, Phase, Card;
         }
 
-        /// <summary>The materials of one species: leaves, bark, and for trees the bark of the dead and fallen ones.</summary>
+        /// <summary>The materials of one species: leaves, bark, and for trees the bark of the dead and fallen ones. Flowers have only the first.</summary>
         internal readonly struct Materials
         {
             public readonly Material Leaves, Bark, DeadBark;
@@ -65,14 +66,14 @@ namespace Game.Editor.TreeStudio
                 DeadBark = deadBark;
             }
 
-            public bool Ready => Leaves != null && Bark != null;
+            public bool Ready => Leaves != null;
 
             public IEnumerable<Material> All
             {
                 get
                 {
                     yield return Leaves;
-                    yield return Bark;
+                    if (Bark != null) yield return Bark;
                     if (DeadBark != null) yield return DeadBark;
                 }
             }
@@ -83,11 +84,12 @@ namespace Game.Editor.TreeStudio
         /// <summary>New materials that are not saved anywhere, or an empty set when the tree shaders are missing.</summary>
         internal static Materials NewMaterials(PlantSpecies species)
         {
+            if (species is FlowerSpecies flowers) return NewFlowerMaterials(flowers);
             var leaves = Shader.Find("Ninth Age/Tree Foliage");
             var bark = Shader.Find("Ninth Age/Tree Bark");
             if (leaves == null || bark == null) return default;
             var materials = new Materials(new Material(leaves), new Material(bark), species is TreeSpecies ? new Material(bark) : null);
-            materials.Leaves.SetTexture(LEAF_MASK, SharedTexture("tex_tree_leaves", MakeLeafMask, false));
+            materials.Leaves.SetTexture(LEAF_MASK, LeafMask(species, false));
             var map = SharedTexture("tex_tree_bark", MakeBark, false);
             materials.Bark.SetTexture(BARK_MAP, map);
             if (materials.DeadBark != null) materials.DeadBark.SetTexture(BARK_MAP, map);
@@ -97,6 +99,11 @@ namespace Game.Editor.TreeStudio
 
         internal static void Colour(Materials materials, PlantSpecies species)
         {
+            if (species is FlowerSpecies flowers)
+            {
+                ColourFlowers(materials.Leaves, flowers);
+                return;
+            }
             materials.Leaves.SetColor(DARK, species.LeafDark);
             materials.Leaves.SetColor(MID, species.LeafMid);
             materials.Leaves.SetColor(LIGHT, species.LeafLight);
@@ -104,6 +111,13 @@ namespace Game.Editor.TreeStudio
             materials.Leaves.SetFloat(WIND, species.Wind);
             materials.Leaves.enableInstancing = true;
             ColourBark(materials.Bark, species.BarkDark, species.BarkLight, species.Wind);
+            if (species.Invented != null)
+            {
+                materials.Leaves.SetColor(GLOW, species.Invented.Glow);
+                materials.Leaves.SetFloat(GLOW_STRENGTH, species.Invented.GlowStrength);
+                materials.Bark.SetColor(GLOW, species.Invented.Glow);
+                materials.Bark.SetFloat(GLOW_STRENGTH, species.Invented.BarkGlow);
+            }
             if (species is TreeSpecies trees) ColourBark(materials.DeadBark, trees.DeadBarkDark, trees.DeadBarkLight, trees.Wind);
         }
 
@@ -123,8 +137,15 @@ namespace Game.Editor.TreeStudio
             return saved != null && !remake ? saved : Store(make(), path);
         }
 
+        // Invented plants have leaves of their own.
+        private static Texture2D LeafMask(PlantSpecies species, bool remake) =>
+            species.Invented != null ? SharedTexture("tex_wild_leaves", MakeWildLeafMask, remake) : SharedTexture("tex_tree_leaves", MakeLeafMask, remake);
+
         private static Texture2D MakeLeafMask() =>
             MakeTexture(LeafAtlas.WIDTH, LeafAtlas.HEIGHT, TextureFormat.RG16, TextureFormat.BC5, LeafAtlas.Build(7));
+
+        private static Texture2D MakeWildLeafMask() =>
+            MakeTexture(WildAtlas.SIZE, WildAtlas.SIZE, TextureFormat.RG16, TextureFormat.BC5, WildAtlas.Build(5));
 
         private static Texture2D MakeBark() =>
             MakeTexture(BarkTexture.WIDTH, BarkTexture.HEIGHT, TextureFormat.RGBA32, TextureFormat.BC7, BarkTexture.Build(3));
@@ -184,7 +205,13 @@ namespace Game.Editor.TreeStudio
                 lods[i] = new LOD(0.5f / (i + 1), renderers.ToArray()) { fadeTransitionWidth = FADE_WIDTH };
             }
             AddRenderer(body, ToMesh(SHADOW, TreeMesher.BuildShadowProxy(skeleton)), ShadowCastingMode.ShadowsOnly, materials.Leaves);
+            SetLevels(root, lods, metres);
+            return root;
+        }
 
+        // Each level ends at the given distance.
+        private static void SetLevels(GameObject root, LOD[] lods, float[] metres)
+        {
             var group = root.AddComponent<LODGroup>();
             group.fadeMode = LODFadeMode.CrossFade;
             group.animateCrossFading = false;
@@ -194,7 +221,6 @@ namespace Game.Editor.TreeStudio
             for (var i = 0; i < lods.Length; i++)
                 lods[i].screenRelativeTransitionHeight = Mathf.Min(ScreenHeight(group.size, metres[i]), i > 0 ? 0.95f * lods[i - 1].screenRelativeTransitionHeight : 1f);
             group.SetLODs(lods);
-            return root;
         }
 
         /// <summary>
@@ -306,7 +332,7 @@ namespace Game.Editor.TreeStudio
             var made = NewMaterials(species);
             if (!made.Ready) return null;
             var folder = $"{FOLDER}/{species.name}";
-            var materials = StoreMaterials(made, $"{folder}/mat_tree_{species.name}");
+            var materials = StoreMaterials(species, made, $"{folder}/mat_tree_{species.name}");
             var layouts = new List<TreeRootLayout>();
             foreach (TreeForm form in System.Enum.GetValues(typeof(TreeForm)))
                 for (var i = 0; i < species.Count(form); i++)
@@ -327,15 +353,15 @@ namespace Game.Editor.TreeStudio
             var made = NewMaterials(species);
             if (!made.Ready) return null;
             var folder = $"{BUSH_FOLDER}/{species.name}";
-            var materials = StoreMaterials(made, $"{folder}/mat_bush_{species.name}");
+            var materials = StoreMaterials(species, made, $"{folder}/mat_bush_{species.name}");
             for (var i = 0; i < species.Variants; i++) SavePrefab(Build(species.Bush(i), $"bush_{species.name}_{i + 1}", materials), folder, null);
             FinishSaving(species);
             return folder;
         }
 
-        private static Materials StoreMaterials(Materials made, string path)
+        private static Materials StoreMaterials(PlantSpecies species, Materials made, string path)
         {
-            SharedTexture("tex_tree_leaves", MakeLeafMask, true);
+            LeafMask(species, true);
             SharedTexture("tex_tree_bark", MakeBark, true);
             return new Materials(Store(made.Leaves, $"{path}_leaves.mat"), Store(made.Bark, $"{path}_bark.mat"),
                 made.DeadBark != null ? Store(made.DeadBark, $"{path}_bark_dead.mat") : null);
@@ -427,10 +453,32 @@ namespace Game.Editor.TreeStudio
                 AddLogColliders(tree.transform.Find(ROOTS), recipe);
                 return;
             }
+            if (recipe.Archetype == TreeArchetype.Invented)
+            {
+                AddTrunkColliders(tree.transform, recipe);
+                return;
+            }
             var collider = tree.AddComponent<CapsuleCollider>();
             collider.radius = recipe.TrunkRadius * 1.05f;
             collider.height = Mathf.Min(recipe.Height, Mathf.Max(4f, recipe.Height * recipe.TrunkFraction + 1f));
             collider.center = new Vector3(0f, collider.height * 0.5f - collider.radius, 0f);
+        }
+
+        // Invented trees can have several trunks, and trunks that wind: short pieces follow each one to above a player's head.
+        private static void AddTrunkColliders(Transform parent, TreeRecipe recipe)
+        {
+            const float OVERHEAD = 4f, SHORTEST = 1.2f;   // metres
+            foreach (var trunk in TreeSkeleton.Build(recipe).Branches)
+            {
+                if (!trunk.Trunk) continue;
+                var from = 0;
+                for (var i = 1; i < trunk.Points.Count && trunk.Points[from].y < OVERHEAD; i++)
+                {
+                    if (i < trunk.Points.Count - 1 && (trunk.Points[i] - trunk.Points[from]).magnitude < SHORTEST) continue;
+                    AddCapsule(parent, trunk.Points[from], trunk.Points[i], Mathf.Max(trunk.Radii[from], trunk.Radii[i]) * 1.05f);
+                    from = i;
+                }
+            }
         }
 
         private static void AddLogColliders(Transform parent, TreeRecipe recipe)

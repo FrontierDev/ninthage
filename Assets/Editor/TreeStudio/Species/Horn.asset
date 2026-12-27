@@ -1,0 +1,62 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 36137072bc064d14929d686113cd3a20, type: 3}
+  m_Name: Horn
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.FlowerSpecies
+  Variants: 4
+  Variety: 1
+  LeafDark: {r: 0.1254902, g: 0.18039216, b: 0.14901961, a: 1}
+  LeafMid: {r: 0.17254902, g: 0.25882354, b: 0.1882353, a: 1}
+  LeafLight: {r: 0.25882354, g: 0.36862746, b: 0.22745098, a: 1}
+  LeafTip: {r: 0.38431373, g: 0.4862745, b: 0.27450982, a: 1}
+  BarkDark: {r: 0.23529412, g: 0.15686275, b: 0.17254902, a: 1}
+  BarkLight: {r: 0.4627451, g: 0.3137255, b: 0.2901961, a: 1}
+  Wind: 0.35
+  _savedAs: 
+  Recipe:
+    Seed: 9100
+    Stems: 3
+    Spread: 0.45
+    Height: 1.75
+    StemRadius: 0.028
+    Lean: 0.22
+    Nod: 0.22
+    Coil: 0
+    Growth: 0
+    Heads: 8
+    HeadSize: 0.52
+    Petals: 6
+    Layers: 1
+    PetalWidth: 0.62
+    Open: 0.16
+    Curl: 0.75
+    Point: 0.45
+    Twist: 0
+    Fold: 0.12
+    HeartSize: 0.2
+    HeartHeight: 2
+    Threads: 6
+    ThreadLength: 1.35
+    Leaves: 2
+    LeafCount: 4
+    LeafLength: 0.75
+    LeafWidth: 0.34
+  Type: 9
+  PetalFoot: {r: 0.22745098, g: 0.09411765, b: 0.17254902, a: 1}
+  PetalMid: {r: 0.5176471, g: 0.15686275, b: 0.24313726, a: 1}
+  PetalTip: {r: 0.8862745, g: 0.47843137, b: 0.32941177, a: 1}
+  HeartDark: {r: 0.84705883, g: 0.6666667, b: 0.3137255, a: 1}
+  HeartLight: {r: 0.98039216, g: 0.8862745, b: 0.5882353, a: 1}
+  Glow: {r: 1, g: 0.78431374, b: 0.43137255, a: 1}
+  Stripe: 0.7
+  GlowStrength: 0.4
+  GlowSpread: 0

@@ -46,9 +46,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 var road = roads[index];
                 var course = road.Course;
                 if (course == null || course.Count < 2) continue;
-                var verge = road.Kind == RoadKind.DirtPath ? PATH_VERGE : ROAD_VERGE;
-                var erosion = road.Wear.EdgeErosion;
-                var seed = (uint)road.Seed;
                 var along = 0f;
                 for (var i = 0; i + 1 < course.Count; i++)
                 {
@@ -57,8 +54,13 @@ namespace Game.Editor.WorldEditorV2.Data
                     var length2 = Mathf.Max(1e-6f, ab.sqrMagnitude);
                     var middle = along + 0.5f * Mathf.Sqrt(length2);
                     along += Mathf.Sqrt(length2);
-                    if (RoadCrossings.Past(bridges, road.ID, middle, RoadCrossings.BEARING) > 0f) continue;
-                    var reach = Mathf.Max(course[i].HalfWidth, course[i + 1].HalfWidth) + verge + REACH;
+                    if (RoadCrossings.Past(bridges, road.ID, middle, RoadCrossings.BEARING) > 0f)
+                    {
+                        // The ground under a bridge is no road, but the deck over it is drawn only on a tile that has maps.
+                        any |= Mathf.Min(a.x, b.x) < originX + CHUNK && Mathf.Max(a.x, b.x) >= originX && Mathf.Min(a.y, b.y) < originZ + CHUNK && Mathf.Max(a.y, b.y) >= originZ;
+                        continue;
+                    }
+                    var reach = Mathf.Max(course[i].HalfWidth, course[i + 1].HalfWidth) + ROAD_VERGE + REACH;
                     int u0 = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(a.x, b.x) - reach - originX) / SPACING)), u1 = Mathf.Min(SIDE - 1, Mathf.CeilToInt((Mathf.Max(a.x, b.x) + reach - originX) / SPACING));
                     int v0 = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(a.y, b.y) - reach - originZ) / SPACING)), v1 = Mathf.Min(SIDE - 1, Mathf.CeilToInt((Mathf.Max(a.y, b.y) + reach - originZ) / SPACING));
                     for (var v = v0; v <= v1; v++)
@@ -67,9 +69,7 @@ namespace Game.Editor.WorldEditorV2.Data
                             float wx = originX + u * SPACING, wz = originZ + v * SPACING;
                             var t = Mathf.Clamp01(((wx - a.x) * ab.x + (wz - a.y) * ab.y) / length2);
                             float dx = wx - (a.x + ab.x * t), dz = wz - (a.y + ab.y * t);
-                            var width = Mathf.Lerp(course[i].HalfWidth, course[i + 1].HalfWidth, t) + verge;
-                            // Worn edges: the road is narrower here and wider there, over several metres. The shader frays them finely.
-                            width *= 1f + erosion * 0.7f * (TerrainTileDetail.Noise(wx / 7f, wz / 7f, seed) - 0.5f);
+                            var width = Width(road, Mathf.Lerp(course[i].HalfWidth, course[i + 1].HalfWidth, t), wx, wz);
                             var distance = Mathf.Sqrt(dx * dx + dz * dz) - width;
                             var texel = v * SIDE + u;
                             if (distance >= edge[texel]) continue;
@@ -100,8 +100,16 @@ namespace Game.Editor.WorldEditorV2.Data
             return maps;
         }
 
-        // Slabs are bedded in earth with some gravel in it.
-        private static float Made(RoadSurface surface) => surface switch
+        /// <summary>Metres from the middle of a road to its edge at a world X, Z, with the bare ground beside what is driven on.</summary>
+        internal static float Width(Road road, float halfWidth, float x, float z)
+        {
+            var width = halfWidth + (road.Kind == RoadKind.DirtPath ? PATH_VERGE : ROAD_VERGE);
+            // Worn edges: the road is narrower here and wider there, over several metres. The shader frays them finely.
+            return width * (1f + road.Wear.EdgeErosion * 0.7f * (TerrainTileDetail.Noise(x / 7f, z / 7f, (uint)road.Seed) - 0.5f));
+        }
+
+        /// <summary>What a road is made of, as the maps hold it. Slabs are bedded in earth with some gravel in it.</summary>
+        internal static float Made(RoadSurface surface) => surface switch
         {
             RoadSurface.Gravel => 1f,
             RoadSurface.Flagstone => SLAB_BED,

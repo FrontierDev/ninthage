@@ -30,8 +30,12 @@ namespace Game.Editor.WorldEditorV2.Data
         private const string CUTTING_OBJECT_NAME = "Road Cutting";
         private const string STONE_MATERIAL_PATH = "Assets/Materials/mat_road_stone.mat";
         private const string STONE_SHADER = "Ninth Age/Road Stone";
+        private const string MASONRY_MATERIAL_PATH = "Assets/Materials/mat_road_masonry.mat";
+        private const string MASONRY_SHADER = "Ninth Age/Masonry";
+        private const string DECK_MATERIAL_PATH = "Assets/Materials/mat_road_deck.mat";
+        private const string DECK_SHADER = "Ninth Age/Road Deck";
         // Raise this with every change to how roads shape, paint or build a tile: the next Apply then builds them all.
-        internal const int BUILD = 9;
+        internal const int BUILD = 11;
 
         private const int R = TerrainChunkExport.HEIGHTMAP_RESOLUTION;
         private const int CHUNK = TerrainChunkExport.CHUNK_METRES;
@@ -247,6 +251,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidOperationException($"{TerrainChunkExport.MANIFEST_PATH} is missing: export the terrain first.");
             var paved = roads.Exists(RoadPaint.IsPaved);
             var stoneMaterial = roads.Count > 0 ? LoadMaterial(STONE_MATERIAL_PATH, STONE_SHADER) : null;
+            var masonryMaterial = bridges.Count > 0 ? LoadMaterial(MASONRY_MATERIAL_PATH, MASONRY_SHADER) : null;
+            if (masonryMaterial != null)
+            {
+                masonryMaterial.SetTexture("_Masonry", RoadMasonry.Pictures());
+                EditorUtility.SetDirty(masonryMaterial);
+            }
+            var deckMaterial = bridges.Count > 0 ? LoadMaterial(DECK_MATERIAL_PATH, DECK_SHADER) : null;
             var cobbles = paved ? RoadStones.Cobbles() : null;
             var boxes = roads.ToDictionary(road => road, road => Inflate(road.Bounds(), RoadGrade.Reach(road) + TerrainTileRoad.REACH));
 
@@ -324,7 +335,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var maps = RoadPaint.Of(near, bridges, tile.x, tile.y);
                     var reshaped = NearShaped(changes, tile, out var mask);
                     if (!reshaped && maps == null && !RoadPaint.Has(data) && !File.Exists(AssetPath(tile.x, tile.y))) continue;
-                    var note = Finish(tile, near, bridges, stoneMaterial, cobbles, reshaped, mask, maps, (dirt, gravel), after, baseY, range, painter, tables, cliffs,
+                    var note = Finish(tile, near, bridges, stoneMaterial, masonryMaterial, deckMaterial, cobbles, reshaped, mask, maps, (dirt, gravel), after, baseY, range, painter, tables, cliffs,
                         BodiesNear(water, tile), out var built);
                     if (note != null) report.Notes.Add(note);
                     if (built) report.Built++;
@@ -339,7 +350,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // One tile's scene: form map, cliffs and talus where the ground changed, the paint there, the road maps, and the Road and Road Stones children. Saves the scene.
         // Returns null when done, or a sentence saying why the tile was skipped.
-        private static string Finish(Vector2Int tile, List<Road> roads, List<RoadBridge> bridges, Material stoneMaterial, Texture2D cobbles, bool reshaped, bool[] mask, RoadPaint.Maps maps, (int Dirt, int Gravel) materials,
+        private static string Finish(Vector2Int tile, List<Road> roads, List<RoadBridge> bridges, Material stoneMaterial, Material masonryMaterial, Material deckMaterial, Texture2D cobbles, bool reshaped, bool[] mask, RoadPaint.Maps maps, (int Dirt, int Gravel) materials,
             Func<int, int, float[,]> after, float baseY, float range, ComputeShader painter, TerrainPaintTables tables, in CliffMeshSettings cliffs,
             List<WaterBody> bodies, out bool built)
         {
@@ -380,7 +391,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var material = painted ? stoneMaterial : GraphicsSettings.currentRenderPipeline.defaultMaterial;
                 var stones = BuildStones(terrainObject, x, z, roads, bridges, material, after, range, out var stoneMap);
                 var cutting = BuildCutting(terrainObject, x, z, roads, bridges, material, after, range);
-                var spans = BuildBridges(terrainObject, x, z, roads, bridges, material, after, range);
+                var spans = BuildBridges(terrainObject, x, z, roads, bridges, painted ? masonryMaterial : material, painted ? deckMaterial : material, after, range);
                 built = stones.Length > 0 || cutting.Length > 0 || spans.Length > 0;
 
                 if (painted)
@@ -485,9 +496,9 @@ namespace Game.Editor.WorldEditorV2.Data
             return mesh;
         }
 
-        // The tile's bridges: a Road child with one child per bridge, single stones near by and plain walls further off, which also
-        // collide. Removed when the tile has none. Returns the bridges' renderers.
-        private static Renderer[] BuildBridges(GameObject terrainObject, int x, int z, List<Road> roads, List<RoadBridge> bridges, Material material, Func<int, int, float[,]> after, float range)
+        // The tile's bridges: a Road child with one child per bridge, which also collides. Removed when the tile has none. Returns
+        // the bridges' renderers.
+        private static Renderer[] BuildBridges(GameObject terrainObject, int x, int z, List<Road> roads, List<RoadBridge> bridges, Material material, Material deckMaterial, Func<int, int, float[,]> after, float range)
         {
             var originY = terrainObject.transform.position.y;
             var built = RoadBridges.Build(roads, bridges, x, z, originY, (wx, wz) => originY + range * Sample(after, wx, wz));
@@ -503,10 +514,24 @@ namespace Game.Editor.WorldEditorV2.Data
             var renderers = new List<Renderer>();
             foreach (var bridge in built)
             {
-                var whole = Stored(bridge.Whole, bridge.Name, assetPath, renderers.Count == 0);
-                var plain = Stored(bridge.Plain, bridge.Name + " Plain", assetPath, false);
-                TerrainChunkExport.AddRockSection(child, bridge.Name, material, terrainObject.layer, renderers, (whole, RoadBridges.LOD1_METRES), (plain, RoadBridges.CULL_METRES));
-                if (plain.vertexCount > 0) child.GetChild(child.childCount - 1).gameObject.AddComponent<MeshCollider>().sharedMesh = plain;
+                var mesh = new Mesh { name = bridge.Name };
+                mesh.SetVertices(bridge.Vertices);
+                mesh.SetNormals(bridge.Normals);
+                mesh.SetTangents(bridge.Tangents);
+                mesh.SetUVs(0, bridge.Places);
+                mesh.SetUVs(1, bridge.Stones);
+                mesh.SetUVs(2, bridge.Soils);
+                mesh.SetUVs(3, bridge.Middles);
+                mesh.subMeshCount = 2;
+                mesh.SetTriangles(bridge.Triangles, 0);
+                mesh.SetTriangles(bridge.RoadTriangles, 1);
+                mesh.RecalculateBounds();
+                if (renderers.Count == 0) AssetDatabase.CreateAsset(mesh, assetPath);
+                else AssetDatabase.AddObjectToAsset(mesh, assetPath);
+                TerrainChunkExport.AddRockSection(child, bridge.Name, material, terrainObject.layer, renderers, (mesh, RoadBridges.CULL_METRES));
+                var drawn = renderers[renderers.Count - 1];
+                drawn.sharedMaterials = new[] { material, deckMaterial };
+                drawn.gameObject.AddComponent<MeshCollider>().sharedMesh = mesh;
             }
             foreach (var renderer in renderers) renderer.lightProbeUsage = LightProbeUsage.Off;
             AssetDatabase.SaveAssets();

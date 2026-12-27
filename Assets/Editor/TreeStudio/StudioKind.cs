@@ -25,6 +25,21 @@ namespace Game.Editor.TreeStudio
         }
     }
 
+    /// <summary>Something the library can start from.</summary>
+    internal sealed class StudioStarter
+    {
+        internal readonly string Name;
+        internal readonly bool Invented;                  // exists only in this world
+        internal readonly Action<ScriptableObject> Set;   // gives a new entry its values
+
+        internal StudioStarter(string name, bool invented, Action<ScriptableObject> set)
+        {
+            Name = name;
+            Invented = invented;
+            Set = set;
+        }
+    }
+
     /// <summary>
     /// One kind of thing the studio makes, such as trees. The window has the library, the view and the buttons; a kind says what is
     /// in the library, builds the models and lays out the settings. To add a kind, write one of these and name it in the window's
@@ -47,11 +62,23 @@ namespace Game.Editor.TreeStudio
         /// <summary>Reads the entries from the project again.</summary>
         internal abstract void Find();
 
-        /// <summary>Makes the entries to start from, when there are none.</summary>
-        internal abstract void AddStarters();
+        /// <summary>What entries can start from: first the known ones, then the invented ones.</summary>
+        internal abstract IReadOnlyList<StudioStarter> Starters { get; }
+
+        /// <summary>Makes an entry from a starter, and returns it.</summary>
+        internal abstract ScriptableObject Add(StudioStarter starter);
+
+        /// <summary>Makes an entry from every starter the library has nothing of that name for.</summary>
+        internal abstract void AddMissing();
+
+        /// <summary>Makes an entry nobody planned, and returns it.</summary>
+        internal abstract ScriptableObject Invent();
 
         /// <summary>Makes a new entry from one that exists, and returns it.</summary>
         internal abstract ScriptableObject Duplicate(ScriptableObject item);
+
+        /// <summary>Gives an entry another name, with the prefabs it has saved. Says why it can't, or returns null.</summary>
+        internal abstract string Rename(ScriptableObject item, string name);
 
         /// <summary>The colour that stands for an entry in the library.</summary>
         internal abstract Color Swatch(ScriptableObject item);

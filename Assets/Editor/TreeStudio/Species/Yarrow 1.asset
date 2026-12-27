@@ -1,0 +1,62 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 36137072bc064d14929d686113cd3a20, type: 3}
+  m_Name: Yarrow 1
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.FlowerSpecies
+  Variants: 3
+  Variety: 1
+  LeafDark: {r: 0.19607843, g: 0.22745098, b: 0.14901961, a: 1}
+  LeafMid: {r: 0.27450982, g: 0.3137255, b: 0.1882353, a: 1}
+  LeafLight: {r: 0.38431373, g: 0.41568628, b: 0.24313726, a: 1}
+  LeafTip: {r: 0.4862745, g: 0.5019608, b: 0.29803923, a: 1}
+  BarkDark: {r: 0.27450982, g: 0.29803923, b: 0.1882353, a: 1}
+  BarkLight: {r: 0.4627451, g: 0.4627451, b: 0.2901961, a: 1}
+  Wind: 0.35
+  _savedAs: 
+  Recipe:
+    Seed: 425638
+    Stems: 7
+    Spread: 0.34215555
+    Height: 0.39345178
+    StemRadius: 0.0049995636
+    Lean: 0.18748774
+    Nod: 0.33415127
+    Coil: 0
+    Growth: 1
+    Heads: 9
+    HeadSize: 0.042961564
+    Petals: 4
+    Layers: 1
+    PetalWidth: 1.1
+    Open: 0.64601713
+    Curl: -0.5930826
+    Point: 0.24720877
+    Twist: 0
+    Fold: 0.46025392
+    HeartSize: 0.39062223
+    HeartHeight: 1.7012769
+    Threads: 0
+    ThreadLength: 0.703305
+    Leaves: 1
+    LeafCount: 2
+    LeafLength: 0.19769888
+    LeafWidth: 0.10898307
+  Type: 4
+  PetalFoot: {r: 0.76862746, g: 0.6666667, b: 0.36078432, a: 1}
+  PetalMid: {r: 0.84705883, g: 0.76862746, b: 0.5019608, a: 1}
+  PetalTip: {r: 0.9098039, g: 0.8627451, b: 0.6666667, a: 1}
+  HeartDark: {r: 0.5882353, g: 0.4392157, b: 0.15686275, a: 1}
+  HeartLight: {r: 0.80784315, g: 0.65882355, b: 0.28235295, a: 1}
+  Glow: {r: 0.5990566, g: 0.97310853, b: 1, a: 0}
+  Stripe: 1
+  GlowStrength: 1.16
+  GlowSpread: 0

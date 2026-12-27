@@ -12,6 +12,8 @@ Shader "Ninth Age/Tree Foliage"
         _TipColor("Sunlit tips", Color) = (0.494, 0.486, 0.204, 1)
         _Cutoff("Mask cutoff", Range(0.1, 0.9)) = 0.42
         _Transmission("Light through leaves", Range(0, 2)) = 0.8
+        _GlowColor("Glow", Color) = (1, 1, 1, 1)
+        _GlowStrength("Glow strength of fruit and crystals", Range(0, 4)) = 0
         _WindAngle("Wind towards (degrees)", Range(0, 360)) = 60
         _WindStrength("Wind strength", Range(0, 1)) = 0.35
     }
@@ -71,6 +73,7 @@ Shader "Ninth Age/Tree Foliage"
 
                 Light sun = GetMainLight(shadowCoord);
                 colour.rgb += albedo * sun.color * (sun.shadowAttenuation * _Transmission * TreeLeafTransmission(normalWS, viewWS, sun.direction, input.baked.r));
+                colour.rgb += TreeGlow(input.uvCard.z, _GlowColor.rgb, _GlowStrength, input.fogHash.y, _Time.y);
                 colour.rgb = MixFog(colour.rgb, input.fogHash.x);
                 return half4(colour.rgb, 1.0h);
             }

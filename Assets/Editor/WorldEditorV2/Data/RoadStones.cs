@@ -68,7 +68,7 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>
         /// The stones of tile (<paramref name="chunkX"/>, <paramref name="chunkZ"/>), or null when it has none.
         /// <paramref name="originY"/> is the Terrain object's world Y; <paramref name="ground"/> gives the world Y of the graded
-        /// ground at a world X, Z. None are laid where <paramref name="bridges"/> (may be null) carry a road.
+        /// ground at a world X, Z. Where <paramref name="bridges"/> (may be null) carry a road, its slabs lie on their decks; parapets take the place of kerbs.
         /// </summary>
         internal static Result Build(IReadOnlyList<Road> roads, int chunkX, int chunkZ, float originY, Func<float, float, float> ground, IReadOnlyList<RoadBridge> bridges = null)
         {
@@ -83,7 +83,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 var box = road.Bounds();
                 if (box.xMax < area.xMin || box.xMin > area.xMax || box.yMax < area.yMin || box.yMin > area.yMax) continue;
                 var section = new TerrainTileRoadMesh.Section(road);
-                bool Here(float s, float aside) => area.Contains(section.Place(s, aside)) && !RoadCrossings.On(bridges, road.ID, s);
+                var decks = RoadBridges.Decks(road, bridges, ground);
+                RoadBridges.Deck DeckAt(float s) => decks.Find(deck => s >= deck.From && s <= deck.To);
+                bool Here(float s, float aside)
+                {
+                    if (!area.Contains(section.Place(s, aside))) return false;
+                    var deck = DeckAt(s);
+                    return deck == null || road.Surface == RoadSurface.Flagstone || !deck.Arched || s < deck.From + RoadBridges.LEAD || s > deck.To - RoadBridges.LEAD;
+                }
                 var stones = road.Surface == RoadSurface.Flagstone ? Slabs(road, section, Here) : Kerbs(road, section, Here);
                 foreach (var stone in stones)
                 {
@@ -98,7 +105,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     // Each stone belongs to the tile its middle is in.
                     if (middle.x < min.x || middle.x >= min.x + CHUNK || middle.y < min.y || middle.y >= min.y + CHUNK) continue;
                     var at = Mathf.Min(SECTIONS - 1, (int)((middle.y - min.y) * SECTIONS / CHUNK)) * SECTIONS + Mathf.Min(SECTIONS - 1, (int)((middle.x - min.x) * SECTIONS / CHUNK));
-                    Add(result.Whole[at] ??= new Part(), result.Plain[at] ??= new Part(), road, section, stone, middle, min, originY, ground);
+                    Add(result.Whole[at] ??= new Part(), result.Plain[at] ??= new Part(), road, section, stone, middle, min, originY, Under(section, stone, DeckAt(stone.Middle.x), ground));
                     result.Count++;
                 }
             }
@@ -106,6 +113,20 @@ namespace Game.Editor.WorldEditorV2.Data
             result.Map = new byte[MAP_SIDE * MAP_SIDE];
             for (var i = 0; i < distances.Length; i++) result.Map[i] = (byte)Mathf.RoundToInt(Mathf.Clamp01(0.5f + 0.5f * distances[i] / MAP_RANGE) * 255f);
             return result;
+        }
+
+        // What a stone lies on, as world Y at a world X, Z: the ground, or on a bridge its deck.
+        private static Func<float, float, float> Under(TerrainTileRoadMesh.Section section, Stone stone, RoadBridges.Deck deck, Func<float, float, float> ground)
+        {
+            if (deck == null) return ground;
+            float s = stone.Middle.x, aside = stone.Middle.y;
+            var middle = section.Place(s, aside);
+            var left = section.Place(s, aside + 1f) - middle;
+            return (x, z) =>
+            {
+                var off = new Vector2(x, z) - middle;
+                return Mathf.Max(ground(x, z), deck.Height(s + off.x * left.y - off.y * left.x, aside + Vector2.Dot(off, left)));
+            };
         }
 
         // The slabs of an ancient road. Their middles stand on a loose grid; each slab is what lies nearer to its own middle than to

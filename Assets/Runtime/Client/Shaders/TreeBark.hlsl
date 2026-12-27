@@ -13,8 +13,8 @@ TEXTURE2D(_BarkMap);
 SAMPLER(sampler_BarkMap);
 
 CBUFFER_START(UnityPerMaterial)
-    float4 _DarkColor, _LightColor;
-    float _WindAngle, _WindStrength;
+    float4 _DarkColor, _LightColor, _GlowColor;
+    float _WindAngle, _WindStrength, _GlowStrength;
 CBUFFER_END
 
 #include "TreeVertex.hlsl"

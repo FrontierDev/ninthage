@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Game.Editor.WorldEditorV2.UI;
 using UnityEditor;
 using UnityEditor.UIElements;
@@ -15,10 +16,11 @@ namespace Game.Editor.TreeStudio
     {
         private const string TITLE = "Tree Studio";
         private const float WIDE = 780f;                 // pixels from which the three parts lie beside each other
-        private const float LIBRARY_WIDTH = 190f, SETTINGS_WIDTH = 330f;
+        private const float LIBRARY_WIDTH = 220f, SETTINGS_WIDTH = 330f;
         private const float LIBRARY_HEIGHT = 128f, VIEW_HEIGHT = 280f;   // when they lie below each other
         private const long VIEW_DELAY_MS = 80;           // a dragged slider rebuilds the models at most this often
         private const long SCENE_DELAY_MS = 400;         // and those in the scene once it rests
+        private const int NAME_LENGTH = 40;
         private static readonly string[] LEVELS = { "Near", "Middle", "Far" };
 
         [SerializeField] private ScriptableObject _selected;
@@ -30,7 +32,7 @@ namespace Game.Editor.TreeStudio
         [SerializeField] private SceneLayout _layout;
         [SerializeField] private Vector3 _spot;
 
-        private readonly StudioKind[] _kinds = { new TreeKind(), new BushKind() };   // flowers, logs and boulders come here
+        private readonly StudioKind[] _kinds = { new TreeKind(), new BushKind(), new FlowerKind() };   // logs and boulders come here
         private readonly StudioFields _fields = new();
         private readonly List<System.Action> _rows = new();          // show the library's lines again
         private StudioKind _kind;                                    // the kind of what is selected
@@ -161,6 +163,7 @@ namespace Game.Editor.TreeStudio
             _library.Add(_list);
             var buttons = LocalTerrainUI.Row();
             buttons.style.marginTop = 4f;
+            buttons.Add(LocalTerrainUI.Button("Add", "Makes a new entry: one to start from, or one nobody planned.", ShowAddMenu));
             buttons.Add(LocalTerrainUI.Button("Duplicate", "Makes a new entry from the one that is selected.", () =>
             {
                 if (_selected != null) Select(_kind.Duplicate(_selected));
@@ -278,11 +281,34 @@ namespace Game.Editor.TreeStudio
                 empty.Add(LocalTerrainUI.Muted("Nothing here yet."));
                 empty.Add(LocalTerrainUI.MainButton($"Add starting {kind.Noun}", "Makes the ones to start from.", () =>
                 {
-                    kind.AddStarters();
+                    kind.AddMissing();
                     Select(kind.Items[0]);
                 }));
                 _list.Add(empty);
             }
+        }
+
+        private void ShowAddMenu()
+        {
+            var menu = new GenericMenu();
+            foreach (var kind in _kinds)
+            {
+                var invented = false;
+                foreach (var starter in kind.Starters)
+                {
+                    if (starter.Invented && !invented) menu.AddSeparator($"{kind.Title}/");
+                    invented = starter.Invented;
+                    menu.AddItem(new GUIContent($"{kind.Title}/{starter.Name}"), false, () => Select(kind.Add(starter)));
+                }
+                menu.AddSeparator($"{kind.Title}/");
+                menu.AddItem(new GUIContent($"{kind.Title}/All of these that are missing"), false, () =>
+                {
+                    kind.AddMissing();
+                    Select(_selected);
+                });
+                menu.AddItem(new GUIContent($"{kind.Title}/One nobody planned"), false, () => Select(kind.Invent()));
+            }
+            menu.ShowAsContext();
         }
 
         private VisualElement BuildItem(StudioKind kind, ScriptableObject item)
@@ -330,8 +356,35 @@ namespace Game.Editor.TreeStudio
             }
             _settings.Clear();
             _fields.Start(_selected);
+            AddName();
             _kind.BuildSettings(_settings, _selected, _form, _fields);
             SyncState();
+        }
+
+        // The entry's name. Renaming moves what it saved along with it.
+        private void AddName()
+        {
+            var name = new TextField("Name") { isDelayed = true, maxLength = NAME_LENGTH, tooltip = "Press Enter to rename it. Its saved prefabs are renamed with it." };
+            LocalTerrainUI.Name(name.labelElement);
+            name.SetValueWithoutNotify(_selected.name);
+            name.RegisterValueChangedCallback(changed => Rename(name, changed.newValue.Trim()));
+            _settings.Add(name);
+        }
+
+        private void Rename(TextField field, string name)
+        {
+            var item = _selected;
+            if (name == item.name) return;
+            var problem = name.Length == 0 || !name.All(letter => char.IsLetterOrDigit(letter) || letter == ' ' || letter == '-')
+                ? "Use letters, digits, spaces and hyphens."
+                : _kind.Rename(item, name);
+            if (problem != null)
+            {
+                field.SetValueWithoutNotify(item.name);
+                ShowNotification(new GUIContent(problem));
+                return;
+            }
+            Select(item);
         }
 
         private void BuildBar()

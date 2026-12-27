@@ -12,6 +12,16 @@ TEXTURE2D(_NATileRoadStones);    // R8 with mips: distance to the edge of the ne
 TEXTURE2D(_NARoadCobbles);       // RGBA8 linear with mips, repeating: slope along X and Z, height 0..1, a number of each cobble's own
 float4 _NATileRoadParams;        // tile min X, tile min Z, texel spacing, side; all zero when the tile has no road
 
+#ifdef NA_ROAD_DECK
+// On a bridge (RoadDeck.shader) the maps say nothing, because the ground under it is no road. The deck's mesh tells instead what they
+// would hold, and these are set for each pixel before anything here is called.
+static float2 NARoadDeckXZ;      // the pixel's place, which lies
+static float NARoadDeckAside;    // so many metres left of the road's middle;
+static float2 NARoadDeckLeft;    // which way is left
+static float3 NARoadDeckRoad;    // as _NATileRoad: half its width, half its wheel gauge, what it is made of
+static float4 NARoadDeckWear;    // as _NATileRoadWear
+#endif
+
 #define NA_ROAD_REACH 3.0        // metres beyond the edge that a road still changes anything
 #define NA_ROAD_LIP 0.05         // metres the road lies below the turf beside it
 #define NA_ROAD_RUT_DEPTH 0.13   // metres at full Ruts
@@ -59,10 +69,15 @@ bool NARoadAt(float2 absoluteXZ, out NARoadPlace p)
 {
     p = (NARoadPlace)0;
     if (_NATileRoadParams.w == 0.0) return false;
+#ifdef NA_ROAD_DECK
+    float4 road = float4(abs(NARoadDeckAside + dot(absoluteXZ - NARoadDeckXZ, NARoadDeckLeft)) - NARoadDeckRoad.x, NARoadDeckRoad);
+    float4 wear = NARoadDeckWear;
+#else
     float2 uv = ((absoluteXZ - _NATileRoadParams.xy) / _NATileRoadParams.z + 0.5) / _NATileRoadParams.w;
     float4 road = SAMPLE_TEXTURE2D_LOD(_NATileRoad, sampler_linear_clamp, uv, 0);
     if (road.r > NA_ROAD_REACH) return false;
     float4 wear = SAMPLE_TEXTURE2D_LOD(_NATileRoadWear, sampler_linear_clamp, uv, 0);
+#endif
     p.middle = road.r + road.g;
     p.halfWidth = road.g;
     p.halfGauge = road.b;
