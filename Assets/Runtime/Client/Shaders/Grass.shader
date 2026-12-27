@@ -99,7 +99,8 @@ Shader "Ninth Age/Grass"
                     return false;
                 uv = (floor(inside * _ScreenSize.xy) + 0.5) * _ScreenSize.zw;
 
-                float depth = SampleSceneDepth(uv);
+                // A vertex program has no screen derivatives, so SampleSceneDepth (which has none given) cannot be used here.
+                float depth = SAMPLE_TEXTURE2D_X_LOD(_CameraDepthTexture, sampler_CameraDepthTexture, uv, 0).r;
             #if !UNITY_REVERSED_Z
                 depth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, depth);
             #endif
