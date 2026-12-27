@@ -547,9 +547,9 @@ void NARoadStones(NARoadSurface road, float3 positionWS, float3 absolutePosition
 // ground beside or below it (scree, the scree band, grass). Mixed weights there make the height blend draw blotches, and
 // the side projection repeats them down the face. Steep faces therefore wear the local rock's Rock face material, the one
 // the talus and pebbles use, fading back to the painted materials on flatter faces.
-NATerrainRuleResult NACliffFaceMaterials(NATerrainRuleResult r, float3 absolutePosition, float3 n)
+// rock: how much of it there is, 0..1.
+NATerrainRuleResult NACliffFaceMaterials(NATerrainRuleResult r, float3 absolutePosition, float rock)
 {
-    float rock = 1.0 - smoothstep(NA_CLIFF_ROCK_FULL_COS, NA_CLIFF_ROCK_NONE_COS, n.y);
     [branch]
     if (rock <= 0.0) return r;
     int2 cell = (int2)round((absolutePosition.xz - _NATileIDOrigin.xy) / _NATileIDOrigin.z);
@@ -569,8 +569,9 @@ NATerrainRuleResult NACliffFaceMaterials(NATerrainRuleResult r, float3 absoluteP
 }
 #endif
 
-// positionWS: world position relative to the floating origin; n: unit geometric world normal.
-NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool full)
+// positionWS: world position relative to the floating origin; n: unit geometric world normal. painted: metres from there to the place
+// whose painted materials it wears; rock: on meshes that stand on the terrain, how much of it is bare rock instead, 0..1.
+NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool full, float2 painted, float rock)
 {
     float3 dpdx = ddx(positionWS);
     float3 dpdy = ddy(positionWS);
@@ -592,10 +593,14 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     float wetness = 0.0;
     NATerrainRuleResult r;
     [branch]
-    if (controlled) r = NAControlLookup(absoluteXZ, wetness);
+    if (controlled) r = NAControlLookup(absoluteXZ + painted, wetness);
+#ifndef NA_PAINTED_ONLY
     else r = NAEvaluateRulePath(absolutePosition, n);
+#else
+    else return surface;
+#endif
 #ifdef NA_ARRAY_MESH
-    r = NACliffFaceMaterials(r, absolutePosition, n);
+    r = NACliffFaceMaterials(r, absolutePosition, rock);
 #endif
 
     float cameraDistance = distance(positionWS, GetCameraPositionWS());
@@ -731,6 +736,16 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     surface.smoothness = (half)finalSmoothness;
     surface.occlusion = (half)(finalOcclusion * skyOcclusion);
     return surface;
+}
+
+// The same with the materials of the place itself, and bare rock where a mesh is steep.
+NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool full)
+{
+    float rock = 0.0;
+#ifdef NA_ARRAY_MESH
+    rock = 1.0 - smoothstep(NA_CLIFF_ROCK_FULL_COS, NA_CLIFF_ROCK_NONE_COS, n.y);
+#endif
+    return NASampleArraySurface(positionWS, n, full, 0.0, rock);
 }
 
 #ifndef NA_ARRAY_MESH

@@ -25,30 +25,32 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float TIER = 4.4f;                // metres of height from one bench to the next
         private const float BENCH_WANDER = 2.6f;        // metres by which the height of a bench changes along the road, following the beds of the rock
         private const float BENCH = 0.55f;              // its width at most; in places there is none
-        private const float MIN_BLOCK = 0.6f, MAX_BLOCK = 3.4f;           // metres along the road from one joint in the rock to the next,
+        private const float MIN_BLOCK = 0.9f, MAX_BLOCK = 4.4f;           // metres along the road from one joint in the rock to the next,
         private const float MIN_BED = 0.55f, MAX_BED = 1.7f;              // and of height from one bed to the next
         private const float STAGGER = 0.75f, STEP_BED = 0.45f;            // metres by which a joint shifts from bed to bed, and a bed from block to block
         private const float LEAN = 0.45f;               // metres along the road that joints lean for each metre up, at most
-        private const float PROUD = 0.5f;               // metres by which one block stands out from another at most, on a road in good repair,
-        private const float TURN = 0.24f;               // how far each is turned out of the plane of the face, as a slope,
+        private const float PROUD = 0.34f;              // metres by which one block stands out from another at most, on a road in good repair,
+        private const float TURN = 0.2f;                // how far each is turned out of the plane of the face, as a slope,
         private const float FALLEN = 0.3f;              // and metres the face lies back where a block has fallen out
         private const float CHIP = 0.12f;               // metres its broken edges lie back
-        private const float OVERHANG = 0.05f;           // metres one stands out over the one below at most
+        private const float OVERHANG = 0.05f;           // metres one stands out over the one below at most,
+        private const float RECOVER = 0.3f;             // and how soon the face comes forward again above one that lies back, in metres for each metre up
         private const float ROUGH = 0.09f;              // metres of finer unevenness
-        private const float EDGE = 0.04f;               // half the width of the step from one block to the next, in metres
+        private const float EDGE = 0.05f, WORN_EDGE = 0.1f;              // half the width of the step from one block to the next, in metres, on hewn rock and on weathered
         private const float CELL = 0.55f;               // size of the facets a block is made of, in metres
         private const float BATTER = 0.17f;             // metres the face leans back for each metre up
         private const float UNEVEN = 0.7f;              // metres by which it stands out in some places and lies back in others
         private const float RECEDE = 1.1f;              // metres it sinks into the hillside where the cut ends,
         private const float NO_FACE = 0.35f, FULL_FACE = 1.2f;            // the depth of cut at which it has, and from which it no longer does
         private const float BROKEN_TOP = 0.3f;          // metres the top edge has broken down at most
-        private const float SOFT = 0.55f;               // how much a facet's edges are rounded by the light, 0 = not at all
+        private const float SOFT = 0.45f, WORN_SOFT = 0.5f;               // how much a facet's edges are rounded by the light, 0 = not at all
         private const float HEWN = 2f;                  // added to a stone's own number to tell the shader that masons dressed it (NA_STONE_HEWN)
         private const float BURIED = 0.9f;              // metres the face reaches below the verge
         private const float STANDS = 0.5f;              // metres the rock of a worn bank stands out of the ground on average,
         private const float SUNK = 0.9f;                // metres it lies deeper where the bank is earth,
         private const float ROUNDED = 0.16f;            // and metres the weather has taken off its edges
-        private const float MASS = 9f;                  // metres of rock along the road that are one piece of the material
+        private const float MASS = 9f;                  // metres of rock along the road that share a number of their own
+        private const float SHELF = 0.35f;              // metres a bench must be wide for earth and grass to lie on it
 
         /// <summary>
         /// The faces of tile (<paramref name="chunkX"/>, <paramref name="chunkZ"/>), SECTIONS x SECTIONS parts (null where there is
@@ -167,6 +169,17 @@ namespace Game.Editor.WorldEditorV2.Data
                 internal float Lip;       // metres behind the foot of the face where it begins,
                 internal float Level;     // its height there above the road,
                 internal float Slope;     // and how steeply it goes on
+            }
+
+            /// <summary>A point of the surface.</summary>
+            internal struct Point
+            {
+                internal Vector3 At;         // in the tile's space
+                internal Vector3 Ground;     // the normal of the ground there
+                internal Vector2 Painted;    // the place, in the tile's space, whose ground lies over the rock
+                internal float Bare;         // metres the rock stands out of that, below 0 where it is under it
+                internal bool Joint;         // the next point above is on another row of blocks
+                internal bool Buried;        // so deep in the ground that nothing shows
             }
 
             internal readonly Road Road;
@@ -312,9 +325,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 return hill;
             }
 
-            /// <summary>A place on the hillside above the face.</summary>
-            internal Vector2 Place(float s) => Section.Place(s, Side * (Line(Road, Section, s) + At(s).Lip + 2.5f));
-
             /// <summary>Facets of a block along the road.</summary>
             internal int Across(int block) => Mathf.Max(1, Mathf.RoundToInt((Joint(block + 1) - Joint(block)) / CELL));
 
@@ -338,43 +348,49 @@ namespace Game.Editor.WorldEditorV2.Data
                 + 0.5f * MIN_BED * (TerrainTileDetail.Noise(s / 1.9f, 1.7f * row, _seed + 10u) - 0.5f) + STEP_BED * (Hash(block, 40 + row, _seed + 3u) - 0.5f);
 
             /// <summary>
-            /// The points of the surface above each other at the step-th of a block's facets, in the tile's space, with their bareness:
-            /// metres from the nearest grass, below 0 where grass has grown over it. The number of points is always the same for a height;
-            /// those that would lie above the top of the face are at its top. buried tells which are so deep in the ground that nothing shows.
+            /// The points of the surface above each other at the step-th of a block's facets. Their number is always the same for a
+            /// number of rows; those that would lie above the top of the face are at its top.
             /// </summary>
-            internal void Column(int block, int step, int rows, Vector2 min, float originY, List<Vector3> points, List<float> bare, List<bool> joints, List<bool> buried)
+            internal List<Point> Column(int block, int step, int rows, Vector2 min, float originY)
             {
-                points.Clear();
-                buried.Clear();
-                bare.Clear();
-                joints.Clear();
+                var points = new List<Point>();
                 var across = Across(block);
                 var worn = Road.Disrepair;
                 var broken = BROKEN_TOP * (0.5f + 0.5f * worn) * Hash(block, 3, _seed);
-                float s = 0f, w = 0f, y = 0f, level = 0f, front = 0f, under = 0f;
+                var gap = Worn ? WORN_EDGE : EDGE;
+                float s = 0f, w = 0f, y = 0f, level = 0f, front = 0f, under = 0f, before = 0f;
                 var hill = default(Hill);
                 var topped = false;
-                void Add(float bareness)
+                // bare: metres to the nearest edge of the face. painted: metres behind its foot of the ground that lies over it.
+                void Add(float bare, float painted, bool joint)
                 {
-                    var p = Section.Place(s, Side * (Line(Road, Section, s) + w));
+                    var line = Line(Road, Section, s);
+                    Vector2 p = Section.Place(s, Side * (line + w)), q = Section.Place(s, Side * (line + painted));
                     float at = level + y - under, here = _ground(p.x, p.y);
                     // Where there is no face, or a road runs, all of it is in the ground.
                     if (Whole(hill) <= 0f || OnRoad(p)) at = Mathf.Min(at, here - DEEP);
-                    points.Add(new Vector3(p.x - min.x, at - originY, p.y - min.y));
-                    bare.Add(bareness);
-                    buried.Add(Worn && at <= here - DEEP);
+                    // Weathered rock comes up out of the bank all over: what counts is how far it stands out of it.
+                    if (Worn) bare = Mathf.Min(bare, 0.6f * (at - here) - 0.05f);
+                    points.Add(new Point
+                    {
+                        At = new Vector3(p.x - min.x, at - originY, p.y - min.y),
+                        Ground = new Vector3(_ground(p.x - 0.5f, p.y) - _ground(p.x + 0.5f, p.y), 1f, _ground(p.x, p.y - 0.5f) - _ground(p.x, p.y + 0.5f)).normalized,
+                        Painted = q - min,
+                        Bare = bare,
+                        Joint = joint,
+                        Buried = Worn && at <= here - DEEP
+                    });
                 }
                 for (var row = 0; row < rows; row++)
                 {
                     var up = Rows(row);
                     for (var i = 0; i <= up; i++)
                     {
-                        joints.Add(i == up);
                         if (topped)
                         {
-                            points.Add(points[points.Count - 1]);
-                            bare.Add(bare[bare.Count - 1]);
-                            buried.Add(buried[buried.Count - 1]);
+                            var same = points[points.Count - 1];
+                            same.Joint = i == up;
+                            points.Add(same);
                             continue;
                         }
                         bool endX = step == 0 || step == across, endY = i == 0 || i == up;
@@ -389,8 +405,8 @@ namespace Game.Editor.WorldEditorV2.Data
                         var top = 0f;
                         for (var turn = 0; turn < 2; turn++)
                         {
-                            s = Mathf.Lerp(Joint(block, y) + EDGE, Joint(block + 1, y) - EDGE, u);
-                            y = Mathf.Max(-BURIED, Mathf.Lerp(Bed(row, block, s) + EDGE, Bed(row + 1, block, s) - EDGE, v));
+                            s = Mathf.Lerp(Joint(block, y) + gap, Joint(block + 1, y) - gap, u);
+                            y = Mathf.Max(-BURIED, Mathf.Lerp(Bed(row, block, s) + gap, Bed(row + 1, block, s) - gap, v));
                             hill = At(s);
                             whole = Whole(hill);
                             // The top of a hewn face is where the hillside would have come to if it had not been cut.
@@ -409,8 +425,9 @@ namespace Game.Editor.WorldEditorV2.Data
                         if (edged || ledge) w += (Worn ? ROUNDED : 0.4f * ROUNDED) * (0.5f + 0.5f * Hash(key, 8, _seed));
                         w += 2f * ROUGH * (Hash(key, 7, _seed) - 0.5f);
                         // What stood out over the rock below has mostly fallen.
-                        if (points.Count > 0) w = Mathf.Max(w, front - (Worn ? 0f : OVERHANG));
-                        front = w;
+                        if (points.Count > 0) w = Mathf.Max(w, front - (Worn ? 0f : OVERHANG + RECOVER * Mathf.Max(0f, y - before)));
+                        var shelf = points.Count > 0 ? w - front - (y - before) : 0f;
+                        (front, before) = (w, y);
                         if (Worn)
                         {
                             // On its way under the earth: back into a steep bank, down below a shelf.
@@ -423,7 +440,10 @@ namespace Game.Editor.WorldEditorV2.Data
                             under = 1f - whole;
                             w = Mathf.Clamp(w, -0.35f, Mathf.Max(0.3f, RoadGrade.HEWN_BACK + Mathf.Max(0f, y) / RoadGrade.HEWN_SLOPE - 0.15f)) + RECEDE * (1f - whole);
                         }
-                        Add(Mathf.Min(y - Ground(s, -0.3f) + level, 0.35f + top - y));
+                        // At its foot lies the ground in front of it, and over its top and its wider benches what grows above.
+                        float foot = y - Ground(s, -0.3f) + level, rim = 0.25f + top - y;
+                        if (shelf > 0f && y > 1f) rim = Mathf.Min(rim, 0.3f * (1f - Smooth(shelf / SHELF)));
+                        Add(Mathf.Min(foot, rim), Worn && rim > 0.3f ? w : !Worn && foot < rim ? -0.6f : Mathf.Max(w, hill.Lip) + 1f, i == up);
                     }
                 }
 
@@ -433,14 +453,15 @@ namespace Game.Editor.WorldEditorV2.Data
                 var away = new[] { Mathf.Min(edge + 0.2f, 0.5f * (edge + rear)), 0.5f * (edge + rear), rear + 0.2f, rear + 1.1f, rear + 1.7f, rear + 2.1f };
                 for (var i = 0; i < OVER; i++)
                 {
-                    joints.Add(false);
                     w = away[i];
                     under *= i == 0 ? 0.5f : 0f;
                     var floor = Ground(s, w) - level;
                     var lies = i < 2 ? Mathf.Max(Mathf.Lerp(crest, Over(hill, s, w), i == 0 ? 0.55f : 1f), floor + 0.06f) : floor + (i < 4 ? 0.07f : i == 4 ? 0.03f : -0.2f);
                     y = Mathf.Lerp(floor - 0.2f, lies, solid);
-                    Add(i == 0 ? 0.12f : -0.2f * i);
+                    // From the edge back to the hillside it wears what grows there; from there on every place its own.
+                    Add(i == 0 ? 0.12f : -0.2f * i, Worn ? w : Mathf.Lerp(Mathf.Max(w, hill.Lip + 1f), w, 0.5f * (i - 1)), false);
                 }
+                return points;
             }
 
             /// <summary>Facets of a row of blocks above each other.</summary>
@@ -507,7 +528,7 @@ namespace Game.Editor.WorldEditorV2.Data
             private float Relief(int piece, float s, float y)
             {
                 var worn = Road.Disrepair;
-                var back = (Worn ? 0.6f : 1f) * PROUD * (1f + 0.5f * worn) * (Hash(piece, 10, _seed) - 0.5f);
+                var back = (Worn ? 1.3f : 1f) * PROUD * (1f + 0.5f * worn) * (Hash(piece, 10, _seed) - 0.5f);
                 if (Hash(piece, 11, _seed) < 0.05f + 0.15f * worn) back += FALLEN;
                 float from = Joint(piece >> 6), below = Bed(Mathf.Max(0, (piece & 63) - 8));
                 return back + TURN * ((2f * Hash(piece, 12, _seed) - 1f) * Mathf.Clamp(s - from - 1f, -1.5f, 1.5f) + (2f * Hash(piece, 13, _seed) - 1f) * Mathf.Clamp(y - below - 0.5f, -1.5f, 1.5f));
@@ -536,64 +557,72 @@ namespace Game.Editor.WorldEditorV2.Data
             // Both sides of a step between blocks are worked out for the same rows.
             var rows = face.Rows(block, block + 2);
             var middle = 0.5f * (face.Joint(block) + face.Joint(block + 1));
-            var mass = Mathf.FloorToInt(middle / MASS);
-            var at = Mathf.Clamp((mass + 0.5f) * MASS, 0f, face.Section.Length);
-            // The shader looks up here which rock this is, and what grows above it.
-            var centre = face.Place(at) - min;
-            var own = HEWN + Hash(mass, face.Side, (uint)face.Road.Seed + 301u);
+            var own = HEWN + Hash(Mathf.FloorToInt(middle / MASS), face.Side, (uint)face.Road.Seed + 301u);
+            var across = face.Across(block);
+            var columns = new List<List<Face.Point>>();
+            for (var step = 0; step <= across; step++) columns.Add(face.Column(block, step, rows, min, originY));
+            if (block + 1 < face.Blocks) columns.Add(face.Column(block + 1, 0, rows, min, originY));
+            var high = columns[0].Count;
 
-            void Facet(Vector3 a, Vector3 b, Vector3 c, float bareA, float bareB, float bareC, Vector3 smooth, float soft)
+            // The way each quad between two columns faces, and each point as its block's quads around it do. Over the top, and on weathered
+            // rock, the steps between blocks count as well.
+            Vector3 Quad(int c, int i)
             {
-                // a to b is along the road and a to c is up, or the like, which tells the front from the back.
-                var normal = -face.Side * Vector3.Cross(b - a, c - a);
-                if (normal.sqrMagnitude < 1e-8f) return;
-                normal = Vector3.Lerp(normal.normalized, smooth, soft).normalized;
+                Vector3 a = columns[c][i].At, b = columns[c + 1][i].At, up = columns[c + 1][i + 1].At, d = columns[c][i + 1].At;
+                return -face.Side * Vector3.Cross(b + up - a - d, up + d - a - b);
+            }
+            var quads = new Vector3[columns.Count - 1, high - 1];
+            for (var c = 0; c + 1 < columns.Count; c++)
+                for (var i = 0; i + 1 < high; i++) quads[c, i] = Quad(c, i);
+            bool Step(int c, int i) => i < high - Face.OVER - 1 && (c == across || columns[0][i].Joint);
+            Vector3 Smoothed(int c, int i, bool step)
+            {
+                var sum = Vector3.zero;
+                for (var a = Mathf.Max(0, c - 1); a <= Mathf.Min(c, columns.Count - 2); a++)
+                    for (var b = Mathf.Max(0, i - 1); b <= Mathf.Min(i, high - 2); b++)
+                        if (face.Worn || Step(a, b) == step) sum += quads[a, b];
+                return sum.normalized;
+            }
+
+            void Facet(bool step, (int C, int I) a, (int C, int I) b, (int C, int I) d)
+            {
+                Face.Point p = columns[a.C][a.I], q = columns[b.C][b.I], r = columns[d.C][d.I];
+                // The first two are along the road or upwards from each other, which tells the front from the back.
+                var flat = -face.Side * Vector3.Cross(q.At - p.At, r.At - p.At);
+                if (flat.sqrMagnitude < 1e-8f) return;
+                flat.Normalize();
                 var v = part.Vertices.Count;
-                part.Vertices.Add(a); part.Vertices.Add(b); part.Vertices.Add(c);
-                for (var i = 0; i < 3; i++)
+                foreach (var (corner, at) in new[] { (p, a), (q, b), (r, d) })
                 {
-                    part.Normals.Add(normal);
-                    part.Centres.Add(centre);
-                    part.States.Add(new Vector2(i == 0 ? bareA : i == 1 ? bareB : bareC, own));
+                    var soft = at.I >= high - Face.OVER ? 1f : face.Worn ? WORN_SOFT : SOFT;
+                    var normal = Vector3.Lerp(flat, Smoothed(at.C, at.I, step), soft);
+                    // Under earth and grass it takes the light as the ground does, so that no edge shows where it goes in.
+                    var ground = 1f - Smooth(corner.Bare / 0.3f);
+                    if (face.Worn || at.I >= high - Face.OVER) normal = Vector3.Lerp(normal, corner.Ground, ground);
+                    part.Vertices.Add(corner.At);
+                    part.Normals.Add(normal.normalized);
+                    part.Centres.Add(corner.Painted);
+                    part.States.Add(new Vector2(corner.Bare, own));
                 }
                 RoadStones.Triangle(part, v, v + 1, v + 2);
             }
 
-            List<Vector3> left = new(), right = new();
-            List<float> bareLeft = new(), bareRight = new();
-            List<bool> joints = new(), buriedLeft = new(), buriedRight = new();
-            var ways = new Dictionary<int, Vector3>();
-            var across = face.Across(block);
-            face.Column(block, 0, rows, min, originY, left, bareLeft, joints, buriedLeft);
-            for (var step = 1; step <= across + 1; step++)
-            {
-                var last = step > across;
-                if (last && block + 1 >= face.Blocks) break;
-                if (last) face.Column(block + 1, 0, rows, min, originY, right, bareRight, joints, buriedRight);
-                else face.Column(block, step, rows, min, originY, right, bareRight, joints, buriedRight);
-                for (var i = 0; i + 1 < left.Count; i++)
+            for (var c = 0; c + 1 < columns.Count; c++)
+                for (var i = 0; i + 1 < high; i++)
                 {
-                    Vector3 a = left[i], b = right[i], c = right[i + 1], d = left[i + 1];
-                    var over = i + 1 >= left.Count - Face.OVER;
-                    var smooth = (-face.Side * Vector3.Cross(b + c - a - d, c + d - a - b)).normalized;
-                    var soft = over ? 1f : last || joints[i] ? (face.Worn ? SOFT : 0f) : face.Worn ? 1.4f * SOFT : SOFT;
-                    // The light must not show where the joints below end.
-                    if (over && last) smooth = ways[i];
-                    else ways[i] = smooth;
-                    if (buriedLeft[i] && buriedRight[i] && buriedLeft[i + 1] && buriedRight[i + 1]) continue;
-                    if (Hash((block * 16 + step) * 256 + i, 72, (uint)face.Road.Seed + 300u) < 0.5f)
+                    if (columns[c][i].Buried && columns[c + 1][i].Buried && columns[c][i + 1].Buried && columns[c + 1][i + 1].Buried) continue;
+                    var step = Step(c, i);
+                    if (Hash((block * 16 + c + 1) * 256 + i, 72, (uint)face.Road.Seed + 300u) < 0.5f)
                     {
-                        Facet(a, b, d, bareLeft[i], bareRight[i], bareLeft[i + 1], smooth, soft);
-                        Facet(b, c, d, bareRight[i], bareRight[i + 1], bareLeft[i + 1], smooth, soft);
+                        Facet(step, (c, i), (c + 1, i), (c, i + 1));
+                        Facet(step, (c + 1, i), (c + 1, i + 1), (c, i + 1));
                     }
                     else
                     {
-                        Facet(a, b, c, bareLeft[i], bareRight[i], bareRight[i + 1], smooth, soft);
-                        Facet(a, c, d, bareLeft[i], bareRight[i + 1], bareLeft[i + 1], smooth, soft);
+                        Facet(step, (c, i), (c + 1, i), (c + 1, i + 1));
+                        Facet(step, (c, i), (c + 1, i + 1), (c, i + 1));
                     }
                 }
-                (left, right, bareLeft, bareRight, buriedLeft, buriedRight) = (right, left, bareRight, bareLeft, buriedRight, buriedLeft);
-            }
         }
 
         // A number 0..1 that is always the same for the same piece, use and seed.

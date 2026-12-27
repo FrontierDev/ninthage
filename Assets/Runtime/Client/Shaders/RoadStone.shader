@@ -3,6 +3,7 @@ Shader "Ninth Age/Road Stone"
     // The slabs of ancient roads and the kerbs of cobbled ones (RoadStones): separate stones set into the ground, a few meshes a
     // tile. What they look like is in TerrainRoadStone.hlsl; the tile's maps come with the property block TerrainTilePaint binds.
     // UV0 = the stone's middle (terrain-local X, Z); UV1 = the vertex's height above the ground (metres), a number 0..1 of the stone's own.
+    // On the rock of hewn cuts UV0 is the place whose painted ground lies over it, for each vertex.
     Properties
     {
         // Read by URP's shadow and depth passes; never shown.
@@ -43,6 +44,7 @@ Shader "Ninth Age/Road Stone"
                 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/LODCrossFade.hlsl"
             #endif
             #define NA_ARRAY_MESH
+            #define NA_PAINTED_ONLY   // tiles with roads are always painted: without the rules this compiles many times faster
             #include "TerrainArraySurface.hlsl"
 
             #include "TerrainRoad.hlsl"
@@ -77,7 +79,7 @@ Shader "Ninth Age/Road Stone"
                 output.positionWS = TransformObjectToWorld(input.positionOS.xyz);
                 output.positionCS = TransformWorldToHClip(output.positionWS);
                 output.normalWS = TransformObjectToWorldNormal(input.normalOS);
-                output.materials = NARoadStoneMaterials(input.centre, output.positionWS.y - input.state.x, input.state.y);
+                output.materials = NARoadStoneMaterials(input.centre, output.positionWS.y - input.state.x);
                 output.state = input.state;
                 output.fromMiddle = float3(input.positionOS.x - input.centre.x, input.state.x, input.positionOS.z - input.centre.y);
                 output.fogFactor = ComputeFogFactor(output.positionCS.z);

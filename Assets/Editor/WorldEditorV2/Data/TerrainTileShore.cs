@@ -116,10 +116,14 @@ namespace Game.Editor.WorldEditorV2.Data
             // Rivers cut their channels and flood plains first, and marshes are laid around them; then every shore is shaped alike.
             int originX = x * CHUNK - CHUNK / 2 - REACH, originZ = z * CHUNK - CHUNK / 2 - REACH;
             const int WIDE = MarshBed.REACH, WIDE_SIDE = SIDE + 2 * WIDE;
+            // A river's valley takes no ground from under a road beside it.
+            var roads = TerrainTileRoadApply.On(x, z);
+            float[] Cut(float[] ground, int side, int cornerX, int cornerZ)
+                => RoadHold.Apply(RiverBed.Carve(ground, side, cornerX, cornerZ, bodies), ground, side, cornerX, cornerZ, roads, bodies);
             var marsh = MarshBed.Near(bodies, SIDE, originX, originZ)
-                ? MarshBed.Print(RiverBed.Carve(Field(REACH + WIDE), WIDE_SIDE, originX - WIDE, originZ - WIDE, bodies), WIDE_SIDE, originX - WIDE, originZ - WIDE, bodies)
+                ? MarshBed.Print(Cut(Field(REACH + WIDE), WIDE_SIDE, originX - WIDE, originZ - WIDE), WIDE_SIDE, originX - WIDE, originZ - WIDE, bodies)
                 : null;
-            var laid = marsh != null ? marsh.Ground : RiverBed.Carve(field, SIDE, originX, originZ, bodies);
+            var laid = marsh != null ? marsh.Ground : Cut(field, SIDE, originX, originZ);
             var shore = WaterShore.Shape(laid, SIDE, originX, originZ, bodies);
             if (marsh != null)
             {
