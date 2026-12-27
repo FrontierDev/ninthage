@@ -11,6 +11,8 @@ Shader "Ninth Age/Water"
     // Pools in marshes have UV2.z = 1 and nothing else: still water stained brown by peat.
     // Weather sets how hard the wind blows, for all water at once, with the global vector _NAWind: x = strength (0 calm,
     // 0.5 a fresh breeze, 1 a storm), y = 1. While nothing sets it, the material's _WindStrength is used.
+    // The wind only moves lakes, and rivers where they open into one. Rivers run with their own current. Weather sets how fast with
+    // _NARiverFlow: x = the rivers' clock in seconds, y = how fast it runs (1 = as built), w = 1. While nothing sets it they run as built.
     Properties
     {
         [HideInInspector] [NoScaleOffset] _DepthMap("Depth Map (R, metres / 16)", 2D) = "black" {}
@@ -63,6 +65,15 @@ Shader "Ninth Age/Water"
             Blend SrcAlpha OneMinusSrcAlpha
             ZWrite Off
             Cull Back
+            // Marks the water's pixels (stencil bit 64), so rain splashes drawn later (Weather Particles) are not drawn
+            // on the bed under the water: the water draws its own rain rings on its surface.
+            Stencil
+            {
+                Ref 64
+                WriteMask 64
+                Comp Always
+                Pass Replace
+            }
 
             HLSLPROGRAM
             #pragma target 4.5
@@ -84,6 +95,54 @@ Shader "Ninth Age/Water"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
             #include "WaterSurface.hlsl"
+
+            // Rain on the water (set by WeatherDriver.cs; zero until weather runs): x how hard it rains, 0..1.
+            float4 _NAWeather;
+
+            uint WaterRainHash(uint x)
+            {
+                x ^= x >> 16; x *= 0x7feb352du;
+                x ^= x >> 15; x *= 0x846ca68bu;
+                x ^= x >> 16;
+                return x;
+            }
+
+            // Rings spreading from where raindrops land: the slope (d height / dx, dz) they add to the surface. Three
+            // layers of cells, one drop per cell at a time, each ring growing and fading in under a second, more of the
+            // cells live the harder it rains. Too fine to draw beyond about 20 m, where they fade out.
+            float2 WaterRainRings(float2 xz, float t)
+            {
+                float rain = saturate(_NAWeather.x);
+                float2 across = fwidth(xz);
+                float fade = rain * (1.0 - smoothstep(0.012, 0.035, max(across.x, across.y)));
+                float2 slope = float2(0.0, 0.0);
+                [branch] if (fade <= 0.0)
+                    return slope;
+                [unroll] for (uint layer = 0u; layer < 3u; layer++)
+                {
+                    float cell = 0.55 + 0.21 * (float)layer;
+                    float2 g = xz / cell + float2(0.37, 0.71) * (float)layer;
+                    float2 id = floor(g);
+                    uint seed = WaterRainHash((uint)(int)id.x * 73856093u ^ (uint)(int)id.y * 19349663u ^ layer * 83492791u);
+                    float4 h = float4(WaterRainHash(seed), WaterRainHash(seed + 1u), WaterRainHash(seed + 2u), WaterRainHash(seed + 3u)) * (1.0 / 4294967296.0);
+                    float period = 0.7 + 0.5 * h.z;
+                    float clock = t / period + h.w * 17.0;
+                    float age = frac(clock);
+                    uint drop = WaterRainHash(seed ^ (uint)floor(clock) * 2654435761u);
+                    [branch] if ((float)drop * (1.0 / 4294967296.0) > rain)
+                        continue;
+                    float2 centre = 0.3 + 0.4 * h.xy;
+                    float2 d = (g - id - centre) * cell;
+                    float r = max(length(d), 1e-4);
+                    float s = r - age * 0.13 * cell;           // distance from the ring
+                    float w = 0.022;
+                    float k = 6.2831853 / 0.07;
+                    float envelope = exp(-(s * s) / (w * w)) * (1.0 - age) * (1.0 - age);
+                    float dh = 0.0022 * envelope * (k * cos(k * s) - 2.0 * s / (w * w) * sin(k * s));
+                    slope += d / r * dh;
+                }
+                return slope * fade;
+            }
 
             #define MAX_DEPTH 16.0        // must equal TerrainTileWater.MAX_DEPTH
             #define MIRROR_STEPS 14       // samples along a reflected ray
@@ -130,6 +189,7 @@ Shader "Ninth Age/Water"
             CBUFFER_END
 
             float4 _NAWind;   // set by weather; see the top of this file
+            float4 _NARiverFlow;
 
             struct Attributes
             {
@@ -327,14 +387,17 @@ Shader "Ninth Age/Water"
                 float peat = river ? 0.0 : saturate(input.flow.z);
                 float still = river ? input.flow.w : 1.0;   // 1 = lake water, 0 = river
                 float calm = river ? saturate(input.current.w) : 1.0;   // how far a river has taken on the look of the lake it is near
-                float white = river ? saturate(input.flow.z * _Rapids) * (1.0 - still) : 0.0;
-                float2 drift = river ? WaterDrift(input.flow.x, input.flow.y, t) : float2(0.0, 0.0);
+                // The river's own current. It runs faster and a little whiter while the land is wet.
+                float2 clock = _NARiverFlow.w > 0.5 ? _NARiverFlow.xy : float2(t, 1.0);
+                float speed = river ? length(input.current.xy) * clock.y : 0.0;
+                float2 along = river ? normalize(input.current.xy + 1e-5) : wind;
+                float white = river ? saturate(input.flow.z * _Rapids * (0.85 + 0.15 * clock.y)) * (1.0 - still) : 0.0;
+                float2 drift = river ? WaterDrift(input.flow.x, input.flow.y, clock.x) : float2(0.0, 0.0);
                 // Boulders part the current: the pattern it carries bends round them.
                 Parting parting = (Parting)0;
                 [branch] if (river && _Parting > 0.0 && distance < ROCK_FAR && input.normalWS.y > 0.8)
                 {
-                    float speed = length(input.current.xy);
-                    parting = Part(local, drift, input.current.xy / max(speed, 0.01), saturate(speed / 2.0) * (1.0 - still), 1.0 - smoothstep(12.0, 40.0, distance));
+                    parting = Part(local, drift, along, saturate(speed / 2.0) * (1.0 - still), 1.0 - smoothstep(12.0, 40.0, distance));
                     float amount = _Parting * (1.0 - smoothstep(0.7 * ROCK_FAR, ROCK_FAR, distance));
                     parting.aside *= amount;
                     parting.slope *= amount;
@@ -356,22 +419,22 @@ Shader "Ninth Age/Water"
 
                 // Waves, calmer over the shallows. The baked map is smooth where the scene behind is not.
                 float shelf = SAMPLE_TEXTURE2D(_DepthMap, sampler_DepthMap, input.uv).r * MAX_DEPTH;
-                // The wind needs room to raise waves: a stream has hardly any.
-                float chop = _Chop * lerp(saturate(0.1 + input.current.z / 30.0), 1.0, max(still, 0.6 * calm)) * lerp(0.6, 1.0, saturate(shelf / 1.5)) * lerp(1.0, 0.12, peat);
+                // The wind raises no waves on a river until it opens into a lake.
+                float chop = _Chop * max(still, 0.6 * calm) * lerp(0.6, 1.0, saturate(shelf / 1.5)) * lerp(1.0, 0.12, peat);
                 float2 heading = normalize(view.xz + 1e-5);
-                WaterRipples waves = WaterWaves(local, t, wind, force, chop, _WindSpeed, heading, pixel, mu);
+                WaterRipples waves = (WaterRipples)0;
+                [branch] if (chop > 0.0) waves = WaterWaves(local, t, wind, force, chop, _WindSpeed, heading, pixel, mu);
                 // A pixel's size in the pattern the river carries. Seen from low down it is much longer than it is wide, and lines thinner
                 // than it would break up into dots.
                 float2 grainX = ddx(input.flow.xy) * float2(NA_WATER_PACE, 1.0), grainY = ddy(input.flow.xy) * float2(NA_WATER_PACE, 1.0);
                 float grain = max(footprint, max(length(grainX), length(grainY)));
                 [branch] if (river)
                 {
-                    float speed = length(input.current.xy);
-                    float2 along = input.current.xy / max(speed, 0.01);
-                    float2 current = WaterCurrent(drift, local, along, speed, white, footprint) * _RiverChop * (1.0 - still) * (1.0 + 0.8 * parting.near - 1.6 * parting.slack);
+                    float strength = _RiverChop * (1.0 - still) * (1.0 + 0.8 * parting.near - 1.6 * parting.slack);
+                    float3 current = WaterCurrent(drift, local, along, speed, white, grain) * float3(strength, strength, strength * strength);
                     waves.slope += along * current.x + float2(-along.y, along.x) * current.y;
                     waves.slope += parting.slope;
-                    waves.variance += 0.5 * white * white * 0.02;
+                    waves.variance += current.z + 0.5 * white * white * 0.02;
                 }
                 // Rocks and other objects: the water piles up in front of them, parts round them and closes in behind.
                 float2 wake = float2(0.0, 0.0);
@@ -380,12 +443,14 @@ Shader "Ninth Age/Water"
                 float broken = 0.5 + 0.55 * WaterNoise(river ? drift : local - wind * (t * _WindSpeed * 0.3), 256, 821u) + 0.35 * WaterNoise(river ? drift : local, 512, 823u);
                 [branch] if (_Wakes > 0.0 && distance < WAKE_FAR && up.y > 0.8)
                 {
-                    float speed = river ? length(input.current.xy) * (1.0 - still) : 0.0;
-                    float pace = max(saturate(speed / 2.5), 0.12 * force.y);
-                    float2 onward = speed > 0.15 ? normalize(input.current.xy) : wind;
+                    float pace = max(saturate(speed * (1.0 - still) / 2.5), 0.12 * lerp(1.0, force.y, calm));
+                    float2 onward = still < 0.5 ? along : wind;
                     wake = Wake(input.positionWS, onward, pace, saturate(broken), 1.0 - saturate(2.0 * parting.near)) * (_Wakes * (1.0 - smoothstep(0.7 * WAKE_FAR, WAKE_FAR, distance)) * (1.0 - banks));
                     waves.slope += onward * (0.2 * wake.y) + WaterNoise3(river ? drift : local, 512, 827u).xy * (0.25 * wake.x);
                 }
+                // Rain: rings close by, and a fine roughness that dulls the reflection further out.
+                waves.slope += WaterRainRings(input.positionWS.xz, _Time.y);
+                waves.variance += 0.004 * saturate(_NAWeather.x);
                 float3 normalWS = normalize(up + float3(-waves.slope.x, 0.0, -waves.slope.y));
 
                 // Bend the picture under the water. Skip a neighbour that stands in front of the surface.
@@ -444,9 +509,17 @@ Shader "Ninth Age/Water"
                 half3 bed = SceneColourAt(bedUV);
                 if (_Caustics > 0.0 && depth < 8.0)
                 {
-                    float2 bedLocal = local + view.xz * path + sun.direction.xz * (depth / max(sun.direction.y, 0.3)) * 0.75;
-                    float direct = _Caustics * min(force.y, 1.0) * (1.0 - air) * (1.0 - 0.85 * saturate(2.5 * white)) * smoothstep(0.0, 0.28, sun.direction.y) * sunlight.g / max(light.g, 1e-3);
-                    bed *= max(0.0, 1.0 + direct * (WaterCaustic(bedLocal, t, wind, _WindSpeed, depth, footprint) - 1.0));
+                    float2 toBed = view.xz * path + sun.direction.xz * (depth / max(sun.direction.y, 0.3)) * 0.75;
+                    float direct = _Caustics * lerp(saturate(0.4 + 0.4 * speed), min(force.y, 1.0), calm) * (1.0 - air) * (1.0 - 0.85 * saturate(2.5 * white)) * smoothstep(0.0, 0.28, sun.direction.y) * sunlight.g / max(light.g, 1e-3);
+                    // A river's ripples carry their light along the bed with them.
+                    float focus = 1.0;
+                    [branch] if (calm > 0.0) focus = WaterCaustic(local + toBed, t, wind, _WindSpeed, depth, footprint);
+                    [branch] if (calm < 1.0)
+                    {
+                        float2 carried = drift + float2(dot(toBed, along) * NA_WATER_PACE / max(speed / clock.y, 0.2), dot(toBed, float2(-along.y, along.x)));
+                        focus = lerp(WaterCaustic(carried, 0.35 * clock.x, float2(1.0, 0.0), 1.0, depth, grain), focus, calm);
+                    }
+                    bed *= max(0.0, 1.0 + direct * (focus - 1.0));
                 }
                 half3 loss = _Absorption.rgb / (_Clarity * lerp(_RiverClarity, 1.0, max(calm, 0.8 * saturate(2.0 * white))));
                 loss = lerp(loss, float3(1.1, 2.0, 3.6) * _PeatStain, peat);   // peat takes the blue out first
@@ -487,7 +560,10 @@ Shader "Ninth Age/Water"
                 float3 facing = cross(ddy(under), ddx(under));
                 float thin = river ? lerp(smoothstep(0.35, 0.75, abs(facing.y) / max(length(facing), 1e-9)), 1.0, calm) : 1.0;
                 wash *= thin;
-                float foam = WaterFoam(local - waves.slope * 0.6 - wind * (t * _WindSpeed * 0.05), wash * _ShoreFoam * (1.0 - peat) * lerp(0.4, 1.0, force.y) * lerp(0.25 + 0.75 * saturate(2.0 * white), 1.0, calm), footprint, 3.0 * footprint * calm);
+                wash *= _ShoreFoam * (1.0 - peat);
+                float foam = 0.0;
+                [branch] if (calm > 0.0) foam = calm * WaterFoam(local - waves.slope * 0.6 - wind * (t * _WindSpeed * 0.05), wash * lerp(0.4, 1.0, force.y), footprint, 3.0 * footprint);
+                [branch] if (calm < 1.0) foam += (1.0 - calm) * WaterFoam(drift * float2(0.8, 1.0), wash * saturate(0.4 + 0.4 * speed) * (0.25 + 0.75 * saturate(2.0 * white)), footprint, 6.0 * footprint);
                 foam = max(foam, WaterFoam(river ? drift * float2(0.8, 1.0) : local, saturate(wake.x * (0.1 + 0.8 * broken) + 0.1 * wake.y), footprint, 3.0 * footprint));
                 [branch] if (parting.near > 0.0)
                 {
@@ -495,7 +571,7 @@ Shader "Ninth Age/Water"
                     float thread = WaterNoise(drift * float2(0.16, 1.0), 1024, 877u) + 0.5 * WaterNoise(drift * float2(0.3, 1.0), 2048, 881u);
                     float carried = saturate(parting.foam * (0.4 + 0.85 * broken));
                     foam = max(foam, max(WaterFoam(drift * float2(0.6, 1.0), carried, footprint, 4.0 * footprint), carried * smoothstep(-0.1, 0.55, thread + 0.5 * (carried - 0.6)) * (0.45 + 0.55 * saturate(WaterNoise(local, 1024, 907u) + 0.6))));
-                    foam = max(foam, 0.5 * (parting.near - parting.slack) * saturate(length(input.current.xy) / 2.5) * smoothstep(0.25, 0.7, thread) * saturate(broken) * (1.0 - smoothstep(0.05, 0.2, footprint)));
+                    foam = max(foam, 0.5 * (parting.near - parting.slack) * saturate(speed / 2.5) * smoothstep(0.25, 0.7, thread) * saturate(broken) * (1.0 - smoothstep(0.05, 0.2, footprint)));
                 }
                 // A river ends at its own ragged edge, not where its mesh does: nothing past it hangs over lower ground.
                 float side = 1.0, blend = 1.0 - still;

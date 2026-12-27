@@ -15,6 +15,9 @@ Shader "Hidden/Ninth Age/Weather Particles"
         _NAParticleSize ("Size: min m, max m, opacity, share drawn as soft puffs", Vector) = (0.001, 0.0015, 0.2, 0)
         _NAParticleColor ("Colour, w share of glowing embers", Color) = (1, 1, 1, 0)
         _NAParticleFlutter ("Flutter: amplitude m, rate, spin rate, 0", Vector) = (0, 0, 0, 0)
+        // Splashes are not drawn over water (the water marks its pixels with stencil bit 64): 6 = NotEqual for
+        // splashes, 8 = Always for everything else.
+        [Enum(UnityEngine.Rendering.CompareFunction)] _NAStencilComp ("Stencil test", Float) = 8
     }
 
     SubShader
@@ -28,6 +31,12 @@ Shader "Hidden/Ninth Age/Weather Particles"
             ZWrite Off
             ZTest LEqual
             Cull Off
+            Stencil
+            {
+                Ref 64
+                ReadMask 64
+                Comp [_NAStencilComp]
+            }
 
             HLSLPROGRAM
             #pragma target 4.5
@@ -65,10 +74,20 @@ Shader "Hidden/Ninth Age/Weather Particles"
                 float4 _NAParticleSize;
                 float4 _NAParticleColor;
                 float4 _NAParticleFlutter;
+                float _NAStencilComp;
+                float4 _NAGrassCoverRect;
             CBUFFER_END
 
-            // The rain shelter map (WeatherParticles.cs): the height where rain falling straight down first hits something,
-            // in cells round the camera. x, y the corner (world x, z), z cell size (m), w cells across (0 = none yet).
+            // Splashes: the grass cover map of the tile under the camera (R grass density, one texel per metre from the
+            // tile's corner), and _NAGrassCoverRect = its corner (world x, z), w 1 when there is one. A splash on grassy
+            // ground is not drawn: the drop falls into the grass.
+            TEXTURE2D(_NAGrassCover);
+            float4 _NAGrassCover_TexelSize;
+            SAMPLER(sampler_linear_clamp);
+
+            // The rain shelter map (WeatherParticles.cs): R the height where rain falling straight down first hits
+            // something, G 1 where that is the ground (a terrain) and not a roof, rock or other object, in cells round the
+            // camera. x, y the corner (world x, z), z cell size (m), w cells across (0 = none yet).
             TEXTURE2D(_NARainShelter);
             float4 _NARainShelterRect;
 
@@ -97,15 +116,31 @@ Shader "Hidden/Ninth Age/Weather Particles"
             }
 
             // Where rain falling down onto a place stops, or NO_SHELTER when nothing is in the way within the map.
-            float RainShelterHeight(float2 xz)
+            float2 RainShelterAt(float2 xz)
             {
                 int cells = (int)_NARainShelterRect.w;
                 if (cells < 1)
-                    return NO_SHELTER;
+                    return float2(NO_SHELTER, 0.0);
                 int2 cell = (int2)floor((xz - _NARainShelterRect.xy) / _NARainShelterRect.z);
                 if (any(cell < 0) || any(cell >= cells))
-                    return NO_SHELTER;
-                return LOAD_TEXTURE2D_LOD(_NARainShelter, cell, 0).r;
+                    return float2(NO_SHELTER, 0.0);
+                return LOAD_TEXTURE2D_LOD(_NARainShelter, cell, 0).rg;
+            }
+
+            float RainShelterHeight(float2 xz)
+            {
+                return RainShelterAt(xz).x;
+            }
+
+            // How much grass grows at a place on the tile under the camera, 0 where it is not known.
+            float GrassCoverAt(float2 xz)
+            {
+                if (_NAGrassCoverRect.w < 0.5)
+                    return 0.0;
+                float2 uv = (xz - _NAGrassCoverRect.xy + 0.5) * _NAGrassCover_TexelSize.xy;
+                if (any(uv < 0.0) || any(uv > 1.0))
+                    return 0.0;
+                return SAMPLE_TEXTURE2D_LOD(_NAGrassCover, sampler_linear_clamp, uv, 0).r;
             }
 
             Varyings Vert(uint vertexID : SV_VertexID)
@@ -130,6 +165,7 @@ Shader "Hidden/Ninth Age/Weather Particles"
 
                 // A splash lands somewhere new on each short life, on what the rain hits there.
                 float splashAge = 0.0;
+                float splashGrass = 0.0;
                 if (kind == KIND_SPLASH)
                 {
                     float period = SPLASH_SECONDS * (2.5 + 2.0 * seed.w);
@@ -137,7 +173,10 @@ Shader "Hidden/Ninth Age/Weather Particles"
                     splashAge = frac(cycle) * period;
                     float4 spot = ParticleRandom(particle * 7919u + (uint)floor(cycle), 3u);
                     p.xz = _NAParticleAnchor.xz + (spot.xy * 2.0 - 1.0) * _NAParticleBox.x;
-                    p.y = RainShelterHeight(p.xz) + 0.04;
+                    float2 landing = RainShelterAt(p.xz);
+                    p.y = landing.x + 0.04;
+                    // On the ground, a drop that falls into grass makes no splash to see.
+                    splashGrass = landing.y > 0.5 ? smoothstep(0.15, 0.45, GrassCoverAt(p.xz)) : 0.0;
                     boxUnit = float3(0.5, 0.5, 0.5);
                 }
 
@@ -176,6 +215,7 @@ Shader "Hidden/Ninth Age/Weather Particles"
                 {
                     fade = p.y > NO_SHELTER + 1.0 && splashAge < SPLASH_SECONDS ? 1.0 - splashAge / SPLASH_SECONDS : 0.0;
                     fade *= 1.0 - smoothstep(0.6, 1.0, length(p.xz - _NAParticleAnchor.xz) / _NAParticleBox.x);
+                    fade *= 1.0 - splashGrass;
                     radius = lerp(0.3, 1.0, splashAge / SPLASH_SECONDS) * _NAParticleSize.y;
                 }
 

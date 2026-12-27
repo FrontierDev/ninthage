@@ -17,7 +17,13 @@ namespace Game.Client.Rendering
         // atmosphere tables always keep the true sun, so twilight fades smoothly into night; the night sky's own glow,
         // the moons' glow and the aurora are drawn on top (NightSky.hlsl). There are no stars.
         private const float CLOCK_STEP_HOURS = 0.0025f;          // 9 game seconds: the sun moves in steps too small to see
-        private const float MOON_TAKES_LIGHT_BELOW = -5f;        // degrees of sun elevation
+        // Twilight: the night's key light fades in while the sun's fades out, over the same span of sun elevation, so the
+        // two always overlap and the light never dips. The night key is full from NIGHT_KEY_FULL_BELOW down.
+        private const float NIGHT_KEY_STARTS_BELOW = 6f;         // degrees of sun elevation
+        private const float NIGHT_KEY_FULL_BELOW = -6f;
+        // Dark weather dims the night far less than the day, so a stormy night stays playable: this share of the
+        // weather's darkening is kept at full night.
+        private const float NIGHT_WEATHER_DARKENING = 0.35f;
         private static readonly Color MOON_COLOR = new(0.66f, 0.74f, 1f);
         private const float MOON_DISK_RADIANCE = 1.6f;
         private const float METEOR_SLOT_SECONDS = 1.2f;          // each of the shader's 3 lanes may hold one shooting star a slot
@@ -65,6 +71,8 @@ namespace Game.Client.Rendering
         private static readonly int METEORS_ID = Shader.PropertyToID("_NAMeteors");
         private static readonly int MOON_FIELD_ID = Shader.PropertyToID("_NAMoonField");
         private static readonly int NIGHT_GLOW_ID = Shader.PropertyToID("_NANightGlow");
+        private static readonly int SUN_SHAFTS_ID = Shader.PropertyToID("_NASunShafts");
+        private static readonly int SUN_RAYS_ID = Shader.PropertyToID("_NASunRays");
         private static readonly int CLOUD_SKY_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudSkyLight");
         private static readonly int CLOUD_HORIZON_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudHorizonLight");
         private static readonly int CLOUD_GROUND_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudGroundLight");
@@ -175,6 +183,20 @@ namespace Game.Client.Rendering
         [SerializeField, Range(0f, 0.001f)] private float _atmosphericExtinction = 0.0002f;
         [SerializeField, Range(100f, 8000f)] private float _atmosphericScaleHeight = 800f;
         [SerializeField, Range(0f, 1f)] private float _reflectionIntensity = 0.7f;
+
+        [Header("Sun shafts")]
+        [Tooltip("Light scattered by the air in the sun's beams, broken by trees, buildings, terrain and clouds. 0 = off.")]
+        [SerializeField, Range(0f, 4f)] private float _sunShaftStrength = 1f;
+        [Tooltip("How hazy the air in the beams is on a clear day (per metre). Weather fog adds to it.")]
+        [SerializeField, Range(0f, 0.004f)] private float _sunShaftHaze = 0.0006f;
+        [Tooltip("How far from the camera beams are traced, in metres. Shadows from trees and buildings reach 50 m; terrain and clouds reach the whole distance.")]
+        [SerializeField, Range(50f, 1000f)] private float _sunShaftReach = 250f;
+        [Tooltip("Rays streaming from the sun on screen past trees, ridges and cloud edges in front of it. 0 = off.")]
+        [SerializeField, Range(0f, 4f)] private float _sunRayStrength = 1f;
+        [Tooltip("How far round the sun the sky gives off rays, in screen heights.")]
+        [SerializeField, Range(0.05f, 0.5f)] private float _sunRayRadius = 0.18f;
+        [Tooltip("How quickly the rays fade along their length (closer to 1 = longer rays).")]
+        [SerializeField, Range(0.9f, 0.995f)] private float _sunRayDecay = 0.965f;
 
         [Header("Weather")]
         [Tooltip("Off: the clouds, wind and fog are the materials' own settings.")]
@@ -363,6 +385,7 @@ namespace Game.Client.Rendering
             UpdateCloudCookie();
             ApplySceneAmbient();
             ApplyNightGrade();
+            PublishSunShafts();
             // The sky's reflection follows the camera; the ambient light is set straight from the sky each frame
             // (ApplySceneAmbient), so neither waits for Unity to rebuild the environment.
             var viewer = ViewCamera();
@@ -609,13 +632,86 @@ namespace Game.Client.Rendering
             intensity = (moonPart + skyPart) * Mathf.Max(_nightBrightness, 0f);
         }
 
+        // The key light through the day and night: the sun, dimmed by the air and fading out from 1 deg above to 3 deg
+        // below the horizon, plus the night's key light (NightKey), fading in from NIGHT_KEY_STARTS_BELOW to
+        // NIGHT_KEY_FULL_BELOW. The two overlap, so twilight never goes dark. Returns the light's direction (weighted by
+        // the two lights' brightness, so it turns smoothly from the sun to the night key), its linear colour times
+        // intensity, and how much of it the clouds and fog take (only the sun and the moons, see MOON_AIR_SCALE).
+        private Vector3 BlendKeyLight(float sunElevationDegrees, float scatteringBlend, float rayleighStrength,
+            float mieStrength, out Vector3 light, out float airShare)
+        {
+            var sunFade = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-3f, 1f, sunElevationDegrees));
+            var sunLight = AttenuatedKey(_sunColor, Mathf.Clamp(_sunIntensity, 0f, 5f) * sunFade, sunElevationDegrees,
+                scatteringBlend, rayleighStrength, mieStrength);
+            var nightFade = Mathf.SmoothStep(0f, 1f,
+                Mathf.InverseLerp(NIGHT_KEY_STARTS_BELOW, NIGHT_KEY_FULL_BELOW, sunElevationDegrees));
+            var nightLight = Vector3.zero;
+            var nightDirection = Vector3.up;
+            var moonShare = 0f;
+            if (nightFade > 0f)
+            {
+                NightKey(out nightDirection, out var nightColor, out var nightIntensity, out moonShare);
+                var nightElevation = Mathf.Asin(Mathf.Clamp(nightDirection.y, -1f, 1f)) * Mathf.Rad2Deg;
+                nightLight = AttenuatedKey(nightColor, nightIntensity * nightFade, nightElevation, scatteringBlend,
+                    rayleighStrength, mieStrength);
+            }
+            light = sunLight + nightLight;
+            var sunWeight = sunLight.x + sunLight.y + sunLight.z;
+            var nightWeight = nightLight.x + nightLight.y + nightLight.z;
+            // The sun lights from no lower than 2 deg up, so a setting sun never lights the land from below.
+            var sunDirection = _sky.SunDirection;
+            if (sunDirection.y < 0.035f)
+            {
+                var flat = new Vector3(sunDirection.x, 0f, sunDirection.z);
+                flat = flat.sqrMagnitude > 1e-8f ? flat.normalized : Vector3.forward;
+                sunDirection = (flat + Vector3.up * 0.035f).normalized;
+            }
+            var total = sunWeight + nightWeight;
+            airShare = total > 1e-6f ? (sunWeight + nightWeight * moonShare * MOON_AIR_SCALE) / total : 1f;
+            if (total <= 1e-6f)
+                return nightFade > 0.5f ? nightDirection : sunDirection;
+            var direction = sunDirection * sunWeight + nightDirection * nightWeight;
+            return direction.sqrMagnitude > 1e-8f ? direction.normalized : nightDirection;
+        }
+
+        // A light's linear colour times intensity once the air between has dimmed and reddened it.
+        private static Vector3 AttenuatedKey(Color color, float intensity, float elevationDegrees, float scatteringBlend,
+            float rayleighStrength, float mieStrength)
+        {
+            var tint = color.linear;
+            var transmittance = scatteringBlend <= 0f || (rayleighStrength == 0f && mieStrength == 0f)
+                ? Vector3.one
+                : Vector3.Lerp(Vector3.one, CalculateSolarTransmittance(elevationDegrees, rayleighStrength, mieStrength),
+                    scatteringBlend);
+            return new Vector3(tint.r * transmittance.x, tint.g * transmittance.y, tint.b * transmittance.z) * intensity;
+        }
+
         // Raises the exposure and cools and calms the colour as night falls (the night grade volume).
+        // Sun shafts and rays follow the key light only while it is the sun or a moon, never the night sky's fill light, which
+        // comes from everywhere and casts no beams. Lightning flashes are too brief to trace.
+        private void PublishSunShafts()
+        {
+            var strength = _fogEnabled ? _sunShaftStrength * Mathf.Clamp01(_keyMoonShare) : 0f;
+            Shader.SetGlobalVector(SUN_SHAFTS_ID, strength > 0.001f
+                ? new Vector4(strength, _sunShaftHaze, _sunShaftReach, 1f)
+                : Vector4.zero);
+            var rays = _fogEnabled ? _sunRayStrength * Mathf.Clamp01(_keyMoonShare) : 0f;
+            Shader.SetGlobalVector(SUN_RAYS_ID, rays > 0.001f
+                ? new Vector4(rays, _sunRayRadius, _sunRayDecay, 1f)
+                : Vector4.zero);
+        }
+
         private void ApplyNightGrade()
         {
             if (_nightGrade == null)
                 return;
             var night = _driveTimeOfDay ? 1f - _sky.SkyLight : 0f;
-            _nightGrade.Apply(night, _nightExposure, _nightDesaturation, _nightCoolness);
+            // At night the eye adapts to dark weather too: the exposure makes up most of what the weather's darkening
+            // takes away (a storm's 0.18 light scale is +2.5 stops; NIGHT_WEATHER_DARKENING of that is kept), so a
+            // stormy night is darker than a clear one but never black. By day the weather's darkening stays whole.
+            var weatherLight = _weatherDriver != null ? Mathf.Clamp(_weatherDriver.Current.LightScale, 0.02f, 1f) : 1f;
+            var adapt = (1f - NIGHT_WEATHER_DARKENING) * -Mathf.Log(weatherLight, 2f);
+            _nightGrade.Apply(night, _nightExposure + adapt, _nightDesaturation, _nightCoolness);
         }
 
         // Tells the sky shader about the night: the two moons, the aurora, shooting stars and how much daylight is left.
@@ -716,24 +812,21 @@ namespace Game.Client.Rendering
             // With the clock running the light is the sun, or the night's key light (NightKey) once the sun is a few degrees down.
             var sunElevationDegrees = _driveTimeOfDay ? Mathf.Asin(Mathf.Clamp(_sky.SunDirection.y, -1f, 1f)) * Mathf.Rad2Deg
                 : elevationDegrees;
-            var moonLight = _driveTimeOfDay && sunElevationDegrees < MOON_TAKES_LIGHT_BELOW;
-            var nightDirection = Vector3.up;
-            var nightColor = MOON_COLOR;
-            var nightIntensity = 0f;
-            var moonShare = 1f;
-            if (moonLight)
-                NightKey(out nightDirection, out nightColor, out nightIntensity, out moonShare);
-            if (_driveTimeOfDay)
-            {
-                var key = moonLight ? nightDirection : _sky.SunDirection;
-                elevationDegrees = Mathf.Asin(Mathf.Clamp(key.y, -1f, 1f)) * Mathf.Rad2Deg;
-                azimuthDegrees = Mathf.Repeat(Mathf.Atan2(key.x, key.z) * Mathf.Rad2Deg, 360f);
-            }
-            _moonIsLight = moonLight;
             var sunGlow = EffectiveSunGlow();
             var scatteringBlend = Mathf.Clamp01(_scatteringBlend);
             var rayleighStrength = EffectiveRayleighStrength();
             var mieStrength = EffectiveMieStrength();
+            // With the clock running, the key light is the sun and the night's key light together through twilight.
+            var keyLight = Vector3.zero;
+            var keyMoonShare = 1f;
+            if (_driveTimeOfDay)
+            {
+                var key = BlendKeyLight(sunElevationDegrees, scatteringBlend, rayleighStrength, mieStrength,
+                    out keyLight, out keyMoonShare);
+                elevationDegrees = Mathf.Asin(Mathf.Clamp(key.y, -1f, 1f)) * Mathf.Rad2Deg;
+                azimuthDegrees = Mathf.Repeat(Mathf.Atan2(key.x, key.z) * Mathf.Rad2Deg, 360f);
+            }
+            _moonIsLight = _driveTimeOfDay && keyMoonShare < 0.5f;
             var mieAnisotropy = EffectiveMieAnisotropy();
             var atmosphereExposure = EffectiveAtmosphereExposure();
             var weatherOn = _weatherDriver != null;
@@ -787,19 +880,14 @@ namespace Game.Client.Rendering
             var keyColor = _sunColor;
             if (_driveTimeOfDay)
             {
-                // The sun fades out as it sets; then the night's key light takes over (it fades its moon itself).
-                if (moonLight)
-                {
-                    keyColor = nightColor;
-                    baseIntensity = nightIntensity *
-                        Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(MOON_TAKES_LIGHT_BELOW, MOON_TAKES_LIGHT_BELOW - 4f, sunElevationDegrees));
-                }
-                else
-                {
-                    baseIntensity *= Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-3f, 1f, elevationDegrees));
-                }
+                // The blended key light (BlendKeyLight), already dimmed by the air.
+                var peakLight = Mathf.Max(keyLight.x, Mathf.Max(keyLight.y, keyLight.z));
+                _capturedSun.color = peakLight > 1e-6f
+                    ? new Color(keyLight.x / peakLight, keyLight.y / peakLight, keyLight.z / peakLight, 1f).gamma
+                    : MOON_COLOR;
+                _capturedSun.intensity = peakLight;
             }
-            if (scatteringBlend <= 0f || (rayleighStrength == 0f && mieStrength == 0f))
+            else if (scatteringBlend <= 0f || (rayleighStrength == 0f && mieStrength == 0f))
             {
                 _capturedSun.color = keyColor;
                 _capturedSun.intensity = baseIntensity;
@@ -823,7 +911,7 @@ namespace Game.Client.Rendering
             }
             // At night only the moon is a real light in the sky; the night sky's soft key light is a fill for the ground,
             // so the clouds, fog and rain are not lit by it as if by a bright moon.
-            _keyMoonShare = moonLight ? moonShare * MOON_AIR_SCALE : 1f;
+            _keyMoonShare = keyMoonShare;
             _keyDirection = towardSun;
             var clearSun = _capturedSun.color.linear * (_capturedSun.intensity * _keyMoonShare);
             // Dark weather dims the light the clouds are lit by, so storm clouds read dark from below.
@@ -866,10 +954,13 @@ namespace Game.Client.Rendering
                 _ownedMaterial.SetFloat(ATMOSPHERE_EXPOSURE_ID, atmosphereExposure);
             }
 
+            // The default reflection is the live sky once SkyReflection has its first render: setting it back to the
+            // skybox here as well made the two take turns, and reflective leaves flashed.
             RenderSettings.ambientMode = AmbientMode.Trilight;
             RenderSettings.ambientIntensity = 1f;
             RenderSettings.fog = false;
-            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+            if (_skyReflection == null || !_skyReflection.Live)
+                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
             RenderSettings.reflectionIntensity = Mathf.Clamp01(_reflectionIntensity);
             _atmosphereScales = new Vector3(rayleighStrength, mieStrength, mieAnisotropy);
             _atmosphereEnabled = scatteringBlend > 0f;
@@ -1480,6 +1571,8 @@ namespace Game.Client.Rendering
             _lastWeather = default;
             _lastCloudAbove = float.NaN;
             Shader.SetGlobalVector(NIGHT_GLOW_ID, Vector4.zero);
+            Shader.SetGlobalVector(SUN_SHAFTS_ID, Vector4.zero);
+            Shader.SetGlobalVector(SUN_RAYS_ID, Vector4.zero);
             _lastAmbientLightScale = _lastAmbientFlash = float.NaN;
             _lastCloudShadowMode = null;
             _spatialCloudShadowsActive = false;

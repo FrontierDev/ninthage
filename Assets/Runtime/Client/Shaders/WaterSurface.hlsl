@@ -184,21 +184,27 @@ float WaterFoam(float2 p, float density, float footprint, float soften)
 float WaterFoam(float2 p, float density, float footprint) { return WaterFoam(p, density, footprint, 0.0); }
 
 // Where a patch of river water is in the pattern it carries, in metres: x along the flow, y to the left of the middle.
-// seconds: how long the water has travelled from the source. Measured in time, so the pattern moves exactly as fast as the water
+// seconds: how long the water has travelled from the source. t: the rivers' own clock, which runs faster while they are up. Measured in time, so the pattern moves exactly as fast as the water
 // everywhere, is drawn out into streaks where it speeds up and over falls, and never has to start again.
 float2 WaterDrift(float seconds, float aside, float t) { return float2((seconds - t) * NA_WATER_PACE, aside); }
 
-// Slope of a river's own surface, x along the flow and y to its left: ripples the current carries, and in rough water the humps that stand
-// still over the stones. drift: from WaterDrift. p: tile-local metres. white: 0 smooth .. 1 white water.
-float2 WaterCurrent(float2 drift, float2 p, float2 along, float speed, float white, float footprint)
+// Slope of a river's own surface, x along the flow and y to its left: ripples and long streaks the current carries, and in rough water the
+// humps that stand still over the stones. z: slope variance of the ripples too small for this pixel.
+// drift: from WaterDrift. p: tile-local metres. white: 0 smooth .. 1 white water.
+float3 WaterCurrent(float2 drift, float2 p, float2 along, float speed, float white, float footprint)
 {
-    float strength = 0.35 * saturate(speed / 1.5) + 0.9 * white;
+    float strength = 0.12 + 0.5 * saturate(speed / 1.8) + 0.75 * white;
+    float middle = 1.0 - smoothstep(0.08, 0.3, footprint), small = 1.0 - smoothstep(0.03, 0.12, footprint), fine = 1.0 - smoothstep(0.01, 0.045, footprint);
     float2 slope = WaterNoise3(drift, 128, 701u).xy * 0.07;
-    slope += WaterNoise3(drift + slope * 3.0, 512, 703u).xy * 0.13 * (1.0 - smoothstep(0.08, 0.3, footprint));
-    slope += WaterNoise3(drift, 1024, 709u).xy * 0.10 * (1.0 - smoothstep(0.03, 0.12, footprint));
+    slope.y += WaterNoise3(drift * float2(0.25, 1.0), 512, 705u).x * 0.09 * middle;
+    slope += WaterNoise3(drift + slope * 3.0, 512, 703u).xy * 0.13 * middle;
+    slope += WaterNoise3(drift + slope * 1.5, 1024, 709u).xy * 0.12 * small;
+    // Close up the smallest ripples break the sun's image into sparks.
+    if (fine > 0.0) slope += (WaterNoise3(drift + slope, 2048, 711u).xy * 0.12 + WaterNoise3(drift * float2(0.7, 1.0) + slope, 4096, 715u).xy * 0.12) * fine;
+    float hidden = 0.006 + 0.0055 * (1.0 - middle) + 0.0033 * (1.0 - small) + 0.0055 * (1.0 - fine);
     float2 humps = WaterNoise3(p, 128, 719u).xy * 0.16 + WaterNoise3(p, 256, 727u).xy * 0.12;
     humps = float2(dot(humps, along), dot(humps, float2(-along.y, along.x)));
-    return slope * strength + humps * white * (1.0 - smoothstep(0.2, 0.8, footprint));
+    return float3(slope * strength + humps * white * (1.0 - smoothstep(0.2, 0.8, footprint)), hidden * strength * strength);
 }
 
 // Foam on a river, 0..1: lace carried by the current, thick where the water is white and streaming on below it.

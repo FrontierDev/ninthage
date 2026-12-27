@@ -8,7 +8,8 @@ namespace Game.Client.Rendering
     /// <summary>
     /// Where rain falling round the camera first hits something: roofs, rocks, the ground and anything else with a collider.
     /// A grid of downward raycasts runs as one batch job and is read a frame later, then published as _NARainShelter and
-    /// _NARainShelterRect for the weather particles: rain and snow stop there and splashes land on it.
+    /// _NARainShelterRect for the weather particles: rain and snow stop there and splashes land on it. R is the height,
+    /// G 1 where the cast hit a terrain (so a splash there may fall into grass) and 0 on anything else.
     /// </summary>
     internal sealed class RainShelter : IDisposable
     {
@@ -21,7 +22,7 @@ namespace Game.Client.Rendering
         private static readonly int RECT_ID = Shader.PropertyToID("_NARainShelterRect");
 
         private readonly Texture2D _texture;
-        private readonly float[] _heights = new float[CELLS * CELLS];
+        private readonly Vector2[] _heights = new Vector2[CELLS * CELLS];
         private NativeArray<RaycastCommand> _commands;
         private NativeArray<RaycastHit> _hits;
         private JobHandle _job;
@@ -30,7 +31,7 @@ namespace Game.Client.Rendering
 
         public RainShelter()
         {
-            _texture = new Texture2D(CELLS, CELLS, TextureFormat.RFloat, false, true)
+            _texture = new Texture2D(CELLS, CELLS, TextureFormat.RGFloat, false, true)
             {
                 name = "Rain Shelter",
                 filterMode = FilterMode.Point,
@@ -49,7 +50,12 @@ namespace Game.Client.Rendering
                 _job.Complete();
                 _scheduled = false;
                 for (var i = 0; i < _heights.Length; i++)
-                    _heights[i] = _hits[i].collider != null ? _hits[i].point.y : NO_SHELTER;
+                {
+                    var collider = _hits[i].collider;
+                    _heights[i] = collider != null
+                        ? new Vector2(_hits[i].point.y, collider is TerrainCollider ? 1f : 0f)
+                        : new Vector2(NO_SHELTER, 0f);
+                }
                 _texture.SetPixelData(_heights, 0);
                 _texture.Apply(false);
                 Shader.SetGlobalTexture(TEXTURE_ID, _texture);

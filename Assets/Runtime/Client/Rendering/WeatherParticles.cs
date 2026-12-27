@@ -37,6 +37,9 @@ namespace Game.Client.Rendering
         private static readonly int SIZE_ID = Shader.PropertyToID("_NAParticleSize");
         private static readonly int COLOR_ID = Shader.PropertyToID("_NAParticleColor");
         private static readonly int FLUTTER_ID = Shader.PropertyToID("_NAParticleFlutter");
+        private static readonly int STENCIL_COMP_ID = Shader.PropertyToID("_NAStencilComp");
+        private static readonly int GRASS_COVER_ID = Shader.PropertyToID("_NAGrassCover");
+        private static readonly int GRASS_COVER_RECT_ID = Shader.PropertyToID("_NAGrassCoverRect");
 
         // How one kind of particle looks and moves.
         private readonly struct Look
@@ -108,6 +111,11 @@ namespace Game.Client.Rendering
             _fallingMaterial = new Material(shader) { name = "Weather Rain", hideFlags = HideFlags.DontSave };
             _blownMaterial = new Material(shader) { name = "Weather Blown", hideFlags = HideFlags.DontSave };
             _splashMaterial = new Material(shader) { name = "Weather Splashes", hideFlags = HideFlags.DontSave };
+            // Splashes are drawn after the water and not where it covers the screen (stencil bit 64): the water draws its
+            // own rain rings, and splashes on the bed under it would show through.
+            _splashMaterial.SetFloat(STENCIL_COMP_ID, (float)CompareFunction.NotEqual);
+            _splashMaterial.renderQueue = (int)RenderQueue.Transparent + 50;
+            _splashMaterial.SetVector(GRASS_COVER_RECT_ID, Vector4.zero);
         }
 
         /// <summary>The particle drawer, or null when the shader is missing (it has to be in the build's Always Included Shaders).</summary>
@@ -136,6 +144,17 @@ namespace Game.Client.Rendering
             {
                 var tile = TerrainTilePaint.At(position, scene);
                 _regionHeader = tile != null ? tile.RegionHeaderAt(position) : 0u;
+                // Splashes are hidden where grass grows: the tile's grass cover map.
+                if (tile != null && tile.Cover != null)
+                {
+                    var corner = tile.transform.position;
+                    _splashMaterial.SetTexture(GRASS_COVER_ID, tile.Cover);
+                    _splashMaterial.SetVector(GRASS_COVER_RECT_ID, new Vector4(corner.x, corner.z, 0f, 1f));
+                }
+                else
+                {
+                    _splashMaterial.SetVector(GRASS_COVER_RECT_ID, Vector4.zero);
+                }
                 _nextBiomeCheck = Time.unscaledTime + BIOME_CHECK_SECONDS;
             }
             var known = _regionHeader != 0u;

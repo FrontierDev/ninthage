@@ -19,6 +19,9 @@ namespace Game.Client.Rendering
         private const float RAIN_SHAFT_EXTINCTION = 0.0011f;   // per metre inside a shaft in full rain: about 3.5 km to see through
         private const float RAIN_SHAFT_SIZE = 1800f;
         private const float WETTING_SECONDS = 45f, DRYING_SECONDS = 240f;
+        // How fast rivers run on dry and on soaked land, as a share of the speed they were built with. A stream carrying ten
+        // times the water runs about twice as fast.
+        private const float RIVER_DRY_SPEED = 0.7f, RIVER_WET_SPEED = 1.55f;
         private const float FOG_BASE_SECONDS = 15f;   // the fog floor eases to new valleys rather than jumping
         private const float FLASH_RADIUS = 2200f, FLASH_RADIANCE = 12f, FLASH_DECAY = 0.045f;
         private const float STRIKE_MIN_DISTANCE = 600f, STRIKE_MAX_DISTANCE = 7000f;
@@ -44,6 +47,7 @@ namespace Game.Client.Rendering
 
         private static readonly int WIND_ID = Shader.PropertyToID("_NAWind");
         private static readonly int WEATHER_ID = Shader.PropertyToID("_NAWeather");
+        private static readonly int RIVER_FLOW_ID = Shader.PropertyToID("_NARiverFlow");
         private static readonly int FOG_ID = Shader.PropertyToID("_NAWeatherFog");
         private static readonly int FOG_LIGHT_ID = Shader.PropertyToID("_NAWeatherFogLight");
         private static readonly int SUN_LIGHT_ID = Shader.PropertyToID("_NAWeatherSunLight");
@@ -71,6 +75,7 @@ namespace Game.Client.Rendering
         private bool _started;
         private float _deckTime;
         private float _fogBase;
+        private float _riverClock;   // seconds the rivers have run, counted at the speed they had
         private float _baseOffset;
         private float _nextStrike, _strikeTime = float.NegativeInfinity, _strikeStrength;
         private Vector3 _strikePosition;
@@ -85,6 +90,8 @@ namespace Game.Client.Rendering
         public Vector2 WindTowards { get; private set; }
         /// <summary>How wet the ground is, 0..1: it wets while it rains and dries slowly after.</summary>
         public float Wetness { get; private set; }
+        /// <summary>How fast rivers run now, as a share of the speed they were built with. It rises and falls with <see cref="Wetness"/>.</summary>
+        public float RiverSpeed => Mathf.Lerp(RIVER_DRY_SPEED, RIVER_WET_SPEED, Wetness);
         /// <summary>The lightning's brightness now, 0 between flashes.</summary>
         public float Flash { get; private set; }
 
@@ -104,6 +111,7 @@ namespace Game.Client.Rendering
         public WeatherDriver(Material cloudMaterial)
         {
             _cloudMaterial = cloudMaterial;
+            _riverClock = Time.time;   // rivers go on from where they are, so they do not jump when weather takes over
             if (_cloudMaterial == null)
                 return;
             for (var i = 0; i < FLOAT_IDS.Length; i++)
@@ -156,6 +164,7 @@ namespace Game.Client.Rendering
 
             UpdateWind(windTowardsDegrees, tuning.Gustiness);
             Wetness = Mathf.Clamp01(Wetness + deltaTime * (_current.Rain > 0.01f ? _current.Rain / WETTING_SECONDS : -1f / DRYING_SECONDS));
+            _riverClock += deltaTime * RiverSpeed;
             CameraHeight = camera.y;
             CloudAboveCamera = CloudAbove(camera.y, tuning.CloudBaseOffset);
             RainHere = RainAt(camera.y);
@@ -174,6 +183,7 @@ namespace Game.Client.Rendering
 
             Shader.SetGlobalVector(WIND_ID, new Vector4(Wind, 1f, WindTowards.x, WindTowards.y));
             Shader.SetGlobalVector(WEATHER_ID, new Vector4(_current.Rain, Wetness, Flash, Wind));
+            Shader.SetGlobalVector(RIVER_FLOW_ID, new Vector4(_riverClock, RiverSpeed, 0f, 1f));
             Shader.SetGlobalVector(FOG_ID, new Vector4(_current.FogExtinction, _current.FogHeight, _fogBase, 1f));
             Shader.SetGlobalVector(SKY_ID, new Vector4(_current.SkyBrightness, _current.SkyGrey, 0f, 0f));
             var flash = FLASH_COLOR * (FLASH_RADIANCE * Flash);
@@ -210,6 +220,7 @@ namespace Game.Client.Rendering
             }
             Shader.SetGlobalVector(WIND_ID, Vector4.zero);
             Shader.SetGlobalVector(WEATHER_ID, Vector4.zero);
+            Shader.SetGlobalVector(RIVER_FLOW_ID, Vector4.zero);
             Shader.SetGlobalVector(FOG_ID, Vector4.zero);
             Shader.SetGlobalVector(FLASH_ID, Vector4.zero);
             Shader.SetGlobalVector(DECK_ID, Vector4.zero);

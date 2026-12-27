@@ -28,6 +28,7 @@ namespace Game.Client.Rendering
         private readonly DefaultReflectionMode _previousMode;
         private readonly Texture _previousCustom;
         private int _renders;
+        private RenderTexture _stable;   // the last finished render, copied: the default reflection reads this
         private int _renderId = -1;
         private float _nextRender;
 
@@ -42,7 +43,8 @@ namespace Game.Client.Rendering
             _probe = _host.AddComponent<ReflectionProbe>();
             _probe.mode = ReflectionProbeMode.Realtime;
             _probe.refreshMode = ReflectionProbeRefreshMode.ViaScripting;
-            _probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.IndividualFaces;
+            // All six faces and the blur in one go: the sky alone is cheap, and the cubemap is never half updated.
+            _probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.NoTimeSlicing;
             _probe.resolution = RESOLUTION;
             _probe.hdr = true;
             _probe.cullingMask = 0;
@@ -61,17 +63,35 @@ namespace Game.Client.Rendering
                 return;
             if (_renderId >= 0 && !_probe.IsFinishedRendering(_renderId))
                 return;
-            if (_renderId >= 0 && _probe.realtimeTexture != null)
+            var source = _probe.realtimeTexture;
+            if (_renderId >= 0 && source != null)
             {
-                // The last render is complete: it becomes the default reflection too.
-                if (RenderSettings.customReflectionTexture != _probe.realtimeTexture)
-                    RenderSettings.customReflectionTexture = _probe.realtimeTexture;
-                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+                // The last render is complete: copy it into a cubemap of our own, which becomes the default reflection.
+                // The probe's own texture can be swapped or rewritten while it renders again, and pointing the default
+                // reflection at it made reflective surfaces flash.
+                if (_stable == null || _stable.width != source.width || _stable.format != source.format ||
+                    _stable.mipmapCount != source.mipmapCount)
+                {
+                    if (_stable != null)
+                        _stable.Release();
+                    var descriptor = source.descriptor;
+                    descriptor.autoGenerateMips = false;
+                    _stable = new RenderTexture(descriptor) { name = "Sky Reflection", hideFlags = HideFlags.DontSave };
+                    _stable.Create();
+                }
+                Graphics.CopyTexture(source, _stable);
+                if (RenderSettings.customReflectionTexture != _stable)
+                    RenderSettings.customReflectionTexture = _stable;
+                if (RenderSettings.defaultReflectionMode != DefaultReflectionMode.Custom)
+                    RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
                 _renders++;
             }
             _renderId = _probe.RenderProbe();
             _nextRender = Time.unscaledTime + REFRESH_SECONDS;
         }
+
+        /// <summary>Whether the default reflection is the live sky (once the first render has been copied).</summary>
+        public bool Live => _renders > 0;
 
         /// <summary>One line for the Weather Status box.</summary>
         public string Status => _renders > 0
@@ -87,6 +107,11 @@ namespace Game.Client.Rendering
             RenderSettings.customReflectionTexture = _previousCustom;
             if (_host != null)
                 Object.Destroy(_host);
+            if (_stable != null)
+            {
+                _stable.Release();
+                Object.Destroy(_stable);
+            }
         }
     }
 }
