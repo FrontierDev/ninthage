@@ -10,7 +10,8 @@
 // x aurora strength (0 by day), y moon radiance, z where the aurora's band is (radians: 0 east horizon, pi/2 overhead,
 // pi west horizon), w daylight left in the sky (1 by day .. 0 at night).
 float4 _NANightSky;
-// xyz unit vector towards the moon lighting the scene; w unused (0).
+// xyz unit vector towards the moon lighting the scene; w 0 (1 only from older controllers that lit the sky tables by
+// the moon: the sky then draws no sun).
 float4 _NAMoonDirection;
 // xyz unit vector towards the sun, also when it is below the horizon; w unused.
 float4 _NASunDirectionWS;

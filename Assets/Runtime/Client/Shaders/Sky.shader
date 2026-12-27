@@ -140,11 +140,16 @@ Shader "Ninth Age/Sky"
                     float3 sunTransmittance = NASampleTransmittance(
                         NACameraRadius(_NAAtmosphereCamera.y), d.y);
                     // A glow round the sun, as the eye and the haze see it, so the sun is never a hard pinpoint. Sun Glow
-                    // Intensity scales it (0.35 = as designed); the time of day raises it near the horizon.
+                    // Intensity scales it (0.35 = as designed). The disk and the glow are both hidden by the ground, and
+                    // the glow fades out as the sun sinks to 3 degrees below the horizon: after that the sky tables' own
+                    // twilight is all that is left of it. An older controller that lights the tables by a moon at night
+                    // (_NAMoonDirection.w = 1) gets no sun at all.
                     float sunCos = dot(d, toSun);
                     float aureole = 1.2 * exp((sunCos - 1.0) * 5000.0) + 0.25 * exp((sunCos - 1.0) * 350.0) +
                         0.04 * exp((sunCos - 1.0) * 30.0);
-                    aureole *= clamp(_SunGlowIntensity, 0.0, 2.0) / 0.35 * smoothstep(-0.02, 0.0, d.y);
+                    float sunShown = smoothstep(-0.01, 0.0, d.y) * (_NAMoonDirection.w > 0.5 ? 0.0 : 1.0);
+                    aureole *= clamp(_SunGlowIntensity, 0.0, 2.0) / 0.35 * smoothstep(-0.05, 0.0, toSun.y) * sunShown;
+                    sunDisk *= sunShown;
                     float3 radiance = NASkyRadiance(d) + (sunDisk * _SunDiskIntensity + aureole * _SunGlowColor.rgb) *
                         _NAAtmosphereSun.rgb * sunTransmittance + NANightSky(d, pixelAngle);
                     return float4(NAWeatherSky(radiance, d, _WorldSpaceCameraPos), 1.0);
