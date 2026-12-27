@@ -1,4 +1,10 @@
-#pragma kernel GenerateGrassByLayer   // kernel name kept; density comes from the Auto-Paint cover map
+#pragma kernel GenerateGrass
+
+// Grows the blades of one terrain tile round the camera, once per distance level. Density comes from the Auto-Paint cover map.
+//
+// Blades stand on a fixed 256 m tile grid. Of every 2 x 2 blades one outlives the rest, and of every 2 x 2 of those one outlives
+// them again, so a further level only walks the cells of the blades it can still show: the same blades, not other ones.
+// Each blade shrinks into the ground at a distance of its own, so nothing pops where the levels meet.
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 #include "GrassBlade.hlsl"
@@ -15,12 +21,20 @@ AppendStructuredBuffer<GrassBlade> _Blades;
 
 float4 _TerrainSize;
 float4 _TerrainOrigin;
-float4 _CameraPosition;
-float4 _GridWindow; // minX, minZ, countX, countZ
+float4 _CameraPosition;     // xyz, w = metres a pixel covers at 1 m
+float4 _GridWindow;         // minX, minZ, countX, countZ, in cells of this level
 float4 _FrustumPlanes[6];
-float4 _GrassGeneration;  // cell size, radius squared, cull margin, root embed
-float4 _GrassHeightWidth; // min height, max height, min width, max width
-float4 _GrassLean;        // min lean, max lean, unused, unused
+float4 _GrassGeneration;    // metres between the closest blades, level (0, 1, 2), cull margin, root embed
+float4 _GrassDistances;     // where levels 0, 1 and 2 end, unused
+float4 _GrassHeightWidth;   // min height, max height, min width, max width
+float4 _GrassShape;         // min bend, max bend (radians), tufting 0..1, height variation 0..1
+float4 _GrassWind;          // XZ direction, strength 0..1, seconds
+
+#define SEDGE_HEIGHT 1.9        // times the height of grass
+#define SEDGE_WIDTH 1.25
+#define GRASS_TUFT 0.42         // metres between tufts
+#define GRASS_WIDEN 1.4         // how much wider the last blades are, for the ones that are gone
+#define GRASS_MIN_PIXELS 1.3    // blades are never drawn thinner than this, or they flicker
 
 uint HashGrass(uint x)
 {
@@ -32,9 +46,21 @@ uint HashGrass(uint x)
     return x;
 }
 
+uint HashGrassCell(uint2 cell, uint salt)
+{
+    return HashGrass(cell.x ^ HashGrass(cell.y + salt));
+}
+
 float GrassRandom(uint seed, uint salt)
 {
     return float(HashGrass(seed + salt) >> 8) * (1.0 / 16777216.0);
+}
+
+// Which of a cell's 2 x 2 blades outlives the others.
+uint2 GrassSurvivor(uint2 parent, uint salt)
+{
+    uint h = HashGrassCell(parent, salt);
+    return parent * 2u + uint2(h & 1u, (h >> 1) & 1u);
 }
 
 float2 TexelCentredUV(float2 uv, float2 dimensions)
@@ -42,8 +68,12 @@ float2 TexelCentredUV(float2 uv, float2 dimensions)
     return (uv * (dimensions - 1.0) + 0.5) / dimensions;
 }
 
-#define SEDGE_HEIGHT 1.9   // times the height of grass
-#define SEDGE_WIDTH 1.25
+// Ground height above the terrain's origin at a terrain-local position.
+float GrassGroundHeight(float2 localXZ, float2 dimensions)
+{
+    float4 packed = _Heightmap.SampleLevel(sampler_linear_clamp, TexelCentredUV(localXZ / _TerrainSize.xz, dimensions), 0);
+    return saturate(UnpackHeightmap(packed) * (65535.0 / 32766.0)) * _TerrainSize.y;
+}
 
 // Grass density (x) and share of tall sedge (y) at a terrain-local position, bilinear between cover texels. Texel (i, j) sits at terrain-local metre (i, j).
 float2 GrassDensityAt(float2 localXZ)
@@ -69,66 +99,143 @@ bool GrassRootInsideFrustum(float3 positionWS)
     return true;
 }
 
-[numthreads(8, 8, 1)]
-void GenerateGrassByLayer(uint3 id : SV_DispatchThreadID)
+// The tuft a blade belongs to: the direction from its middle (xy, metres) and its seed.
+float2 GrassTuft(float2 absoluteXZ, out uint tuftSeed)
 {
-    uint2 count = (uint2)_GridWindow.zw;
-    if (any(id.xy >= count))
+    float2 p = absoluteXZ / GRASS_TUFT;
+    int2 cell = (int2)floor(p);
+    float2 best = 0.0;
+    float nearest = 1e9;
+    tuftSeed = 0u;
+    [unroll]
+    for (int j = -1; j <= 1; j++)
+    [unroll]
+    for (int i = -1; i <= 1; i++)
+    {
+        int2 c = cell + int2(i, j);
+        uint seed = HashGrassCell((uint2)c, 0x51ed270bu);
+        float2 from = p - (float2(c) + float2(GrassRandom(seed, 1u), GrassRandom(seed, 2u)));
+        float d = dot(from, from);
+        if (d < nearest)
+        {
+            nearest = d;
+            best = from;
+            tuftSeed = seed;
+        }
+    }
+    return best * GRASS_TUFT;
+}
+
+[numthreads(8, 8, 1)]
+void GenerateGrass(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_GridWindow.zw))
         return;
 
+    // The blade this cell holds at this level, and how far up the blades' order it stands (rank 0, 1 or 2).
+    uint level = (uint)_GrassGeneration.y;
     uint2 cell = (uint2)_GridWindow.xy + id.xy;
-    uint seed = HashGrass(cell.x ^ HashGrass(cell.y + 0x9e3779b9u));
+    if (level == 2u) cell = GrassSurvivor(cell, 0x2545f491u);
+    if (level >= 1u) cell = GrassSurvivor(cell, 0x9e3779b1u);
+    uint2 parent = cell >> 1;
+    uint rank = 0u;
+    if (all(GrassSurvivor(parent, 0x9e3779b1u) == cell))
+        rank = all(GrassSurvivor(parent >> 1, 0x2545f491u) == parent) ? 2u : 1u;
 
-    float2 jitter = lerp(0.1, 0.9,
-        float2(GrassRandom(seed, 1u), GrassRandom(seed, 2u)));
+    uint seed = HashGrassCell(cell, 0x9e3779b9u);
+    float2 jitter = lerp(0.05, 0.95, float2(GrassRandom(seed, 1u), GrassRandom(seed, 2u)));
     float2 localXZ = (float2(cell) + jitter) * _GrassGeneration.x;
-
     if (any(localXZ >= _TerrainSize.xz))
         return;
 
-    float2 worldXZ = localXZ + _TerrainOrigin.xz;
-    float2 deltaXZ = worldXZ - _CameraPosition.xz;
-    if (dot(deltaXZ, deltaXZ) > _GrassGeneration.y)
+    float2 deltaXZ = localXZ + _TerrainOrigin.xz - _CameraPosition.xz;
+    if (dot(deltaXZ, deltaXZ) > _GrassDistances.z * _GrassDistances.z)
         return;
 
-    float2 uv = localXZ / _TerrainSize.xz;
+    uint heightWidth, heightHeight;
+    _Heightmap.GetDimensions(heightWidth, heightHeight);
+    float2 dimensions = float2(heightWidth, heightHeight);
+    float ground = GrassGroundHeight(localXZ, dimensions);
+    float3 root = float3(localXZ.x, ground - _GrassGeneration.w, localXZ.y);
+    float3 rootWS = root + _TerrainOrigin.xyz;
+    float3 toCamera = _CameraPosition.xyz - rootWS;
+    float away = length(toCamera);
+    float from = level == 0u ? 0.0 : (level == 1u ? _GrassDistances.x : _GrassDistances.y);
+    float to = level == 0u ? _GrassDistances.x : (level == 1u ? _GrassDistances.y : _GrassDistances.z);
+    if (away < from || away >= to || !GrassRootInsideFrustum(rootWS))
+        return;
+
+    // Where this blade is gone; it shrinks over the last quarter of the way there.
+    float gone = GrassRandom(seed, 8u);
+    gone = rank == 0u ? _GrassDistances.x * lerp(0.35, 1.0, gone)
+        : (rank == 1u ? lerp(_GrassDistances.x * 1.1, _GrassDistances.y, gone) : _GrassDistances.z * lerp(0.6, 1.0, gone));
+    float grown = saturate((gone - away) / (0.25 * gone));
+    if (grown <= 0.02)
+        return;
 
     float2 density = GrassDensityAt(localXZ);
-    float2 road = NARoadPlants(localXZ + _TerrainOrigin.xz + _NAWorldOffset.xz);
-    if (GrassRandom(seed, 3u) >= density.x * road.x)
+    float keep = GrassRandom(seed, 3u);
+    if (keep >= density.x)
+        return;
+    float2 absoluteXZ = localXZ + _TerrainOrigin.xz + _NAWorldOffset.xz;
+    float2 road = NARoadPlants(absoluteXZ);
+    if (keep >= density.x * road.x)
         return;
 
     uint holesWidth, holesHeight;
     _Holes.GetDimensions(holesWidth, holesHeight);
-    uint2 holesCoord = min((uint2)(uv * float2(holesWidth, holesHeight)),
+    uint2 holesCoord = min((uint2)(localXZ / _TerrainSize.xz * float2(holesWidth, holesHeight)),
         uint2(holesWidth - 1u, holesHeight - 1u));
     // Same compressed-hole epsilon as URP TerrainLitInput. Zero = hole.
     if (_Holes.Load(int3(holesCoord, 0)).r < 0.0005)
         return;
 
-    uint heightWidth, heightHeight;
-    _Heightmap.GetDimensions(heightWidth, heightHeight);
-    float2 heightUV = TexelCentredUV(uv, float2(heightWidth, heightHeight));
-    float4 packed = _Heightmap.SampleLevel(sampler_linear_clamp, heightUV, 0);
-    float normalized = saturate(UnpackHeightmap(packed) * (65535.0 / 32766.0));
-    float localY = normalized * _TerrainSize.y - _GrassGeneration.w;
-    float3 root = float3(localXZ.x, localY, localXZ.y);
-    float3 worldRoot = root + _TerrainOrigin.xyz;
+    float2 step = _TerrainSize.xz / (dimensions - 1.0);
+    float2 slope = float2(GrassGroundHeight(localXZ + float2(step.x, 0.0), dimensions) - GrassGroundHeight(localXZ - float2(step.x, 0.0), dimensions),
+        GrassGroundHeight(localXZ + float2(0.0, step.y), dimensions) - GrassGroundHeight(localXZ - float2(0.0, step.y), dimensions)) / (2.0 * step);
+    float3 groundNormal = normalize(float3(-slope.x, 1.0, -slope.y));
 
-    float3 delta = worldRoot - _CameraPosition.xyz;
-    if (dot(delta, delta) > _GrassGeneration.y ||
-        !GrassRootInsideFrustum(worldRoot))
-        return;
+    // Blades of a tuft are alike in height and colour and lean out from its middle, and tufts are taller in some places than others.
+    uint tuftSeed;
+    float2 outward = GrassTuft(absoluteXZ, tuftSeed);
+    float tufting = _GrassShape.z;
+    float swell = 0.65 * NARuleValueNoise(absoluteXZ / 7.0, 801u) + 0.35 * NARuleValueNoise(absoluteXZ / 1.9, 802u);
+    float height = lerp(_GrassHeightWidth.x, _GrassHeightWidth.y, GrassRandom(seed, 5u))
+        * lerp(1.0, lerp(0.65, 1.4, GrassRandom(tuftSeed, 3u)), tufting)
+        * lerp(1.0, lerp(0.45, 1.6, NARuleSS(0.25, 0.75, swell)), _GrassShape.w)
+        * lerp(0.6, 1.0, density.x)   // grass gets shorter where it thins out
+        * lerp(1.0, SEDGE_HEIGHT, density.y) * road.y * grown;
 
     float angle = GrassRandom(seed, 4u) * TWO_PI;
-    float s, c;
-    sincos(angle, s, c);
+    float2 facing;
+    sincos(angle, facing.x, facing.y);
+    float2 lean = normalize(facing + outward * (tufting * 2.5 / GRASS_TUFT)) * lerp(_GrassShape.x, _GrassShape.y, GrassRandom(seed, 7u));
+
+    // Gusts travel over the ground with the wind; between them a blade only trembles.
+    float2 downwind = _GrassWind.xy;
+    float strength = _GrassWind.z, time = _GrassWind.w;
+    float2 blown = absoluteXZ - downwind * (time * 4.5);
+    float gust = 0.7 * NARuleValueNoise(blown / 11.0, 811u) + 0.3 * NARuleValueNoise((absoluteXZ - downwind * (time * 3.1)) / 2.7, 812u);
+    gust = NARuleSS(0.32, 0.78, gust);
+    float tremble = sin(time * lerp(3.5, 6.0, GrassRandom(seed, 9u)) + GrassRandom(seed, 10u) * TWO_PI);
+    float2 bend = lean + downwind * (strength * (0.2 + 1.15 * gust)) + facing * (strength * (0.06 + 0.16 * gust) * tremble);
+    float bendAngle = length(bend);
+    bend *= min(1.0, 1.35 / max(bendAngle, 1e-4));   // never flat on the ground
+
+    // The width lies across the lean, turned a little towards the camera so that no blade is seen on edge.
+    float2 right = normalize(float2(-lean.y, lean.x) + 1e-5);
+    float2 across = float2(-toCamera.z, toCamera.x) / max(length(toCamera.xz), 1e-3);
+    right = normalize(right + across * (dot(right, across) < 0.0 ? -0.55 : 0.55));
+
+    float width = lerp(_GrassHeightWidth.z, _GrassHeightWidth.w, GrassRandom(seed, 6u)) * lerp(1.0, SEDGE_WIDTH, density.y)
+        * (1.0 + GRASS_WIDEN * NARuleSS(_GrassDistances.x * 0.4, _GrassDistances.z, away)) * grown;
+    width = max(width, GRASS_MIN_PIXELS * away * _CameraPosition.w * saturate(2.0 * grown));
 
     GrassBlade blade;
-    blade.rootHeight = float4(root, lerp(
-        _GrassHeightWidth.x, _GrassHeightWidth.y, GrassRandom(seed, 5u)) * lerp(1.0, SEDGE_HEIGHT, density.y) * road.y);
-    blade.shape = float4(
-        lerp(_GrassHeightWidth.z, _GrassHeightWidth.w, GrassRandom(seed, 6u)) * lerp(1.0, SEDGE_WIDTH, density.y),
-        c, s, lerp(_GrassLean.x, _GrassLean.y, GrassRandom(seed, 7u)));
+    blade.rootHeight = float4(root, height);
+    blade.widthTint = GrassPack(float2(width, 0.4 * GrassRandom(tuftSeed, 4u) + 0.25 * GrassRandom(seed, 11u) + 0.35 * NARuleSS(0.25, 0.75, swell)));
+    blade.right = GrassPack(right);
+    blade.bend = GrassPack(bend);
+    blade.groundGust = GrassPackGround(groundNormal.xz, gust * saturate(strength * 2.0));
     _Blades.Append(blade);
 }

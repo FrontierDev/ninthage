@@ -8,17 +8,19 @@ using UnityEngine.Rendering;
 namespace Game.Editor.TreeStudio
 {
     /// <summary>
-    /// Turns recipes into Unity objects: packed meshes, the two shared textures, materials, and a tree with its distance levels.
+    /// Turns recipes into Unity objects: packed meshes, the two shared textures, materials, and a plant with its distance levels.
     /// The preview and the saved prefabs come from the same code, so they look the same.
     /// </summary>
     internal static class TreeBaker
     {
         internal const int BUILD = 2;                // raise it when the same settings give other trees: every species then asks to be saved again
-        internal const string FOLDER = "Assets/Generated/Trees";
+        internal const int BUSH_BUILD = 1;           // the same for bushes
+        internal const string FOLDER = "Assets/Generated/Trees", BUSH_FOLDER = "Assets/Generated/Bushes";
         internal const float MID_METRES = 70f;       // the middle level takes over here, for a camera of 60 degrees
         internal const float FAR_METRES = 150f;
         internal const float CULL_METRES = 800f;
         private const float YOUNG_MID_METRES = 40f, YOUNG_FAR_METRES = 90f, YOUNG_CULL_METRES = 350f;   // the same for saplings
+        private const float BUSH_MID_METRES = 30f, BUSH_FAR_METRES = 70f, BUSH_CULL_METRES = 260f;       // and for bushes
         private const float FADE_WIDTH = 0.2f;       // share of a level's range spent fading into the next
         private const float REFERENCE_FOV = 60f;
         private const float SWAY_METRES = 1f;        // added to the mesh bounds, for wind
@@ -51,7 +53,7 @@ namespace Game.Editor.TreeStudio
             public ushort U, V, Phase, Card;
         }
 
-        /// <summary>The materials of one species: leaves, bark, and the bark of its dead and fallen trees.</summary>
+        /// <summary>The materials of one species: leaves, bark, and for trees the bark of the dead and fallen ones.</summary>
         internal readonly struct Materials
         {
             public readonly Material Leaves, Bark, DeadBark;
@@ -63,27 +65,37 @@ namespace Game.Editor.TreeStudio
                 DeadBark = deadBark;
             }
 
-            public bool Ready => Leaves != null && Bark != null && DeadBark != null;
+            public bool Ready => Leaves != null && Bark != null;
+
+            public IEnumerable<Material> All
+            {
+                get
+                {
+                    yield return Leaves;
+                    yield return Bark;
+                    if (DeadBark != null) yield return DeadBark;
+                }
+            }
         }
 
         #region Materials and textures
 
         /// <summary>New materials that are not saved anywhere, or an empty set when the tree shaders are missing.</summary>
-        internal static Materials NewMaterials(TreeSpecies species)
+        internal static Materials NewMaterials(PlantSpecies species)
         {
             var leaves = Shader.Find("Ninth Age/Tree Foliage");
             var bark = Shader.Find("Ninth Age/Tree Bark");
             if (leaves == null || bark == null) return default;
-            var materials = new Materials(new Material(leaves), new Material(bark), new Material(bark));
+            var materials = new Materials(new Material(leaves), new Material(bark), species is TreeSpecies ? new Material(bark) : null);
             materials.Leaves.SetTexture(LEAF_MASK, SharedTexture("tex_tree_leaves", MakeLeafMask, false));
             var map = SharedTexture("tex_tree_bark", MakeBark, false);
             materials.Bark.SetTexture(BARK_MAP, map);
-            materials.DeadBark.SetTexture(BARK_MAP, map);
+            if (materials.DeadBark != null) materials.DeadBark.SetTexture(BARK_MAP, map);
             Colour(materials, species);
             return materials;
         }
 
-        internal static void Colour(Materials materials, TreeSpecies species)
+        internal static void Colour(Materials materials, PlantSpecies species)
         {
             materials.Leaves.SetColor(DARK, species.LeafDark);
             materials.Leaves.SetColor(MID, species.LeafMid);
@@ -92,7 +104,7 @@ namespace Game.Editor.TreeStudio
             materials.Leaves.SetFloat(WIND, species.Wind);
             materials.Leaves.enableInstancing = true;
             ColourBark(materials.Bark, species.BarkDark, species.BarkLight, species.Wind);
-            ColourBark(materials.DeadBark, species.DeadBarkDark, species.DeadBarkLight, species.Wind);
+            if (species is TreeSpecies trees) ColourBark(materials.DeadBark, trees.DeadBarkDark, trees.DeadBarkLight, trees.Wind);
         }
 
         private static void ColourBark(Material bark, Color dark, Color light, float wind)
@@ -133,7 +145,7 @@ namespace Game.Editor.TreeStudio
 
         #endregion
 
-        #region Trees
+        #region Plants
 
         /// <summary>
         /// Builds one tree in the open scene, with meshes that are not saved anywhere. The LOD meshes carry the bark in sub-mesh 0
@@ -143,21 +155,29 @@ namespace Game.Editor.TreeStudio
         /// </summary>
         internal static GameObject Build(TreeRecipe recipe, string name, Materials materials)
         {
-            var skeleton = TreeSkeleton.Build(recipe);
-            var root = new GameObject(name);
             var metres = recipe.Form == TreeForm.Sapling ? new[] { YOUNG_MID_METRES, YOUNG_FAR_METRES, YOUNG_CULL_METRES } : new[] { MID_METRES, FAR_METRES, CULL_METRES };
+            return Build(TreeSkeleton.Build(recipe), name, materials, level => LodSettings.Of(recipe.Form, level), metres);
+        }
+
+        /// <summary>Builds one bush in the same way. It has no roots to tilt.</summary>
+        internal static GameObject Build(BushRecipe recipe, string name, Materials materials) =>
+            Build(TreeSkeleton.Build(recipe), name, materials, LodSettings.OfBush, new[] { BUSH_MID_METRES, BUSH_FAR_METRES, BUSH_CULL_METRES });
+
+        private static GameObject Build(TreeSkeleton skeleton, string name, Materials materials, System.Func<int, LodSettings> levels, float[] metres)
+        {
+            var root = new GameObject(name);
             var bark = skeleton.Bare ? materials.DeadBark : materials.Bark;
             var lods = new LOD[metres.Length];
             var roots = new GameObject(ROOTS).transform;
             roots.SetParent(root.transform, false);
-            var body = recipe.Form == TreeForm.Fallen ? roots : root.transform;
+            var body = skeleton.Form == TreeForm.Fallen ? roots : root.transform;
             for (var i = 0; i < lods.Length; i++)
             {
-                var level = LodSettings.Of(recipe.Form, i);
+                var level = levels(i);
                 var wood = TreeMesher.BuildWood(skeleton, level);
                 var renderer = skeleton.Bare
                     ? AddRenderer(body, ToMesh($"LOD{i}", wood), ShadowCastingMode.Off, bark)
-                    : AddRenderer(body, ToMesh($"LOD{i}", wood, TreeMesher.BuildFoliage(skeleton, recipe, level)), ShadowCastingMode.Off, bark, materials.Leaves);
+                    : AddRenderer(body, ToMesh($"LOD{i}", wood, TreeMesher.BuildFoliage(skeleton, level)), ShadowCastingMode.Off, bark, materials.Leaves);
                 var renderers = new List<Renderer> { renderer };
                 var laid = TreeMesher.BuildRoots(skeleton, level);
                 if (laid.VertexCount > 0) renderers.Add(AddRenderer(roots, ToMesh($"{ROOTS}{i}", laid), ShadowCastingMode.Off, bark));
@@ -286,10 +306,7 @@ namespace Game.Editor.TreeStudio
             var made = NewMaterials(species);
             if (!made.Ready) return null;
             var folder = $"{FOLDER}/{species.name}";
-            SharedTexture("tex_tree_leaves", MakeLeafMask, true);
-            SharedTexture("tex_tree_bark", MakeBark, true);
-            var materials = new Materials(Store(made.Leaves, $"{folder}/mat_tree_{species.name}_leaves.mat"), Store(made.Bark, $"{folder}/mat_tree_{species.name}_bark.mat"),
-                Store(made.DeadBark, $"{folder}/mat_tree_{species.name}_bark_dead.mat"));
+            var materials = StoreMaterials(made, $"{folder}/mat_tree_{species.name}");
             var layouts = new List<TreeRootLayout>();
             foreach (TreeForm form in System.Enum.GetValues(typeof(TreeForm)))
                 for (var i = 0; i < species.Count(form); i++)
@@ -297,23 +314,52 @@ namespace Game.Editor.TreeStudio
                     var name = form == TreeForm.Grown ? $"tree_{species.name}_{i + 1}" : $"tree_{species.name}_{form.ToString().ToLowerInvariant()}_{i + 1}";
                     var recipe = species.Tree(form, i);
                     if (form is TreeForm.Grown or TreeForm.Dead) layouts.Add(Layout(recipe, name));
-                    var tree = Build(recipe, name, materials);
-                    try
-                    {
-                        StoreMeshes(tree, $"{folder}/mesh_{name}.asset");
-                        AddColliders(tree, recipe);
-                        PrefabUtility.SaveAsPrefabAsset(tree, $"{folder}/{name}.prefab");
-                    }
-                    finally
-                    {
-                        Object.DestroyImmediate(tree);
-                    }
+                    SavePrefab(Build(recipe, name, materials), folder, tree => AddColliders(tree, recipe));
                 }
             species.RootLayouts = layouts.ToArray();
+            FinishSaving(species);
+            return folder;
+        }
+
+        /// <summary>The same for a species of bush. Bushes have no colliders.</summary>
+        internal static string Save(BushSpecies species)
+        {
+            var made = NewMaterials(species);
+            if (!made.Ready) return null;
+            var folder = $"{BUSH_FOLDER}/{species.name}";
+            var materials = StoreMaterials(made, $"{folder}/mat_bush_{species.name}");
+            for (var i = 0; i < species.Variants; i++) SavePrefab(Build(species.Bush(i), $"bush_{species.name}_{i + 1}", materials), folder, null);
+            FinishSaving(species);
+            return folder;
+        }
+
+        private static Materials StoreMaterials(Materials made, string path)
+        {
+            SharedTexture("tex_tree_leaves", MakeLeafMask, true);
+            SharedTexture("tex_tree_bark", MakeBark, true);
+            return new Materials(Store(made.Leaves, $"{path}_leaves.mat"), Store(made.Bark, $"{path}_bark.mat"),
+                made.DeadBark != null ? Store(made.DeadBark, $"{path}_bark_dead.mat") : null);
+        }
+
+        private static void SavePrefab(GameObject plant, string folder, System.Action<GameObject> addColliders)
+        {
+            try
+            {
+                StoreMeshes(plant, $"{folder}/mesh_{plant.name}.asset");
+                addColliders?.Invoke(plant);
+                PrefabUtility.SaveAsPrefabAsset(plant, $"{folder}/{plant.name}.prefab");
+            }
+            finally
+            {
+                Object.DestroyImmediate(plant);
+            }
+        }
+
+        private static void FinishSaving(PlantSpecies species)
+        {
             species.MarkSaved();
             EditorUtility.SetDirty(species);
             AssetDatabase.SaveAssets();
-            return folder;
         }
 
         // All meshes of a tree go into one file: LOD0 is the file's own mesh, the others lie inside it.

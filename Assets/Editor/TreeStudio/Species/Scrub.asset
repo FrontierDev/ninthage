@@ -1,0 +1,35 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ee028147618547df84b572abc4bec9c1, type: 3}
+  m_Name: Scrub
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.BushSpecies
+  Variants: 4
+  Variety: 1
+  LeafDark: {r: 0.15686275, g: 0.19607843, b: 0.14117648, a: 1}
+  LeafMid: {r: 0.22745098, g: 0.26666668, b: 0.18039216, a: 1}
+  LeafLight: {r: 0.32156864, g: 0.36078432, b: 0.22745098, a: 1}
+  LeafTip: {r: 0.43137255, g: 0.45490196, b: 0.2901961, a: 1}
+  BarkDark: {r: 0.19607843, g: 0.16470589, b: 0.14901961, a: 1}
+  BarkLight: {r: 0.42352942, g: 0.36078432, b: 0.3137255, a: 1}
+  Wind: 0.35
+  _savedAs: 
+  Recipe:
+    Archetype: 2
+    Seed: 2100
+    Height: 1.1
+    Radius: 2.2
+    ClumpSize: 0.5
+    Density: 1
+    Openness: 0
+    StemCount: 5
+    StemRadius: 0.035
+    Ragged: 0.5

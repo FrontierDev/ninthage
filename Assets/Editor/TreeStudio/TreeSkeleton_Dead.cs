@@ -107,7 +107,7 @@ namespace Game.Editor.TreeStudio
         {
             CutAt = r.TrunkRadius * rng.Range(0.9f, 1.7f);
             Vector3 cut = PointAt(trunk, CutAt);
-            Stump = new TreeSkeleton { Height = r.Height, Form = TreeForm.Dead, TrunkRadius = r.TrunkRadius, FlareTop = FlareTop, CrownCenter = CrownCenter, CrownRadii = CrownRadii };
+            Stump = new TreeSkeleton { Height = r.Height, Sway = 0.3f, Form = TreeForm.Dead, TrunkRadius = r.TrunkRadius, FlareTop = FlareTop, CrownCenter = CrownCenter, CrownRadii = CrownRadii };
             Branch foot = new Branch { Tone = trunk.Tone, Main = true, SnappedEnd = true };
             const int RINGS = 5;
             for (int i = 0; i <= RINGS; i++)

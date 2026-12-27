@@ -30,7 +30,7 @@ namespace Game.Editor.TreeStudio
         [SerializeField] private SceneLayout _layout;
         [SerializeField] private Vector3 _spot;
 
-        private readonly StudioKind[] _kinds = { new TreeKind() };   // bushes, flowers, logs and boulders come here
+        private readonly StudioKind[] _kinds = { new TreeKind(), new BushKind() };   // flowers, logs and boulders come here
         private readonly StudioFields _fields = new();
         private readonly List<System.Action> _rows = new();          // show the library's lines again
         private StudioKind _kind;                                    // the kind of what is selected
@@ -453,7 +453,7 @@ namespace Game.Editor.TreeStudio
         private void ClearScene()
         {
             _inScene = false;
-            _kind.ClearScene();
+            foreach (var kind in _kinds) kind.ClearScene();
             SyncState();
         }
 

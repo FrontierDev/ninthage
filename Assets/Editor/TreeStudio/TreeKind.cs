@@ -8,122 +8,45 @@ using UnityEngine.UIElements;
 namespace Game.Editor.TreeStudio
 {
     /// <summary>Trees: grown ones, saplings, dead ones and fallen ones, all from the settings of one species.</summary>
-    internal sealed class TreeKind : StudioKind
+    internal sealed class TreeKind : PlantKind<TreeSpecies>
     {
-        private const string SPECIES_FOLDER = "Assets/Editor/TreeStudio/Species";
         private const float MAX_HEIGHT = 60f;   // metres
-        private const int MOST_GROWN = 8, MOST_OTHERS = 6;
+        private const int MOST_OTHERS = 6;
         private static readonly string[] FORMS = { "Grown", "Saplings", "Dead", "Fallen" };   // by TreeForm
 
-        private readonly List<TreeSpecies> _species = new();
         private readonly TreePreview _scene = new();
-        private TreeBaker.Materials _shown;     // on the models built last
 
         internal override string Title => "Trees";
-        internal override string Noun => "species";
         internal override IReadOnlyList<string> Forms => FORMS;
-        internal override IReadOnlyList<ScriptableObject> Items => _species;
-
-        #region Library
-
-        internal override void Find()
-        {
-            _species.Clear();
-            foreach (var guid in AssetDatabase.FindAssets($"t:{nameof(TreeSpecies)}"))
-            {
-                var species = AssetDatabase.LoadAssetAtPath<TreeSpecies>(AssetDatabase.GUIDToAssetPath(guid));
-                if (species.Upgrade())
-                {
-                    EditorUtility.SetDirty(species);
-                    AssetDatabase.SaveAssetIfDirty(species);
-                }
-                _species.Add(species);
-            }
-            _species.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
-        }
+        protected override string PrefabFolder => TreeBaker.FOLDER;
+        protected override PlantScene Scene => _scene;
 
         internal override void AddStarters()
         {
-            Add("Broadleaf", TreeArchetype.RoundBroadleaf);
-            Add("Fir", TreeArchetype.TieredFir);
-            Add("Pine", TreeArchetype.TallPine);
+            AddStarter("Broadleaf", TreeArchetype.RoundBroadleaf);
+            AddStarter("Fir", TreeArchetype.TieredFir);
+            AddStarter("Pine", TreeArchetype.TallPine);
             AssetDatabase.SaveAssets();
             Find();
         }
 
-        internal override ScriptableObject Duplicate(ScriptableObject item)
+        private static void AddStarter(string name, TreeArchetype type)
         {
-            var from = (TreeSpecies)item;
-            var copy = Add(from.name, from.Recipe.Archetype);
-            var name = copy.name;
-            EditorUtility.CopySerialized(from, copy);
-            copy.name = name;
-            copy.Recipe.Seed += 500;
-            copy.ForgetPrefabs();
-            EditorUtility.SetDirty(copy);
-            AssetDatabase.SaveAssets();
-            Find();
-            return copy;
-        }
-
-        private static TreeSpecies Add(string name, TreeArchetype type)
-        {
-            System.IO.Directory.CreateDirectory(SPECIES_FOLDER);
-            AssetDatabase.Refresh();
-            var species = ScriptableObject.CreateInstance<TreeSpecies>();
+            var species = Add(name);
             species.SetType(type);
-            AssetDatabase.CreateAsset(species, AssetDatabase.GenerateUniqueAssetPath($"{SPECIES_FOLDER}/{name}.asset"));
-            return species;
+            EditorUtility.SetDirty(species);
         }
-
-        internal override Color Swatch(ScriptableObject item) => ((TreeSpecies)item).LeafTip;
 
         internal override int Count(ScriptableObject item, int form) => ((TreeSpecies)item).Count((TreeForm)form);
 
-        #endregion
+        protected override bool Upgrade(TreeSpecies species) => species.Upgrade();
 
-        #region Models
+        protected override GameObject Build(TreeSpecies species, int form, int index, TreeBaker.Materials materials) =>
+            TreeBaker.Build(species.Tree((TreeForm)form, index), $"{species.name} {FORMS[form]} {index + 1}", materials);
 
-        internal override StudioModels BuildModels(ScriptableObject item, int form, out string problem)
-        {
-            var species = (TreeSpecies)item;
-            _shown = TreeBaker.NewMaterials(species);
-            problem = _shown.Ready ? null : TreePreview.SHADERS_MISSING;
-            if (problem != null) return null;
-            var models = new StudioModels();
-            models.Assets.Add(_shown.Leaves);
-            models.Assets.Add(_shown.Bark);
-            models.Assets.Add(_shown.DeadBark);
-            for (var i = 0; i < species.Count((TreeForm)form); i++)
-            {
-                var tree = TreeBaker.Build(species.Tree((TreeForm)form, i), $"{species.name} {FORMS[form]} {i + 1}", _shown);
-                foreach (var filter in tree.GetComponentsInChildren<MeshFilter>()) models.Assets.Add(filter.sharedMesh);
-                models.Things.Add(tree);
-            }
-            return models;
-        }
+        protected override string Save(TreeSpecies species) => TreeBaker.Save(species);
 
-        internal override void Recolour(ScriptableObject item)
-        {
-            var species = (TreeSpecies)item;
-            if (_shown.Ready) TreeBaker.Colour(_shown, species);
-            _scene.Recolour(species);
-        }
-
-        internal override string ShowInScene(ScriptableObject item, SceneLayout layout, Vector3 spot) => _scene.Show((TreeSpecies)item, _species, layout, spot);
-
-        internal override void ClearScene() => _scene.Clear();
-
-        internal override bool NeedsSaving(ScriptableObject item) => ((TreeSpecies)item).NeedsSaving || !AssetDatabase.IsValidFolder($"{TreeBaker.FOLDER}/{item.name}");
-
-        internal override string Save(ScriptableObject item, out string problem)
-        {
-            var folder = TreeBaker.Save((TreeSpecies)item);
-            problem = folder == null ? TreePreview.SHADERS_MISSING : null;
-            return folder;
-        }
-
-        #endregion
+        internal override string ShowInScene(ScriptableObject item, SceneLayout layout, Vector3 spot) => _scene.Show((TreeSpecies)item, Species, layout, spot);
 
         #region Settings
 
@@ -143,7 +66,7 @@ namespace Game.Editor.TreeStudio
                     break;
                 default:
                     BuildShape(panel, species, fields);
-                    BuildVariety(panel, species, fields);
+                    BuildVariety(panel, species, fields, "Trees", "How many different grown trees this species has. Each one costs memory; turn and size add more variety for free.", "How far the trees differ in height, spread and bare trunk. Saplings, dead and fallen trees follow it.");
                     BuildLeaves(panel, species, fields);
                     BuildBark(panel, species, fields);
                     break;
@@ -169,37 +92,6 @@ namespace Game.Editor.TreeStudio
             Slider("Roots", "How many main roots leave the trunk. Each one forks once or twice.", 0f, 12f, r => r.RootCount, (r, v) => r.RootCount = Mathf.RoundToInt(v));
             Slider("Root reach", "How far the longest roots run, in trunk radii.", 2f, 10f, r => r.RootReach, (r, v) => r.RootReach = v);
             section.Add(Note("Dead and fallen trees take their shape from here too."));
-            panel.Add(section);
-        }
-
-        private static void BuildVariety(VisualElement panel, TreeSpecies species, StudioFields fields)
-        {
-            var section = LocalTerrainUI.Section("Variety");
-            fields.Count(section, "Trees", "How many different grown trees this species has. Each one costs memory; turn and size add more variety for free.", 1, MOST_GROWN,
-                () => species.Variants, value => species.Variants = value);
-            fields.Shape(section, "Difference", "How far the trees differ in height, spread and bare trunk. Saplings, dead and fallen trees follow it.", 0f, 1.5f, 1f,
-                () => species.Variety, value => species.Variety = value);
-            section.Add(LocalTerrainUI.Button("Grow others", "Same settings, different trees, in every form.", () => fields.ChangeShape(() => species.Recipe.Seed += 1)));
-            panel.Add(section);
-        }
-
-        private static void BuildLeaves(VisualElement panel, TreeSpecies species, StudioFields fields)
-        {
-            var section = LocalTerrainUI.Section("Leaves");
-            fields.Colour(section, "Deep shade", () => species.LeafDark, c => species.LeafDark = c);
-            fields.Colour(section, "Middle", () => species.LeafMid, c => species.LeafMid = c);
-            fields.Colour(section, "Light", () => species.LeafLight, c => species.LeafLight = c);
-            fields.Colour(section, "Sunlit tips", () => species.LeafTip, c => species.LeafTip = c);
-            fields.Look(section, "Wind", "How strongly the trees sway. Turn on Wind under the view to see it.", 0f, 1f, 0.35f, () => species.Wind, value => species.Wind = value);
-            panel.Add(section);
-        }
-
-        private static void BuildBark(VisualElement panel, TreeSpecies species, StudioFields fields)
-        {
-            var section = LocalTerrainUI.Section("Bark");
-            fields.Colour(section, "Cracks", () => species.BarkDark, c => species.BarkDark = c);
-            fields.Colour(section, "Ridges", () => species.BarkLight, c => species.BarkLight = c);
-            section.Add(LocalTerrainUI.Button("Reset all colours", "Leaves, bark and dead wood go back to the starting colours of this type.", () => fields.ChangeLook(() => species.SetColours(species.Recipe.Archetype))));
             panel.Add(section);
         }
 
@@ -237,13 +129,6 @@ namespace Game.Editor.TreeStudio
             fields.Colour(section, "Ridges", () => species.DeadBarkLight, c => species.DeadBarkLight = c);
             section.Add(Note("Dead and fallen trees share these."));
             panel.Add(section);
-        }
-
-        private static Label Note(string text)
-        {
-            var note = LocalTerrainUI.Muted(text);
-            note.style.marginTop = 4f;
-            return note;
         }
 
         #endregion

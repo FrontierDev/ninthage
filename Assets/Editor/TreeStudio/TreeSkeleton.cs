@@ -59,6 +59,8 @@ namespace Game.Editor.TreeStudio
         public Vector3 CrownCenter;
         public Vector3 CrownRadii;
         public float Height;
+        public int Seed;
+        public float Sway = 1f;                                    // how far the wind moves it, against a grown tree
         public TreeForm Form;
         public float TrunkRadius;
         public float FlareTop;                                     // height up to which the trunk swells toward its roots
@@ -72,7 +74,8 @@ namespace Game.Editor.TreeStudio
 
         public static TreeSkeleton Build(TreeRecipe r)
         {
-            TreeSkeleton s = new TreeSkeleton { Height = r.Height, Form = r.Form, TrunkRadius = r.TrunkRadius };
+            float sway = r.Form == TreeForm.Grown ? 1f : r.Form == TreeForm.Sapling ? 0.4f : r.Form == TreeForm.Dead ? 0.3f : 0f;
+            TreeSkeleton s = new TreeSkeleton { Height = r.Height, Seed = r.Seed, Sway = sway, Form = r.Form, TrunkRadius = r.TrunkRadius };
             TreeRng rng = new TreeRng(r.Seed);
             if (r.Form == TreeForm.Dead || r.Form == TreeForm.Fallen)
             {

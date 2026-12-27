@@ -41,6 +41,16 @@ namespace Game.Editor.TreeStudio
             return lod;
         }
 
+        /// <summary>The same for a bush.</summary>
+        public static LodSettings OfBush(int level) => new LodSettings
+        {
+            CardsPerClump = level == 0 ? 16 : level == 1 ? 9 : 4,
+            CardScale = level == 0 ? 1.25f : level == 1 ? 1.75f : 2.3f,
+            SolidCores = level == 0,
+            TrunkSides = level == 0 ? 6 : 3,
+            LimbSides = level == 0 ? 6 : level == 1 ? 3 : 0
+        };
+
         public static LodSettings Near => new LodSettings { CardsPerClump = 30, CardScale = 1f, SolidCores = true, BoughSegments = 3, BoughKeep = 1f, TrunkSides = 20, LimbSides = 7, RootSides = 6, RootForks = true };
         public static LodSettings Mid => new LodSettings { CardsPerClump = 11, CardScale = 1.4f, SolidCores = true, BoughSegments = 1, BoughKeep = 0.72f, TrunkSides = 10, LimbSides = 3, RootSides = 3 };
         public static LodSettings Far => new LodSettings { CardsPerClump = 4, CardScale = 2.05f, SolidCores = false, BoughSegments = 1, BoughKeep = 0.34f, TrunkSides = 4, LimbSides = 3, MainLimbsOnly = true };
@@ -54,8 +64,7 @@ namespace Game.Editor.TreeStudio
         private static float Wind(TreeSkeleton s, Vector3 p)
         {
             float h = Mathf.Clamp01(p.y / s.Height);
-            float still = s.Form == TreeForm.Grown ? 1f : s.Form == TreeForm.Sapling ? 0.4f : s.Form == TreeForm.Dead ? 0.3f : 0f;
-            return still * Mathf.Clamp01(h * h * 0.6f + 0.4f * h * Mathf.Sqrt(p.x * p.x + p.z * p.z) / Mathf.Max(0.1f, s.CrownRadii.x));
+            return s.Sway * Mathf.Clamp01(h * h * 0.6f + 0.4f * h * Mathf.Sqrt(p.x * p.x + p.z * p.z) / Mathf.Max(0.1f, s.CrownRadii.x));
         }
 
         // ------------------------------------------------------------------ wood
@@ -185,10 +194,10 @@ namespace Game.Editor.TreeStudio
         }
 
         // ------------------------------------------------------------------ foliage
-        public static TreeMeshData BuildFoliage(TreeSkeleton s, TreeRecipe r, LodSettings lod)
+        public static TreeMeshData BuildFoliage(TreeSkeleton s, LodSettings lod)
         {
             TreeMeshData m = new TreeMeshData();
-            foreach (Clump c in s.Clumps) AddClump(m, s, r, c, lod);
+            foreach (Clump c in s.Clumps) AddClump(m, s, c, lod);
             if (lod.SolidCores)
                 foreach (Clump c in s.Cores) AddEllipsoid(m, s, c, 1f, TreeRng.Hash01(c.Id), true);
             foreach (Bough b in s.Boughs)
@@ -212,9 +221,9 @@ namespace Game.Editor.TreeStudio
             return Mathf.Clamp01(0.55f * up + 0.45f * shell * shell);
         }
 
-        private static void AddClump(TreeMeshData m, TreeSkeleton s, TreeRecipe r, Clump c, LodSettings lod)
+        private static void AddClump(TreeMeshData m, TreeSkeleton s, Clump c, LodSettings lod)
         {
-            TreeRng rng = new TreeRng(r.Seed * 31 + c.Id);
+            TreeRng rng = new TreeRng(s.Seed * 31 + c.Id);
             float phase = rng.Value();
             float mean = (c.Radii.x + c.Radii.y + c.Radii.z) / 3f;
             if (lod.SolidCores) AddEllipsoid(m, s, c, 0.7f, phase, true);

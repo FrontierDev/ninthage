@@ -1,0 +1,35 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ee028147618547df84b572abc4bec9c1, type: 3}
+  m_Name: Thicket
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.BushSpecies
+  Variants: 4
+  Variety: 1
+  LeafDark: {r: 0.19607843, g: 0.21960784, b: 0.10980392, a: 1}
+  LeafMid: {r: 0.2901961, g: 0.3137255, b: 0.13333334, a: 1}
+  LeafLight: {r: 0.42352942, g: 0.43137255, b: 0.17254902, a: 1}
+  LeafTip: {r: 0.54901963, g: 0.53333336, b: 0.21960784, a: 1}
+  BarkDark: {r: 0.22745098, g: 0.19607843, b: 0.16470589, a: 1}
+  BarkLight: {r: 0.5019608, g: 0.44705883, b: 0.3764706, a: 1}
+  Wind: 0.35
+  _savedAs: 
+  Recipe:
+    Archetype: 1
+    Seed: 1100
+    Height: 4.4
+    Radius: 2.3
+    ClumpSize: 0.72
+    Density: 1
+    Openness: 0.1
+    StemCount: 9
+    StemRadius: 0.065
+    Ragged: 0.4
