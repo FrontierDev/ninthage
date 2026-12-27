@@ -182,7 +182,7 @@ namespace Game.Editor.TreeStudio
             _view = new StudioViewport();
             _view.style.flexGrow = 1f;
             _view.style.flexBasis = 0f;
-            _view.tooltip = "Drag to turn, scroll to come closer, drag with the right button to move, double-click to go back. The figure is 2 m tall, like the player.";
+            _view.tooltip = "Drag to turn, scroll to come closer, drag with the right button to move, double-click to go back.";
             _middle.Add(_view);
             _bar = new Toolbar();
             _bar.style.height = 24f;

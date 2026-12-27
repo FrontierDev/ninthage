@@ -9,27 +9,26 @@ using Object = UnityEngine.Object;
 namespace Game.Editor.TreeStudio
 {
     /// <summary>
-    /// The studio's own 3D view: models in a row on plain ground, beside a figure as tall as the player. Drag to turn, scroll to
-    /// come closer, drag with the right or middle button to move.
+    /// The studio's own 3D view: models in a row on plain ground. Drag to turn, scroll to come closer, drag with the right or
+    /// middle button to move.
     /// </summary>
     internal sealed class StudioViewport : VisualElement, IDisposable
     {
         internal const int ALL = -1;
         private const float FOV = 30f;
-        private const float PLAYER_HEIGHT = 2f;
         private const float GAP = 0.12f;              // between neighbours, as a share of their width
         private const float LEAST_GAP = 0.4f;         // metres
         private const float LOWEST_EYE = 0.25f;       // metres above the ground
         private const long WIND_STEP_MS = 33;
 
-        private static readonly Color SKY = new(0.36f, 0.41f, 0.45f), GROUND = new(0.24f, 0.26f, 0.15f), FIGURE = new(0.32f, 0.35f, 0.42f);
+        private static readonly Color SKY = new(0.36f, 0.41f, 0.45f), GROUND = new(0.24f, 0.26f, 0.15f);
 
         private readonly IMGUIContainer _picture;
         private readonly IVisualElementScheduledItem _wind;
-        private readonly List<Object> _own = new();   // the ground's and the figure's
+        private readonly List<Object> _own = new();   // the ground's
         private PreviewRenderUtility _preview;
         private StudioModels _models;
-        private GameObject _ground, _figure;
+        private GameObject _ground;
         private Bounds _bounds = new(Vector3.up, Vector3.one * 2f);
         private float _yaw = 25f, _pitch = 8f, _zoom = 1f;
         private Vector2 _shift;                       // in view heights
@@ -141,8 +140,6 @@ namespace Game.Editor.TreeStudio
             _preview.lights[1].intensity = 0.25f;
 
             _ground = Prop(PrimitiveType.Plane, GROUND);
-            _figure = Prop(PrimitiveType.Capsule, FIGURE);   // 2 m tall and 1 m across as Unity makes it
-            _figure.transform.localScale = new Vector3(0.5f, PLAYER_HEIGHT * 0.5f, 0.5f);
         }
 
         private GameObject Prop(PrimitiveType shape, Color colour)
@@ -164,16 +161,15 @@ namespace Game.Editor.TreeStudio
             _preview.AddSingleGO(thing);
         }
 
-        // Stands what is shown in a row along X, with the figure in front of the first gap.
+        // Stands what is shown in a row along X.
         private void Arrange()
         {
             if (_preview == null) return;
             var things = _models?.Things;
             if (_shown != ALL && (things == null || _shown >= things.Count)) _shown = ALL;
             var edge = 0f;
-            var front = 0f;
             var first = true;
-            _bounds = new Bounds(Vector3.up * (PLAYER_HEIGHT * 0.5f), new Vector3(1f, PLAYER_HEIGHT, 1f));
+            _bounds = new Bounds(Vector3.up, Vector3.one * 2f);
             for (var i = 0; things != null && i < things.Count; i++)
             {
                 var visible = _shown == ALL || _shown == i;
@@ -187,14 +183,10 @@ namespace Game.Editor.TreeStudio
                 things[i].transform.position = Vector3.right * step;
                 size.center += Vector3.right * step;
                 edge = size.max.x;
-                front = Mathf.Min(front, size.min.z);
                 if (first) _bounds = size;
                 else _bounds.Encapsulate(size);
                 first = false;
             }
-            var beside = new Vector3(_bounds.min.x + Mathf.Min(1f, _bounds.size.x * 0.1f), PLAYER_HEIGHT * 0.5f, first ? 0f : front - 0.6f);
-            _figure.transform.position = beside;
-            _bounds.Encapsulate(new Bounds(beside, new Vector3(0.5f, PLAYER_HEIGHT, 0.5f)));
             _bounds.min = new Vector3(_bounds.min.x, 0f, _bounds.min.z);
             _ground.transform.position = new Vector3(_bounds.center.x, 0f, _bounds.center.z);
             _ground.transform.localScale = Vector3.one * (Mathf.Max(_bounds.size.x, _bounds.size.y) * 0.6f);   // a plane is 10 m across
