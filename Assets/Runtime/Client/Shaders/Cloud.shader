@@ -4,13 +4,16 @@ Shader "Ninth Age/Cloud"
     {
         [Header(Cloud Conditions)]
         _CloudCoverage ("Coverage", Range(0, 1)) = 0.45
-        _CloudType ("Cloud Type (0 Cumulus, 1 Stratus)", Range(0, 1)) = 0.5
+        _CloudType ("Cloud Type (0 Towering Cumulus, 1 Stratus)", Range(0, 1)) = 0.5
         _CloudBaseAltitude ("Base Altitude", Float) = 1000
-        _CloudThickness ("Thickness", Range(1, 2000)) = 400
+        _CloudThickness ("Thickness", Range(1, 8000)) = 400
         _CloudScale ("Formation Scale", Range(100, 10000)) = 1000
         _CloudWaterContent ("Water Content", Range(0, 1)) = 0.29411765
         _CloudWindDirection ("Wind Direction (degrees)", Range(0, 360)) = 0
         _CloudWindSpeed ("Wind Speed", Range(0, 50)) = 8
+        _CloudCoverageVariation ("Coverage Variation", Range(0, 1)) = 0.35
+        _CloudTypeVariation ("Cloud Type Variation", Range(0, 1)) = 0.3
+        _CloudWeatherScale ("Weather Pattern Size (m)", Range(2000, 100000)) = 24000
 
         [Header(Middle Cloud Layer)]
         _CloudMiddleGeometry ("Middle: base m, thickness m, scale m, type", Vector) = (1500,250,1400,0.7)
@@ -20,8 +23,8 @@ Shader "Ninth Age/Cloud"
         _CloudHighWeather ("High: coverage, water, wind deg, wind m/s", Vector) = (0,0.1,260,25)
 
         [Header(Renderer Calibration)]
-        _CloudAmbient ("Cloud Ambient", Range(0, 1)) = 0.35
-        _CloudMultipleScattering ("Multiple Scattering Fill", Range(0, 1)) = 0.60
+        _CloudAmbient ("Sky Light Scale (1 = path traced)", Range(0, 2)) = 1
+        _CloudMultipleScattering ("Sun Multiple Scattering Scale (1 = path traced)", Range(0, 2)) = 1
         _CloudDensityTransitionWidth ("Density Transition Width", Range(0.02, 0.3)) = 0.08
 
         [Header(Rendering Quality)]
@@ -64,6 +67,9 @@ Shader "Ninth Age/Cloud"
             float _CloudLightMaxDistance;
             float _CloudMultipleScattering;
             float _CloudPrimarySamples;
+            float _CloudCoverageVariation;
+            float _CloudTypeVariation;
+            float _CloudWeatherScale;
             float4 _CloudMiddleGeometry;
             float4 _CloudMiddleWeather;
             float4 _CloudHighGeometry;

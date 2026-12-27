@@ -14,6 +14,13 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.FlowerSpecies
   Variants: 4
   Variety: 1
+  Homes:
+    Biomes:
+    - Glacier
+    - Cold desert
+    Zones: []
+  _settled: 1
+  _savedAs: 
   LeafDark: {r: 0.21960784, g: 0.29803923, b: 0.32941177, a: 1}
   LeafMid: {r: 0.32156864, g: 0.41568628, b: 0.4392157, a: 1}
   LeafLight: {r: 0.45490196, g: 0.5568628, b: 0.5647059, a: 1}
@@ -21,7 +28,6 @@ MonoBehaviour:
   BarkDark: {r: 0.30588236, g: 0.3764706, b: 0.42352942, a: 1}
   BarkLight: {r: 0.5019608, g: 0.5882353, b: 0.627451, a: 1}
   Wind: 0.35
-  _savedAs: 
   Recipe:
     Seed: 8100
     Stems: 6

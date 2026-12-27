@@ -18,7 +18,7 @@ CloudLayer MakeCloudLayer(float4 g,float4 w,uint slot,
         w.x <= 0.0 || (anyLayer && g.x < top))
         return l;
     l.baseY = g.x;
-    l.thickness = clamp(g.y,1.0,2000.0);
+    l.thickness = clamp(g.y,1.0,8000.0);
     l.scale = clamp(g.z,100.0,10000.0);
     l.type = saturate(g.w);
     l.coverage = saturate(w.x);
@@ -50,7 +50,7 @@ float2 CloudWindOffset(CloudLayer l,float time)
 
 float CloudVerticalScale(CloudLayer l)
 {
-    return clamp(l.scale*lerp(0.35,0.15,l.type),25.0,2000.0);
+    return clamp(0.5*l.scale,25.0,4000.0);
 }
 
 float3 CloudNoiseDelta(float3 p,CloudLayer l)

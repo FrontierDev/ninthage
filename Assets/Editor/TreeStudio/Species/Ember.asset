@@ -14,6 +14,13 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.FlowerSpecies
   Variants: 4
   Variety: 1
+  Homes:
+    Biomes:
+    - Hot desert
+    - Cursed
+    Zones: []
+  _settled: 1
+  _savedAs: 
   LeafDark: {r: 0.13333334, g: 0.10980392, b: 0.10980392, a: 1}
   LeafMid: {r: 0.21176471, g: 0.16470589, b: 0.14901961, a: 1}
   LeafLight: {r: 0.32941177, g: 0.23529412, b: 0.1882353, a: 1}
@@ -21,7 +28,6 @@ MonoBehaviour:
   BarkDark: {r: 0.15686275, g: 0.1254902, b: 0.11764706, a: 1}
   BarkLight: {r: 0.34509805, g: 0.2509804, b: 0.20392157, a: 1}
   Wind: 0.35
-  _savedAs: 
   Recipe:
     Seed: 7100
     Stems: 6

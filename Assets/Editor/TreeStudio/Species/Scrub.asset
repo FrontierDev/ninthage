@@ -14,6 +14,15 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.BushSpecies
   Variants: 4
   Variety: 1
+  Homes:
+    Biomes:
+    - Savanna
+    - Grassland
+    - Cold desert
+    - Tundra
+    Zones: []
+  _settled: 1
+  _savedAs: 
   LeafDark: {r: 0.15686275, g: 0.19607843, b: 0.14117648, a: 1}
   LeafMid: {r: 0.22745098, g: 0.26666668, b: 0.18039216, a: 1}
   LeafLight: {r: 0.32156864, g: 0.36078432, b: 0.22745098, a: 1}
@@ -21,7 +30,6 @@ MonoBehaviour:
   BarkDark: {r: 0.19607843, g: 0.16470589, b: 0.14901961, a: 1}
   BarkLight: {r: 0.42352942, g: 0.36078432, b: 0.3137255, a: 1}
   Wind: 0.35
-  _savedAs: 
   Recipe:
     Archetype: 2
     Seed: 2100
@@ -33,3 +41,28 @@ MonoBehaviour:
     StemCount: 5
     StemRadius: 0.035
     Ragged: 0.5
+  Wild:
+    Type: 0
+    Shape:
+      Trunks: 1
+      Spread: 0
+      Coil: 0
+      Turns: 1.5
+      Lean: 0
+      Swell: 0
+      Taper: 0.35
+      Limbs: 9
+      Gather: 0
+      Outline: 0
+      Rise: 0.4
+      Curl: 0
+      Forks: 0
+      Crown: 0
+      Leaf: 0
+      Flatten: 0.7
+      Drop: 0.3
+      Pods: 0
+      PodSize: 0.2
+    Glow: {r: 1, g: 1, b: 1, a: 1}
+    GlowStrength: 0
+    BarkGlow: 0

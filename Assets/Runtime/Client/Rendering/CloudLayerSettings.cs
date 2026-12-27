@@ -43,7 +43,7 @@ namespace Game.Client.Rendering
             if (!Finite(geometry) || !Finite(weather) || weather.x <= 0f)
                 return 1f;
 
-            var thickness = Mathf.Clamp(geometry.y, 1f, 2000f);
+            var thickness = Mathf.Clamp(geometry.y, 1f, 8000f);
             any = true;
             var extinction = Mathf.Lerp(0.003f, 0.020f, Mathf.Clamp01(weather.y)) *
                 extinctionScale;

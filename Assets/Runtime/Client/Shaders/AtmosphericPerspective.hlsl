@@ -1,6 +1,8 @@
 #ifndef NINTH_AGE_ATMOSPHERIC_PERSPECTIVE_INCLUDED
 #define NINTH_AGE_ATMOSPHERIC_PERSPECTIVE_INCLUDED
 
+#include "Atmosphere.hlsl"
+
 float4 _NinthAgeAtmosphericFog;
 float4 _NinthAgeCloudSkyLight;
 float4 _NinthAgeCloudHorizonLight;
@@ -47,6 +49,17 @@ void NinthAgeAtmosphericPerspective(float3 origin, float3 target,
     float distanceWS = length(delta);
     if (distanceWS <= 1e-5)
         return;
+    // With the atmosphere tables ready, both callers pass the camera position as origin,
+    // and the aerial perspective table is built from that camera.
+    float3 inscatter;
+    float tableTransmission;
+    if (NAAerialPerspective(target,inscatter,tableTransmission))
+    {
+        transmission = tableTransmission;
+        float opacity = 1.0-tableTransmission;
+        atmosphere = opacity > 1e-4 ? inscatter/opacity : 0.0;
+        return;
+    }
     float scaleHeight = clamp(_NinthAgeAtmosphericFog.y,100.0,8000.0);
     float column = NinthAgeAtmosphericColumn(origin,target,scaleHeight);
     float tau = min(20.0,max(0.0,_NinthAgeAtmosphericFog.x*column));

@@ -21,36 +21,51 @@ CloudResult TraceCloudDeck(float3 origin,float3 ray,float a,float b,int samples,
     float T = 1.0;
     float3 L = 0.0;
     float weightedDistance = 0.0;
-    float multipleStrength = saturate(_CloudMultipleScattering);
+    float sunScattering = max(_CloudMultipleScattering,0.0);
+    float ambientScattering = max(_CloudAmbient,0.0);
     bool hasSunlight = any(sunlight > 0.0);
+    // Light reaching the deck from the open sky above it and from the ground below it.
+    float3 skyLight = float3(0.76,0.84,1.0);
+    float3 groundLight = 0.3*float3(0.76,0.84,1.0);
+    if (atmosphereAvailable)
+    {
+        skyLight = 0.75*skyAmbient+0.25*horizonAmbient;
+        groundLight = groundAmbient;
+    }
+    float tauUp = 0.0;
+    float tauDown = 0.0;
+    int columnAge = 2;
     [loop] for (int i=0;i<samples;++i)
     {
         float t = a+(i+jitter)*dt;
         float3 p = origin+ray*t;
-        float localDensity = CloudDensity(p,l,windOffset,stepWS);
-        float density = localDensity;
+        float density = CloudDensity(p,l,windOffset,stepWS);
         if (density <= 0.0)
             continue;
         float h = saturate((p.y-l.baseY)/l.thickness);
+        // The columns above and below change slowly along the view ray:
+        // measure them on the first cloudy sample and then on every second one.
+        if (columnAge >= 2)
+        {
+            tauUp = CloudColumnOpticalDepth(p,l,windOffset,true,3);
+            tauDown = CloudColumnOpticalDepth(p,l,windOffset,false,2);
+            columnAge = 0;
+        }
+        ++columnAge;
         float tau = 0.0;
         if (hasSunlight)
             tau = CloudLightOpticalDepth(p,sunDirection,l,windOffset);
-        float directTransmittance = exp(-tau);
-        float multipleFill = 0.0;
-        if (multipleStrength > 0.0 && hasSunlight)
+        float msSun;
+        float msSky;
+        float msGround;
+        CloudMultipleScattering(tau,tauUp,tauDown,sunDirection.y,h,
+            msSun,msSky,msGround);
+        float3 source = ambientScattering*(msSky*skyLight+msGround*groundLight);
+        if (hasSunlight)
         {
-            float diffuse = atmosphereAvailable ?
-                CloudDiffuseTransmission(tau) : exp(-0.25*tau);
-            multipleFill = multipleStrength*max(0.0,diffuse-directTransmittance);
+            float externalT = CloudOtherDeckTransmission(p,sunDirection,layers,slot,time);
+            source += sunlight*externalT*(phase*exp(-tau)+sunScattering*msSun);
         }
-        float3 ambientColor = float3(0.76,0.84,1.0);
-        if (atmosphereAvailable)
-            ambientColor = CloudDiffuseAmbient(h,localDensity,l.thickness,
-                l.scale,l.extinction,skyAmbient,horizonAmbient,groundAmbient);
-        float externalT = hasSunlight ?
-            CloudOtherDeckTransmission(p,sunDirection,layers,slot,time) : 1.0;
-        float3 source = saturate(_CloudAmbient)*ambientColor +
-            sunlight*externalT*(phase*directTransmittance+multipleFill);
         float alpha = 1.0-exp(-l.extinction*density*dt);
         float contribution = T*alpha;
         L += contribution*source;

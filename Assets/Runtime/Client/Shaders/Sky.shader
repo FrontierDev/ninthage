@@ -33,6 +33,7 @@ Shader "Ninth Age/Sky"
             #pragma vertex Vert
             #pragma fragment Frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Atmosphere.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _ZenithColor;
@@ -125,6 +126,19 @@ Shader "Ninth Age/Sky"
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
                 float3 d = normalize(input.direction);
+                if (NAAtmosphereReady())
+                {
+                    // Hillaire sky-view table, plus the sun disk dimmed by the air in front of it.
+                    float3 toSun = normalize(_NAAtmosphereSunDirection.xyz);
+                    float sunRadius = radians(max(_SunDiameter, 0.1) * 0.5);
+                    float sunDisk = smoothstep(cos(sunRadius * 1.15), cos(sunRadius * 0.85),
+                                               dot(d, toSun));
+                    float3 sunTransmittance = NASampleTransmittance(
+                        NACameraRadius(_NAAtmosphereCamera.y), d.y);
+                    float3 radiance = NASkyRadiance(d) + sunDisk * _SunDiskIntensity *
+                        _NAAtmosphereSun.rgb * sunTransmittance;
+                    return float4(radiance, 1.0);
+                }
                 float y = d.y;
                 float falloff = max(_AtmosphereFalloff, 0.1);
                 float3 upper = lerp(_HorizonColor.rgb, _ZenithColor.rgb,

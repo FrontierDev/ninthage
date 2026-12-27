@@ -14,6 +14,13 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.FlowerSpecies
   Variants: 4
   Variety: 1
+  Homes:
+    Biomes:
+    - Temperate deciduous forest
+    - Temperate rainforest
+    Zones: []
+  _settled: 1
+  _savedAs: 
   LeafDark: {r: 0.14117648, g: 0.20392157, b: 0.1254902, a: 1}
   LeafMid: {r: 0.20392157, g: 0.27450982, b: 0.14901961, a: 1}
   LeafLight: {r: 0.29803923, g: 0.36862746, b: 0.18039216, a: 1}
@@ -21,7 +28,6 @@ MonoBehaviour:
   BarkDark: {r: 0.22745098, g: 0.22745098, b: 0.25882354, a: 1}
   BarkLight: {r: 0.3764706, g: 0.3529412, b: 0.4392157, a: 1}
   Wind: 0.35
-  _savedAs: 
   Recipe:
     Seed: 2100
     Stems: 9

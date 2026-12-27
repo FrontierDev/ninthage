@@ -90,12 +90,15 @@ namespace Game.Client.Rendering
                 Shader.PropertyToID("_CloudDensityTransitionWidth"),
                 Shader.PropertyToID("_CloudPrimarySamples"),
                 Shader.PropertyToID("_CloudMaxDistance"),
-                Shader.PropertyToID("_CloudLightMaxDistance")
+                Shader.PropertyToID("_CloudLightMaxDistance"),
+                Shader.PropertyToID("_CloudCoverageVariation"),
+                Shader.PropertyToID("_CloudTypeVariation"),
+                Shader.PropertyToID("_CloudWeatherScale")
             };
             private readonly MaterialPropertyBlock _properties = new();
             private readonly RTHandle[] _historyColor = new RTHandle[2];
             private readonly RTHandle[] _historyMeta = new RTHandle[2];
-            private readonly float[] _lastMaterialValues = new float[14];
+            private readonly float[] _lastMaterialValues = new float[17];
             private Camera _historyCamera;
             private int _historyWidth, _historyHeight, _historyReadIndex, _lastHistoryFrame, _lastSceneHandle;
             private bool _historyValid, _allocationFailed;

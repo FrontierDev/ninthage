@@ -1,0 +1,75 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: eac250296c3e4d5e8789a9c40b4c0f63, type: 3}
+  m_Name: Fieldstone
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.RockSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Grassland
+    - Temperate deciduous forest
+    - Taiga
+    - Tundra
+    Zones: []
+  _settled: 1
+  _savedAs: 
+  Type: 0
+  Invented: 0
+  Recipe:
+    Seed: 100
+    Width: 0.9
+    Height: 0.42
+    Length: 0.8
+    Masses: 1
+    Spread: 0
+    Uneven: 0
+    Square: 0.3
+    Round: 0.55
+    Taper: 0
+    Lean: 0
+    Fan: 0
+    Bed: 0
+    Joint: 0
+    Dip: 0
+    Blocky: 0
+    Broken: 0
+    Cleft: 0
+    Rough: 0.35
+    Hole: 0
+    Window: 0
+    Surface: 0
+  Start:
+    Seed: 100
+    Width: 0.9
+    Height: 0.42
+    Length: 0.8
+    Masses: 1
+    Spread: 0
+    Uneven: 0
+    Square: 0.3
+    Round: 0.55
+    Taper: 0
+    Lean: 0
+    Fan: 0
+    Bed: 0
+    Joint: 0
+    Dip: 0
+    Blocky: 0
+    Broken: 0
+    Cleft: 0
+    Rough: 0.35
+    Hole: 0
+    Window: 0
+    Surface: 0
+  Step: 2
+  Overgrown: 0.3

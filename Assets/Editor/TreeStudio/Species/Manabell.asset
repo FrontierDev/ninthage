@@ -10,10 +10,18 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 36137072bc064d14929d686113cd3a20, type: 3}
-  m_Name: Yarrow 1
+  m_Name: Manabell
   m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.FlowerSpecies
   Variants: 3
   Variety: 1
+  Homes:
+    Biomes:
+    - Grassland
+    - Cold desert
+    - Tundra
+    Zones: []
+  _settled: 1
+  _savedAs: 
   LeafDark: {r: 0.19607843, g: 0.22745098, b: 0.14901961, a: 1}
   LeafMid: {r: 0.27450982, g: 0.3137255, b: 0.1882353, a: 1}
   LeafLight: {r: 0.38431373, g: 0.41568628, b: 0.24313726, a: 1}
@@ -21,7 +29,6 @@ MonoBehaviour:
   BarkDark: {r: 0.27450982, g: 0.29803923, b: 0.1882353, a: 1}
   BarkLight: {r: 0.4627451, g: 0.4627451, b: 0.2901961, a: 1}
   Wind: 0.35
-  _savedAs: 
   Recipe:
     Seed: 425638
     Stems: 7

@@ -1,0 +1,75 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: eac250296c3e4d5e8789a9c40b4c0f63, type: 3}
+  m_Name: Shards
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.RockSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Grassland
+    - Temperate deciduous forest
+    - Taiga
+    - Tundra
+    Zones: []
+  _settled: 1
+  _savedAs: 
+  Type: 11
+  Invented: 1
+  Recipe:
+    Seed: 11100
+    Width: 4.5
+    Height: 0.95
+    Length: 0.8
+    Masses: 9
+    Spread: 1
+    Uneven: 0.75
+    Square: 0.55
+    Round: 0
+    Taper: 0.6
+    Lean: 0.15
+    Fan: 0.6
+    Bed: 0
+    Joint: 0
+    Dip: 0
+    Blocky: 0
+    Broken: 0
+    Cleft: 0
+    Rough: 0
+    Hole: 0
+    Window: 0
+    Surface: 2
+  Start:
+    Seed: 11100
+    Width: 4.5
+    Height: 0.95
+    Length: 0.8
+    Masses: 9
+    Spread: 1
+    Uneven: 0.75
+    Square: 0.55
+    Round: 0
+    Taper: 0.6
+    Lean: 0.15
+    Fan: 0.6
+    Bed: 0
+    Joint: 0
+    Dip: 0
+    Blocky: 0
+    Broken: 0
+    Cleft: 0
+    Rough: 0
+    Hole: 0
+    Window: 0
+    Surface: 2
+  Step: 2
+  Overgrown: 0.3

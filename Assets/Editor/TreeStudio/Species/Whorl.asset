@@ -14,6 +14,13 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.FlowerSpecies
   Variants: 4
   Variety: 1
+  Homes:
+    Biomes:
+    - Tropical rainforest
+    - Tropical seasonal forest
+    Zones: []
+  _settled: 1
+  _savedAs: 
   LeafDark: {r: 0.15686275, g: 0.17254902, b: 0.22745098, a: 1}
   LeafMid: {r: 0.21176471, g: 0.2509804, b: 0.29803923, a: 1}
   LeafLight: {r: 0.2901961, g: 0.36078432, b: 0.3764706, a: 1}
@@ -21,7 +28,6 @@ MonoBehaviour:
   BarkDark: {r: 0.27450982, g: 0.1882353, b: 0.25882354, a: 1}
   BarkLight: {r: 0.5019608, g: 0.34509805, b: 0.42352942, a: 1}
   Wind: 0.35
-  _savedAs: 
   Recipe:
     Seed: 6100
     Stems: 4

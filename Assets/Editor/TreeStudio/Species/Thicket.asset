@@ -14,6 +14,14 @@ MonoBehaviour:
   m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.BushSpecies
   Variants: 4
   Variety: 1
+  Homes:
+    Biomes:
+    - Temperate deciduous forest
+    - Temperate rainforest
+    - Tropical rainforest
+    Zones: []
+  _settled: 1
+  _savedAs: 
   LeafDark: {r: 0.19607843, g: 0.21960784, b: 0.10980392, a: 1}
   LeafMid: {r: 0.2901961, g: 0.3137255, b: 0.13333334, a: 1}
   LeafLight: {r: 0.42352942, g: 0.43137255, b: 0.17254902, a: 1}
@@ -21,7 +29,6 @@ MonoBehaviour:
   BarkDark: {r: 0.22745098, g: 0.19607843, b: 0.16470589, a: 1}
   BarkLight: {r: 0.5019608, g: 0.44705883, b: 0.3764706, a: 1}
   Wind: 0.35
-  _savedAs: 
   Recipe:
     Archetype: 1
     Seed: 1100
@@ -33,3 +40,28 @@ MonoBehaviour:
     StemCount: 9
     StemRadius: 0.065
     Ragged: 0.4
+  Wild:
+    Type: 0
+    Shape:
+      Trunks: 1
+      Spread: 0
+      Coil: 0
+      Turns: 1.5
+      Lean: 0
+      Swell: 0
+      Taper: 0.35
+      Limbs: 9
+      Gather: 0
+      Outline: 0
+      Rise: 0.4
+      Curl: 0
+      Forks: 0
+      Crown: 0
+      Leaf: 0
+      Flatten: 0.7
+      Drop: 0.3
+      Pods: 0
+      PodSize: 0.2
+    Glow: {r: 1, g: 1, b: 1, a: 1}
+    GlowStrength: 0
+    BarkGlow: 0

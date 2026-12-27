@@ -149,6 +149,10 @@ namespace Game.Client.Rendering
         private bool _hasApplied;
         private bool _environmentUpdatePending;
         private float _nextEnvironmentUpdate;
+        private AtmosphereLuts _atmosphere;
+        private Vector3 _atmosphereSunDirection, _atmosphereScales;
+        private Vector4 _atmosphereSun;
+        private bool _atmosphereEnabled;
         private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float,
             float, float, float, float, float) _lastSky;
         private (float, float, Color, Color, Color, bool, float, float, float, float, float, float,
@@ -193,6 +197,8 @@ namespace Game.Client.Rendering
                 ApplySettings();
                 UpdateCloudCookie();
                 ApplySceneAmbient();
+                _atmosphere = AtmosphereLuts.TryCreate();
+                RenderPipelineManager.beginCameraRendering += RenderAtmosphere;
             }
             catch (Exception exception)
             {
@@ -235,6 +241,21 @@ namespace Game.Client.Rendering
         private void OnDisable()
         {
             RestoreSettings();
+        }
+
+        // Rebuilds the atmosphere tables just before the game camera renders, so the aerial perspective
+        // table matches where the camera is this frame.
+        private void RenderAtmosphere(ScriptableRenderContext context, Camera camera)
+        {
+            if (_atmosphere == null || camera == null || camera.cameraType != CameraType.Game ||
+                camera != Camera.main)
+                return;
+            if (!_atmosphereEnabled)
+            {
+                AtmosphereLuts.Disable();
+                return;
+            }
+            _atmosphere.Render(camera, _atmosphereSunDirection, _atmosphereSun, _atmosphereScales);
         }
 
         private void CaptureSettings()
@@ -290,7 +311,7 @@ namespace Game.Client.Rendering
                 _cloudMaterial.HasProperty(CLOUD_THICKNESS_ID);
             var coverage = validCloud ? Mathf.Clamp01(_cloudMaterial.GetFloat(CLOUD_COVERAGE_ID)) : 0f;
             var water = validCloud ? Mathf.Clamp01(_cloudMaterial.GetFloat(CLOUD_WATER_ID)) : 0f;
-            var thickness = validCloud ? Mathf.Clamp(_cloudMaterial.GetFloat(CLOUD_THICKNESS_ID), 1f, 2000f) : 1f;
+            var thickness = validCloud ? Mathf.Clamp(_cloudMaterial.GetFloat(CLOUD_THICKNESS_ID), 1f, 8000f) : 1f;
             var fogExtinction = Mathf.Clamp(_atmosphericExtinction, 0f, 0.001f);
             var fogScaleHeight = Mathf.Clamp(_atmosphericScaleHeight, 100f, 8000f);
             var lighting = (Mathf.Clamp(_sunIntensity, 0f, 5f), Mathf.Clamp01(_shadowStrength),
@@ -377,6 +398,11 @@ namespace Game.Client.Rendering
             RenderSettings.fog = false;
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
             RenderSettings.reflectionIntensity = Mathf.Clamp01(_reflectionIntensity);
+            _atmosphereSunDirection = towardSun;
+            _atmosphereScales = new Vector3(rayleighStrength, mieStrength, mieAnisotropy);
+            _atmosphereEnabled = scatteringBlend > 0f;
+            var sunTint = _sunColor.linear;
+            _atmosphereSun = new Vector4(sunTint.r, sunTint.g, sunTint.b, 0f) * atmosphereExposure;
             PublishCloudLighting(towardSun, new Vector3(clearSun.r, clearSun.g, clearSun.b));
             Shader.SetGlobalVector(ATMOSPHERIC_FOG_ID,
                 new Vector4(fogExtinction, fogScaleHeight, _fogEnabled ? 1f : 0f, 1f));
@@ -753,17 +779,9 @@ namespace Game.Client.Rendering
         private static Vector3 CalculateSolarTransmittance(
             float elevationDegrees, float rayleighStrength, float mieStrength)
         {
-            var elevation = Mathf.Clamp(elevationDegrees, 0f, 90f);
-            var upCos = Mathf.Sin(elevation * Mathf.Deg2Rad);
-            var airMass = 1f / (upCos +
-                0.50572f * Mathf.Pow(elevation + 6.07995f, -1.6364f));
-            var ray = new Vector3(0.0464f, 0.1085f, 0.2648f) *
-                Mathf.Clamp(rayleighStrength, 0f, 3f);
-            var mieExtinction = 0.022f * Mathf.Clamp(mieStrength, 0f, 4f);
-            return new Vector3(
-                Mathf.Exp(-(ray.x + mieExtinction) * airMass),
-                Mathf.Exp(-(ray.y + mieExtinction) * airMass),
-                Mathf.Exp(-(ray.z + mieExtinction) * airMass));
+            // The same atmosphere the sky tables are built from, so sunlight and sky agree.
+            return AtmosphereLuts.SolarTransmittance(elevationDegrees,
+                Mathf.Clamp(rayleighStrength, 0f, 3f), Mathf.Clamp(mieStrength, 0f, 4f));
         }
 
         private static Vector3 ToLinearRgb(Color color)
@@ -965,6 +983,9 @@ namespace Game.Client.Rendering
             Shader.SetGlobalVector(CLOUD_SUN_DIRECTION_ID, _previous.CloudSunDirection);
             Shader.SetGlobalVector(CLOUD_SUN_LIGHT_ID, _previous.CloudSunLight);
             Shader.SetGlobalVector(ATMOSPHERIC_FOG_ID, _previous.AtmosphericFog);
+            RenderPipelineManager.beginCameraRendering -= RenderAtmosphere;
+            _atmosphere?.Dispose();
+            _atmosphere = null;
             Destroy(_ownedMaterial);
             _ownedMaterial = null;
             _sourceMaterial = null;
