@@ -15,7 +15,7 @@ namespace Game.Client.Rendering
         private const string SHADER_NAME = "Hidden/Ninth Age/Weather Particles";
         private const float BIOME_CHECK_SECONDS = 0.5f;
         private const float GALE_SPEED = 14f;   // m/s near the ground at wind strength 1
-        private const int MAX_RAIN = 16000, MAX_SNOW = 9000;
+        private const int MAX_RAIN = 40000, MAX_SNOW = 20000;
         private const float SNOW_BELOW_CELSIUS = 0.5f, BLOWN_SNOW_BELOW_CELSIUS = -2f, POLLEN_ABOVE_CELSIUS = 5f;
 
         // The shader's kinds.
@@ -57,9 +57,11 @@ namespace Game.Client.Rendering
             }
         }
 
-        private static readonly Look RAIN = new(KIND_RAIN, new Vector4(22f, 28f, 10f, 0f), 0.7f, -9f, 0.035f,
-            new Vector4(0.0008f, 0.0016f, 0.22f, 0f), Color.white, Vector4.zero, MAX_RAIN, Vector2.zero, false);
-        private static readonly Look SNOWFALL = new(KIND_SNOW, new Vector4(18f, 20f, 6f, 0f), 0.5f, -1.1f, 0f,
+        // Rain only shows within a few metres (farther drops are thinner than a pixel), so all of it is packed close: about
+        // 7 drops in each cubic metre round the camera at full rain. Farther rain is the weather's fog.
+        private static readonly Look RAIN = new(KIND_RAIN, new Vector4(10f, 14f, 5f, 0f), 0.7f, -9f, 0.06f,
+            new Vector4(0.0012f, 0.0022f, 0.6f, 0f), Color.white, Vector4.zero, MAX_RAIN, Vector2.zero, false);
+        private static readonly Look SNOWFALL = new(KIND_SNOW, new Vector4(12f, 14f, 5f, 0f), 0.5f, -1.1f, 0f,
             new Vector4(0.003f, 0.006f, 0.9f, 0f), new Color(0.95f, 0.97f, 1f, 0f), new Vector4(0.35f, 1.3f, 0f, 0f),
             MAX_SNOW, Vector2.zero, false);
         private static readonly Look SAND = new(KIND_SAND, new Vector4(16f, 3.5f, 0.3f, 2.2f), 0.85f, 0f, 0.03f,
@@ -107,8 +109,8 @@ namespace Game.Client.Rendering
         }
 
         /// <summary>Draws this frame's rain or snow and blown particles for a camera.</summary>
-        public void Render(Camera camera, WeatherDriver weather, WeatherParticulates choice, Scene scene, float groundHeight,
-            float deltaTime)
+        public void Render(Camera camera, WeatherDriver weather, WeatherParticulates choice, in WeatherTuning tuning, Scene scene,
+            float groundHeight, float deltaTime)
         {
             var position = camera.transform.position;
             if (Time.unscaledTime >= _nextBiomeCheck)
@@ -126,8 +128,10 @@ namespace Game.Client.Rendering
             if (rain > 0.001f)
             {
                 var falling = known && celsius < SNOW_BELOW_CELSIUS ? SNOWFALL : RAIN;
-                Draw(_fallingMaterial, falling, camera, position.y, wind, Mathf.RoundToInt(rain * falling.MaxCount),
-                    ref _fallingDrift, deltaTime);
+                var drops = Mathf.RoundToInt(rain * tuning.RainDensity * falling.MaxCount);
+                if (drops > 0)
+                    Draw(_fallingMaterial, falling, camera, position.y, wind, drops, tuning.RainOpacity, tuning.RainStreak, 1f,
+                        ref _fallingDrift, deltaTime);
             }
 
             var kind = choice == WeatherParticulates.Auto ? AutoParticulates(known, cover, celsius) : choice;
@@ -137,9 +141,10 @@ namespace Game.Client.Rendering
             amount = amount * amount * (3f - 2f * amount);
             if (blown.Dry)
                 amount *= 1f - weather.Wetness;
-            var count = Mathf.RoundToInt(amount * blown.MaxCount);
+            var count = Mathf.RoundToInt(amount * tuning.ParticulateDensity * blown.MaxCount);
             if (count > 0)
-                Draw(_blownMaterial, blown, camera, groundHeight, wind, count, ref _blownDrift, deltaTime);
+                Draw(_blownMaterial, blown, camera, groundHeight, wind, count, 1f, 1f, tuning.ParticulateSize,
+                    ref _blownDrift, deltaTime);
         }
 
         public void Dispose()
@@ -187,7 +192,7 @@ namespace Game.Client.Rendering
         }
 
         private static void Draw(Material material, in Look look, Camera camera, float anchorHeight, Vector3 wind, int count,
-            ref Vector3 drift, float deltaTime)
+            float opacityScale, float streakScale, float sizeScale, ref Vector3 drift, float deltaTime)
         {
             var velocity = wind * look.WindShare + new Vector3(0f, look.Rise, 0f);
             // The drift wraps at the box's size, so it never grows large enough to lose precision.
@@ -200,8 +205,9 @@ namespace Game.Client.Rendering
             material.SetVector(BOX_ID, look.Box);
             material.SetVector(ANCHOR_ID, new Vector4(position.x, anchorHeight, position.z, 0f));
             material.SetVector(DRIFT_ID, drift);
-            material.SetVector(VELOCITY_ID, new Vector4(velocity.x, velocity.y, velocity.z, look.Streak));
-            material.SetVector(SIZE_ID, look.Size);
+            material.SetVector(VELOCITY_ID, new Vector4(velocity.x, velocity.y, velocity.z, look.Streak * streakScale));
+            material.SetVector(SIZE_ID, new Vector4(look.Size.x * sizeScale, look.Size.y * sizeScale,
+                Mathf.Min(1f, look.Size.z * opacityScale), look.Size.w));
             material.SetColor(COLOR_ID, look.Color);
             material.SetVector(FLUTTER_ID, look.Flutter);
             var parameters = new RenderParams(material)

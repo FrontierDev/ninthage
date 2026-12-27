@@ -58,7 +58,7 @@ namespace Game.Client.Rendering
         private readonly System.Random _random = new();
 
         private WeatherState _state;
-        private WeatherPreset _from, _to, _current;
+        private WeatherPreset _from, _to, _blend, _current;
         private float _progress = 1f;
         private bool _started;
         private float _deckTime;
@@ -66,7 +66,7 @@ namespace Game.Client.Rendering
         private float _nextStrike, _strikeTime = float.NegativeInfinity, _strikeStrength;
         private Vector3 _strikePosition;
 
-        /// <summary>The weather as it stands now, part-way through a change or not.</summary>
+        /// <summary>The weather as it stands now, part-way through a change or not, with the tuning laid over it.</summary>
         public WeatherPreset Current => _current;
         /// <summary>True while the weather is changing from one kind to another.</summary>
         public bool Changing => _progress < 1f;
@@ -106,13 +106,13 @@ namespace Game.Client.Rendering
         /// Moves the weather on by one frame towards a kind of weather, taking a number of seconds to change (0 = at once).
         /// The wind blows towards a compass angle (0 = north, +Z; 90 = east, +X). The fog lies on the ground under the camera.
         /// </summary>
-        public void Update(WeatherState state, float changeSeconds, float windTowardsDegrees, Vector3 camera, float groundHeight,
-            float deltaTime)
+        public void Update(WeatherState state, float changeSeconds, float windTowardsDegrees, in WeatherTuning tuning,
+            Vector3 camera, float groundHeight, float deltaTime)
         {
             var target = WeatherPreset.For(state);
             if (!_started || changeSeconds <= 0f)
             {
-                _from = _to = _current = target;
+                _from = _to = _blend = target;
                 _progress = 1f;
                 _fogBase = groundHeight;
             }
@@ -120,25 +120,26 @@ namespace Game.Client.Rendering
             {
                 if (state != _state)
                 {
-                    _from = _current;
+                    _from = _blend;
                     _to = target;
                     _progress = 0f;
                 }
                 if (_progress < 1f)
                 {
                     _progress = Mathf.Min(1f, _progress + deltaTime / changeSeconds);
-                    _current = _progress >= 1f ? _to : WeatherPreset.Lerp(_from, _to, Mathf.SmoothStep(0f, 1f, _progress));
+                    _blend = _progress >= 1f ? _to : WeatherPreset.Lerp(_from, _to, Mathf.SmoothStep(0f, 1f, _progress));
                 }
                 _fogBase = Mathf.Lerp(_fogBase, groundHeight, 1f - Mathf.Exp(-deltaTime / FOG_BASE_SECONDS));
             }
             _state = state;
             _started = true;
+            _current = Tune(_blend, tuning);
 
-            UpdateWind(windTowardsDegrees);
+            UpdateWind(windTowardsDegrees, tuning.Gustiness);
             Wetness = Mathf.Clamp01(Wetness + deltaTime * (_current.Rain > 0.01f ? _current.Rain / WETTING_SECONDS : -1f / DRYING_SECONDS));
             UpdateLightning(camera);
             if (_cloudMaterial != null)
-                ApplyClouds(windTowardsDegrees);
+                ApplyClouds(windTowardsDegrees, tuning.CloudBaseOffset);
 
             Shader.SetGlobalVector(WIND_ID, new Vector4(Wind, 1f, WindTowards.x, WindTowards.y));
             Shader.SetGlobalVector(WEATHER_ID, new Vector4(_current.Rain, Wetness, Flash, Wind));
@@ -184,7 +185,22 @@ namespace Game.Client.Rendering
                 Shader.SetGlobalVector(id, Vector4.zero);
         }
 
-        private void UpdateWind(float windTowardsDegrees)
+        // The tuning's sliders laid over a preset. Darkness pushes the light-related values further from clear, or back to it.
+        private static WeatherPreset Tune(WeatherPreset preset, in WeatherTuning tuning)
+        {
+            preset.Wind = Mathf.Clamp01(preset.Wind * tuning.WindScale);
+            preset.CloudWindSpeed = Mathf.Min(50f, preset.CloudWindSpeed * tuning.CloudSpeedScale);
+            preset.LowBase += tuning.CloudBaseOffset;
+            preset.LightScale = Darken(preset.LightScale, tuning.Darkness);
+            preset.SkyBrightness = Darken(preset.SkyBrightness, tuning.Darkness);
+            preset.CloudLight = Darken(preset.CloudLight, tuning.Darkness);
+            preset.Exposure = Darken(preset.Exposure, tuning.Darkness);
+            return preset;
+        }
+
+        private static float Darken(float value, float darkness) => Mathf.Max(0.02f, 1f - (1f - value) * darkness);
+
+        private void UpdateWind(float windTowardsDegrees, float gustScale)
         {
             var angle = windTowardsDegrees * Mathf.Deg2Rad;
             WindTowards = new Vector2(Mathf.Sin(angle), Mathf.Cos(angle));
@@ -192,7 +208,7 @@ namespace Game.Client.Rendering
             // and trees scroll their gusts along it and would swim if it wandered.
             var time = Time.time;
             var noise = 1.4f * (Mathf.PerlinNoise(time * 0.23f, 0.37f) - 0.5f) + 0.6f * (Mathf.PerlinNoise(time * 0.9f, 4.1f) - 0.5f);
-            var gustiness = 0.15f + 0.35f * _current.Wind;
+            var gustiness = (0.15f + 0.35f * _current.Wind) * gustScale;
             Wind = Mathf.Clamp01(_current.Wind * (1f + 2f * gustiness * noise));
         }
 
@@ -224,7 +240,7 @@ namespace Game.Client.Rendering
             Flash = flash * _strikeStrength;
         }
 
-        private void ApplyClouds(float windTowardsDegrees)
+        private void ApplyClouds(float windTowardsDegrees, float baseOffset)
         {
             // The decks' angles count from +X towards +Z; the wind's from north towards east.
             var lowAngle = Mathf.Repeat(90f - windTowardsDegrees, 360f);
@@ -245,9 +261,9 @@ namespace Game.Client.Rendering
 
             // A deck is only drawn above the one below it, so the higher decks rise when the low deck grows tall.
             var middleGeometry = _savedVectors[0];
-            middleGeometry.x = Mathf.Max(middleGeometry.x, _current.LowBase + _current.LowThickness + DECK_GAP);
+            middleGeometry.x = Mathf.Max(middleGeometry.x + baseOffset, _current.LowBase + _current.LowThickness + DECK_GAP);
             var highGeometry = _savedVectors[2];
-            highGeometry.x = Mathf.Max(highGeometry.x, middleGeometry.x + middleGeometry.y + DECK_GAP);
+            highGeometry.x = Mathf.Max(highGeometry.x + baseOffset, middleGeometry.x + middleGeometry.y + DECK_GAP);
             _cloudMaterial.SetVector(MIDDLE_GEOMETRY_ID, middleGeometry);
             _cloudMaterial.SetVector(MIDDLE_WEATHER_ID, new Vector4(_current.MiddleCoverage, _current.MiddleWater, middleAngle, middleSpeed));
             _cloudMaterial.SetVector(HIGH_GEOMETRY_ID, highGeometry);

@@ -143,8 +143,9 @@ Shader "Hidden/Ninth Age/Weather Particles"
                 float alpha = _NAParticleSize.z * fade;
                 if (kind == KIND_RAIN)
                 {
-                    // Drops pass on the light behind them: mostly the sky, and a glint when they face the sun.
-                    color = ambient * 0.9 + sun * (0.15 + 6.0 * NAWeatherPhase(mu, 0.85));
+                    // Each drop bends the bright sky above it into the eye, so rain reads lighter than the dim land
+                    // behind it, even in a storm; and it glints when it faces the sun.
+                    color = ambient * 2.5 + sun * (0.2 + 6.0 * NAWeatherPhase(mu, 0.85)) + 0.015;
                     alpha *= lerp(0.6, 1.0, look.z);
                 }
                 else if (shape == SHAPE_EMBER)
@@ -180,7 +181,7 @@ Shader "Hidden/Ninth Age/Weather Particles"
                     positionCS = TransformWorldToHClip(along);
                     float pixelsPerMetre = screen.y * 0.5 * UNITY_MATRIX_P[1][1] / max(positionCS.w, 1e-4);
                     float widthPx = 2.0 * radius * pixelsPerMetre;
-                    float drawnPx = max(widthPx, 1.2);
+                    float drawnPx = max(widthPx, 1.6);
                     alpha *= saturate(widthPx / drawnPx) * 4.0;   // the same light spread over more pixels
                     alpha = min(alpha, 1.0);
                     positionCS.xy += across * (q.x * 0.5 * drawnPx) / screen * 2.0 * positionCS.w;
