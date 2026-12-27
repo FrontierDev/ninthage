@@ -14,6 +14,8 @@ namespace Game.Editor.WorldEditorV2.Data
     {
         /// <summary>How far the ground under the road lies below the road's surface, so that the mesh never sinks into it, in metres.</summary>
         internal const float SINK = 0.04f;
+        private const float BRIDGE_RAMP = 9f;      // metres before a bridge over which a sunken road rises to it
+        private const float UNDER_BRIDGE = 0.8f;   // metres the ground under a bridge lies below its deck at least
 
         private const float SHOULDER = 0.4f;            // flat verge beside the surface, in metres
         private const float PAVED_SHOULDER = 1.4f;      // the same beside a paved road, whose outer stones must stand on level ground though the heights are 1 m apart
@@ -163,9 +165,15 @@ namespace Game.Editor.WorldEditorV2.Data
                     RoadPoint p0 = course[i], p1 = course[i + 1];
                     var level = Mathf.Lerp(p0.Level, p1.Level, t);
                     var half = Mathf.Lerp(p0.HalfWidth, p1.HalfWidth, t);
-                    var sunk = Mathf.Lerp(hollow[i], hollow[i + 1], t);
                     var distance = Mathf.Lerp(arc[i], arc[i + 1], t);
-                    if (RoadCrossings.On(bridges, road.ID, distance)) continue;   // a bridge: the ground under it is left as it is
+                    // A worn road rises again to the deck of a bridge, which does not sink.
+                    var sunk = Mathf.Lerp(hollow[i], hollow[i + 1], t) * (1f - Smooth(RoadCrossings.Near(bridges, road.ID, distance, BRIDGE_RAMP)));
+                    if (RoadCrossings.Past(bridges, road.ID, distance, d > half + RoadCrossings.WALL ? 0f : RoadCrossings.BEARING) > 0f)
+                    {
+                        // A bridge: the ground under it is left as it is, but for what would come through the deck.
+                        ground[s] = Mathf.Min(ground[s], level - UNDER_BRIDGE + Mathf.Max(0f, d - half - UNDER_BRIDGE));
+                        continue;
+                    }
                     var share = Smooth(Mathf.Min(distance, arc[n - 1] - distance) / END_FADE);
                     var wear = road.Wear;
                     var crown = Crown(road, half);

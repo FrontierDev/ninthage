@@ -57,7 +57,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var length2 = Mathf.Max(1e-6f, ab.sqrMagnitude);
                     var middle = along + 0.5f * Mathf.Sqrt(length2);
                     along += Mathf.Sqrt(length2);
-                    if (RoadCrossings.On(bridges, road.ID, middle)) continue;
+                    if (RoadCrossings.Past(bridges, road.ID, middle, RoadCrossings.BEARING) > 0f) continue;
                     var reach = Mathf.Max(course[i].HalfWidth, course[i + 1].HalfWidth) + verge + REACH;
                     int u0 = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(a.x, b.x) - reach - originX) / SPACING)), u1 = Mathf.Min(SIDE - 1, Mathf.CeilToInt((Mathf.Max(a.x, b.x) + reach - originX) / SPACING));
                     int v0 = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(a.y, b.y) - reach - originZ) / SPACING)), v1 = Mathf.Min(SIDE - 1, Mathf.CeilToInt((Mathf.Max(a.y, b.y) + reach - originZ) / SPACING));

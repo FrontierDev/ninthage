@@ -18,6 +18,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float FACE_UNEVEN = 0.25f;        // and the share by which that differs from place to place
         private const float BACK_SLOPE = 0.3f;          // the same away from the river
         private const float BEND = 0.035f;              // how much steeper both get with every metre, so that the hold ends in the river's own valley
+        private const float BRIDGE_END = 12f;   // metres before a bridge over which the river gives way to the road
         private const float BANK = 0.9f, BANK_FADE = 2.5f;   // metres beside the water that the river keeps, and over which the road takes over
 
         /// <summary>
@@ -47,10 +48,10 @@ namespace Game.Editor.WorldEditorV2.Data
                     var i = near.Point[s];
                     if (i < 0 || carved[s] >= ground[s]) continue;
                     var t = near.Along[s];
-                    if (RoadCrossings.On(bridges, road.ID, Mathf.Lerp(arc[i], arc[i + 1], t))) continue;
+                    var run = Mathf.Abs(near.Aside[s]) - Mathf.Lerp(line[i].HalfWidth, line[i + 1].HalfWidth, t) - VERGE;
+                    if (RoadCrossings.Past(bridges, road.ID, Mathf.Lerp(arc[i], arc[i + 1], t), run + VERGE > RoadCrossings.WALL ? 0f : RoadCrossings.BEARING) > 0f) continue;
                     var place = new Vector2(originX + s % side, originZ + s / side);
                     var away = place - Vector2.Lerp(line[i].Position, line[i + 1].Position, t);
-                    var run = Mathf.Abs(near.Aside[s]) - Mathf.Lerp(line[i].HalfWidth, line[i + 1].HalfWidth, t) - VERGE;
                     float towards = 0f, dry = 1f;
                     foreach (var (course, lanes) in rivers)
                     {
@@ -64,6 +65,8 @@ namespace Game.Editor.WorldEditorV2.Data
                         var river = (Vector2.Lerp(course[j].Position, course[j + 1].Position, u) - place) / distance;
                         towards = Mathf.Max(towards, Vector2.Dot(away.normalized, river) * RiverCourse.SmoothStep(RiverBed.REACH, 0.5f * RiverBed.REACH, distance));
                     }
+                    // Up to the end of a bridge the road is held whole: the bridge's walls stand between it and the water.
+                    dry = Mathf.Max(dry, Mathf.Clamp01(2f * RoadCrossings.Near(bridges, road.ID, Mathf.Lerp(arc[i], arc[i + 1], t), BRIDGE_END)) * (1f - Mathf.Clamp01(run + VERGE - RoadCrossings.WALL)));
                     var floor = ground[s];
                     if (run > 0f)
                     {

@@ -14,6 +14,12 @@ namespace Game.Editor.WorldEditorV2.Data
         public float From, To;
         /// <summary>Metres the road's surface stands above the river's water here. Under <see cref="RoadCrossings.LOW_CLEARANCE"/> floods reach the deck.</summary>
         public float Clearance;
+        /// <summary>Metres along the road, in its middle, between which the river and its gravel lie.</summary>
+        public float WetFrom, WetTo;
+        /// <summary>World Y of the river's water, and metres from there to its bed.</summary>
+        public float Water, Depth;
+        /// <summary>Metres further along the road that the river runs for each metre to the left of the road; 0 where it crosses at a right angle.</summary>
+        public float Skew;
         /// <summary>Where the road crosses the river, world X and Z.</summary>
         public Vector2 Place;
         public string RiverName;
@@ -26,9 +32,14 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float GRID = 0.5f;
         internal const float LOW_CLEARANCE = 0.8f;
         private const float MIN_WIDTH = 2f;         // narrower rivers are not bridged: the river layer cuts a gap in the road's bank
-        private const float ABUTMENT = 2f;          // metres of bank each end of the deck stands on, past the water and its bar of gravel
+        private const float ABUTMENT = 2.8f;        // metres of bank each end of the deck stands on, past the water and its bar of gravel
         private const float MIN_ANGLE = 0.35f;      // sine of the smallest angle across which a span is lengthened
+        private const float MAX_SKEW = 0.7f;        // a bridge follows the river no further than this
         private const float MAX_HALF_SPAN = 40f;
+        /// <summary>Metres that the road and its banks run on under each end of a deck, so that no gap opens where it begins.</summary>
+        internal const float BEARING = 1.6f;
+        /// <summary>Metres from the edge of the road to the middle of a bridge's walls, which hide where the ground falls away.</summary>
+        internal const float WALL = 0.5f;
         private const float MIN_FADE = 0.5f;        // where a river has become the lake or sea it runs into there is nothing to bridge
 
         /// <summary>The bridges of <paramref name="roads"/> over <paramref name="rivers"/> (water bodies of kind river with a course), in the order of the roads and along each.</summary>
@@ -62,8 +73,11 @@ namespace Game.Editor.WorldEditorV2.Data
                             var half = Mathf.Lerp(water[j].HalfWidth, water[j + 1].HalfWidth, point);
                             if (fade < MIN_FADE || half * 2f < MIN_WIDTH) continue;
                             var bar = Mathf.Lerp(water[j].Bar, water[j + 1].Bar, point);
-                            var reach = (half + bar + ABUTMENT) / Mathf.Max(MIN_ANGLE, sine);
-                            reach = Mathf.Min(reach, MAX_HALF_SPAN);
+                            var wet = (half + bar) / Mathf.Max(MIN_ANGLE, sine);
+                            Vector2 way = (b - a).normalized, flow = (d - c).normalized;
+                            var beside = flow.y * way.x - flow.x * way.y;   // how far the river runs to the left of the road
+                            var skew = Mathf.Abs(beside) < 1e-3f ? 0f : Mathf.Clamp(Vector2.Dot(flow, way) / beside, -MAX_SKEW, MAX_SKEW);
+                            var reach = Mathf.Min(wet + Mathf.Abs(skew) * (course[i].HalfWidth + 0.6f) + ABUTMENT, MAX_HALF_SPAN);
                             var at = Mathf.Lerp(arc[i], arc[i + 1], t);
                             var level = Mathf.Lerp(course[i].Level, course[i + 1].Level, t);
                             found.Add(new RoadBridge
@@ -71,6 +85,11 @@ namespace Game.Editor.WorldEditorV2.Data
                                 RoadID = road.ID,
                                 From = Mathf.Max(0f, Mathf.Floor((at - reach) / GRID) * GRID),
                                 To = Mathf.Min(Mathf.Floor(length / GRID) * GRID, Mathf.Ceil((at + reach) / GRID) * GRID),
+                                WetFrom = at - Mathf.Min(wet, reach - ABUTMENT),
+                                WetTo = at + Mathf.Min(wet, reach - ABUTMENT),
+                                Water = Mathf.Lerp(water[j].Level, water[j + 1].Level, point),
+                                Depth = Mathf.Lerp(water[j].Depth, water[j + 1].Depth, point),
+                                Skew = skew,
                                 Clearance = level - Mathf.Lerp(water[j].Level, water[j + 1].Level, point),
                                 Place = Vector2.Lerp(a, b, t),
                                 RiverName = RiverCourse.Name(river)
@@ -87,6 +106,11 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (last != null && bridge.From <= last.To + 2f)
                     {
                         last.To = Mathf.Max(last.To, bridge.To);
+                        last.WetFrom = Mathf.Min(last.WetFrom, bridge.WetFrom);
+                        last.WetTo = Mathf.Max(last.WetTo, bridge.WetTo);
+                        last.Water = Mathf.Max(last.Water, bridge.Water);
+                        last.Depth = Mathf.Max(last.Depth, bridge.Depth);
+                        last.Skew = 0.5f * (last.Skew + bridge.Skew);
                         last.Clearance = Mathf.Min(last.Clearance, bridge.Clearance);
                     }
                     else bridges.Add(bridge);
@@ -96,12 +120,28 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         /// <summary>Whether the place <paramref name="s"/> metres along road <paramref name="roadID"/> is on a bridge.</summary>
-        internal static bool On(IReadOnlyList<RoadBridge> bridges, int roadID, float s)
+        internal static bool On(IReadOnlyList<RoadBridge> bridges, int roadID, float s) => Past(bridges, roadID, s, 0f) > 0f;
+
+        /// <summary>
+        /// How many metres from its nearer end, less <paramref name="bearing"/>, the place <paramref name="s"/> metres along road
+        /// <paramref name="roadID"/> is out on a bridge; 0 where it is on none.
+        /// </summary>
+        internal static float Past(IReadOnlyList<RoadBridge> bridges, int roadID, float s, float bearing)
         {
-            if (bridges == null) return false;
+            if (bridges == null) return 0f;
             for (var i = 0; i < bridges.Count; i++)
-                if (bridges[i].RoadID == roadID && s >= bridges[i].From && s <= bridges[i].To) return true;
-            return false;
+                if (bridges[i].RoadID == roadID && s >= bridges[i].From && s <= bridges[i].To) return Mathf.Max(0f, Mathf.Min(s - bridges[i].From, bridges[i].To - s) - bearing + 1e-4f);
+            return 0f;
+        }
+
+        /// <summary>1 at and on a bridge of road <paramref name="roadID"/>, falling to 0 at <paramref name="metres"/> from its ends.</summary>
+        internal static float Near(IReadOnlyList<RoadBridge> bridges, int roadID, float s, float metres)
+        {
+            var near = 0f;
+            if (bridges == null) return near;
+            for (var i = 0; i < bridges.Count; i++)
+                if (bridges[i].RoadID == roadID) near = Mathf.Max(near, 1f - Mathf.Max(0f, Mathf.Max(bridges[i].From - s, s - bridges[i].To)) / metres);
+            return near;
         }
 
         /// <summary>The bridges of one road as text, so that a road whose bridges change counts as changed.</summary>
@@ -110,7 +150,8 @@ namespace Game.Editor.WorldEditorV2.Data
             var text = new StringBuilder();
             if (bridges != null)
                 foreach (var bridge in bridges)
-                    if (bridge.RoadID == roadID) text.Append(bridge.From.ToString("0.##", CultureInfo.InvariantCulture)).Append('-').Append(bridge.To.ToString("0.##", CultureInfo.InvariantCulture)).Append(';');
+                    if (bridge.RoadID == roadID) text.Append(bridge.From.ToString("0.##", CultureInfo.InvariantCulture)).Append('-').Append(bridge.To.ToString("0.##", CultureInfo.InvariantCulture))
+                        .Append('~').Append(bridge.Water.ToString("0.##", CultureInfo.InvariantCulture)).Append('~').Append(bridge.Skew.ToString("0.##", CultureInfo.InvariantCulture)).Append(';');
             return text.ToString();
         }
 

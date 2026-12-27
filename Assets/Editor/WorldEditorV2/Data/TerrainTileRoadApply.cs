@@ -14,7 +14,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>
     /// Applies the saved roads to the exported tiles: grades the ground (TerrainTileRoad) under the water, if there is any, puts
     /// the water back over it, rebuilds the form map, cliffs and talus where the ground changed, builds each tile's Road child
-    /// (TerrainTileRoadMesh: bridges), Road Stones child (RoadStones: slabs and kerbs) and Road Cutting child (RoadCutting: the rock of cuts), and gives the terrain the maps
+    /// (RoadBridges), Road Stones child (RoadStones: slabs and kerbs) and Road Cutting child (RoadCutting: the rock of cuts), and gives the terrain the maps
     /// it draws roads from (RoadPaint). Roads are a layer between the World Editor's export (with the
     /// terrain edits made in Unity) and water. What the tiles hold is recorded (<see cref="APPLIED_PATH"/>, with every road as it
     /// was applied), so only the tiles a change reaches are built again, and the export and terrain edits can put the roads back
@@ -26,14 +26,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const string FOLDER_NAME = "Roads";
         internal const string FOLDER = TerrainChunkExport.SCENE_FOLDER + "/" + FOLDER_NAME;
         internal const string APPLIED_PATH = TerrainChunkExport.SCENE_FOLDER + "/Roads.applied.json";
-        internal const string MATERIAL_PATH = "Assets/Materials/mat_road.mat";
-        internal const string SHADER = "Ninth Age/Road Surface";
         private const string STONES_OBJECT_NAME = "Road Stones";
         private const string CUTTING_OBJECT_NAME = "Road Cutting";
         private const string STONE_MATERIAL_PATH = "Assets/Materials/mat_road_stone.mat";
         private const string STONE_SHADER = "Ninth Age/Road Stone";
         // Raise this with every change to how roads shape, paint or build a tile: the next Apply then builds them all.
-        internal const int BUILD = 8;
+        internal const int BUILD = 9;
 
         private const int R = TerrainChunkExport.HEIGHTMAP_RESOLUTION;
         private const int CHUNK = TerrainChunkExport.CHUNK_METRES;
@@ -247,7 +245,6 @@ namespace Game.Editor.WorldEditorV2.Data
             report.Tiles += tiles.Count;
             if (!TerrainChunkExport.TryReadHeightRange(out var baseY, out var range))
                 throw new InvalidOperationException($"{TerrainChunkExport.MANIFEST_PATH} is missing: export the terrain first.");
-            var material = roads.Count > 0 ? LoadMaterial(MATERIAL_PATH, SHADER) : null;
             var paved = roads.Exists(RoadPaint.IsPaved);
             var stoneMaterial = roads.Count > 0 ? LoadMaterial(STONE_MATERIAL_PATH, STONE_SHADER) : null;
             var cobbles = paved ? RoadStones.Cobbles() : null;
@@ -327,7 +324,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var maps = RoadPaint.Of(near, bridges, tile.x, tile.y);
                     var reshaped = NearShaped(changes, tile, out var mask);
                     if (!reshaped && maps == null && !RoadPaint.Has(data) && !File.Exists(AssetPath(tile.x, tile.y))) continue;
-                    var note = Finish(tile, near, bridges, material, stoneMaterial, cobbles, reshaped, mask, maps, (dirt, gravel), after, baseY, range, painter, tables, cliffs,
+                    var note = Finish(tile, near, bridges, stoneMaterial, cobbles, reshaped, mask, maps, (dirt, gravel), after, baseY, range, painter, tables, cliffs,
                         BodiesNear(water, tile), out var built);
                     if (note != null) report.Notes.Add(note);
                     if (built) report.Built++;
@@ -342,7 +339,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // One tile's scene: form map, cliffs and talus where the ground changed, the paint there, the road maps, and the Road and Road Stones children. Saves the scene.
         // Returns null when done, or a sentence saying why the tile was skipped.
-        private static string Finish(Vector2Int tile, List<Road> roads, List<RoadBridge> bridges, Material material, Material stoneMaterial, Texture2D cobbles, bool reshaped, bool[] mask, RoadPaint.Maps maps, (int Dirt, int Gravel) materials,
+        private static string Finish(Vector2Int tile, List<Road> roads, List<RoadBridge> bridges, Material stoneMaterial, Texture2D cobbles, bool reshaped, bool[] mask, RoadPaint.Maps maps, (int Dirt, int Gravel) materials,
             Func<int, int, float[,]> after, float baseY, float range, ComputeShader painter, TerrainPaintTables tables, in CliffMeshSettings cliffs,
             List<WaterBody> bodies, out bool built)
         {
@@ -379,11 +376,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
 
                 var painted = terrainObject.TryGetComponent<TerrainTilePaint>(out var paint);
-                built = BuildRoad(terrainObject, x, z, roads, bridges, material, after, range);
                 // Like the talus, the stones are drawn grey on a tile that has no paint.
-                var stones = BuildStones(terrainObject, x, z, roads, bridges, painted ? stoneMaterial : GraphicsSettings.currentRenderPipeline.defaultMaterial, after, range, out var stoneMap);
-                var cutting = BuildCutting(terrainObject, x, z, roads, bridges, painted ? stoneMaterial : GraphicsSettings.currentRenderPipeline.defaultMaterial, after, range);
-                built |= stones.Length > 0 || cutting.Length > 0;
+                var material = painted ? stoneMaterial : GraphicsSettings.currentRenderPipeline.defaultMaterial;
+                var stones = BuildStones(terrainObject, x, z, roads, bridges, material, after, range, out var stoneMap);
+                var cutting = BuildCutting(terrainObject, x, z, roads, bridges, material, after, range);
+                var spans = BuildBridges(terrainObject, x, z, roads, bridges, material, after, range);
+                built = stones.Length > 0 || cutting.Length > 0 || spans.Length > 0;
 
                 if (painted)
                 {
@@ -391,7 +389,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (painter != null && reshaped) TerrainTileAutoPainter.PaintTileWithin(terrain, painter, mask);
                     var (roadMap, wearMap) = RoadPaint.Write(terrain.terrainData, maps);
                     paint.EditorAssignRoad(roadMap, wearMap, materials.Dirt, materials.Gravel);
-                    paint.EditorAssignRoadStones(RoadPaint.WriteStones(terrain.terrainData, stoneMap), cobbles, stones.Concat(cutting).ToArray());
+                    paint.EditorAssignRoadStones(RoadPaint.WriteStones(terrain.terrainData, stoneMap), cobbles, stones.Concat(cutting).Concat(spans).ToArray());
                     EditorUtility.SetDirty(paint);
                     AssetDatabase.SaveAssetIfDirty(terrain.terrainData);
                     paint.Rebind();
@@ -487,52 +485,32 @@ namespace Game.Editor.WorldEditorV2.Data
             return mesh;
         }
 
-        // The tile's bridges and the Road child that draws them; removes both when it has none. Returns whether it has any.
-        private static bool BuildRoad(GameObject terrainObject, int x, int z, List<Road> roads, List<RoadBridge> bridges, Material material, Func<int, int, float[,]> after, float range)
+        // The tile's bridges: a Road child with one child per bridge, single stones near by and plain walls further off, which also
+        // collide. Removed when the tile has none. Returns the bridges' renderers.
+        private static Renderer[] BuildBridges(GameObject terrainObject, int x, int z, List<Road> roads, List<RoadBridge> bridges, Material material, Func<int, int, float[,]> after, float range)
         {
             var originY = terrainObject.transform.position.y;
-            var result = roads.Count == 0 ? null : TerrainTileRoadMesh.Build(roads, x, z, originY, (wx, wz) => originY + range * Sample(after, wx, wz), bridges);
+            var built = RoadBridges.Build(roads, bridges, x, z, originY, (wx, wz) => originY + range * Sample(after, wx, wz));
             var assetPath = AssetPath(x, z);
             var child = terrainObject.transform.Find(OBJECT_NAME);
-
-            if (result == null)
-            {
-                if (child != null) UnityEngine.Object.DestroyImmediate(child.gameObject);
-                if (File.Exists(assetPath)) AssetDatabase.DeleteAsset(assetPath);
-                return false;
-            }
+            if (child != null) UnityEngine.Object.DestroyImmediate(child.gameObject);
+            if (File.Exists(assetPath)) AssetDatabase.DeleteAsset(assetPath);
+            if (built.Count == 0) return Array.Empty<Renderer>();
 
             if (!AssetDatabase.IsValidFolder(FOLDER)) AssetDatabase.CreateFolder(TerrainChunkExport.SCENE_FOLDER, FOLDER_NAME);
-            AssetDatabase.DeleteAsset(assetPath);
-            var mesh = new Mesh { name = OBJECT_NAME, indexFormat = result.Vertices.Length > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
-            mesh.SetVertices(result.Vertices);
-            mesh.SetUVs(0, result.Uvs);
-            mesh.SetUVs(1, result.Wear);
-            mesh.SetUVs(2, result.Kinds);
-            mesh.SetColors(result.Colors);
-            mesh.SetNormals(result.Normals);
-            mesh.SetTriangles(result.Triangles, 0);
-            mesh.RecalculateBounds();
-            AssetDatabase.CreateAsset(mesh, assetPath);
-            AssetDatabase.SaveAssets();
-
-            if (child == null)
+            child = new GameObject(OBJECT_NAME) { layer = terrainObject.layer }.transform;
+            child.SetParent(terrainObject.transform, false);
+            var renderers = new List<Renderer>();
+            foreach (var bridge in built)
             {
-                child = new GameObject(OBJECT_NAME).transform;
-                child.SetParent(terrainObject.transform, false);
+                var whole = Stored(bridge.Whole, bridge.Name, assetPath, renderers.Count == 0);
+                var plain = Stored(bridge.Plain, bridge.Name + " Plain", assetPath, false);
+                TerrainChunkExport.AddRockSection(child, bridge.Name, material, terrainObject.layer, renderers, (whole, RoadBridges.LOD1_METRES), (plain, RoadBridges.CULL_METRES));
+                if (plain.vertexCount > 0) child.GetChild(child.childCount - 1).gameObject.AddComponent<MeshCollider>().sharedMesh = plain;
             }
-            child.gameObject.layer = terrainObject.layer;
-            child.localPosition = Vector3.zero;
-            child.localRotation = Quaternion.identity;
-            child.localScale = Vector3.one;
-            if (!child.TryGetComponent<MeshFilter>(out var filter)) filter = child.gameObject.AddComponent<MeshFilter>();
-            filter.sharedMesh = mesh;
-            if (!child.TryGetComponent<MeshRenderer>(out var renderer)) renderer = child.gameObject.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial = material;
-            renderer.shadowCastingMode = ShadowCastingMode.Off;
-            renderer.receiveShadows = true;
-            renderer.lightProbeUsage = LightProbeUsage.Off;
-            return true;
+            foreach (var renderer in renderers) renderer.lightProbeUsage = LightProbeUsage.Off;
+            AssetDatabase.SaveAssets();
+            return renderers.ToArray();
         }
 
         // The ground height 0..1 of the exported tiles at a world X, Z, bilinear across tile edges. A missing neighbour repeats this one's nearest sample.
