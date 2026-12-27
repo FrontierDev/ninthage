@@ -1,0 +1,82 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6b752b0835934e43be3c04c3315cf45b, type: 3}
+  m_Name: Cinderwood log
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.LogSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Temperate deciduous forest
+    - Grassland
+    - Temperate rainforest
+    Zones: []
+  _settled: 1
+  _savedAs: 
+  Type: 9
+  Invented: 1
+  Recipe:
+    Seed: 9100
+    Thickness: 1.1
+    Length: 6
+    Taper: 0.25
+    Bend: 0.45
+    Coil: 0
+    Lumpy: 0.55
+    Ridged: 0.3
+    Twist: 0.4
+    Faceted: 0
+    Stubs: 5
+    StubLength: 0.9
+    Ragged: 0.9
+    Bore: 0.76
+    HollowSize: 2
+    StumpHeight: 0.55
+    Flare: 0.8
+    Roots: 5
+    Stacked: 6
+    Fungi: 0
+    FungusSize: 0.2
+    Bark: 0
+  Start:
+    Seed: 9100
+    Thickness: 1.1
+    Length: 6
+    Taper: 0.25
+    Bend: 0.45
+    Coil: 0
+    Lumpy: 0.55
+    Ridged: 0.3
+    Twist: 0.4
+    Faceted: 0
+    Stubs: 5
+    StubLength: 0.9
+    Ragged: 0.9
+    Bore: 0.76
+    HollowSize: 2
+    StumpHeight: 0.55
+    Flare: 0.8
+    Roots: 5
+    Stacked: 6
+    Fungi: 0
+    FungusSize: 0.2
+    Bark: 0
+  BarkDark: {r: 0.11764706, g: 0.101960786, b: 0.10980392, a: 1}
+  BarkLight: {r: 0.29803923, g: 0.26666668, b: 0.26666668, a: 1}
+  Wood: {r: 0.22745098, g: 0.1882353, b: 0.18039216, a: 1}
+  Moss: {r: 0.3529412, g: 0.32941177, b: 0.32156864, a: 1}
+  Fungus: {r: 0.47843137, g: 0.20784314, b: 0.16078432, a: 1}
+  Glow: {r: 1, g: 0.41568628, b: 0.11764706, a: 1}
+  BarkLost: 0.1
+  Mossy: 0.15
+  CrackGlow: 1.6
+  FungusGlow: 0

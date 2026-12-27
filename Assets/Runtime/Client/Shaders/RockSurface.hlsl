@@ -110,6 +110,48 @@ NARockSide NARockSideOf(NARock r, float3 p, float3 n, float3 dx, float3 dy, uint
     return side;
 }
 
+// Lays the ground's own material on something that stands in it: a rock, a log. material: palette id; cover: how much of it, 0..1; n: the mesh's
+// normal; ground: the terrain's height there, above: metres over it; soil: how high the ground climbs; open: how much sky the place sees.
+void NARockLay(uint material, float cover, float3 positionWS, float3 dx, float3 dy, float3 n, float ground, float above, float soil, float open,
+    inout float3 albedo, inout float3 normal, inout float smoothness, inout float occlusion, inout float shade)
+{
+    float4 props = _NATerrainMaterialProps[2 * material];
+    float3 at = NARockWrap(positionWS, 1.0 / props.x) * props.x;
+    float3 lies = pow(abs(n), 4.0);
+    lies = max(lies / (lies.x + lies.y + lies.z) - NA_ROCK_LEAST_SHARE, 0.0);
+    lies /= lies.x + lies.y + lies.z;
+    float4 soilAlbedo = 0.0, soilSurface = 0.0;
+    [unroll]
+    for (uint side = 0; side < 3; side++)
+    {
+        [branch]
+        if (lies[side] > 0.0)
+        {
+            float2 place = NARockPlace(at, side), across = NARockPlace(dx, side) * props.x, down = NARockPlace(dy, side) * props.x;
+            soilAlbedo += lies[side] * SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainAlbedoHeight, sampler_NATerrainAlbedoHeight, place, material, across, down);
+            soilSurface += lies[side] * SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainNormalSurface, sampler_NATerrainNormalSurface, place, material, across, down);
+        }
+    }
+    float3 level = n;
+    if (_NATileHeightParams.z > 0.0)
+    {
+        float2 q = positionWS.xz;
+        level = normalize(float3(NARockGroundY(q - float2(NA_ROCK_GROUND_STEP, 0.0), ground) - NARockGroundY(q + float2(NA_ROCK_GROUND_STEP, 0.0), ground), 2.0 * NA_ROCK_GROUND_STEP,
+            NARockGroundY(q - float2(0.0, NA_ROCK_GROUND_STEP), ground) - NARockGroundY(q + float2(0.0, NA_ROCK_GROUND_STEP), ground)));
+    }
+    else level = float3(0.0, 1.0, 0.0);
+    // Right at the ground it is lit as the ground is, higher up as the rock under it.
+    float lying = 1.0 - smoothstep(0.0, 1.4 * soil, above);
+    float3 bent = normalize(lerp(normalize(n + 0.5 * (normal - n) + float3(0.0, 0.4, 0.0)), level, lying));
+    float3 soilNormal = normalize(NAWhiteoutY(NAUnpackArrayNormal(soilSurface, props.y), bent));
+    float shown = smoothstep(0.0, 1.0, saturate(cover * (0.7 + 0.6 * soilAlbedo.a)));
+    albedo = lerp(albedo, soilAlbedo.rgb, shown);
+    normal = normalize(lerp(normal, soilNormal, shown));
+    smoothness = lerp(smoothness, soilSurface.b, shown);
+    occlusion = lerp(occlusion, soilSurface.a * lerp(1.0, open, 0.5), shown);
+    shade = lerp(shade, 1.0, shown);
+}
+
 // sun: unit vector towards it.
 NATerrainArraySurface NARockSurface(NARock r, float3 sun)
 {
@@ -203,43 +245,7 @@ NATerrainArraySurface NARockSurface(NARock r, float3 sun)
     float cover = max(foot, top);
     [branch]
     if (cover > 0.0 && r.ground != NA_RULE_MISSING)
-    {
-        float4 props = _NATerrainMaterialProps[2 * r.ground];
-        float3 at = NARockWrap(r.positionWS, 1.0 / props.x) * props.x;
-        float3 lies = pow(abs(n), 4.0);
-        lies = max(lies / (lies.x + lies.y + lies.z) - NA_ROCK_LEAST_SHARE, 0.0);
-        lies /= lies.x + lies.y + lies.z;
-        float4 soilAlbedo = 0.0, soilSurface = 0.0;
-        [unroll]
-        for (uint side = 0; side < 3; side++)
-        {
-            [branch]
-            if (lies[side] > 0.0)
-            {
-                float2 place = NARockPlace(at, side), across = NARockPlace(dx, side) * props.x, down = NARockPlace(dy, side) * props.x;
-                soilAlbedo += lies[side] * SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainAlbedoHeight, sampler_NATerrainAlbedoHeight, place, r.ground, across, down);
-                soilSurface += lies[side] * SAMPLE_TEXTURE2D_ARRAY_GRAD(_NATerrainNormalSurface, sampler_NATerrainNormalSurface, place, r.ground, across, down);
-            }
-        }
-        float3 level = n;
-        if (_NATileHeightParams.z > 0.0)
-        {
-            float2 q = r.positionWS.xz;
-            level = normalize(float3(NARockGroundY(q - float2(NA_ROCK_GROUND_STEP, 0.0), ground) - NARockGroundY(q + float2(NA_ROCK_GROUND_STEP, 0.0), ground), 2.0 * NA_ROCK_GROUND_STEP,
-                NARockGroundY(q - float2(0.0, NA_ROCK_GROUND_STEP), ground) - NARockGroundY(q + float2(0.0, NA_ROCK_GROUND_STEP), ground)));
-        }
-        else level = float3(0.0, 1.0, 0.0);
-        // Right at the ground it is lit as the ground is, higher up as the rock under it.
-        float lying = 1.0 - smoothstep(0.0, 1.4 * soil, above);
-        float3 bent = normalize(lerp(normalize(n + 0.5 * (normal - n) + float3(0.0, 0.4, 0.0)), level, lying));
-        float3 soilNormal = normalize(NAWhiteoutY(NAUnpackArrayNormal(soilSurface, props.y), bent));
-        float shown = smoothstep(0.0, 1.0, saturate(cover * (0.7 + 0.6 * soilAlbedo.a)));
-        albedo = lerp(albedo, soilAlbedo.rgb, shown);
-        normal = normalize(lerp(normal, soilNormal, shown));
-        smoothness = lerp(smoothness, soilSurface.b, shown);
-        occlusion = lerp(occlusion, soilSurface.a * lerp(1.0, r.baked.r, 0.5), shown);
-        shade = lerp(shade, 1.0, shown);
-    }
+        NARockLay(r.ground, cover, r.positionWS, dx, dy, n, ground, above, soil, r.baked.r, albedo, normal, smoothness, occlusion, shade);
     // The rock keeps the sky from the ground at its foot, and the ground from the rock.
     occlusion *= lerp(0.6, 1.0, saturate(above / (2.0 * soil)));
 

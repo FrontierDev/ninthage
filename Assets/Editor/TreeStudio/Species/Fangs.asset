@@ -38,8 +38,8 @@ MonoBehaviour:
     Taper: 0.95
     Lean: 0.1
     Fan: -0.45
-    Bed: 0
-    Joint: 0
+    Bed: 1.43
+    Joint: 0.1
     Dip: 0
     Blocky: 0
     Broken: 0
@@ -47,7 +47,7 @@ MonoBehaviour:
     Rough: 0.25
     Hole: 0
     Window: 0
-    Surface: 0
+    Surface: 2
   Start:
     Seed: 10100
     Width: 5

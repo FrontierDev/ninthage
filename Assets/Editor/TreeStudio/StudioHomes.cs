@@ -64,6 +64,16 @@ namespace Game.Editor.TreeStudio
             RockType.Shards => new[] { "Glacier", "Cold desert", "Cursed" },
             RockType.Ringstone => new[] { "Tropical rainforest", "Cursed" },
             RockType.Totem => new[] { "Hot desert", "Tropical seasonal forest" },
+            LogType.Broadleaf => new[] { "Temperate deciduous forest", "Grassland", "Temperate rainforest" },
+            LogType.Fir => new[] { "Taiga", "Temperate rainforest" },
+            LogType.Pine => new[] { "Taiga", "Temperate deciduous forest" },
+            LogType.Driftwood => new[] { "Wetland", "Hot desert", "Cold desert", "Tundra" },
+            LogType.Parasol => new[] { "Savanna", "Tropical seasonal forest" },
+            LogType.Veilwood => new[] { "Wetland", "Temperate rainforest" },
+            LogType.Crosier => new[] { "Tropical rainforest", "Tropical seasonal forest" },
+            LogType.Capwood => new[] { "Wetland", "Cursed" },
+            LogType.Glasswood => new[] { "Glacier", "Cold desert" },
+            LogType.Cinderwood => new[] { "Hot desert", "Cursed" },
             _ => Array.Empty<string>()
         };
     }

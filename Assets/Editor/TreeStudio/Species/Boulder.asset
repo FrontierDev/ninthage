@@ -47,7 +47,7 @@ MonoBehaviour:
     Rough: 0.4
     Hole: 0
     Window: 0
-    Surface: 0
+    Surface: 1
   Start:
     Seed: 1100
     Width: 2.8

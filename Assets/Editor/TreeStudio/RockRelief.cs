@@ -1,3 +1,4 @@
+using System;
 using System.Threading.Tasks;
 using UnityEngine;
 
@@ -14,16 +15,15 @@ namespace Game.Editor.TreeStudio
         internal const float MOST_SLOPE = 60f;       // height from lowest to highest, per picture width; must equal NA_ROCK_SLOPE in RockSurface.hlsl
         private const int BLUR = 26;                 // texels round a place that say whether it is a hollow
 
-        internal static byte[] Build(int picture)
+        internal static byte[] Build(int picture) => Draw(picture switch { 0 => Weathered, 1 => Layered, _ => (Func<Vector2, float>)Cracked });
+
+        /// <summary>Draws a picture from the height at each place of it, both 0 to 1 across. The height may have any range.</summary>
+        internal static byte[] Draw(Func<Vector2, float> shape)
         {
             float[] height = new float[SIDE * SIDE];
             Parallel.For(0, SIDE, y =>
             {
-                for (int x = 0; x < SIDE; x++)
-                {
-                    Vector2 p = new Vector2((x + 0.5f) / SIDE, (y + 0.5f) / SIDE);
-                    height[y * SIDE + x] = picture == 0 ? Weathered(p) : picture == 1 ? Layered(p) : Cracked(p);
-                }
+                for (int x = 0; x < SIDE; x++) height[y * SIDE + x] = shape(new Vector2((x + 0.5f) / SIDE, (y + 0.5f) / SIDE));
             });
             Soften(height);
             float low = float.MaxValue, high = float.MinValue;
@@ -127,7 +127,7 @@ namespace Game.Editor.TreeStudio
 
         // How far a place is from the line between the two nearest of scattered points, in picture widths; and from the nearest one, with a number of
         // its own in z. Narrow makes the cells taller than wide.
-        private static float Between(Vector2 p, int across, float narrow, int key, out Vector3 cell)
+        internal static float Between(Vector2 p, int across, float narrow, int key, out Vector3 cell)
         {
             int down = Mathf.Max(1, Mathf.RoundToInt(across * narrow));
             int cx = Mathf.FloorToInt(p.x * across), cy = Mathf.FloorToInt(p.y * down);
@@ -151,7 +151,7 @@ namespace Game.Editor.TreeStudio
         }
 
         // Smooth noise that repeats.
-        private static float Swell(Vector2 p, int across, int key)
+        internal static float Swell(Vector2 p, int across, int key)
         {
             float x = p.x * across, y = p.y * across;
             int cx = Mathf.FloorToInt(x), cy = Mathf.FloorToInt(y);
@@ -164,14 +164,14 @@ namespace Game.Editor.TreeStudio
 
         private static float Wave(float x, int across, int key) => Swell(new Vector2(0.5f / across, x), across, key);
 
-        private static Vector2 Bend(Vector2 p, int across, float by, int key) =>
+        internal static Vector2 Bend(Vector2 p, int across, float by, int key) =>
             p + new Vector2(Swell(p, across, key) - 0.5f + 0.4f * (Swell(p, across * 4, key + 50) - 0.5f), Swell(p, across, key + 51) - 0.5f + 0.4f * (Swell(p, across * 4, key + 52) - 0.5f)) * (2f * by);
 
-        private static int Wrap(int i, int across) => (i % across + across) % across;
+        internal static int Wrap(int i, int across) => (i % across + across) % across;
 
         private static float Repeat01(float x) => x - Mathf.Floor(x);
 
-        private static float Hash(int x, int y, int key)
+        internal static float Hash(int x, int y, int key)
         {
             uint h = (uint)x * 73856093u ^ (uint)y * 19349663u ^ (uint)key * 2971215073u;
             h = (h ^ h >> 15) * 2246822519u;

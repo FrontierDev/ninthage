@@ -1,0 +1,82 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6b752b0835934e43be3c04c3315cf45b, type: 3}
+  m_Name: Veilwood log
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.LogSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Temperate deciduous forest
+    - Grassland
+    - Temperate rainforest
+    Zones: []
+  _settled: 1
+  _savedAs: 
+  Type: 5
+  Invented: 1
+  Recipe:
+    Seed: 5100
+    Thickness: 1.15
+    Length: 7
+    Taper: 0.25
+    Bend: 0.6
+    Coil: 0
+    Lumpy: 0.6
+    Ridged: 0.75
+    Twist: 0.3
+    Faceted: 0
+    Stubs: 3
+    StubLength: 0.7
+    Ragged: 0.6
+    Bore: 0.76
+    HollowSize: 2
+    StumpHeight: 0.55
+    Flare: 1
+    Roots: 7
+    Stacked: 6
+    Fungi: 5
+    FungusSize: 0.2
+    Bark: 0
+  Start:
+    Seed: 5100
+    Thickness: 1.15
+    Length: 7
+    Taper: 0.25
+    Bend: 0.6
+    Coil: 0
+    Lumpy: 0.6
+    Ridged: 0.75
+    Twist: 0.3
+    Faceted: 0
+    Stubs: 3
+    StubLength: 0.7
+    Ragged: 0.6
+    Bore: 0.76
+    HollowSize: 2
+    StumpHeight: 0.55
+    Flare: 1
+    Roots: 7
+    Stacked: 6
+    Fungi: 5
+    FungusSize: 0.2
+    Bark: 0
+  BarkDark: {r: 0.20392157, g: 0.21960784, b: 0.22745098, a: 1}
+  BarkLight: {r: 0.49411765, g: 0.52156866, b: 0.5019608, a: 1}
+  Wood: {r: 0.5411765, g: 0.5411765, b: 0.47058824, a: 1}
+  Moss: {r: 0.34509805, g: 0.4627451, b: 0.41960785, a: 1}
+  Fungus: {r: 0.65882355, g: 0.72156864, b: 0.65882355, a: 1}
+  Glow: {r: 0.62352943, g: 0.8784314, b: 0.8156863, a: 1}
+  BarkLost: 0.15
+  Mossy: 0.8
+  CrackGlow: 0
+  FungusGlow: 0.15

@@ -1,0 +1,82 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6b752b0835934e43be3c04c3315cf45b, type: 3}
+  m_Name: Glasswood log
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.LogSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Temperate deciduous forest
+    - Grassland
+    - Temperate rainforest
+    Zones: []
+  _settled: 1
+  _savedAs: 
+  Type: 8
+  Invented: 1
+  Recipe:
+    Seed: 8100
+    Thickness: 1
+    Length: 5
+    Taper: 0.35
+    Bend: 0
+    Coil: 0
+    Lumpy: 0
+    Ridged: 0
+    Twist: 0
+    Faceted: 1
+    Stubs: 4
+    StubLength: 0.9
+    Ragged: 0.55
+    Bore: 0.76
+    HollowSize: 1.8
+    StumpHeight: 0.55
+    Flare: 0.35
+    Roots: 5
+    Stacked: 6
+    Fungi: 0
+    FungusSize: 0.2
+    Bark: 2
+  Start:
+    Seed: 8100
+    Thickness: 1
+    Length: 5
+    Taper: 0.35
+    Bend: 0
+    Coil: 0
+    Lumpy: 0
+    Ridged: 0
+    Twist: 0
+    Faceted: 1
+    Stubs: 4
+    StubLength: 0.9
+    Ragged: 0.55
+    Bore: 0.76
+    HollowSize: 1.8
+    StumpHeight: 0.55
+    Flare: 0.35
+    Roots: 5
+    Stacked: 6
+    Fungi: 0
+    FungusSize: 0.2
+    Bark: 2
+  BarkDark: {r: 0.22745098, g: 0.25882354, b: 0.3137255, a: 1}
+  BarkLight: {r: 0.54901963, g: 0.59607846, b: 0.6509804, a: 1}
+  Wood: {r: 0.6039216, g: 0.7058824, b: 0.7764706, a: 1}
+  Moss: {r: 0.8156863, g: 0.8784314, b: 0.88235295, a: 1}
+  Fungus: {r: 0.5568628, g: 0.69411767, b: 0.7607843, a: 1}
+  Glow: {r: 0.56078434, g: 0.8156863, b: 1, a: 1}
+  BarkLost: 0
+  Mossy: 0.2
+  CrackGlow: 0.35
+  FungusGlow: 0

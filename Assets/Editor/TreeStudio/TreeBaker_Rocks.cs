@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
@@ -5,6 +6,7 @@ using Game.Client.Rendering;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Object = UnityEngine.Object;
 
 namespace Game.Editor.TreeStudio
 {
@@ -14,7 +16,7 @@ namespace Game.Editor.TreeStudio
         internal const int ROCK_BUILD = 1;           // raise it when the same settings give other rocks
         internal const string ROCK_FOLDER = "Assets/Generated/Rocks";
         private const string GROUND_LAYER = "Terrain";   // players stand on what is on it
-        private const string RELIEF_NAME = "tex_rock_relief_1";   // raise the number when RockRelief draws other pictures
+        private const string STONE_PICTURES = ROCK_FOLDER + "/tex_rock_relief_1.asset";   // raise the number when RockRelief draws other pictures
         private const float ROCK_MID = 9f, ROCK_FAR = 24f, ROCK_CULL = 90f;   // distances at which levels end, in times the rock's longest side
         private const float ROCK_MID_LEAST = 12f, ROCK_FAR_LEAST = 30f, ROCK_CULL_LEAST = 60f;   // and no nearer than this, in metres
 
@@ -46,7 +48,7 @@ namespace Game.Editor.TreeStudio
             var shader = Shader.Find("Ninth Age/Rock");
             if (shader == null) return null;
             var material = new Material(shader);
-            material.SetTexture(RELIEF, Relief());
+            material.SetTexture(RELIEF, Relief(STONE_PICTURES, RockRelief.PICTURES, RockRelief.Build, "Drawing the pictures of broken stone, only this once"));
             Colour(material, species);
             return material;
         }
@@ -105,7 +107,7 @@ namespace Game.Editor.TreeStudio
             var material = Store(made, $"{folder}/mat_rock_{species.name}.mat");
             var rocks = new List<(RockRecipe, RockSize)>();
             var names = new List<string>();
-            foreach (RockSize size in System.Enum.GetValues(typeof(RockSize)))
+            foreach (RockSize size in Enum.GetValues(typeof(RockSize)))
                 for (var i = 0; i < species.Variants; i++)
                 {
                     rocks.Add((species.Rock(size, i), size));
@@ -142,10 +144,15 @@ namespace Game.Editor.TreeStudio
                     Baked = new Color(baked.x, baked.y, baked.z, baked.w)
                 };
             }
-            var indices = new ushort[data.Indices.Count];
-            for (var i = 0; i < indices.Length; i++) indices[i] = checked((ushort)data.Indices[i]);
+            return ToMesh(name, vertices, ROCK_LAYOUT, data.Indices);
+        }
+
+        private static Mesh ToMesh<TVertex>(string name, TVertex[] vertices, VertexAttributeDescriptor[] layout, IReadOnlyList<int> corners) where TVertex : struct
+        {
+            var indices = new ushort[corners.Count];
+            for (var i = 0; i < indices.Length; i++) indices[i] = checked((ushort)corners[i]);
             var mesh = new Mesh { name = name };
-            mesh.SetVertexBufferParams(vertices.Length, ROCK_LAYOUT);
+            mesh.SetVertexBufferParams(vertices.Length, layout);
             mesh.SetVertexBufferData(vertices, 0, 0, vertices.Length);
             mesh.SetIndexBufferParams(indices.Length, IndexFormat.UInt16);
             mesh.SetIndexBufferData(indices, 0, 0, indices.Length);
@@ -155,20 +162,19 @@ namespace Game.Editor.TreeStudio
             return mesh;
         }
 
-        // The pictures of broken stone that all rocks share. They are made the first time they are needed.
-        private static Texture2DArray Relief()
+        // The pictures that all rocks or all logs share, one behind the other. They are made the first time they are needed.
+        private static Texture2DArray Relief(string path, int pictures, Func<int, byte[]> draw, string says)
         {
-            var path = $"{ROCK_FOLDER}/{RELIEF_NAME}.asset";
             var saved = AssetDatabase.LoadAssetAtPath<Texture2DArray>(path);
             if (saved != null) return saved;
             Texture2DArray relief = null;
             try
             {
-                for (var i = 0; i < RockRelief.PICTURES; i++)
+                for (var i = 0; i < pictures; i++)
                 {
-                    EditorUtility.DisplayProgressBar("Tree Studio", "Drawing the pictures of broken stone, only this once", (float)i / RockRelief.PICTURES);
-                    var picture = MakeTexture(RockRelief.SIDE, RockRelief.SIDE, TextureFormat.RGBA32, TextureFormat.BC7, RockRelief.Build(i));
-                    relief ??= new Texture2DArray(RockRelief.SIDE, RockRelief.SIDE, RockRelief.PICTURES, picture.format, picture.mipmapCount, true)
+                    EditorUtility.DisplayProgressBar("Tree Studio", says, (float)i / pictures);
+                    var picture = MakeTexture(RockRelief.SIDE, RockRelief.SIDE, TextureFormat.RGBA32, TextureFormat.BC7, draw(i));
+                    relief ??= new Texture2DArray(RockRelief.SIDE, RockRelief.SIDE, pictures, picture.format, picture.mipmapCount, true)
                     {
                         wrapMode = TextureWrapMode.Repeat,
                         filterMode = FilterMode.Trilinear,

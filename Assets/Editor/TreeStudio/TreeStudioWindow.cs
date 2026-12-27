@@ -39,7 +39,7 @@ namespace Game.Editor.TreeStudio
         [SerializeField] private SceneLayout _layout;
         [SerializeField] private Vector3 _spot;
 
-        private readonly StudioKind[] _kinds = { new TreeKind(), new BushKind(), new FlowerKind(), new RockKind() };   // logs come here
+        private readonly StudioKind[] _kinds = { new TreeKind(), new BushKind(), new FlowerKind(), new RockKind(), new LogKind() };
         private readonly StudioFields _fields = new();
         private readonly List<Action> _rows = new();                 // show the library's lines again
         private List<string> _zones = new();                         // the names of the World Editor's zones
