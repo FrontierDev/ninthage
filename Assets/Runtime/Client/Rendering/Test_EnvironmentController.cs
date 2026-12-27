@@ -46,7 +46,10 @@ namespace Game.Client.Rendering
         private const float COOKIE_WORLD_SIZE = 8000f;
         private const float COOKIE_UPDATE_INTERVAL = 0.1f;
         private const float COOKIE_MEASUREMENT_INTERVAL = 0.5f;
-        private const float FLASH_AMBIENT = 1.5f, FLASH_AMBIENT_DISTANCE = 2500f;
+        private const float FLASH_AMBIENT_DISTANCE = 2500f;
+        // Lightning on the ground is light the cloud base scatters down, so it swells and fades more softly than the
+        // bolt's own flicker: it rises over about 0.06 s and dies away over about 0.35 s.
+        private const float FLASH_GROUND_RISE_SECONDS = 0.06f, FLASH_GROUND_FALL_SECONDS = 0.35f;
         private static readonly int ZENITH_COLOR_ID = Shader.PropertyToID("_ZenithColor");
         private static readonly int HORIZON_COLOR_ID = Shader.PropertyToID("_HorizonColor");
         private static readonly int GROUND_COLOR_ID = Shader.PropertyToID("_GroundColor");
@@ -216,6 +219,9 @@ namespace Game.Client.Rendering
         [SerializeField, Range(-500f, 2000f)] private float _cloudBaseOffset;
         [Tooltip("0: dark weather is as bright as clear. 1: as the weather has it. 2: twice as dark.")]
         [SerializeField, Range(0f, 2f)] private float _darkness = 1f;
+        [Tooltip("How much a lightning strike lights the land, as seen on screen (it is kept the same by night, " +
+            "when the exposure is raised). 0 = the land is not lit; the sky and clouds still flash.")]
+        [SerializeField, Range(0f, 0.5f)] private float _lightningGroundLight = 0.08f;
 
         [Header("Weather particles")]
         [SerializeField, Range(0f, 4f)] private float _rainDensity = 1f;
@@ -302,6 +308,7 @@ namespace Game.Client.Rendering
         private float _groundLightNow = 1f;
         private float _groundLightNight = 1f;
         private float _gradeStops = float.NaN;
+        private float _groundFlash;
         private float _fogFloor = float.NaN, _nextFogFloor, _nextWeatherStatus;
         private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float,
             float, float, float, float, float) _lastSky;
@@ -542,15 +549,28 @@ namespace Game.Client.Rendering
             return floor;
         }
 
-        // How much lightning lights the ground near the camera, 0 between flashes.
+        // How much lightning lights the ground near the camera, 0 between flashes. Soft: it follows the strike's flicker
+        // with a gentle rise and a slower fade, and it is divided by the night grade's exposure, so a flash looks as
+        // subtle on screen at night as by day instead of being multiplied by the night's raised exposure.
         private float FlashAmbient()
         {
             var camera = ViewCamera();
-            if (_weatherDriver == null || _weatherDriver.Flash <= 0.001f || camera == null)
-                return 0f;
-            var offset = _weatherDriver.FlashPosition - camera.transform.position;
-            var distance = new Vector2(offset.x, offset.z).magnitude / FLASH_AMBIENT_DISTANCE;
-            return FLASH_AMBIENT * _weatherDriver.Flash / (1f + distance * distance);
+            var target = 0f;
+            if (_weatherDriver != null && _weatherDriver.Flash > 0.001f && camera != null)
+            {
+                var offset = _weatherDriver.FlashPosition - camera.transform.position;
+                var distance = new Vector2(offset.x, offset.z).magnitude / FLASH_AMBIENT_DISTANCE;
+                var exposure = float.IsNaN(_gradeStops) ? 0f : Mathf.Max(_gradeStops, 0f);
+                target = Mathf.Max(_lightningGroundLight, 0f) * _weatherDriver.Flash / (1f + distance * distance) /
+                    Mathf.Pow(2f, exposure);
+            }
+            var seconds = target > _groundFlash ? FLASH_GROUND_RISE_SECONDS : FLASH_GROUND_FALL_SECONDS;
+            _groundFlash = Application.isPlaying
+                ? Mathf.Lerp(_groundFlash, target, 1f - Mathf.Exp(-Time.deltaTime / seconds))
+                : target;
+            if (_groundFlash < 1e-5f)
+                _groundFlash = 0f;
+            return _groundFlash;
         }
 
         // The air the sky, sunlight and cloud light are worked out with: the authored settings, changed by the weather.
@@ -1619,6 +1639,7 @@ namespace Game.Client.Rendering
             Shader.SetGlobalVector(SUN_RAYS_ID, Vector4.zero);
             _gradeStops = float.NaN;
             _lastAmbientLightScale = _lastAmbientFlash = float.NaN;
+            _groundFlash = 0f;
             _lastCloudShadowMode = null;
             _spatialCloudShadowsActive = false;
             _cookieFailed = false;
