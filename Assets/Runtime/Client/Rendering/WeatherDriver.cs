@@ -12,6 +12,10 @@ namespace Game.Client.Rendering
         private const float MIDDLE_VEER_DEGREES = 20f, HIGH_VEER_DEGREES = 40f;   // the wind turns clockwise with height
         private const float MIDDLE_SPEED_SCALE = 1.6f, HIGH_SPEED_SCALE = 2.6f;
         private const float DECK_GAP = 150f;
+        private const float SHADE_DEPTH = 100f;          // m of fully wet cloud that casts most of a deck's shade
+        private const float HIGH_SHADE_WEIGHT = 0.15f;   // thin ice cloud barely dims the day
+        private const float CLOUD_ABOVE_STEPS = 32f;
+        private const float RAIN_FADE_HEIGHT = 120f;
         private const float WETTING_SECONDS = 45f, DRYING_SECONDS = 240f;
         private const float FOG_BASE_SECONDS = 4f;
         private const float FLASH_RADIUS = 2200f, FLASH_RADIANCE = 12f, FLASH_DECAY = 0.045f;
@@ -63,6 +67,7 @@ namespace Game.Client.Rendering
         private bool _started;
         private float _deckTime;
         private float _fogBase;
+        private float _baseOffset;
         private float _nextStrike, _strikeTime = float.NegativeInfinity, _strikeStrength;
         private Vector3 _strikePosition;
 
@@ -78,6 +83,15 @@ namespace Game.Client.Rendering
         public float Wetness { get; private set; }
         /// <summary>The lightning's brightness now, 0 between flashes.</summary>
         public float Flash { get; private set; }
+
+        /// <summary>How much of the cloud shade lies above the camera: 1 under the clouds, 0 above them all.</summary>
+        public float CloudAboveCamera { get; private set; } = 1f;
+
+        /// <summary>The camera's height when the weather last moved on; cloud below it casts no shadow on the cloud cookie.</summary>
+        public float CameraHeight { get; private set; }
+
+        /// <summary>The rain falling where the camera is: none once it climbs out of the raining cloud.</summary>
+        public float RainHere { get; private set; }
         /// <summary>Where the last lightning struck.</summary>
         public Vector3 FlashPosition => _strikePosition;
         /// <summary>The lightning's colour at full brightness, as linear light.</summary>
@@ -134,9 +148,14 @@ namespace Game.Client.Rendering
             _state = state;
             _started = true;
             _current = Tune(_blend, tuning);
+            _baseOffset = tuning.CloudBaseOffset;
 
             UpdateWind(windTowardsDegrees, tuning.Gustiness);
             Wetness = Mathf.Clamp01(Wetness + deltaTime * (_current.Rain > 0.01f ? _current.Rain / WETTING_SECONDS : -1f / DRYING_SECONDS));
+            CameraHeight = camera.y;
+            CloudAboveCamera = CloudAbove(camera.y, tuning.CloudBaseOffset);
+            RainHere = RainAt(camera.y);
+            _current = Overhead(_current, CloudAboveCamera);
             UpdateLightning(camera);
             if (_cloudMaterial != null)
                 ApplyClouds(windTowardsDegrees, tuning.CloudBaseOffset);
@@ -240,6 +259,73 @@ namespace Game.Client.Rendering
             Flash = flash * _strikeStrength;
         }
 
+        // The middle deck as the weather sets it, keeping the material's noise scale.
+        private Vector4 MiddleGeometry(float baseOffset)
+        {
+            var lowTop = _current.LowBase + _current.LowThickness;
+            return new Vector4(Mathf.Max(_current.MiddleBase + baseOffset, lowTop + DECK_GAP),
+                Mathf.Max(1f, _current.MiddleThickness), _savedVectors[0].z, Mathf.Clamp01(_current.MiddleType));
+        }
+
+        // How much of the weather's shade a deck casts: thin or broken decks cast little.
+        private static float DeckShade(float coverage, float water, float thickness, float weight)
+        {
+            return Mathf.Clamp01(coverage) * (1f - Mathf.Exp(-Mathf.Clamp01(water) * Mathf.Max(0f, thickness) / SHADE_DEPTH)) * weight;
+        }
+
+        // How much of a deck lies above a height, 0..1.
+        private static float DeckAbove(float deckBase, float thickness, float height)
+        {
+            return Mathf.Clamp01((deckBase + thickness - height) / Mathf.Max(1f, thickness));
+        }
+
+        /// <summary>
+        /// How much of the weather's cloud shade lies above the camera: 1 at or under the lowest deck, 0 above every deck.
+        /// Rounded so the sky and its reflections are not rebuilt every frame on a slow climb.
+        /// </summary>
+        private float CloudAbove(float height, float baseOffset)
+        {
+            var middle = MiddleGeometry(baseOffset);
+            var high = _savedVectors[2];
+            var highBase = Mathf.Max(high.x + baseOffset, middle.x + middle.y + DECK_GAP);
+            var low = DeckShade(_current.LowCoverage, _current.LowWater, _current.LowThickness, 1f);
+            var mid = DeckShade(_current.MiddleCoverage, _current.MiddleWater, middle.y, 1f);
+            var top = DeckShade(_current.HighCoverage, _savedVectors[3].y, high.y, HIGH_SHADE_WEIGHT);
+            var full = 1f - (1f - low) * (1f - mid) * (1f - top);
+            if (full < 0.001f)
+                return 1f;
+            var above = 1f - (1f - low * DeckAbove(_current.LowBase, _current.LowThickness, height)) *
+                (1f - mid * DeckAbove(middle.x, middle.y, height)) * (1f - top * DeckAbove(highBase, high.y, height));
+            return Mathf.Round(Mathf.Clamp01(above / full) * CLOUD_ABOVE_STEPS) / CLOUD_ABOVE_STEPS;
+        }
+
+        // Above the clouds the sun shines: the light, sky and air go back towards a clear day as the shade overhead thins.
+        private static WeatherPreset Overhead(WeatherPreset preset, float cloudAbove)
+        {
+            if (cloudAbove >= 1f)
+                return preset;
+            var clear = WeatherPreset.For(WeatherState.Clear);
+            preset.LightScale = Mathf.Lerp(clear.LightScale, preset.LightScale, cloudAbove);
+            preset.SkyBrightness = Mathf.Lerp(clear.SkyBrightness, preset.SkyBrightness, cloudAbove);
+            preset.SkyGrey = Mathf.Lerp(clear.SkyGrey, preset.SkyGrey, cloudAbove);
+            preset.Exposure = Mathf.Lerp(clear.Exposure, preset.Exposure, cloudAbove);
+            preset.CloudLight = Mathf.Lerp(clear.CloudLight, preset.CloudLight, cloudAbove);
+            preset.Haze = Mathf.Lerp(clear.Haze, preset.Haze, cloudAbove);
+            preset.Rayleigh = Mathf.Lerp(clear.Rayleigh, preset.Rayleigh, cloudAbove);
+            preset.SunGlow = Mathf.Lerp(clear.SunGlow, preset.SunGlow, cloudAbove);
+            return preset;
+        }
+
+        // Rain falls from the low deck, so it stops once the camera climbs out of it; a storm's wet upper deck rains on.
+        private float RainAt(float height)
+        {
+            var underLow = Mathf.Clamp01((_current.LowBase + _current.LowThickness - height) / RAIN_FADE_HEIGHT);
+            var middle = MiddleGeometry(_baseOffset);
+            var underMiddle = Mathf.Clamp01((middle.x + middle.y - height) / RAIN_FADE_HEIGHT) *
+                Mathf.Clamp01((_current.MiddleWater - 0.4f) / 0.4f);
+            return _current.Rain * Mathf.Max(underLow, underMiddle);
+        }
+
         private void ApplyClouds(float windTowardsDegrees, float baseOffset)
         {
             // The decks' angles count from +X towards +Z; the wind's from north towards east.
@@ -260,8 +346,7 @@ namespace Game.Client.Rendering
             _cloudMaterial.SetFloat(WIND_SPEED_ID, lowSpeed);
 
             // A deck is only drawn above the one below it, so the higher decks rise when the low deck grows tall.
-            var middleGeometry = _savedVectors[0];
-            middleGeometry.x = Mathf.Max(middleGeometry.x + baseOffset, _current.LowBase + _current.LowThickness + DECK_GAP);
+            var middleGeometry = MiddleGeometry(baseOffset);
             var highGeometry = _savedVectors[2];
             highGeometry.x = Mathf.Max(highGeometry.x + baseOffset, middleGeometry.x + middleGeometry.y + DECK_GAP);
             _cloudMaterial.SetVector(MIDDLE_GEOMETRY_ID, middleGeometry);

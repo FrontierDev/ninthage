@@ -124,7 +124,8 @@ namespace Game.Client.Rendering
             var celsius = (int)((_regionHeader >> 8) & 0xFFu) - 128;
             var wind = new Vector3(weather.WindTowards.x, 0f, weather.WindTowards.y) * (weather.Wind * GALE_SPEED);
 
-            var rain = weather.Current.Rain;
+            // None once the camera has climbed out of the raining cloud.
+            var rain = weather.RainHere;
             if (rain > 0.001f)
             {
                 var falling = known && celsius < SNOW_BELOW_CELSIUS ? SNOWFALL : RAIN;

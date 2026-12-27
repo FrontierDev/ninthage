@@ -322,12 +322,16 @@ Shader "Ninth Age/Cloud"
                 CloudCookieSamples(layers[1],sunDirection),
                 CloudCookieSamples(layers[2],sunDirection));
             int3 counts = AllocateCloudSamples(desired,64,8);
+            // Cloud below this height casts no shadow: with weather on it is the camera's, so a peak above the clouds is in sun.
+            float shadowFloor = _NinthAgeCloudCookieCenter.w;
             float tau = 0.0;
             [loop] for (int j=0;j<3;++j)
             {
                 if (counts[j] <= 0) continue;
                 CloudLayer l = layers[j];
-                float3 p = plane+sunDirection*((l.baseY-plane.y)/sunDirection.y);
+                if (l.baseY+l.thickness <= shadowFloor) continue;
+                float start = max(l.baseY,shadowFloor);
+                float3 p = plane+sunDirection*((start-plane.y)/sunDirection.y);
                 tau += CloudGroundShadowOpticalDepth(p,sunDirection,l,
                     CloudWindOffset(l,_NinthAgeCloudCookieFrame.x),counts[j]);
                 if (tau >= 20.0) break;

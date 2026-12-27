@@ -115,7 +115,7 @@ namespace Game.Client.Rendering
         [Tooltip("Scales how fast the cloud decks move.")]
         [SerializeField, Range(0f, 3f)] private float _cloudSpeed = 1f;
         [Tooltip("Metres added to the height of every cloud deck.")]
-        [SerializeField, Range(-1500f, 3000f)] private float _cloudBaseOffset;
+        [SerializeField, Range(-500f, 2000f)] private float _cloudBaseOffset;
         [Tooltip("0: dark weather is as bright as clear. 1: as the weather has it. 2: twice as dark.")]
         [SerializeField, Range(0f, 2f)] private float _darkness = 1f;
 
@@ -186,6 +186,7 @@ namespace Game.Client.Rendering
         private WeatherDriver _weatherDriver;
         private WeatherParticles _weatherParticles;
         private WeatherPreset _lastWeather;
+        private float _lastCloudAbove = float.NaN;
         private float _lastAmbientLightScale = float.NaN, _lastAmbientFlash = float.NaN;
         private readonly List<Terrain> _terrains = new();
         private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float,
@@ -451,7 +452,9 @@ namespace Game.Client.Rendering
                 _cloudMaterial != null && _cloudMaterial.HasProperty(CLOUD_WIND_DIRECTION_ID) ? _cloudMaterial.GetFloat(CLOUD_WIND_DIRECTION_ID) : 0f,
                 _cloudMaterial != null && _cloudMaterial.HasProperty(CLOUD_WIND_SPEED_ID) ? _cloudMaterial.GetFloat(CLOUD_WIND_SPEED_ID) : 0f);
             var skyChanged = !_hasApplied || !_lastSky.Equals(sky);
-            if (!skyChanged && _hasApplied && _lastLighting.Equals(lighting) && _lastWeather.Equals(weather))
+            var cloudAbove = weatherOn ? _weatherDriver.CloudAboveCamera : 1f;
+            if (!skyChanged && _hasApplied && _lastLighting.Equals(lighting) && _lastWeather.Equals(weather) &&
+                _lastCloudAbove == cloudAbove)
                 return;
 
             InvalidateCloudMeasurement();
@@ -493,6 +496,8 @@ namespace Game.Client.Rendering
             Shader.SetGlobalVector(CLOUD_SUN_LIGHT_ID,
                 new Vector4(clearSun.r * cloudLight, clearSun.g * cloudLight, clearSun.b * cloudLight, 1f));
             var transmission = CloudLayerSettings.Estimate(_cloudMaterial, towardSun.y, out _);
+            // Only the cloud still above the camera dims its sun: on a peak above the clouds the sun is out.
+            transmission = 1f - cloudAbove * (1f - transmission);
             _clearSunIntensity = _capturedSun.intensity;
             // Dark weather and fog dim the sunlight on the ground; the clouds above still get the clear sun.
             if (weatherOn)
@@ -541,6 +546,7 @@ namespace Game.Client.Rendering
             _lastSky = sky;
             _lastLighting = lighting;
             _lastWeather = weather;
+            _lastCloudAbove = cloudAbove;
             _hasApplied = true;
         }
 
@@ -663,7 +669,9 @@ namespace Game.Client.Rendering
                     var up = tr.up * COOKIE_WORLD_SIZE;
                     var towardSun = -tr.forward;
                     _cloudCookieProperties.Clear();
-                    _cloudCookieProperties.SetVector(COOKIE_CENTER_ID, new Vector4(center.x, center.y, center.z, 0f));
+                    // w: cloud below this height casts no shadow; with weather on, cloud under the camera's peak leaves it in sun.
+                    var shadowFloor = _weatherDriver != null ? _weatherDriver.CameraHeight : 0f;
+                    _cloudCookieProperties.SetVector(COOKIE_CENTER_ID, new Vector4(center.x, center.y, center.z, shadowFloor));
                     _cloudCookieProperties.SetVector(COOKIE_RIGHT_ID, new Vector4(right.x, right.y, right.z, 0f));
                     _cloudCookieProperties.SetVector(COOKIE_UP_ID, new Vector4(up.x, up.y, up.z, 0f));
                     _cloudCookieProperties.SetVector(COOKIE_SUN_ID,
@@ -1094,6 +1102,7 @@ namespace Game.Client.Rendering
             _weatherParticles?.Dispose();
             _weatherParticles = null;
             _lastWeather = default;
+            _lastCloudAbove = float.NaN;
             _lastAmbientLightScale = _lastAmbientFlash = float.NaN;
             _lastCloudShadowMode = null;
             _spatialCloudShadowsActive = false;
