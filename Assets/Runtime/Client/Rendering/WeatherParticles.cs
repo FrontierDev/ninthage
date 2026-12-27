@@ -1,0 +1,217 @@
+using System;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+
+namespace Game.Client.Rendering
+{
+    /// <summary>
+    /// Draws the rain or snow and the wind-blown particles round the camera with Hidden/Ninth Age/Weather Particles: one
+    /// procedural draw each, sized by how hard it rains and blows. Rain turns to snow, and the blown particles are chosen,
+    /// from the paint region under the camera (its main ground cover and temperature).
+    /// </summary>
+    public sealed class WeatherParticles : IDisposable
+    {
+        private const string SHADER_NAME = "Hidden/Ninth Age/Weather Particles";
+        private const float BIOME_CHECK_SECONDS = 0.5f;
+        private const float GALE_SPEED = 14f;   // m/s near the ground at wind strength 1
+        private const int MAX_RAIN = 16000, MAX_SNOW = 9000;
+        private const float SNOW_BELOW_CELSIUS = 0.5f, BLOWN_SNOW_BELOW_CELSIUS = -2f, POLLEN_ABOVE_CELSIUS = 5f;
+
+        // The shader's kinds.
+        private const int KIND_RAIN = 0, KIND_SNOW = 1, KIND_SAND = 2, KIND_DUST = 3, KIND_ASH = 4, KIND_LEAVES = 5, KIND_POLLEN = 6;
+
+        // TerrainTextureDocument.GroundCover, the low byte of a paint region's header.
+        private const uint COVER_GRASS = 0, COVER_DIRT = 1, COVER_FOREST_FLOOR = 2, COVER_SAND = 3, COVER_GRAVEL = 4,
+            COVER_SNOW = 6, COVER_ICE = 7;
+
+        private static readonly int KIND_ID = Shader.PropertyToID("_NAParticleKind");
+        private static readonly int BOX_ID = Shader.PropertyToID("_NAParticleBox");
+        private static readonly int ANCHOR_ID = Shader.PropertyToID("_NAParticleAnchor");
+        private static readonly int DRIFT_ID = Shader.PropertyToID("_NAParticleDrift");
+        private static readonly int VELOCITY_ID = Shader.PropertyToID("_NAParticleVelocity");
+        private static readonly int SIZE_ID = Shader.PropertyToID("_NAParticleSize");
+        private static readonly int COLOR_ID = Shader.PropertyToID("_NAParticleColor");
+        private static readonly int FLUTTER_ID = Shader.PropertyToID("_NAParticleFlutter");
+
+        // How one kind of particle looks and moves.
+        private readonly struct Look
+        {
+            public readonly int Kind;
+            public readonly Vector4 Box;         // half width m, height m, bottom below the anchor m, thinning with height
+            public readonly float WindShare;     // how much of the wind's speed it moves at
+            public readonly float Rise;          // m/s up (+) or down (-)
+            public readonly float Streak;        // seconds of motion each streak shows; 0 for flakes, leaves and motes
+            public readonly Vector4 Size;        // min radius m, max radius m, opacity, share drawn as soft puffs
+            public readonly Color Color;         // a = share of glowing embers
+            public readonly Vector4 Flutter;     // wander m, wander rate, spin rate, 0
+            public readonly int MaxCount;
+            public readonly Vector2 WindRange;   // wind strengths over which it starts and reaches its full count
+            public readonly bool Dry;            // laid by wet ground
+
+            public Look(int kind, Vector4 box, float windShare, float rise, float streak, Vector4 size, Color color, Vector4 flutter,
+                int maxCount, Vector2 windRange, bool dry)
+            {
+                Kind = kind; Box = box; WindShare = windShare; Rise = rise; Streak = streak; Size = size; Color = color;
+                Flutter = flutter; MaxCount = maxCount; WindRange = windRange; Dry = dry;
+            }
+        }
+
+        private static readonly Look RAIN = new(KIND_RAIN, new Vector4(22f, 28f, 10f, 0f), 0.7f, -9f, 0.035f,
+            new Vector4(0.0008f, 0.0016f, 0.22f, 0f), Color.white, Vector4.zero, MAX_RAIN, Vector2.zero, false);
+        private static readonly Look SNOWFALL = new(KIND_SNOW, new Vector4(18f, 20f, 6f, 0f), 0.5f, -1.1f, 0f,
+            new Vector4(0.003f, 0.006f, 0.9f, 0f), new Color(0.95f, 0.97f, 1f, 0f), new Vector4(0.35f, 1.3f, 0f, 0f),
+            MAX_SNOW, Vector2.zero, false);
+        private static readonly Look SAND = new(KIND_SAND, new Vector4(16f, 3.5f, 0.3f, 2.2f), 0.85f, 0f, 0.03f,
+            new Vector4(0.0012f, 0.003f, 0.55f, 0.12f), new Color(0.78f, 0.64f, 0.44f, 0f), new Vector4(0.15f, 2.5f, 0f, 0f),
+            14000, new Vector2(0.35f, 0.9f), true);
+        private static readonly Look DUST = new(KIND_DUST, new Vector4(20f, 7f, 0.5f, 1.2f), 0.65f, 0.2f, 0.02f,
+            new Vector4(0.0015f, 0.005f, 0.35f, 0.45f), new Color(0.62f, 0.56f, 0.47f, 0f), new Vector4(0.4f, 1.2f, 0f, 0f),
+            8000, new Vector2(0.4f, 0.95f), true);
+        private static readonly Look ASH = new(KIND_ASH, new Vector4(18f, 16f, 4f, 0f), 0.45f, -0.6f, 0f,
+            new Vector4(0.003f, 0.008f, 0.85f, 0.08f), new Color(0.22f, 0.21f, 0.2f, 0.03f), new Vector4(0.5f, 1f, 0f, 0f),
+            9000, new Vector2(-0.5f, 0.5f), false);
+        // Spindrift is drawn like blown sand, in white.
+        private static readonly Look SPINDRIFT = new(KIND_SAND, new Vector4(16f, 2.5f, 0.2f, 2.5f), 0.9f, 0f, 0.025f,
+            new Vector4(0.0012f, 0.0028f, 0.6f, 0.15f), new Color(0.95f, 0.97f, 1f, 0f), new Vector4(0.2f, 2f, 0f, 0f),
+            12000, new Vector2(0.45f, 0.95f), false);
+        private static readonly Look LEAVES = new(KIND_LEAVES, new Vector4(20f, 12f, 1f, 0.6f), 0.5f, -0.8f, 0f,
+            new Vector4(0.025f, 0.04f, 1f, 0f), new Color(0.42f, 0.38f, 0.16f, 0f), new Vector4(0.6f, 1.4f, 4f, 0f),
+            500, new Vector2(0.2f, 0.8f), false);
+        private static readonly Look POLLEN = new(KIND_POLLEN, new Vector4(14f, 5f, 0.5f, 0.8f), 0.25f, 0.05f, 0f,
+            new Vector4(0.0006f, 0.0012f, 0.8f, 0f), new Color(1f, 0.95f, 0.7f, 0f), new Vector4(0.6f, 0.8f, 0f, 0f),
+            1500, new Vector2(0.05f, 0.4f), true);
+
+        private readonly Material _fallingMaterial;
+        private readonly Material _blownMaterial;
+        private Vector3 _fallingDrift, _blownDrift;
+        private float _nextBiomeCheck;
+        private uint _regionHeader;
+
+        private WeatherParticles(Shader shader)
+        {
+            _fallingMaterial = new Material(shader) { name = "Weather Rain", hideFlags = HideFlags.DontSave };
+            _blownMaterial = new Material(shader) { name = "Weather Blown", hideFlags = HideFlags.DontSave };
+        }
+
+        /// <summary>The particle drawer, or null when the shader is missing (it has to be in the build's Always Included Shaders).</summary>
+        public static WeatherParticles TryCreate()
+        {
+            var shader = Shader.Find(SHADER_NAME);
+            if (shader == null)
+            {
+                Debug.LogWarning($"Weather particles need the shader {SHADER_NAME}; none will be drawn.");
+                return null;
+            }
+            return new WeatherParticles(shader);
+        }
+
+        /// <summary>Draws this frame's rain or snow and blown particles for a camera.</summary>
+        public void Render(Camera camera, WeatherDriver weather, WeatherParticulates choice, Scene scene, float groundHeight,
+            float deltaTime)
+        {
+            var position = camera.transform.position;
+            if (Time.unscaledTime >= _nextBiomeCheck)
+            {
+                var tile = TerrainTilePaint.At(position, scene);
+                _regionHeader = tile != null ? tile.RegionHeaderAt(position) : 0u;
+                _nextBiomeCheck = Time.unscaledTime + BIOME_CHECK_SECONDS;
+            }
+            var known = _regionHeader != 0u;
+            var cover = _regionHeader & 0xFFu;
+            var celsius = (int)((_regionHeader >> 8) & 0xFFu) - 128;
+            var wind = new Vector3(weather.WindTowards.x, 0f, weather.WindTowards.y) * (weather.Wind * GALE_SPEED);
+
+            var rain = weather.Current.Rain;
+            if (rain > 0.001f)
+            {
+                var falling = known && celsius < SNOW_BELOW_CELSIUS ? SNOWFALL : RAIN;
+                Draw(_fallingMaterial, falling, camera, position.y, wind, Mathf.RoundToInt(rain * falling.MaxCount),
+                    ref _fallingDrift, deltaTime);
+            }
+
+            var kind = choice == WeatherParticulates.Auto ? AutoParticulates(known, cover, celsius) : choice;
+            if (!TryGetLook(kind, out var blown))
+                return;
+            var amount = Mathf.InverseLerp(blown.WindRange.x, blown.WindRange.y, weather.Wind);
+            amount = amount * amount * (3f - 2f * amount);
+            if (blown.Dry)
+                amount *= 1f - weather.Wetness;
+            var count = Mathf.RoundToInt(amount * blown.MaxCount);
+            if (count > 0)
+                Draw(_blownMaterial, blown, camera, groundHeight, wind, count, ref _blownDrift, deltaTime);
+        }
+
+        public void Dispose()
+        {
+            UnityEngine.Object.Destroy(_fallingMaterial);
+            UnityEngine.Object.Destroy(_blownMaterial);
+        }
+
+        private static WeatherParticulates AutoParticulates(bool known, uint cover, int celsius)
+        {
+            if (!known)
+                return WeatherParticulates.None;
+            switch (cover)
+            {
+                case COVER_SAND:
+                    return WeatherParticulates.Sand;
+                case COVER_SNOW:
+                case COVER_ICE:
+                    return WeatherParticulates.Snow;
+                case COVER_DIRT:
+                case COVER_GRAVEL:
+                    return celsius < BLOWN_SNOW_BELOW_CELSIUS ? WeatherParticulates.Snow : WeatherParticulates.Dust;
+                case COVER_FOREST_FLOOR:
+                    return WeatherParticulates.Leaves;
+                case COVER_GRASS:
+                    return celsius < BLOWN_SNOW_BELOW_CELSIUS ? WeatherParticulates.Snow
+                        : celsius > POLLEN_ABOVE_CELSIUS ? WeatherParticulates.Pollen : WeatherParticulates.None;
+                default:
+                    return WeatherParticulates.None;   // mud: nothing dry to blow
+            }
+        }
+
+        private static bool TryGetLook(WeatherParticulates kind, out Look look)
+        {
+            switch (kind)
+            {
+                case WeatherParticulates.Sand: look = SAND; return true;
+                case WeatherParticulates.Dust: look = DUST; return true;
+                case WeatherParticulates.Ash: look = ASH; return true;
+                case WeatherParticulates.Snow: look = SPINDRIFT; return true;
+                case WeatherParticulates.Leaves: look = LEAVES; return true;
+                case WeatherParticulates.Pollen: look = POLLEN; return true;
+                default: look = default; return false;
+            }
+        }
+
+        private static void Draw(Material material, in Look look, Camera camera, float anchorHeight, Vector3 wind, int count,
+            ref Vector3 drift, float deltaTime)
+        {
+            var velocity = wind * look.WindShare + new Vector3(0f, look.Rise, 0f);
+            // The drift wraps at the box's size, so it never grows large enough to lose precision.
+            var size = new Vector3(2f * look.Box.x, look.Box.y, 2f * look.Box.x);
+            drift += velocity * deltaTime;
+            drift = new Vector3(Mathf.Repeat(drift.x, size.x), Mathf.Repeat(drift.y, size.y), Mathf.Repeat(drift.z, size.z));
+
+            var position = camera.transform.position;
+            material.SetFloat(KIND_ID, look.Kind);
+            material.SetVector(BOX_ID, look.Box);
+            material.SetVector(ANCHOR_ID, new Vector4(position.x, anchorHeight, position.z, 0f));
+            material.SetVector(DRIFT_ID, drift);
+            material.SetVector(VELOCITY_ID, new Vector4(velocity.x, velocity.y, velocity.z, look.Streak));
+            material.SetVector(SIZE_ID, look.Size);
+            material.SetColor(COLOR_ID, look.Color);
+            material.SetVector(FLUTTER_ID, look.Flutter);
+            var parameters = new RenderParams(material)
+            {
+                camera = camera,
+                worldBounds = new Bounds(new Vector3(position.x, anchorHeight, position.z), size * 2f),
+                shadowCastingMode = ShadowCastingMode.Off,
+                receiveShadows = false
+            };
+            Graphics.RenderPrimitives(parameters, MeshTopology.Triangles, count * 6);
+        }
+    }
+}

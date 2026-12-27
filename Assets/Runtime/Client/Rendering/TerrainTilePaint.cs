@@ -104,6 +104,18 @@ namespace Game.Client.Rendering
             return from.x >= 0f && from.z >= 0f && from.x < data.size.x && from.z < data.size.z;
         }
 
+        /// <summary>
+        /// The header of the paint region at a place on this tile, whatever its height (see TerrainPaintTables.RegionHeader):
+        /// its main ground cover and temperature. Reads the nearest texel of the tile's ID map.
+        /// </summary>
+        public uint RegionHeaderAt(Vector3 position)
+        {
+            var local = position - transform.position;
+            var i = Mathf.Clamp(Mathf.RoundToInt((_origin.x + local.x - _idOrigin.x) / _idOrigin.z), 0, _ids.width - 1);
+            var j = Mathf.Clamp(Mathf.RoundToInt((_origin.y + local.z - _idOrigin.y) / _idOrigin.z), 0, _ids.height - 1);
+            return _tables.RegionHeader(Mathf.RoundToInt(_ids.GetPixel(i, j).r));
+        }
+
         /// <summary>Lets something that stands on the tile read its maps.</summary>
         public void Paint(Renderer target)
         {

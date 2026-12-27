@@ -34,6 +34,7 @@ Shader "Ninth Age/Sky"
             #pragma fragment Frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Atmosphere.hlsl"
+            #include "Weather.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _ZenithColor;
@@ -137,7 +138,7 @@ Shader "Ninth Age/Sky"
                         NACameraRadius(_NAAtmosphereCamera.y), d.y);
                     float3 radiance = NASkyRadiance(d) + sunDisk * _SunDiskIntensity *
                         _NAAtmosphereSun.rgb * sunTransmittance;
-                    return float4(radiance, 1.0);
+                    return float4(NAWeatherSky(radiance, d, _WorldSpaceCameraPos), 1.0);
                 }
                 float y = d.y;
                 float falloff = max(_AtmosphereFalloff, 0.1);
@@ -160,9 +161,9 @@ Shader "Ninth Age/Sky"
                      _SunGlowColor.rgb * glow * _SunGlowIntensity);
                 float blend = saturate(_ScatteringBlend);
                 if (blend <= 0.0)
-                    return float4(legacy, 1.0);
+                    return float4(NAWeatherSky(legacy, d, _WorldSpaceCameraPos), 1.0);
                 float3 atmosphere = AtmosphereRadiance(d, s, sky, disk, visibility);
-                return float4(lerp(legacy, atmosphere, blend), 1.0);
+                return float4(NAWeatherSky(lerp(legacy, atmosphere, blend), d, _WorldSpaceCameraPos), 1.0);
             }
             ENDHLSL
         }

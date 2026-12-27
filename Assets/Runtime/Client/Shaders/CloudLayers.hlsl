@@ -45,6 +45,11 @@ void LoadCloudLayers(out CloudLayer layers[3])
 
 float2 CloudWindOffset(CloudLayer l,float time)
 {
+    // Weather changes a deck's wind while it blows, so it keeps the distance the deck has drifted
+    // (xy at time z) and the deck goes on from there; time x speed alone would make it jump.
+    float4 drift = l.slot==0u ? _NACloudWind0 : l.slot==1u ? _NACloudWind1 : _NACloudWind2;
+    if (drift.w >= 0.5)
+        return drift.xy+l.windDirection*((time-drift.z)*l.windSpeed);
     return l.windDirection*(time*l.windSpeed);
 }
 

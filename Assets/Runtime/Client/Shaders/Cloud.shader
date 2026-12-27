@@ -108,13 +108,18 @@ Shader "Ninth Age/Cloud"
 
         float4 NinthAgeFogCloud(float4 cloud,float meanDistance,float2 uv)
         {
-            if (!NinthAgeAtmosphereOwned() || _NinthAgeAtmosphericFog.z < 0.5 ||
-                _NinthAgeAtmosphericFog.x <= 0.0 ||
-                cloud.a <= 1e-5 || meanDistance <= 0.0)
+            if (cloud.a <= 1e-5 || meanDistance <= 0.0)
                 return cloud;
             float3 origin = GetCameraPositionWS();
             float3 mid = ComputeWorldSpacePosition(uv,0.5,UNITY_MATRIX_I_VP);
             float3 ray = normalize(mid-origin);
+            // Lightning lights the cloud round the strike. It is added here, at full resolution after
+            // the temporal pass, so a flash shows on the frame it happens and leaves no trail.
+            if (NAWeatherActive())
+                cloud.rgb += cloud.a*NAWeatherFlashGlow(origin+ray*meanDistance);
+            if (!NinthAgeAtmosphereOwned() || _NinthAgeAtmosphericFog.z < 0.5 ||
+                _NinthAgeAtmosphericFog.x <= 0.0)
+                return cloud;
             float transmission;
             float3 atmosphere;
             NinthAgeAtmosphericPerspective(origin,origin+ray*meanDistance,

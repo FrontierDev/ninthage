@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -15,6 +16,7 @@ namespace Game.Client.Rendering
         private const float COOKIE_WORLD_SIZE = 8000f;
         private const float COOKIE_UPDATE_INTERVAL = 0.1f;
         private const float COOKIE_MEASUREMENT_INTERVAL = 0.5f;
+        private const float FLASH_AMBIENT = 1.5f, FLASH_AMBIENT_DISTANCE = 2500f;
         private static readonly int ZENITH_COLOR_ID = Shader.PropertyToID("_ZenithColor");
         private static readonly int HORIZON_COLOR_ID = Shader.PropertyToID("_HorizonColor");
         private static readonly int GROUND_COLOR_ID = Shader.PropertyToID("_GroundColor");
@@ -98,6 +100,17 @@ namespace Game.Client.Rendering
         [SerializeField, Range(100f, 8000f)] private float _atmosphericScaleHeight = 800f;
         [SerializeField, Range(0f, 1f)] private float _reflectionIntensity = 0.7f;
 
+        [Header("Weather")]
+        [Tooltip("Off: the clouds, wind and fog are the materials' own settings.")]
+        [SerializeField] private bool _weatherEnabled = true;
+        [SerializeField] private WeatherState _weather = WeatherState.Clear;
+        [Tooltip("Seconds the weather takes to change; 0 changes it at once.")]
+        [SerializeField, Range(0f, 120f)] private float _weatherChangeSeconds = 20f;
+        [Tooltip("The compass direction the wind blows towards: 0 north (+Z), 90 east (+X).")]
+        [SerializeField, Range(0f, 360f)] private float _windTowards = 60f;
+        [Tooltip("What the wind blows about near the ground. Auto picks it from the biome under the camera.")]
+        [SerializeField] private WeatherParticulates _particulates = WeatherParticulates.Auto;
+
         private struct SettingsSnapshot
         {
             public Material Skybox;
@@ -153,6 +166,11 @@ namespace Game.Client.Rendering
         private Vector3 _atmosphereSunDirection, _atmosphereScales;
         private Vector4 _atmosphereSun;
         private bool _atmosphereEnabled;
+        private WeatherDriver _weatherDriver;
+        private WeatherParticles _weatherParticles;
+        private WeatherPreset _lastWeather;
+        private float _lastAmbientLightScale = float.NaN, _lastAmbientFlash = float.NaN;
+        private readonly List<Terrain> _terrains = new();
         private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float,
             float, float, float, float, float) _lastSky;
         private (float, float, Color, Color, Color, bool, float, float, float, float, float, float,
@@ -194,10 +212,12 @@ namespace Game.Client.Rendering
                 _ownedMaterial.hideFlags = HideFlags.DontSave;
                 RenderSettings.skybox = _ownedMaterial;
                 RenderSettings.sun = _capturedSun;
+                UpdateWeather();
                 ApplySettings();
                 UpdateCloudCookie();
                 ApplySceneAmbient();
                 _atmosphere = AtmosphereLuts.TryCreate();
+                _weatherParticles = WeatherParticles.TryCreate();
                 RenderPipelineManager.beginCameraRendering += RenderAtmosphere;
             }
             catch (Exception exception)
@@ -227,6 +247,7 @@ namespace Game.Client.Rendering
                 return;
             }
 
+            UpdateWeather();
             ApplySettings();
             UpdateCloudCookie();
             ApplySceneAmbient();
@@ -256,6 +277,68 @@ namespace Game.Client.Rendering
                 return;
             }
             _atmosphere.Render(camera, _atmosphereSunDirection, _atmosphereSun, _atmosphereScales);
+        }
+
+        // Moves the weather on and lets it set the clouds, wind and fog before the lighting reads them.
+        private void UpdateWeather()
+        {
+            if (_weatherEnabled != (_weatherDriver != null))
+            {
+                if (_weatherDriver != null)
+                {
+                    _weatherDriver.Restore();
+                    _weatherDriver = null;
+                }
+                else
+                {
+                    var clouds = _cloudMaterial != null && _cloudMaterial.shader != null &&
+                        _cloudMaterial.shader.name == "Ninth Age/Cloud" ? _cloudMaterial : null;
+                    _weatherDriver = new WeatherDriver(clouds);
+                }
+            }
+            if (_weatherDriver == null)
+                return;
+            var camera = Camera.main;
+            var position = camera != null ? camera.transform.position : transform.position;
+            var ground = GroundHeight(position);
+            _weatherDriver.Update(_weather, _weatherChangeSeconds, _windTowards, position, ground, Time.deltaTime);
+            if (camera != null && _weatherParticles != null)
+                _weatherParticles.Render(camera, _weatherDriver, _particulates, _scene, ground, Time.deltaTime);
+            // The sky and its reflections change with the weather.
+            if (_weatherDriver.Changing)
+                _environmentUpdatePending = true;
+        }
+
+        // The height of the terrain under a place, or a little below the place where there is none.
+        private float GroundHeight(Vector3 position)
+        {
+            Terrain.GetActiveTerrains(_terrains);
+            foreach (var terrain in _terrains)
+            {
+                var data = terrain.terrainData;
+                var local = position - terrain.transform.position;
+                if (data != null && local.x >= 0f && local.z >= 0f && local.x < data.size.x && local.z < data.size.z)
+                    return terrain.transform.position.y + terrain.SampleHeight(position);
+            }
+            return position.y - 2f;
+        }
+
+        // How much lightning lights the ground near the camera, 0 between flashes.
+        private float FlashAmbient()
+        {
+            var camera = Camera.main;
+            if (_weatherDriver == null || _weatherDriver.Flash <= 0.001f || camera == null)
+                return 0f;
+            var offset = _weatherDriver.FlashPosition - camera.transform.position;
+            var distance = new Vector2(offset.x, offset.z).magnitude / FLASH_AMBIENT_DISTANCE;
+            return FLASH_AMBIENT * _weatherDriver.Flash / (1f + distance * distance);
+        }
+
+        // The haze the sky, sunlight and cloud light are worked out with: the authored haze, scaled by the weather.
+        private float EffectiveMieStrength()
+        {
+            var haze = _weatherDriver != null ? _weatherDriver.Current.Haze : 1f;
+            return Mathf.Clamp(_mieStrength * haze, 0f, 4f);
         }
 
         private void CaptureSettings()
@@ -296,9 +379,11 @@ namespace Game.Client.Rendering
             var azimuthDegrees = Mathf.Repeat(_sunAzimuth, 360f);
             var scatteringBlend = Mathf.Clamp01(_scatteringBlend);
             var rayleighStrength = Mathf.Clamp(_rayleighStrength, 0f, 3f);
-            var mieStrength = Mathf.Clamp(_mieStrength, 0f, 4f);
+            var mieStrength = EffectiveMieStrength();
             var mieAnisotropy = Mathf.Clamp(_mieAnisotropy, 0f, 0.9f);
             var atmosphereExposure = Mathf.Clamp(_atmosphereExposure, 0f, 32f);
+            var weatherOn = _weatherDriver != null;
+            var weather = weatherOn ? _weatherDriver.Current : default;
             var sky = (_zenithColor, _horizonColor, _groundColor, _sunColor, _sunGlowColor,
                 elevationDegrees, azimuthDegrees, Mathf.Clamp(_sunDiameter, 0.1f, 5f),
                 Mathf.Clamp(_sunDiskIntensity, 0f, 32f), Mathf.Clamp(_sunGlowIntensity, 0f, 2f),
@@ -324,7 +409,7 @@ namespace Game.Client.Rendering
                 _cloudMaterial != null && _cloudMaterial.HasProperty(CLOUD_WIND_DIRECTION_ID) ? _cloudMaterial.GetFloat(CLOUD_WIND_DIRECTION_ID) : 0f,
                 _cloudMaterial != null && _cloudMaterial.HasProperty(CLOUD_WIND_SPEED_ID) ? _cloudMaterial.GetFloat(CLOUD_WIND_SPEED_ID) : 0f);
             var skyChanged = !_hasApplied || !_lastSky.Equals(sky);
-            if (!skyChanged && _hasApplied && _lastLighting.Equals(lighting))
+            if (!skyChanged && _hasApplied && _lastLighting.Equals(lighting) && _lastWeather.Equals(weather))
                 return;
 
             InvalidateCloudMeasurement();
@@ -365,6 +450,9 @@ namespace Game.Client.Rendering
                 new Vector4(clearSun.r, clearSun.g, clearSun.b, 1f));
             var transmission = CloudLayerSettings.Estimate(_cloudMaterial, towardSun.y, out _);
             _clearSunIntensity = _capturedSun.intensity;
+            // Dark weather and fog dim the sunlight on the ground; the clouds above still get the clear sun.
+            if (weatherOn)
+                _clearSunIntensity *= weather.LightScale * _weatherDriver.FogSunTransmission(towardSun.y);
             _cloudMeanTransmission = transmission;
             _capturedSun.intensity = _clearSunIntensity * _cloudMeanTransmission;
             _capturedSun.shadows = LightShadows.Soft;
@@ -408,6 +496,7 @@ namespace Game.Client.Rendering
                 new Vector4(fogExtinction, fogScaleHeight, _fogEnabled ? 1f : 0f, 1f));
             _lastSky = sky;
             _lastLighting = lighting;
+            _lastWeather = weather;
             _hasApplied = true;
         }
 
@@ -833,7 +922,7 @@ namespace Game.Client.Rendering
 
             var ray = new Vector3(0.0464f, 0.1085f, 0.2648f) *
                 Mathf.Clamp(_rayleighStrength, 0f, 3f);
-            var mieStrength = Mathf.Clamp(_mieStrength, 0f, 4f);
+            var mieStrength = EffectiveMieStrength();
             var tau = ray + Vector3.one * (0.022f * mieStrength);
             var viewMass = CloudAirMass(y);
             var sunMass = CloudAirMass(towardSun.y);
@@ -910,8 +999,11 @@ namespace Game.Client.Rendering
         private void ApplySceneAmbient()
         {
             var transmission = EffectiveCloudTransmission();
+            var lightScale = _weatherDriver != null ? _weatherDriver.Current.LightScale : 1f;
+            var flash = FlashAmbient();
             if (!float.IsNaN(_lastSceneAmbientTransmission) &&
-                Mathf.Abs(transmission - _lastSceneAmbientTransmission) < 0.01f)
+                Mathf.Abs(transmission - _lastSceneAmbientTransmission) < 0.01f &&
+                lightScale == _lastAmbientLightScale && flash == _lastAmbientFlash)
                 return;
 
             var blocked = 1f - Mathf.Clamp01(transmission);
@@ -925,11 +1017,27 @@ namespace Game.Client.Rendering
             equator += 0.75f * cloudDiffuse;
             var ground = _clearSceneGround +
                 Vector3.Scale(ToLinearRgb(_ambientGroundColor), cloudDiffuse) * 0.5f;
+            // The weather darkens the sky light; lightning lights everything from above for a moment.
+            var flashColor = WeatherDriver.FlashColor;
+            var flashLight = new Vector3(flashColor.r, flashColor.g, flashColor.b) * flash;
+            sky = sky * lightScale + flashLight;
+            equator = equator * lightScale + 0.7f * flashLight;
+            ground = ground * lightScale + 0.3f * flashLight;
 
             RenderSettings.ambientSkyColor = LinearAmbientColor(sky);
             RenderSettings.ambientEquatorColor = LinearAmbientColor(equator);
             RenderSettings.ambientGroundColor = LinearAmbientColor(ground);
+            if (_weatherDriver != null)
+            {
+                // The fog, rain and blown particles are lit by the same sky light, and by the sun the clouds let through.
+                var sunThrough = _sceneAmbientSun * (transmission * lightScale *
+                    Mathf.Sqrt(_weatherDriver.FogSunTransmission(_sceneAmbientSunUp)));
+                WeatherDriver.PublishLight(0.5f * (sky + equator), Mathf.Lerp(0.25f, 1f, transmission) * lightScale,
+                    sunThrough, _atmosphereSunDirection);
+            }
             _lastSceneAmbientTransmission = transmission;
+            _lastAmbientLightScale = lightScale;
+            _lastAmbientFlash = flash;
         }
 
         private void RestoreSettings()
@@ -938,6 +1046,12 @@ namespace Game.Client.Rendering
                 return;
 
             ReleaseCloudCookie();
+            _weatherDriver?.Restore();
+            _weatherDriver = null;
+            _weatherParticles?.Dispose();
+            _weatherParticles = null;
+            _lastWeather = default;
+            _lastAmbientLightScale = _lastAmbientFlash = float.NaN;
             _lastCloudShadowMode = null;
             _spatialCloudShadowsActive = false;
             _cookieFailed = false;

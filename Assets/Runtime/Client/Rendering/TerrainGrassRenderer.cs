@@ -268,11 +268,14 @@ namespace Game.Client.Rendering
             _generationShader.SetVector(SHAPE_ID, new Vector4(_grassMaterial.GetFloat(BEND_MIN_ID), _grassMaterial.GetFloat(BEND_MAX_ID),
                 _grassMaterial.GetFloat(TUFTING_ID), _grassMaterial.GetFloat(HEIGHT_VARIATION_ID)));
 
-            // Weather sets the strength for water and grass alike with the global vector _NAWind: x = strength, y = 1 once it does.
+            // Weather sets the wind for water and grass alike with the global vector _NAWind: x = strength, y = 1 once it does,
+            // zw = the direction it blows towards (grass only; each lake keeps its own direction).
             Vector4 weather = Shader.GetGlobalVector(WEATHER_WIND_ID);
-            float strength = weather.y > 0.5f ? weather.x : _grassMaterial.GetFloat(WIND_STRENGTH_ID);
+            bool weatherWind = weather.y > 0.5f;
+            float strength = weatherWind ? weather.x : _grassMaterial.GetFloat(WIND_STRENGTH_ID);
             float angle = _grassMaterial.GetFloat(WIND_ANGLE_ID) * Mathf.Deg2Rad;
-            _generationShader.SetVector(WIND_ID, new Vector4(Mathf.Sin(angle), Mathf.Cos(angle), strength, Time.time));
+            Vector2 towards = weatherWind ? new Vector2(weather.z, weather.w) : new Vector2(Mathf.Sin(angle), Mathf.Cos(angle));
+            _generationShader.SetVector(WIND_ID, new Vector4(towards.x, towards.y, strength, Time.time));
 
             for (int level = 0; level < LEVELS; level++)
                 DrawLevel(level, spacing, margin, camera, origin, size, seenMin, seenMax);

@@ -2,6 +2,7 @@
 #define NINTH_AGE_ATMOSPHERIC_PERSPECTIVE_INCLUDED
 
 #include "Atmosphere.hlsl"
+#include "Weather.hlsl"
 
 float4 _NinthAgeAtmosphericFog;
 float4 _NinthAgeCloudSkyLight;
@@ -56,17 +57,28 @@ void NinthAgeAtmosphericPerspective(float3 origin, float3 target,
     if (NAAerialPerspective(target,inscatter,tableTransmission))
     {
         transmission = tableTransmission;
-        float opacity = 1.0-tableTransmission;
-        atmosphere = opacity > 1e-4 ? inscatter/opacity : 0.0;
-        return;
     }
-    float scaleHeight = clamp(_NinthAgeAtmosphericFog.y,100.0,8000.0);
-    float column = NinthAgeAtmosphericColumn(origin,target,scaleHeight);
-    float tau = min(20.0,max(0.0,_NinthAgeAtmosphericFog.x*column));
-    transmission = exp(-tau);
-    float up = saturate(delta.y/distanceWS);
-    atmosphere = lerp(max(_NinthAgeCloudHorizonLight.rgb,0.0),
-        max(_NinthAgeCloudSkyLight.rgb,0.0),up);
+    else
+    {
+        float scaleHeight = clamp(_NinthAgeAtmosphericFog.y,100.0,8000.0);
+        float column = NinthAgeAtmosphericColumn(origin,target,scaleHeight);
+        float tau = min(20.0,max(0.0,_NinthAgeAtmosphericFog.x*column));
+        transmission = exp(-tau);
+        float up = saturate(delta.y/distanceWS);
+        inscatter = lerp(max(_NinthAgeCloudHorizonLight.rgb,0.0),
+            max(_NinthAgeCloudSkyLight.rgb,0.0),up)*(1.0-transmission);
+    }
+    if (NAWeatherActive())
+    {
+        // Under cloud the clear air is lit less. The weather's fog lies in front of it, nearer the ground.
+        inscatter *= max(_NAWeatherFogLight.w,0.0);
+        float fogTransmission = exp(-NAWeatherFogDepth(origin,target));
+        inscatter = inscatter*fogTransmission+
+            NAWeatherFogRadiance(delta/distanceWS)*(1.0-fogTransmission);
+        transmission *= fogTransmission;
+    }
+    float opacity = 1.0-transmission;
+    atmosphere = opacity > 1e-4 ? inscatter/opacity : 0.0;
 }
 
 float3 NinthAgeFogOpaque(float3 radiance,float3 origin,float3 target)

@@ -3,6 +3,9 @@
 
 // The mesh streams of a Tree Studio tree and the vertex stage its leaves and bark share, so both move with the same wind.
 // Include after the material's constant buffer, which has to have _WindAngle and _WindStrength.
+// Once weather runs, its wind (_NAWind) replaces the material's angle and strength.
+
+#include "Weather.hlsl"
 
 struct TreeAttributes
 {
@@ -32,8 +35,11 @@ TreeVaryings TreeVertex(TreeAttributes input)
     UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
     float hash = TreeHash(TransformObjectToWorldDir(float3(1, 0, 0), false));
     float angle = _WindAngle * (PI / 180.0);
+    float2 windTowards = float2(sin(angle), cos(angle));
+    float windStrength = _WindStrength;
+    NAWeatherWind(windTowards, windStrength);
     output.positionWS = TransformObjectToWorld(input.positionOS.xyz)
-        + TreeWind(input.positionOS.xyz, input.baked.b, input.wind.x, input.wind.y, hash, _Time.y, float2(sin(angle), cos(angle)), _WindStrength);
+        + TreeWind(input.positionOS.xyz, input.baked.b, input.wind.x, input.wind.y, hash, _Time.y, windTowards, windStrength);
     output.positionCS = TransformWorldToHClip(output.positionWS);
     output.normalWS = TransformObjectToWorldNormal(input.normalOS);
     output.baked = input.baked;
