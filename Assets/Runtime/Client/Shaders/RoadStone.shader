@@ -77,7 +77,7 @@ Shader "Ninth Age/Road Stone"
                 output.positionWS = TransformObjectToWorld(input.positionOS.xyz);
                 output.positionCS = TransformWorldToHClip(output.positionWS);
                 output.normalWS = TransformObjectToWorldNormal(input.normalOS);
-                output.materials = NARoadStoneMaterials(input.centre, output.positionWS.y - input.state.x);
+                output.materials = NARoadStoneMaterials(input.centre, output.positionWS.y - input.state.x, input.state.y);
                 output.state = input.state;
                 output.fromMiddle = float3(input.positionOS.x - input.centre.x, input.state.x, input.positionOS.z - input.centre.y);
                 output.fogFactor = ComputeFogFactor(output.positionCS.z);

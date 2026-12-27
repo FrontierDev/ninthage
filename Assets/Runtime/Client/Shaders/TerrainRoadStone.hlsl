@@ -10,12 +10,16 @@
 #define NA_STONE_SOIL_FULL 0.004
 #define NA_STONE_SOIL_AO 0.5         // occlusion where a stone meets the ground
 #define NA_STONE_HEWN 2.0            // what the rock of hewn cuts has added to its own number (HEWN in RoadCutting)
+#define NA_STONE_COVER_RAGGED 0.5     // metres by which the edge of what grows over it wanders,
+#define NA_STONE_COVER_HEIGHT 0.12    // by which it follows the hollows of the rock,
+#define NA_STONE_COVER_EDGE 0.05      // and half the width of that edge
 #define NA_STONE_STROKE 0.075        // metres between the furrows a mason's pick left in it,
 #define NA_STONE_STROKE_ROW 0.42     // and height of the rows they were cut in
 #define NA_STONE_STROKE_SLOPE 0.22   // how steep their sides are
 
-// The palette ids a stone needs: the local rock's Rock face (else Scree) material, and the earth of the road it lies in.
-uint2 NARoadStoneMaterials(float2 centreLocal, float centreY)
+// The palette ids a stone needs: the local rock's Rock face (else Scree) material, and the earth of the road it lies in. The rock of a
+// hewn cut needs what covers the hillside above it instead: its "middle" is a place up there.
+uint2 NARoadStoneMaterials(float2 centreLocal, float centreY, float own)
 {
     float2 absoluteXZ = _NATileOrigin.xy + centreLocal;
     int2 cell = (int2)round((absoluteXZ - _NATileIDOrigin.xy) / _NATileIDOrigin.z);
@@ -25,13 +29,30 @@ uint2 NARoadStoneMaterials(float2 centreLocal, float centreY)
     if (soil == NA_RULE_MISSING) soil = NARoadBiomeMaterial(ids.x, 6u);
     uint rock = NARuleStoneMaterial(float3(absoluteXZ.x, centreY, absoluteXZ.y), NADecodeRuleIDs(ids));
     if (rock == NA_RULE_MISSING) rock = soil;
+    [branch]
+    if (own >= NA_STONE_HEWN - 0.5 && _NATileControlParams.w > 0.0)
+    {
+        // What there is most of at the nearest sample of the tile's control map.
+        int2 texel = (int2)clamp(round((absoluteXZ - _NATileControlParams.xy) / _NATileControlParams.z), 0.0, 256.0);
+        float4 control = LOAD_TEXTURE2D_LOD(_NATileControl, texel, 0), weight = LOAD_TEXTURE2D_LOD(_NATileWeights, texel, 0);
+        float most = 0.0;
+        [unroll]
+        for (uint c = 0; c < 3; c++)
+        {
+            uint id = (uint)round(control[c] * 255.0);
+            if (id == 255 || weight[c] <= most) continue;
+            most = weight[c];
+            soil = id;
+        }
+    }
     if (soil == NA_RULE_MISSING) soil = rock;
     return uint2(rock, soil);
 }
 
-// The rock of a hewn cut, drawn like the rock of the cliffs: the local rock's own material at its own size, lying as it lies in the
-// hillside, and never repeating visibly. albedo, normal, smoothness, occlusion and metallic come back.
-NATerrainLayer NARoadHewnRock(uint id, float3 positionWS, float3 n)
+// The rock of a hewn cut, drawn like the ground: the local rock's own material at its own size, lying as it lies in the hillside, and
+// never repeating visibly. What covers the hillside (materials.y) grows over its top and its foot, and on its ledges. bare: metres
+// from there, below 0 where it is covered. albedo, normal, smoothness, occlusion, height and metallic come back.
+NATerrainLayer NARoadHewnRock(uint2 materials, float3 positionWS, float3 n, float bare)
 {
     float3 absolutePosition = positionWS + _NAWorldOffset.xyz;
     float cameraDistance = distance(positionWS, GetCameraPositionWS());
@@ -44,15 +65,33 @@ NATerrainLayer NARoadHewnRock(uint id, float3 positionWS, float3 n)
     setup.stochastic = 1.0 - smoothstep(NA_STOCHASTIC_START_METRES, NA_STOCHASTIC_END_METRES, cameraDistance);
     setup.topPatch = NAGetStochasticPatch(absolutePosition.xz);
     setup.sidePatch = NAGetStochasticPatch(setup.sideIsX ? absolutePosition.zy : absolutePosition.xy);
-    NATerrainLayer rock = NASampleTerrainLayer(id, positionWS, absolutePosition.xz, n, setup, true);
-    float mottling = NARuleValueNoise(absolutePosition.xz / NA_MACRO_LARGE_METRES, 601u) * NA_MACRO_LARGE_WEIGHT
-        + NARuleValueNoise(absolutePosition.xz / NA_MACRO_MEDIUM_METRES, 602u) * (1.0 - NA_MACRO_LARGE_WEIGHT);
+    float2 absoluteXZ = absolutePosition.xz;
+
+    NATerrainLayer layer[2];
+    [unroll]
+    for (uint i = 0; i < 2; i++) layer[i] = NASampleTerrainLayer(materials[i], positionWS, absoluteXZ, n, setup, true);
+    NATerrainLayer rock = layer[0], cover = layer[1];
+
+    // Ragged, and deeper in the hollows of the rock.
+    float patches = 0.6 * NARuleValueNoise(absoluteXZ / 0.9 + absolutePosition.y, 1811u) + 0.4 * NARuleValueNoise(absoluteXZ / 0.27 + absolutePosition.y, 1812u);
+    float ledge = smoothstep(0.6, 0.85, n.y) * smoothstep(0.35, 0.6, patches);
+    float grown = max(NA_STONE_COVER_RAGGED * (patches - 0.5) - bare, 0.25 * ledge - 0.05) + NA_STONE_COVER_HEIGHT * (cover.height - rock.height);
+    float share = smoothstep(-NA_STONE_COVER_EDGE, NA_STONE_COVER_EDGE, grown);
+    rock.albedo = lerp(rock.albedo, cover.albedo, share);
+    rock.normalWS = normalize(lerp(rock.normalWS, cover.normalWS, share));
+    rock.smoothness = lerp(rock.smoothness, cover.smoothness, share);
+    rock.occlusion = lerp(rock.occlusion, cover.occlusion, share);
+    rock.metallic = lerp(rock.metallic, cover.metallic, share);
+    rock.height = share;
+
+    float mottling = NARuleValueNoise(absoluteXZ / NA_MACRO_LARGE_METRES, 601u) * NA_MACRO_LARGE_WEIGHT
+        + NARuleValueNoise(absoluteXZ / NA_MACRO_MEDIUM_METRES, 602u) * (1.0 - NA_MACRO_LARGE_WEIGHT);
     rock.albedo *= lerp(NA_MACRO_DARKEST, NA_MACRO_LIGHTEST, mottling);
     return rock;
 }
 
 // materials: from NARoadStoneMaterials; local: metres from the stone's middle, along the world's axes; n: its mesh normal;
-// above: metres above the ground; own: a number 0..1 of the stone's own.
+// above: metres above the ground, on hewn rock from what grows round it; own: a number 0..1 of the stone's own.
 NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, float3 local, float3 n, float above, float own)
 {
     NATerrainArraySurface surface;
@@ -87,11 +126,13 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
     normal.xz = mul(normal.xz, way);   // turned back
     float smoothness = dot(w, float3(nsX.b, nsY.b, nsZ.b));
     float occlusion = dot(w, float3(nsX.a, nsY.a, nsZ.a));
+    float covered = 0.0;   // share of what grows over hewn rock
     [branch]
     if (hewn)
     {
-        NATerrainLayer rock = NARoadHewnRock(id, positionWS, n);
-        ah = float4(rock.albedo, rock.height);
+        NATerrainLayer rock = NARoadHewnRock(materials, positionWS, n, above);
+        ah = float4(rock.albedo, 1.0);
+        covered = rock.height;
         normal = rock.normalWS;
         smoothness = rock.smoothness;
         occlusion = rock.occlusion;
@@ -109,7 +150,7 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
     float2 mark = float2(dot(absolutePosition, across), dot(absolutePosition, up));
 
     // The pits and dents a mason and the weather leave, which the rock material is too large to have.
-    float pitted = 1.0 - smoothstep(8.0, 25.0, distance(positionWS, GetCameraPositionWS()));
+    float pitted = (1.0 - covered) * (1.0 - smoothstep(8.0, 25.0, distance(positionWS, GetCameraPositionWS())));
     [branch]
     if (pitted > 0.0)
     {
@@ -129,7 +170,7 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
             float slant = (NARuleHash01((uint)(int)row + 1806u) - 0.5) * 1.6;
             float furrow = (q.x + slant * q.y + 0.09 * NARoadNoise(q, 0.25, 1807u)) / NA_STONE_STROKE;
             float struck = step(0.55, NARuleLattice(int2((int)floor(furrow), (int)row), 1809u));
-            float left = close * struck * NARuleSS(0.4, 0.7, NARoadNoise(q, 0.8, 1808u));
+            float left = (1.0 - covered) * close * struck * NARuleSS(0.4, 0.7, NARoadNoise(q, 0.8, 1808u));
             normal = normalize(normal + left * NA_STONE_STROKE_SLOPE * sin(frac(furrow) * 6.2831853) * across);
             occlusion *= 1.0 - 0.25 * left * sin(frac(furrow) * 3.14159265);
         }
@@ -157,18 +198,21 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
     float3 albedo = ah.rgb;
     if (hewn)
     {
-        // It keeps the rock's own colour. Only soil against its foot and crest, and moss beside an overgrown road.
+        // It keeps the rock's own colour. Only moss beside an overgrown road.
         float patches = 0.65 * NARoadNoise(mark, 0.55, 1793u) + 0.35 * NARoadNoise(mark, 0.13, 1794u);
-        float moss = green * NARuleSS(0.88 - 0.32 * green - 0.3 * low, 0.98 - 0.32 * green - 0.3 * low, patches);
-        albedo = lerp(albedo, soil, 0.6 * low);
+        float moss = (1.0 - covered) * green * NARuleSS(0.88 - 0.32 * green, 0.98 - 0.32 * green, patches);
         albedo = lerp(albedo, float3(0.072, 0.082, 0.026) * lerp(0.6, 1.4, patches), 0.75 * moss);
-        smoothness *= 1.0 - 0.7 * max(moss, 0.6 * low);
+        smoothness *= 1.0 - 0.7 * moss;
     }
     else NARoadStoneWear(mark, own, low, green, rubbed, soil, albedo, smoothness);
-    float buried = NARoadFall(-0.004, 0.012, ragged);
-    albedo = lerp(albedo, soil, buried);
-    smoothness *= 1.0 - 0.7 * buried;
-    if (!hewn || size.y < 0.4) occlusion *= lerp(NA_STONE_SOIL_AO, 1.0, smoothstep(-0.01, 0.045, above));   // the soil on a hewn crest lies open
+    [branch]
+    if (!hewn)
+    {
+        float buried = NARoadFall(-0.004, 0.012, ragged);
+        albedo = lerp(albedo, soil, buried);
+        smoothness *= 1.0 - 0.7 * buried;
+        occlusion *= lerp(NA_STONE_SOIL_AO, 1.0, smoothstep(-0.01, 0.045, above));
+    }
 
     surface.albedo = (half3)albedo;
     surface.normalWS = (half3)normal;
