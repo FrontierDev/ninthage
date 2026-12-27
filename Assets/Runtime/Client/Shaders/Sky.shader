@@ -139,9 +139,13 @@ Shader "Ninth Age/Sky"
                                                dot(d, toSun));
                     float3 sunTransmittance = NASampleTransmittance(
                         NACameraRadius(_NAAtmosphereCamera.y), d.y);
-                    // At night the tables are lit by a moon, which the night sky draws as its broken body instead.
-                    sunDisk *= _NAMoonDirection.w > 0.5 ? 0.0 : 1.0;
-                    float3 radiance = NASkyRadiance(d) + sunDisk * _SunDiskIntensity *
+                    // A glow round the sun, as the eye and the haze see it, so the sun is never a hard pinpoint. Sun Glow
+                    // Intensity scales it (0.35 = as designed); the time of day raises it near the horizon.
+                    float sunCos = dot(d, toSun);
+                    float aureole = 1.2 * exp((sunCos - 1.0) * 5000.0) + 0.25 * exp((sunCos - 1.0) * 350.0) +
+                        0.04 * exp((sunCos - 1.0) * 30.0);
+                    aureole *= clamp(_SunGlowIntensity, 0.0, 2.0) / 0.35 * smoothstep(-0.02, 0.0, d.y);
+                    float3 radiance = NASkyRadiance(d) + (sunDisk * _SunDiskIntensity + aureole * _SunGlowColor.rgb) *
                         _NAAtmosphereSun.rgb * sunTransmittance + NANightSky(d, pixelAngle);
                     return float4(NAWeatherSky(radiance, d, _WorldSpaceCameraPos), 1.0);
                 }

@@ -10,7 +10,7 @@
 // x aurora strength (0 by day), y moon radiance, z where the aurora's band is (radians: 0 east horizon, pi/2 overhead,
 // pi west horizon), w daylight left in the sky (1 by day .. 0 at night).
 float4 _NANightSky;
-// xyz unit vector towards the moon lighting the scene; w 1 while the atmosphere tables are lit by it instead of the sun.
+// xyz unit vector towards the moon lighting the scene; w unused (0).
 float4 _NAMoonDirection;
 // xyz unit vector towards the sun, also when it is below the horizon; w unused.
 float4 _NASunDirectionWS;
@@ -335,8 +335,17 @@ float3 NAMeteors(float3 d, float pixelAngle)
     return color * (_NAMeteors.y * 0.6 * smoothstep(0.0, 0.15, d.y));
 }
 
-// What the night adds to the sky along a view direction: the two moons, the aurora, shooting stars and the sky's own
-// glow. The moons can be seen faintly in daylight too.
+// The glow of the air round a moon: its light scattered by the sky, which brightens the sky about it after dusk.
+float3 NAMoonGlow(float3 d, float4 moon, float3 tint)
+{
+    float3 m = normalize(moon.xyz);
+    float away = 1.0 - dot(d, m);
+    float glow = 0.0035 * exp(-away / 0.022) + 0.0012 * exp(-away / 0.2);
+    return tint * glow * saturate(m.y * 4.0 + 0.3) * (_NANightSky.y / 1.6) * (1.0 - saturate(_NANightSky.w));
+}
+
+// What the night adds to the sky along a view direction: the two moons and their glow, the aurora, shooting stars and
+// the sky's own glow. The moons can be seen faintly in daylight too.
 float3 NANightSky(float3 d, float pixelAngle)
 {
     if (!NANightSkyActive())
@@ -346,6 +355,7 @@ float3 NANightSky(float3 d, float pixelAngle)
     float3 moonAir = lerp(float3(1.0, 0.55, 0.3), 1.0, air) * (0.35 + 0.65 * air);
     float3 night = _NANightGlow.rgb * (0.6 + 0.4 * (1.0 - saturate(d.y)));
     night += NAAurora(d) + NAMeteors(d, pixelAngle);
+    night += NAMoonGlow(d, _NADawnMoon, float3(0.75, 0.82, 1.0)) + NAMoonGlow(d, _NADuskMoon, float3(0.9, 0.85, 0.8));
     night += (NABrokenMoon(d, _NADawnMoon, 1.0, float3(0.86, 0.9, 1.0), pixelAngle) +
         NABrokenMoon(d, _NADuskMoon, 2.0, float3(1.0, 0.86, 0.74), pixelAngle)) * moonAir;
     return night;
