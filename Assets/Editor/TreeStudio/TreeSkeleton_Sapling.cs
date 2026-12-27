@@ -21,7 +21,7 @@ namespace Game.Editor.TreeStudio
         // Broadleaf: shoots one after the other up the stem, reaching for the light, each with a spray of leaves at its end.
         private void GrowShoots(TreeRecipe r, Branch stem, float bare, float roll, TreeRng rng)
         {
-            const int SHOOTS = 8;
+            const int SHOOTS = 15;
             for (int i = 0; i < SHOOTS; i++)
             {
                 float u = (i + rng.Range(0.1f, 0.7f)) / SHOOTS, a = roll + i * GOLDEN_ANGLE + rng.Range(-0.4f, 0.4f);
@@ -38,7 +38,7 @@ namespace Game.Editor.TreeStudio
         // Pine: one ring of shoots for each year, bare stem between them, a tuft at each end.
         private void GrowWhorls(TreeRecipe r, Branch stem, float bare, float roll, TreeRng rng)
         {
-            const int YEARS = 3, SHOOTS = 4;
+            const int YEARS = 5, SHOOTS = 5;
             for (int year = 0; year < YEARS; year++)
             {
                 float u = year / (YEARS - 1f);
@@ -58,7 +58,7 @@ namespace Game.Editor.TreeStudio
         // Fir: thin tiers with the stem showing between them, and a bare leader.
         private void GrowYoungBoughs(TreeRecipe r, Branch stem, float bare, float roll, TreeRng rng)
         {
-            const int TIERS = 9, BOUGHS = 6;
+            const int TIERS = 14, BOUGHS = 7;
             for (int tier = 0; tier < TIERS; tier++)
             {
                 float u = tier / (TIERS - 1f), y = Mathf.Lerp(bare, r.Height * 0.9f, Mathf.Pow(u, 0.85f));
@@ -68,7 +68,7 @@ namespace Game.Editor.TreeStudio
                     float length = r.CrownRadius * Mathf.Lerp(1.1f, 0.3f, u) * rng.Range(0.75f, 1.12f);
                     Boughs.Add(new Bough
                     {
-                        Root = PointAt(stem, y) + Vector3.up * rng.Range(-0.05f, 0.05f), Out = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)),
+                        Root = PointAt(stem, y) + Vector3.up * (r.Height * rng.Range(-0.02f, 0.02f)), Out = new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)),
                         Length = length, Width = length * 0.8f, Drop = length * Mathf.Lerp(0.6f, 1f, u), Tone = rng.Value(), Id = Boughs.Count
                     });
                 }

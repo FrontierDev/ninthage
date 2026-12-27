@@ -54,7 +54,7 @@ namespace Game.Editor.TreeStudio
         private static float Wind(TreeSkeleton s, Vector3 p)
         {
             float h = Mathf.Clamp01(p.y / s.Height);
-            float still = s.Form == TreeForm.Grown ? 1f : s.Form == TreeForm.Sapling ? 0.22f : s.Form == TreeForm.Dead ? 0.3f : 0f;
+            float still = s.Form == TreeForm.Grown ? 1f : s.Form == TreeForm.Sapling ? 0.4f : s.Form == TreeForm.Dead ? 0.3f : 0f;
             return still * Mathf.Clamp01(h * h * 0.6f + 0.4f * h * Mathf.Sqrt(p.x * p.x + p.z * p.z) / Mathf.Max(0.1f, s.CrownRadii.x));
         }
 

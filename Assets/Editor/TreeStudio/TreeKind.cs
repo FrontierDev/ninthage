@@ -207,8 +207,8 @@ namespace Game.Editor.TreeStudio
         {
             var section = LocalTerrainUI.Section("Saplings");
             fields.Count(section, "Trees", "How many different saplings this species has.", 0, MOST_OTHERS, () => species.Saplings, value => species.Saplings = value);
-            fields.Shape(section, "Height", "Metres. The player is 2 m tall. Stem and crown keep their proportions.", 0.5f, 5f, 2f, () => species.SaplingHeight, value => species.SaplingHeight = value);
-            section.Add(Note("Their colours are the grown trees' colours. Players walk through them."));
+            fields.Shape(section, "Height", "Share of the grown trees' height. Stem and crown keep their proportions.", 0.05f, 0.6f, TreeSpecies.SAPLING_SHARE, () => species.SaplingShare, value => species.SaplingShare = value);
+            section.Add(Note("Their colours are the grown trees' colours."));
             panel.Add(section);
         }
 

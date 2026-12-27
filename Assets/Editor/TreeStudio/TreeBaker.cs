@@ -13,12 +13,12 @@ namespace Game.Editor.TreeStudio
     /// </summary>
     internal static class TreeBaker
     {
-        internal const int BUILD = 1;                // raise it when the same settings give other trees: every species then asks to be saved again
+        internal const int BUILD = 2;                // raise it when the same settings give other trees: every species then asks to be saved again
         internal const string FOLDER = "Assets/Generated/Trees";
         internal const float MID_METRES = 70f;       // the middle level takes over here, for a camera of 60 degrees
         internal const float FAR_METRES = 150f;
         internal const float CULL_METRES = 800f;
-        private const float YOUNG_MID_METRES = 12f, YOUNG_FAR_METRES = 30f, YOUNG_CULL_METRES = 120f;   // the same for saplings
+        private const float YOUNG_MID_METRES = 40f, YOUNG_FAR_METRES = 90f, YOUNG_CULL_METRES = 350f;   // the same for saplings
         private const float FADE_WIDTH = 0.2f;       // share of a level's range spent fading into the next
         private const float REFERENCE_FOV = 60f;
         private const float SWAY_METRES = 1f;        // added to the mesh bounds, for wind
@@ -373,10 +373,9 @@ namespace Game.Editor.TreeStudio
             return saved;
         }
 
-        // Players bump into the trunk and walk under the crown. They push through saplings, and climb over or go round a fallen tree.
+        // Players bump into the trunk and walk under the crown. They climb over or go round a fallen tree.
         private static void AddColliders(GameObject tree, TreeRecipe recipe)
         {
-            if (recipe.Form == TreeForm.Sapling) return;
             if (recipe.Form == TreeForm.Fallen)
             {
                 AddLogColliders(tree.transform.Find(ROOTS), recipe);
@@ -384,7 +383,7 @@ namespace Game.Editor.TreeStudio
             }
             var collider = tree.AddComponent<CapsuleCollider>();
             collider.radius = recipe.TrunkRadius * 1.05f;
-            collider.height = Mathf.Max(4f, recipe.Height * recipe.TrunkFraction + 1f);
+            collider.height = Mathf.Min(recipe.Height, Mathf.Max(4f, recipe.Height * recipe.TrunkFraction + 1f));
             collider.center = new Vector3(0f, collider.height * 0.5f - collider.radius, 0f);
         }
 

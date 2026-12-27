@@ -80,8 +80,8 @@ namespace Game.Editor.TreeStudio
             return v;
         }
 
-        /// <summary>The recipe of one tree of the set in another form. <paramref name="saplingHeight"/> is in metres.</summary>
-        public TreeRecipe As(TreeForm form, int index, float variety, float saplingHeight)
+        /// <summary>The recipe of one tree of the set in another form. <paramref name="saplingShare"/> is a sapling's height as a share of a grown tree's.</summary>
+        public TreeRecipe As(TreeForm form, int index, float variety, float saplingShare)
         {
             // A dead tree has the shape of one that is alive.
             TreeRecipe v = Variant(index, form == TreeForm.Sapling ? 0f : variety);
@@ -92,11 +92,11 @@ namespace Game.Editor.TreeStudio
             {
                 case TreeForm.Sapling:
                     bool fir = Archetype == TreeArchetype.TieredFir, pine = Archetype == TreeArchetype.TallPine;
-                    v.Height = saplingHeight * (1f + variety * (index % 3 == 0 ? 0f : index % 3 == 1 ? -0.22f : 0.2f));
+                    v.Height = Height * saplingShare * (1f + variety * (index % 3 == 0 ? 0f : index % 3 == 1 ? -0.13f : 0.12f));
                     v.CrownRadius = v.Height * (fir ? 0.26f : pine ? 0.2f : 0.24f);
-                    v.TrunkRadius = v.Height * 0.011f;
+                    v.TrunkRadius = v.Height * 0.0125f;
                     v.TrunkFraction = fir ? 0.12f : pine ? 0.3f : 0.34f;
-                    v.ClumpSize = v.Height * (pine ? 0.075f : 0.09f);
+                    v.ClumpSize = v.Height * (pine ? 0.066f : 0.08f);
                     v.RootCount = 0;
                     break;
                 case TreeForm.Dead:

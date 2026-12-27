@@ -96,7 +96,7 @@ namespace Game.Editor.TreeStudio
             PlaceRow(trees[TreeForm.Dead], spot + Vector3.forward * (crown * 2.2f), crown * 2.2f + 1f, 0f);
             PlaceRow(trees[TreeForm.Grown], spot, crown * 2.9f + 1f, 0f);
             PlaceRow(trees[TreeForm.Fallen], spot + Vector3.back * inFront, lying + 4f, lying * 0.5f);
-            PlaceRow(trees[TreeForm.Sapling], spot + Vector3.back * (inFront + 6f + species.Recipe.TrunkRadius * 3f), species.SaplingHeight + 0.5f, 0f);
+            PlaceRow(trees[TreeForm.Sapling], spot + Vector3.back * (inFront + 6f + species.Recipe.TrunkRadius * 3f), species.Recipe.Height * species.SaplingShare * 0.7f + 0.5f, 0f);
         }
 
         private static void PlaceRow(List<GameObject> trees, Vector3 middle, float spacing, float back)

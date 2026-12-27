@@ -22,6 +22,7 @@ namespace Game.Editor.TreeStudio
     /// <summary>One kind of tree as the Tree Studio saves it: its shape, how many different trees it gives, and its colours.</summary>
     public sealed class TreeSpecies : ScriptableObject
     {
+        internal const float SAPLING_SHARE = 1f / 3f;
         private const int FORMAT = 1;            // 0: the first trees, which were half as tall as they should be beside the player
         private const float OLD_ROOT_REACH = 6f, ROOT_REACH = 4.5f;
 
@@ -32,7 +33,7 @@ namespace Game.Editor.TreeStudio
         [Range(1, 8)] public int Variants = 4;
         [Range(0f, 1.5f)] public float Variety = 1f;
         [Range(0, 6)] public int Saplings = 3, Dead = 2, Fallen = 2;      // how many of each; Variants is the number of grown trees
-        [Range(0.5f, 5f)] public float SaplingHeight = 2f;                // about as tall as the player
+        [Range(0.05f, 0.6f)] public float SaplingShare = SAPLING_SHARE;   // height of a sapling, as a share of a grown tree's
         public Color LeafDark, LeafMid, LeafLight, LeafTip;
         public Color BarkDark, BarkLight;
         public Color DeadBarkDark = DEAD_DARK, DeadBarkLight = DEAD_LIGHT;
@@ -54,7 +55,7 @@ namespace Game.Editor.TreeStudio
         }
 
         // Everything the prefabs depend on.
-        private string Settings() => Hash128.Compute(string.Join("|", TreeBaker.BUILD, JsonUtility.ToJson(Recipe), Variants, Saplings, Dead, Fallen, new Vector3(Variety, SaplingHeight, Wind).ToString("F4"),
+        private string Settings() => Hash128.Compute(string.Join("|", TreeBaker.BUILD, JsonUtility.ToJson(Recipe), Variants, Saplings, Dead, Fallen, new Vector3(Variety, SaplingShare, Wind).ToString("F4"),
             LeafDark, LeafMid, LeafLight, LeafTip, BarkDark, BarkLight, DeadBarkDark, DeadBarkLight)).ToString();
 
         /// <summary>How many different trees the species has in a form.</summary>
@@ -67,7 +68,7 @@ namespace Game.Editor.TreeStudio
         };
 
         /// <summary>The recipe of one tree of the species.</summary>
-        public TreeRecipe Tree(TreeForm form, int index) => Recipe.As(form, index, Variety, SaplingHeight);
+        public TreeRecipe Tree(TreeForm form, int index) => Recipe.As(form, index, Variety, SaplingShare);
 
         /// <summary>Sets everything to the starting values of a type.</summary>
         public void SetType(TreeArchetype type)
