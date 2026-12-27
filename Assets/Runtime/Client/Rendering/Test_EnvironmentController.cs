@@ -13,6 +13,21 @@ namespace Game.Client.Rendering
     public sealed class Test_EnvironmentController : MonoBehaviour
     {
         private const float FOG_FLOOR_SECONDS = 0.5f;
+        // Time of day: the sun's light fades out just below the horizon and the higher moon takes over the light; the
+        // atmosphere tables keep the sun (for the twilight glow) until it is well down. There are no stars: the aurora
+        // lights the middle of the night.
+        private const float CLOCK_STEP_HOURS = 0.0025f;          // 9 game seconds: the sun moves in steps too small to see
+        private const float MOON_TAKES_LIGHT_BELOW = -5f;        // degrees of sun elevation
+        private const float MOON_TAKES_SKY_BELOW = -12f;
+        private static readonly Color MOON_COLOR = new(0.66f, 0.74f, 1f);
+        private const float MOON_SKY_SCALE = 0.01f;              // a moonlit sky against the sunlit sky
+        private const float MOON_DISK_RADIANCE = 1.6f;
+        private const float METEOR_SLOT_SECONDS = 1.2f;          // each of the shader's 3 lanes may hold one shooting star a slot
+        private const int METEOR_LANES = 3;
+        private static readonly Vector3 NIGHT_AMBIENT = new(0.0025f, 0.003f, 0.005f);     // airglow, linear
+        private static readonly Vector3 AURORA_AMBIENT = new(0.012f, 0.03f, 0.024f);      // the aurora at its height, linear
+        private static readonly Vector3 MOON_AMBIENT = new(0.008f, 0.009f, 0.011f);       // one crescent moon high up, linear
+        private static readonly Vector3 NIGHT_GLOW = new(0.0006f, 0.0008f, 0.0016f);      // the night sky's own glow
         private const int FOG_FLOOR_SAMPLES = 8;
         private static readonly float[] FOG_FLOOR_RADII = { 400f, 1200f };
         private const int COOKIE_SIZE = 256;
@@ -36,6 +51,14 @@ namespace Game.Client.Rendering
         private static readonly int MIE_STRENGTH_ID = Shader.PropertyToID("_MieStrength");
         private static readonly int MIE_ANISOTROPY_ID = Shader.PropertyToID("_MieAnisotropy");
         private static readonly int ATMOSPHERE_EXPOSURE_ID = Shader.PropertyToID("_AtmosphereExposure");
+        private static readonly int NIGHT_SKY_ID = Shader.PropertyToID("_NANightSky");
+        private static readonly int MOON_DIRECTION_ID = Shader.PropertyToID("_NAMoonDirection");
+        private static readonly int SUN_DIRECTION_WS_ID = Shader.PropertyToID("_NASunDirectionWS");
+        private static readonly int DAWN_MOON_ID = Shader.PropertyToID("_NADawnMoon");
+        private static readonly int DUSK_MOON_ID = Shader.PropertyToID("_NADuskMoon");
+        private static readonly int METEORS_ID = Shader.PropertyToID("_NAMeteors");
+        private static readonly int MOON_FIELD_ID = Shader.PropertyToID("_NAMoonField");
+        private static readonly int NIGHT_GLOW_ID = Shader.PropertyToID("_NANightGlow");
         private static readonly int CLOUD_SKY_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudSkyLight");
         private static readonly int CLOUD_HORIZON_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudHorizonLight");
         private static readonly int CLOUD_GROUND_LIGHT_ID = Shader.PropertyToID("_NinthAgeCloudGroundLight");
@@ -91,6 +114,39 @@ namespace Game.Client.Rendering
         [SerializeField, Range(0f, 5f)] private float _sunIntensity = 1.5f;
         [SerializeField, Range(0f, 1f)] private float _shadowStrength = 0.9f;
         [SerializeField] private bool _movingCloudShadows;
+
+        [Header("Time of day and season")]
+        [Tooltip("On: the clock sets the sun, the dawn and dusk moons, the twilight, the aurora and shooting stars, and the " +
+            "season's light, haze, mist, wind and temperature. The Sun Elevation and Azimuth sliders are then ignored.")]
+        [SerializeField] private bool _driveTimeOfDay = true;
+        [Tooltip("Solar time: 12 is when the sun is highest.")]
+        [SerializeField, Range(0f, 24f)] private float _timeOfDay = 10f;
+        [Tooltip("Real minutes one game day takes; 0 stops the clock.")]
+        [SerializeField, Range(0f, 240f)] private float _dayLengthMinutes = 24f;
+        [Tooltip("1 Erast (midsummer) .. 6 Midashan (midwinter) .. 11 Dathashan.")]
+        [SerializeField, Range(1, WorldCalendar.MONTHS_PER_YEAR)] private int _month = 2;
+        [Tooltip("Day of the month; past the month's end it counts as the last day.")]
+        [SerializeField, Range(1, 38)] private int _dayOfMonth = 5;
+        [Tooltip("Moves on a day at each midnight, so the seasons turn.")]
+        [SerializeField] private bool _advanceSeasons = true;
+        [Tooltip("Degrees from the equator: sets the paths of the sun and moons and the day's length. The whole world " +
+            "shares the seasons.")]
+        [SerializeField, Range(0f, 66f)] private float _latitude = 52f;
+        [Tooltip("°C between a region's yearly mean and its midsummer or midwinter; snow, leaves and pollen follow it.")]
+        [SerializeField, Range(0f, 20f)] private float _seasonalSwing = 8f;
+        [Tooltip("The light of a moon high in a dark sky. The moons stay near the sun, so they light the evening and the " +
+            "small hours before dawn, never the middle of the night.")]
+        [SerializeField, Range(0f, 0.5f)] private float _moonIntensity = 0.12f;
+        [Tooltip("Degrees of sky each moon's fragments spread along, following its orbit; its greatest fragment is about 4°.")]
+        [SerializeField, Range(4f, 90f)] private float _moonArc = 30f;
+        [Tooltip("Degrees across each moon's arc of fragments.")]
+        [SerializeField, Range(1f, 20f)] private float _moonArcWidth = 4f;
+        [Tooltip("Scales every night light: the moons, the aurora and the night sky.")]
+        [SerializeField, Range(0f, 3f)] private float _nightBrightness = 1f;
+        [Tooltip("The aurora at its height (around 02:30 in midsummer); winter's is about a third as strong.")]
+        [SerializeField, Range(0f, 3f)] private float _auroraBrightness = 1f;
+        [Tooltip("Shooting stars a minute, two to five hours after sunset.")]
+        [SerializeField, Range(0f, 20f)] private float _meteorRate = 3f;
 
         [Header("Ambient")]
         [SerializeField] private Color _ambientSkyColor = new Color32(136, 157, 187, 255);
@@ -197,6 +253,8 @@ namespace Game.Client.Rendering
         private float _lastAmbientLightScale = float.NaN, _lastAmbientFlash = float.NaN;
         private readonly List<Terrain> _terrains = new();
         private bool _followSceneView;
+        private SkyState _sky;
+        private bool _moonIsLight, _moonIsSky;
         private float _fogFloor = float.NaN, _nextFogFloor, _nextWeatherStatus;
         private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float,
             float, float, float, float, float) _lastSky;
@@ -239,6 +297,7 @@ namespace Game.Client.Rendering
                 _ownedMaterial.hideFlags = HideFlags.DontSave;
                 RenderSettings.skybox = _ownedMaterial;
                 RenderSettings.sun = _capturedSun;
+                AdvanceClock(0f);
                 UpdateWeather();
                 ApplySettings();
                 UpdateCloudCookie();
@@ -274,6 +333,7 @@ namespace Game.Client.Rendering
                 return;
             }
 
+            AdvanceClock(Time.deltaTime);
             UpdateWeather();
             ApplySettings();
             UpdateCloudCookie();
@@ -339,7 +399,9 @@ namespace Game.Client.Rendering
             }
             var tuning = new WeatherTuning
             {
-                WindScale = _windStrength, Gustiness = _gustiness, CloudSpeedScale = _cloudSpeed,
+                // The day's heating stirs the wind up through the afternoon; winter is windier than summer.
+                WindScale = _windStrength * (_driveTimeOfDay ? (0.75f + 0.35f * _sky.DayWarmth) * (1f - 0.1f * _sky.Summer) : 1f),
+                Gustiness = _gustiness, CloudSpeedScale = _cloudSpeed,
                 CloudBaseOffset = _cloudBaseOffset, Darkness = _darkness, RainDensity = _rainDensity,
                 RainOpacity = _rainOpacity, RainStreak = _rainStreakLength, ParticulateDensity = _particulateDensity,
                 ParticulateSize = _particulateSize
@@ -347,12 +409,23 @@ namespace Game.Client.Rendering
             _weatherDriver.Update(_weather, _weatherChangeSeconds, _windTowards, tuning, position, _fogFloor, Time.deltaTime);
             if (_weatherParticles != null)
                 _weatherParticles.Render(camera, _weatherDriver, _precipitation, _particulates, tuning, _scene, ground,
-                    Time.deltaTime);
+                    _driveTimeOfDay ? _sky.SeasonalCelsius : 0f, _driveTimeOfDay ? _sky.Autumn : 0f,
+                    _driveTimeOfDay ? Mathf.Max(_sky.Spring, _sky.Summer) : 1f, Time.deltaTime);
             if (Time.unscaledTime >= _nextWeatherStatus)
             {
                 _nextWeatherStatus = Time.unscaledTime + 0.5f;
                 var source = camera.cameraType == CameraType.SceneView ? "Scene view camera" : $"game camera {camera.name}";
-                _weatherStatus = $"Following the {source} at {position.y:0} m (ground {ground:0} m, fog floor {_fogFloor:0} m).\n" +
+                var moons = (_sky.DawnMoonDirection.y > 0f ? "dawn moon up" : "") +
+                    (_sky.DawnMoonDirection.y > 0f && _sky.DuskMoonDirection.y > 0f ? ", " : "") +
+                    (_sky.DuskMoonDirection.y > 0f ? "dusk moon up" : "");
+                var clock = _driveTimeOfDay
+                    ? $"{WorldCalendar.Format(WorldCalendar.DayOfYear(_month, _dayOfMonth))}, " +
+                      $"{Mathf.FloorToInt(_timeOfDay):00}:{Mathf.FloorToInt(_timeOfDay * 60f) % 60:00}; sun " +
+                      $"{Mathf.Asin(Mathf.Clamp(_sky.SunDirection.y, -1f, 1f)) * Mathf.Rad2Deg:0}°; " +
+                      $"{(moons.Length > 0 ? moons : "no moon")}{(_moonIsLight ? " (lighting the scene)" : "")}; " +
+                      $"aurora {_sky.Aurora:P0}; season {_sky.SeasonalCelsius:+0;-0} °C.\n"
+                    : "";
+                _weatherStatus = clock + $"Following the {source} at {position.y:0} m (ground {ground:0} m, fog floor {_fogFloor:0} m).\n" +
                     $"Cloud above it {_weatherDriver.CloudAboveCamera:P0}; wind {_weatherDriver.Wind:0.00}.\n" +
                     (_weatherParticles != null ? _weatherParticles.Status : "No particles: the Weather Particles shader is missing.");
             }
@@ -435,13 +508,104 @@ namespace Game.Client.Rendering
         private float EffectiveMieStrength()
         {
             var haze = _weatherDriver != null ? _weatherDriver.Current.Haze : 1f;
+            if (_driveTimeOfDay)
+            {
+                // Summer and the afternoon's heat thicken the haze; dawn mist thickens it more on calm mornings.
+                haze *= (1f + 0.2f * _sky.Summer) * (1f + 0.15f * _sky.DayWarmth) * (1f + 1.5f * _sky.DawnMist * Calm());
+            }
             return Mathf.Clamp(_mieStrength * haze, 0f, 4f);
         }
 
         private float EffectiveRayleighStrength()
         {
             var blue = _weatherDriver != null ? _weatherDriver.Current.Rayleigh : 1f;
+            // Cold, dry winter air is a deeper blue.
+            if (_driveTimeOfDay)
+                blue *= 1f - 0.06f * _sky.Summer;
             return Mathf.Clamp(_rayleighStrength * blue, 0f, 3f);
+        }
+
+        // The glow round the sun grows as it nears the horizon: golden hour.
+        private float EffectiveSunGlow()
+        {
+            var glow = Mathf.Clamp(_sunGlowIntensity, 0f, 2f);
+            if (!_driveTimeOfDay)
+                return glow;
+            var low = 1f - Mathf.Clamp01(_sky.SunDirection.y * 4f);
+            return Mathf.Clamp(glow * (1f + 0.8f * low * low), 0f, 2f);
+        }
+
+        // 1 in still air, 0 in a breeze: mist only gathers on calm mornings.
+        private float Calm()
+        {
+            var wind = _weatherDriver != null ? _weatherDriver.Wind : 0f;
+            return 1f - Mathf.Clamp01(wind * 2.5f);
+        }
+
+        // Moves the clock on and works out the sky for this moment.
+        private void AdvanceClock(float deltaTime)
+        {
+            if (!_driveTimeOfDay)
+                return;
+            if (_dayLengthMinutes > 0f)
+            {
+                _timeOfDay += deltaTime * 24f / (_dayLengthMinutes * 60f);
+                while (_timeOfDay >= 24f)
+                {
+                    _timeOfDay -= 24f;
+                    if (_advanceSeasons)
+                    {
+                        var tomorrow = WorldCalendar.DayOfYear(_month, _dayOfMonth) % WorldCalendar.DAYS_PER_YEAR + 1;
+                        WorldCalendar.MonthAndDay(tomorrow, out _month, out _dayOfMonth);
+                    }
+                }
+            }
+            var hours = Mathf.Floor(Mathf.Clamp(_timeOfDay, 0f, 24f) / CLOCK_STEP_HOURS) * CLOCK_STEP_HOURS;
+            _sky = SkyClock.Evaluate(_latitude, WorldCalendar.DayOfYear(_month, _dayOfMonth), hours, _seasonalSwing);
+        }
+
+        // The moon that lights the scene once the sun is down: the higher of the two.
+        private Vector3 KeyMoon()
+        {
+            return _sky.DawnMoonDirection.y >= _sky.DuskMoonDirection.y ? _sky.DawnMoonDirection : _sky.DuskMoonDirection;
+        }
+
+        // Tells the sky shader about the night: the two moons, the aurora, shooting stars and how much daylight is left.
+        private void PublishNightSky()
+        {
+            if (!_driveTimeOfDay)
+            {
+                Shader.SetGlobalVector(NIGHT_GLOW_ID, Vector4.zero);
+                return;
+            }
+            var night = Mathf.Max(_nightBrightness, 0f);
+            var dark = 1f - _sky.SkyLight;
+            Shader.SetGlobalVector(NIGHT_SKY_ID, new Vector4(_sky.Aurora * Mathf.Max(_auroraBrightness, 0f) * night,
+                MOON_DISK_RADIANCE * Mathf.Lerp(1f, night, dark), _sky.AuroraTrack, _sky.SkyLight));
+            var keyMoon = KeyMoon();
+            Shader.SetGlobalVector(MOON_DIRECTION_ID, new Vector4(keyMoon.x, keyMoon.y, keyMoon.z, _moonIsSky ? 1f : 0f));
+            Shader.SetGlobalVector(SUN_DIRECTION_WS_ID, new Vector4(_sky.SunDirection.x, _sky.SunDirection.y,
+                _sky.SunDirection.z, 0f));
+            Shader.SetGlobalVector(DAWN_MOON_ID, new Vector4(_sky.DawnMoonDirection.x, _sky.DawnMoonDirection.y,
+                _sky.DawnMoonDirection.z, _sky.DawnMoonSpin));
+            Shader.SetGlobalVector(DUSK_MOON_ID, new Vector4(_sky.DuskMoonDirection.x, _sky.DuskMoonDirection.y,
+                _sky.DuskMoonDirection.z, _sky.DuskMoonSpin));
+            var laneChance = Mathf.Clamp01(Mathf.Max(_meteorRate, 0f) * METEOR_SLOT_SECONDS / 60f / METEOR_LANES);
+            Shader.SetGlobalVector(METEORS_ID, new Vector4(laneChance, _sky.Meteors * night, 0f, 0f));
+            Shader.SetGlobalVector(MOON_FIELD_ID, new Vector4(0.5f * Mathf.Clamp(_moonArc, 4f, 90f),
+                0.5f * Mathf.Clamp(_moonArcWidth, 1f, 20f), 0f, 0f));
+            var glow = NIGHT_GLOW * (night * dark);
+            Shader.SetGlobalVector(NIGHT_GLOW_ID, new Vector4(glow.x, glow.y, glow.z, 1f));
+        }
+
+        // The ambient light the night adds: airglow, the aurora, and each moon by its height.
+        private Vector3 NightAmbient()
+        {
+            if (!_driveTimeOfDay)
+                return Vector3.zero;
+            var moonsUp = Mathf.Clamp01(_sky.DawnMoonDirection.y * 1.5f) + Mathf.Clamp01(_sky.DuskMoonDirection.y * 1.5f);
+            return (NIGHT_AMBIENT + AURORA_AMBIENT * (_sky.Aurora * Mathf.Max(_auroraBrightness, 0f)) + MOON_AMBIENT * moonsUp) *
+                (Mathf.Max(_nightBrightness, 0f) * (1f - _sky.SkyLight));
         }
 
         private float EffectiveMieAnisotropy()
@@ -492,6 +656,19 @@ namespace Game.Client.Rendering
         {
             var elevationDegrees = Mathf.Clamp(_sunElevation, 0f, 90f);
             var azimuthDegrees = Mathf.Repeat(_sunAzimuth, 360f);
+            // With the clock running the light is the sun, or the higher moon once the sun is a few degrees down.
+            var sunElevationDegrees = _driveTimeOfDay ? Mathf.Asin(Mathf.Clamp(_sky.SunDirection.y, -1f, 1f)) * Mathf.Rad2Deg
+                : elevationDegrees;
+            var moonLight = _driveTimeOfDay && sunElevationDegrees < MOON_TAKES_LIGHT_BELOW;
+            if (_driveTimeOfDay)
+            {
+                var key = moonLight ? KeyMoon() : _sky.SunDirection;
+                elevationDegrees = Mathf.Asin(Mathf.Clamp(key.y, -1f, 1f)) * Mathf.Rad2Deg;
+                azimuthDegrees = Mathf.Repeat(Mathf.Atan2(key.x, key.z) * Mathf.Rad2Deg, 360f);
+            }
+            _moonIsLight = moonLight;
+            _moonIsSky = _driveTimeOfDay && sunElevationDegrees < MOON_TAKES_SKY_BELOW && KeyMoon().y > 0f;
+            var sunGlow = EffectiveSunGlow();
             var scatteringBlend = Mathf.Clamp01(_scatteringBlend);
             var rayleighStrength = EffectiveRayleighStrength();
             var mieStrength = EffectiveMieStrength();
@@ -501,7 +678,7 @@ namespace Game.Client.Rendering
             var weather = weatherOn ? _weatherDriver.Current : default;
             var sky = (_zenithColor, _horizonColor, _groundColor, _sunColor, _sunGlowColor,
                 elevationDegrees, azimuthDegrees, Mathf.Clamp(_sunDiameter, 0.1f, 5f),
-                Mathf.Clamp(_sunDiskIntensity, 0f, 32f), Mathf.Clamp(_sunGlowIntensity, 0f, 2f),
+                Mathf.Clamp(_sunDiskIntensity, 0f, 32f), sunGlow,
                 Mathf.Clamp(_atmosphereFalloff, 0.1f, 4f), Mathf.Clamp01(_horizonHaze),
                 scatteringBlend, rayleighStrength, mieStrength, mieAnisotropy, atmosphereExposure);
             var validCloud = _cloudMaterial != null && _cloudMaterial.shader != null &&
@@ -514,6 +691,13 @@ namespace Game.Client.Rendering
             var thickness = validCloud ? Mathf.Clamp(_cloudMaterial.GetFloat(CLOUD_THICKNESS_ID), 1f, 8000f) : 1f;
             var fogExtinction = Mathf.Clamp(_atmosphericExtinction, 0f, 0.001f);
             var fogScaleHeight = Mathf.Clamp(_atmosphericScaleHeight, 100f, 8000f);
+            if (_driveTimeOfDay)
+            {
+                // Dawn mist: the air near the ground thickens and lies lower on calm mornings, then burns off.
+                var mist = _sky.DawnMist * Calm();
+                fogExtinction = Mathf.Clamp(fogExtinction * (1f + 4f * mist), 0f, 0.002f);
+                fogScaleHeight = Mathf.Max(100f, fogScaleHeight * (1f - 0.6f * mist));
+            }
             var lighting = (Mathf.Clamp(_sunIntensity, 0f, 5f), Mathf.Clamp01(_shadowStrength),
                 _ambientSkyColor, _ambientEquatorColor, _ambientGroundColor, _fogEnabled, fogExtinction,
                 fogScaleHeight, Mathf.Clamp01(_reflectionIntensity),
@@ -538,9 +722,22 @@ namespace Game.Client.Rendering
             _capturedSun.transform.rotation = Quaternion.LookRotation(-towardSun, up);
             _capturedSun.useColorTemperature = false;
             var baseIntensity = Mathf.Clamp(_sunIntensity, 0f, 5f);
+            var keyColor = _sunColor;
+            if (_driveTimeOfDay)
+            {
+                // The sun fades out as it sets; the moon fades in as it rises and out as it sets.
+                var fade = moonLight ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-2f, 6f, elevationDegrees))
+                    : Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-3f, 1f, elevationDegrees));
+                if (moonLight)
+                {
+                    keyColor = MOON_COLOR;
+                    baseIntensity = Mathf.Clamp(_moonIntensity, 0f, 0.5f) * Mathf.Max(_nightBrightness, 0f);
+                }
+                baseIntensity *= fade;
+            }
             if (scatteringBlend <= 0f || (rayleighStrength == 0f && mieStrength == 0f))
             {
-                _capturedSun.color = _sunColor;
+                _capturedSun.color = keyColor;
                 _capturedSun.intensity = baseIntensity;
             }
             else
@@ -550,13 +747,13 @@ namespace Game.Client.Rendering
                     scatteringBlend);
                 var peak = Mathf.Max(transmittance.x,
                     Mathf.Max(transmittance.y, transmittance.z));
-                var tint = _sunColor.linear;
+                var tint = keyColor.linear;
                 // Keep intensity attenuation separate from normalized spectral tint.
                 var normalizer = Mathf.Max(peak, 1e-6f);
                 var attenuatedTint = new Color(
                     tint.r * transmittance.x / normalizer,
                     tint.g * transmittance.y / normalizer,
-                    tint.b * transmittance.z / normalizer, _sunColor.a);
+                    tint.b * transmittance.z / normalizer, keyColor.a);
                 _capturedSun.color = attenuatedTint.gamma;
                 _capturedSun.intensity = baseIntensity * peak;
             }
@@ -591,7 +788,7 @@ namespace Game.Client.Rendering
                 _ownedMaterial.SetVector(SUN_DIRECTION_ID, new Vector4(direction.x, direction.y, direction.z, 0f));
                 _ownedMaterial.SetFloat(SUN_DIAMETER_ID, Mathf.Clamp(_sunDiameter, 0.1f, 5f));
                 _ownedMaterial.SetFloat(SUN_DISK_INTENSITY_ID, Mathf.Clamp(_sunDiskIntensity, 0f, 32f));
-                _ownedMaterial.SetFloat(SUN_GLOW_INTENSITY_ID, Mathf.Clamp(_sunGlowIntensity, 0f, 2f));
+                _ownedMaterial.SetFloat(SUN_GLOW_INTENSITY_ID, sunGlow);
                 _ownedMaterial.SetFloat(ATMOSPHERE_FALLOFF_ID, Mathf.Clamp(_atmosphereFalloff, 0.1f, 4f));
                 _ownedMaterial.SetFloat(HORIZON_HAZE_ID, Mathf.Clamp01(_horizonHaze));
                 _ownedMaterial.SetFloat(SCATTERING_BLEND_ID, scatteringBlend);
@@ -607,12 +804,17 @@ namespace Game.Client.Rendering
             RenderSettings.fog = false;
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
             RenderSettings.reflectionIntensity = Mathf.Clamp01(_reflectionIntensity);
-            _atmosphereSunDirection = towardSun;
             _atmosphereScales = new Vector3(rayleighStrength, mieStrength, mieAnisotropy);
             _atmosphereEnabled = scatteringBlend > 0f;
             var sunTint = _sunColor.linear;
+            // The sky tables keep the true sun through twilight (its afterglow), then take the higher moon's faint light.
+            _atmosphereSunDirection = _driveTimeOfDay ? (_moonIsSky ? KeyMoon() : _sky.SunDirection) : towardSun;
+            if (_moonIsSky)
+                sunTint = MOON_COLOR.linear * (MOON_SKY_SCALE * Mathf.Clamp01(KeyMoon().y * 3f) * Mathf.Max(_nightBrightness, 0f));
             _atmosphereSun = new Vector4(sunTint.r, sunTint.g, sunTint.b, 0f) * atmosphereExposure;
-            PublishCloudLighting(towardSun, new Vector3(clearSun.r, clearSun.g, clearSun.b), cloudLight);
+            PublishCloudLighting(towardSun, _driveTimeOfDay ? _sky.SunDirection : towardSun,
+                new Vector3(clearSun.r, clearSun.g, clearSun.b), cloudLight);
+            PublishNightSky();
             Shader.SetGlobalVector(ATMOSPHERIC_FOG_ID,
                 new Vector4(fogExtinction, fogScaleHeight, _fogEnabled ? 1f : 0f, 1f));
             _lastSky = sky;
@@ -1041,7 +1243,7 @@ namespace Game.Client.Rendering
                 Mathf.Exp(-y * 8f) * Mathf.Clamp01(_horizonHaze));
             var mu = Mathf.Clamp(Vector3.Dot(direction, towardSun), -1f, 1f);
             var glowColor = ToLinearRgb(_sunGlowColor);
-            var glowStrength = Mathf.Clamp(_sunGlowIntensity, 0f, 2f);
+            var glowStrength = EffectiveSunGlow();
             var legacy = gradient + glowColor *
                 (Mathf.Pow(Mathf.Clamp01(mu), 16f) * glowStrength);
             var blend = Mathf.Clamp01(_scatteringBlend);
@@ -1083,18 +1285,24 @@ namespace Game.Client.Rendering
                 EvaluateDiffuseSky(up - b, towardSun));
         }
 
-        private void PublishCloudLighting(Vector3 towardSun, Vector3 clearSun, float cloudLight)
+        // towardSun is the light's direction (the moon at night); sunDirection is the true sun, which lights the day sky.
+        private void PublishCloudLighting(Vector3 towardSun, Vector3 sunDirection, Vector3 clearSun, float cloudLight)
         {
-            var horizontal = new Vector3(towardSun.x, 0f, towardSun.z);
+            var horizontal = new Vector3(sunDirection.x, 0f, sunDirection.z);
             horizontal = horizontal.sqrMagnitude > 1e-8f ?
                 horizontal.normalized : Vector3.forward;
             var perpendicular = Vector3.Cross(Vector3.up, horizontal);
             // Rotate quadrature with solar azimuth to avoid cardinal-direction pumping.
             var axisA = (horizontal + perpendicular).normalized;
             var axisB = (horizontal - perpendicular).normalized;
-            var upper = 0.4f * EvaluateDiffuseSky(Vector3.up, towardSun) +
-                0.6f * AverageCloudSkyRing(0.70710678f, towardSun, axisA, axisB);
-            var horizon = AverageCloudSkyRing(0.10f, towardSun, axisA, axisB);
+            var upper = 0.4f * EvaluateDiffuseSky(Vector3.up, sunDirection) +
+                0.6f * AverageCloudSkyRing(0.70710678f, sunDirection, axisA, axisB);
+            var horizon = AverageCloudSkyRing(0.10f, sunDirection, axisA, axisB);
+            // Twilight drains the day sky's light; the night adds its own starlight and moonlight.
+            var dayScale = _driveTimeOfDay ? _sky.SkyLight : 1f;
+            var night = NightAmbient();
+            upper = upper * dayScale + night;
+            horizon = horizon * dayScale + 0.8f * night;
             // Ground bounce proxy: authored ambient ground tint times diffuse sky light.
             var ground = Vector3.Scale(ToLinearRgb(_ambientGroundColor),
                 0.6f * upper + 0.4f * horizon);
@@ -1107,12 +1315,12 @@ namespace Game.Client.Rendering
 
             _sceneAmbientSunUp = Mathf.Clamp01(towardSun.y);
             _sceneAmbientSun = clearSun;
-            var daylight = 0.25f + 0.75f * Mathf.Sqrt(_sceneAmbientSunUp);
-            _clearSceneSky = Vector3.Lerp(ToLinearRgb(_ambientSkyColor) * daylight,
+            var daylight = (0.25f + 0.75f * Mathf.Sqrt(Mathf.Clamp01(sunDirection.y))) * dayScale;
+            _clearSceneSky = Vector3.Lerp(ToLinearRgb(_ambientSkyColor) * daylight + night,
                 upper, 0.35f);
-            _clearSceneEquator = Vector3.Lerp(ToLinearRgb(_ambientEquatorColor) * daylight,
+            _clearSceneEquator = Vector3.Lerp(ToLinearRgb(_ambientEquatorColor) * daylight + 0.8f * night,
                 horizon, 0.35f);
-            _clearSceneGround = Vector3.Lerp(ToLinearRgb(_ambientGroundColor) * daylight,
+            _clearSceneGround = Vector3.Lerp(ToLinearRgb(_ambientGroundColor) * daylight + 0.3f * night,
                 ground, 0.35f);
             _lastSceneAmbientTransmission = float.NaN;
         }
@@ -1179,6 +1387,7 @@ namespace Game.Client.Rendering
             _weatherParticles = null;
             _lastWeather = default;
             _lastCloudAbove = float.NaN;
+            Shader.SetGlobalVector(NIGHT_GLOW_ID, Vector4.zero);
             _lastAmbientLightScale = _lastAmbientFlash = float.NaN;
             _lastCloudShadowMode = null;
             _spatialCloudShadowsActive = false;

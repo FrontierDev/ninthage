@@ -29,6 +29,8 @@ namespace Game.Client.Rendering
         private static readonly int ROAD_PARAMS = Shader.PropertyToID("_NATileRoadParams");
         private static readonly int ROAD_MATERIALS = Shader.PropertyToID("_NATileRoadMaterials");
         private static readonly int ROAD_STONES = Shader.PropertyToID("_NATileRoadStones");
+        private static readonly int TURF = Shader.PropertyToID("_NATileTurf");
+        private static readonly int TURF_SIDE = Shader.PropertyToID("_NATileTurfSide");
         private static readonly int ROAD_COBBLES = Shader.PropertyToID("_NARoadCobbles");
 
         [SerializeField] private Texture2D _fields;
@@ -44,6 +46,8 @@ namespace Game.Client.Rendering
         [SerializeField] private Renderer[] _talus;    // the exported talus section renderers, painted with the same block
 
         [SerializeField] private Renderer[] _boulders; // the river boulders' section renderers, painted with the same block
+
+        [SerializeField] private Texture2D _turf;      // where the turf of upland streams' banks lies over the ground, or none
 
         [SerializeField] private Texture2D _road;      // where the tile's roads are, or none
         [SerializeField] private Texture2D _roadWear;  // how worn they are
@@ -191,6 +195,13 @@ namespace Game.Client.Rendering
             shader.SetVector(ROAD_PARAMS, RoadParams());
         }
 
+        /// <summary>Tells the grass scatter where the turf of streams' banks lies over the tile's ground.</summary>
+        public void BindTurf(ComputeShader shader, int kernel)
+        {
+            shader.SetTexture(kernel, TURF, _turf != null ? _turf : Texture2D.blackTexture);
+            shader.SetFloat(TURF_SIDE, _turf != null ? _turf.width : 0f);
+        }
+
         // Tile min X, min Z, metres between texels and texels along a side; zero without roads.
         private Vector4 RoadParams()
         {
@@ -261,9 +272,11 @@ namespace Game.Client.Rendering
             _talus = talus;
         }
 
-        public void EditorAssignBoulders(Renderer[] boulders)
+        /// <summary>The renderers of the river boulders and stream banks, and the map of the banks' turf or null for none.</summary>
+        public void EditorAssignBoulders(Renderer[] boulders, Texture2D turf)
         {
             _boulders = boulders;
+            _turf = turf;
         }
 #endif
     }

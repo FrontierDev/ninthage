@@ -46,7 +46,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float LOW_REACH = 0.5f;           // the share of ErosionRange from which a river has such gravel
         private const float BARE_ROCK_FROM = 0.75f, BARE_ROCK_FULL = 0.35f;   // the share of GRASSED at which a river's bed begins to be stones and bare rock, and where all of it is
         private const float CUT_PAINT_HEIGHT = 1.6f;    // metres above the water up to which that is so: what is higher is a cliff
-        private const float CUT_PAINT = 2f;             // metres beside such a river painted as its banks: grass up to the edge, however steep the samples behind it are
+        private const float CUT_PAINT = 4f;             // metres beside such a river painted as its banks: grass up to the edge, however steep the samples behind it are
         private const int SLOPE_RADIUS = 3;             // metres either side for the slope that tells rock from soil
         private const float SOIL_DEGREES = 30f;         // ground up to this steep before erosion has soil banks,
         private const float ROCK_DEGREES = 42f;         // from this steep, rock

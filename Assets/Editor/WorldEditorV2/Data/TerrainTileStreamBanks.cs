@@ -17,6 +17,8 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const int SECTIONS = 4;                // draw sections along a tile's side
         internal const float LOD1_METRES = 60f;         // all of it to here, then a simpler one
         internal const float CULL_METRES = 220f;        // beyond this the ground behind it is all there is
+        internal const int TURF_SIDE = 1024;            // texels along a tile's turf map (Turf)
+        internal const float TURF_LIFT = 1.5f;          // metres above the ground that its red channel reaches
 
         private const int CHUNK = TerrainChunkExport.CHUNK_METRES;
         private const float EDGE = -0.2f;              // metres past the water's edge where the bank stands on average: over the foot of the step, so grass grows close to it
@@ -43,10 +45,23 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float STREAM = 4f;                // added to how wet a point is to tell the shader what this is (NA_STONE_STREAM)
         private const float PEAT = -0.3f, GROWN = -1.2f;             // what shows, for the shader: peat, or below NA_STONE_PEAT_NONE what grows on the land
 
+        private const float FACE = 0.7f;                // metres in front of the turf's edge where no grass grows
         private const int ROWS = 9;                     // points above each other
         private const int TOP = 5;                      // the edge of the turf
         private static readonly int[] ALL_ROWS = { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
         private static readonly int[] FAR_ROWS = { 0, 3, 5, 7, 8 };
+
+        /// <summary>
+        /// Where the turf of these banks lies over a tile's ground, for the grass that stands on it (GrassGeneration): two bytes for each
+        /// of TURF_SIDE x TURF_SIDE texels. The first is how far it lies above the ground, 255 for TURF_LIFT metres and 0 where there is
+        /// none. The second is how close to its edge it is, 255 at the edge; where the first is 0, 255 says that nothing grows there and
+        /// BESIDE_STONE that a stone may hide the ground there.
+        /// </summary>
+        internal sealed class Turf
+        {
+            internal const byte BESIDE_STONE = 128;
+            internal readonly byte[] Texels = new byte[2 * TURF_SIDE * TURF_SIDE];
+        }
 
         /// <summary>One draw section, close by and further away.</summary>
         internal sealed class Section
@@ -75,10 +90,13 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>
         /// The banks on tile (<paramref name="chunkX"/>, <paramref name="chunkZ"/>), SECTIONS x SECTIONS sections (null where there is
         /// nothing), or null when it has none. <paramref name="originY"/> is the Terrain object's world Y; <paramref name="ground"/>
-        /// gives the world Y of the final ground at a world X, Z, on the tiles around this one too.
+        /// gives the world Y of the final ground at a world X, Z, on the tiles around this one too. <paramref name="turf"/> is null
+        /// when none of their turf lies on this tile.
         /// </summary>
-        internal static Section[] Build(IReadOnlyList<WaterBody> bodies, int chunkX, int chunkZ, float originY, Func<float, float, float> ground)
+        internal static Section[] Build(IReadOnlyList<WaterBody> bodies, int chunkX, int chunkZ, float originY, Func<float, float, float> ground, out Turf turf)
         {
+            const float OVERLAP = 4f;    // metres that a segment of the next tile can reach over this one
+            turf = null;
             var min = new Vector2((chunkX - 0.5f) * CHUNK, (chunkZ - 0.5f) * CHUNK);
             Section[] sections = null;
             foreach (var body in bodies)
@@ -92,7 +110,10 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         // Each segment belongs to the tile its middle is on.
                         var middle = line.Place((k + 0.5f) * SEGMENT, 0f) - min;
-                        if (middle.x < 0f || middle.x >= CHUNK || middle.y < 0f || middle.y >= CHUNK || !line.Stands(k * SEGMENT)) continue;
+                        if (middle.x < -OVERLAP || middle.x >= CHUNK + OVERLAP || middle.y < -OVERLAP || middle.y >= CHUNK + OVERLAP || !line.Stands(k * SEGMENT)) continue;
+                        turf ??= new Turf();
+                        Lay(turf, line.Column(k), line.Column(k + 1), (x, z) => ground(min.x + x, min.y + z) - originY);
+                        if (middle.x < 0f || middle.x >= CHUNK || middle.y < 0f || middle.y >= CHUNK) continue;
                         sections ??= new Section[SECTIONS * SECTIONS];
                         var section = sections[(int)(middle.y * SECTIONS / CHUNK) * SECTIONS + (int)(middle.x * SECTIONS / CHUNK)] ??= new Section();
                         var columns = new[] { line.Column(k - 1), line.Column(k), line.Column(k + 1), line.Column(k + 2) };
@@ -107,7 +128,7 @@ namespace Game.Editor.WorldEditorV2.Data
         // Whether the course has such banks on or close to the tile.
         private static bool Near(List<RiverPoint> course, Vector2 min)
         {
-            const float REACH = RiverCourse.MAX_WIDTH + 2f * SEGMENT;
+            const float REACH = RiverCourse.MAX_WIDTH + 6f;
             for (var i = 0; i + 1 < course.Count; i++)
             {
                 var p = course[i].Position - min;
@@ -285,21 +306,106 @@ namespace Game.Editor.WorldEditorV2.Data
                 Set(1, edge + 0.02f + 0.3f * hollow, bank.Level - 0.04f, PEAT);
                 Set(2, edge + 0.04f + 0.8f * hollow, Mathf.Lerp(bank.Level, under, 0.5f), PEAT);
                 Set(3, edge + 0.05f + hollow, under, PEAT);
-                Set(4, edge, under - DROOP * Noise(s / 0.8f, 6u), 0.5f * (PEAT + GROWN));
-                Set(TOP, edge + 0.03f, lip - SHOULDER, GROWN);
+                Set(4, edge, under - DROOP * Noise(s / 0.8f, 6u), PEAT);
+                Set(TOP, edge + 0.03f, lip - SHOULDER, Mathf.Lerp(PEAT, GROWN, 1f / (ROWS - TOP)));
                 for (var row = TOP + 1; row < ROWS; row++)
                 {
                     // Back over the step in the ground, until that has reached the height of the land.
                     var behind = Mathf.Lerp(edge + ROUNDED, OVER, (row - TOP - 1f) / (ROWS - TOP - 2f));
                     var land = Mathf.Lerp(lip, Mathf.Max(bank.Lip, lip), RiverCourse.SmoothStep(0f, SLUMP, behind - edge)) + bank.Slope * behind;
                     var floor = Ground(s, behind);
-                    Set(row, behind, row < ROWS - 1 ? Mathf.Max(land, floor + 0.015f) : floor - 0.15f, GROWN);
+                    Set(row, behind, row < ROWS - 1 ? Mathf.Max(land, floor + 0.015f) : floor - 0.15f, Mathf.Lerp(PEAT, GROWN, (row - TOP + 1f) / (ROWS - TOP)));
                 }
                 return points;
             }
 
             // Noise along the river, evenly spread over 0..1.
             private float Noise(float x, uint use) => RiverCourse.SmoothStep(0.15f, 0.85f, TerrainTileDetail.Noise(x, 0.5f, _seed + use));
+        }
+
+        // Writes the turf between two columns of points into the map, and in front of its edge that nothing grows.
+        private static void Lay(Turf turf, Point[] from, Point[] to, Func<float, float, float> ground)
+        {
+            Point Before(Point[] column)
+            {
+                var ahead = column[TOP].At - column[ROWS - 1].At;
+                ahead.y = 0f;
+                return new Point { At = column[TOP].At + FACE * ahead.normalized };
+            }
+            Fill(Before(from), Before(to), from[TOP], to[TOP], false);
+            for (var row = TOP; row + 1 < ROWS; row++) Fill(from[row], to[row], from[row + 1], to[row + 1], true);
+
+            void Fill(Point a, Point b, Point c, Point d, bool grown)
+            {
+                Triangle(a, b, c, grown);
+                Triangle(c, b, d, grown);
+            }
+
+            void Triangle(Point a, Point b, Point c, bool grown) => Cover(a.At, b.At, c.At, (at, x, z, u, v) =>
+            {
+                if (!grown)
+                {
+                    // Only where the edge stands out of the ground: where the bank has worn away it lies in it.
+                    if (turf.Texels[at] == 0 && c.At.y > ground(c.At.x, c.At.z)) turf.Texels[at + 1] = 255;
+                    return;
+                }
+                var lift = a.At.y + u * (b.At.y - a.At.y) + v * (c.At.y - a.At.y) - ground(x, z);
+                if (lift <= 0f) return;
+                var above = (byte)Mathf.Clamp(Mathf.RoundToInt(lift * (255f / TURF_LIFT)), 1, 255);
+                if (above < turf.Texels[at]) return;
+                turf.Texels[at] = above;
+                turf.Texels[at + 1] = (byte)Mathf.RoundToInt(255f * Mathf.InverseLerp(GROWN, PEAT, a.State.x + u * (b.State.x - a.State.x) + v * (c.State.x - a.State.x)));
+            });
+        }
+
+        /// <summary>
+        /// Marks where the tile's boulders stand out of the ground, or of the turf over it, so that no grass grows through them, and what
+        /// lies beside them.
+        /// </summary>
+        internal static void Clear(Turf turf, TerrainTileBoulders.MeshData boulders, int chunkX, int chunkZ, float originY, Func<float, float, float> ground)
+        {
+            const float OUT = 0.03f;    // metres
+            const int BESIDE = 3;       // texels
+            var cleared = new HashSet<int>();
+            float originX = (chunkX - 0.5f) * CHUNK, originZ = (chunkZ - 0.5f) * CHUNK;
+            for (var i = 0; i < boulders.Triangles.Count; i += 3)
+            {
+                Vector3 a = boulders.Vertices[boulders.Triangles[i]], b = boulders.Vertices[boulders.Triangles[i + 1]], c = boulders.Vertices[boulders.Triangles[i + 2]];
+                Cover(a, b, c, (at, x, z, u, v) =>
+                {
+                    var above = a.y + u * (b.y - a.y) + v * (c.y - a.y) + originY - ground(originX + x, originZ + z);
+                    if (above > OUT + turf.Texels[at] * (TURF_LIFT / 255f)) (turf.Texels[at], turf.Texels[at + 1]) = (0, 255);
+                    else return;
+                    cleared.Add(at / 2);
+                });
+            }
+            foreach (var texel in cleared)
+                for (var j = Math.Max(texel / TURF_SIDE - BESIDE, 0); j <= Math.Min(texel / TURF_SIDE + BESIDE, TURF_SIDE - 1); j++)
+                    for (var i = Math.Max(texel % TURF_SIDE - BESIDE, 0); i <= Math.Min(texel % TURF_SIDE + BESIDE, TURF_SIDE - 1); i++)
+                    {
+                        var at = 2 * (j * TURF_SIDE + i);
+                        if (turf.Texels[at] == 0 && turf.Texels[at + 1] == 0) turf.Texels[at + 1] = Turf.BESIDE_STONE;
+                    }
+        }
+
+        // Calls for each texel of the turf map under a triangle: its first byte, terrain-local X and Z, and how far towards b and c it is.
+        private static void Cover(Vector3 a, Vector3 b, Vector3 c, Action<int, float, float, float, float> each)
+        {
+            const float TEXEL = (float)CHUNK / TURF_SIDE;
+            Vector3 ab = b - a, ac = c - a;
+            var area = ab.x * ac.z - ab.z * ac.x;
+            if (Mathf.Abs(area) < 1e-6f) return;
+            int x0 = Texel(Mathf.Min(a.x, Mathf.Min(b.x, c.x))), x1 = Texel(Mathf.Max(a.x, Mathf.Max(b.x, c.x)));
+            int z0 = Texel(Mathf.Min(a.z, Mathf.Min(b.z, c.z))), z1 = Texel(Mathf.Max(a.z, Mathf.Max(b.z, c.z)));
+            for (var j = z0; j <= z1; j++)
+                for (var i = x0; i <= x1; i++)
+                {
+                    float x = (i + 0.5f) * TEXEL, z = (j + 0.5f) * TEXEL;
+                    float u = ((x - a.x) * ac.z - (z - a.z) * ac.x) / area, v = (ab.x * (z - a.z) - ab.z * (x - a.x)) / area;
+                    if (u >= 0f && v >= 0f && u + v <= 1f) each(2 * (j * TURF_SIDE + i), x, z, u, v);
+                }
+
+            int Texel(float metres) => Mathf.Clamp(Mathf.FloorToInt(metres / TEXEL), 0, TURF_SIDE - 1);
         }
 
         // Adds the surface between the middle two of four columns of points. Peat takes the light as one soft face, and turf as one with the land.

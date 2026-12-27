@@ -256,6 +256,7 @@ namespace Game.Client.Rendering
             _generationShader.SetTexture(_kernel, COVER_ID, _paint.Cover);
             _generationShader.SetVector(WORLD_OFFSET_ID, Shader.GetGlobalVector(WORLD_OFFSET_ID));
             _paint.BindRoad(_generationShader, _kernel);
+            _paint.BindTurf(_generationShader, _kernel);
             _generationShader.SetTexture(_kernel, HOLES_ID, holes);
             _generationShader.SetVector(SIZE_ID, new Vector4(size.x, size.y, size.z, 0f));
             _generationShader.SetVector(ORIGIN_ID, new Vector4(origin.x, origin.y, origin.z, 0f));

@@ -34,15 +34,16 @@ namespace Game.Editor.WorldEditorV2.Data
             var terrainObject = terrain.gameObject;
             var originY = terrainObject.transform.position.y;
             var result = TerrainTileBoulders.Build(bodies, x, z, originY, (wx, wz) => terrain.SampleHeight(new Vector3(wx, 0f, wz)) + originY);
-            var banks = TerrainTileStreamBanks.Build(bodies, x, z, originY, ground);
+            var banks = TerrainTileStreamBanks.Build(bodies, x, z, originY, ground, out var turf);
+            if (turf != null && result != null) TerrainTileStreamBanks.Clear(turf, result.Collision, x, z, originY, ground);
             var assetPath = AssetPath(x, z);
             var child = terrainObject.transform.Find(OBJECT_NAME);
             if (child != null) UnityEngine.Object.DestroyImmediate(child.gameObject);
             if (File.Exists(assetPath)) AssetDatabase.DeleteAsset(assetPath);
             var painted = terrainObject.TryGetComponent<TerrainTilePaint>(out var paint);
-            if (result == null && banks == null)
+            if (result == null && banks == null && turf == null)
             {
-                if (painted) Assign(paint, Array.Empty<Renderer>());
+                if (painted) Assign(paint, Array.Empty<Renderer>(), null);
                 return Array.Empty<TerrainTileWaterRocks.Rock>();
             }
 
@@ -84,15 +85,30 @@ namespace Game.Editor.WorldEditorV2.Data
                     renderers[first].gameObject.AddComponent<MeshCollider>().sharedMesh = near;
                 }
             }
+            var turfMap = Turf();
             AssetDatabase.SaveAssets();
             if (result != null) child.gameObject.AddComponent<MeshCollider>().sharedMesh = collision;
-            if (painted) Assign(paint, renderers.ToArray());
+            if (painted) Assign(paint, renderers.ToArray(), turfMap);
             return result != null ? result.Standing : Array.Empty<TerrainTileWaterRocks.Rock>();
+
+            // Where the banks' turf lies over the ground, for the grass on it.
+            Texture2D Turf()
+            {
+                if (turf == null) return null;
+                var map = new Texture2D(TerrainTileStreamBanks.TURF_SIDE, TerrainTileStreamBanks.TURF_SIDE, TextureFormat.RG16, false, true)
+                {
+                    name = "Turf", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Point
+                };
+                map.SetPixelData(turf.Texels, 0);
+                map.Apply(false, true);
+                AssetDatabase.AddObjectToAsset(map, assetPath);
+                return map;
+            }
         }
 
-        private static void Assign(TerrainTilePaint paint, Renderer[] renderers)
+        private static void Assign(TerrainTilePaint paint, Renderer[] renderers, Texture2D turf)
         {
-            paint.EditorAssignBoulders(renderers);
+            paint.EditorAssignBoulders(renderers, turf);
             paint.Rebind();
             EditorUtility.SetDirty(paint);
         }

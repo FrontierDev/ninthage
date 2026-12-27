@@ -76,6 +76,11 @@ void NinthAgeAtmosphericPerspective(float3 origin, float3 target,
         inscatter = inscatter*fogTransmission+
             NAWeatherFogRadiance(delta/distanceWS)*(1.0-fogTransmission);
         transmission *= fogTransmission;
+        // Distant rain shafts under the cloud, lit a little greyer than fog.
+        float rainTransmission = exp(-NAWeatherRainShaftDepth(origin,target));
+        inscatter = inscatter*rainTransmission+
+            NAWeatherFogRadiance(delta/distanceWS)*(0.7*(1.0-rainTransmission));
+        transmission *= rainTransmission;
     }
     float opacity = 1.0-transmission;
     atmosphere = opacity > 1e-4 ? inscatter/opacity : 0.0;

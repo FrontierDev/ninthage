@@ -83,8 +83,9 @@ Shader "Ninth Age/Grass"
                 half3 colour : TEXCOORD0;
             };
 
-            // The lit ground at a blade's root, from the opaque picture. False when something else covers the root.
-            bool GrassGround(float3 groundWS, float3 groundNormal, out float3 colour)
+            // The lit ground at a place, from the opaque picture. False when something else covers it. slack is how far it may lie off
+            // the plane, in metres.
+            bool GrassGround(float3 groundWS, float3 groundNormal, float slack, out float3 colour)
             {
                 colour = 0.0;
                 float4 clip = TransformWorldToHClip(groundWS);
@@ -107,13 +108,19 @@ Shader "Ninth Age/Grass"
                 // Ground is what lies in the plane through the root. Comparing depths alone fails at a glancing angle, where
                 // neighbouring pixels are decimetres apart.
                 float3 seen = ComputeWorldSpacePosition(uv, depth, UNITY_MATRIX_I_VP) - groundWS;
-                float allowed = 0.05 + 0.008 * clip.w;
+                float allowed = slack + 0.008 * clip.w;
                 if (any(outside > 0.0))
                     allowed += 0.15 * length(seen.xz);
                 if (abs(dot(seen, groundNormal)) > allowed)
                     return false;
                 colour = SAMPLE_TEXTURE2D_X_LOD(_CameraOpaqueTexture, sampler_LinearClamp, uv, 0).rgb;
                 return true;
+            }
+
+            // How much more green than red and blue a colour holds, for its brightness: grass has more of it than stone, peat or mud.
+            float GrassGreenness(float3 colour)
+            {
+                return (2.0 * colour.g - colour.r - colour.b) / max(colour.r + colour.g + colour.b, 1e-4);
             }
 
             GrassVaryings GrassVertex(
@@ -131,8 +138,25 @@ Shader "Ninth Age/Grass"
                 float3 groundNormal = float3(groundGust.x, sqrt(saturate(1.0 - dot(groundGust.xy, groundGust.xy))), groundGust.y);
                 float3 rootWS = blade.rootHeight.xyz + _TerrainOrigin.xyz;
                 float3 ground;
-                if (!GrassGround(rootWS + float3(0.0, _GrassDraw.y, 0.0), groundNormal, ground))
+                if (!GrassGround(rootWS + float3(0.0, _GrassDraw.y, 0.0), groundNormal, 0.05, ground))
                     return output;
+
+                // At a stream's edge the root may stand among stones or in mud: the greenest of that and three places beside it is taken,
+                // two on its land and one the other way, for a stream so narrow that the land across it was found.
+                float2 land = GrassUnpackLand(blade.groundGust);
+                if (any(land != 0.0))
+                {
+                    [unroll]
+                    for (int k = 0; k < 3; k++)
+                    {
+                        float along = k == 0 ? 1.1 : (k == 1 ? 2.2 : -1.4);
+                        float2 beside = land * along;
+                        float3 there;
+                        if (GrassGround(rootWS + float3(beside.x, _GrassDraw.y - dot(beside, groundNormal.xz) / max(groundNormal.y, 0.2), beside.y), groundNormal, 0.6 * abs(along), there)
+                            && GrassGreenness(there) > GrassGreenness(ground))
+                            ground = there;
+                    }
+                }
 
                 // Two vertices at every joint from the root up, one at the tip.
                 float t = float(v >> 1) / _GrassDraw.x;

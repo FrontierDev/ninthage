@@ -89,9 +89,14 @@ Shader "Ninth Age/Cloud"
         float4 _NinthAgeCloudCookieUp;
         float4 _NinthAgeCloudCookieSun;
         float4 _NinthAgeCloudCookieFrame;
+        // The terrain's height round the camera for the cloud shadow cookie: x, y the corner (world x, z), z size (m),
+        // w 1 when filled. Heights below -9000 mean no terrain there.
+        float4 _NAGroundHeightRect;
 
         TEXTURE3D(_CloudBaseNoise);
         SAMPLER(sampler_CloudBaseNoise);
+        TEXTURE2D(_NAGroundHeight);
+        SAMPLER(sampler_NAGroundHeight);
         TEXTURE3D(_CloudDetailNoise);
         SAMPLER(sampler_CloudDetailNoise);
         TEXTURE2D(_NinthAgeCloudHalfColor);
@@ -302,6 +307,25 @@ Shader "Ninth Age/Cloud"
             return (int)clamp(ceil(path*max(horizontalRate,verticalRate)),8.0,64.0);
         }
 
+        // The terrain's height at a place, or a fallback outside the filled area or where there is no terrain.
+        float NACookieGroundAt(float2 xz, float fallback)
+        {
+            float2 uv = (xz-_NAGroundHeightRect.xy)/max(_NAGroundHeightRect.z,1.0);
+            if (_NAGroundHeightRect.w < 0.5 || any(uv < 0.0) || any(uv > 1.0))
+                return fallback;
+            float h = SAMPLE_TEXTURE2D_LOD(_NAGroundHeight,sampler_NAGroundHeight,uv,0.0).r;
+            return h < -9000.0 ? fallback : h;
+        }
+
+        // Where a cookie texel's line towards the sun meets the ground: two steps from a first guess.
+        float NACookieGround(float3 plane, float3 sunDirection, float guess)
+        {
+            float3 p = plane+sunDirection*((guess-plane.y)/sunDirection.y);
+            float h = NACookieGroundAt(p.xz,guess);
+            p = plane+sunDirection*((h-plane.y)/sunDirection.y);
+            return NACookieGroundAt(p.xz,h);
+        }
+
         float4 FragCloudShadowCookie(Varyings input) : SV_Target
         {
             float2 uv = input.positionCS.xy/_NinthAgeCloudCookieFrame.yz;
@@ -322,8 +346,10 @@ Shader "Ninth Age/Cloud"
                 CloudCookieSamples(layers[1],sunDirection),
                 CloudCookieSamples(layers[2],sunDirection));
             int3 counts = AllocateCloudSamples(desired,64,8);
-            // Cloud below this height casts no shadow: with weather on it is the camera's, so a peak above the clouds is in sun.
-            float shadowFloor = _NinthAgeCloudCookieCenter.w;
+            // Cloud below the ground this texel lands on casts no shadow on it, so peaks above the deck are in sun and the
+            // valleys under it are shaded. Without the height map, cloud below w (the camera's ground) is left out.
+            float shadowFloor = _NAGroundHeightRect.w >= 0.5 ?
+                NACookieGround(plane,sunDirection,_NinthAgeCloudCookieCenter.w) : _NinthAgeCloudCookieCenter.w;
             float tau = 0.0;
             [loop] for (int j=0;j<3;++j)
             {

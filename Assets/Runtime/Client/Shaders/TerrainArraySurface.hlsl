@@ -8,6 +8,7 @@
 // then left out, and the mesh shader calls NASampleArraySurface with its own world position and normal.
 
 #include "TerrainRules.hlsl"
+#include "Weather.hlsl"
 
 // Global, bound once.
 TEXTURE2D_ARRAY(_NATerrainAlbedoHeight);     // albedo RGB (sRGB), height A
@@ -782,6 +783,11 @@ void NinthAgeTerrainArrayFragment(
 #endif
 
     InitializeBakedGIData(input, inputData);
+    // Rain wets the ground and fills its hollows; under the low cloud the sky light is the deck's.
+    float4 wet = NAWeatherWet(inputData.positionWS, inputData.normalWS, 0.85, surface.albedo, surface.smoothness);
+    surface.albedo = (half3)wet.rgb;
+    surface.smoothness = (half)wet.a;
+    inputData.bakedGI *= (half)NAWeatherSkyLightScale(inputData.positionWS);
 
     half4 colour = UniversalFragmentPBR(
         inputData, surface.albedo, surface.metallic,

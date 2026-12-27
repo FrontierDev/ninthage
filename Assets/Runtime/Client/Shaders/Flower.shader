@@ -76,8 +76,12 @@ Shader "Ninth Age/Flower"
                 inputData.bakedGI = SampleSH(inputData.normalWS);
                 inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
                 inputData.shadowMask = half4(1.0h, 1.0h, 1.0h, 1.0h);
+                // Wet leaves and petals shine; under the low cloud the sky light is the deck's.
+                float4 wet = NAWeatherWet(input.positionWS, inputData.normalWS, 0.15, albedo, 0.15);
+                albedo = wet.rgb;
+                inputData.bakedGI *= (half)NAWeatherSkyLightScale(input.positionWS);
 
-                half4 colour = UniversalFragmentPBR(inputData, albedo, 0.0h, half3(0.0h, 0.0h, 0.0h), 0.15h,
+                half4 colour = UniversalFragmentPBR(inputData, albedo, 0.0h, half3(0.0h, 0.0h, 0.0h), (half)wet.a,
                     TreeLeafOcclusion(input.baked.r), half3(0.0h, 0.0h, 0.0h), 1.0h);
 
                 Light sun = GetMainLight(shadowCoord);

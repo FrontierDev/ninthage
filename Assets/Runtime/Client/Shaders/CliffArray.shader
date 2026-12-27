@@ -173,6 +173,11 @@ Shader "Ninth Age/Cliff Array"
             #endif
 
                 InitializeBakedGIData(input, inputData);
+                // Rain darkens and glosses the rock; under the low cloud the sky light is the deck's.
+                float4 wet = NAWeatherWet(input.positionWS, inputData.normalWS, 0.5, surface.albedo, surface.smoothness);
+                surface.albedo = (half3)wet.rgb;
+                surface.smoothness = (half)wet.a;
+                inputData.bakedGI *= (half)NAWeatherSkyLightScale(input.positionWS);
 
                 half4 colour = UniversalFragmentPBR(
                     inputData, surface.albedo, surface.metallic,

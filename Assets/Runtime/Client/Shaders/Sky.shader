@@ -35,6 +35,7 @@ Shader "Ninth Age/Sky"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Atmosphere.hlsl"
             #include "Weather.hlsl"
+            #include "NightSky.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _ZenithColor;
@@ -127,6 +128,8 @@ Shader "Ninth Age/Sky"
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
                 float3 d = normalize(input.direction);
+                // The angle one pixel spans, so the moons' edges and shooting stars stay a pixel wide at any resolution.
+                float pixelAngle = length(fwidth(d));
                 if (NAAtmosphereReady())
                 {
                     // Hillaire sky-view table, plus the sun disk dimmed by the air in front of it.
@@ -136,8 +139,10 @@ Shader "Ninth Age/Sky"
                                                dot(d, toSun));
                     float3 sunTransmittance = NASampleTransmittance(
                         NACameraRadius(_NAAtmosphereCamera.y), d.y);
+                    // At night the tables are lit by a moon, which the night sky draws as its broken body instead.
+                    sunDisk *= _NAMoonDirection.w > 0.5 ? 0.0 : 1.0;
                     float3 radiance = NASkyRadiance(d) + sunDisk * _SunDiskIntensity *
-                        _NAAtmosphereSun.rgb * sunTransmittance;
+                        _NAAtmosphereSun.rgb * sunTransmittance + NANightSky(d, pixelAngle);
                     return float4(NAWeatherSky(radiance, d, _WorldSpaceCameraPos), 1.0);
                 }
                 float y = d.y;
@@ -160,10 +165,13 @@ Shader "Ninth Age/Sky"
                     (_SunColor.rgb * disk * _SunDiskIntensity +
                      _SunGlowColor.rgb * glow * _SunGlowIntensity);
                 float blend = saturate(_ScatteringBlend);
+                // These older models know no twilight or night, so the time of day dims them and adds the night sky.
+                float daylight = NASkyDaylight();
+                float3 night = NANightSky(d, pixelAngle);
                 if (blend <= 0.0)
-                    return float4(NAWeatherSky(legacy, d, _WorldSpaceCameraPos), 1.0);
+                    return float4(NAWeatherSky(legacy * daylight + night, d, _WorldSpaceCameraPos), 1.0);
                 float3 atmosphere = AtmosphereRadiance(d, s, sky, disk, visibility);
-                return float4(NAWeatherSky(lerp(legacy, atmosphere, blend), d, _WorldSpaceCameraPos), 1.0);
+                return float4(NAWeatherSky(lerp(legacy, atmosphere, blend) * daylight + night, d, _WorldSpaceCameraPos), 1.0);
             }
             ENDHLSL
         }

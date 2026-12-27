@@ -3,10 +3,11 @@ Shader "Hidden/Ninth Age/Weather Particles"
     // Rain, snow and wind-blown particles (sand, dust, ash, leaves, pollen) round the camera, drawn by
     // WeatherParticles.cs with one procedural draw per kind: no mesh, no buffers, no CPU work per particle.
     // Every particle is a fixed point in a box of world space that wraps round the camera, so the camera moves
-    // through them; the box drifts with the wind and the fall speed.
+    // through them; the box drifts with the wind and the fall speed. Rain and snow stop on whatever is above the ground
+    // round the camera (roofs, canopies, rocks: the rain shelter map), and splashes land on it.
     Properties
     {
-        _NAParticleKind ("Kind (0 rain, 1 snow, 2 sand, 3 dust, 4 ash, 5 leaves, 6 pollen)", Float) = 0
+        _NAParticleKind ("Kind (0 rain, 1 snow, 2 sand, 3 dust, 4 ash, 5 leaves, 6 pollen, 7 splashes)", Float) = 0
         _NAParticleBox ("Box: half width m, height m, bottom below anchor m, density falloff with height", Vector) = (22, 30, 10, 0)
         _NAParticleAnchor ("Anchor: camera x, anchor height, camera z", Vector) = (0, 0, 0, 0)
         _NAParticleDrift ("Drift (m, wrapped to the box)", Vector) = (0, 0, 0, 0)
@@ -43,12 +44,17 @@ Shader "Hidden/Ninth Age/Weather Particles"
             #define KIND_ASH 4
             #define KIND_LEAVES 5
             #define KIND_POLLEN 6
+            #define KIND_SPLASH 7
 
             #define SHAPE_STREAK 0
             #define SHAPE_PUFF 1
             #define SHAPE_FLAKE 2
             #define SHAPE_LEAF 3
             #define SHAPE_EMBER 4
+            #define SHAPE_RIPPLE 5
+
+            #define SPLASH_SECONDS 0.2
+            #define NO_SHELTER -100000.0
 
             CBUFFER_START(UnityPerMaterial)
                 float _NAParticleKind;
@@ -60,6 +66,11 @@ Shader "Hidden/Ninth Age/Weather Particles"
                 float4 _NAParticleColor;
                 float4 _NAParticleFlutter;
             CBUFFER_END
+
+            // The rain shelter map (WeatherParticles.cs): the height where rain falling straight down first hits something,
+            // in cells round the camera. x, y the corner (world x, z), z cell size (m), w cells across (0 = none yet).
+            TEXTURE2D(_NARainShelter);
+            float4 _NARainShelterRect;
 
             struct Varyings
             {
@@ -85,6 +96,18 @@ Shader "Hidden/Ninth Age/Weather Particles"
                 return float4(h, a, b, c) * (1.0 / 4294967296.0);
             }
 
+            // Where rain falling down onto a place stops, or NO_SHELTER when nothing is in the way within the map.
+            float RainShelterHeight(float2 xz)
+            {
+                int cells = (int)_NARainShelterRect.w;
+                if (cells < 1)
+                    return NO_SHELTER;
+                int2 cell = (int2)floor((xz - _NARainShelterRect.xy) / _NARainShelterRect.z);
+                if (any(cell < 0) || any(cell >= cells))
+                    return NO_SHELTER;
+                return LOAD_TEXTURE2D_LOD(_NARainShelter, cell, 0).r;
+            }
+
             Varyings Vert(uint vertexID : SV_VertexID)
             {
                 Varyings o = (Varyings)0;
@@ -105,6 +128,19 @@ Shader "Hidden/Ninth Age/Weather Particles"
                 float3 p = boxMin + size * frac((seed.xyz * size + _NAParticleDrift.xyz - boxMin) / size);
                 float3 boxUnit = (p - boxMin) / size;
 
+                // A splash lands somewhere new on each short life, on what the rain hits there.
+                float splashAge = 0.0;
+                if (kind == KIND_SPLASH)
+                {
+                    float period = SPLASH_SECONDS * (2.5 + 2.0 * seed.w);
+                    float cycle = _Time.y / period + seed.z;
+                    splashAge = frac(cycle) * period;
+                    float4 spot = ParticleRandom(particle * 7919u + (uint)floor(cycle), 3u);
+                    p.xz = _NAParticleAnchor.xz + (spot.xy * 2.0 - 1.0) * _NAParticleBox.x;
+                    p.y = RainShelterHeight(p.xz) + 0.04;
+                    boxUnit = float3(0.5, 0.5, 0.5);
+                }
+
                 // Flakes, leaves and motes wander about their point; the wander is bounded, so it never builds up.
                 float time = _Time.y;
                 float phase = seed.w * 6.2831853;
@@ -114,11 +150,12 @@ Shader "Hidden/Ninth Age/Weather Particles"
 
                 // Shape and size.
                 int shape = SHAPE_STREAK;
-                if (kind == KIND_SNOW) shape = SHAPE_FLAKE;
+                if (kind == KIND_SPLASH) shape = SHAPE_RIPPLE;
+                else if (kind == KIND_SNOW) shape = SHAPE_FLAKE;
                 else if (kind == KIND_LEAVES) shape = SHAPE_LEAF;
                 else if (kind == KIND_POLLEN) shape = SHAPE_FLAKE;
                 else if (kind == KIND_ASH) shape = SHAPE_FLAKE;
-                if (kind != KIND_RAIN && look.x < _NAParticleSize.w) shape = SHAPE_PUFF;
+                if (kind != KIND_RAIN && kind != KIND_SPLASH && look.x < _NAParticleSize.w) shape = SHAPE_PUFF;
                 if (kind == KIND_ASH && look.x > 1.0 - _NAParticleColor.w) shape = SHAPE_EMBER;
                 float radius = lerp(_NAParticleSize.x, _NAParticleSize.y, look.y * look.y);
                 if (shape == SHAPE_PUFF) radius *= 220.0;
@@ -132,6 +169,15 @@ Shader "Hidden/Ninth Age/Weather Particles"
                 fade *= exp(-_NAParticleBox.w * boxUnit.y);
                 float distanceToEye = length(p - camera);
                 fade *= smoothstep(0.3, 1.2, distanceToEye);
+                // Rain and snow stop on roofs, canopies and rocks; a splash needs something to land on and lives briefly.
+                if (kind == KIND_RAIN || kind == KIND_SNOW)
+                    fade *= p.y > RainShelterHeight(p.xz) ? 1.0 : 0.0;
+                if (kind == KIND_SPLASH)
+                {
+                    fade = p.y > NO_SHELTER + 1.0 && splashAge < SPLASH_SECONDS ? 1.0 - splashAge / SPLASH_SECONDS : 0.0;
+                    fade *= 1.0 - smoothstep(0.6, 1.0, length(p.xz - _NAParticleAnchor.xz) / _NAParticleBox.x);
+                    radius = lerp(0.3, 1.0, splashAge / SPLASH_SECONDS) * _NAParticleSize.y;
+                }
 
                 // Light: the sky and cloud light the weather publishes, and the sun after the clouds.
                 float3 toEye = (camera - p) / max(distanceToEye, 1e-3);
@@ -141,7 +187,7 @@ Shader "Hidden/Ninth Age/Weather Particles"
                 float3 albedo = _NAParticleColor.rgb * lerp(0.8, 1.2, look.z);
                 float3 color;
                 float alpha = _NAParticleSize.z * fade;
-                if (kind == KIND_RAIN)
+                if (kind == KIND_RAIN || kind == KIND_SPLASH)
                 {
                     // Each drop bends the bright sky above it into the eye, so rain reads lighter than the dim land
                     // behind it, even in a storm; and it glints when it faces the sun.
@@ -187,6 +233,11 @@ Shader "Hidden/Ninth Age/Weather Particles"
                     alpha = min(alpha, 1.0);
                     positionCS.xy += across * (q.x * 0.5 * drawnPx) / screen * 2.0 * positionCS.w;
                 }
+                else if (shape == SHAPE_RIPPLE)
+                {
+                    // A ring spreading flat on the surface the drop hit.
+                    positionCS = TransformWorldToHClip(p + float3(q.x, 0.0, q.y) * radius);
+                }
                 else if (shape == SHAPE_LEAF)
                 {
                     // Leaves tumble about their own axis.
@@ -230,13 +281,18 @@ Shader "Hidden/Ninth Age/Weather Particles"
                     a = exp(-3.5 * dot(q, q));
                 else if (shape == SHAPE_LEAF)
                     a = 1.0 - smoothstep(0.85, 1.0, q.x * q.x + pow(abs(q.y), 1.4));
+                else if (shape == SHAPE_RIPPLE)
+                {
+                    float r = length(q);
+                    a = smoothstep(0.55, 0.8, r) * (1.0 - smoothstep(0.85, 1.0, r)) + 0.35 * (1.0 - smoothstep(0.0, 0.3, r));
+                }
                 else
                     a = 1.0 - smoothstep(0.35, 1.0, length(q));
 
                 // Fade where the particle meets the ground or a wall, so it never ends in a hard line.
                 float2 uv = i.positionCS.xy / _ScaledScreenParams.xy;
                 float sceneDepth = LinearEyeDepth(SampleSceneDepth(uv), _ZBufferParams);
-                a *= saturate((sceneDepth - i.eyeDepth) / (shape == SHAPE_PUFF ? 1.5 : 0.15));
+                a *= saturate((sceneDepth - i.eyeDepth) / (shape == SHAPE_PUFF ? 1.5 : shape == SHAPE_RIPPLE ? 0.03 : 0.15));
 
                 a *= i.alpha;
                 return float4(i.colorShape.rgb * a, a);

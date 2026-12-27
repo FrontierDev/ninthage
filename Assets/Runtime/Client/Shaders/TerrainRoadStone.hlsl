@@ -12,29 +12,39 @@
 #define NA_STONE_SOIL_AO 0.5         // occlusion where a stone meets the ground
 #define NA_STONE_HEWN 2.0            // what the rock of hewn cuts has added to its own number (HEWN in RoadCutting)
 #define NA_STONE_STREAM 4.0          // what the banks of streams have instead (STREAM in TerrainTileStreamBanks), plus how wet they are, 0..0.9
-#define NA_STONE_PEAT_FULL -0.45     // on those, above this many metres out of its cover the cover is bare peat,
-#define NA_STONE_PEAT_NONE -0.95     // and below this it is what grows on the land
+#define NA_STONE_PEAT_FULL -0.3      // on those, how far out of its cover bare peat is (PEAT there), at the edge of the turf,
+#define NA_STONE_PEAT_NONE -1.2      // and the turf where it meets the land (GROWN there)
 #define NA_STONE_PEAT float3(0.55, 0.46, 0.38)      // peat's colour as a share of the local earth's
+#define NA_STONE_MUD_LUMPS 0.07      // metres from the hollows of trodden mud to the top of its lumps
 #define NA_STONE_COVER_RAGGED 0.45    // metres by which the edge of what lies over it wanders,
 #define NA_STONE_COVER_EDGE 0.16      // and over which the rock comes out of it
 #define NA_STONE_STROKE 0.075        // metres between the furrows a mason's pick left in it,
 #define NA_STONE_STROKE_ROW 0.42     // and height of the rows they were cut in
 #define NA_STONE_STROKE_SLOPE 0.22   // how steep their sides are
 
-// The palette ids a stone needs: the local rock's Rock face (else Scree) material, and the earth of the road it lies in.
-uint2 NARoadStoneMaterials(float2 centreLocal, float centreY)
+// The palette ids a stone needs: the local rock's Rock face (else Scree) material, and the earth of the road it lies in. Of a
+// stream's bank (own as in NARoadStoneSurface), the region's Mud.
+uint2 NARoadStoneMaterials(float2 centreLocal, float centreY, float own)
 {
     float2 absoluteXZ = _NATileOrigin.xy + centreLocal;
     int2 cell = (int2)round((absoluteXZ - _NATileIDOrigin.xy) / _NATileIDOrigin.z);
     uint4 ids = NALoadTileIDs(cell);
+    uint soil = NA_RULE_MISSING;
+    if (own >= NA_STONE_STREAM - 0.5) soil = NARoadBiomeMaterial(ids.x, 7u);
     // A tile without roads has streams, but no road materials.
-    uint soil = _NATileRoadParams.w > 0.0 && _NATileRoadMaterials.x >= 0.0 ? (uint)_NATileRoadMaterials.x : NARoadBiomeMaterial(ids.x, 3u);
+    if (soil == NA_RULE_MISSING) soil = _NATileRoadParams.w > 0.0 && _NATileRoadMaterials.x >= 0.0 ? (uint)_NATileRoadMaterials.x : NARoadBiomeMaterial(ids.x, 3u);
     if (soil == NA_RULE_MISSING) soil = NARoadBiomeMaterial(ids.x, 7u);
     if (soil == NA_RULE_MISSING) soil = NARoadBiomeMaterial(ids.x, 6u);
     uint rock = NARuleStoneMaterial(float3(absoluteXZ.x, centreY, absoluteXZ.y), NADecodeRuleIDs(ids));
     if (rock == NA_RULE_MISSING) rock = soil;
     if (soil == NA_RULE_MISSING) soil = rock;
     return uint2(rock, soil);
+}
+
+// The lumps of trodden mud, 0..1.
+float NAStoneMud(float2 positionXZ)
+{
+    return 0.5 * NARoadNoise(positionXZ, 0.42, 1813u) + 0.32 * NARoadNoise(positionXZ, 0.16, 1814u) + 0.18 * NARoadNoise(positionXZ, 0.07, 1815u);
 }
 
 // The rock of a hewn cut, drawn by what draws the ground and the cliffs: the local rock where it is bare, and where earth and grass
@@ -146,7 +156,7 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
     float2 soilUV = (stream ? float2(dot(soilPlace, across), dot(soilPlace, up)) : soilPlace.xz) * soilProps.x;
     float3 soil = SAMPLE_TEXTURE2D_ARRAY(_NATerrainAlbedoHeight, sampler_NATerrainAlbedoHeight, soilUV, materials.y).rgb;
     float brightness = dot(soil, float3(0.299, 0.587, 0.114));
-    soil = lerp(soil, brightness * NA_ROAD_DUST, 0.35);
+    if (!stream) soil = lerp(soil, brightness * NA_ROAD_DUST, 0.35);
 
     NARoadPlace place;
     float green = 0.0, rubbed = 0.0;
@@ -172,16 +182,30 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
         {
             // Peat under the turf, crumbling and in faint layers.
             float crumbs = NARoadNoise(mark, 0.16, 1811u);
-            float peat = covered * NARuleSS(NA_STONE_PEAT_NONE, NA_STONE_PEAT_FULL, above + 0.35 * (crumbs - 0.5));
+            float edge = saturate((above - NA_STONE_PEAT_NONE) / (NA_STONE_PEAT_FULL - NA_STONE_PEAT_NONE));
+            float peat = covered * max(NARuleBrookMud(absoluteXZ, edge), NARuleSS(0.75, 0.95, edge + 0.2 * (crumbs - 0.5)));
             float layers = NARoadNoise(mark * float2(0.25, 1.0), 0.07, 1812u);
             albedo = lerp(albedo, soil * NA_STONE_PEAT * lerp(0.65, 1.35, 0.5 * crumbs + 0.5 * layers), peat);
             normal = normalize(lerp(normal, n, 0.7 * peat));
             smoothness = lerp(smoothness, 0.12, peat);
             occlusion *= 1.0 - 0.35 * peat * (1.0 - crumbs);
+            // On top it is trodden mud: lumps, and between them wet hollows.
+            float top = NARuleSS(0.6, 0.85, n.y), mud = peat * top * (1.0 - smoothstep(12.0, 30.0, distance(positionWS, GetCameraPositionWS())));
+            [branch]
+            if (mud > 0.0)
+            {
+                const float ACROSS = 0.03125;
+                float lumps = NAStoneMud(absoluteXZ);
+                float2 leans = float2(NAStoneMud(absoluteXZ + float2(ACROSS, 0.0)), NAStoneMud(absoluteXZ + float2(0.0, ACROSS))) - lumps;
+                float hollow = mud * NARuleSS(0.5, 0.36, lumps);
+                normal = normalize(lerp(normal - mud * NA_STONE_MUD_LUMPS / ACROSS * float3(leans.x, 0.0, leans.y), n, 0.8 * hollow));
+                albedo *= lerp(1.15, 0.5, hollow * (1.0 - 0.3 * crumbs)) * mud + 1.0 - mud;
+                smoothness = lerp(smoothness, 0.3, hollow);
+            }
             // Darker and shining near the water.
             float soaked = wet * max(1.0 - covered, peat);
             albedo *= 1.0 - 0.45 * soaked;
-            smoothness = lerp(smoothness, 0.72, 0.8 * soaked);
+            smoothness = lerp(smoothness, 0.72, 0.8 * soaked * (1.0 - peat * top));   // shine on its top glares
         }
     }
     else NARoadStoneWear(mark, own, low, green, rubbed, soil, albedo, smoothness);

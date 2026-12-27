@@ -133,6 +133,11 @@ Shader "Ninth Age/Rock"
                 inputData.bakedGI = SampleSH(surface.normalWS);
                 inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
                 inputData.shadowMask = half4(1.0h, 1.0h, 1.0h, 1.0h);
+                // Rain darkens and glosses it; under the low cloud the sky light is the deck's.
+                float4 wet = NAWeatherWet(input.positionWS, surface.normalWS, 0.45, surface.albedo, surface.smoothness);
+                surface.albedo = (half3)wet.rgb;
+                surface.smoothness = (half)wet.a;
+                inputData.bakedGI *= (half)NAWeatherSkyLightScale(input.positionWS);
 
                 half4 colour = UniversalFragmentPBR(inputData, surface.albedo, surface.metallic, half3(0.0h, 0.0h, 0.0h),
                     surface.smoothness, surface.occlusion, half3(0.0h, 0.0h, 0.0h), 1.0h);

@@ -16,8 +16,9 @@ namespace Game.Client.Rendering
         private const float BIOME_CHECK_SECONDS = 0.5f;
         private const float GALE_SPEED = 14f;   // m/s near the ground at wind strength 1
         private const int MAX_RAIN = 40000, MAX_SNOW = 20000;
-        // A region's temperature is its yearly mean, so only clearly cold regions get snow rather than rain.
-        private const float SNOW_BELOW_CELSIUS = -3f, BLOWN_SNOW_BELOW_CELSIUS = -3f, POLLEN_ABOVE_CELSIUS = 5f;
+        // Today's temperature: the region's yearly mean plus the season's swing.
+        private const float SNOW_BELOW_CELSIUS = 0.5f, BLOWN_SNOW_BELOW_CELSIUS = -2f, POLLEN_ABOVE_CELSIUS = 8f;
+        private const float LEAF_FALL_FROM = 0.6f, POLLEN_SEASON_FROM = 0.3f;
 
         // The shader's kinds.
         private const int KIND_RAIN = 0, KIND_SNOW = 1, KIND_SAND = 2, KIND_DUST = 3, KIND_ASH = 4, KIND_LEAVES = 5, KIND_POLLEN = 6;
@@ -114,10 +115,12 @@ namespace Game.Client.Rendering
 
         /// <summary>
         /// Draws this frame's rain or snow and blown particles round a camera, into that camera only: the one the weather
-        /// follows, which in the Editor may be the Scene view's.
+        /// follows, which in the Editor may be the Scene view's. seasonalCelsius is added to the region's yearly mean
+        /// temperature; autumn and bloom (0..1) say how far into the leaf fall and the flowering season the year is.
         /// </summary>
         public void Render(Camera camera, WeatherDriver weather, WeatherPrecipitation precipitation, WeatherParticulates choice,
-            in WeatherTuning tuning, Scene scene, float groundHeight, float deltaTime)
+            in WeatherTuning tuning, Scene scene, float groundHeight, float seasonalCelsius, float autumn, float bloom,
+            float deltaTime)
         {
             var position = camera.transform.position;
             if (Time.unscaledTime >= _nextBiomeCheck)
@@ -128,7 +131,7 @@ namespace Game.Client.Rendering
             }
             var known = _regionHeader != 0u;
             var cover = _regionHeader & 0xFFu;
-            var celsius = (int)((_regionHeader >> 8) & 0xFFu) - 128;
+            var celsius = (int)((_regionHeader >> 8) & 0xFFu) - 128 + Mathf.RoundToInt(seasonalCelsius);
             var wind = new Vector3(weather.WindTowards.x, 0f, weather.WindTowards.y) * (weather.Wind * GALE_SPEED);
 
             var snow = precipitation == WeatherPrecipitation.Snow ||
@@ -145,7 +148,7 @@ namespace Game.Client.Rendering
                         ref _fallingDrift, deltaTime);
             }
 
-            var kind = choice == WeatherParticulates.Auto ? AutoParticulates(known, cover, celsius) : choice;
+            var kind = choice == WeatherParticulates.Auto ? AutoParticulates(known, cover, celsius, autumn, bloom) : choice;
             var count = 0;
             if (TryGetLook(kind, out var blown))
             {
@@ -159,7 +162,7 @@ namespace Game.Client.Rendering
                         ref _blownDrift, deltaTime);
             }
 
-            var region = known ? $"region {celsius} °C, cover {cover}" : "no painted tile under the camera";
+            var region = known ? $"region {celsius} °C today, cover {cover}" : "no painted tile under the camera";
             Status = $"{(snow ? "Snow" : "Rain")} {drops} of {Mathf.RoundToInt(tuning.RainDensity * (snow ? MAX_SNOW : MAX_RAIN))} " +
                 $"(rain here {rain:0.00}); blown {kind} {count}; {region}.";
         }
@@ -170,7 +173,7 @@ namespace Game.Client.Rendering
             UnityEngine.Object.Destroy(_blownMaterial);
         }
 
-        private static WeatherParticulates AutoParticulates(bool known, uint cover, int celsius)
+        private static WeatherParticulates AutoParticulates(bool known, uint cover, int celsius, float autumn, float bloom)
         {
             if (!known)
                 return WeatherParticulates.None;
@@ -185,10 +188,15 @@ namespace Game.Client.Rendering
                 case COVER_GRAVEL:
                     return celsius < BLOWN_SNOW_BELOW_CELSIUS ? WeatherParticulates.Snow : WeatherParticulates.Dust;
                 case COVER_FOREST_FLOOR:
-                    return WeatherParticulates.Leaves;
+                    // Leaves fall in autumn; the rest of the year the woods only shed pollen while in flower.
+                    return celsius < BLOWN_SNOW_BELOW_CELSIUS ? WeatherParticulates.Snow
+                        : autumn > LEAF_FALL_FROM ? WeatherParticulates.Leaves
+                        : bloom > POLLEN_SEASON_FROM && celsius > POLLEN_ABOVE_CELSIUS ? WeatherParticulates.Pollen
+                        : WeatherParticulates.None;
                 case COVER_GRASS:
                     return celsius < BLOWN_SNOW_BELOW_CELSIUS ? WeatherParticulates.Snow
-                        : celsius > POLLEN_ABOVE_CELSIUS ? WeatherParticulates.Pollen : WeatherParticulates.None;
+                        : bloom > POLLEN_SEASON_FROM && celsius > POLLEN_ABOVE_CELSIUS ? WeatherParticulates.Pollen
+                        : WeatherParticulates.None;
                 default:
                     return WeatherParticulates.None;   // mud: nothing dry to blow
             }

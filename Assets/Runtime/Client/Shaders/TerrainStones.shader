@@ -162,6 +162,11 @@ Shader "Ninth Age/Terrain Stones"
                 inputData.bakedGI = SampleSH(normal);
                 inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
                 inputData.shadowMask = half4(1.0h, 1.0h, 1.0h, 1.0h);
+                // Rain darkens and glosses the stones; under the low cloud the sky light is the deck's.
+                float4 wet = NAWeatherWet(input.positionWS, normal, 0.5, albedo, smoothness);
+                albedo = wet.rgb;
+                smoothness = wet.a;
+                inputData.bakedGI *= (half)NAWeatherSkyLightScale(input.positionWS);
 
                 half4 colour = UniversalFragmentPBR(inputData, (half3)albedo, (half)props.z, half3(0.0h, 0.0h, 0.0h),
                     (half)smoothness, (half)occlusion, half3(0.0h, 0.0h, 0.0h), 1.0h);

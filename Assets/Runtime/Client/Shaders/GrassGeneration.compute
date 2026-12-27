@@ -15,6 +15,8 @@ float4 _NAWorldOffset;   // the floating origin, set by the renderer
 Texture2D<float4> _Heightmap;
 Texture2D<float4> _NATileCover;     // Auto-Paint cover map: R grass density, A share of tall sedge, one texel per metre from the tile corner
 Texture2D<float4> _Holes;
+Texture2D<float4> _NATileTurf;      // where the turf of streams' banks lies over the ground (TerrainTileStreamBanks.Turf): R how far, 1 = GRASS_TURF_LIFT; G how close to its edge, or where R is 0: 1 nothing grows, 0.5 beside a stone
+float _NATileTurfSide;              // its texels along a side, or 0 for none
 SamplerState sampler_linear_clamp;
 #include "TerrainRoad.hlsl"         // NARoadPlants, so that nothing grows on a road
 AppendStructuredBuffer<GrassBlade> _Blades;
@@ -32,6 +34,11 @@ float4 _GrassWind;          // XZ direction, strength 0..1, seconds
 
 #define SEDGE_HEIGHT 1.9        // times the height of grass
 #define SEDGE_WIDTH 1.25
+#define GRASS_TURF_LIFT 1.5     // metres (TURF_LIFT in TerrainTileStreamBanks)
+#define GRASS_TURF_LAND 1.75    // metres from the edge of a stream in which the land that a blade belongs to is found
+#define GRASS_TURF_STEP 0.4     // metres to either side over which its slope is measured
+#define GRASS_MUD_SHARE 0.35    // share of the blades that grow in the mud there,
+#define GRASS_MUD_HEIGHT 0.65   // and how much shorter they are
 #define GRASS_TUFT 0.42         // metres between tufts
 #define GRASS_WIDEN 1.4         // how much wider the last blades are, for the ones that are gone
 #define GRASS_MIN_PIXELS 1.3    // blades are never drawn thinner than this, or they flicker
@@ -73,6 +80,38 @@ float GrassGroundHeight(float2 localXZ, float2 dimensions)
 {
     float4 packed = _Heightmap.SampleLevel(sampler_linear_clamp, TexelCentredUV(localXZ / _TerrainSize.xz, dimensions), 0);
     return saturate(UnpackHeightmap(packed) * (65535.0 / 32766.0)) * _TerrainSize.y;
+}
+
+// The turf over the ground at a terrain-local position: metres above it (x), and how close to its edge (y). Between texels only
+// those that have turf count, so that it does not sink at its edge. x is 0 where there is none (y is then 0.5 beside a stone), and below 0 where nothing grows.
+float2 GrassTurfAt(float2 localXZ)
+{
+    if (_NATileTurfSide < 1.0) return 0.0;
+    float2 t = localXZ / _TerrainSize.xz * _NATileTurfSide;
+    float2 nearest = _NATileTurf.Load(int3(min(t, _NATileTurfSide - 1.0), 0)).rg;
+    if (nearest.x <= 0.0) return nearest.y > 0.75 ? float2(-1.0, 1.0) : float2(0.0, nearest.y);
+    int2 corner = (int2)floor(t - 0.5);
+    float2 f = t - 0.5 - corner;
+    float3 sum = 0.0;
+    [unroll]
+    for (int k = 0; k < 4; k++)
+    {
+        int2 o = int2(k & 1, k >> 1);
+        float2 turf = _NATileTurf.Load(int3(clamp(corner + o, 0, (int)_NATileTurfSide - 1), 0)).rg;
+        float w = turf.x > 0.0 ? (o.x ? f.x : 1.0 - f.x) * (o.y ? f.y : 1.0 - f.y) : 0.0;
+        sum += w * float3(turf, 1.0);
+    }
+    return sum.xy / max(sum.z, 1e-4) * float2(GRASS_TURF_LIFT, 1.0);
+}
+
+// How steeply that turf rises along an offset, from its height at a place on it.
+float GrassTurfSlope(float2 localXZ, float2 offset, float height, float2 dimensions)
+{
+    float2 before = localXZ - offset, after = localXZ + offset;
+    float2 lift = float2(GrassTurfAt(before).x, GrassTurfAt(after).x);
+    float from = lift.x > 0.0 ? GrassGroundHeight(before, dimensions) + lift.x : height;
+    float to = lift.y > 0.0 ? GrassGroundHeight(after, dimensions) + lift.y : height;
+    return (to - from) / (max((lift.x > 0.0 ? 1.0 : 0.0) + (lift.y > 0.0 ? 1.0 : 0.0), 1.0) * (offset.x + offset.y));
 }
 
 // Grass density (x) and share of tall sedge (y) at a terrain-local position, bilinear between cover texels. Texel (i, j) sits at terrain-local metre (i, j).
@@ -155,7 +194,10 @@ void GenerateGrass(uint3 id : SV_DispatchThreadID)
     uint heightWidth, heightHeight;
     _Heightmap.GetDimensions(heightWidth, heightHeight);
     float2 dimensions = float2(heightWidth, heightHeight);
-    float ground = GrassGroundHeight(localXZ, dimensions);
+    float2 turf = GrassTurfAt(localXZ);
+    if (turf.x < 0.0)
+        return;
+    float ground = GrassGroundHeight(localXZ, dimensions) + turf.x;
     float3 root = float3(localXZ.x, ground - _GrassGeneration.w, localXZ.y);
     float3 rootWS = root + _TerrainOrigin.xyz;
     float3 toCamera = _CameraPosition.xyz - rootWS;
@@ -174,10 +216,30 @@ void GenerateGrass(uint3 id : SV_DispatchThreadID)
         return;
 
     float2 density = GrassDensityAt(localXZ);
+    float2 absoluteXZ = localXZ + _TerrainOrigin.xz + _NAWorldOffset.xz;
+    float mud = 0.0;
+    float2 land = 0.0;
+    [branch]
+    if (any(turf > 0.0) || (_NATileTurfSide >= 1.0 && density.x < 0.95))
+    {
+        // Among a stream's stones, peat and mud a blade takes its colour from the land it belongs to.
+        float2 east = GrassDensityAt(localXZ + float2(GRASS_TURF_LAND, 0.0)), west = GrassDensityAt(localXZ - float2(GRASS_TURF_LAND, 0.0));
+        float2 north = GrassDensityAt(localXZ + float2(0.0, GRASS_TURF_LAND)), south = GrassDensityAt(localXZ - float2(0.0, GRASS_TURF_LAND));
+        land = float2(east.x - west.x, north.x - south.x);
+        if (turf.x > 0.0)
+        {
+            // What grows on this turf is what grows on that land too, not in the bed that lies under it.
+            density = max(density, max(max(east, west), max(north, south)));
+            mud = NARuleBrookMud(absoluteXZ, turf.y);
+            density.x *= lerp(1.0, GRASS_MUD_SHARE, mud);
+        }
+        // With land all round it, it looks past the stone that may stand before it.
+        if (dot(land, land) < 0.01)
+            land = float2(-toCamera.z, toCamera.x) * (GrassRandom(seed, 12u) < 0.5 ? -1.0 : 1.0);
+    }
     float keep = GrassRandom(seed, 3u);
     if (keep >= density.x)
         return;
-    float2 absoluteXZ = localXZ + _TerrainOrigin.xz + _NAWorldOffset.xz;
     float2 road = NARoadPlants(absoluteXZ);
     if (keep >= density.x * road.x)
         return;
@@ -191,7 +253,14 @@ void GenerateGrass(uint3 id : SV_DispatchThreadID)
         return;
 
     float2 step = _TerrainSize.xz / (dimensions - 1.0);
-    float2 slope = float2(GrassGroundHeight(localXZ + float2(step.x, 0.0), dimensions) - GrassGroundHeight(localXZ - float2(step.x, 0.0), dimensions),
+    float2 slope;
+    [branch]
+    if (turf.x > 0.0)
+    {
+        // From the turf to either side; past its edge there is nothing to measure.
+        slope = float2(GrassTurfSlope(localXZ, float2(GRASS_TURF_STEP, 0.0), ground, dimensions), GrassTurfSlope(localXZ, float2(0.0, GRASS_TURF_STEP), ground, dimensions));
+    }
+    else slope = float2(GrassGroundHeight(localXZ + float2(step.x, 0.0), dimensions) - GrassGroundHeight(localXZ - float2(step.x, 0.0), dimensions),
         GrassGroundHeight(localXZ + float2(0.0, step.y), dimensions) - GrassGroundHeight(localXZ - float2(0.0, step.y), dimensions)) / (2.0 * step);
     float3 groundNormal = normalize(float3(-slope.x, 1.0, -slope.y));
 
@@ -204,7 +273,7 @@ void GenerateGrass(uint3 id : SV_DispatchThreadID)
         * lerp(1.0, lerp(0.65, 1.4, GrassRandom(tuftSeed, 3u)), tufting)
         * lerp(1.0, lerp(0.45, 1.6, NARuleSS(0.25, 0.75, swell)), _GrassShape.w)
         * lerp(0.6, 1.0, density.x)   // grass gets shorter where it thins out
-        * lerp(1.0, SEDGE_HEIGHT, density.y) * road.y * grown;
+        * lerp(1.0, SEDGE_HEIGHT, density.y) * road.y * grown * lerp(1.0, GRASS_MUD_HEIGHT, mud);
 
     float angle = GrassRandom(seed, 4u) * TWO_PI;
     float2 facing;
@@ -236,6 +305,6 @@ void GenerateGrass(uint3 id : SV_DispatchThreadID)
     blade.widthTint = GrassPack(float2(width, 0.4 * GrassRandom(tuftSeed, 4u) + 0.25 * GrassRandom(seed, 11u) + 0.35 * NARuleSS(0.25, 0.75, swell)));
     blade.right = GrassPack(right);
     blade.bend = GrassPack(bend);
-    blade.groundGust = GrassPackGround(groundNormal.xz, gust * saturate(strength * 2.0));
+    blade.groundGust = GrassPackGround(groundNormal.xz, gust * saturate(strength * 2.0), land);
     _Blades.Append(blade);
 }

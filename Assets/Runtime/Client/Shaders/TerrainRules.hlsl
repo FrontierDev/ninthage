@@ -91,6 +91,8 @@ static const float NA_RULE_STONE_COVER[NA_RULE_SLOTS] = { 0.0, 1.0, 0.008, 0.35,
 #define NA_RULE_MARSH_DAMP_NONE 0.55         // metres above the water where marsh ground is only damp
 #define NA_RULE_MARSH_SEDGE_FROM -0.3        // metres above the water where sedge and reeds start: they stand in the edges of pools
 #define NA_RULE_MARSH_SEDGE_FULL 0.0
+#define NA_RULE_BROOK_MUD_FROM 0.48          // noise 0..1 from which mud shows through the grass beside it, at the edge of its bank
+#define NA_RULE_BROOK_MUD_SPARSE 0.18        // and how much more it takes far from the edge
 #define NA_RULE_BROOK_RUSHES 1.9             // metres, about, from one clump of rushes beside it to the next
 #define NA_RULE_SHORE_COVERS 0xE8u           // the Dirt, Sand, Gravel and Mud slots
 
@@ -224,6 +226,15 @@ float2 NARuleBorderJitter(float2 positionXZ)
 float NARuleShoreRagged(float2 positionXZ)
 {
     return 0.65 * NARuleValueNoise(positionXZ / 6.0, 411u) + 0.35 * NARuleValueNoise(positionXZ / 1.7, 412u) - 0.5;
+}
+
+// How muddy the turf beside an upland stream is, 0..1: patches that lie closer the closer to the edge of its bank they are (near 0..1).
+// The ground, the banks and the grass on them share it.
+float NARuleBrookMud(float2 positionXZ, float near)
+{
+    float patches = 0.5 * NARuleValueNoise(positionXZ / 1.7, 417u) + 0.32 * NARuleValueNoise(positionXZ / 0.55, 418u) + 0.18 * NARuleValueNoise(positionXZ / 0.17, 419u);
+    float from = NA_RULE_BROOK_MUD_FROM + NA_RULE_BROOK_MUD_SPARSE * (1.0 - near) - 0.22 * near * near;
+    return NARuleSS(from - 0.07, from + 0.07, patches);
 }
 
 // How wet the ground is: 0 dry .. 0.5 wet at the waterline .. 1 under water. Stored in the weights map's alpha.
@@ -369,6 +380,10 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
             shoreGround *= 1.0 - f.shoreBedrock;
             shoreEarth *= 1.0 - f.shoreBedrock;
             scree = max(scree, f.shoreBedrock * under * (1.0 - rock));
+            // Beside it mud shows through the grass, on from that on its banks.
+            float muddy = (1.0 - under) * reach * NARuleBrookMud(positionWS.xz, 0.25 * (1.0 - NARuleSS(0.3, 1.0, f.shoreEdge)));
+            shoreGround = lerp(shoreGround, muddy, f.shoreBedrock);
+            shoreMud = lerp(shoreMud, 1.0, f.shoreBedrock);
         }
     }
     float soil = saturate(1.0 - rock - scree - shoreFallen);

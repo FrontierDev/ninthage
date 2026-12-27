@@ -63,8 +63,12 @@ Shader "Ninth Age/Tree Bark"
                 inputData.bakedGI = SampleSH(inputData.normalWS);
                 inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
                 inputData.shadowMask = half4(1.0h, 1.0h, 1.0h, 1.0h);
+                // Rain darkens and glosses the bark; under the low cloud the sky light is the deck's.
+                float4 wet = NAWeatherWet(input.positionWS, inputData.normalWS, 0.7, albedo, 0.12);
+                albedo = wet.rgb;
+                inputData.bakedGI *= (half)NAWeatherSkyLightScale(input.positionWS);
 
-                half4 colour = UniversalFragmentPBR(inputData, albedo, 0.0h, half3(0.0h, 0.0h, 0.0h), 0.12h,
+                half4 colour = UniversalFragmentPBR(inputData, albedo, 0.0h, half3(0.0h, 0.0h, 0.0h), (half)wet.a,
                     bark.a * input.baked.r, half3(0.0h, 0.0h, 0.0h), 1.0h);
                 colour.rgb += TreeBarkGlow(bark.r, _GlowColor.rgb, _GlowStrength, input.fogHash.y, _Time.y);
                 colour.rgb = MixFog(colour.rgb, input.fogHash.x);

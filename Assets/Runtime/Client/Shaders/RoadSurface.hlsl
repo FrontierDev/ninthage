@@ -10,6 +10,7 @@
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+#include "Weather.hlsl"
 
 CBUFFER_START(UnityPerMaterial)
     half4 _FlagstoneColor;
@@ -209,15 +210,17 @@ half4 RoadFragmentLit(RoadVaryings input)
     inputData.shadowCoord = TransformWorldToShadowCoord(input.positionWS);
     inputData.fogCoord = InitializeInputDataFog(float4(input.positionWS, 1.0), 0.0);
     inputData.vertexLighting = half3(0, 0, 0);
-    inputData.bakedGI = SampleSH(surface.normalWS);
+    // Rain wets the road and fills its ruts; under the low cloud the sky light is the deck's.
+    inputData.bakedGI = SampleSH(surface.normalWS) * (half)NAWeatherSkyLightScale(input.positionWS);
     inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
     inputData.shadowMask = half4(1, 1, 1, 1);
+    float4 wet = NAWeatherWet(input.positionWS, surface.normalWS, 0.7, surface.albedo, surface.smoothness);
 
     SurfaceData surfaceData = (SurfaceData)0;
-    surfaceData.albedo = surface.albedo;
+    surfaceData.albedo = (half3)wet.rgb;
     surfaceData.metallic = 0.0h;
     surfaceData.specular = half3(0, 0, 0);
-    surfaceData.smoothness = surface.smoothness;
+    surfaceData.smoothness = (half)wet.a;
     surfaceData.occlusion = (half)lerp(0.75, 1.0, saturate(1.0 - input.color.g * 0.6 - input.color.r * 0.3));
     surfaceData.emission = half3(0, 0, 0);
     surfaceData.alpha = 1.0h;

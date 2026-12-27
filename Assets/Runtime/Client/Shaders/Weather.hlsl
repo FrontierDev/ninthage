@@ -21,6 +21,14 @@ float4 _NAWeatherSky;
 float4 _NAWeatherFlash;
 // xyz where the lightning is (world, m); w unused.
 float4 _NAWeatherFlashPosition;
+// x rain 0..1, y how wet surfaces are 0..1, z lightning flash 0..1, w wind strength 0..1.
+float4 _NAWeather;
+// The low cloud deck for the sky light under and over it: x base (m), y top (m), z sky light scale below the deck and
+// w above it, both against the light the scene ambient was set for (the camera's). Zero until weather sets it.
+float4 _NAWeatherDeck;
+// Distant rain falling from the cloud in shafts: x extinction per metre in a shaft, y the raining cloud's base (m),
+// z shaft size (m), w 1 while it rains.
+float4 _NAWeatherRainShafts;
 // Each cloud deck's wind offset: xy offset (m) at time z (seconds, Time.time), w 1 once weather sets it.
 float4 _NACloudWind0;
 float4 _NACloudWind1;
@@ -90,6 +98,81 @@ float NAWeatherFogSkyDepth(float3 origin, float3 direction)
     return min(30.0, max(_NAWeatherFog.x, 0.0) * column / up);
 }
 
+float NAWeatherHash(float2 p)
+{
+    float3 q = frac(float3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return frac((q.x + q.y) * q.z);
+}
+
+float NAWeatherValueNoise(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(NAWeatherHash(i), NAWeatherHash(i + float2(1.0, 0.0)), f.x),
+                lerp(NAWeatherHash(i + float2(0.0, 1.0)), NAWeatherHash(i + float2(1.0, 1.0)), f.x), f.y);
+}
+
+// The optical depth of distant rain shafts between two points: rain falling in broken curtains below the raining cloud,
+// drifting with the low deck. The nearest 150 m are left to the rain particles.
+float NAWeatherRainShaftDepth(float3 origin, float3 target)
+{
+    if (_NAWeatherRainShafts.w < 0.5 || _NAWeatherRainShafts.x <= 0.0)
+        return 0.0;
+    float3 delta = target - origin;
+    float distanceWS = length(delta);
+    const float start = 150.0;
+    float end = min(distanceWS, 9000.0);
+    if (end <= start)
+        return 0.0;
+    float3 direction = delta / distanceWS;
+    float stepLength = (end - start) / 8.0;
+    float cell = max(_NAWeatherRainShafts.z, 100.0);
+    float tau = 0.0;
+    [unroll] for (int i = 0; i < 8; i++)
+    {
+        float3 p = origin + direction * (start + (i + 0.5) * stepLength);
+        if (p.y > _NAWeatherRainShafts.y)
+            continue;
+        float2 q = (p.xz - _NACloudWind0.xy) / cell;
+        float n = 0.65 * NAWeatherValueNoise(q) + 0.35 * NAWeatherValueNoise(q * 2.7 + 17.0);
+        // Curtains thin out towards the cloud base as the rain falls from it.
+        float underCloud = saturate((_NAWeatherRainShafts.y - p.y) / 150.0);
+        tau += smoothstep(0.42, 0.72, n) * underCloud * stepLength;
+    }
+    return min(tau * _NAWeatherRainShafts.x, 20.0);
+}
+
+// Rain on a lit surface, just before lighting: returns its albedo (rgb) and smoothness (a) when wet. Rain darkens and
+// glosses it, most on faces turned to the sky, and pools on flat, porous ground. porosity: 0 sealed .. 1 soil.
+float4 NAWeatherWet(float3 positionWS, float3 normalWS, float porosity, float3 albedo, float smoothness)
+{
+    float wet = NAWeatherActive() ? saturate(_NAWeather.y) * lerp(0.55, 1.0, saturate(normalWS.y)) : 0.0;
+    if (wet <= 0.001)
+        return float4(albedo, smoothness);
+    // Water fills the pores: porous surfaces darken most; every wet surface takes a film of water's gloss.
+    albedo *= lerp(1.0, 1.0 - 0.45 * porosity, wet);
+    smoothness = lerp(smoothness, max(smoothness, 0.82), wet);
+    // Puddles where the ground is flat, in hollows of a slow noise, once it has been raining a while.
+    float flat = smoothstep(0.96, 0.995, normalWS.y);
+    float hollow = NAWeatherValueNoise(positionWS.xz * 0.35) * 0.7 + NAWeatherValueNoise(positionWS.xz * 1.3) * 0.3;
+    float puddle = flat * porosity * smoothstep(0.62, 0.7, hollow + 0.25 * (wet - 1.0)) * saturate(wet * 1.5 - 0.3);
+    albedo *= 1.0 - 0.35 * puddle;
+    smoothness = lerp(smoothness, 0.96, puddle);
+    return float4(albedo, smoothness);
+}
+
+// The scale for a surface's sky light (baked GI) at its height: under the low cloud deck dimmed to what the deck lets
+// through, above it raised, against the light the scene ambient was set for at the camera. 1 without weather.
+float NAWeatherSkyLightScale(float3 positionWS)
+{
+    if (!NAWeatherActive() || _NAWeatherDeck.y <= _NAWeatherDeck.x)
+        return 1.0;
+    float above = saturate((positionWS.y - _NAWeatherDeck.x) / (_NAWeatherDeck.y - _NAWeatherDeck.x));
+    return lerp(max(_NAWeatherDeck.z, 0.0), max(_NAWeatherDeck.w, 0.0), above);
+}
+
 // Weather's look on the sky: dimmed and greyed under cloud, hidden by fog, lit by lightning.
 float3 NAWeatherSky(float3 radiance, float3 direction, float3 cameraWS)
 {
@@ -101,7 +184,10 @@ float3 NAWeatherSky(float3 radiance, float3 direction, float3 cameraWS)
     float flashCos = dot(direction, toFlash * rsqrt(max(dot(toFlash, toFlash), 1.0)));
     radiance += _NAWeatherFlash.rgb * (0.02 + 0.1 * pow(saturate(0.5 + 0.5 * flashCos), 6.0));
     float transmittance = exp(-NAWeatherFogSkyDepth(cameraWS, direction));
-    return radiance * transmittance + NAWeatherFogRadiance(direction) * (1.0 - transmittance);
+    radiance = radiance * transmittance + NAWeatherFogRadiance(direction) * (1.0 - transmittance);
+    // Rain shafts hang in front of the low sky.
+    float rain = exp(-NAWeatherRainShaftDepth(cameraWS, cameraWS + direction * 9000.0));
+    return radiance * rain + NAWeatherFogRadiance(direction) * (0.7 * (1.0 - rain));
 }
 
 // Lightning light that a cloud sends back from a point inside it.

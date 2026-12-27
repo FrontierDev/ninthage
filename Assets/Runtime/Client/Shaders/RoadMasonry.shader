@@ -93,7 +93,7 @@ Shader "Ninth Age/Masonry"
                 output.stones = input.stones;
                 output.soils = input.soils;
                 // One rock for the whole bridge: that at its middle, at the height of the water.
-                output.materials = NARoadStoneMaterials(input.middle, output.positionWS.y - input.soils.y);
+                output.materials = NARoadStoneMaterials(input.middle, output.positionWS.y - input.soils.y, 0.0);
                 output.fogFactor = ComputeFogFactor(output.positionCS.z);
                 return output;
             }
