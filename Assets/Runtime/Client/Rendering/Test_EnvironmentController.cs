@@ -297,6 +297,11 @@ namespace Game.Client.Rendering
         private SkyReflection _skyReflection;
         private Vector3 _keyDirection = Vector3.up;
         private float _keyMoonShare = 1f;
+        // The clear-sky light on open level ground right now (key light on the ground plus the sky's ambient), and
+        // what it will be at full night: the twilight exposure floor keeps dusk and dawn from looking darker than night.
+        private float _groundLightNow = 1f;
+        private float _groundLightNight = 1f;
+        private float _gradeStops = float.NaN;
         private float _fogFloor = float.NaN, _nextFogFloor, _nextWeatherStatus;
         private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float,
             float, float, float, float, float) _lastSky;
@@ -686,7 +691,6 @@ namespace Game.Client.Rendering
             return new Vector3(tint.r * transmittance.x, tint.g * transmittance.y, tint.b * transmittance.z) * intensity;
         }
 
-        // Raises the exposure and cools and calms the colour as night falls (the night grade volume).
         // Sun shafts and rays follow the key light only while it is the sun or a moon, never the night sky's fill light, which
         // comes from everywhere and casts no beams. Lightning flashes are too brief to trace.
         private void PublishSunShafts()
@@ -701,6 +705,34 @@ namespace Game.Client.Rendering
                 : Vector4.zero);
         }
 
+        // The light on open level ground under a clear sky, now and at full night tonight: the key light (already dimmed
+        // by the air) times how high it stands, plus the sky's ambient (the authored sky colour as daylight leaves it,
+        // and the night's own). Weather and clouds are left out on purpose: they change both alike, and the night grade
+        // already adapts to them.
+        private void MeasureGroundLight(float keyUp, Vector3 keyLight, float scatteringBlend,
+            float rayleighStrength, float mieStrength)
+        {
+            var luminance = new Vector3(0.2126f, 0.7152f, 0.0722f);
+            var dayAmbient = ToLinearRgb(_ambientSkyColor) *
+                ((0.25f + 0.75f * Mathf.Sqrt(Mathf.Clamp01(_sky.SunDirection.y))) * _sky.SkyLight);
+            var ambientNow = Vector3.Dot(dayAmbient + NightAmbient(), luminance);
+            _groundLightNow = Vector3.Dot(keyLight, luminance) * Mathf.Max(keyUp, 0f) + ambientNow;
+
+            NightKey(out var nightDirection, out var nightColor, out var nightIntensity, out _);
+            var nightElevation = Mathf.Asin(Mathf.Clamp(nightDirection.y, -1f, 1f)) * Mathf.Rad2Deg;
+            var nightKey = AttenuatedKey(nightColor, nightIntensity, nightElevation, scatteringBlend,
+                rayleighStrength, mieStrength);
+            var dark = Mathf.Max(1f - _sky.SkyLight, 1e-4f);
+            _groundLightNight = Vector3.Dot(nightKey, luminance) * Mathf.Max(nightDirection.y, 0f) +
+                Vector3.Dot(NightAmbient(), luminance) / dark;
+        }
+
+        // Raises the exposure and cools and calms the colour as night falls (the night grade volume).
+        // Exposure: the larger of the night's (Night Exposure, plus adapting to dark weather, as night falls) and the
+        // twilight floor. Around sunset the sun's light has gone before the night's exposure has risen, so the land
+        // would dip darker than the night that follows; the floor raises the exposure just enough that clear-sky
+        // ground is never darker than it will be at full night, the way the eye adapts. It is zero by day and equals
+        // Night Exposure at full night, so day and night look as before. Eased over about a second.
         private void ApplyNightGrade()
         {
             if (_nightGrade == null)
@@ -711,7 +743,16 @@ namespace Game.Client.Rendering
             // stormy night is darker than a clear one but never black. By day the weather's darkening stays whole.
             var weatherLight = _weatherDriver != null ? Mathf.Clamp(_weatherDriver.Current.LightScale, 0.02f, 1f) : 1f;
             var adapt = (1f - NIGHT_WEATHER_DARKENING) * -Mathf.Log(weatherLight, 2f);
-            _nightGrade.Apply(night, _nightExposure + adapt, _nightDesaturation, _nightCoolness);
+            var stops = (_nightExposure + adapt) * night;
+            if (_driveTimeOfDay && _groundLightNow > 1e-6f && _groundLightNight > 1e-6f)
+            {
+                var floor = Mathf.Log(_groundLightNight / _groundLightNow, 2f) + _nightExposure;
+                stops = Mathf.Max(stops, Mathf.Clamp(floor, 0f, _nightExposure));
+            }
+            _gradeStops = float.IsNaN(_gradeStops) || !Application.isPlaying
+                ? stops
+                : Mathf.Lerp(_gradeStops, stops, 1f - Mathf.Exp(-3f * Time.deltaTime));
+            _nightGrade.Apply(night, _gradeStops, _nightDesaturation, _nightCoolness);
         }
 
         // Tells the sky shader about the night: the two moons, the aurora, shooting stars and how much daylight is left.
@@ -827,6 +868,9 @@ namespace Game.Client.Rendering
                 azimuthDegrees = Mathf.Repeat(Mathf.Atan2(key.x, key.z) * Mathf.Rad2Deg, 360f);
             }
             _moonIsLight = _driveTimeOfDay && keyMoonShare < 0.5f;
+            if (_driveTimeOfDay)
+                MeasureGroundLight(Mathf.Sin(elevationDegrees * Mathf.Deg2Rad), keyLight, scatteringBlend,
+                    rayleighStrength, mieStrength);
             var mieAnisotropy = EffectiveMieAnisotropy();
             var atmosphereExposure = EffectiveAtmosphereExposure();
             var weatherOn = _weatherDriver != null;
@@ -1573,6 +1617,7 @@ namespace Game.Client.Rendering
             Shader.SetGlobalVector(NIGHT_GLOW_ID, Vector4.zero);
             Shader.SetGlobalVector(SUN_SHAFTS_ID, Vector4.zero);
             Shader.SetGlobalVector(SUN_RAYS_ID, Vector4.zero);
+            _gradeStops = float.NaN;
             _lastAmbientLightScale = _lastAmbientFlash = float.NaN;
             _lastCloudShadowMode = null;
             _spatialCloudShadowsActive = false;

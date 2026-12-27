@@ -79,8 +79,9 @@ namespace Game.Client.Rendering
         }
 
         /// <summary>
-        /// night 0 (day, the scene's own grade) .. 1 (full night). exposureStops is added to the post exposure,
-        /// desaturation taken from the saturation and coolness from the white balance temperature, all in full night.
+        /// night 0 (day, the scene's own grade) .. 1 (full night). exposureStops is added to the post exposure as it is
+        /// (the caller decides how it follows the night, see the controller's twilight floor); desaturation is taken from
+        /// the saturation and coolness from the white balance temperature, both in full night and scaled by night.
         /// </summary>
         public void Apply(float night, float exposureStops, float desaturation, float coolness)
         {
@@ -92,7 +93,7 @@ namespace Game.Client.Rendering
             _lastExposure = exposureStops;
             _lastDesaturation = desaturation;
             _lastCoolness = coolness;
-            _color.postExposure.value = _basePostExposure + exposureStops * night;
+            _color.postExposure.value = _basePostExposure + exposureStops;
             _color.saturation.value = Mathf.Clamp(_baseSaturation - desaturation * night, -100f, 100f);
             _color.colorFilter.value = Color.Lerp(_baseColorFilter, _baseColorFilter * NIGHT_FILTER, night);
             _balance.temperature.value = Mathf.Clamp(_baseTemperature - coolness * night, -100f, 100f);
