@@ -15,6 +15,7 @@
 #define NA_STONE_PEAT_FULL -0.3      // on those, how far out of its cover bare peat is (PEAT there), at the edge of the turf,
 #define NA_STONE_PEAT_NONE -1.2      // and the turf where it meets the land (GROWN there)
 #define NA_STONE_PEAT float3(0.55, 0.46, 0.38)      // peat's colour as a share of the local earth's
+#define NA_STONE_PEAT_FACE 3.2       // how much lighter its upright face is, which gets little light under the turf
 #define NA_STONE_MUD_LUMPS 0.07      // metres from the hollows of trodden mud to the top of its lumps
 #define NA_STONE_COVER_RAGGED 0.45    // metres by which the edge of what lies over it wanders,
 #define NA_STONE_COVER_EDGE 0.16      // and over which the rock comes out of it
@@ -183,28 +184,30 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
             // Peat under the turf, crumbling and in faint layers.
             float crumbs = NARoadNoise(mark, 0.16, 1811u);
             float edge = saturate((above - NA_STONE_PEAT_NONE) / (NA_STONE_PEAT_FULL - NA_STONE_PEAT_NONE));
-            float peat = covered * max(NARuleBrookMud(absoluteXZ, edge), NARuleSS(0.75, 0.95, edge + 0.2 * (crumbs - 0.5)));
+            float peat = covered * max(NARuleBrookMud(absoluteXZ, edge), NARuleSS(0.84, 0.98, edge + 0.2 * (crumbs - 0.5)));
             float layers = NARoadNoise(mark * float2(0.25, 1.0), 0.07, 1812u);
-            albedo = lerp(albedo, soil * NA_STONE_PEAT * lerp(0.65, 1.35, 0.5 * crumbs + 0.5 * layers), peat);
+            float top = NARuleSS(0.6, 0.85, n.y);
+            peat = max(peat, covered * NARuleSS(0.9, 1.0, wet));   // no turf under water
+            albedo = lerp(albedo, soil * NA_STONE_PEAT * lerp(NA_STONE_PEAT_FACE, 1.0, top) * lerp(0.65, 1.35, 0.5 * crumbs + 0.5 * layers), peat);
             normal = normalize(lerp(normal, n, 0.7 * peat));
             smoothness = lerp(smoothness, 0.12, peat);
             occlusion *= 1.0 - 0.35 * peat * (1.0 - crumbs);
             // On top it is trodden mud: lumps, and between them wet hollows.
-            float top = NARuleSS(0.6, 0.85, n.y), mud = peat * top * (1.0 - smoothstep(12.0, 30.0, distance(positionWS, GetCameraPositionWS())));
+            float mud = peat * top * (1.0 - smoothstep(12.0, 30.0, distance(positionWS, GetCameraPositionWS())));
             [branch]
             if (mud > 0.0)
             {
                 const float ACROSS = 0.03125;
                 float lumps = NAStoneMud(absoluteXZ);
                 float2 leans = float2(NAStoneMud(absoluteXZ + float2(ACROSS, 0.0)), NAStoneMud(absoluteXZ + float2(0.0, ACROSS))) - lumps;
-                float hollow = mud * NARuleSS(0.5, 0.36, lumps);
+                float hollow = mud * NARuleSS(0.58, 0.28, lumps);
                 normal = normalize(lerp(normal - mud * NA_STONE_MUD_LUMPS / ACROSS * float3(leans.x, 0.0, leans.y), n, 0.8 * hollow));
                 albedo *= lerp(1.15, 0.5, hollow * (1.0 - 0.3 * crumbs)) * mud + 1.0 - mud;
-                smoothness = lerp(smoothness, 0.3, hollow);
+                smoothness = lerp(smoothness, 0.24, hollow);
             }
             // Darker and shining near the water.
             float soaked = wet * max(1.0 - covered, peat);
-            albedo *= 1.0 - 0.45 * soaked;
+            albedo *= 1.0 - lerp(0.25, 0.45, top) * soaked;
             smoothness = lerp(smoothness, 0.72, 0.8 * soaked * (1.0 - peat * top));   // shine on its top glares
         }
     }

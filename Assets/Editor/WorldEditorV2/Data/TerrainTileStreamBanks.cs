@@ -37,8 +37,11 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float GRASS = RiverBed.CUT_ROOM + 1.2f;        // and from which the ground there is painted as the land around it
         private const float LEAN = 0.4f;                // share of the slope of the land behind it that the turf has up to its edge
         private const float GAP_FROM = 0.52f, GAP_FULL = 0.72f;      // where a noise is above this the bank has worn away, down to a beach of stones
-        private const float SINKS_BACK = 1f, SINKS_DOWN = 0.7f;      // metres it lies in the ground where there is no such bank
-        private const float LOW = 0.08f, HIGH = 0.2f;   // height of the land above the water at which there is none yet, and from which it is whole
+        private const float LEAST = 0.17f;              // metres above the water that its turf is at least, or water would lie on it: where it cannot be, there is no bank
+        private const float SINKS_BACK = 1f;            // metres further from the river that it ends where it wears away,
+        private const float SINKS_DOWN = 0.12f;         // and how deep in the ground it lies past its end
+        private const float DROWNED = 0.95f;            // wet from this much up, no grass grows on it
+        private const float LOW = 0.15f, HIGH = 0.3f;   // height of the land above the water at which there is none yet, and from which it is whole
         private const float SPACING = 0.5f;             // metres along the river between the places where the bank is measured
         private const int EVEN = 3;                     // places to either side it is evened out over
         private const float WET_ABOVE = 0.03f, WET_FADE = 0.16f, WET_WHITE = 0.12f;    // metres above the water that stay wet, and how much more beside white water
@@ -274,22 +277,23 @@ namespace Game.Editor.WorldEditorV2.Data
                 var white = Mathf.Lerp(_course[i].White, _course[i + 1].White, t);
                 var slump = RiverCourse.SmoothStep(0.4f, 0.75f, Noise(s / 3.7f, 1u));
                 var high = Mathf.Max(bank.Lip - bank.Level, 0f);
-                var lip = bank.Level + high * Mathf.Lerp(1f, LOWEST, slump) + 0.05f * (Noise(s / 1.3f, 5u) - 0.5f);
+                // Towards its end it gets lower, down to the least that the water leaves dry, and past that there is none.
+                var none = 1f - bank.Whole;
+                var lip = bank.Level + Mathf.Lerp(Mathf.Max(high * Mathf.Lerp(1f, LOWEST, slump) + 0.05f * (Noise(s / 1.3f, 5u) - 0.5f), LEAST), LEAST, 2f * none);
                 var edge = WANDER * (Noise(s / 4.5f, 2u) - 0.5f) + WANDER_FINE * (Noise(s / 0.9f, 3u) - 0.5f);
                 var hollow = HOLLOW * Noise(s / 2.3f, 4u) * (1f - 0.7f * slump);
 
                 var points = new Point[ROWS];
-                var none = 1f - bank.Whole;
                 void Set(int row, float behind, float height, float shows)
                 {
                     behind += SINKS_BACK * none * (row < ROWS - 1 ? 1f : 0f);
                     var p = Place(s, behind);
-                    height -= SINKS_DOWN * none;
+                    if (none > 0.5f) height = Mathf.Min(height, _ground(p.x, p.y) - SINKS_DOWN);
                     // It opens where another river comes in.
                     foreach (var other in _others)
                     {
                         float x = p.x - other.x, z = p.y - other.y, reach = other.z + 0.3f;
-                        if (x * x + z * z < reach * reach) height = Mathf.Min(height, other.w - BURIED);
+                        if (x * x + z * z < reach * reach) height = Mathf.Min(height, Mathf.Min(other.w - BURIED, _ground(p.x, p.y) - SINKS_DOWN));
                     }
                     var wet = 1f - RiverCourse.SmoothStep(WET_ABOVE, WET_ABOVE + WET_FADE, height - bank.Level - WET_WHITE * white);
                     var painted = Place(s, Mathf.Max(behind, GRASS));
@@ -298,7 +302,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         At = new Vector3(p.x - _min.x, height - _originY, p.y - _min.y),
                         Painted = painted - _min,
                         Turf = new Vector3(_ground(painted.x - 1f, painted.y) - _ground(painted.x + 1f, painted.y), 2f, _ground(painted.x, painted.y - 1f) - _ground(painted.x, painted.y + 1f)).normalized,
-                        State = new Vector2(shows, STREAM + 0.9f * wet)
+                        State = new Vector2(row < TOP ? shows : Mathf.Lerp(shows, GROWN, 2f * none), STREAM + 0.9f * wet)
                     };
                 }
                 var under = lip - TURF;
@@ -313,6 +317,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     // Back over the step in the ground, until that has reached the height of the land.
                     var behind = Mathf.Lerp(edge + ROUNDED, OVER, (row - TOP - 1f) / (ROWS - TOP - 2f));
                     var land = Mathf.Lerp(lip, Mathf.Max(bank.Lip, lip), RiverCourse.SmoothStep(0f, SLUMP, behind - edge)) + bank.Slope * behind;
+                    land = Mathf.Max(land, bank.Level + LEAST - SHOULDER);
                     var floor = Ground(s, behind);
                     Set(row, behind, row < ROWS - 1 ? Mathf.Max(land, floor + 0.015f) : floor - 0.15f, Mathf.Lerp(PEAT, GROWN, (row - TOP + 1f) / (ROWS - TOP)));
                 }
@@ -351,6 +356,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 var lift = a.At.y + u * (b.At.y - a.At.y) + v * (c.At.y - a.At.y) - ground(x, z);
                 if (lift <= 0f) return;
+                if (a.State.y + u * (b.State.y - a.State.y) + v * (c.State.y - a.State.y) > STREAM + 0.9f * DROWNED)
+                {
+                    if (turf.Texels[at] == 0) turf.Texels[at + 1] = 255;
+                    return;
+                }
                 var above = (byte)Mathf.Clamp(Mathf.RoundToInt(lift * (255f / TURF_LIFT)), 1, 255);
                 if (above < turf.Texels[at]) return;
                 turf.Texels[at] = above;

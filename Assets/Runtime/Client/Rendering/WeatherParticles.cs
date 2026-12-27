@@ -21,7 +21,9 @@ namespace Game.Client.Rendering
         private const float LEAF_FALL_FROM = 0.6f, POLLEN_SEASON_FROM = 0.3f;
 
         // The shader's kinds.
-        private const int KIND_RAIN = 0, KIND_SNOW = 1, KIND_SAND = 2, KIND_DUST = 3, KIND_ASH = 4, KIND_LEAVES = 5, KIND_POLLEN = 6;
+        private const int KIND_RAIN = 0, KIND_SNOW = 1, KIND_SAND = 2, KIND_DUST = 3, KIND_ASH = 4, KIND_LEAVES = 5, KIND_POLLEN = 6,
+            KIND_SPLASH = 7;
+        private const int MAX_SPLASHES = 3000;
 
         // TerrainTextureDocument.GroundCover, the low byte of a paint region's header.
         private const uint COVER_GRASS = 0, COVER_DIRT = 1, COVER_FOREST_FLOOR = 2, COVER_SAND = 3, COVER_GRAVEL = 4,
@@ -63,6 +65,9 @@ namespace Game.Client.Rendering
         // 7 drops in each cubic metre round the camera at full rain. Farther rain is the weather's fog.
         private static readonly Look RAIN = new(KIND_RAIN, new Vector4(10f, 14f, 5f, 0f), 0.7f, -9f, 0.06f,
             new Vector4(0.0012f, 0.0022f, 0.6f, 0f), Color.white, Vector4.zero, MAX_RAIN, Vector2.zero, false);
+        // Rings where drops land on whatever the rain shelter map found, within 8 m.
+        private static readonly Look SPLASH = new(KIND_SPLASH, new Vector4(8f, 30f, 15f, 0f), 0f, 0f, 0f,
+            new Vector4(0.03f, 0.12f, 0.5f, 0f), Color.white, Vector4.zero, MAX_SPLASHES, Vector2.zero, false);
         private static readonly Look SNOWFALL = new(KIND_SNOW, new Vector4(12f, 14f, 5f, 0f), 0.5f, -1.1f, 0f,
             new Vector4(0.003f, 0.006f, 0.9f, 0f), new Color(0.95f, 0.97f, 1f, 0f), new Vector4(0.35f, 1.3f, 0f, 0f),
             MAX_SNOW, Vector2.zero, false);
@@ -88,6 +93,9 @@ namespace Game.Client.Rendering
 
         private readonly Material _fallingMaterial;
         private readonly Material _blownMaterial;
+        private readonly Material _splashMaterial;
+        private readonly RainShelter _shelter = new();
+        private Vector3 _splashDrift;
         private Vector3 _fallingDrift, _blownDrift;
         private float _nextBiomeCheck;
         private uint _regionHeader;
@@ -99,6 +107,7 @@ namespace Game.Client.Rendering
         {
             _fallingMaterial = new Material(shader) { name = "Weather Rain", hideFlags = HideFlags.DontSave };
             _blownMaterial = new Material(shader) { name = "Weather Blown", hideFlags = HideFlags.DontSave };
+            _splashMaterial = new Material(shader) { name = "Weather Splashes", hideFlags = HideFlags.DontSave };
         }
 
         /// <summary>The particle drawer, or null when the shader is missing (it has to be in the build's Always Included Shaders).</summary>
@@ -139,13 +148,20 @@ namespace Game.Client.Rendering
             // None once the camera has climbed out of the raining cloud.
             var rain = weather.RainHere;
             var drops = 0;
+            var splashes = 0;
             if (rain > 0.001f)
             {
+                // Where the rain stops round the camera: under roofs and canopies none falls, and splashes land on top.
+                _shelter.Update(position);
                 var falling = snow ? SNOWFALL : RAIN;
                 drops = Mathf.RoundToInt(rain * tuning.RainDensity * falling.MaxCount);
                 if (drops > 0)
                     Draw(_fallingMaterial, falling, camera, position.y, wind, drops, tuning.RainOpacity, tuning.RainStreak, 1f,
                         ref _fallingDrift, deltaTime);
+                splashes = snow ? 0 : Mathf.RoundToInt(rain * tuning.RainDensity * MAX_SPLASHES);
+                if (splashes > 0)
+                    Draw(_splashMaterial, SPLASH, camera, position.y, Vector3.zero, splashes, tuning.RainOpacity, 1f, 1f,
+                        ref _splashDrift, deltaTime);
             }
 
             var kind = choice == WeatherParticulates.Auto ? AutoParticulates(known, cover, celsius, autumn, bloom) : choice;
@@ -164,13 +180,15 @@ namespace Game.Client.Rendering
 
             var region = known ? $"region {celsius} °C today, cover {cover}" : "no painted tile under the camera";
             Status = $"{(snow ? "Snow" : "Rain")} {drops} of {Mathf.RoundToInt(tuning.RainDensity * (snow ? MAX_SNOW : MAX_RAIN))} " +
-                $"(rain here {rain:0.00}); blown {kind} {count}; {region}.";
+                $"(rain here {rain:0.00}), {splashes} splashes; blown {kind} {count}; {region}.";
         }
 
         public void Dispose()
         {
             UnityEngine.Object.Destroy(_fallingMaterial);
             UnityEngine.Object.Destroy(_blownMaterial);
+            UnityEngine.Object.Destroy(_splashMaterial);
+            _shelter.Dispose();
         }
 
         private static WeatherParticulates AutoParticulates(bool known, uint cover, int celsius, float autumn, float bloom)

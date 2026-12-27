@@ -48,7 +48,7 @@ Shader "Ninth Age/Water"
         _ShoreFoam("Shore Foam", Range(0, 2)) = 0.6
         _FoamReach("Shore Foam Depth (m)", Range(0.01, 1)) = 0.12
         _FoamTint("Foam Colour", Color) = (0.9, 0.95, 0.97, 1)
-        _Parting("Current Parts ring Boulders", Range(0, 1)) = 1
+        _Parting("Current Parts round Boulders", Range(0, 1)) = 1
         _Wakes("Foam round Rocks and Other Objects", Range(0, 2)) = 1
     }
 
@@ -261,7 +261,7 @@ Shader "Ninth Age/Water"
 
             float4 RockTexel(int i) { return LOAD_TEXTURE2D(_RockMap, uint2(i & (ROCK_SIDE - 1), uint(i) / uint(ROCK_SIDE))); }
 
-            // The water runs along the stream lines of a flow ring each boulder and the slack water behind it: they part in front of it,
+            // The water runs along the stream lines of a flow round each boulder and the slack water behind it: they part in front of it,
             // crowd together beside it and close behind it. local: tile-local metres. drift: from WaterDrift. fine: 1 where ripples show.
             Parting Part(float2 local, float2 drift, float2 heading, float pace, float fine)
             {
@@ -329,7 +329,7 @@ Shader "Ninth Age/Water"
                 float calm = river ? saturate(input.current.w) : 1.0;   // how far a river has taken on the look of the lake it is near
                 float white = river ? saturate(input.flow.z * _Rapids) * (1.0 - still) : 0.0;
                 float2 drift = river ? WaterDrift(input.flow.x, input.flow.y, t) : float2(0.0, 0.0);
-                // Boulders part the current: the pattern it carries bends ring them.
+                // Boulders part the current: the pattern it carries bends round them.
                 Parting parting = (Parting)0;
                 [branch] if (river && _Parting > 0.0 && distance < ROCK_FAR && input.normalWS.y > 0.8)
                 {
@@ -375,13 +375,15 @@ Shader "Ninth Age/Water"
                 }
                 // Rocks and other objects: the water piles up in front of them, parts round them and closes in behind.
                 float2 wake = float2(0.0, 0.0);
+                // A river's upright banks are no rocks. Boulders beside them still break the water (parting).
+                float banks = river ? smoothstep(-0.9, -0.4, abs(input.flow.y) - input.current.z) * (1.0 - 0.6 * white) : 0.0;
                 float broken = 0.5 + 0.55 * WaterNoise(river ? drift : local - wind * (t * _WindSpeed * 0.3), 256, 821u) + 0.35 * WaterNoise(river ? drift : local, 512, 823u);
                 [branch] if (_Wakes > 0.0 && distance < WAKE_FAR && up.y > 0.8)
                 {
                     float speed = river ? length(input.current.xy) * (1.0 - still) : 0.0;
                     float pace = max(saturate(speed / 2.5), 0.12 * force.y);
                     float2 onward = speed > 0.15 ? normalize(input.current.xy) : wind;
-                    wake = Wake(input.positionWS, onward, pace, saturate(broken), 1.0 - saturate(2.0 * parting.near)) * (_Wakes * (1.0 - smoothstep(0.7 * WAKE_FAR, WAKE_FAR, distance)));
+                    wake = Wake(input.positionWS, onward, pace, saturate(broken), 1.0 - saturate(2.0 * parting.near)) * (_Wakes * (1.0 - smoothstep(0.7 * WAKE_FAR, WAKE_FAR, distance)) * (1.0 - banks));
                     waves.slope += onward * (0.2 * wake.y) + WaterNoise3(river ? drift : local, 512, 827u).xy * (0.25 * wake.x);
                 }
                 float3 normalWS = normalize(up + float3(-waves.slope.x, 0.0, -waves.slope.y));
@@ -480,6 +482,11 @@ Shader "Ninth Age/Water"
                 float beat = 0.5 + 0.5 * sin(NA_WATER_TAU * (0.8 * depth / max(_FoamReach, 0.01) + 0.14 * t * _WindSpeed + 0.9 * WaterNoise(local, 32, 853u)));
                 float stretch = smoothstep(-0.35, 0.45, WaterNoise(local - wind * (t * _WindSpeed * 0.1), 32, 857u) + 0.4 * WaterNoise(local, 128, 859u));
                 wash *= lerp(1.0, 1.7 * (0.3 + 0.7 * beat) * (0.25 + 0.75 * stretch) * (1.0 - 0.7 * smoothstep(0.06, 0.4, footprint)), calm);
+                // River water that stands against something upright does not thin out there.
+                float3 under = input.positionWS + view * path;
+                float3 facing = cross(ddy(under), ddx(under));
+                float thin = river ? lerp(smoothstep(0.35, 0.75, abs(facing.y) / max(length(facing), 1e-9)), 1.0, calm) : 1.0;
+                wash *= thin;
                 float foam = WaterFoam(local - waves.slope * 0.6 - wind * (t * _WindSpeed * 0.05), wash * _ShoreFoam * (1.0 - peat) * lerp(0.4, 1.0, force.y) * lerp(0.25 + 0.75 * saturate(2.0 * white), 1.0, calm), footprint, 3.0 * footprint * calm);
                 foam = max(foam, WaterFoam(river ? drift * float2(0.8, 1.0) : local, saturate(wake.x * (0.1 + 0.8 * broken) + 0.1 * wake.y), footprint, 3.0 * footprint));
                 [branch] if (parting.near > 0.0)
@@ -487,7 +494,7 @@ Shader "Ninth Age/Water"
                     // Long threads of foam show the way the water takes round a boulder.
                     float thread = WaterNoise(drift * float2(0.16, 1.0), 1024, 877u) + 0.5 * WaterNoise(drift * float2(0.3, 1.0), 2048, 881u);
                     float carried = saturate(parting.foam * (0.4 + 0.85 * broken));
-                    foam = max(foam, max(WaterFoam(drift * float2(0.6, 1.0), carried, footprint, 4.0 * footprint), carried * (0.25 + 0.75 * smoothstep(0.0, 0.5, thread))));
+                    foam = max(foam, max(WaterFoam(drift * float2(0.6, 1.0), carried, footprint, 4.0 * footprint), carried * smoothstep(-0.1, 0.55, thread + 0.5 * (carried - 0.6)) * (0.45 + 0.55 * saturate(WaterNoise(local, 1024, 907u) + 0.6))));
                     foam = max(foam, 0.5 * (parting.near - parting.slack) * saturate(length(input.current.xy) / 2.5) * smoothstep(0.25, 0.7, thread) * saturate(broken) * (1.0 - smoothstep(0.05, 0.2, footprint)));
                 }
                 // A river ends at its own ragged edge, not where its mesh does: nothing past it hangs over lower ground.
@@ -498,7 +505,7 @@ Shader "Ninth Age/Water"
                     float past = abs(input.flow.y) - input.current.z + (0.15 + 0.35 * white) * ragged;
                     side = 1.0 - smoothstep(0.1, 0.65, past);
                     blend = saturate(blend + 1.6 * still * (1.0 - still) * ragged);   // tongues of river water reach out into the lake
-                    foam = max(foam, WaterFoam(local, white * (1.0 - still) * smoothstep(-0.9, 0.1, past) * saturate(0.55 + ragged), footprint, 6.0 * footprint));
+                    foam = max(foam, WaterFoam(local, white * (1.0 - still) * smoothstep(-0.9, 0.1, past) * saturate(0.55 + ragged) * lerp(0.3, 1.0, max(thin, white)), footprint, 6.0 * footprint));
                 }
                 [branch] if (white > 0.0)
                 {

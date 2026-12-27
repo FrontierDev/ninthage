@@ -37,8 +37,9 @@ float4 _GrassWind;          // XZ direction, strength 0..1, seconds
 #define GRASS_TURF_LIFT 1.5     // metres (TURF_LIFT in TerrainTileStreamBanks)
 #define GRASS_TURF_LAND 1.75    // metres from the edge of a stream in which the land that a blade belongs to is found
 #define GRASS_TURF_STEP 0.4     // metres to either side over which its slope is measured
-#define GRASS_MUD_SHARE 0.35    // share of the blades that grow in the mud there,
-#define GRASS_MUD_HEIGHT 0.65   // and how much shorter they are
+#define GRASS_MUD_FROM 0.1      // how muddy it is there where blades start to thin out,
+#define GRASS_MUD_BARE 0.45     // and from where on none grow
+#define GRASS_MUD_HEIGHT 0.6    // how much shorter the last ones are
 #define GRASS_TUFT 0.42         // metres between tufts
 #define GRASS_WIDEN 1.4         // how much wider the last blades are, for the ones that are gone
 #define GRASS_MIN_PIXELS 1.3    // blades are never drawn thinner than this, or they flicker
@@ -230,8 +231,9 @@ void GenerateGrass(uint3 id : SV_DispatchThreadID)
         {
             // What grows on this turf is what grows on that land too, not in the bed that lies under it.
             density = max(density, max(max(east, west), max(north, south)));
-            mud = NARuleBrookMud(absoluteXZ, turf.y);
-            density.x *= lerp(1.0, GRASS_MUD_SHARE, mud);
+            // None grows in the mud, nor on the bare peat along its edge (NARoadStoneSurface).
+            mud = NARuleSS(GRASS_MUD_FROM, GRASS_MUD_BARE, max(NARuleBrookMud(absoluteXZ, turf.y), NARuleSS(0.84, 0.98, turf.y)));
+            density.x *= 1.0 - mud;
         }
         // With land all round it, it looks past the stone that may stand before it.
         if (dot(land, land) < 0.01)

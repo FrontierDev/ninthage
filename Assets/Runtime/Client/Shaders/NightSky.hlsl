@@ -26,7 +26,7 @@ float4 _NANightGlow;
 #define NA_MOON_PLANETSHINE 0.012   // the world's own light on a moon's dark side
 #define NA_METEOR_SLOT 1.2          // seconds; matches Test_EnvironmentController
 #define NA_METEOR_LANES 3
-#define NA_AURORA_STEPS 24
+#define NA_AURORA_STEPS 32
 
 bool NANightSkyActive()
 {
@@ -233,64 +233,73 @@ float3 NABrokenMoon(float3 d, float4 moon, float seed, float3 tint, float pixelA
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The aurora: curtains of light 100 to 300 km up in a broad band across the sky from north to south. The band rises
-// in the east after dark, stands overhead at its height and sinks into the west before dawn, and its curtains drift
-// westward. Green low down, teal and violet higher, rose along the lower edge.
+// The aurora: curtains of light 95 to 260 km up, in a broad band that spans the sky from the northern horizon to the
+// southern every night. It leans east in the evening, stands overhead at its height (around 02:30) and leans west
+// towards dawn, and its curtains drift westward. Each curtain is folded and made of upright filaments that brighten,
+// fade and slide along it. Green low down, teal and violet higher, rose along the lower edge.
 
 float3 NAAurora(float3 d)
 {
-    if (_NANightSky.x < 0.0005 || d.y <= 0.0)
+    if (_NANightSky.x < 0.0005 || d.y <= -0.02)
         return 0.0;
-    // The band is a great circle through north and south, tilted from the eastern horizon by the track angle.
+    // The band is a great circle through north and south, leaning from the zenith by the track angle.
     float track = _NANightSky.z;
     float3 normal = float3(sin(track), -cos(track), 0.0);
-    float band = exp(-pow(dot(d, normal) / 0.42, 2.0));
+    float band = exp(-pow(dot(d, normal) / 0.62, 2.0));
     if (band < 0.01)
         return 0.0;
 
     const float planet = 6360.0;
     float time = _Time.y;
+    float up = max(d.y, 0.002);
     float3 color = 0.0;
     float hue = NANightValueNoise(float2(time * 0.01, 1.7));
-    // The sheets' folds and pulses are read once, 150 km up: they change little along one view ray.
-    float b150 = planet * d.y;
+    // The great folds and slow pulses are read once, 150 km up: they change little along one view ray.
+    float b150 = planet * up;
     float2 mid = d.xz * (-b150 + sqrt(b150 * b150 + 150.0 * (2.0 * planet + 150.0)));
-    float along = mid.y * 0.004;
-    float fold = 1.8 * NANightValueNoise(float2(along, time * 0.015)) + 0.6 * NANightValueNoise(float2(along * 3.1, time * 0.04 + 4.0));
-    float pulse = 0.55 + 0.45 * NANightValueNoise(float2(along * 2.0 - time * 0.12, 9.0));
-    float rays = 0.6 + 0.4 * NANightValueNoise(float2(along * 40.0 + fold * 6.0, time * 0.3));
+    float fold = 1.8 * NANightValueNoise(float2(mid.y * 0.004, time * 0.015)) +
+        0.6 * NANightValueNoise(float2(mid.y * 0.0124, time * 0.04 + 4.0));
+    float pulse = 0.55 + 0.45 * NANightValueNoise(float2(mid.y * 0.008 - time * 0.12, 9.0));
     float jitter = NANightHash(d * 4096.0 + frac(time));                 // breaks the steps' banding into fine grain
     [loop] for (int i = 0; i < NA_AURORA_STEPS; i++)
     {
         float height = 95.0 + 165.0 * (i + jitter) / NA_AURORA_STEPS;   // km above the ground
-        float b = planet * d.y;                                        // the view ray meets the shell at this height
+        float b = planet * up;                                         // the view ray meets the shell at this height
         float reach = -b + sqrt(b * b + height * (2.0 * planet + height));
-        float east = d.x * reach;
-        // Upright sheets running north to south, 170 km apart, drifting west.
-        float across = (east + time * 0.8) * 0.006 + fold;
-        float sheet = pow(1.0 - abs(frac(across) * 2.0 - 1.0), 10.0);
-        float profile = smoothstep(95.0, 108.0, height) * exp(-(height - 108.0) / 55.0);
-        float upper = saturate((height - 120.0) / 90.0);
-        float3 emission = lerp(float3(0.15, 1.0, 0.45), lerp(float3(0.1, 0.75, 0.9), float3(0.6, 0.25, 1.0), hue), upper);
-        emission += float3(1.0, 0.2, 0.45) * (1.0 - smoothstep(98.0, 112.0, height));
-        color += emission * (sheet * profile);
+        float2 p = d.xz * reach;                                       // km east and north of the camera
+        // Filaments stand upright along the field lines, so they depend on where along the curtain this point is,
+        // not on its height. Fine folds ripple each curtain.
+        float north = p.y * 0.004;
+        float ripple = NANightValueNoise(float2(north * 9.0, time * 0.05)) - 0.5;
+        float filament = NANightValueNoise(float2(north * 16.0 + fold * 3.0 - time * 0.05, p.x * 0.02 + time * 0.25));
+        filament = 0.08 + 1.6 * filament * filament * filament;
+        // Main curtains about 170 km apart and fainter ones between them, drifting west.
+        float across = (p.x + time * 0.8) * 0.006 + fold + 0.35 * ripple;
+        float sheet = pow(1.0 - abs(frac(across) * 2.0 - 1.0), 14.0);
+        float acrossFine = p.x * 0.017 + time * 0.012 + 1.3 * fold + 0.5 * ripple;
+        sheet += 0.5 * pow(1.0 - abs(frac(acrossFine) * 2.0 - 1.0), 18.0);
+        float profile = smoothstep(95.0, 106.0, height) * exp(-(height - 106.0) / 55.0);
+        float upper = saturate((height - 118.0) / 90.0);
+        float3 emission = lerp(float3(0.12, 1.0, 0.4), lerp(float3(0.1, 0.7, 0.95), float3(0.65, 0.25, 1.0), hue), upper);
+        emission += float3(1.0, 0.18, 0.45) * (1.0 - smoothstep(97.0, 110.0, height));
+        color += emission * (sheet * profile * filament);
     }
-    color *= pulse * rays * (10.0 / NA_AURORA_STEPS);
-    // The thick air near the horizon dims it.
-    float air = smoothstep(0.0, 0.25, d.y);
-    return color * (band * air * _NANightSky.x * 0.006);
+    color *= pulse * (10.0 / NA_AURORA_STEPS);
+    // The thick air at the horizon dims it a little.
+    float air = smoothstep(-0.02, 0.18, d.y);
+    return color * (band * air * _NANightSky.x * 0.07);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Shooting stars: a few lanes, each of which may hold one streak a slot, starting anywhere above 15 deg and running
-// west to east, give or take 30 deg.
+// Shooting stars: a few lanes, each of which may hold one streak a slot, starting anywhere 15 to 75 deg up and running
+// west to east, give or take 30 deg. A bright head with a fading trail and a soft glow round it.
 
 float3 NAMeteors(float3 d, float pixelAngle)
 {
     if (_NAMeteors.y < 0.001 || d.y <= 0.0)
         return 0.0;
     float3 color = 0.0;
-    float width = max(pixelAngle * 0.8, 0.0006);
+    float width = max(pixelAngle * 1.5, 0.0012);
     [unroll] for (int lane = 0; lane < NA_METEOR_LANES; lane++)
     {
         float t = _Time.y / NA_METEOR_SLOT + lane * 0.37;
@@ -299,7 +308,7 @@ float3 NAMeteors(float3 d, float pixelAngle)
         if (h.x > _NAMeteors.x)
             continue;
         float3 h2 = NANightHash3(float3(slot, lane, 23.0));
-        float life = frac(t) / (0.45 + 0.4 * h2.x);                     // 0..1 while it burns
+        float life = frac(t) / (0.55 + 0.4 * h2.x);                     // 0..1 while it burns
         if (life > 1.0)
             continue;
         float azimuth = h.y * 6.2831853;
@@ -309,19 +318,21 @@ float3 NAMeteors(float3 d, float pixelAngle)
         float3 north = cross(start, east);
         float heading = radians(60.0) * (h2.y - 0.5);
         float3 motion = east * cos(heading) + north * sin(heading);
-        float travel = radians(8.0 + 14.0 * h2.z);
+        float travel = radians(10.0 + 15.0 * h2.z);
         float head = travel * life;
-        float trail = radians(3.0 + 4.0 * h2.z);
+        float trail = radians(4.0 + 5.0 * h2.z);
         float along = atan2(dot(d, motion), dot(d, start));
         float across = abs(dot(d, cross(start, motion)));
-        if (along > head || along < head - trail || dot(d, start) < 0.0)
+        if (along > head + width * 3.0 || along < head - trail || dot(d, start) < 0.0 || across > width * 4.0)
             continue;
-        float fadeAlong = saturate((along - (head - trail)) / trail);
+        float fadeAlong = saturate((along - (head - trail)) / trail) * step(along, head);
         float core = saturate(1.0 - across / width);
+        float glow = exp(-across * across / (width * width * 4.0)) * 0.35;
+        float headGlow = exp(-((along - head) * (along - head) + across * across) / (width * width * 6.0));
         float flare = sin(3.14159 * life);
-        color += float3(0.9, 1.0, 0.85) * (core * fadeAlong * fadeAlong * flare * (0.6 + 0.8 * h2.x));
+        color += float3(0.9, 1.0, 0.85) * ((core + glow) * fadeAlong * fadeAlong + headGlow) * flare * (0.6 + 0.8 * h2.x);
     }
-    return color * (_NAMeteors.y * 0.08 * smoothstep(0.0, 0.2, d.y));
+    return color * (_NAMeteors.y * 0.6 * smoothstep(0.0, 0.15, d.y));
 }
 
 // What the night adds to the sky along a view direction: the two moons, the aurora, shooting stars and the sky's own

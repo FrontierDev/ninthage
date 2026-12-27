@@ -233,7 +233,7 @@ float NARuleShoreRagged(float2 positionXZ)
 float NARuleBrookMud(float2 positionXZ, float near)
 {
     float patches = 0.5 * NARuleValueNoise(positionXZ / 1.7, 417u) + 0.32 * NARuleValueNoise(positionXZ / 0.55, 418u) + 0.18 * NARuleValueNoise(positionXZ / 0.17, 419u);
-    float from = NA_RULE_BROOK_MUD_FROM + NA_RULE_BROOK_MUD_SPARSE * (1.0 - near) - 0.22 * near * near;
+    float from = NA_RULE_BROOK_MUD_FROM + NA_RULE_BROOK_MUD_SPARSE * (1.0 - near) - 0.12 * near * near;
     return NARuleSS(from - 0.07, from + 0.07, patches);
 }
 

@@ -24,10 +24,14 @@ namespace Game.Client.Rendering
         private const float MOON_DISK_RADIANCE = 1.6f;
         private const float METEOR_SLOT_SECONDS = 1.2f;          // each of the shader's 3 lanes may hold one shooting star a slot
         private const int METEOR_LANES = 3;
-        private static readonly Vector3 NIGHT_AMBIENT = new(0.0025f, 0.003f, 0.005f);     // airglow, linear
-        private static readonly Vector3 AURORA_AMBIENT = new(0.012f, 0.03f, 0.024f);      // the aurora at its height, linear
-        private static readonly Vector3 MOON_AMBIENT = new(0.008f, 0.009f, 0.011f);       // one crescent moon high up, linear
-        private static readonly Vector3 NIGHT_GLOW = new(0.0006f, 0.0008f, 0.0016f);      // the night sky's own glow
+        // Night is never black: a blue floor of sky light (as games light their nights), the aurora's light only faintly
+        // tinted, and the night grade's exposure on top (NightGrade).
+        private static readonly Vector3 NIGHT_AMBIENT = new(0.018f, 0.026f, 0.045f);      // the night sky's light, linear
+        private static readonly Vector3 AURORA_AMBIENT = new(0.006f, 0.011f, 0.01f);      // the aurora at its height, linear
+        private static readonly Vector3 MOON_AMBIENT = new(0.012f, 0.014f, 0.018f);       // one crescent moon high up, linear
+        private static readonly Vector3 NIGHT_GLOW = new(0.002f, 0.003f, 0.006f);         // the night sky's own glow
+        private static readonly Color NIGHT_SKY_COLOR = new(0.7f, 0.86f, 1f);             // the night sky's soft key light
+        private const float MOON_DAY_VISIBILITY = 0.12f;                                   // the moons' brightness by day
         private const int FOG_FLOOR_SAMPLES = 8;
         private static readonly float[] FOG_FLOOR_RADII = { 400f, 1200f };
         private const int COOKIE_SIZE = 256;
@@ -145,8 +149,19 @@ namespace Game.Client.Rendering
         [SerializeField, Range(0f, 3f)] private float _nightBrightness = 1f;
         [Tooltip("The aurora at its height (around 02:30 in midsummer); winter's is about a third as strong.")]
         [SerializeField, Range(0f, 3f)] private float _auroraBrightness = 1f;
-        [Tooltip("Shooting stars a minute, two to five hours after sunset.")]
-        [SerializeField, Range(0f, 20f)] private float _meteorRate = 3f;
+        [Tooltip("Shooting stars a minute across the whole sky, one to six hours after sunset.")]
+        [SerializeField, Range(0f, 60f)] private float _meteorRate = 10f;
+
+        [Header("Night picture")]
+        [Tooltip("The soft key light from the night sky (the aurora and the glow) when no moon is up, from high overhead, so " +
+            "the ground still reads in the middle of the night.")]
+        [SerializeField, Range(0f, 0.3f)] private float _nightSkyLight = 0.06f;
+        [Tooltip("Stops the post exposure rises by in full night, so the night reads instead of going black. 0 = no change.")]
+        [SerializeField, Range(0f, 4f)] private float _nightExposure = 1.6f;
+        [Tooltip("Saturation taken away in full night: the eye sees less colour in low light.")]
+        [SerializeField, Range(0f, 60f)] private float _nightDesaturation = 25f;
+        [Tooltip("White balance temperature taken away in full night, for a cool blue night.")]
+        [SerializeField, Range(0f, 50f)] private float _nightCoolness = 15f;
 
         [Header("Ambient")]
         [SerializeField] private Color _ambientSkyColor = new Color32(136, 157, 187, 255);
@@ -248,12 +263,14 @@ namespace Game.Client.Rendering
         private bool _atmosphereEnabled;
         private WeatherDriver _weatherDriver;
         private WeatherParticles _weatherParticles;
+        private GroundHeightMap _groundHeights;
         private WeatherPreset _lastWeather;
         private float _lastCloudAbove = float.NaN;
         private float _lastAmbientLightScale = float.NaN, _lastAmbientFlash = float.NaN;
         private readonly List<Terrain> _terrains = new();
         private bool _followSceneView;
         private SkyState _sky;
+        private NightGrade _nightGrade;
         private bool _moonIsLight, _moonIsSky;
         private float _fogFloor = float.NaN, _nextFogFloor, _nextWeatherStatus;
         private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float,
@@ -302,8 +319,11 @@ namespace Game.Client.Rendering
                 ApplySettings();
                 UpdateCloudCookie();
                 ApplySceneAmbient();
+                _nightGrade = new NightGrade(_scene);
+                ApplyNightGrade();
                 _atmosphere = AtmosphereLuts.TryCreate();
                 _weatherParticles = WeatherParticles.TryCreate();
+                _groundHeights = new GroundHeightMap();
                 RenderPipelineManager.beginCameraRendering += RenderAtmosphere;
             }
             catch (Exception exception)
@@ -338,6 +358,7 @@ namespace Game.Client.Rendering
             ApplySettings();
             UpdateCloudCookie();
             ApplySceneAmbient();
+            ApplyNightGrade();
             if (_environmentUpdatePending && Time.unscaledTime >= _nextEnvironmentUpdate)
             {
                 DynamicGI.UpdateEnvironment();
@@ -570,6 +591,31 @@ namespace Game.Client.Rendering
             return _sky.DawnMoonDirection.y >= _sky.DuskMoonDirection.y ? _sky.DawnMoonDirection : _sky.DuskMoonDirection;
         }
 
+        // The night's key light once the sun is down: the higher moon while it is up, blending into the night sky's soft
+        // light from high in the aurora's band as the moon sets, so the light turns smoothly and never goes out.
+        private void NightKey(out Vector3 direction, out Color color, out float intensity)
+        {
+            var moon = KeyMoon();
+            var moonElevation = Mathf.Asin(Mathf.Clamp(moon.y, -1f, 1f)) * Mathf.Rad2Deg;
+            var moonPart = Mathf.Clamp(_moonIntensity, 0f, 0.5f) * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-2f, 6f, moonElevation));
+            var skyPart = Mathf.Clamp(_nightSkyLight, 0f, 0.3f) * (0.6f + 0.4f * Mathf.Clamp01(_sky.Aurora * _auroraBrightness));
+            var track = _sky.AuroraTrack;
+            var skyDirection = new Vector3(Mathf.Cos(track), Mathf.Sin(track), 0.3f).normalized;
+            var skyShare = skyPart / Mathf.Max(moonPart + skyPart, 1e-5f);
+            direction = Vector3.Slerp(moon.y > 0f ? moon : skyDirection, skyDirection, skyShare).normalized;
+            color = Color.Lerp(MOON_COLOR, NIGHT_SKY_COLOR, skyShare);
+            intensity = (moonPart + skyPart) * Mathf.Max(_nightBrightness, 0f);
+        }
+
+        // Raises the exposure and cools and calms the colour as night falls (the night grade volume).
+        private void ApplyNightGrade()
+        {
+            if (_nightGrade == null)
+                return;
+            var night = _driveTimeOfDay ? 1f - _sky.SkyLight : 0f;
+            _nightGrade.Apply(night, _nightExposure, _nightDesaturation, _nightCoolness);
+        }
+
         // Tells the sky shader about the night: the two moons, the aurora, shooting stars and how much daylight is left.
         private void PublishNightSky()
         {
@@ -581,7 +627,7 @@ namespace Game.Client.Rendering
             var night = Mathf.Max(_nightBrightness, 0f);
             var dark = 1f - _sky.SkyLight;
             Shader.SetGlobalVector(NIGHT_SKY_ID, new Vector4(_sky.Aurora * Mathf.Max(_auroraBrightness, 0f) * night,
-                MOON_DISK_RADIANCE * Mathf.Lerp(1f, night, dark), _sky.AuroraTrack, _sky.SkyLight));
+                MOON_DISK_RADIANCE * Mathf.Lerp(MOON_DAY_VISIBILITY, night, dark), _sky.AuroraTrack, _sky.SkyLight));
             var keyMoon = KeyMoon();
             Shader.SetGlobalVector(MOON_DIRECTION_ID, new Vector4(keyMoon.x, keyMoon.y, keyMoon.z, _moonIsSky ? 1f : 0f));
             Shader.SetGlobalVector(SUN_DIRECTION_WS_ID, new Vector4(_sky.SunDirection.x, _sky.SunDirection.y,
@@ -656,13 +702,18 @@ namespace Game.Client.Rendering
         {
             var elevationDegrees = Mathf.Clamp(_sunElevation, 0f, 90f);
             var azimuthDegrees = Mathf.Repeat(_sunAzimuth, 360f);
-            // With the clock running the light is the sun, or the higher moon once the sun is a few degrees down.
+            // With the clock running the light is the sun, or the night's key light (NightKey) once the sun is a few degrees down.
             var sunElevationDegrees = _driveTimeOfDay ? Mathf.Asin(Mathf.Clamp(_sky.SunDirection.y, -1f, 1f)) * Mathf.Rad2Deg
                 : elevationDegrees;
             var moonLight = _driveTimeOfDay && sunElevationDegrees < MOON_TAKES_LIGHT_BELOW;
+            var nightDirection = Vector3.up;
+            var nightColor = MOON_COLOR;
+            var nightIntensity = 0f;
+            if (moonLight)
+                NightKey(out nightDirection, out nightColor, out nightIntensity);
             if (_driveTimeOfDay)
             {
-                var key = moonLight ? KeyMoon() : _sky.SunDirection;
+                var key = moonLight ? nightDirection : _sky.SunDirection;
                 elevationDegrees = Mathf.Asin(Mathf.Clamp(key.y, -1f, 1f)) * Mathf.Rad2Deg;
                 azimuthDegrees = Mathf.Repeat(Mathf.Atan2(key.x, key.z) * Mathf.Rad2Deg, 360f);
             }
@@ -725,15 +776,17 @@ namespace Game.Client.Rendering
             var keyColor = _sunColor;
             if (_driveTimeOfDay)
             {
-                // The sun fades out as it sets; the moon fades in as it rises and out as it sets.
-                var fade = moonLight ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-2f, 6f, elevationDegrees))
-                    : Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-3f, 1f, elevationDegrees));
+                // The sun fades out as it sets; then the night's key light takes over (it fades its moon itself).
                 if (moonLight)
                 {
-                    keyColor = MOON_COLOR;
-                    baseIntensity = Mathf.Clamp(_moonIntensity, 0f, 0.5f) * Mathf.Max(_nightBrightness, 0f);
+                    keyColor = nightColor;
+                    baseIntensity = nightIntensity *
+                        Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(MOON_TAKES_LIGHT_BELOW, MOON_TAKES_LIGHT_BELOW - 4f, sunElevationDegrees));
                 }
-                baseIntensity *= fade;
+                else
+                {
+                    baseIntensity *= Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-3f, 1f, elevationDegrees));
+                }
             }
             if (scatteringBlend <= 0f || (rayleighStrength == 0f && mieStrength == 0f))
             {
@@ -939,6 +992,9 @@ namespace Game.Client.Rendering
                     // The cookie covers 8 km round the camera the weather follows (it used to be round the world's origin, so
                     // far from it the clouds cast no moving shadows). Snapped to whole texels so the shadows do not crawl.
                     var viewer = ViewCamera();
+                    // The terrain's heights round the camera tell the cookie which cloud lies below the ground it lands on.
+                    if (viewer != null && _weatherDriver != null)
+                        _groundHeights?.Update(viewer.transform.position);
                     var offset3 = tr.InverseTransformPoint(viewer != null ? viewer.transform.position : Vector3.zero);
                     const float texel = COOKIE_WORLD_SIZE / COOKIE_SIZE;
                     var offset = new Vector2(Mathf.Round(offset3.x / texel) * texel, Mathf.Round(offset3.y / texel) * texel);
@@ -1381,10 +1437,14 @@ namespace Game.Client.Rendering
                 return;
 
             ReleaseCloudCookie();
+            _nightGrade?.Dispose();
+            _nightGrade = null;
             _weatherDriver?.Restore();
             _weatherDriver = null;
             _weatherParticles?.Dispose();
             _weatherParticles = null;
+            _groundHeights?.Dispose();
+            _groundHeights = null;
             _lastWeather = default;
             _lastCloudAbove = float.NaN;
             Shader.SetGlobalVector(NIGHT_GLOW_ID, Vector4.zero);

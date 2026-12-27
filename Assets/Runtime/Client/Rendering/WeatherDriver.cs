@@ -16,6 +16,8 @@ namespace Game.Client.Rendering
         private const float HIGH_SHADE_WEIGHT = 0.15f;   // thin ice cloud barely dims the day
         private const float CLOUD_ABOVE_STEPS = 32f;
         private const float RAIN_FADE_HEIGHT = 120f;
+        private const float RAIN_SHAFT_EXTINCTION = 0.0011f;   // per metre inside a shaft in full rain: about 3.5 km to see through
+        private const float RAIN_SHAFT_SIZE = 1800f;
         private const float WETTING_SECONDS = 45f, DRYING_SECONDS = 240f;
         private const float FOG_BASE_SECONDS = 15f;   // the fog floor eases to new valleys rather than jumping
         private const float FLASH_RADIUS = 2200f, FLASH_RADIANCE = 12f, FLASH_DECAY = 0.045f;
@@ -47,6 +49,8 @@ namespace Game.Client.Rendering
         private static readonly int SUN_LIGHT_ID = Shader.PropertyToID("_NAWeatherSunLight");
         private static readonly int SUN_DIRECTION_ID = Shader.PropertyToID("_NAWeatherSunDirection");
         private static readonly int SKY_ID = Shader.PropertyToID("_NAWeatherSky");
+        private static readonly int DECK_ID = Shader.PropertyToID("_NAWeatherDeck");
+        private static readonly int RAIN_SHAFTS_ID = Shader.PropertyToID("_NAWeatherRainShafts");
         private static readonly int FLASH_ID = Shader.PropertyToID("_NAWeatherFlash");
         private static readonly int FLASH_POSITION_ID = Shader.PropertyToID("_NAWeatherFlashPosition");
         private static readonly int[] DECK_DRIFT_IDS =
@@ -155,7 +159,15 @@ namespace Game.Client.Rendering
             CameraHeight = camera.y;
             CloudAboveCamera = CloudAbove(camera.y, tuning.CloudBaseOffset);
             RainHere = RainAt(camera.y);
+            var underAll = _current;
+            var overLowDeck = Overhead(underAll, CloudAbove(_current.LowBase + _current.LowThickness + 1f, tuning.CloudBaseOffset));
             _current = Overhead(_current, CloudAboveCamera);
+            // Surfaces below and above the low deck get the sky light of their own height, not the camera's.
+            var cameraLight = Mathf.Max(_current.LightScale, 0.01f);
+            Shader.SetGlobalVector(DECK_ID, new Vector4(_current.LowBase, _current.LowBase + _current.LowThickness,
+                underAll.LightScale / cameraLight, overLowDeck.LightScale / cameraLight));
+            Shader.SetGlobalVector(RAIN_SHAFTS_ID, new Vector4(RAIN_SHAFT_EXTINCTION * _current.Rain, _current.LowBase,
+                RAIN_SHAFT_SIZE, _current.Rain > 0.01f ? 1f : 0f));
             UpdateLightning(camera);
             if (_cloudMaterial != null)
                 ApplyClouds(windTowardsDegrees, tuning.CloudBaseOffset);
@@ -200,6 +212,8 @@ namespace Game.Client.Rendering
             Shader.SetGlobalVector(WEATHER_ID, Vector4.zero);
             Shader.SetGlobalVector(FOG_ID, Vector4.zero);
             Shader.SetGlobalVector(FLASH_ID, Vector4.zero);
+            Shader.SetGlobalVector(DECK_ID, Vector4.zero);
+            Shader.SetGlobalVector(RAIN_SHAFTS_ID, Vector4.zero);
             foreach (var id in DECK_DRIFT_IDS)
                 Shader.SetGlobalVector(id, Vector4.zero);
         }
