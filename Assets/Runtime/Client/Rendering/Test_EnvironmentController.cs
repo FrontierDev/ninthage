@@ -13,14 +13,12 @@ namespace Game.Client.Rendering
     public sealed class Test_EnvironmentController : MonoBehaviour
     {
         private const float FOG_FLOOR_SECONDS = 0.5f;
-        // Time of day: the sun's light fades out just below the horizon and the higher moon takes over the light; the
-        // atmosphere tables keep the sun (for the twilight glow) until it is well down. There are no stars: the aurora
-        // lights the middle of the night.
+        // Time of day: the sun's light fades out just below the horizon and the night's key light takes over. The
+        // atmosphere tables always keep the true sun, so twilight fades smoothly into night; the night sky's own glow,
+        // the moons' glow and the aurora are drawn on top (NightSky.hlsl). There are no stars.
         private const float CLOCK_STEP_HOURS = 0.0025f;          // 9 game seconds: the sun moves in steps too small to see
         private const float MOON_TAKES_LIGHT_BELOW = -5f;        // degrees of sun elevation
-        private const float MOON_TAKES_SKY_BELOW = -12f;
         private static readonly Color MOON_COLOR = new(0.66f, 0.74f, 1f);
-        private const float MOON_SKY_SCALE = 0.01f;              // a moonlit sky against the sunlit sky
         private const float MOON_DISK_RADIANCE = 1.6f;
         private const float METEOR_SLOT_SECONDS = 1.2f;          // each of the shader's 3 lanes may hold one shooting star a slot
         private const int METEOR_LANES = 3;
@@ -29,6 +27,10 @@ namespace Game.Client.Rendering
         private static readonly Vector3 NIGHT_AMBIENT = new(0.018f, 0.026f, 0.045f);      // the night sky's light, linear
         private static readonly Vector3 AURORA_AMBIENT = new(0.006f, 0.011f, 0.01f);      // the aurora at its height, linear
         private static readonly Vector3 MOON_AMBIENT = new(0.012f, 0.014f, 0.018f);       // one crescent moon high up, linear
+        // The aurora's light on the clouds, mist and fog (much more than it gives the ground), linear, at its height.
+        private static readonly Vector3 AURORA_AIR_LIGHT = new(0.012f, 0.04f, 0.03f);
+        // The broken moons reflect little light: the share of the night's moonlight that lights the clouds, fog and rain.
+        private const float MOON_AIR_SCALE = 0.3f;
         private static readonly Vector3 NIGHT_GLOW = new(0.002f, 0.003f, 0.006f);         // the night sky's own glow
         private static readonly Color NIGHT_SKY_COLOR = new(0.7f, 0.86f, 1f);             // the night sky's soft key light
         private const float MOON_DAY_VISIBILITY = 0.12f;                                   // the moons' brightness by day
@@ -255,8 +257,6 @@ namespace Game.Client.Rendering
         private (Material, float, float, float, float, float, float, float,
             float, float, Texture, Texture, (Vector4, Vector4, Vector4, Vector4)) _lastCookieInputs;
         private bool _hasApplied;
-        private bool _environmentUpdatePending;
-        private float _nextEnvironmentUpdate;
         private AtmosphereLuts _atmosphere;
         private Vector3 _atmosphereSunDirection, _atmosphereScales;
         private Vector4 _atmosphereSun;
@@ -271,7 +271,10 @@ namespace Game.Client.Rendering
         private bool _followSceneView;
         private SkyState _sky;
         private NightGrade _nightGrade;
-        private bool _moonIsLight, _moonIsSky;
+        private bool _moonIsLight;
+        private SkyReflection _skyReflection;
+        private Vector3 _keyDirection = Vector3.up;
+        private float _keyMoonShare = 1f;
         private float _fogFloor = float.NaN, _nextFogFloor, _nextWeatherStatus;
         private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float,
             float, float, float, float, float) _lastSky;
@@ -321,6 +324,7 @@ namespace Game.Client.Rendering
                 ApplySceneAmbient();
                 _nightGrade = new NightGrade(_scene);
                 ApplyNightGrade();
+                _skyReflection = new SkyReflection(_scene);
                 _atmosphere = AtmosphereLuts.TryCreate();
                 _weatherParticles = WeatherParticles.TryCreate();
                 _groundHeights = new GroundHeightMap();
@@ -359,12 +363,10 @@ namespace Game.Client.Rendering
             UpdateCloudCookie();
             ApplySceneAmbient();
             ApplyNightGrade();
-            if (_environmentUpdatePending && Time.unscaledTime >= _nextEnvironmentUpdate)
-            {
-                DynamicGI.UpdateEnvironment();
-                _environmentUpdatePending = false;
-                _nextEnvironmentUpdate = Time.unscaledTime + 1f;
-            }
+            // The sky's reflection follows the camera; the ambient light is set straight from the sky each frame
+            // (ApplySceneAmbient), so neither waits for Unity to rebuild the environment.
+            var viewer = ViewCamera();
+            _skyReflection?.Update(viewer != null ? viewer.transform.position : transform.position);
         }
 
         private void OnDisable()
@@ -448,11 +450,9 @@ namespace Game.Client.Rendering
                     : "";
                 _weatherStatus = clock + $"Following the {source} at {position.y:0} m (ground {ground:0} m, fog floor {_fogFloor:0} m).\n" +
                     $"Cloud above it {_weatherDriver.CloudAboveCamera:P0}; wind {_weatherDriver.Wind:0.00}.\n" +
-                    (_weatherParticles != null ? _weatherParticles.Status : "No particles: the Weather Particles shader is missing.");
+                    (_weatherParticles != null ? _weatherParticles.Status : "No particles: the Weather Particles shader is missing.") +
+                    "\n" + (_skyReflection != null ? _skyReflection.Status : "No sky reflection.");
             }
-            // The sky and its reflections change with the weather.
-            if (_weatherDriver.Changing)
-                _environmentUpdatePending = true;
         }
 
         // The camera the weather follows. In the Editor that is the Scene view while it was the last of the two views
@@ -593,7 +593,8 @@ namespace Game.Client.Rendering
 
         // The night's key light once the sun is down: the higher moon while it is up, blending into the night sky's soft
         // light from high in the aurora's band as the moon sets, so the light turns smoothly and never goes out.
-        private void NightKey(out Vector3 direction, out Color color, out float intensity)
+        // moonShare is the moon's part of it: only that is a real light in the sky, which clouds and fog are lit by.
+        private void NightKey(out Vector3 direction, out Color color, out float intensity, out float moonShare)
         {
             var moon = KeyMoon();
             var moonElevation = Mathf.Asin(Mathf.Clamp(moon.y, -1f, 1f)) * Mathf.Rad2Deg;
@@ -602,6 +603,7 @@ namespace Game.Client.Rendering
             var track = _sky.AuroraTrack;
             var skyDirection = new Vector3(Mathf.Cos(track), Mathf.Sin(track), 0.3f).normalized;
             var skyShare = skyPart / Mathf.Max(moonPart + skyPart, 1e-5f);
+            moonShare = 1f - skyShare;
             direction = Vector3.Slerp(moon.y > 0f ? moon : skyDirection, skyDirection, skyShare).normalized;
             color = Color.Lerp(MOON_COLOR, NIGHT_SKY_COLOR, skyShare);
             intensity = (moonPart + skyPart) * Mathf.Max(_nightBrightness, 0f);
@@ -629,7 +631,7 @@ namespace Game.Client.Rendering
             Shader.SetGlobalVector(NIGHT_SKY_ID, new Vector4(_sky.Aurora * Mathf.Max(_auroraBrightness, 0f) * night,
                 MOON_DISK_RADIANCE * Mathf.Lerp(MOON_DAY_VISIBILITY, night, dark), _sky.AuroraTrack, _sky.SkyLight));
             var keyMoon = KeyMoon();
-            Shader.SetGlobalVector(MOON_DIRECTION_ID, new Vector4(keyMoon.x, keyMoon.y, keyMoon.z, _moonIsSky ? 1f : 0f));
+            Shader.SetGlobalVector(MOON_DIRECTION_ID, new Vector4(keyMoon.x, keyMoon.y, keyMoon.z, 0f));
             Shader.SetGlobalVector(SUN_DIRECTION_WS_ID, new Vector4(_sky.SunDirection.x, _sky.SunDirection.y,
                 _sky.SunDirection.z, 0f));
             Shader.SetGlobalVector(DAWN_MOON_ID, new Vector4(_sky.DawnMoonDirection.x, _sky.DawnMoonDirection.y,
@@ -652,6 +654,15 @@ namespace Game.Client.Rendering
             var moonsUp = Mathf.Clamp01(_sky.DawnMoonDirection.y * 1.5f) + Mathf.Clamp01(_sky.DuskMoonDirection.y * 1.5f);
             return (NIGHT_AMBIENT + AURORA_AMBIENT * (_sky.Aurora * Mathf.Max(_auroraBrightness, 0f)) + MOON_AMBIENT * moonsUp) *
                 (Mathf.Max(_nightBrightness, 0f) * (1f - _sky.SkyLight));
+        }
+
+        // The aurora's light on the air and clouds: it hangs over them, so they catch far more of it than the ground.
+        private Vector3 AuroraAirLight()
+        {
+            if (!_driveTimeOfDay)
+                return Vector3.zero;
+            return AURORA_AIR_LIGHT * (_sky.Aurora * Mathf.Max(_auroraBrightness, 0f) * Mathf.Max(_nightBrightness, 0f) *
+                (1f - _sky.SkyLight));
         }
 
         private float EffectiveMieAnisotropy()
@@ -709,8 +720,9 @@ namespace Game.Client.Rendering
             var nightDirection = Vector3.up;
             var nightColor = MOON_COLOR;
             var nightIntensity = 0f;
+            var moonShare = 1f;
             if (moonLight)
-                NightKey(out nightDirection, out nightColor, out nightIntensity);
+                NightKey(out nightDirection, out nightColor, out nightIntensity, out moonShare);
             if (_driveTimeOfDay)
             {
                 var key = moonLight ? nightDirection : _sky.SunDirection;
@@ -718,7 +730,6 @@ namespace Game.Client.Rendering
                 azimuthDegrees = Mathf.Repeat(Mathf.Atan2(key.x, key.z) * Mathf.Rad2Deg, 360f);
             }
             _moonIsLight = moonLight;
-            _moonIsSky = _driveTimeOfDay && sunElevationDegrees < MOON_TAKES_SKY_BELOW && KeyMoon().y > 0f;
             var sunGlow = EffectiveSunGlow();
             var scatteringBlend = Mathf.Clamp01(_scatteringBlend);
             var rayleighStrength = EffectiveRayleighStrength();
@@ -810,7 +821,11 @@ namespace Game.Client.Rendering
                 _capturedSun.color = attenuatedTint.gamma;
                 _capturedSun.intensity = baseIntensity * peak;
             }
-            var clearSun = _capturedSun.color.linear * _capturedSun.intensity;
+            // At night only the moon is a real light in the sky; the night sky's soft key light is a fill for the ground,
+            // so the clouds, fog and rain are not lit by it as if by a bright moon.
+            _keyMoonShare = moonLight ? moonShare * MOON_AIR_SCALE : 1f;
+            _keyDirection = towardSun;
+            var clearSun = _capturedSun.color.linear * (_capturedSun.intensity * _keyMoonShare);
             // Dark weather dims the light the clouds are lit by, so storm clouds read dark from below.
             var cloudLight = weatherOn ? weather.CloudLight : 1f;
             Shader.SetGlobalVector(CLOUD_SUN_DIRECTION_ID,
@@ -849,7 +864,6 @@ namespace Game.Client.Rendering
                 _ownedMaterial.SetFloat(MIE_STRENGTH_ID, mieStrength);
                 _ownedMaterial.SetFloat(MIE_ANISOTROPY_ID, mieAnisotropy);
                 _ownedMaterial.SetFloat(ATMOSPHERE_EXPOSURE_ID, atmosphereExposure);
-                _environmentUpdatePending = true;
             }
 
             RenderSettings.ambientMode = AmbientMode.Trilight;
@@ -860,10 +874,8 @@ namespace Game.Client.Rendering
             _atmosphereScales = new Vector3(rayleighStrength, mieStrength, mieAnisotropy);
             _atmosphereEnabled = scatteringBlend > 0f;
             var sunTint = _sunColor.linear;
-            // The sky tables keep the true sun through twilight (its afterglow), then take the higher moon's faint light.
-            _atmosphereSunDirection = _driveTimeOfDay ? (_moonIsSky ? KeyMoon() : _sky.SunDirection) : towardSun;
-            if (_moonIsSky)
-                sunTint = MOON_COLOR.linear * (MOON_SKY_SCALE * Mathf.Clamp01(KeyMoon().y * 3f) * Mathf.Max(_nightBrightness, 0f));
+            // The sky tables always keep the true sun, also below the horizon, so twilight fades smoothly into night.
+            _atmosphereSunDirection = _driveTimeOfDay ? _sky.SunDirection : towardSun;
             _atmosphereSun = new Vector4(sunTint.r, sunTint.g, sunTint.b, 0f) * atmosphereExposure;
             PublishCloudLighting(towardSun, _driveTimeOfDay ? _sky.SunDirection : towardSun,
                 new Vector3(clearSun.r, clearSun.g, clearSun.b), cloudLight);
@@ -1265,6 +1277,21 @@ namespace Game.Client.Rendering
             return new Vector3(c.r, c.g, c.b);
         }
 
+        // The ambient probe for a three-colour sky, set straight away instead of waiting for Unity to rebuild the
+        // environment (which steps the light once a second while the sun moves). The equator colour all round, plus
+        // the sky's and the ground's difference as broad lights from straight up and straight down: the same gradient
+        // a trilight sky gives.
+        private static SphericalHarmonicsL2 TrilightProbe(Vector3 sky, Vector3 equator, Vector3 ground)
+        {
+            var probe = new SphericalHarmonicsL2();
+            probe.AddAmbientLight(new Color(Mathf.Max(0f, equator.x), Mathf.Max(0f, equator.y), Mathf.Max(0f, equator.z)));
+            var up = sky - equator;
+            probe.AddDirectionalLight(Vector3.up, new Color(up.x, up.y, up.z), 1f);
+            var down = ground - equator;
+            probe.AddDirectionalLight(Vector3.down, new Color(down.x, down.y, down.z), 1f);
+            return probe;
+        }
+
         private static Color LinearAmbientColor(Vector3 value)
         {
             var linear = new Color(Mathf.Max(0f, value.x),
@@ -1357,8 +1384,9 @@ namespace Game.Client.Rendering
             // Twilight drains the day sky's light; the night adds its own starlight and moonlight.
             var dayScale = _driveTimeOfDay ? _sky.SkyLight : 1f;
             var night = NightAmbient();
-            upper = upper * dayScale + night;
-            horizon = horizon * dayScale + 0.8f * night;
+            var aurora = AuroraAirLight();
+            upper = upper * dayScale + night + aurora;
+            horizon = horizon * dayScale + 0.8f * night + 0.6f * aurora;
             // Ground bounce proxy: authored ambient ground tint times diffuse sky light.
             var ground = Vector3.Scale(ToLinearRgb(_ambientGroundColor),
                 0.6f * upper + 0.4f * horizon);
@@ -1418,13 +1446,15 @@ namespace Game.Client.Rendering
             RenderSettings.ambientSkyColor = LinearAmbientColor(sky);
             RenderSettings.ambientEquatorColor = LinearAmbientColor(equator);
             RenderSettings.ambientGroundColor = LinearAmbientColor(ground);
+            RenderSettings.ambientProbe = TrilightProbe(sky, equator, ground);
             if (_weatherDriver != null)
             {
                 // The fog, rain and blown particles are lit by the same sky light, and by the sun the clouds let through.
                 var sunThrough = _sceneAmbientSun * (transmission * lightScale *
                     Mathf.Sqrt(_weatherDriver.FogSunTransmission(_sceneAmbientSunUp)));
-                WeatherDriver.PublishLight(0.5f * (sky + equator), Mathf.Lerp(0.25f, 1f, transmission) * lightScale,
-                    sunThrough, _atmosphereSunDirection);
+                WeatherDriver.PublishLight(0.5f * (sky + equator) + AuroraAirLight() * lightScale,
+                    Mathf.Lerp(0.25f, 1f, transmission) * lightScale,
+                    sunThrough, _keyDirection);
             }
             _lastSceneAmbientTransmission = transmission;
             _lastAmbientLightScale = lightScale;
@@ -1439,6 +1469,8 @@ namespace Game.Client.Rendering
             ReleaseCloudCookie();
             _nightGrade?.Dispose();
             _nightGrade = null;
+            _skyReflection?.Dispose();
+            _skyReflection = null;
             _weatherDriver?.Restore();
             _weatherDriver = null;
             _weatherParticles?.Dispose();
@@ -1504,8 +1536,6 @@ namespace Game.Client.Rendering
             _previous = default;
             _scene = default;
             _hasApplied = false;
-            _environmentUpdatePending = false;
-            _nextEnvironmentUpdate = 0f;
             if (sameScene)
                 DynamicGI.UpdateEnvironment();
         }

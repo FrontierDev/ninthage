@@ -336,12 +336,12 @@ float3 NAMeteors(float3 d, float pixelAngle)
     return color * (_NAMeteors.y * 0.6 * smoothstep(0.0, 0.15, d.y));
 }
 
-// The glow of the air round a moon: its light scattered by the sky, which brightens the sky about it after dusk.
+// The faint glow of the air round a moon. The broken moons reflect little light, so it is small and dim.
 float3 NAMoonGlow(float3 d, float4 moon, float3 tint)
 {
     float3 m = normalize(moon.xyz);
     float away = 1.0 - dot(d, m);
-    float glow = 0.0035 * exp(-away / 0.022) + 0.0012 * exp(-away / 0.2);
+    float glow = 0.0012 * exp(-away / 0.015) + 0.0003 * exp(-away / 0.12);
     return tint * glow * saturate(m.y * 4.0 + 0.3) * (_NANightSky.y / 1.6) * (1.0 - saturate(_NANightSky.w));
 }
 

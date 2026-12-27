@@ -73,8 +73,8 @@ namespace Game.Client.Rendering
                 case WeatherState.Overcast:
                     return new WeatherPreset
                     {
-                        LowCoverage = 0.9f, LowType = 0.9f, LowWater = 0.55f, LowThickness = 325f, LowBase = 575f,
-                        MiddleCoverage = 0.35f, MiddleWater = 0.3f, MiddleBase = 1800f, MiddleThickness = 400f,
+                        LowCoverage = 0.9f, LowType = 0.9f, LowWater = 0.85f, LowThickness = 325f, LowBase = 575f,
+                        MiddleCoverage = 0.8f, MiddleWater = 0.6f, MiddleBase = 1800f, MiddleThickness = 1200f,
                         MiddleType = 0.9f, HighCoverage = 0.3f, CoverageVariation = 0.15f, Wind = 0.3f,
                         CloudWindSpeed = 8f, FogExtinction = 0.0003f, FogHeight = 400f, Haze = 1.8f, Rayleigh = 0.8f,
                         SunGlow = -0.06f, Exposure = 0.6f, Rain = 0f, LightningPerMinute = 0f, SkyBrightness = 0.45f,
@@ -83,8 +83,8 @@ namespace Game.Client.Rendering
                 case WeatherState.OvercastWindy:
                     return new WeatherPreset
                     {
-                        LowCoverage = 0.85f, LowType = 0.75f, LowWater = 0.5f, LowThickness = 325f, LowBase = 575f,
-                        MiddleCoverage = 0.35f, MiddleWater = 0.3f, MiddleBase = 1800f, MiddleThickness = 400f,
+                        LowCoverage = 0.85f, LowType = 0.75f, LowWater = 0.8f, LowThickness = 325f, LowBase = 575f,
+                        MiddleCoverage = 0.75f, MiddleWater = 0.6f, MiddleBase = 1800f, MiddleThickness = 1200f,
                         MiddleType = 0.8f, HighCoverage = 0.3f, CoverageVariation = 0.25f, Wind = 0.8f,
                         CloudWindSpeed = 20f, FogExtinction = 0.0003f, FogHeight = 400f, Haze = 1.3f, Rayleigh = 0.9f,
                         SunGlow = -0.06f, Exposure = 0.65f, Rain = 0f, LightningPerMinute = 0f, SkyBrightness = 0.45f,
@@ -93,8 +93,8 @@ namespace Game.Client.Rendering
                 case WeatherState.Rain:
                     return new WeatherPreset
                     {
-                        LowCoverage = 0.95f, LowType = 0.85f, LowWater = 0.85f, LowThickness = 350f, LowBase = 550f,
-                        MiddleCoverage = 0.5f, MiddleWater = 0.3f, MiddleBase = 1800f, MiddleThickness = 600f,
+                        LowCoverage = 0.95f, LowType = 0.85f, LowWater = 1f, LowThickness = 350f, LowBase = 550f,
+                        MiddleCoverage = 0.9f, MiddleWater = 0.75f, MiddleBase = 1800f, MiddleThickness = 1800f,
                         MiddleType = 0.85f, HighCoverage = 0.2f, CoverageVariation = 0.1f, Wind = 0.4f,
                         CloudWindSpeed = 10f, FogExtinction = 0.0012f, FogHeight = 500f, Haze = 2.5f, Rayleigh = 0.7f,
                         SunGlow = -0.01f, Exposure = 0.45f, Rain = 0.55f, LightningPerMinute = 0f, SkyBrightness = 0.3f,
@@ -103,8 +103,8 @@ namespace Game.Client.Rendering
                 case WeatherState.RainWindy:
                     return new WeatherPreset
                     {
-                        LowCoverage = 0.92f, LowType = 0.75f, LowWater = 0.85f, LowThickness = 350f, LowBase = 550f,
-                        MiddleCoverage = 0.5f, MiddleWater = 0.3f, MiddleBase = 1800f, MiddleThickness = 600f,
+                        LowCoverage = 0.92f, LowType = 0.75f, LowWater = 1f, LowThickness = 350f, LowBase = 550f,
+                        MiddleCoverage = 0.85f, MiddleWater = 0.75f, MiddleBase = 1800f, MiddleThickness = 1800f,
                         MiddleType = 0.75f, HighCoverage = 0.2f, CoverageVariation = 0.15f, Wind = 0.85f,
                         CloudWindSpeed = 22f, FogExtinction = 0.0015f, FogHeight = 500f, Haze = 2.5f, Rayleigh = 0.7f,
                         SunGlow = -0.01f, Exposure = 0.4f, Rain = 0.75f, LightningPerMinute = 0f, SkyBrightness = 0.28f,
