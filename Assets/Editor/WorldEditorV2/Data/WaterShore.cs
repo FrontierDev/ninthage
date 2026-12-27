@@ -44,6 +44,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float LOW_GROUND = 0.3f;          // metres: on a river's gravel, dry ground this little below the water,
         private const int LOW_NEAR = 4;                 // and this near it, is still painted as its shore
         private const float LOW_REACH = 0.5f;           // the share of ErosionRange from which a river has such gravel
+        private const float BARE_ROCK_FROM = 0.75f, BARE_ROCK_FULL = 0.35f;   // the share of GRASSED at which a river's bed begins to be stones and bare rock, and where all of it is
+        private const float CUT_PAINT_HEIGHT = 1.6f;    // metres above the water up to which that is so: what is higher is a cliff
+        private const float CUT_PAINT = 2f;             // metres beside such a river painted as its banks: grass up to the edge, however steep the samples behind it are
         private const int SLOPE_RADIUS = 3;             // metres either side for the slope that tells rock from soil
         private const float SOIL_DEGREES = 30f;         // ground up to this steep before erosion has soil banks,
         private const float ROCK_DEGREES = 42f;         // from this steep, rock
@@ -55,7 +58,7 @@ namespace Game.Editor.WorldEditorV2.Data
             internal float[] Level;      // height of the nearest water surface, world metres (0 where Edge is NO_SHORE)
             internal float[] Edge;       // 0 at the waterline, 1 where the shore ends on land, below 0 under water, NO_SHORE elsewhere
             internal float[] Exposure;   // 0 sheltered cove or narrow stream .. 1 headland
-            internal float[] Soil;       // 1 = banks are soil, 0 = rock
+            internal float[] Soil;       // 1 = banks are soil, 0 = rock, down to -1 where the bed is stones and bare rock between low, upright banks
         }
 
         /// <summary>The result for a field, sized as for <see cref="Shape"/>, that no water stands in.</summary>
@@ -159,13 +162,14 @@ namespace Game.Editor.WorldEditorV2.Data
                     var distance = Mathf.Max(under[i] ? -away[i] : away[i], line.Metres(x, z) - SMOOTH_SLACK, 0f);
                     var wander = Wander(wx, wz, WANDER_METRES, WANDER_FINE_METRES, 301u);
                     var least = Mathf.Min(heights[i] / GRASSED, 1f);
-                    var alongRange = distance / (Mathf.Max(body.ErosionRange * Mathf.Min(reaches[i], 1f), MIN_PAINT_RANGE * least) * wander);
+                    var bare = body.Kind == WaterKind.River ? 1f - SmoothStep(BARE_ROCK_FULL, BARE_ROCK_FROM, least) : 0f;
+                    var alongRange = distance / Mathf.Lerp(Mathf.Max(body.ErosionRange * Mathf.Min(reaches[i], 1f), MIN_PAINT_RANGE * least) * wander, CUT_PAINT, bare);
                     // The lie of the land, not the sample's own height: a bump or a gully gets the same shore as the ground around it.
                     var height = Mathf.Max(under[i] ? surface - broad[i] : broad[i] - surface, 0f);
-                    var alongHeight = height / (Mathf.Max(body.ErosionHeight * heights[i], MIN_PAINT_HEIGHT * least) * wander);
+                    var alongHeight = height / Mathf.Lerp(Mathf.Max(body.ErosionHeight * heights[i], MIN_PAINT_HEIGHT * least) * wander, CUT_PAINT_HEIGHT, bare);
                     var edge = Mathf.Sqrt(Mathf.Sqrt(alongRange * alongRange * alongRange * alongRange + alongHeight * alongHeight * alongHeight * alongHeight));
                     var exposure = SmoothStep(SHELTERED, EXPOSED, openness[i]);
-                    var soil = Soil(ground, side, x, z);
+                    var soil = Mathf.Lerp(Soil(ground, side, x, z), -1f, bare);
                     if (o >= 0 && (wet[i] || edge < 1f && (!under[i] || beside[i] && rise[i] < LOW_GROUND && reaches[i] > LOW_REACH && body.Kind == WaterKind.River)))
                     {
                         result.Level[o] = surface;
@@ -184,7 +188,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var profile = distance * Mathf.Tan(degrees * Mathf.Deg2Rad) * (under[i] ? SHELF_STEEPER : 1f);
                     // Rapids and falls have rock for banks, and others grass, as RiverBed cut them.
                     shaped[i] = Mathf.Lerp(SoftMin(rise[i], profile), rise[i], Mathf.Max(SmoothStep(BEACH_SHARE, 1f, edge), SmoothStep(RUSH_FROM, RUSH_TO, rushing[i]), Mathf.Min(2f * (1f - least), 1f)));
-                    fall[i] = Mathf.Tan(Mathf.Lerp(BANK_DEGREES_ROCK, BANK_DEGREES_SOIL, soil) * Mathf.Deg2Rad)
+                    fall[i] = Mathf.Tan(Mathf.Lerp(BANK_DEGREES_ROCK, BANK_DEGREES_SOIL, Mathf.Clamp01(soil)) * Mathf.Deg2Rad)
                         * Mathf.Lerp(1f - BANK_RIPPLE, 1f + BANK_RIPPLE, 0.6f * Noise(wx / 17f, wz / 17f, 331u) + 0.4f * Noise(wx / 5f, wz / 5f, 332u));
                     cut = true;
                 }

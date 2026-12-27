@@ -1,0 +1,75 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a6843e599e4b416bab40225fe25d390e, type: 3}
+  m_Name: Glasswood
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.TreeSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Temperate deciduous forest
+    - Grassland
+    - Temperate rainforest
+    Zones: []
+  _settled: 1
+  _savedAs: 
+  LeafDark: {r: 0.22745098, g: 0.30980393, b: 0.3882353, a: 1}
+  LeafMid: {r: 0.34901962, g: 0.4862745, b: 0.58431375, a: 1}
+  LeafLight: {r: 0.5568628, g: 0.69411767, b: 0.7607843, a: 1}
+  LeafTip: {r: 0.8156863, g: 0.8784314, b: 0.88235295, a: 1}
+  BarkDark: {r: 0.22745098, g: 0.25882354, b: 0.3137255, a: 1}
+  BarkLight: {r: 0.54901963, g: 0.59607846, b: 0.6509804, a: 1}
+  Wind: 0.35
+  _format: 1
+  Recipe:
+    Archetype: 3
+    Seed: 14000
+    Height: 26
+    CrownRadius: 6.5
+    TrunkRadius: 1
+    TrunkFraction: 0.24
+    ClumpSize: 2
+    Density: 1
+    RootCount: 7
+    RootReach: 4
+  Saplings: 3
+  Dead: 2
+  Fallen: 2
+  SaplingShare: 0.33333334
+  DeadBarkDark: {r: 0.25882354, g: 0.23529412, b: 0.20784314, a: 1}
+  DeadBarkLight: {r: 0.53333336, g: 0.49411765, b: 0.4392157, a: 1}
+  Wild:
+    Type: 4
+    Shape:
+      Trunks: 1
+      Spread: 0
+      Coil: 0
+      Turns: 1.5
+      Lean: 0
+      Swell: 0
+      Taper: 0.22
+      Limbs: 15
+      Gather: 0
+      Outline: -0.8
+      Rise: 0.55
+      Curl: 0.35
+      Forks: 0
+      Crown: 5
+      Leaf: 0
+      Flatten: 0.7
+      Drop: 0.3
+      Pods: 0
+      PodSize: 0.2
+    Glow: {r: 0.56078434, g: 0.8156863, b: 1, a: 1}
+    GlowStrength: 0.45
+    BarkGlow: 0
+  RootLayouts: []

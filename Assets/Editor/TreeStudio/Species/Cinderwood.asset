@@ -1,0 +1,75 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a6843e599e4b416bab40225fe25d390e, type: 3}
+  m_Name: Cinderwood
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.TreeSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Temperate deciduous forest
+    - Grassland
+    - Temperate rainforest
+    Zones: []
+  _settled: 1
+  _savedAs: 
+  LeafDark: {r: 0.16078432, g: 0.09019608, b: 0.09019608, a: 1}
+  LeafMid: {r: 0.29803923, g: 0.13333334, b: 0.12156863, a: 1}
+  LeafLight: {r: 0.47843137, g: 0.20784314, b: 0.16078432, a: 1}
+  LeafTip: {r: 0.67058825, g: 0.34117648, b: 0.21568628, a: 1}
+  BarkDark: {r: 0.11764706, g: 0.101960786, b: 0.10980392, a: 1}
+  BarkLight: {r: 0.29803923, g: 0.26666668, b: 0.26666668, a: 1}
+  Wind: 0.35
+  _format: 1
+  Recipe:
+    Archetype: 3
+    Seed: 15000
+    Height: 21
+    CrownRadius: 8.5
+    TrunkRadius: 1.5
+    TrunkFraction: 0.42
+    ClumpSize: 1.9
+    Density: 1
+    RootCount: 7
+    RootReach: 5.53
+  Saplings: 3
+  Dead: 2
+  Fallen: 2
+  SaplingShare: 0.33333334
+  DeadBarkDark: {r: 0.25882354, g: 0.23529412, b: 0.20784314, a: 1}
+  DeadBarkLight: {r: 0.53333336, g: 0.49411765, b: 0.4392157, a: 1}
+  Wild:
+    Type: 5
+    Shape:
+      Trunks: 3
+      Spread: 0.25
+      Coil: 0.42
+      Turns: 1.1
+      Lean: 0
+      Swell: 0
+      Taper: 0.3
+      Limbs: 9
+      Gather: 0.3
+      Outline: 0.4
+      Rise: 0.7
+      Curl: -1.2
+      Forks: 1
+      Crown: 0
+      Leaf: 1
+      Flatten: 0.6
+      Drop: 0.3
+      Pods: 22
+      PodSize: 0.26
+    Glow: {r: 1, g: 0.41568628, b: 0.11764706, a: 1}
+    GlowStrength: 1.3
+    BarkGlow: 1.3
+  RootLayouts: []

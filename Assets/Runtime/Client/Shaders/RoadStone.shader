@@ -3,7 +3,7 @@ Shader "Ninth Age/Road Stone"
     // The slabs of ancient roads and the kerbs of cobbled ones (RoadStones): separate stones set into the ground, a few meshes a
     // tile. What they look like is in TerrainRoadStone.hlsl; the tile's maps come with the property block TerrainTilePaint binds.
     // UV0 = the stone's middle (terrain-local X, Z); UV1 = the vertex's height above the ground (metres), a number 0..1 of the stone's own.
-    // On the rock of hewn cuts UV0 is the place whose painted ground lies over it, for each vertex.
+    // On the rock of hewn cuts and on the banks of streams UV0 is the place whose painted ground lies over it, for each vertex.
     Properties
     {
         // Read by URP's shadow and depth passes; never shown.
@@ -44,7 +44,7 @@ Shader "Ninth Age/Road Stone"
                 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/LODCrossFade.hlsl"
             #endif
             #define NA_ARRAY_MESH
-            #define NA_PAINTED_ONLY   // tiles with roads are always painted: without the rules this compiles many times faster
+            #define NA_PAINTED_ONLY   // it is only used on painted tiles: without the rules this compiles many times faster
             #include "TerrainArraySurface.hlsl"
 
             #include "TerrainRoad.hlsl"

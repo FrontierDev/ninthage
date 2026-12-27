@@ -157,8 +157,9 @@ Shader "Hidden/Ninth Age/Weather Particles"
                 else
                 {
                     // Thin flakes and leaves let light through, brightest against the sun.
+                    // Small flakes and grains take light from the whole sky above, not the dimmer average round the horizon.
                     float through = (kind == KIND_LEAVES || kind == KIND_POLLEN || kind == KIND_SNOW) ? 1.0 : 0.3;
-                    color = albedo * (ambient + sun * (0.5 + through * 4.0 * NAWeatherPhase(mu, 0.6)));
+                    color = albedo * (ambient * 1.8 + sun * (0.5 + through * 4.0 * NAWeatherPhase(mu, 0.6)));
                     if (shape == SHAPE_PUFF) alpha *= 0.12;
                 }
 

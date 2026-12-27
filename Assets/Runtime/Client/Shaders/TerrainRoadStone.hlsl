@@ -3,6 +3,7 @@
 
 // The look of a road's separate stones, slabs and kerbs (RoadStones in the editor): the local rock, turned and shifted on each
 // stone so that no two show the same piece of it, worn (NARoadStoneWear), with the road's earth against its sides.
+// The upright banks of upland streams (TerrainTileStreamBanks in the editor) are peat under the turf of the land behind them.
 // Include after TerrainArraySurface.hlsl and TerrainRoad.hlsl.
 
 #define NA_STONE_UV_SCALE 2.0        // stones read the rock material at this many times its tile density
@@ -10,6 +11,10 @@
 #define NA_STONE_SOIL_FULL 0.004
 #define NA_STONE_SOIL_AO 0.5         // occlusion where a stone meets the ground
 #define NA_STONE_HEWN 2.0            // what the rock of hewn cuts has added to its own number (HEWN in RoadCutting)
+#define NA_STONE_STREAM 4.0          // what the banks of streams have instead (STREAM in TerrainTileStreamBanks), plus how wet they are, 0..0.9
+#define NA_STONE_PEAT_FULL -0.45     // on those, above this many metres out of its cover the cover is bare peat,
+#define NA_STONE_PEAT_NONE -0.95     // and below this it is what grows on the land
+#define NA_STONE_PEAT float3(0.55, 0.46, 0.38)      // peat's colour as a share of the local earth's
 #define NA_STONE_COVER_RAGGED 0.45    // metres by which the edge of what lies over it wanders,
 #define NA_STONE_COVER_EDGE 0.16      // and over which the rock comes out of it
 #define NA_STONE_STROKE 0.075        // metres between the furrows a mason's pick left in it,
@@ -22,7 +27,8 @@ uint2 NARoadStoneMaterials(float2 centreLocal, float centreY)
     float2 absoluteXZ = _NATileOrigin.xy + centreLocal;
     int2 cell = (int2)round((absoluteXZ - _NATileIDOrigin.xy) / _NATileIDOrigin.z);
     uint4 ids = NALoadTileIDs(cell);
-    uint soil = _NATileRoadMaterials.x >= 0.0 ? (uint)_NATileRoadMaterials.x : NARoadBiomeMaterial(ids.x, 3u);
+    // A tile without roads has streams, but no road materials.
+    uint soil = _NATileRoadParams.w > 0.0 && _NATileRoadMaterials.x >= 0.0 ? (uint)_NATileRoadMaterials.x : NARoadBiomeMaterial(ids.x, 3u);
     if (soil == NA_RULE_MISSING) soil = NARoadBiomeMaterial(ids.x, 7u);
     if (soil == NA_RULE_MISSING) soil = NARoadBiomeMaterial(ids.x, 6u);
     uint rock = NARuleStoneMaterial(float3(absoluteXZ.x, centreY, absoluteXZ.y), NADecodeRuleIDs(ids));
@@ -43,12 +49,16 @@ NATerrainArraySurface NARoadHewnRock(float3 positionWS, float3 n, float2 painted
 }
 
 // materials: from NARoadStoneMaterials; local: metres from the stone's middle, along the world's axes, on hewn rock from the place
-// whose ground lies over it; n: its mesh normal; above: metres above the ground, on hewn rock out of what lies over it; own: a number 0..1 of the stone's own.
+// whose ground lies over it; n: its mesh normal; above: metres above the ground, on hewn rock out of what lies over it; own: a number 0..1 of the stone's own,
+// with NA_STONE_HEWN added on hewn rock; on the banks of streams NA_STONE_STREAM and how wet it is.
 NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, float3 local, float3 n, float above, float own)
 {
     NATerrainArraySurface surface;
     bool hewn = own >= NA_STONE_HEWN - 0.5;
-    if (hewn) own -= NA_STONE_HEWN;
+    bool stream = own >= NA_STONE_STREAM - 0.5;
+    float wet = stream ? saturate((own - NA_STONE_STREAM) / 0.9) : 0.0;
+    if (stream) own = 0.0;
+    else if (hewn) own -= NA_STONE_HEWN;
     float2 absoluteXZ = positionWS.xz + _NAWorldOffset.xz;
     float4 props = _NATerrainMaterialProps[2 * materials.x];
     float t = props.x * NA_STONE_UV_SCALE;
@@ -117,7 +127,7 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
         // Strokes of the pick: short furrows here and there, slanting one way in one row and another in the next. Only close by, where
         // they are wider than a pixel.
         float close = 1.0 - smoothstep(3.0, 11.0, distance(positionWS, GetCameraPositionWS()));
-        if (hewn && size.y < 0.6 && close > 0.0)
+        if (hewn && !stream && size.y < 0.6 && close > 0.0)
         {
             float row = floor(q.y / NA_STONE_STROKE_ROW + 0.8 * NARoadNoise(q, 0.6, 1805u));
             float slant = (NARuleHash01((uint)(int)row + 1806u) - 0.5) * 1.6;
@@ -132,7 +142,8 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
     // The road's earth, as the terrain draws it.
     float4 soilProps = _NATerrainMaterialProps[2 * materials.y];
     float tile = 1.0 / soilProps.x;
-    float2 soilUV = (positionWS.xz + float2(fmod(_NAWorldOffset.x, tile), fmod(_NAWorldOffset.z, tile))) * soilProps.x;
+    float3 soilPlace = positionWS + fmod(_NAWorldOffset.xyz, tile);
+    float2 soilUV = (stream ? float2(dot(soilPlace, across), dot(soilPlace, up)) : soilPlace.xz) * soilProps.x;
     float3 soil = SAMPLE_TEXTURE2D_ARRAY(_NATerrainAlbedoHeight, sampler_NATerrainAlbedoHeight, soilUV, materials.y).rgb;
     float brightness = dot(soil, float3(0.299, 0.587, 0.114));
     soil = lerp(soil, brightness * NA_ROAD_DUST, 0.35);
@@ -156,6 +167,22 @@ NATerrainArraySurface NARoadStoneSurface(uint2 materials, float3 positionWS, flo
         float moss = (1.0 - covered) * green * NARuleSS(0.88 - 0.32 * green, 0.98 - 0.32 * green, patches);
         albedo = lerp(albedo, float3(0.072, 0.082, 0.026) * lerp(0.6, 1.4, patches), 0.75 * moss);
         smoothness *= 1.0 - 0.7 * moss;
+        [branch]
+        if (stream)
+        {
+            // Peat under the turf, crumbling and in faint layers.
+            float crumbs = NARoadNoise(mark, 0.16, 1811u);
+            float peat = covered * NARuleSS(NA_STONE_PEAT_NONE, NA_STONE_PEAT_FULL, above + 0.35 * (crumbs - 0.5));
+            float layers = NARoadNoise(mark * float2(0.25, 1.0), 0.07, 1812u);
+            albedo = lerp(albedo, soil * NA_STONE_PEAT * lerp(0.65, 1.35, 0.5 * crumbs + 0.5 * layers), peat);
+            normal = normalize(lerp(normal, n, 0.7 * peat));
+            smoothness = lerp(smoothness, 0.12, peat);
+            occlusion *= 1.0 - 0.35 * peat * (1.0 - crumbs);
+            // Darker and shining near the water.
+            float soaked = wet * max(1.0 - covered, peat);
+            albedo *= 1.0 - 0.45 * soaked;
+            smoothness = lerp(smoothness, 0.72, 0.8 * soaked);
+        }
     }
     else NARoadStoneWear(mark, own, low, green, rubbed, soil, albedo, smoothness);
     [branch]

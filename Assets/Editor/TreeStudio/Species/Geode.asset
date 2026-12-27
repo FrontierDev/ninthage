@@ -1,0 +1,67 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ee028147618547df84b572abc4bec9c1, type: 3}
+  m_Name: Geode
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.BushSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Temperate deciduous forest
+    - Grassland
+    - Tropical seasonal forest
+    Zones: []
+  _settled: 1
+  _savedAs: 
+  LeafDark: {r: 0.29411766, g: 0.20784314, b: 0.31764707, a: 1}
+  LeafMid: {r: 0.4745098, g: 0.32941177, b: 0.4862745, a: 1}
+  LeafLight: {r: 0.654902, g: 0.5137255, b: 0.63529414, a: 1}
+  LeafTip: {r: 0.8666667, g: 0.77254903, b: 0.83137256, a: 1}
+  BarkDark: {r: 0.23529412, g: 0.21176471, b: 0.2509804, a: 1}
+  BarkLight: {r: 0.5019608, g: 0.47058824, b: 0.53333336, a: 1}
+  Wind: 0.35
+  Recipe:
+    Archetype: 3
+    Seed: 19000
+    Height: 2.6
+    Radius: 1.9
+    ClumpSize: 0.62
+    Density: 1
+    Openness: 0
+    StemCount: 6
+    StemRadius: 0.05
+    Ragged: 0.3
+  Wild:
+    Type: 9
+    Shape:
+      Trunks: 1
+      Spread: 0
+      Coil: 0
+      Turns: 1.5
+      Lean: 0
+      Swell: 0
+      Taper: 0.35
+      Limbs: 9
+      Gather: 0
+      Outline: 0
+      Rise: 0.7
+      Curl: 0
+      Forks: 0
+      Crown: 5
+      Leaf: 0
+      Flatten: 0.7
+      Drop: 0.3
+      Pods: 0
+      PodSize: 0.2
+    Glow: {r: 1, g: 0.6039216, b: 0.9411765, a: 1}
+    GlowStrength: 0.6
+    BarkGlow: 0

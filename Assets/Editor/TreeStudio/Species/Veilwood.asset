@@ -1,0 +1,75 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a6843e599e4b416bab40225fe25d390e, type: 3}
+  m_Name: Veilwood
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.TreeSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Temperate deciduous forest
+    - Grassland
+    - Temperate rainforest
+    Zones: []
+  _settled: 1
+  _savedAs: 
+  LeafDark: {r: 0.14117648, g: 0.21568628, b: 0.21960784, a: 1}
+  LeafMid: {r: 0.21176471, g: 0.3137255, b: 0.29803923, a: 1}
+  LeafLight: {r: 0.34509805, g: 0.4627451, b: 0.41960785, a: 1}
+  LeafTip: {r: 0.5411765, g: 0.6313726, b: 0.54901963, a: 1}
+  BarkDark: {r: 0.20392157, g: 0.21960784, b: 0.22745098, a: 1}
+  BarkLight: {r: 0.49411765, g: 0.52156866, b: 0.5019608, a: 1}
+  Wind: 0.35
+  _format: 1
+  Recipe:
+    Archetype: 3
+    Seed: 11000
+    Height: 19
+    CrownRadius: 9
+    TrunkRadius: 1.05
+    TrunkFraction: 0.38
+    ClumpSize: 2.3
+    Density: 1
+    RootCount: 7
+    RootReach: 4
+  Saplings: 3
+  Dead: 2
+  Fallen: 2
+  SaplingShare: 0.33333334
+  DeadBarkDark: {r: 0.25882354, g: 0.23529412, b: 0.20784314, a: 1}
+  DeadBarkLight: {r: 0.53333336, g: 0.49411765, b: 0.4392157, a: 1}
+  Wild:
+    Type: 1
+    Shape:
+      Trunks: 1
+      Spread: 0
+      Coil: 0
+      Turns: 1.5
+      Lean: 0.35
+      Swell: 0
+      Taper: 0.35
+      Limbs: 12
+      Gather: 0
+      Outline: 0.3
+      Rise: 0.75
+      Curl: -0.75
+      Forks: 0
+      Crown: 3
+      Leaf: 0
+      Flatten: 0.5
+      Drop: 0.36
+      Pods: 0
+      PodSize: 0.2
+    Glow: {r: 0.62352943, g: 0.8784314, b: 0.8156863, a: 1}
+    GlowStrength: 0
+    BarkGlow: 0
+  RootLayouts: []

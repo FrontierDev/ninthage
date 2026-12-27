@@ -539,7 +539,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // The ground height 0..1 of the exported tiles at a world X, Z, bilinear across tile edges. A missing neighbour repeats this one's nearest sample.
-        private static float Sample(Func<int, int, float[,]> after, float wx, float wz)
+        internal static float Sample(Func<int, int, float[,]> after, float wx, float wz)
         {
             int tx = Mathf.FloorToInt((wx + CHUNK / 2) / CHUNK), tz = Mathf.FloorToInt((wz + CHUNK / 2) / CHUNK);
             var heights = after(tx, tz);

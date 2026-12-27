@@ -32,7 +32,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int CACHED_TILES = 256;   // tiles of heights kept in memory at once
         private const int PART_TILES = 64;      // tiles, about, that are finished and recorded before the next are begun
         // Raise this with every change to the code that gives other tiles for the same water: the next Apply then builds them all.
-        internal const int BUILD = 5;
+        internal const int BUILD = 6;
         private const float SHORE = TerrainTileForm.REACH;                  // metres past a body's erosion range that it may change
         private const float FAR = WaterShore.REACH + MarshBed.REACH;        // metres within which it has a say in what another one's shore is like
 
@@ -501,7 +501,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     TerrainTileReapply.Refresh(terrain, x, z, field, mask, cliffs, tables, bodies);
                 }
 
-                var rocks = TerrainTileBoulderObjects.Apply(terrain, x, z, bodies);
+                var rocks = TerrainTileBoulderObjects.Apply(terrain, x, z, bodies, (wx, wz) => baseY + range * TerrainTileRoadApply.Sample(after, wx, wz));
                 built = BuildWater(terrainObject, terrain, x, z, bodies, rocks, baseMaterial);
 
                 if (painter != null && terrainObject.TryGetComponent<TerrainTilePaint>(out _) && (reshaped || shorePaint != null))

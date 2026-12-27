@@ -678,7 +678,38 @@ namespace Game.Editor.WorldEditorV2.Data
             MatchFalls(points);
             Finish(points, line, first, last, leaves, meets, joins);
             Narrow(points);
+            LeaveCliffs(points);
             return points;
+        }
+
+        // At a waterfall high enough to have a cliff the banks are that cliff's rock, not the low turf of an upland stream.
+        private static void LeaveCliffs(List<RiverPoint> points)
+        {
+            const float FROM = 1.2f, FULL = 2.2f;     // metres of fall between which that begins (RiverBed.CLIFF_FROM)
+            const float NEAR = 3f, FAR = 9f;          // metres along the river from its lip and its foot over which that turf ends
+            const float KEPT = 0.3f;                  // Sunk up to which a river has no upright banks (RiverBed.Cut)
+            var sunk = points.ConvertAll(point => point.Sunk);
+            for (var i = 1; i < points.Count; i++)
+            {
+                if (points[i].Reach != RiverReach.Fall || points[i - 1].Reach == RiverReach.Fall) continue;
+                var foot = i;
+                while (foot + 1 < points.Count && points[foot + 1].Reach == RiverReach.Fall) foot++;
+                var cliff = SmoothStep(FROM, FULL, points[i - 1].Level - points[foot].Level);
+                if (cliff <= 0f) continue;
+                for (var k = i; k <= foot; k++) Leave(k, 0f);
+                var away = 0f;
+                for (var k = i - 1; k >= 0 && away < FAR; k--) Leave(k, away += Vector2.Distance(points[k].Position, points[k + 1].Position));
+                away = 0f;
+                for (var k = foot + 1; k < points.Count && away < FAR; k++) Leave(k, away += Vector2.Distance(points[k].Position, points[k - 1].Position));
+
+                void Leave(int k, float metres) => sunk[k] = Mathf.Min(sunk[k], Mathf.Lerp(1f, Mathf.Lerp(KEPT, 1f, SmoothStep(NEAR, FAR, metres)), cliff));
+            }
+            for (var i = 0; i < points.Count; i++)
+            {
+                var point = points[i];
+                point.Sunk = sunk[i];
+                points[i] = point;
+            }
         }
 
         // A fall is as wide as the river that runs over it: the water does not draw in just before the lip, and below the fall it

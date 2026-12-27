@@ -8,22 +8,35 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>
     /// The boulders in and beside the rivers of one exported tile. They lie thickest where water drops: in the steps of rapids
     /// and cascades, on both sides of a waterfall's lip, and around the pool at its foot. Calm water has a few along its banks. The rock
-    /// decides how many there are and how large: strong, cracked rock falls in blocks, shale has hardly any. Placement depends
+    /// decides how many there are and how large: strong, cracked rock falls in blocks, shale has hardly any. Upland streams
+    /// (<see cref="RiverBed.Cut"/>) have them all along, worn round and half sunk in the bed and the turf, with small stones between them. Placement depends
     /// only on world position, the rivers' stored courses and the tile's final ground, so building again gives the same rocks.
     /// Like talus, they are flat-faced, drawn in SECTION-metre sections with levels of detail, and collide as one mesh. A large
-    /// boulder has at most 36 triangles close by, then 20, then 8; a small one has 20, then 8, then none.
+    /// boulder has at most 36 triangles close by, then 20, then 8; a small one has 20, then 8, then none. In upland streams the
+    /// faces that lie in the ground are left out, about a third of them, and the smallest have 7 triangles.
     /// </summary>
     internal static class TerrainTileBoulders
     {
         internal const int SECTION = 32;                // metres per draw section side
         internal const int SECTIONS = TerrainChunkExport.CHUNK_METRES / SECTION;
         private const int SIDE = TerrainChunkExport.HEIGHTMAP_RESOLUTION;
-        private const int MAX_LARGE = 1200, MAX_SMALL = 2500;    // per tile; past it the rest are dropped
-        private const float CELL_LARGE = 2.6f, CELL_SMALL = 1.2f;    // metres between candidates
+        private const int MAX_LARGE = 1200, MAX_SMALL = 2500, MAX_STONES = 5000;    // per tile; past it the rest are dropped
+        private const float CELL_LARGE = 2.6f, CELL_SMALL = 1.2f, CELL_STONES = 0.6f;    // metres between candidates
         private const float LARGE_MIN = 0.9f, LARGE_MAX = 2.6f;      // metres across, in average rock
         private const float SMALL_MIN = 0.35f, SMALL_MAX = 0.9f;
+        private const float STONE_MIN = 0.14f, STONE_MAX = 0.38f;
+        private const float CUT_LARGE = 0.8f, CUT_SMALL = 1.5f, CUT_STONES = 0.6f;     // how thick they lie in upland streams, before the rock has its say
+        private const float CUT_LARGEST = 1.3f;         // metres across, the largest there
+        private const float ROUND_WORN = 0.85f;         // how much a worn one takes the light as a round stone rather than a block, 0..1
+        private const float CUT_SIMPLE = 0.5f;          // metres across: smaller ones there are drawn like small stones
+        private const float CUT_BURIED = 0.4f;          // BURIED there
+        private const float CUT_LOWER = 0.8f;           // share of its height that one has there
         private const float WIDEST = 0.4f;              // no boulder in the water is wider than this share of the river
+        private const float WIDEST_CUT = 0.45f;         // and none in an upland stream than this
         private const float BESIDE = 3.5f;              // metres from the water's edge to the last of them, besides its gravel
+        private const float CUT_EDGE = 2.4f;            // how much thicker they lie along the edges of upland streams, where water has washed them out of the peat,
+        private const float CUT_EDGE_IN = 0.8f, CUT_EDGE_OUT = 1f;    // metres either side of the waterline,
+        private const float CUT_BESIDE = 0.25f;         // and how thick further away, as a share of beside other rivers
         private const float FALL_NEAR = 4f, FALL_FAR = 9f;           // metres along the river from a waterfall that count as beside it
         private const float FALL_LARGER = 1.25f;
         private const float CLUSTER = 5f;               // metres, about, from one cluster of boulders to the next
@@ -36,6 +49,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float FACE_NEAR = 0.6f, FACE_FAR = 0.92f;      // how far a boulder's flat faces lie from its middle, as a share of its size
         private const float FACE_TILT = 0.4f;           // how unevenly they are turned
         private const float WELD = 0.09f;               // corners closer than this become one
+        private const float HIDDEN = 0.05f;             // metres in the ground from which a face in an upland stream is left out
         private const float BULK_20 = 1.04f, BULK_8 = 1.12f;         // the simple shapes are grown to keep the full one's bulk
 
         // The 12 corners and 20 faces of an icosahedron, and the 6 and 8 of an octahedron, facing outwards.
@@ -47,6 +61,10 @@ namespace Game.Editor.WorldEditorV2.Data
         };
         private static readonly Vector3[] CORNERS_8 = { new(1, 0, 0), new(-1, 0, 0), new(0, 1, 0), new(0, -1, 0), new(0, 0, 1), new(0, 0, -1) };
         private static readonly int[] FACES_8 = { 2, 4, 0, 2, 0, 5, 2, 5, 1, 2, 1, 4, 3, 0, 4, 3, 5, 0, 3, 1, 5, 3, 4, 1 };
+
+        // The octahedron lying on one of its faces, which is left out: a flat-topped stone.
+        private static readonly Vector3[] CORNERS_7 = Lying();
+        private static readonly int[] FACES_7 = { 0, 2, 1, 0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4, 2, 0, 5, 0, 3, 5 };
 
         /// <summary>Vertex lists for one mesh, written to a Mesh with WriteTo.</summary>
         internal sealed class MeshData
@@ -68,6 +86,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 mesh.RecalculateBounds();
             }
         }
+
+        private enum Kind { Large, Small, Stone }
 
         /// <summary>One draw section: section (X, Z) covers terrain-local [X, X + 1) x [Z, Z + 1) times SECTION metres.</summary>
         internal sealed class Section
@@ -99,10 +119,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 var lanes = RiverBed.Place(body.Course, RiverCourse.MAX_WIDTH + BESIDE, SIDE, originX, originZ);
                 if (lanes == null) continue;
                 var falls = Falls(body.Course);
-                Scatter(CELL_LARGE, true, MAX_LARGE);
-                Scatter(CELL_SMALL, false, MAX_SMALL);
+                Scatter(CELL_LARGE, Kind.Large, MAX_LARGE);
+                Scatter(CELL_SMALL, Kind.Small, MAX_SMALL);
+                Scatter(CELL_STONES, Kind.Stone, MAX_STONES);
 
-                void Scatter(float cell, bool large, int most)
+                void Scatter(float cell, Kind kind, int most)
                 {
                     int x0 = Mathf.FloorToInt(originX / cell), x1 = Mathf.CeilToInt((originX + SIDE - 1) / cell);
                     int z0 = Mathf.FloorToInt(originZ / cell), z1 = Mathf.CeilToInt((originZ + SIDE - 1) / cell);
@@ -110,19 +131,20 @@ namespace Game.Editor.WorldEditorV2.Data
                     for (var cz = z0; cz <= z1 && placed < most; cz++)
                         for (var cx = x0; cx <= x1 && placed < most; cx++)
                         {
-                            var seed = Hash((uint)cx * 0x9E3779B1u ^ Hash((uint)cz + (large ? 0x51A3C96Du : 0x2F6E2B1u)) ^ (uint)body.ID * 0x85EBCA6Bu);
+                            var seed = Hash((uint)cx * 0x9E3779B1u ^ Hash((uint)cz + (kind == Kind.Large ? 0x51A3C96Du : kind == Kind.Small ? 0x2F6E2B1u : 0x7C1D3A55u)) ^ (uint)body.ID * 0x85EBCA6Bu);
                             float x = (cx + Mathf.Lerp(0.15f, 0.85f, Random01(seed, 1))) * cell - originX, z = (cz + Mathf.Lerp(0.15f, 0.85f, Random01(seed, 2))) * cell - originZ;
                             if (x < 0f || z < 0f || x >= SIDE - 1 || z >= SIDE - 1) continue;   // each boulder belongs to one tile
                             var s = Mathf.RoundToInt(z) * SIDE + Mathf.RoundToInt(x);
                             if (lanes.Point[s] < 0) continue;
-                            if (Add(body.Course, falls, lanes.Point[s], x, z, seed, large, body.Boulders)) placed++;
+                            if (Add(body.Course, falls, lanes.Point[s], x, z, seed, kind, body.Boulders)) placed++;
                         }
                 }
             }
             return result.Count > 0 ? result : null;
 
-            bool Add(List<RiverPoint> course, float[] falls, int near, float x, float z, uint seed, bool large, float amount)
+            bool Add(List<RiverPoint> course, float[] falls, int near, float x, float z, uint seed, Kind kind, float amount)
             {
+                var large = kind == Kind.Large;
                 // The lane was found for the nearest metre: place it exactly.
                 var place = new Vector2(originX + x, originZ + z);
                 var i = near;
@@ -136,19 +158,21 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 RiverPoint a = course[i], b = course[i + 1];
                 float half = Mathf.Lerp(a.HalfWidth, b.HalfWidth, t), white = Mathf.Lerp(a.White, b.White, t), fall = Mathf.Lerp(falls[i], falls[i + 1], t);
-                float bar = Mathf.Lerp(a.Bar, b.Bar, t), hard = Mathf.Lerp(a.Hard, b.Hard, t), beyond = distance - half;
-                if (Mathf.Min(a.Fade, b.Fade) < 1f || beyond > BESIDE + bar) return false;
+                float bar = Mathf.Lerp(a.Bar, b.Bar, t), hard = Mathf.Lerp(a.Hard, b.Hard, t), beyond = distance - half, cut = RiverBed.Cut(a, b, t);
+                if (Mathf.Min(a.Fade, b.Fade) < 1f || kind == Kind.Stone && cut <= 0f || beyond > BESIDE + bar) return false;
 
                 var wild = RiverCourse.SmoothStep(0.25f, 0.8f, white);
                 float inside = 0.02f + 0.4f * wild, beside = 0.1f + 0.6f * wild;
                 if (a.Reach == RiverReach.Fall && b.Reach == RiverReach.Fall) inside = 0f;   // the falling water itself is clear
-                else inside = Mathf.Lerp(inside, 0.4f, fall);
-                beside = Mathf.Lerp(beside, 1f, fall) * (1f - RiverCourse.SmoothStep(0.5f + 0.5f * bar, BESIDE + bar, beyond));
-                var chance = Mathf.Lerp(inside, beside, RiverCourse.SmoothStep(-0.8f, 0.2f, beyond))
+                else inside = Mathf.Max(Mathf.Lerp(inside, 0.4f, fall), cut * (kind switch { Kind.Large => CUT_LARGE, Kind.Small => CUT_SMALL, _ => CUT_STONES }));
+                if (kind == Kind.Stone) beside = 0f;
+                else beside = Mathf.Lerp(beside, 1f, fall) * (1f - RiverCourse.SmoothStep(0.5f + 0.5f * bar, BESIDE + bar, beyond)) * Mathf.Lerp(1f, CUT_BESIDE, cut * (1f - fall));
+                var edge = cut * RiverCourse.SmoothStep(-CUT_EDGE_IN, -0.3f * CUT_EDGE_IN, beyond) * (1f - RiverCourse.SmoothStep(0.4f * CUT_EDGE_OUT, CUT_EDGE_OUT, beyond));
+                var chance = Mathf.Max(Mathf.Lerp(inside, beside, RiverCourse.SmoothStep(-0.8f, 0.2f, beyond)), CUT_EDGE * edge)
                     * Mathf.Min(1.5f * Mathf.Lerp(a.Blocks, b.Blocks, t), 1.2f) * amount * (large ? 0.75f : 0.6f);
                 // In clusters, with gaps between them; less so beside a waterfall.
                 var cluster = 1.9f * RiverCourse.SmoothStep(0.25f, 0.75f, TerrainTileDetail.Noise(place.x / CLUSTER, place.y / CLUSTER, 671u));
-                chance *= Mathf.Lerp(cluster, 1.1f, 0.7f * fall);
+                chance *= Mathf.Lerp(cluster, 1.1f, Mathf.Max(0.7f * fall, 0.4f * cut));
                 if (Random01(seed, 3) >= chance) return false;
 
                 float worldX = place.x, worldZ = place.y, height = ground(worldX, worldZ);
@@ -158,27 +182,32 @@ namespace Game.Editor.WorldEditorV2.Data
 
                 var pick = Mathf.Pow(Random01(seed, 5), 1.8f);
                 var size = large ? Mathf.Lerp(LARGE_MIN, LARGE_MAX, pick) * Mathf.Lerp(0.75f, 1.2f, 0.5f + 0.5f * hard) * Mathf.Lerp(0.8f, 1f, wild) * Mathf.Lerp(1f, FALL_LARGER, fall)
-                    : Mathf.Lerp(SMALL_MIN, SMALL_MAX, pick);
-                if (beyond < 0f) size = Mathf.Min(size, WIDEST * 2f * half);
-                var scale = 0.5f * size * new Vector3(Mathf.Lerp(0.9f, 1.3f, Random01(seed, 6)), Mathf.Lerp(0.65f, 0.95f, Random01(seed, 7)), Mathf.Lerp(0.8f, 1.05f, Random01(seed, 8)));
+                    : kind == Kind.Small ? Mathf.Lerp(SMALL_MIN, SMALL_MAX, pick) : Mathf.Lerp(STONE_MIN, STONE_MAX, pick);
+                if (beyond < 0f) size = Mathf.Min(size, Mathf.Lerp(WIDEST, WIDEST_CUT, cut) * 2f * half);
+                // Water has worn those of a small upland stream, and they have sunk into its bed and its banks.
+                var worn = cut * (1f - 0.4f * fall);
+                size = Mathf.Min(size, Mathf.Lerp(size, CUT_LARGEST, worn));
+                var scale = 0.5f * size * new Vector3(Mathf.Lerp(0.9f, 1.3f, Random01(seed, 6)), Mathf.Lerp(0.65f, 0.95f, Random01(seed, 7)) * Mathf.Lerp(1f, kind == Kind.Stone ? CUT_LOWER * CUT_LOWER : CUT_LOWER, worn), Mathf.Lerp(0.8f, 1.05f, Random01(seed, 8)));
                 var up = (normal + Vector3.up).normalized;
                 var foot = new Vector3(x, height - originY, z);
-                var centre = foot + up * (scale.y * (1f - 2f * BURIED));
+                var centre = foot + up * (scale.y * (1f - 2f * Mathf.Lerp(BURIED, CUT_BURIED, worn)));
                 var turn = Quaternion.FromToRotation(Vector3.up, up) * Quaternion.Euler(Mathf.Lerp(-14f, 14f, Random01(seed, 9)), 360f * Random01(seed, 10), Mathf.Lerp(-14f, 14f, Random01(seed, 11)));
                 var wet = Mathf.Lerp(a.Level, b.Level, t) - originY + WET_ABOVE + WET_WHITE * Mathf.Max(white, fall);
 
                 int sx = Mathf.Min((int)(x / SECTION), SECTIONS - 1), sz = Mathf.Min((int)(z / SECTION), SECTIONS - 1);
                 var section = sections[sz * SECTIONS + sx];
                 if (section == null) result.Sections.Add(section = sections[sz * SECTIONS + sx] = new Section { X = sx, Z = sz });
-                var planes = Planes(seed, hard);
+                var planes = Planes(seed, hard, worn);
+                var round = Mathf.Lerp(0.3f - 0.15f * hard, ROUND_WORN, worn);
                 var simple = Simple(planes, CORNERS_20, FACES_20, BULK_20);
                 var simplest = Simple(planes, CORNERS_8, FACES_8, BULK_8);
-                var full = large ? Block(planes) : simple;
-                Rock(section.Lod0, full, hard, scale, turn, centre, foot, normal, wet);
-                Rock(section.Lod1, large ? simple : simplest, hard, scale, turn, centre, foot, normal, wet);
-                if (large) Rock(section.Lod2, simplest, hard, scale, turn, centre, foot, normal, wet);
-                Rock(result.Collision, full, hard, scale, turn, centre, foot, normal, wet);
-                if (fall < 1f && beyond < 0.5f * size && Standing(full, scale, turn, centre, Mathf.Lerp(a.Level, b.Level, t) - originY, (b.Position - a.Position).normalized, out var standing))
+                var full = large ? Block(planes) : kind == Kind.Stone || cut >= 1f && size < CUT_SIMPLE ? Simple(planes, CORNERS_7, FACES_7, BULK_8) : simple;
+                var hidden = worn > 0f ? HIDDEN : float.PositiveInfinity;
+                Rock(section.Lod0, full, round, scale, turn, centre, foot, normal, wet, hidden);
+                if (kind != Kind.Stone) Rock(section.Lod1, large ? simple : simplest, round, scale, turn, centre, foot, normal, wet, hidden);
+                if (large) Rock(section.Lod2, simplest, round, scale, turn, centre, foot, normal, wet, hidden);
+                if (kind != Kind.Stone) Rock(result.Collision, full, round, scale, turn, centre, foot, normal, wet, float.PositiveInfinity);
+                if (kind != Kind.Stone && fall < 1f && beyond < 0.5f * size && Standing(full, scale, turn, centre, Mathf.Lerp(a.Level, b.Level, t) - originY, (b.Position - a.Position).normalized, out var standing))
                     result.Standing.Add(standing);
                 result.Count++;
                 return true;
@@ -204,14 +233,14 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // The flat faces a boulder is broken along: the way each one faces (xyz) and how far it lies from the middle (w). Water has
         // rounded weak rock more, so its faces lie at more even distances.
-        private static Vector4[] Planes(uint seed, float hard)
+        private static Vector4[] Planes(uint seed, float hard, float worn)
         {
             var planes = new Vector4[CORNERS_20.Length];
             for (var i = 0u; i < planes.Length; i++)
             {
                 var tilt = new Vector3(Random01(seed, 30u + 4u * i) - 0.5f, Random01(seed, 31u + 4u * i) - 0.5f, Random01(seed, 32u + 4u * i) - 0.5f);
-                var face = (CORNERS_20[i] + 2f * FACE_TILT * tilt).normalized;
-                planes[i] = new Vector4(face.x, face.y, face.z, Mathf.Lerp(FACE_NEAR + 0.06f * (1f - hard), FACE_FAR, Random01(seed, 33u + 4u * i)));
+                var face = (CORNERS_20[i] + 2f * FACE_TILT * (1f - 0.85f * worn) * tilt).normalized;
+                planes[i] = new Vector4(face.x, face.y, face.z, Mathf.Lerp(Mathf.Lerp(FACE_NEAR + 0.06f * (1f - hard), FACE_FAR, 0.8f * worn), FACE_FAR, Random01(seed, 33u + 4u * i)));
             }
             return planes;
         }
@@ -301,12 +330,12 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // Writes one boulder. Every face has its own corners, so its edges are sharp; the light rolls over it a little all the same,
-        // more in weak rock.
-        private static void Rock(MeshData mesh, List<List<Vector3>> faces, float hard, Vector3 scale, Quaternion turn, Vector3 centre, Vector3 foot, Vector3 ground, float wet)
+        // more in weak rock. Faces deeper than hidden metres in the ground are left out.
+        private static void Rock(MeshData mesh, List<List<Vector3>> faces, float round, Vector3 scale, Quaternion turn, Vector3 centre, Vector3 foot, Vector3 ground, float wet, float hidden)
         {
-            var round = 0.3f - 0.15f * hard;
             foreach (var face in faces)
             {
+                if (face.TrueForAll(point => Vector3.Dot(turn * Vector3.Scale(point, scale) + centre - foot, ground) < -hidden)) continue;
                 var first = mesh.Vertices.Count;
                 foreach (var point in face) mesh.Vertices.Add(turn * Vector3.Scale(point, scale) + centre);
                 var flat = Vector3.zero;
@@ -326,6 +355,17 @@ namespace Game.Editor.WorldEditorV2.Data
                     mesh.States.Add(new Vector2(Vector3.Dot(point - foot, ground), 1f - RiverCourse.SmoothStep(0f, WET_FADE, point.y - wet)));
                 }
             }
+        }
+
+        private static Vector3[] Lying()
+        {
+            var corners = new Vector3[6];
+            for (var i = 0; i < 6; i++)
+            {
+                var angle = (i % 3 * 120f + (i < 3 ? 0f : 60f)) * Mathf.Deg2Rad;
+                corners[i] = new Vector3(Mathf.Cos(angle) * Mathf.Sqrt(2f / 3f), (i < 3 ? 1f : -1f) / Mathf.Sqrt(3f), Mathf.Sin(angle) * Mathf.Sqrt(2f / 3f));
+            }
+            return corners;
         }
 
         private static Vector3[] Icosahedron()

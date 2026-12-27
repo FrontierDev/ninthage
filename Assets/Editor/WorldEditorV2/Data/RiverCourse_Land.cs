@@ -122,7 +122,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // Metres a sunk river lies lower in the ground than another one.
-        private static float SunkDepth(float width) => Mathf.Clamp(0.65f + 0.07f * width, 0.8f, 1.3f);
+        private static float SunkDepth(float width) => Mathf.Clamp(0.36f + 0.03f * width, 0.42f, 0.7f);
 
         // 0..1 for every point: 1 where the ground beside the river is low enough for it to spread out.
         private static float[] Room(Line line, float[] widths, float[] level, Ground ground)

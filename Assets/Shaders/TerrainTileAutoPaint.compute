@@ -93,5 +93,5 @@ void AutoPaint(uint3 id : SV_DispatchThreadID)
     float2 cover = NARuleCover(r);
     cover.x *= 1.0 - saturate(2.0 * wetness);   // no grass on wet ground or under water
     if (fields.marsh > 0.0) cover.x = lerp(cover.x, NARuleSedge(r, fields, p), fields.marsh);   // but sedge in marshes
-    _Cover[id.xy] = float4(cover.x, cover.y, (stoneMaterial == NA_RULE_MISSING ? 255.0 : (float)stoneMaterial) / 255.0, fields.marsh);
+    _Cover[id.xy] = float4(cover.x, cover.y, (stoneMaterial == NA_RULE_MISSING ? 255.0 : (float)stoneMaterial) / 255.0, max(fields.marsh, NARuleRushes(fields, p)));
 }

@@ -16,7 +16,8 @@ namespace Game.Client.Rendering
         private const float BIOME_CHECK_SECONDS = 0.5f;
         private const float GALE_SPEED = 14f;   // m/s near the ground at wind strength 1
         private const int MAX_RAIN = 40000, MAX_SNOW = 20000;
-        private const float SNOW_BELOW_CELSIUS = 0.5f, BLOWN_SNOW_BELOW_CELSIUS = -2f, POLLEN_ABOVE_CELSIUS = 5f;
+        // A region's temperature is its yearly mean, so only clearly cold regions get snow rather than rain.
+        private const float SNOW_BELOW_CELSIUS = -3f, BLOWN_SNOW_BELOW_CELSIUS = -3f, POLLEN_ABOVE_CELSIUS = 5f;
 
         // The shader's kinds.
         private const int KIND_RAIN = 0, KIND_SNOW = 1, KIND_SAND = 2, KIND_DUST = 3, KIND_ASH = 4, KIND_LEAVES = 5, KIND_POLLEN = 6;
@@ -90,6 +91,9 @@ namespace Game.Client.Rendering
         private float _nextBiomeCheck;
         private uint _regionHeader;
 
+        /// <summary>What was drawn last frame, for the controller's Weather Status readout.</summary>
+        public string Status { get; private set; } = "";
+
         private WeatherParticles(Shader shader)
         {
             _fallingMaterial = new Material(shader) { name = "Weather Rain", hideFlags = HideFlags.DontSave };
@@ -108,9 +112,12 @@ namespace Game.Client.Rendering
             return new WeatherParticles(shader);
         }
 
-        /// <summary>Draws this frame's rain or snow and blown particles for a camera.</summary>
-        public void Render(Camera camera, WeatherDriver weather, WeatherParticulates choice, in WeatherTuning tuning, Scene scene,
-            float groundHeight, float deltaTime)
+        /// <summary>
+        /// Draws this frame's rain or snow and blown particles round a camera, into that camera only: the one the weather
+        /// follows, which in the Editor may be the Scene view's.
+        /// </summary>
+        public void Render(Camera camera, WeatherDriver weather, WeatherPrecipitation precipitation, WeatherParticulates choice,
+            in WeatherTuning tuning, Scene scene, float groundHeight, float deltaTime)
         {
             var position = camera.transform.position;
             if (Time.unscaledTime >= _nextBiomeCheck)
@@ -124,28 +131,37 @@ namespace Game.Client.Rendering
             var celsius = (int)((_regionHeader >> 8) & 0xFFu) - 128;
             var wind = new Vector3(weather.WindTowards.x, 0f, weather.WindTowards.y) * (weather.Wind * GALE_SPEED);
 
+            var snow = precipitation == WeatherPrecipitation.Snow ||
+                (precipitation == WeatherPrecipitation.Auto && known && celsius < SNOW_BELOW_CELSIUS);
             // None once the camera has climbed out of the raining cloud.
             var rain = weather.RainHere;
+            var drops = 0;
             if (rain > 0.001f)
             {
-                var falling = known && celsius < SNOW_BELOW_CELSIUS ? SNOWFALL : RAIN;
-                var drops = Mathf.RoundToInt(rain * tuning.RainDensity * falling.MaxCount);
+                var falling = snow ? SNOWFALL : RAIN;
+                drops = Mathf.RoundToInt(rain * tuning.RainDensity * falling.MaxCount);
                 if (drops > 0)
                     Draw(_fallingMaterial, falling, camera, position.y, wind, drops, tuning.RainOpacity, tuning.RainStreak, 1f,
                         ref _fallingDrift, deltaTime);
             }
 
             var kind = choice == WeatherParticulates.Auto ? AutoParticulates(known, cover, celsius) : choice;
-            if (!TryGetLook(kind, out var blown))
-                return;
-            var amount = Mathf.InverseLerp(blown.WindRange.x, blown.WindRange.y, weather.Wind);
-            amount = amount * amount * (3f - 2f * amount);
-            if (blown.Dry)
-                amount *= 1f - weather.Wetness;
-            var count = Mathf.RoundToInt(amount * tuning.ParticulateDensity * blown.MaxCount);
-            if (count > 0)
-                Draw(_blownMaterial, blown, camera, groundHeight, wind, count, 1f, 1f, tuning.ParticulateSize,
-                    ref _blownDrift, deltaTime);
+            var count = 0;
+            if (TryGetLook(kind, out var blown))
+            {
+                var amount = Mathf.InverseLerp(blown.WindRange.x, blown.WindRange.y, weather.Wind);
+                amount = amount * amount * (3f - 2f * amount);
+                if (blown.Dry)
+                    amount *= 1f - weather.Wetness;
+                count = Mathf.RoundToInt(amount * tuning.ParticulateDensity * blown.MaxCount);
+                if (count > 0)
+                    Draw(_blownMaterial, blown, camera, groundHeight, wind, count, 1f, 1f, tuning.ParticulateSize,
+                        ref _blownDrift, deltaTime);
+            }
+
+            var region = known ? $"region {celsius} °C, cover {cover}" : "no painted tile under the camera";
+            Status = $"{(snow ? "Snow" : "Rain")} {drops} of {Mathf.RoundToInt(tuning.RainDensity * (snow ? MAX_SNOW : MAX_RAIN))} " +
+                $"(rain here {rain:0.00}); blown {kind} {count}; {region}.";
         }
 
         public void Dispose()

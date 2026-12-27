@@ -34,26 +34,26 @@ Material:
     m_Ints: []
     m_Floats:
     - _CloudAmbient: 0.285
-    - _CloudBaseAltitude: 400
-    - _CloudCoverage: 0.202
-    - _CloudCoverageVariation: 0.302
+    - _CloudBaseAltitude: 600
+    - _CloudCoverage: 0.18
+    - _CloudCoverageVariation: 0.5
     - _CloudDensityTransitionWidth: 0.087
     - _CloudLightMaxDistance: 1959
     - _CloudMaxDistance: 40000
     - _CloudMultipleScattering: 0.421
     - _CloudPrimarySamples: 64
     - _CloudScale: 500
-    - _CloudThickness: 1544
-    - _CloudType: 0
+    - _CloudThickness: 300
+    - _CloudType: 0.25
     - _CloudTypeVariation: 0.687
-    - _CloudWaterContent: 0.121
+    - _CloudWaterContent: 0.25
     - _CloudWeatherScale: 24000
-    - _CloudWindDirection: 68
-    - _CloudWindSpeed: 9.8
+    - _CloudWindDirection: 30
+    - _CloudWindSpeed: 6
     m_Colors:
-    - _CloudHighGeometry: {r: 1000, g: 150, b: 1800, a: 1}
-    - _CloudHighWeather: {r: 0.24, g: 0.1, b: 260, a: 25}
-    - _CloudMiddleGeometry: {r: 500, g: 500, b: 1000, a: 0.7}
-    - _CloudMiddleWeather: {r: 0.39, g: 0.2, b: 210, a: 12}
+    - _CloudHighGeometry: {r: 2950, g: 150, b: 1800, a: 1}
+    - _CloudHighWeather: {r: 0.15, g: 0.1, b: 350, a: 15.599999}
+    - _CloudMiddleGeometry: {r: 2500, g: 300, b: 1000, a: 0.7}
+    - _CloudMiddleWeather: {r: 0, g: 0.12, b: 10, a: 9.6}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

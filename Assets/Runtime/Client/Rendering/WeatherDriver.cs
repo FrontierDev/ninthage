@@ -17,7 +17,7 @@ namespace Game.Client.Rendering
         private const float CLOUD_ABOVE_STEPS = 32f;
         private const float RAIN_FADE_HEIGHT = 120f;
         private const float WETTING_SECONDS = 45f, DRYING_SECONDS = 240f;
-        private const float FOG_BASE_SECONDS = 4f;
+        private const float FOG_BASE_SECONDS = 15f;   // the fog floor eases to new valleys rather than jumping
         private const float FLASH_RADIUS = 2200f, FLASH_RADIANCE = 12f, FLASH_DECAY = 0.045f;
         private const float STRIKE_MIN_DISTANCE = 600f, STRIKE_MAX_DISTANCE = 7000f;
         private static readonly Color FLASH_COLOR = new(0.8f, 0.85f, 1f);
@@ -118,17 +118,17 @@ namespace Game.Client.Rendering
 
         /// <summary>
         /// Moves the weather on by one frame towards a kind of weather, taking a number of seconds to change (0 = at once).
-        /// The wind blows towards a compass angle (0 = north, +Z; 90 = east, +X). The fog lies on the ground under the camera.
+        /// The wind blows towards a compass angle (0 = north, +Z; 90 = east, +X). The fog lies on the fog floor: the lowest ground round the camera.
         /// </summary>
         public void Update(WeatherState state, float changeSeconds, float windTowardsDegrees, in WeatherTuning tuning,
-            Vector3 camera, float groundHeight, float deltaTime)
+            Vector3 camera, float fogFloor, float deltaTime)
         {
             var target = WeatherPreset.For(state);
             if (!_started || changeSeconds <= 0f)
             {
                 _from = _to = _blend = target;
                 _progress = 1f;
-                _fogBase = groundHeight;
+                _fogBase = fogFloor;
             }
             else
             {
@@ -143,7 +143,7 @@ namespace Game.Client.Rendering
                     _progress = Mathf.Min(1f, _progress + deltaTime / changeSeconds);
                     _blend = _progress >= 1f ? _to : WeatherPreset.Lerp(_from, _to, Mathf.SmoothStep(0f, 1f, _progress));
                 }
-                _fogBase = Mathf.Lerp(_fogBase, groundHeight, 1f - Mathf.Exp(-deltaTime / FOG_BASE_SECONDS));
+                _fogBase = Mathf.Lerp(_fogBase, fogFloor, 1f - Mathf.Exp(-deltaTime / FOG_BASE_SECONDS));
             }
             _state = state;
             _started = true;

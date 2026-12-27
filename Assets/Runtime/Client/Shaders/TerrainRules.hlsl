@@ -91,6 +91,7 @@ static const float NA_RULE_STONE_COVER[NA_RULE_SLOTS] = { 0.0, 1.0, 0.008, 0.35,
 #define NA_RULE_MARSH_DAMP_NONE 0.55         // metres above the water where marsh ground is only damp
 #define NA_RULE_MARSH_SEDGE_FROM -0.3        // metres above the water where sedge and reeds start: they stand in the edges of pools
 #define NA_RULE_MARSH_SEDGE_FULL 0.0
+#define NA_RULE_BROOK_RUSHES 1.9             // metres, about, from one clump of rushes beside it to the next
 #define NA_RULE_SHORE_COVERS 0xE8u           // the Dirt, Sand, Gravel and Mud slots
 
 struct NATerrainRuleFields
@@ -107,6 +108,7 @@ struct NATerrainRuleFields
     float shoreAbove;    // metres above the water surface, below 0 under it
     float shoreExposure; // 0 sheltered cove or narrow stream .. 1 headland
     float shoreSoil;     // 1 = soil banks, 0 = rock
+    float shoreBedrock;  // 1 = a stony bed between low, upright banks, with the land's own cover up to their edge
     float marsh;         // 0 none .. 1 all marsh; shoreAbove is then the height above the water in its pools
 };
 struct NATerrainRuleIDs    { uint region; uint rockLow; uint rockHigh; float boundaryHeight; bool hasBoundary; };
@@ -136,6 +138,7 @@ NATerrainRuleFields NADecodeRuleFields(float4 rgba)
     f.shoreAbove = 1000.0;
     f.shoreExposure = 0.0;
     f.shoreSoil = 0.0;
+    f.shoreBedrock = 0.0;
     f.marsh = 0.0;
     return f;
 }
@@ -150,7 +153,7 @@ void NAApplyRuleForm(inout NATerrainRuleFields f, float4 form)
     f.hasForm = 1.0;
 }
 
-// Adds a tile shore map texel (RGBAFloat: water surface, edge, exposure, soil; TerrainTileShore) for ground at this height.
+// Adds a tile shore map texel (RGBAFloat: water surface, edge, exposure, soil or below 0 bedrock; TerrainTileShore) for ground at this height.
 void NAApplyRuleShore(inout NATerrainRuleFields f, float4 shore, float height)
 {
     if (shore.g >= 1.0) return;   // away from water
@@ -159,7 +162,8 @@ void NAApplyRuleShore(inout NATerrainRuleFields f, float4 shore, float height)
     if (shore.a >= NA_RULE_MARSH) return;   // a marsh, not a shore
     f.shoreEdge = shore.g;
     f.shoreExposure = shore.b;
-    f.shoreSoil = shore.a;
+    f.shoreSoil = saturate(shore.a);
+    f.shoreBedrock = saturate(-shore.a);
 }
 
 NATerrainRuleIDs NADecodeRuleIDs(uint4 raw)
@@ -234,7 +238,8 @@ float NARuleShoreWetness(NATerrainRuleFields f, float2 positionXZ)
     float above = f.shoreAbove + 0.25 * NARuleShoreRagged(positionXZ);
     // On flat ground the height alone would leave whole meadows wet, so it also ends some way from the water.
     float wet = (1.0 - NARuleSS(NA_RULE_SHORE_WET_FULL, NA_RULE_SHORE_WET_NONE, above)) * (1.0 - NARuleSS(NA_RULE_SHORE_WET_FROM, NA_RULE_SHORE_WET_TO, f.shoreEdge));
-    return 0.5 * wet + 0.5 * (1.0 - NARuleSS(-0.25, -0.05, f.shoreAbove));
+    // Turf and stones beside an upland brook stay dry: the shine of wet ground would be as broad as the brook itself.
+    return (0.5 * wet + 0.5 * (1.0 - NARuleSS(-0.25, -0.05, f.shoreAbove))) * (1.0 - f.shoreBedrock);
 }
 
 float NARuleSlopeDegrees(float3 normalWS) { return degrees(acos(saturate(normalWS.y))); }
@@ -339,11 +344,14 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
     {
         float reach = 1.0 - NARuleSS(NA_RULE_SHORE_FRINGE_TO, 1.0, f.shoreEdge);
         float ragged = NARuleShoreRagged(positionWS.xz);
-        float under = 1.0 - NARuleSS(-0.05, 0.1, f.shoreAbove + 0.15 * ragged);
+        // Between upright banks the bed ends sooner: from there on the ground steps up under their turf.
+        float under = 1.0 - NARuleSS(-0.05 - 0.17 * f.shoreBedrock, 0.1 - 0.12 * f.shoreBedrock, f.shoreAbove + 0.15 * ragged * (1.0 - f.shoreBedrock));
         // A soil bank is steep only because water cut it: earth, not rock with scree at its foot.
         shoreFallen = (rock + scree) * f.shoreSoil * reach;
-        rock *= 1.0 - f.shoreSoil * reach;
-        scree *= 1.0 - f.shoreSoil * reach;
+        // Beside upright banks the ground is steep only where it steps up behind them.
+        float kept = 1.0 - max(f.shoreSoil, f.shoreBedrock) * reach;
+        rock *= kept;
+        scree *= kept;
         float place = f.shoreEdge + 0.3 * ragged;
         float beach = (1.0 - NARuleSS(NA_RULE_SHORE_BEACH_FROM, NA_RULE_SHORE_BEACH_TO, place))
             * (1.0 - NARuleSS(NA_RULE_SHORE_LOOSE_FROM, NA_RULE_SHORE_LOOSE_TO, trueSlope));
@@ -353,6 +361,15 @@ NATerrainRuleResult NAEvaluateTerrainRules(float3 positionWS, float3 normalWS,
         shoreGravel = NARuleSS(0.3, 0.7, 0.5 + 0.7 * (f.shoreExposure - 0.5) + (trueSlope - 8.0) / 25.0 + 0.6 * ragged);
         shoreMud = NA_RULE_SHORE_MUD_SHARE * NARuleSS(NA_RULE_SHORE_MUD_FROM, NA_RULE_SHORE_MUD_FULL, -f.shoreAbove + 0.8 * ragged)
             * (1.0 - NARuleSS(NA_RULE_SHORE_LOOSE_FROM, NA_RULE_SHORE_LOOSE_TO, trueSlope));
+
+        [branch]
+        if (f.shoreBedrock > 0.0)
+        {
+            // The bed is loose stones of the rock it has cut down to.
+            shoreGround *= 1.0 - f.shoreBedrock;
+            shoreEarth *= 1.0 - f.shoreBedrock;
+            scree = max(scree, f.shoreBedrock * under * (1.0 - rock));
+        }
     }
     float soil = saturate(1.0 - rock - scree - shoreFallen);
 
@@ -612,6 +629,14 @@ float NARuleSedge(NATerrainRuleResult r, NATerrainRuleFields f, float2 positionX
     float clump = 0.6 * NARuleValueNoise(positionXZ / 2.3, 431u) + 0.4 * NARuleValueNoise(positionXZ / 7.0, 432u);
     return NARuleSS(NA_RULE_MARSH_SEDGE_FROM, NA_RULE_MARSH_SEDGE_FULL, f.shoreAbove - 0.25 * (1.0 - clump))
         * lerp(0.25, 1.0, NARuleSS(0.3, 0.6, clump)) * NARuleSS(0.02, 0.35, r.slotScores[2]);
+}
+
+// How much of the grass beside an upland stream is rushes, 0..1: in clumps along its banks, ending raggedly within the shore map's reach.
+float NARuleRushes(NATerrainRuleFields f, float2 positionXZ)
+{
+    if (f.shoreBedrock <= 0.0) return 0.0;
+    float clumps = 0.65 * NARuleValueNoise(positionXZ / NA_RULE_BROOK_RUSHES, 415u) + 0.35 * NARuleValueNoise(positionXZ / (3.5 * NA_RULE_BROOK_RUSHES), 416u);
+    return f.shoreBedrock * lerp(0.7, 1.0, NARuleSS(0.3, 0.6, clumps)) * (1.0 - NARuleSS(0.6, 1.0, f.shoreEdge + 0.5 * (clumps - 0.5)));
 }
 
 // Grass and stone density (0..1) from a result's slot scores.

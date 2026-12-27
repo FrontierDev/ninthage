@@ -12,6 +12,9 @@ namespace Game.Client.Rendering
     [DisallowMultipleComponent]
     public sealed class Test_EnvironmentController : MonoBehaviour
     {
+        private const float FOG_FLOOR_SECONDS = 0.5f;
+        private const int FOG_FLOOR_SAMPLES = 8;
+        private static readonly float[] FOG_FLOOR_RADII = { 400f, 1200f };
         private const int COOKIE_SIZE = 256;
         private const float COOKIE_WORLD_SIZE = 8000f;
         private const float COOKIE_UPDATE_INTERVAL = 0.1f;
@@ -123,10 +126,14 @@ namespace Game.Client.Rendering
         [SerializeField, Range(0f, 4f)] private float _rainDensity = 1f;
         [SerializeField, Range(0f, 3f)] private float _rainOpacity = 1f;
         [SerializeField, Range(0.25f, 3f)] private float _rainStreakLength = 1f;
+        [Tooltip("Auto: snow where the region under the camera is below -3 °C on average, rain elsewhere.")]
+        [SerializeField] private WeatherPrecipitation _precipitation = WeatherPrecipitation.Auto;
         [Tooltip("What the wind blows about near the ground. Auto picks it from the biome under the camera.")]
         [SerializeField] private WeatherParticulates _particulates = WeatherParticulates.Auto;
         [SerializeField, Range(0f, 4f)] private float _particulateDensity = 1f;
         [SerializeField, Range(0.25f, 3f)] private float _particulateSize = 1f;
+        [Tooltip("Read only: the camera the weather follows and what it is drawing, refreshed twice a second in Play.")]
+        [SerializeField, TextArea(3, 6)] private string _weatherStatus;
 
         private struct SettingsSnapshot
         {
@@ -189,6 +196,8 @@ namespace Game.Client.Rendering
         private float _lastCloudAbove = float.NaN;
         private float _lastAmbientLightScale = float.NaN, _lastAmbientFlash = float.NaN;
         private readonly List<Terrain> _terrains = new();
+        private bool _followSceneView;
+        private float _fogFloor = float.NaN, _nextFogFloor, _nextWeatherStatus;
         private (Color, Color, Color, Color, Color, float, float, float, float, float, float, float,
             float, float, float, float, float) _lastSky;
         private (float, float, Color, Color, Color, bool, float, float, float, float, float, float,
@@ -286,8 +295,7 @@ namespace Game.Client.Rendering
         // table matches where the camera is this frame.
         private void RenderAtmosphere(ScriptableRenderContext context, Camera camera)
         {
-            if (_atmosphere == null || camera == null || camera.cameraType != CameraType.Game ||
-                camera != Camera.main)
+            if (_atmosphere == null || camera == null || camera != ViewCamera())
                 return;
             if (!_atmosphereEnabled)
             {
@@ -316,9 +324,19 @@ namespace Game.Client.Rendering
             }
             if (_weatherDriver == null)
                 return;
-            var camera = Camera.main;
-            var position = camera != null ? camera.transform.position : transform.position;
+            var camera = ViewCamera();
+            if (camera == null)
+            {
+                _weatherStatus = "No camera to follow: tag the game camera MainCamera, or open a Scene view.";
+                return;
+            }
+            var position = camera.transform.position;
             var ground = GroundHeight(position);
+            if (float.IsNaN(_fogFloor) || Time.unscaledTime >= _nextFogFloor)
+            {
+                _fogFloor = FogFloor(position, ground);
+                _nextFogFloor = Time.unscaledTime + FOG_FLOOR_SECONDS;
+            }
             var tuning = new WeatherTuning
             {
                 WindScale = _windStrength, Gustiness = _gustiness, CloudSpeedScale = _cloudSpeed,
@@ -326,32 +344,86 @@ namespace Game.Client.Rendering
                 RainOpacity = _rainOpacity, RainStreak = _rainStreakLength, ParticulateDensity = _particulateDensity,
                 ParticulateSize = _particulateSize
             };
-            _weatherDriver.Update(_weather, _weatherChangeSeconds, _windTowards, tuning, position, ground, Time.deltaTime);
-            if (camera != null && _weatherParticles != null)
-                _weatherParticles.Render(camera, _weatherDriver, _particulates, tuning, _scene, ground, Time.deltaTime);
+            _weatherDriver.Update(_weather, _weatherChangeSeconds, _windTowards, tuning, position, _fogFloor, Time.deltaTime);
+            if (_weatherParticles != null)
+                _weatherParticles.Render(camera, _weatherDriver, _precipitation, _particulates, tuning, _scene, ground,
+                    Time.deltaTime);
+            if (Time.unscaledTime >= _nextWeatherStatus)
+            {
+                _nextWeatherStatus = Time.unscaledTime + 0.5f;
+                var source = camera.cameraType == CameraType.SceneView ? "Scene view camera" : $"game camera {camera.name}";
+                _weatherStatus = $"Following the {source} at {position.y:0} m (ground {ground:0} m, fog floor {_fogFloor:0} m).\n" +
+                    $"Cloud above it {_weatherDriver.CloudAboveCamera:P0}; wind {_weatherDriver.Wind:0.00}.\n" +
+                    (_weatherParticles != null ? _weatherParticles.Status : "No particles: the Weather Particles shader is missing.");
+            }
             // The sky and its reflections change with the weather.
             if (_weatherDriver.Changing)
                 _environmentUpdatePending = true;
+        }
+
+        // The camera the weather follows. In the Editor that is the Scene view while it was the last of the two views
+        // clicked in (or when there is no game camera), so flying round the Scene view moves the weather, light and rain too.
+        private Camera ViewCamera()
+        {
+#if UNITY_EDITOR
+            var sceneView = UnityEditor.SceneView.lastActiveSceneView;
+            var focused = UnityEditor.EditorWindow.focusedWindow;
+            if (focused != null && sceneView != null && focused == sceneView)
+                _followSceneView = true;
+            else if (focused != null && focused.GetType().Name == "GameView")
+                _followSceneView = false;
+            if (sceneView != null && sceneView.camera != null && (_followSceneView || Camera.main == null))
+                return sceneView.camera;
+#endif
+            return Camera.main;
         }
 
         // The height of the terrain under a place, or a little below the place where there is none.
         private float GroundHeight(Vector3 position)
         {
             Terrain.GetActiveTerrains(_terrains);
+            return TryGroundHeight(position, out var height) ? height : position.y - 2f;
+        }
+
+        // The terrain's height under a place, from the terrains GetActiveTerrains last listed.
+        private bool TryGroundHeight(Vector3 position, out float height)
+        {
             foreach (var terrain in _terrains)
             {
                 var data = terrain.terrainData;
                 var local = position - terrain.transform.position;
                 if (data != null && local.x >= 0f && local.z >= 0f && local.x < data.size.x && local.z < data.size.z)
-                    return terrain.transform.position.y + terrain.SampleHeight(position);
+                {
+                    height = terrain.transform.position.y + terrain.SampleHeight(position);
+                    return true;
+                }
             }
-            return position.y - 2f;
+            height = 0f;
+            return false;
+        }
+
+        // Where the weather's fog lies: the lowest ground in the country round the camera, so fog pools in the valleys and
+        // stays there when the camera climbs, rather than rising with it.
+        private float FogFloor(Vector3 position, float ground)
+        {
+            var floor = ground;
+            foreach (var radius in FOG_FLOOR_RADII)
+            {
+                for (var i = 0; i < FOG_FLOOR_SAMPLES; i++)
+                {
+                    var angle = (i + 0.5f) * Mathf.PI * 2f / FOG_FLOOR_SAMPLES;
+                    var sample = position + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * radius;
+                    if (TryGroundHeight(sample, out var height))
+                        floor = Mathf.Min(floor, height);
+                }
+            }
+            return floor;
         }
 
         // How much lightning lights the ground near the camera, 0 between flashes.
         private float FlashAmbient()
         {
-            var camera = Camera.main;
+            var camera = ViewCamera();
             if (_weatherDriver == null || _weatherDriver.Flash <= 0.001f || camera == null)
                 return 0f;
             var offset = _weatherDriver.FlashPosition - camera.transform.position;
@@ -662,8 +734,12 @@ namespace Game.Client.Rendering
                 if (_cookieDirty || Time.unscaledTime >= _nextCookieUpdate)
                 {
                     var tr = _capturedSun.transform;
-                    var offset3 = tr.InverseTransformPoint(Vector3.zero);
-                    var offset = new Vector2(offset3.x, offset3.y);
+                    // The cookie covers 8 km round the camera the weather follows (it used to be round the world's origin, so
+                    // far from it the clouds cast no moving shadows). Snapped to whole texels so the shadows do not crawl.
+                    var viewer = ViewCamera();
+                    var offset3 = tr.InverseTransformPoint(viewer != null ? viewer.transform.position : Vector3.zero);
+                    const float texel = COOKIE_WORLD_SIZE / COOKIE_SIZE;
+                    var offset = new Vector2(Mathf.Round(offset3.x / texel) * texel, Mathf.Round(offset3.y / texel) * texel);
                     var center = tr.position + tr.right * offset.x + tr.up * offset.y;
                     var right = tr.right * COOKIE_WORLD_SIZE;
                     var up = tr.up * COOKIE_WORLD_SIZE;
