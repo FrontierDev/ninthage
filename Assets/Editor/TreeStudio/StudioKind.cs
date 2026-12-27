@@ -80,7 +80,10 @@ namespace Game.Editor.TreeStudio
         /// <summary>Makes an entry from a starter, and returns it.</summary>
         internal abstract ScriptableObject Add(StudioStarter starter);
 
-        /// <summary>Makes an entry from every starter the library has nothing of that name for.</summary>
+        /// <summary>The names of the starters that the library has no entry of.</summary>
+        internal abstract IReadOnlyList<string> NotAdded { get; }
+
+        /// <summary>Makes an entry from every one of those.</summary>
         internal abstract void AddMissing();
 
         /// <summary>Makes an entry nobody planned, and returns it.</summary>
@@ -91,6 +94,9 @@ namespace Game.Editor.TreeStudio
 
         /// <summary>Gives an entry another name, with the prefabs it has saved. Says why it can't, or returns null.</summary>
         internal abstract string Rename(ScriptableObject item, string name);
+
+        /// <summary>Moves an entry and the prefabs it has saved to the recycle bin. Says what is left, or returns null.</summary>
+        internal abstract string Delete(ScriptableObject item);
 
         /// <summary>The colour that stands for an entry in the library.</summary>
         internal abstract Color Swatch(ScriptableObject item);

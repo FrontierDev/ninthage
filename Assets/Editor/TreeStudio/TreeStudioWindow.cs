@@ -18,11 +18,12 @@ namespace Game.Editor.TreeStudio
     {
         private const string TITLE = "Tree Studio";
         private const float WIDE = 780f;                 // pixels from which the three parts lie beside each other
-        private const float LIBRARY_WIDTH = 220f, SETTINGS_WIDTH = 330f;
+        private const float LIBRARY_WIDTH = 240f, SETTINGS_WIDTH = 330f;
         private const float LIBRARY_HEIGHT = 210f, VIEW_HEIGHT = 280f;   // when they lie below each other
         private const long VIEW_DELAY_MS = 80;           // a dragged slider rebuilds the models at most this often
         private const long SCENE_DELAY_MS = 400;         // and those in the scene once it rests
         private const int NAME_LENGTH = 40;
+        private const string DELETE_WARNING = "Its saved prefabs are deleted too, and any of them placed in a scene will be missing there. The files go to the recycle bin.";
         private static readonly string[] LEVELS = { "Near", "Middle", "Far" };
         private static readonly string[] SORTS = { "Sorted by kind", "Sorted by biome", "Sorted by zone" };   // by LibrarySort
 
@@ -206,11 +207,14 @@ namespace Game.Editor.TreeStudio
             _library.Add(_list);
             var buttons = LocalTerrainUI.Row();
             buttons.style.marginTop = 4f;
-            buttons.Add(LocalTerrainUI.Button("Add", "Makes a new entry: one to start from, or one nobody planned.", ShowAddMenu));
+            Button add = null;
+            add = LocalTerrainUI.Button("Add", "Makes a new entry: one to start from, or one nobody planned.", () => ShowAddMenu(add.worldBound));
+            buttons.Add(add);
             buttons.Add(LocalTerrainUI.Button("Duplicate", "Makes a new entry from the one that is selected.", () =>
             {
                 if (_selected != null) Select(_kind.Duplicate(_selected));
             }));
+            buttons.Add(LocalTerrainUI.Button("Delete", "Deletes the entry that is selected, with its saved prefabs.", DeleteSelected));
             _saveAll = LocalTerrainUI.Button("Save all", "Writes the prefabs of every entry that has changed since they were last saved.", SaveAll);
             buttons.Add(_saveAll);
             _library.Add(buttons);
@@ -328,6 +332,7 @@ namespace Game.Editor.TreeStudio
                     {
                         var group = ListGroup(kind.Title, (other, _) => other == kind);
                         if (kind.Items.Count == 0) group?.Add(BuildEmpty(kind));
+                        else if (_search.Length == 0 && kind.NotAdded.Count > 0) group.Add(BuildMissing(kind));
                     }
                     break;
             }
@@ -376,7 +381,29 @@ namespace Game.Editor.TreeStudio
             return empty;
         }
 
-        private void ShowAddMenu()
+        private VisualElement BuildMissing(StudioKind kind)
+        {
+            var names = kind.NotAdded;
+            return LocalTerrainUI.Button($"Add missing {kind.Noun}  ({names.Count})", $"Makes the ones to start from that you don't have: {string.Join(", ", names)}.", () =>
+            {
+                kind.AddMissing();
+                Select(kind.Items.First(item => item.name == names[0]));
+            });
+        }
+
+        private void DeleteSelected()
+        {
+            if (_selected == null) return;
+            if (!EditorUtility.DisplayDialog($"Delete {_selected.name}?", DELETE_WARNING, "Delete", "Cancel")) return;
+            if (_inScene) ClearScene();
+            var kind = _kind;
+            var place = kind.Items.ToList().IndexOf(_selected);
+            var problem = kind.Delete(_selected);
+            Select(kind.Items.Count > 0 ? kind.Items[Mathf.Clamp(place, 0, kind.Items.Count - 1)] : null);
+            Say(problem);
+        }
+
+        private void ShowAddMenu(Rect button)
         {
             var menu = new GenericMenu();
             foreach (var kind in _kinds)
@@ -396,7 +423,7 @@ namespace Game.Editor.TreeStudio
                 });
                 menu.AddItem(new GUIContent($"{kind.Title}/One nobody planned"), false, () => Select(kind.Invent()));
             }
-            menu.ShowAsContext();
+            menu.DropDown(button);
         }
 
         private VisualElement BuildItem(StudioKind kind, ScriptableObject item)
@@ -611,6 +638,7 @@ namespace Game.Editor.TreeStudio
         private void ClearScene()
         {
             _inScene = false;
+            _sceneLater?.Pause();
             foreach (var kind in _kinds) kind.ClearScene();
             SyncState();
         }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using Game.Editor.WorldEditorV2.UI;
 using UnityEditor;
@@ -101,10 +102,33 @@ namespace Game.Editor.TreeStudio
             return species;
         }
 
+        internal sealed override string Delete(ScriptableObject item)
+        {
+            var paths = new List<string> { AssetDatabase.GetAssetPath(item) };
+            var folder = $"{PrefabFolder}/{item.name}";
+            if (AssetDatabase.IsValidFolder(folder)) paths.Add(folder);
+            var left = new List<string>();
+            AssetDatabase.MoveAssetsToTrash(paths.ToArray(), left);
+            Find();
+            return left.Count == 0 ? null : $"Unity could not delete {string.Join(" and ", left)}.";
+        }
+
+        internal sealed override IReadOnlyList<string> NotAdded
+        {
+            get
+            {
+                var names = new List<string>();
+                foreach (var starter in Starters)
+                    if (!_species.Exists(species => species.name == starter.Name)) names.Add(starter.Name);
+                return names;
+            }
+        }
+
         internal sealed override void AddMissing()
         {
+            var names = NotAdded;
             foreach (var starter in Starters)
-                if (!_species.Exists(species => species.name == starter.Name)) Start(starter);
+                if (names.Contains(starter.Name)) Start(starter);
             AssetDatabase.SaveAssets();
             Find();
         }
