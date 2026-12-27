@@ -91,6 +91,43 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        /// <summary>The names of all zones in every saved zone document, sorted. A document that can't be read is left out.</summary>
+        internal static List<string> AllNames()
+        {
+            var names = new SortedSet<string>();
+            var folder = Path.GetFullPath(Path.Combine("WorldAuthoring", "Zones"));
+            if (Directory.Exists(folder))
+                foreach (var path in Directory.GetFiles(folder, "*.bin"))
+                    try { ReadNames(path, names); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { Debug.LogWarning(e.Message); }
+            return new List<string>(names);
+        }
+
+        // The start of a document only: the names come before the raster.
+        private static void ReadNames(string path, SortedSet<string> names)
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var r = new BinaryReader(stream, Encoding.UTF8);
+            var format = r.ReadInt32();
+            if (format < 1 || format > FORMAT) throw new InvalidDataException($"Zone document {Path.GetFileName(path)} has an unknown format.");
+            _ = r.ReadString();                               // source
+            for (var i = 0; i < 4; i++) _ = r.ReadDouble();   // footprint
+            for (var i = 0; i < 2; i++) _ = r.ReadInt32();    // raster size
+            var count = r.ReadInt32();
+            if (count < 0 || count > ZoneDocument.MAX_ID) throw new InvalidDataException($"Zone document {Path.GetFileName(path)} has an invalid zone count.");
+            for (var i = 0; i < count; i++)
+            {
+                _ = r.ReadByte();
+                names.Add(r.ReadString());
+                if (format >= 3 && r.ReadBoolean())
+                {
+                    _ = r.ReadDouble(); _ = r.ReadDouble();
+                    if (format == 3) _ = r.ReadSingle();
+                }
+                if (format == 4) _ = r.ReadSingle();
+            }
+        }
+
         private static bool InFootprint(WorldAuthoringDefinition world, double x, double z)
             => x >= world.MinX && x <= world.MinX + world.Width && z >= world.MinZ && z <= world.MinZ + world.Depth;
 

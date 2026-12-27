@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace Game.Editor.TreeStudio
@@ -12,6 +13,8 @@ namespace Game.Editor.TreeStudio
         public WildGrowth Wild = new();            // of invented bushes only
 
         public override WildGrowth Invented => Recipe.Archetype == BushArchetype.Invented ? Wild : null;
+
+        protected override Enum Origin => Invented != null ? Wild.Type : Recipe.Archetype;
 
         /// <summary>The recipe its type starts from.</summary>
         internal BushRecipe Normal

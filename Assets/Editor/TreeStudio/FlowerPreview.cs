@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Game.Editor.TreeStudio
 {
-    /// <summary>Flowers in the open scene: one species in a row, or drifts of all species.</summary>
+    /// <summary>Flowers in the open scene: one species in a row, or drifts of several.</summary>
     internal sealed class FlowerPreview : PlantScene
     {
         private const float DRIFT_RADIUS = 1.1f;     // metres, for flowers of the usual height

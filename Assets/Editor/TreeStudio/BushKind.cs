@@ -25,6 +25,7 @@ namespace Game.Editor.TreeStudio
         }
 
         internal override string Title => "Bushes";
+        internal override string One => "bush";
         internal override IReadOnlyList<string> Forms => FORMS;
         protected override string PrefabFolder => TreeBaker.BUSH_FOLDER;
         protected override PlantScene Scene => _scene;
@@ -36,7 +37,7 @@ namespace Game.Editor.TreeStudio
 
         protected override string Save(BushSpecies species) => TreeBaker.Save(species);
 
-        internal override string ShowInScene(ScriptableObject item, SceneLayout layout, Vector3 spot) => _scene.Show((BushSpecies)item, Species, layout, spot);
+        internal override string ShowInScene(ScriptableObject item, SceneLayout layout, Vector3 spot) => _scene.Show((BushSpecies)item, Neighbours((BushSpecies)item), layout, spot);
 
         internal override void BuildSettings(VisualElement panel, ScriptableObject item, int form, StudioFields fields)
         {

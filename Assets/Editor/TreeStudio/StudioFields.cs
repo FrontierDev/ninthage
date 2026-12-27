@@ -20,7 +20,7 @@ namespace Game.Editor.TreeStudio
         private readonly List<Action> _syncs = new();
         private Object _target;
 
-        internal event Action ShapeChanged, LookChanged;
+        internal event Action ShapeChanged, LookChanged, HomesChanged;
 
         /// <summary>Forgets the controls, for a new set that edits this object.</summary>
         internal void Start(Object target)
@@ -56,12 +56,23 @@ namespace Game.Editor.TreeStudio
         }
 
         /// <summary>One of a few named choices that changes the shape.</summary>
-        internal void Choice(VisualElement parent, string label, string tooltip, string[] names, Func<int> get, Action<int> set)
+        internal void Choice(VisualElement parent, string label, string tooltip, string[] names, Func<int> get, Action<int> set) =>
+            AddChoice(parent, label, tooltip, names, get, value => ChangeShape(() => set(value)));
+
+        /// <summary>One of a few named choices that only says how the view shows things, and is not saved with them.</summary>
+        internal void ViewChoice(VisualElement parent, string label, string tooltip, string[] names, Func<int> get, Action<int> set) =>
+            AddChoice(parent, label, tooltip, names, get, value =>
+            {
+                set(value);
+                LookChanged?.Invoke();
+            });
+
+        private void AddChoice(VisualElement parent, string label, string tooltip, string[] names, Func<int> get, Action<int> choose)
         {
             var field = new DropdownField(label, new List<string>(names), get()) { tooltip = tooltip };
             field.style.marginLeft = 0f;
             LocalTerrainUI.Name(field.labelElement);
-            field.RegisterValueChangedCallback(changed => ChangeShape(() => set(Array.IndexOf(names, changed.newValue))));
+            field.RegisterValueChangedCallback(changed => choose(Array.IndexOf(names, changed.newValue)));
             parent.Add(field);
             AddSync(() => field.SetValueWithoutNotify(names[get()]));
         }
@@ -74,6 +85,29 @@ namespace Game.Editor.TreeStudio
             field.RegisterValueChangedCallback(changed => ChangeLook(() => set(changed.newValue)));
             parent.Add(field);
             AddSync(() => field.SetValueWithoutNotify(get()));
+        }
+
+        /// <summary>Names that are each in a list or not. A click puts one in or takes it out.</summary>
+        internal void Homes(VisualElement parent, IEnumerable<string> names, Func<List<string>> list)
+        {
+            var row = LocalTerrainUI.Row(true);
+            foreach (var name in names)
+            {
+                var chip = LocalTerrainUI.Button(name, "Click to put it here, or to take it away again.", () =>
+                {
+                    Change(() =>
+                    {
+                        if (!list().Remove(name)) list().Add(name);
+                    });
+                    HomesChanged?.Invoke();
+                });
+                chip.style.height = 20f;
+                chip.style.fontSize = 11f;
+                chip.style.paddingLeft = chip.style.paddingRight = 8f;
+                row.Add(chip);
+                AddSync(() => chip.style.backgroundColor = LocalTerrainUI.RowColour(list().Contains(name)));
+            }
+            parent.Add(row);
         }
 
         internal void ChangeShape(Action change)

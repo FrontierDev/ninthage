@@ -13,6 +13,7 @@ namespace Game.Editor.TreeStudio
     {
         internal readonly List<GameObject> Things = new();
         internal readonly List<Object> Assets = new();   // not saved anywhere, so they go with the things
+        internal Action Released;                        // runs when they are gone
 
         internal void Destroy()
         {
@@ -22,6 +23,8 @@ namespace Game.Editor.TreeStudio
                 if (asset != null) Object.DestroyImmediate(asset);
             Things.Clear();
             Assets.Clear();
+            Released?.Invoke();
+            Released = null;
         }
     }
 
@@ -50,8 +53,17 @@ namespace Game.Editor.TreeStudio
         /// <summary>The heading in the library.</summary>
         internal abstract string Title { get; }
 
+        /// <summary>What one of them is called, in small letters.</summary>
+        internal abstract string One { get; }
+
         /// <summary>What one entry of the library is called, in small letters.</summary>
         internal abstract string Noun { get; }
+
+        /// <summary>The heading over the biomes and zones.</summary>
+        internal virtual string Where => "Where it grows";
+
+        /// <summary>Whether the wind moves them.</summary>
+        internal virtual bool Sways => true;
 
         /// <summary>The tabs over the view: the forms every entry of this kind has.</summary>
         internal abstract IReadOnlyList<string> Forms { get; }
@@ -82,6 +94,9 @@ namespace Game.Editor.TreeStudio
 
         /// <summary>The colour that stands for an entry in the library.</summary>
         internal abstract Color Swatch(ScriptableObject item);
+
+        /// <summary>The biomes and zones an entry belongs in.</summary>
+        internal abstract StudioHomes Homes(ScriptableObject item);
 
         /// <summary>How many different models an entry has in a form.</summary>
         internal abstract int Count(ScriptableObject item, int form);

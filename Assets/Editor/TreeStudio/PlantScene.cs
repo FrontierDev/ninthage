@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Game.Editor.TreeStudio
 {
     /// <summary>
-    /// Plants shown on the ground of the open scene while the Tree Studio is open, under the scene's own light. They are never saved
+    /// Things shown on the ground of the open scene while the Tree Studio is open, under the scene's own light. They are never saved
     /// with the scene, don't show in the Hierarchy, and have no colliders.
     /// </summary>
     internal abstract class PlantScene
@@ -28,7 +28,7 @@ namespace Game.Editor.TreeStudio
             SceneView.RepaintAll();
         }
 
-        internal void Clear()
+        internal virtual void Clear()
         {
             if (_root != null) Object.DestroyImmediate(_root);
             foreach (var made in _made)
@@ -60,6 +60,15 @@ namespace Game.Editor.TreeStudio
             return true;
         }
 
+        /// <summary>Everything that stands in the preview, hidden or not.</summary>
+        protected IEnumerable<GameObject> Things()
+        {
+            foreach (Transform thing in _root.transform) yield return thing.gameObject;
+        }
+
+        /// <summary>Takes something that goes with the preview.</summary>
+        protected void Own(Object made) => _made.Add(made);
+
         /// <summary>Takes a plant into the preview.</summary>
         protected GameObject Adopt(GameObject plant)
         {
@@ -69,7 +78,7 @@ namespace Game.Editor.TreeStudio
         }
 
         /// <summary>Hides everything from the Hierarchy and from saving.</summary>
-        protected void Finish()
+        protected virtual void Finish()
         {
             foreach (var part in _root.GetComponentsInChildren<Transform>(true)) part.gameObject.hideFlags = HideFlags.HideAndDontSave;
             SceneView.RepaintAll();

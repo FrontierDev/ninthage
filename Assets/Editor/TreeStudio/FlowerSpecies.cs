@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace Game.Editor.TreeStudio
@@ -16,6 +17,8 @@ namespace Game.Editor.TreeStudio
         [Range(0f, 1f)] public float GlowSpread;
 
         public override Color Swatch => PetalMid;
+
+        protected override Enum Origin => Type;
 
         /// <summary>The recipe of one patch of the species.</summary>
         public FlowerRecipe Patch(int index) => Recipe.Variant(index, Variety);

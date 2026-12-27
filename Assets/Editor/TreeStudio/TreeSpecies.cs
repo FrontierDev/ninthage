@@ -38,6 +38,8 @@ namespace Game.Editor.TreeStudio
 
         public override WildGrowth Invented => Recipe.Archetype == TreeArchetype.Invented ? Wild : null;
 
+        protected override Enum Origin => Invented != null ? Wild.Type : Recipe.Archetype;
+
         /// <summary>The recipe its type starts from.</summary>
         internal TreeRecipe Normal
         {

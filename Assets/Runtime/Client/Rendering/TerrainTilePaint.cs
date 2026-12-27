@@ -1,5 +1,8 @@
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 
 namespace Game.Client.Rendering
 {
@@ -49,8 +52,13 @@ namespace Game.Client.Rendering
         [SerializeField] private Texture2D _roadCobbles;   // the picture cobbles are drawn from, or none
         [SerializeField] private Renderer[] _roadStoneRenderers;   // the slabs and kerbs themselves, painted with the same block
 
+        private static readonly List<TerrainTilePaint> PAINTED = new();   // the tiles that are bound now
+
         private MaterialPropertyBlock _block;
         private bool _acquired;
+
+        /// <summary>A tile's maps were bound, or bound again after a change, or went away.</summary>
+        public static event Action<TerrainTilePaint> Changed;
 
         /// <summary>The Auto-Paint control map (material ids), or null when the tile is unpainted.</summary>
         public Texture2D Control => _control;
@@ -67,7 +75,39 @@ namespace Game.Client.Rendering
             if (terrain.materialTemplate == null || _fields == null || _ids == null || _tables == null) return;
             TerrainPaintGlobals.Acquire(_tables);
             _acquired = true;
+            PAINTED.Add(this);
             BindBlock(terrain);
+        }
+
+        /// <summary>
+        /// The painted tile a place lies on, whatever its height, or null. A tile of the same scene comes first: while the world's
+        /// origin moves, tiles of other scenes can be somewhere else for a moment.
+        /// </summary>
+        public static TerrainTilePaint At(Vector3 position, Scene scene)
+        {
+            TerrainTilePaint other = null;
+            foreach (var tile in PAINTED)
+            {
+                if (!tile.Covers(position)) continue;
+                if (tile.gameObject.scene == scene) return tile;
+                other = tile;
+            }
+            return other;
+        }
+
+        /// <summary>Whether a place lies on this tile, whatever its height.</summary>
+        public bool Covers(Vector3 position)
+        {
+            var data = GetComponent<Terrain>().terrainData;
+            if (data == null) return false;
+            var from = position - transform.position;
+            return from.x >= 0f && from.z >= 0f && from.x < data.size.x && from.z < data.size.z;
+        }
+
+        /// <summary>Lets something that stands on the tile read its maps.</summary>
+        public void Paint(Renderer target)
+        {
+            if (_block != null) target.SetPropertyBlock(_block);
         }
 
         private void BindBlock(Terrain terrain)
@@ -120,6 +160,7 @@ namespace Game.Client.Rendering
             if (_roadStoneRenderers != null)
                 foreach (var stoneRenderer in _roadStoneRenderers)
                     if (stoneRenderer != null) stoneRenderer.SetPropertyBlock(_block);
+            Changed?.Invoke(this);
         }
 
         /// <summary>Refills the property block and applies it again, after the control maps change.</summary>
@@ -149,7 +190,9 @@ namespace Game.Client.Rendering
         {
             if (!_acquired) return;
             _acquired = false;
+            PAINTED.Remove(this);
             TerrainPaintGlobals.Release();
+            Changed?.Invoke(this);
         }
 
 #if UNITY_EDITOR

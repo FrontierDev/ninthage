@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using Game.Editor.WorldEditorV2.Data;
 using System.Linq;
 using Game.Editor.WorldEditorV2.UI;
 using UnityEditor;
@@ -17,13 +19,18 @@ namespace Game.Editor.TreeStudio
         private const string TITLE = "Tree Studio";
         private const float WIDE = 780f;                 // pixels from which the three parts lie beside each other
         private const float LIBRARY_WIDTH = 220f, SETTINGS_WIDTH = 330f;
-        private const float LIBRARY_HEIGHT = 128f, VIEW_HEIGHT = 280f;   // when they lie below each other
+        private const float LIBRARY_HEIGHT = 210f, VIEW_HEIGHT = 280f;   // when they lie below each other
         private const long VIEW_DELAY_MS = 80;           // a dragged slider rebuilds the models at most this often
         private const long SCENE_DELAY_MS = 400;         // and those in the scene once it rests
         private const int NAME_LENGTH = 40;
         private static readonly string[] LEVELS = { "Near", "Middle", "Far" };
+        private static readonly string[] SORTS = { "Sorted by kind", "Sorted by biome", "Sorted by zone" };   // by LibrarySort
+
+        private enum LibrarySort { Kind, Biome, Zone }
 
         [SerializeField] private ScriptableObject _selected;
+        [SerializeField] private LibrarySort _sort;
+        [SerializeField] private string _search = "";
         [SerializeField] private int _form;
         [SerializeField] private int _model = StudioViewport.ALL;
         [SerializeField] private int _level;
@@ -32,9 +39,10 @@ namespace Game.Editor.TreeStudio
         [SerializeField] private SceneLayout _layout;
         [SerializeField] private Vector3 _spot;
 
-        private readonly StudioKind[] _kinds = { new TreeKind(), new BushKind(), new FlowerKind() };   // logs and boulders come here
+        private readonly StudioKind[] _kinds = { new TreeKind(), new BushKind(), new FlowerKind(), new RockKind() };   // logs come here
         private readonly StudioFields _fields = new();
-        private readonly List<System.Action> _rows = new();          // show the library's lines again
+        private readonly List<Action> _rows = new();                 // show the library's lines again
+        private List<string> _zones = new();                         // the names of the World Editor's zones
         private StudioKind _kind;                                    // the kind of what is selected
         private StudioViewport _view;
         private VisualElement _body, _library, _middle, _side, _forms, _bar, _settings, _dot;
@@ -54,6 +62,7 @@ namespace Game.Editor.TreeStudio
             Undo.undoRedoPerformed += OnUndo;
             _fields.ShapeChanged += OnShapeChanged;
             _fields.LookChanged += OnLookChanged;
+            _fields.HomesChanged += ListItems;
         }
 
         // Also runs before scripts reload. CreateGUI then shows everything again.
@@ -62,6 +71,7 @@ namespace Game.Editor.TreeStudio
             Undo.undoRedoPerformed -= OnUndo;
             _fields.ShapeChanged -= OnShapeChanged;
             _fields.LookChanged -= OnLookChanged;
+            _fields.HomesChanged -= ListItems;
             _view?.Dispose();
             _view = null;
             foreach (var kind in _kinds) kind.ClearScene();
@@ -69,16 +79,28 @@ namespace Game.Editor.TreeStudio
 
         private void CreateGUI()
         {
+            _zones = ZoneStore.AllNames();
             BuildFrame();
             foreach (var kind in _kinds) kind.Find();
             Select(_selected);
             if (_inScene && _selected != null) ShowInScene();
         }
 
+        // Zones may have been added or renamed in the World Editor.
+        private void OnFocus()
+        {
+            if (_view == null) return;
+            var zones = ZoneStore.AllNames();
+            if (string.Join("\n", zones) == string.Join("\n", _zones)) return;
+            _zones = zones;
+            Select(_selected);
+        }
+
         private void OnUndo()
         {
             if (_selected == null || _view == null) return;
             _fields.Sync();
+            ListItems();
             OnShapeChanged();
         }
 
@@ -158,6 +180,27 @@ namespace Game.Editor.TreeStudio
         {
             _library = new VisualElement();
             _library.style.flexShrink = 0f;
+            var search = new ToolbarSearchField { value = _search, tooltip = "Finds entries by their name, kind, biomes and zones." };
+            search.style.width = new StyleLength(StyleKeyword.Auto);
+            search.style.marginLeft = search.style.marginRight = 0f;
+            search.style.flexShrink = 0f;
+            search.RegisterValueChangedCallback(changed =>
+            {
+                _search = changed.newValue ?? "";
+                ListItems();
+            });
+            _library.Add(search);
+            var sort = new DropdownField(new List<string>(SORTS), (int)_sort) { tooltip = "An entry shows under each of its biomes or zones." };
+            sort.style.marginLeft = sort.style.marginRight = 0f;
+            sort.style.marginTop = 4f;
+            sort.style.marginBottom = 4f;
+            sort.style.flexShrink = 0f;
+            sort.RegisterValueChangedCallback(changed =>
+            {
+                _sort = (LibrarySort)Array.IndexOf(SORTS, changed.newValue);
+                ListItems();
+            });
+            _library.Add(sort);
             _list = LocalTerrainUI.Well();
             _list.style.flexGrow = 1f;
             _library.Add(_list);
@@ -198,7 +241,7 @@ namespace Game.Editor.TreeStudio
             where.style.marginRight = 6f;
             scene.Add(where);
             scene.Add(LocalTerrainUI.Button("Side by side", "Stands every form of what is selected round the middle of the Scene view, on your ground and in your light. It is not saved with the scene.", () => ShowHere(SceneLayout.Row)));
-            scene.Add(LocalTerrainUI.Button("Groups", "Stands loose groups of everything of this kind there, with open ground between them.", () => ShowHere(SceneLayout.Groups)));
+            scene.Add(LocalTerrainUI.Button("Groups", "Stands loose groups there, with open ground between them: of what is selected and everything of its kind that shares a biome or zone with it.", () => ShowHere(SceneLayout.Groups)));
             _clear = LocalTerrainUI.Button("Clear", "Takes them away again.", ClearScene);
             scene.Add(_clear);
             _facts = LocalTerrainUI.Muted("");
@@ -270,22 +313,67 @@ namespace Game.Editor.TreeStudio
         {
             _list.Clear();
             _rows.Clear();
-            foreach (var kind in _kinds)
+            switch (_sort)
             {
-                var heading = LocalTerrainUI.Heading(kind.Title);
-                LocalTerrainUI.Pad(heading.style, 8f, 6f);
-                _list.Add(heading);
-                foreach (var item in kind.Items) _list.Add(BuildItem(kind, item));
-                if (kind.Items.Count > 0) continue;
-                var empty = LocalTerrainUI.Card();
-                empty.Add(LocalTerrainUI.Muted("Nothing here yet."));
-                empty.Add(LocalTerrainUI.MainButton($"Add starting {kind.Noun}", "Makes the ones to start from.", () =>
-                {
-                    kind.AddMissing();
-                    Select(kind.Items[0]);
-                }));
-                _list.Add(empty);
+                case LibrarySort.Biome:
+                    foreach (var biome in StudioHomes.BIOMES) ListGroup(biome, (_, homes) => homes.Biomes.Contains(biome));
+                    ListGroup("No biome yet", (_, homes) => homes.Biomes.Count == 0);
+                    break;
+                case LibrarySort.Zone:
+                    foreach (var zone in AllZones()) ListGroup(zone, (_, homes) => homes.Zones.Contains(zone));
+                    ListGroup("No zone yet", (_, homes) => homes.Zones.Count == 0);
+                    break;
+                default:
+                    foreach (var kind in _kinds)
+                    {
+                        var group = ListGroup(kind.Title, (other, _) => other == kind);
+                        if (kind.Items.Count == 0) group?.Add(BuildEmpty(kind));
+                    }
+                    break;
             }
+        }
+
+        // A heading that folds, and under it the entries that belong there. While something is searched for, empty ones are left out.
+        private VisualElement ListGroup(string title, Func<StudioKind, StudioHomes, bool> belongs)
+        {
+            var rows = new List<VisualElement>();
+            foreach (var kind in _kinds)
+                foreach (var item in kind.Items)
+                    if (belongs(kind, kind.Homes(item)) && Found(kind, item)) rows.Add(BuildItem(kind, item));
+            if (rows.Count == 0 && _search.Length > 0) return null;
+            var group = LocalTerrainUI.Section(title, _sort == LibrarySort.Kind || rows.Count > 0);
+            group.text = $"{title}  {rows.Count}";
+            foreach (var row in rows) group.Add(row);
+            _list.Add(group);
+            return group;
+        }
+
+        private bool Found(StudioKind kind, ScriptableObject item)
+        {
+            bool Has(string text) => text.IndexOf(_search, StringComparison.OrdinalIgnoreCase) >= 0;
+            var homes = kind.Homes(item);
+            return _search.Length == 0 || Has(item.name) || Has(kind.Title) || homes.Biomes.Exists(Has) || homes.Zones.Exists(Has);
+        }
+
+        // Those of the World Editor, and those that entries name although they are gone or renamed there.
+        private IEnumerable<string> AllZones()
+        {
+            var zones = new SortedSet<string>(_zones);
+            foreach (var kind in _kinds)
+                foreach (var item in kind.Items) zones.UnionWith(kind.Homes(item).Zones);
+            return zones;
+        }
+
+        private VisualElement BuildEmpty(StudioKind kind)
+        {
+            var empty = LocalTerrainUI.Card();
+            empty.Add(LocalTerrainUI.Muted("Nothing here yet."));
+            empty.Add(LocalTerrainUI.MainButton($"Add starting {kind.Noun}", "Makes the ones to start from.", () =>
+            {
+                kind.AddMissing();
+                Select(kind.Items[0]);
+            }));
+            return empty;
         }
 
         private void ShowAddMenu()
@@ -315,15 +403,19 @@ namespace Game.Editor.TreeStudio
         {
             var row = LocalTerrainUI.Row();
             row.style.height = 24f;
-            LocalTerrainUI.Pad(row.style, 10f, 0f);
+            LocalTerrainUI.Pad(row.style, 6f, 0f);
             row.Add(LocalTerrainUI.Dot(kind.Swatch(item)));
             var name = new Label(item.name);
             name.style.flexShrink = 1f;
+            name.style.overflow = Overflow.Hidden;
+            name.style.textOverflow = TextOverflow.Ellipsis;
             row.Add(name);
+            if (_sort != LibrarySort.Kind) row.Add(LocalTerrainUI.Muted(kind.One));
             row.Add(LocalTerrainUI.Spring());
             var changed = LocalTerrainUI.Muted("Not saved");
             changed.tooltip = "Its prefabs are missing or older than its settings.";
             changed.style.color = LocalTerrainUI.WarningColour;
+            changed.style.flexShrink = 0f;
             row.Add(changed);
             LocalTerrainUI.Hover(row, () => LocalTerrainUI.RowColour(item == _selected), () => LocalTerrainUI.RowHoverColour(item == _selected));
             row.RegisterCallback<ClickEvent>(_ => Select(item));
@@ -357,8 +449,21 @@ namespace Game.Editor.TreeStudio
             _settings.Clear();
             _fields.Start(_selected);
             AddName();
+            BuildHomes();
             _kind.BuildSettings(_settings, _selected, _form, _fields);
             SyncState();
+        }
+
+        private void BuildHomes()
+        {
+            var section = LocalTerrainUI.Section(_kind.Where);
+            section.Add(LocalTerrainUI.Muted("Biomes"));
+            _fields.Homes(section, StudioHomes.BIOMES, () => _kind.Homes(_selected).Biomes);
+            var zones = new SortedSet<string>(_zones);
+            zones.UnionWith(_kind.Homes(_selected).Zones);
+            section.Add(LocalTerrainUI.Muted(zones.Count > 0 ? "Zones" : "Zones that you name in the World Editor show up here."));
+            _fields.Homes(section, zones, () => _kind.Homes(_selected).Zones);
+            _settings.Add(section);
         }
 
         // The entry's name. Renaming moves what it saved along with it.
@@ -402,7 +507,7 @@ namespace Game.Editor.TreeStudio
                 }
             }
             _bar.Add(LocalTerrainUI.Spring());
-            AddChoice("Wind", "Lets the wind blow in the view.", _wind, () => _wind = !_wind);
+            if (_kind.Sways) AddChoice("Wind", "Lets the wind blow in the view.", _wind, () => _wind = !_wind);
             for (var i = 0; i < LEVELS.Length; i++)
             {
                 var level = i;
@@ -410,7 +515,7 @@ namespace Game.Editor.TreeStudio
             }
         }
 
-        private void AddChoice(string text, string tooltip, bool on, System.Action choose)
+        private void AddChoice(string text, string tooltip, bool on, Action choose)
         {
             var button = LocalTerrainUI.BarButton(text, tooltip, () =>
             {
@@ -434,7 +539,7 @@ namespace Game.Editor.TreeStudio
         {
             BuildBar();
             _view.Pick(_model, _level);
-            _view.PlayWind(_wind);
+            _view.PlayWind(_wind && _kind.Sways);
             _facts.text = _view.Facts();
         }
 

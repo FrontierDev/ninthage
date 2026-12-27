@@ -1,0 +1,70 @@
+using System;
+using System.Collections.Generic;
+
+namespace Game.Editor.TreeStudio
+{
+    /// <summary>Where in the world something of the studio belongs: any number of biomes and zones, by name.</summary>
+    [Serializable]
+    public sealed class StudioHomes
+    {
+        /// <summary>The biomes of the world data, from hot to cold.</summary>
+        internal static readonly string[] BIOMES =
+        {
+            "Hot desert", "Savanna", "Tropical seasonal forest", "Tropical rainforest", "Grassland", "Temperate deciduous forest", "Temperate rainforest",
+            "Wetland", "Cold desert", "Taiga", "Tundra", "Glacier", "Cursed"
+        };
+
+        public List<string> Biomes = new();
+        public List<string> Zones = new();   // as they are named in the World Editor
+
+        /// <summary>Whether two things can stand in the same place.</summary>
+        internal bool Shares(StudioHomes other) => Biomes.Exists(other.Biomes.Contains) || Zones.Exists(other.Zones.Contains);
+
+        /// <summary>The biomes something of this type starts with.</summary>
+        internal static string[] Usual(Enum type) => type switch
+        {
+            TreeArchetype.RoundBroadleaf => new[] { "Temperate deciduous forest", "Grassland", "Temperate rainforest" },
+            TreeArchetype.TieredFir => new[] { "Taiga", "Temperate rainforest" },
+            TreeArchetype.TallPine => new[] { "Taiga", "Temperate deciduous forest" },
+            WildType.Parasol => new[] { "Savanna", "Tropical seasonal forest" },
+            WildType.Veilwood => new[] { "Wetland", "Temperate rainforest" },
+            WildType.Crosier => new[] { "Tropical rainforest", "Tropical seasonal forest" },
+            WildType.Capwood => new[] { "Wetland", "Cursed" },
+            WildType.Glasswood => new[] { "Glacier", "Cold desert" },
+            WildType.Cinderwood => new[] { "Hot desert", "Cursed" },
+            BushArchetype.Shrub => new[] { "Temperate deciduous forest", "Grassland", "Tropical seasonal forest" },
+            BushArchetype.Thicket => new[] { "Temperate deciduous forest", "Temperate rainforest", "Tropical rainforest" },
+            BushArchetype.Scrub => new[] { "Savanna", "Grassland", "Cold desert", "Tundra" },
+            WildType.Fountain => new[] { "Savanna", "Tropical rainforest" },
+            WildType.Bramble => new[] { "Wetland", "Cursed" },
+            WildType.Thimble => new[] { "Wetland", "Temperate rainforest" },
+            WildType.Geode => new[] { "Glacier", "Cold desert", "Cursed" },
+            WildType.Mourner => new[] { "Tropical seasonal forest", "Savanna" },
+            FlowerType.Daisy => new[] { "Grassland", "Temperate deciduous forest" },
+            FlowerType.Poppy => new[] { "Grassland", "Savanna" },
+            FlowerType.Bluebell => new[] { "Temperate deciduous forest", "Temperate rainforest" },
+            FlowerType.Lupin => new[] { "Grassland", "Taiga", "Tundra" },
+            FlowerType.Yarrow => new[] { "Grassland", "Cold desert", "Tundra" },
+            FlowerType.Lantern => new[] { "Wetland", "Cursed" },
+            FlowerType.Whorl => new[] { "Tropical rainforest", "Tropical seasonal forest" },
+            FlowerType.Ember => new[] { "Hot desert", "Cursed" },
+            FlowerType.Shard => new[] { "Glacier", "Cold desert" },
+            FlowerType.Horn => new[] { "Tropical rainforest", "Wetland" },
+            RockType.Fieldstone => new[] { "Grassland", "Temperate deciduous forest", "Taiga", "Tundra" },
+            RockType.Boulder => new[] { "Grassland", "Temperate deciduous forest", "Temperate rainforest", "Taiga", "Tundra" },
+            RockType.Block => new[] { "Taiga", "Tundra", "Cold desert" },
+            RockType.Slab => new[] { "Grassland", "Savanna", "Cold desert" },
+            RockType.Outcrop => new[] { "Grassland", "Savanna", "Hot desert", "Cold desert" },
+            RockType.Tor => new[] { "Grassland", "Savanna", "Taiga" },
+            RockType.Crag => new[] { "Taiga", "Tundra", "Temperate rainforest" },
+            RockType.Needle => new[] { "Tropical rainforest", "Hot desert" },
+            RockType.Columns => new[] { "Tundra", "Temperate rainforest" },
+            RockType.Arch => new[] { "Hot desert", "Savanna" },
+            RockType.Fangs => new[] { "Cursed", "Wetland" },
+            RockType.Shards => new[] { "Glacier", "Cold desert", "Cursed" },
+            RockType.Ringstone => new[] { "Tropical rainforest", "Cursed" },
+            RockType.Totem => new[] { "Hot desert", "Tropical seasonal forest" },
+            _ => Array.Empty<string>()
+        };
+    }
+}

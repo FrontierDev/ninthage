@@ -367,11 +367,12 @@ namespace Game.Editor.TreeStudio
                 made.DeadBark != null ? Store(made.DeadBark, $"{path}_bark_dead.mat") : null);
         }
 
-        private static void SavePrefab(GameObject plant, string folder, System.Action<GameObject> addColliders)
+        // Meshes that are colliders too stay readable, so that a placed one can be stretched.
+        private static void SavePrefab(GameObject plant, string folder, System.Action<GameObject> addColliders, bool readable = false)
         {
             try
             {
-                StoreMeshes(plant, $"{folder}/mesh_{plant.name}.asset");
+                StoreMeshes(plant, $"{folder}/mesh_{plant.name}.asset", readable);
                 addColliders?.Invoke(plant);
                 PrefabUtility.SaveAsPrefabAsset(plant, $"{folder}/{plant.name}.prefab");
             }
@@ -381,7 +382,7 @@ namespace Game.Editor.TreeStudio
             }
         }
 
-        private static void FinishSaving(PlantSpecies species)
+        private static void FinishSaving(StudioEntry species)
         {
             species.MarkSaved();
             EditorUtility.SetDirty(species);
@@ -389,7 +390,7 @@ namespace Game.Editor.TreeStudio
         }
 
         // All meshes of a tree go into one file: LOD0 is the file's own mesh, the others lie inside it.
-        private static void StoreMeshes(GameObject tree, string path)
+        private static void StoreMeshes(GameObject tree, string path, bool readable)
         {
             // The file has to exist before anything can go inside it.
             var filters = new List<MeshFilter>(tree.GetComponentsInChildren<MeshFilter>());
@@ -406,8 +407,8 @@ namespace Game.Editor.TreeStudio
                     AssetDatabase.AddObjectToAsset(made, path);
                     saved = made;
                 }
-                // Scripts never read these meshes, so builds need not keep a second copy of them in memory.
-                saved.UploadMeshData(true);
+                // Scripts never read most of these meshes, so builds need not keep a second copy of them in memory.
+                saved.UploadMeshData(!readable);
                 EditorUtility.SetDirty(saved);
                 filter.sharedMesh = saved;
             }

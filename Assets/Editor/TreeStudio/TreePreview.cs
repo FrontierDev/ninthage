@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Game.Editor.TreeStudio
 {
-    /// <summary>Trees in the open scene: one species in rows, a row for each form, or loose groups of all species.</summary>
+    /// <summary>Trees in the open scene: one species in rows, a row for each form, or loose groups of several.</summary>
     internal sealed class TreePreview : PlantScene
     {
         private const float TREE_SPACING = 1.5f;     // between the trees of a group, in crown radii
