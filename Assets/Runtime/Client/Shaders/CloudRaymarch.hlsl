@@ -71,7 +71,13 @@ CloudResult TraceCloudDeck(float3 origin,float3 ray,float a,float b,int samples,
         L += contribution*source;
         weightedDistance += contribution*t;
         T *= 1.0-alpha;
-        if (T < 0.01) break;
+        // Treat the deck as solid once it lets through less than 1%: stopping early otherwise leaked that 1% of the
+        // sky behind it, and the sun's disk is bright enough to show through as a dot.
+        if (T < 0.01)
+        {
+            T = 0.0;
+            break;
+        }
     }
     float opacity = 1.0-T;
     if (opacity <= 1e-5)
