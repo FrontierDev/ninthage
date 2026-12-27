@@ -28,6 +28,13 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float BRAID_WIDER = 1.6f;         // share by which a braided river is wider, all channels and islands together,
         private const float BRAID_SHALLOWER = 0.8f;     // and what its depth is multiplied by (Leopold and Wolman 1957)
         private const float BAR_GROWS = 0.3f;           // metres by which gravel beside the water may widen in a metre of river
+        private const float SUNK_SLOPE_FROM = 0.02f;    // the fall of the valley from which a river cuts into it, and where it does in full
+        private const float SUNK_SLOPE_FULL = 0.045f;
+        private const int SUNK_RADIUS = 15;             // points either way over which that fall is measured
+        private const float SUNK_WIDTH_FULL = 8f;       // metres of width up to which altitude alone does the same, and from which it doesn't
+        private const float SUNK_WIDTH_NONE = 16f;
+        private const float SUNK_SHORE = 25f;           // metres from a lake or the sea over which it comes level with the land
+        private const float SUNK_NARROWER = 0.15f;      // share by which its banks hold it narrower
         private const float LEAST_WIDTH = 3f;            // a narrower channel would fall between the 1 m samples of the ground
 
         private sealed class Land
@@ -35,7 +42,7 @@ namespace Game.Editor.WorldEditorV2.Data
             internal readonly float[] Width;    // of the river in flood, in metres
             internal readonly float[] Wet;      // the width of its water now over that
             internal readonly float[] Deep;     // its depth now over its depth in flood
-            internal readonly float[] Season, Hard, Blocks, Ledge;
+            internal readonly float[] Season, Hard, Blocks, Ledge, High;
             internal readonly float[] Area;     // square kilometres that drain into it
             internal readonly bool Known;       // false when no tile says how much does
             internal readonly float Brings;     // the water at its end, as square kilometres of average land
@@ -52,6 +59,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 Hard = new float[n];
                 Blocks = new float[n];
                 Ledge = new float[n];
+                High = new float[n];
                 var height = float.NaN;
                 for (var i = 0; i < n && float.IsNaN(height); i++)
                     if (upstream.Height(line[i], out var found)) height = found;
@@ -78,6 +86,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     Hard[i] = land.Hard;
                     Blocks[i] = land.Blocks;
                     Ledge[i] = land.Ledge;
+                    High[i] = land.High;
                     Brings = Area[i] * flow * river.Water;
                 }
                 // It widens over a few widths below another river, not all at once.
@@ -85,9 +94,35 @@ namespace Game.Editor.WorldEditorV2.Data
                 Hard = Mean(Mean(Hard, ROCK_RADIUS), ROCK_RADIUS);
                 Blocks = Mean(Mean(Blocks, ROCK_RADIUS), ROCK_RADIUS);
                 Ledge = Mean(Mean(Ledge, ROCK_RADIUS), ROCK_RADIUS);
+                High = Mean(Mean(High, ROCK_RADIUS), ROCK_RADIUS);
                 for (var i = 0; i < n; i++) Width[i] = Mathf.Clamp(Width[i] * (1f - HARD_WIDTHS * Hard[i]), LEAST_WIDTH, MAX_WIDTH);
             }
         }
+
+        // 0..1 for every point: how far the river has cut down into the land. Steep streams have no flood plain and stand between
+        // their banks (Rosgen's type A, above 4%), those below 2% have one (types C and E); high up a stream is set into the
+        // ground on gentle slopes too, unless it is a big one. It comes level with the land again towards a lake or the sea.
+        private static float[] Sunk(Line line, Land land, float[] widths, float[] bed, int first, int last, bool leaves, bool still)
+        {
+            var sunk = new float[line.Count];
+            for (var i = 0; i < sunk.Length; i++)
+            {
+                int a = Math.Max(i - SUNK_RADIUS, 0), b = Math.Min(i + SUNK_RADIUS, sunk.Length - 1);
+                var steep = SmoothStep(SUNK_SLOPE_FROM, SUNK_SLOPE_FULL, (bed[a] - bed[b]) / Mathf.Max((b - a) * SPACING, 1f));
+                var high = land.High[i] * (1f - SmoothStep(SUNK_WIDTH_FULL, SUNK_WIDTH_NONE, widths[i]));
+                sunk[i] = 1f - (1f - steep) * (1f - high);
+            }
+            sunk = Mean(Mean(sunk, 6), 6);
+            for (var i = 0; i < sunk.Length; i++)
+            {
+                if (leaves) sunk[i] *= SmoothStep(0f, SUNK_SHORE, (i - first) * SPACING);
+                if (still) sunk[i] *= SmoothStep(0f, SUNK_SHORE, (last - i) * SPACING);
+            }
+            return sunk;
+        }
+
+        // Metres a sunk river lies lower in the ground than another one.
+        private static float SunkDepth(float width) => Mathf.Clamp(0.65f + 0.07f * width, 0.8f, 1.3f);
 
         // 0..1 for every point: 1 where the ground beside the river is low enough for it to spread out.
         private static float[] Room(Line line, float[] widths, float[] level, Ground ground)
@@ -107,7 +142,7 @@ namespace Game.Editor.WorldEditorV2.Data
         // 0..1 for every point: how far the river has split into many channels. It does so above the slope Leopold and Wolman (1957)
         // found to divide braided rivers from winding ones, 0.0125 times the flood in cubic metres per second to the power -0.44,
         // when its floods come and go, its banks give way and there is room.
-        private static float[] Braids(Line line, Land land, float[] room, float[] widths, float[] slopes)
+        private static float[] Braids(Line line, Land land, float[] room, float[] widths, float[] sunk, float[] slopes)
         {
             var braids = new float[line.Count];
             slopes = Mean(slopes, 12);   // of the valley, not of one riffle
@@ -118,7 +153,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var spread = Mathf.Abs(line.Bend(i, 0.5f * widths[i] * (1f + BRAID_WIDER)));
                 braids[i] = SmoothStep(0.6f * needed, 1.6f * needed, slopes[i]) * (1f - SmoothStep(0.045f, 0.08f, slopes[i]))
                     * SmoothStep(0.4f, 0.75f, land.Season[i]) * (1f - 0.85f * SmoothStep(0f, 0.7f, land.Hard[i]))
-                    * SmoothStep(4.5f, 9f, widths[i]) * room[i] * (1f - SmoothStep(0.5f, 0.9f, spread));
+                    * SmoothStep(4.5f, 9f, widths[i]) * room[i] * (1f - SmoothStep(0.5f, 0.9f, spread)) * (1f - sunk[i]);
             }
             return Mean(Mean(braids, 6), 6);
         }

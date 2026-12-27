@@ -16,6 +16,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float FLOW_HIGH = 0.35f;          // up there more of it lies frozen
         private const float SNOW_FROM = 0.35f;          // share of the way up to the highest ground from which melting snow gives rivers
         private const float SNOW_FULL = 0.8f;           // a season of floods,
+        private const float HIGH_FROM = 0.4f;           // share of the way up from which rivers begin to look like upland ones,
+        private const float HIGH_FULL = 0.7f;           // and where they do in full
         private const float SNOW_SEASON = 0.75f;        // at least this strong
         private const float ROCK_DEPTH = 2f;            // metres below the ground the rock is read at
         private const float LEDGE_DIP = 35f;            // degrees of tilt at which beds no longer make level steps
@@ -117,7 +119,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         : LEDGE_MASSIVE * Mathf.Lerp(0.7f, 1.2f, fracture);
                     ledge = Mathf.Clamp01(RiverCourse.SmoothStep(0.3f, 0.6f, competence) * beds);
                 }
-                return new RiverSite(flow, season, hard, blocks, ledge);
+                return new RiverSite(flow, season, hard, blocks, ledge, RiverCourse.SmoothStep(HIGH_FROM, HIGH_FULL, up));
             };
         }
 

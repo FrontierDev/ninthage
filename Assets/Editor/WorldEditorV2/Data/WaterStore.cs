@@ -22,7 +22,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const string OLD_KEPT_FILE = OLD_FILE + ".legacy-v7.bak";
         private static readonly List<RiverPoint> NO_COURSE = new();
         private const int FIRST_BY_REGION = 8;   // the format that began to save by region
-        private const int FIRST_LEDGES = 9;      // the format that added RiverPoint.Ledge, the last field, to courses
+        private const int FIRST_LEDGES = 9;      // the format that added RiverPoint.Ledge to the end of every point of a course,
+        private const int FIRST_SUNK = 10;       // and the one that added RiverPoint.Sunk after it
 
         /// <summary>One region's file.</summary>
         [Serializable]
@@ -193,10 +194,11 @@ namespace Game.Editor.WorldEditorV2.Data
             byte[] data;
             try { data = Convert.FromBase64String(body.CourseData); }
             catch (FormatException e) { throw new InvalidDataException($"{path} has a river with an unreadable course: {body.ID}.", e); }
-            if (format < FIRST_LEDGES)
+            if (format < FIRST_SUNK)
             {
-                // The same course without ledges, until it is worked out again.
-                int size = MemoryMarshal.AsBytes<RiverPoint>(new RiverPoint[1]).Length, old = size - sizeof(float);
+                // The same course with nothing in the fields it did not have, until it is worked out again.
+                var added = format < FIRST_LEDGES ? 2 : 1;
+                int size = MemoryMarshal.AsBytes<RiverPoint>(new RiverPoint[1]).Length, old = size - added * sizeof(float);
                 var longer = new byte[data.Length / old * size];
                 for (var i = 0; i < data.Length / old; i++) Array.Copy(data, i * old, longer, i * size, old);
                 if (data.Length % old == 0) data = longer;
@@ -295,7 +297,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 throw new InvalidDataException($"River {river.ID} has no course or too long a one.");
             foreach (var point in river.Course)
                 if (!float.IsFinite(point.Position.x) || !float.IsFinite(point.Position.y) || !float.IsFinite(point.Level) || !float.IsFinite(point.Depth)
-                    || !float.IsFinite(point.Speed) || !float.IsFinite(point.Bar + point.Rise + point.Braid + point.Hard + point.Blocks + point.Area + point.Gorge + point.Ledge) || !(point.HalfWidth >= 0f && point.HalfWidth <= RiverCourse.MAX_WIDTH))
+                    || !float.IsFinite(point.Speed) || !float.IsFinite(point.Bar + point.Rise + point.Braid + point.Hard + point.Blocks + point.Area + point.Gorge + point.Ledge + point.Sunk) || !(point.HalfWidth >= 0f && point.HalfWidth <= RiverCourse.MAX_WIDTH))
                     throw new InvalidDataException($"River {river.ID} has a bad point in its course.");
         }
     }

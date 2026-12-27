@@ -394,7 +394,8 @@ namespace Game.Editor.WorldEditorV2.Data
             if (meets && startLevel < endLevel) problems.Add($"It would run uphill: it starts at {startLevel:0.0} m and ends at {endLevel:0.0} m. Reverse it.");
             else if (bed[last] > bed[first] + 1f && from == null) problems.Add($"It would run uphill: the ground at its end is {bed[last] - bed[first]:0} m higher than at its start. Reverse it.");
 
-            // The water surface: a little below the lowest ground across the channel, and never rising.
+            var sunk = Sunk(course, land, widths, bed, first, last, from != null, meets && !joins);
+            // The water surface: a little below the lowest ground across the channel, lower where it has cut into the land, and never rising.
             var level = new float[n];
             var running = startLevel;
             var flooded = 0f;
@@ -406,7 +407,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 else if (i >= last && meets) level[i] = endLevel;
                 else
                 {
-                    running = Mathf.Min(running, bed[i] - Freeboard(widths[i]) - BAR_CUT * DEPTH_CALM * Mathf.Pow(widths[i], 0.62f) * (1f - land.Deep[i]));
+                    running = Mathf.Min(running, bed[i] - Freeboard(widths[i]) - BAR_CUT * DEPTH_CALM * Mathf.Pow(widths[i], 0.62f) * (1f - land.Deep[i]) * (1f - sunk[i]) - sunk[i] * SunkDepth(widths[i]));
                     level[i] = Mathf.Max(running, endLevel);
                     flooded = Mathf.Max(flooded, level[i] - bed[i]);
                 }
@@ -419,7 +420,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 problems.Add($"It cuts {middle[deepest] - level[deepest]:0} m deep between node {course.NodeAt(deepest)} and node {course.NodeAt(deepest) + 1}: add a node to lead it around the high ground.");
 
             var gorge = CutBack(river, course, land, level, first, last, meets, problems);
-            return Shape(river, course, land, Room(course, widths, level, ground), widths, level, gorge, first, last, from != null, meets, joins);
+            return Shape(river, course, land, Room(course, widths, level, ground), widths, sunk, level, gorge, first, last, from != null, meets, joins);
         }
 
         // Finds the cheapest way downhill between two places on a grid: climbing costs most, then running across a slope.
@@ -587,7 +588,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // Turns the falling water surface into pools, riffles, rapids, cascades and falls, and gives every point its width,
         // depth and speed.
-        private static List<RiverPoint> Shape(WaterBody river, Line line, Land land, float[] room, float[] widths, float[] level, float[] gorge, int first, int last, bool leaves, bool meets, bool joins)
+        private static List<RiverPoint> Shape(WaterBody river, Line line, Land land, float[] room, float[] widths, float[] sunk, float[] level, float[] gorge, int first, int last, bool leaves, bool meets, bool joins)
         {
             var n = line.Count;
             var falls = Falls(level, first, last);
@@ -603,7 +604,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 slopes[i] = b > a ? (level[a] - level[b]) / ((b - a) * SPACING) : 0f;
             }
             slopes = Mean(slopes, 2);
-            var braids = Braids(line, land, room, widths, slopes);
+            var braids = Braids(line, land, room, widths, sunk, slopes);
             var stepped = Steps(level, slopes, widths, falls, first, last, out var drops);
 
             var points = new List<RiverPoint>(n + falls.Count * 8);
@@ -612,7 +613,7 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 var slope = slopes[i];
                 // full is the channel a flood fills, width the water in it now.
-                var full = Mathf.Max(widths[i] * Mathf.Lerp(1f, 0.72f, SmoothStep(RIFFLE_SLOPE, 0.2f, slope))
+                var full = Mathf.Max(widths[i] * Mathf.Lerp(1f, 0.72f, SmoothStep(RIFFLE_SLOPE, 0.2f, slope)) * (1f - SUNK_NARROWER * sunk[i])
                     * Mathf.Lerp(0.88f, 1.12f, TerrainTileDetail.Noise(i * SPACING / (3f * widths[i]), river.ID, 631u)), LEAST_WIDTH);
                 var width = full * land.Wet[i] * (1f + BRAID_WIDER * braids[i]);
                 var bend = line.Bend(i, 0.5f * width);
@@ -629,9 +630,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     Position = line[i], Level = stepped[i], HalfWidth = 0.5f * width, Depth = depth + plunge, Bend = bend, White = white, Fade = 1f,
                     Speed = Speed(depth, slope),
-                    Plain = Mathf.Min(river.Plain * PLAIN_WIDTHS * full * Mathf.Exp(-HARD_PLAIN * land.Hard[i]), RiverBed.MAX_PLAIN) * (1f - SmoothStep(0.02f, 0.08f, slope)) * (1f - gorge[i]) * Mathf.Lerp(0.6f, 1f, TerrainTileDetail.Noise(i * SPACING / 45f, river.ID, 632u)),
+                    Plain = Mathf.Min(river.Plain * PLAIN_WIDTHS * full * Mathf.Exp(-HARD_PLAIN * land.Hard[i]), RiverBed.MAX_PLAIN) * (1f - SmoothStep(0.02f, 0.08f, slope)) * (1f - gorge[i]) * (1f - sunk[i]) * Mathf.Lerp(0.6f, 1f, TerrainTileDetail.Noise(i * SPACING / 45f, river.ID, 632u)),
                     Reach = slope < RIFFLE_SLOPE ? RiverReach.Calm : slope < RAPIDS_SLOPE ? RiverReach.Riffle : slope < CASCADE_SLOPE ? RiverReach.Rapids : RiverReach.Cascade,
-                    Bar = 0.5f * full * (1f - land.Wet[i]) * (1f - braids[i]), Gorge = gorge[i], Rise = rise, Braid = braids[i], Hard = land.Hard[i], Blocks = land.Blocks[i], Ledge = land.Ledge[i], Area = land.Area[i]
+                    Bar = 0.5f * full * (1f - land.Wet[i]) * (1f - braids[i]) * (1f - sunk[i]), Gorge = gorge[i], Rise = rise * (1f - sunk[i]), Sunk = sunk[i], Braid = braids[i], Hard = land.Hard[i], Blocks = land.Blocks[i], Ledge = land.Ledge[i], Area = land.Area[i]
                 };
 
                 var fall = falls.Find(candidate => candidate.Top == i);

@@ -35,8 +35,8 @@ Material:
     m_Floats:
     - _CloudAmbient: 0.285
     - _CloudBaseAltitude: 400
-    - _CloudCoverage: 1
-    - _CloudCoverageVariation: 0.35
+    - _CloudCoverage: 0.202
+    - _CloudCoverageVariation: 0.302
     - _CloudDensityTransitionWidth: 0.087
     - _CloudLightMaxDistance: 1959
     - _CloudMaxDistance: 40000
@@ -44,7 +44,7 @@ Material:
     - _CloudPrimarySamples: 64
     - _CloudScale: 500
     - _CloudThickness: 1544
-    - _CloudType: 0.024
+    - _CloudType: 0
     - _CloudTypeVariation: 0.687
     - _CloudWaterContent: 0.121
     - _CloudWeatherScale: 24000

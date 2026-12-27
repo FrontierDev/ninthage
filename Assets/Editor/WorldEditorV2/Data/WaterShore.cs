@@ -40,6 +40,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float WANDER_METRES = 19f, WANDER_FINE_METRES = 6f;
         private const float MIN_PAINT_HEIGHT = 0.5f;    // metres: with erosion off, painting still covers this much
         private const float MIN_PAINT_RANGE = 2f;
+        private const float GRASSED = 0.5f;             // a shore worn less high than this share of ErosionHeight has grass closer to the water than that
         private const float LOW_GROUND = 0.3f;          // metres: on a river's gravel, dry ground this little below the water,
         private const int LOW_NEAR = 4;                 // and this near it, is still painted as its shore
         private const float LOW_REACH = 0.5f;           // the share of ErosionRange from which a river has such gravel
@@ -157,10 +158,11 @@ namespace Game.Editor.WorldEditorV2.Data
                     // Where a hillside beside a river passes the height of the water, no waterline is near and the average means nothing.
                     var distance = Mathf.Max(under[i] ? -away[i] : away[i], line.Metres(x, z) - SMOOTH_SLACK, 0f);
                     var wander = Wander(wx, wz, WANDER_METRES, WANDER_FINE_METRES, 301u);
-                    var alongRange = distance / (Mathf.Max(body.ErosionRange * Mathf.Min(reaches[i], 1f), MIN_PAINT_RANGE) * wander);
+                    var least = Mathf.Min(heights[i] / GRASSED, 1f);
+                    var alongRange = distance / (Mathf.Max(body.ErosionRange * Mathf.Min(reaches[i], 1f), MIN_PAINT_RANGE * least) * wander);
                     // The lie of the land, not the sample's own height: a bump or a gully gets the same shore as the ground around it.
                     var height = Mathf.Max(under[i] ? surface - broad[i] : broad[i] - surface, 0f);
-                    var alongHeight = height / (Mathf.Max(body.ErosionHeight * heights[i], MIN_PAINT_HEIGHT) * wander);
+                    var alongHeight = height / (Mathf.Max(body.ErosionHeight * heights[i], MIN_PAINT_HEIGHT * least) * wander);
                     var edge = Mathf.Sqrt(Mathf.Sqrt(alongRange * alongRange * alongRange * alongRange + alongHeight * alongHeight * alongHeight * alongHeight));
                     var exposure = SmoothStep(SHELTERED, EXPOSED, openness[i]);
                     var soil = Soil(ground, side, x, z);
@@ -180,8 +182,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     var degrees = Mathf.Lerp(BEACH_DEGREES_SHELTERED, BEACH_DEGREES_EXPOSED, exposure) * Mathf.Lerp(1f - RIPPLE, 1f + RIPPLE,
                         0.6f * Noise(wx / 40f, wz / 40f, 321u) + 0.4f * Noise(wx / 9f, wz / 9f, 322u));
                     var profile = distance * Mathf.Tan(degrees * Mathf.Deg2Rad) * (under[i] ? SHELF_STEEPER : 1f);
-                    // Rapids and falls have rock for banks, as RiverBed cut them.
-                    shaped[i] = Mathf.Lerp(SoftMin(rise[i], profile), rise[i], Mathf.Max(SmoothStep(BEACH_SHARE, 1f, edge), SmoothStep(RUSH_FROM, RUSH_TO, rushing[i])));
+                    // Rapids and falls have rock for banks, and others grass, as RiverBed cut them.
+                    shaped[i] = Mathf.Lerp(SoftMin(rise[i], profile), rise[i], Mathf.Max(SmoothStep(BEACH_SHARE, 1f, edge), SmoothStep(RUSH_FROM, RUSH_TO, rushing[i]), Mathf.Min(2f * (1f - least), 1f)));
                     fall[i] = Mathf.Tan(Mathf.Lerp(BANK_DEGREES_ROCK, BANK_DEGREES_SOIL, soil) * Mathf.Deg2Rad)
                         * Mathf.Lerp(1f - BANK_RIPPLE, 1f + BANK_RIPPLE, 0.6f * Noise(wx / 17f, wz / 17f, 331u) + 0.4f * Noise(wx / 5f, wz / 5f, 332u));
                     cut = true;
