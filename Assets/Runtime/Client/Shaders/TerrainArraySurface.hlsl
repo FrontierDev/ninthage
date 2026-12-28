@@ -570,6 +570,80 @@ NATerrainRuleResult NACliffFaceMaterials(NATerrainRuleResult r, float3 absoluteP
 }
 #endif
 
+#ifndef NA_ARRAY_MESH
+TEXTURE2D_ARRAY(_RockRelief); SAMPLER(sampler_RockRelief);   // slope across and up, height, hollow or ridge
+
+// Ground too gentle for a cliff mesh but still bare rock wears the local rock's Rock face material, projected from the
+// side: the same picture again and again down a whole mountainside. These are the beds and cracks of the cliffs' own
+// stone, from the pictures the Cliff Array shader follows into (RockSurface.hlsl), laid over that painting as shape
+// alone: the slope they give the surface, the shade in their hollows and the pale wear on their edges. The rock path
+// itself is not used here. It works out a whole second surface, which neither fits in this fragment's registers nor
+// would be worth its cost over the ground a mountainside covers; two texture reads carry the look at these angles.
+#define NA_TERRAIN_BED_PICTURE 1.0      // the layered picture (0 weathered, 1 layered, 2 cracked)
+#define NA_TERRAIN_BED_METRES 8.0       // the size of a picture on the ground: the cliff mesh's own grain
+#define NA_TERRAIN_BED_DEPTH 0.34       // metres from its lowest to its highest there, as the cliff's
+#define NA_TERRAIN_BED_SLOPE 60.0       // must equal RockRelief.MOST_SLOPE, as NA_ROCK_SLOPE does
+#define NA_TERRAIN_BED_BROAD 4.7        // the same picture again, so many times larger, for the shape between the beds
+#define NA_TERRAIN_BED_BROAD_SHARE 0.6  // how much of the slope that larger picture gives
+#define NA_TERRAIN_BED_FLAT_COS 0.9     // ground flatter than this (about 26 degrees) keeps the painted surface, and from
+#define NA_TERRAIN_BED_STEEP_COS 0.8    // here (about 37 degrees) the beds are drawn in full
+#define NA_TERRAIN_BED_RAGGED 0.12      // noise on that share, so the line where the beds start is broken
+#define NA_TERRAIN_BED_DARK 0.42        // how dark the deepest hollow is
+#define NA_TERRAIN_BED_PALE 0.55        // how much paler a worn edge is
+#define NA_TERRAIN_BED_SHADE 0.55       // how much light a hollow keeps
+
+// How much of the beds this place wears: how much of the painting here is the local rock's own face material, by how
+// steep the ground is. 0 on a tile with no ID map, where the painting isn't that rock, and on gentle ground.
+float NATerrainRockShare(NATerrainRuleResult r, float3 absolutePosition, float3 n)
+{
+    [branch]
+    if (_NATileIDOrigin.w <= 0.0) return 0.0;
+    int2 cell = (int2)round((absolutePosition.xz - _NATileIDOrigin.xy) / _NATileIDOrigin.z);
+    uint id = NARuleStoneMaterial(absolutePosition, NADecodeRuleIDs(NALoadTileIDs(cell)));
+    if (id == NA_RULE_MISSING) return 0.0;
+    float rock = 0.0;
+    [unroll]
+    for (uint m = 0; m < 3; m++)
+        if (r.materials[m] == id) rock += r.weights[m];
+    float ragged = NA_TERRAIN_BED_RAGGED * 2.0 * (NARuleValueNoise(absolutePosition.xz / 2.7 + absolutePosition.y * 0.33, 1811u) - 0.5);
+    return saturate(rock + ragged) * (1.0 - smoothstep(NA_TERRAIN_BED_STEEP_COS, NA_TERRAIN_BED_FLAT_COS, n.y));
+}
+
+// The beds over the painted surface. The pictures are laid on from the side, across the fall line, so the beds lie level
+// as they do on a cliff face. The surface is not moved into them (no line of sight is followed) and they cast no shadow
+// of their own, so this is two texture reads and no branching work beyond them.
+void NATerrainRockBeds(float share, float3 positionWS, float3 n, float3 dpdx, float3 dpdy,
+    inout float3 albedo, inout float3 normal, inout float occlusion)
+{
+    [branch]
+    if (share <= 0.0) return;
+    bool sideIsX = abs(n.x) > abs(n.z);
+    float2 across = sideIsX ? dpdx.zy : dpdx.xy, down = sideIsX ? dpdy.zy : dpdy.xy;
+    // Counted from where the pictures of this size begin: far from the world's middle they would be too coarse otherwise.
+    float wide = NA_TERRAIN_BED_METRES * NA_TERRAIN_BED_BROAD;
+    float3 at = positionWS + float3(fmod(_NAWorldOffset.x, NA_TERRAIN_BED_METRES), fmod(_NAWorldOffset.y, NA_TERRAIN_BED_METRES), fmod(_NAWorldOffset.z, NA_TERRAIN_BED_METRES));
+    float3 wideAt = positionWS + float3(fmod(_NAWorldOffset.x, wide), fmod(_NAWorldOffset.y, wide), fmod(_NAWorldOffset.z, wide));
+    float4 fine = SAMPLE_TEXTURE2D_ARRAY_GRAD(_RockRelief, sampler_RockRelief, (sideIsX ? at.zy : at.xy) / NA_TERRAIN_BED_METRES,
+        NA_TERRAIN_BED_PICTURE, across / NA_TERRAIN_BED_METRES, down / NA_TERRAIN_BED_METRES);
+    float4 broad = SAMPLE_TEXTURE2D_ARRAY_GRAD(_RockRelief, sampler_RockRelief, (sideIsX ? wideAt.zy : wideAt.xy) / wide + 0.37,
+        NA_TERRAIN_BED_PICTURE, across / wide, down / wide);
+
+    // The slope the beds give the surface, worked out as the rock shader does, turned into the world and taken off the normal.
+    float2 fineSlope = fine.rg * 2.0 - 1.0, broadSlope = broad.rg * 2.0 - 1.0;
+    float2 along = (fineSlope * abs(fineSlope) + NA_TERRAIN_BED_BROAD_SHARE * broadSlope * abs(broadSlope))
+        * (NA_TERRAIN_BED_SLOPE * NA_TERRAIN_BED_DEPTH / NA_TERRAIN_BED_METRES) * share;
+    float3 slope = sideIsX ? float3(0.0, along.y, along.x) : float3(along.x, 0.0, along.y);
+    slope -= n * dot(slope, n);
+    normal = normalize(normal - slope);
+
+    // Dust and damp darken the hollows and clefts; wind and rain keep the edges pale.
+    float worn = 0.55 * (2.0 * fine.a - 1.0) + 0.35 * (2.0 * broad.a - 1.0);
+    float tint = worn < 0.0 ? lerp(1.0, NA_TERRAIN_BED_DARK, saturate(-worn)) : 1.0 + NA_TERRAIN_BED_PALE * saturate(worn);
+    albedo *= lerp(1.0, tint, share);
+    occlusion *= lerp(1.0, lerp(NA_TERRAIN_BED_SHADE, 1.0, smoothstep(0.1, 0.55, fine.a + 0.25 * fine.b)), share);
+}
+#endif
+
 // positionWS: world position relative to the floating origin; n: unit geometric world normal. painted: metres from there to the place
 // whose painted materials it wears; rock: on meshes that stand on the terrain, how much of it is bare rock instead, 0..1.
 NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool full, float2 painted, float rock)
@@ -730,6 +804,11 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     if (road.cobbled + road.slab > 0.0 || (road.gap > 0.0 && road.gap < NA_ROAD_SLAB_SHADE))
         NARoadStones(road, positionWS, absolutePosition, base, dpdx, dpdy, cameraDistance, albedo, detail, finalSmoothness, finalOcclusion);
 #endif
+#ifndef NA_ARRAY_MESH
+    // Bare rock keeps the beds and cracks of the stone it is. Only in the lit pass: the depth pass stays as cheap as it is.
+    [branch]
+    if (full) NATerrainRockBeds(NATerrainRockShare(r, absolutePosition, n), positionWS, n, dpdx, dpdy, albedo, detail, finalOcclusion);
+#endif
 
     surface.albedo = (half3)albedo;
     surface.normalWS = (half3)detail;
@@ -750,68 +829,6 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
 }
 
 #ifndef NA_ARRAY_MESH
-#include "RockSurface.hlsl"
-
-// Rocky ground too gentle for a cliff mesh wears the local rock's Rock face material, projected from the side: the same
-// picture again and again down a whole mountainside. Here it is drawn as the cliffs are instead, with beds, chips and
-// cracks worked out per pixel (RockSurface.hlsl), at the cliff's own grain, so the two match where a mesh begins. The
-// share drawn as stone is the painted weight of that rock material, so only ground the rules call rock changes, and it
-// fades out on flatter ground, where the painted grass, dirt and scree lie as before.
-#define NA_TERRAIN_ROCK_GRAIN 0.125      // as the cliff mesh: pictures of 8 m
-#define NA_TERRAIN_ROCK_PICTURE 1.0      // the layered picture (0 weathered, 1 layered, 2 cracked)
-#define NA_TERRAIN_ROCK_OVERGROWN 0.8    // how much of the ground's own material lies on the flatter parts of the stone
-#define NA_TERRAIN_ROCK_FLAT_COS 0.9     // ground flatter than this (about 26 degrees) keeps the painted surface, and from
-#define NA_TERRAIN_ROCK_STEEP_COS 0.8    // here (about 37 degrees) all the painted rock is drawn as stone
-#define NA_TERRAIN_ROCK_RAGGED 0.12      // noise on that share, so the line where the stone starts is broken
-
-// The rock relief on a rocky terrain pixel. positionWS and n are the ground and its geometric normal; dx and dy the screen
-// derivatives of positionWS, taken by the caller so that this can sit in a branch.
-NATerrainArraySurface NATerrainRockSlope(NATerrainArraySurface painted, float3 positionWS, float3 n, float3 dx, float3 dy)
-{
-    [branch]
-    if (_NATileIDOrigin.w <= 0.0 || _NATileControlParams.w <= 0.0) return painted;   // no ID map or no painting: as before
-    float3 absolutePosition = positionWS + _NAWorldOffset.xyz;
-    int2 cell = (int2)round((absolutePosition.xz - _NATileIDOrigin.xy) / _NATileIDOrigin.z);
-    uint id = NARuleStoneMaterial(absolutePosition, NADecodeRuleIDs(NALoadTileIDs(cell)));
-    [branch]
-    if (id == NA_RULE_MISSING) return painted;
-
-    // How much of the painting here is that rock, and the strongest material that is not: the one that lies in the stone's
-    // hollows and on its flatter tops.
-    NATerrainRuleResult r = NAControlLookup(absolutePosition.xz);
-    float rock = 0.0, most = 0.0;
-    uint ground = NA_RULE_MISSING;
-    [unroll]
-    for (uint m = 0; m < 3; m++)
-    {
-        if (r.materials[m] == NA_RULE_MISSING || r.weights[m] <= 0.0) continue;
-        if (r.materials[m] == id) rock += r.weights[m];
-        else if (r.weights[m] > most) { most = r.weights[m]; ground = r.materials[m]; }
-    }
-    float ragged = NA_TERRAIN_ROCK_RAGGED * 2.0 * (NARuleValueNoise(absolutePosition.xz / 2.7 + absolutePosition.y * 0.33, 1811u) - 0.5);
-    float share = saturate(rock + ragged) * (1.0 - smoothstep(NA_TERRAIN_ROCK_STEEP_COS, NA_TERRAIN_ROCK_FLAT_COS, n.y));
-    [branch]
-    if (share <= 0.0) return painted;
-
-    NARock stone;
-    stone.positionWS = positionWS;
-    stone.normalWS = n;
-    stone.baked = float4(1.0, 0.5, 0.5, NA_TERRAIN_ROCK_GRAIN);   // open to the sky, no edge, height unused, grain
-    stone.picture = NA_TERRAIN_ROCK_PICTURE;
-    stone.overgrown = NA_TERRAIN_ROCK_OVERGROWN;
-    stone.rock = id;
-    stone.ground = ground;
-    // Here the terrain is the ground, so nothing climbs a foot: where the stone gives way the painted surface shows.
-    NATerrainArraySurface relief = NARockSurfaceWith(stone, _MainLightPosition.xyz, positionWS.y - 1000.0, dx, dy);
-
-    painted.albedo = (half3)lerp((float3)painted.albedo, (float3)relief.albedo, share);
-    painted.normalWS = (half3)normalize(lerp((float3)painted.normalWS, (float3)relief.normalWS, share));
-    painted.metallic = (half)lerp((float)painted.metallic, (float)relief.metallic, share);
-    painted.smoothness = (half)lerp((float)painted.smoothness, (float)relief.smoothness, share);
-    painted.occlusion = (half)lerp((float)painted.occlusion, (float)relief.occlusion, share);
-    return painted;
-}
-
 NATerrainArraySurface NASampleTerrainArraySurface(Varyings input, bool full)
 {
     return NASampleArraySurface(input.positionWS, NATerrainGeometricNormal(input), full);
@@ -831,7 +848,6 @@ void NinthAgeTerrainArrayFragment(
 #endif
 
     NATerrainArraySurface surface = NASampleTerrainArraySurface(input, true);
-    surface = NATerrainRockSlope(surface, input.positionWS, NATerrainGeometricNormal(input), ddx(input.positionWS), ddy(input.positionWS));
 
     InputData inputData;
     InitializeInputData(input, half3(0.0h, 0.0h, 1.0h), inputData);
