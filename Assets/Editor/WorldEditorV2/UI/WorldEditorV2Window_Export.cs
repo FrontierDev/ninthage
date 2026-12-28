@@ -270,7 +270,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void DrawCliffMeshControls()
         {
             DrawInspectorHeading("3. Cliff meshes");
-            HydrologyCaption("Covers the steepest ground with a rock mesh standing just outside the terrain: broken blocks and the odd overhanging ledge, which a heightmap cannot hold. 1 m by default; the fine 0.5 m mesh has four times the triangles.");
+            HydrologyCaption("Covers the steepest ground with a rock mesh standing just outside the terrain, with broad buttresses and hollows. Beds, chips and cracks are drawn by the cliff shader. 1 m by default; the fine 0.5 m mesh has four times the triangles.");
             var cliffs = _exportCliffs ??= CliffMeshSettings.Load();
             EditorGUI.BeginChangeCheck();
             cliffs.Enabled = EditorGUILayout.ToggleLeft("Add cliff meshes", cliffs.Enabled, GUILayout.Width(_inspectorContentWidth));
@@ -278,10 +278,8 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 cliffs.Fine = EditorGUILayout.ToggleLeft("Fine mesh (0.5 m)", cliffs.Fine, GUILayout.Width(_inspectorContentWidth));
                 cliffs.Slope = HydrologySlider("Mesh from slope (°)", cliffs.Slope, 35f, 75f);
-                cliffs.StrataBand = HydrologySlider("Rock band height (m)", cliffs.StrataBand, 1f, 12f);
-                cliffs.LipDepth = HydrologySlider("Ledge overhang (m)", cliffs.LipDepth, 0f, 3f);
-                cliffs.FractureCell = HydrologySlider("Block size (m)", cliffs.FractureCell, 1f, 12f);
-                cliffs.FractureDepth = HydrologySlider("Block relief (m)", cliffs.FractureDepth, 0f, 2f);
+                cliffs.Relief = HydrologySlider("Buttress relief (m)", cliffs.Relief, 0f, 6f);
+                cliffs.ReliefSize = HydrologySlider("Buttress size (m)", cliffs.ReliefSize, 16f, 60f);
             }
             if (!EditorGUI.EndChangeCheck()) return;
             cliffs.Save();

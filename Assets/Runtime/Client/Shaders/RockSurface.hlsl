@@ -152,8 +152,9 @@ void NARockLay(uint material, float cover, float3 positionWS, float3 dx, float3 
     shade = lerp(shade, 1.0, shown);
 }
 
-// sun: unit vector towards it.
-NATerrainArraySurface NARockSurface(NARock r, float3 sun)
+// sun: unit vector towards it; ground: world height (relative to the floating origin) of the ground the rock stands in, from
+// which soil climbs onto its foot.
+NATerrainArraySurface NARockSurfaceOn(NARock r, float3 sun, float ground)
 {
     float3 n = normalize(r.normalWS);
     // Exactly the same for every pixel of a rock: far from the world's middle the least difference would shift the pictures.
@@ -233,7 +234,6 @@ NATerrainArraySurface NARockSurface(NARock r, float3 sun)
     occlusion *= lerp(0.35, 1.0, r.baked.r) * lerp(0.55, 1.0, smoothstep(0.1, 0.55, hollow + 0.25 * height));
 
     // The ground's own material: it climbs onto the foot, lies in the hollows above that, and on the top where it is flat.
-    float ground = NARockGroundY(r.positionWS.xz, 0.0);
     float above = r.positionWS.y - ground;
     float patches = 0.6 * NARuleValueNoise(p.xz * 1.1 + p.y * 0.7, 1762u) + 0.4 * NARuleValueNoise(p.xz * 3.7 - p.y * 2.1, 1763u);
     float soil = NA_ROCK_SOIL / detail;
@@ -256,6 +256,12 @@ NATerrainArraySurface NARockSurface(NARock r, float3 sun)
     surface.smoothness = (half)smoothness;
     surface.occlusion = (half)occlusion;
     return surface;
+}
+
+// The same, for a rock standing in the terrain under the place itself.
+NATerrainArraySurface NARockSurface(NARock r, float3 sun)
+{
+    return NARockSurfaceOn(r, sun, NARockGroundY(r.positionWS.xz, 0.0));
 }
 
 #endif

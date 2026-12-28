@@ -15,12 +15,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal bool Enabled;
         internal bool Fine;                     // 0.5 m render mesh instead of 1 m
         internal float Slope;                   // degrees: ground at least this steep becomes a cliff mesh
-        internal float StrataBand, LipDepth;    // height of one rock band (m) and how far its lip stands out (m)
-        internal float FractureCell, FractureDepth;   // size of the broken blocks (m) and their relief (m)
+        internal float Relief;                  // metres the buttresses stand out from the hollows between them
+        internal float ReliefSize;              // metres across the large buttresses; the smaller ones are half that
 
         internal static CliffMeshSettings Default => new()
         {
-            Enabled = true, Fine = false, Slope = 50f, StrataBand = 4f, LipDepth = 1f, FractureCell = 6f, FractureDepth = 0.6f
+            Enabled = true, Fine = false, Slope = 50f, Relief = 2.5f, ReliefSize = 24f
         };
 
         internal static CliffMeshSettings Load()
@@ -31,10 +31,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 Enabled = EditorPrefs.GetBool(KEY + "Enabled", d.Enabled),
                 Fine = EditorPrefs.GetBool(KEY + "Fine", d.Fine),
                 Slope = EditorPrefs.GetFloat(KEY + "Slope", d.Slope),
-                StrataBand = EditorPrefs.GetFloat(KEY + "StrataBand", d.StrataBand),
-                LipDepth = EditorPrefs.GetFloat(KEY + "LipDepth", d.LipDepth),
-                FractureCell = EditorPrefs.GetFloat(KEY + "FractureCell", d.FractureCell),
-                FractureDepth = EditorPrefs.GetFloat(KEY + "FractureDepth", d.FractureDepth)
+                Relief = EditorPrefs.GetFloat(KEY + "Relief", d.Relief),
+                ReliefSize = EditorPrefs.GetFloat(KEY + "ReliefSize", d.ReliefSize)
             };
         }
 
@@ -43,10 +41,8 @@ namespace Game.Editor.WorldEditorV2.Data
             EditorPrefs.SetBool(KEY + "Enabled", Enabled);
             EditorPrefs.SetBool(KEY + "Fine", Fine);
             EditorPrefs.SetFloat(KEY + "Slope", Slope);
-            EditorPrefs.SetFloat(KEY + "StrataBand", StrataBand);
-            EditorPrefs.SetFloat(KEY + "LipDepth", LipDepth);
-            EditorPrefs.SetFloat(KEY + "FractureCell", FractureCell);
-            EditorPrefs.SetFloat(KEY + "FractureDepth", FractureDepth);
+            EditorPrefs.SetFloat(KEY + "Relief", Relief);
+            EditorPrefs.SetFloat(KEY + "ReliefSize", ReliefSize);
         }
 
         /// <summary>Adds every value that changes the output to a tile's source hash.</summary>
@@ -55,7 +51,7 @@ namespace Game.Editor.WorldEditorV2.Data
             sha.AppendData(BitConverter.GetBytes(TerrainTileCliffs.VERSION));
             sha.AppendData(BitConverter.GetBytes(Enabled));
             sha.AppendData(BitConverter.GetBytes(Fine));
-            foreach (var value in new[] { Slope, StrataBand, LipDepth, FractureCell, FractureDepth })
+            foreach (var value in new[] { Slope, Relief, ReliefSize })
                 sha.AppendData(BitConverter.GetBytes(value));
         }
     }
@@ -64,7 +60,9 @@ namespace Game.Editor.WorldEditorV2.Data
     /// Procedural cliff shells for one exported tile. Every 1 m terrain cell whose four corners are on ground at least Slope
     /// steep is covered by a rock mesh (cell regions narrower than about 5 m are dropped). The terrain stays whole
     /// underneath: the mesh starts on the terrain's own heights and only ever moves outward, horizontally down the fall line,
-    /// by STANDOFF plus rock bands (only some with an overhanging lip) and broken blocks at two sizes. Wherever the mesh is
+    /// by STANDOFF plus broad buttresses and the hollows between them. The mesh holds only shapes far larger than the drop
+    /// across one of its cells (up to 4 m on the steepest faces), so nothing is sampled too coarsely down a face; beds, chips
+    /// and cracks are drawn by the Cliff Array shader. Wherever the mesh is
     /// simplified or culled at distance, the terrain shows instead of the sky. The detail fades in over BLEND metres from
     /// the region edge, and at the edge itself the mesh tucks TUCK metres inside the terrain, so the rock emerges from the
     /// ground along a ragged line instead of standing off it with a step; the skirt stays hidden inside the terrain. The 1 m mesh is also the
@@ -73,7 +71,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileCliffs
     {
-        internal const int VERSION = 3;
+        internal const int VERSION = 4;
         internal const int REACH = 14;                  // metres of exact detailed heights needed around the tile
         internal const string MESH_NAME = "Cliffs", COLLISION_NAME = "CliffCollision";
         private const int CELLS = 256;                  // terrain cells per tile side
@@ -85,15 +83,11 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int RING = BLEND_CELLS + 1;       // cells classified around the tile, for edges, skirts and normals
         private const int OPEN_RADIUS = 2;              // cells: covered regions must hold a (2 r + 1) square somewhere
         private const int SPAN = CELLS + 2 * RING;
-        private const float LIP_FRACTION = 0.7f;        // share of each band spent leaning out; the rest drops back to the lip
-        private const float BAND_WARP = 0.6f;           // band phase warp, as a fraction of the band height
-        private const float BAND_WARP_METRES = 40f;     // size of the noise that bends the bands
-        private const float LIP_DRIFT_METRES = 24f;     // size of the noise that decides which bands have lips, and how strong
-        private const float LIP_SHOW_FROM = 0.45f;      // that noise below this: no lip
-        private const float LIP_SHOW_FULL = 0.80f;      // that noise above this: a full lip
-        private const float CRACK_WIDTH = 0.5f;         // cellular distance (in cells) over which a crack rises to the block face
-        private const float COARSE_BLOCK_SCALE = 3f;    // the coarse blocks are this many times the fracture cell
-        private const float COARSE_BLOCK_SHARE = 1.5f;  // and stand out this much more than the fine ones
+        private const float RELIEF_LEAST_METRES = 16f;  // the smallest ReliefSize used: its half-size shapes (8 m) still span two cells' drop
+        private const float RELIEF_SMALL_SHARE = 0.3f;  // share of Relief taken by the half-size buttresses
+        private const float RELIEF_FROM = 0.3f;         // the large buttress noise below this is a hollow (no push),
+        private const float RELIEF_FULL = 0.75f;        // above this a buttress front (full push)
+        private const float RELIEF_SQUASH = 0.6f;       // buttresses are this much taller than wide: noise height scale
         private const float STANDOFF = 0.25f;           // metres the whole mesh stands out from the terrain
         private const float SKIRT = 1f;                 // metres the skirt reaches below the terrain at the region edge
         private const float TUCK = 0.3f;                // metres the region edge sits inside the terrain (horizontally, uphill)
@@ -309,29 +303,19 @@ namespace Game.Editor.WorldEditorV2.Data
             var length = Mathf.Sqrt(outX * outX + outZ * outZ);
             if (length < 1e-6f) return new Vector3(x, y, z);
 
-            // Rock bands: only some bands have a lip, and how far it stands out drifts along the face. Each lip is zero at
-            // its band's edges, so a band can change strength without a step. Every term is zero or more, so the mesh
-            // never sinks into the terrain.
-            var warp = (Noise(x / BAND_WARP_METRES, z / BAND_WARP_METRES, 61u) - 0.5f) * 2f * BAND_WARP * s.StrataBand;
-            var u = (y + warp) / s.StrataBand;
-            var band = Mathf.FloorToInt(u);
-            var f = u - band;
-            var lean = f < LIP_FRACTION ? f / LIP_FRACTION : (1f - f) / (1f - LIP_FRACTION);
-            lean = lean * lean * (3f - 2f * lean);
-            var strength = Smooth(LIP_SHOW_FROM, LIP_SHOW_FULL, Noise(x / LIP_DRIFT_METRES, z / LIP_DRIFT_METRES, 300u + (uint)band));
-            var lip = s.LipDepth * strength * lean;
-
-            // Broken blocks at two sizes: cracks (0 on the block edges) stay on the standoff, block faces stand out.
-            var fine = Smooth(0f, CRACK_WIDTH, Cellular(x / s.FractureCell, y / s.FractureCell, z / s.FractureCell));
-            var coarseCell = s.FractureCell * COARSE_BLOCK_SCALE;
-            var coarse = Smooth(0f, CRACK_WIDTH, Cellular(x / coarseCell, y / coarseCell, z / coarseCell + 17.3f));
-            var blocks = s.FractureDepth * (fine + COARSE_BLOCK_SHARE * coarse);
+            // Buttresses and the hollows between them: two sizes of smooth 3D noise, the large one with steep sides. Both are far
+            // larger than the drop across one mesh cell, so the faces between vertices follow them. Every term is zero or more,
+            // so the mesh never sinks into the terrain.
+            var size = Mathf.Max(s.ReliefSize, RELIEF_LEAST_METRES);
+            var large = Smooth(RELIEF_FROM, RELIEF_FULL, Noise3(x / size, y * RELIEF_SQUASH / size, z / size, 61u));
+            var small = Noise3(2f * x / size, 2f * y * RELIEF_SQUASH / size, 2f * z / size, 62u);
+            var shape = s.Relief * ((1f - RELIEF_SMALL_SHARE) * large + RELIEF_SMALL_SHARE * small);
 
             // At the region edge the mesh sits inside the terrain and rises out to the standoff about 1 m in, so there is
             // no step for the sun to cast a shadow line under; the noise makes the emergence line wander.
             var settle = Mathf.Lerp(-TUCK, STANDOFF, Mathf.Clamp01(weight / TUCK_RISE))
                 + (Noise(x / EMERGE_NOISE_METRES, z / EMERGE_NOISE_METRES, 911u) - 0.5f) * 2f * EMERGE_RAGGED * (1f - weight);
-            var push = settle + weight * (lip + blocks);
+            var push = settle + weight * shape;
             return new Vector3(x + outX / length * push, y, z + outZ / length * push);
         }
 
@@ -415,24 +399,18 @@ namespace Game.Editor.WorldEditorV2.Data
             return mean;
         }
 
-        // 3D cellular noise: second-nearest minus nearest feature distance, in cell units (0 on block edges).
-        private static float Cellular(float x, float y, float z)
+        // Smooth value noise in 0..1 on a unit 3D lattice.
+        private static float Noise3(float x, float y, float z, uint seed)
         {
-            int cx = Mathf.FloorToInt(x), cy = Mathf.FloorToInt(y), cz = Mathf.FloorToInt(z);
-            float first = 9f, second = 9f;
-            for (var c = -1; c <= 1; c++)
-                for (var b = -1; b <= 1; b++)
-                    for (var a = -1; a <= 1; a++)
-                    {
-                        int ix = cx + a, iy = cy + b, iz = cz + c;
-                        var key = iz + iy * 7919;
-                        float dx = x - (ix + Hash(ix, key, 71u)), dy = y - (iy + Hash(ix, key, 72u)), dz = z - (iz + Hash(ix, key, 73u));
-                        var d = Mathf.Sqrt(dx * dx + dy * dy + dz * dz);
-                        if (d < first) { second = first; first = d; }
-                        else if (d < second) second = d;
-                    }
-            return second - first;
+            int xi = Mathf.FloorToInt(x), yi = Mathf.FloorToInt(y), zi = Mathf.FloorToInt(z);
+            float fx = Fade(x - xi), fy = Fade(y - yi), fz = Fade(z - zi);
+            float Corner(int a, int b, int c) => Hash(xi + a, unchecked((zi + c) + (yi + b) * 7919), seed);
+            var low = Mathf.Lerp(Mathf.Lerp(Corner(0, 0, 0), Corner(1, 0, 0), fx), Mathf.Lerp(Corner(0, 0, 1), Corner(1, 0, 1), fx), fz);
+            var high = Mathf.Lerp(Mathf.Lerp(Corner(0, 1, 0), Corner(1, 1, 0), fx), Mathf.Lerp(Corner(0, 1, 1), Corner(1, 1, 1), fx), fz);
+            return Mathf.Lerp(low, high, fy);
         }
+
+        private static float Fade(float t) => t * t * t * (t * (t * 6f - 15f) + 10f);
 
         // Smooth value noise in 0..1 on a unit lattice.
         private static float Noise(float x, float z, uint seed)
