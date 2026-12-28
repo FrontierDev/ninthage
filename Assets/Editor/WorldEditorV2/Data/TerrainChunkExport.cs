@@ -64,6 +64,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal struct Report
         {
             internal int Written, Unchanged, KeptHandEdited, Ocean, StaleRemoved, MapsRefreshed, AutoPainted;
+            internal int Neighbours;    // of Written: tiles outside the rectangle written because they were older than a neighbour
             internal double Seconds;
             internal bool Cancelled;
         }
@@ -308,7 +309,8 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>
         /// Writes every tile of a tile rectangle that needs it. Pass one writes the TerrainData assets and paint maps; pass two,
         /// once those assets are imported, writes the scenes that reference them. Hand-edited tiles keep their heights but
-        /// get current paint maps.
+        /// get current paint maps. Exported tiles outside the rectangle that are out of date and touch a tile whose heights
+        /// were written are written too, and so on outwards, so no seam is left between new heights and old ones.
         /// </summary>
         internal Report Export(int tx0, int tz0, int width, int depth, bool overwriteHandEdited, string groundLayerName, bool autoPaint = false)
         {
@@ -367,6 +369,7 @@ namespace Game.Editor.WorldEditorV2.Data
                             if (writeHeights) report.Written++;
                             if (painted) report.MapsRefreshed++;
                         }
+                    WriteStaleNeighbours(tx0, tz0, width, depth, overwriteHandEdited, pending, ref report);
                 }
                 finally { AssetDatabase.StopAssetEditing(); }
 
@@ -477,6 +480,50 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
             }
             return painted;
+        }
+
+        // Two neighbouring tiles written from different heights or settings disagree along their shared edge, which opens cracks
+        // in the ground there, widest on steep faces. So every exported tile outside the rectangle that touches (by edge or
+        // corner) a tile whose heights were just written, and is out of date, is written as well, and its own neighbours are
+        // checked in turn. Tiles that were never exported stay so, up-to-date tiles already match, and hand-edited tiles keep
+        // their heights unless overwriteHandEdited (they are counted as kept). Adds each written tile to pending.
+        private void WriteStaleNeighbours(int tx0, int tz0, int width, int depth, bool overwriteHandEdited, List<Pending> pending, ref Report report)
+        {
+            var seen = new HashSet<Vector2Int>();
+            for (var tz = tz0; tz < tz0 + depth; tz++)
+                for (var tx = tx0; tx < tx0 + width; tx++) seen.Add(new Vector2Int(tx, tz));
+            var queue = new Queue<Vector2Int>();
+            foreach (var tile in pending)
+                if (tile.SourceHash != null) queue.Enqueue(new Vector2Int(tile.X - _minChunk.x, tile.Y - _minChunk.y));
+            while (queue.Count > 0 && !report.Cancelled)
+            {
+                var at = queue.Dequeue();
+                for (var dz = -1; dz <= 1 && !report.Cancelled; dz++)
+                    for (var dx = -1; dx <= 1; dx++)
+                    {
+                        var next = new Vector2Int(at.x + dx, at.y + dz);
+                        if (next.x < 0 || next.y < 0 || next.x >= TilesX || next.y >= TilesZ || !seen.Add(next)) continue;
+                        if (EditorUtility.DisplayCancelableProgressBar("Exporting out-of-date neighbours", $"{report.Neighbours:N0} written", 0f))
+                        {
+                            report.Cancelled = true;
+                            break;
+                        }
+                        var status = Evaluate(next.x, next.y, out var sourceHash, out _);
+                        if (status == TileStatus.HandEdited && !overwriteHandEdited)
+                        {
+                            report.KeptHandEdited++;
+                            continue;
+                        }
+                        if (status != TileStatus.OutOfDate && status != TileStatus.HandEdited) continue;   // new, ocean or up to date
+                        int x = _minChunk.x + next.x, y = _minChunk.y + next.y;
+                        var painted = WriteData(x, y, next.x, next.y, true);
+                        pending.Add(new Pending { X = x, Y = y, Painted = painted, SourceHash = sourceHash });
+                        report.Written++;
+                        report.Neighbours++;
+                        if (painted) report.MapsRefreshed++;
+                        queue.Enqueue(next);
+                    }
+            }
         }
 
         private static int FloorDiv(int value, int divisor) => (int)Math.Floor(value / (double)divisor);

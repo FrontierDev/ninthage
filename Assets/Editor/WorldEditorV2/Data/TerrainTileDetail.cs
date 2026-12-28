@@ -77,7 +77,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileDetail
     {
-        internal const int VERSION = 11;
+        internal const int VERSION = 12;
         internal const int MARGIN = 60;                 // metres of smooth field around the tile. A detailed height is exact when the
                                                         // field reaches 39 m past it (APRON_REACH, foot search, gully drain distance
                                                         // and 1 m for the slope), and the form bake needs exact heights within
@@ -108,6 +108,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float SHOULDER_TOP_RAGGED = 4f;   // degrees of noise on that, so the square edge wanders
         private const int SHOULDER_REACH = 24;          // metres searched up the fall line for the top
         private const float SHOULDER_TOP_MAX_SLOPE = 25f; // degrees: a top steeper than this all round (a spur's crest) is not squared
+        private const float SHOULDER_TOP_WIDTH = 3f;    // metres to either side of the top, and beyond it, that must be as gentle: a knoll
+                                                        // narrower than that on a slope would be squared into a spike
         private const int SHOULDER_FACE_REACH = 6;      // metres searched down the fall line for the rock face below
         private const float SHOULDER_FACE_START = 30f;  // degrees: shoulders above faces this steep start to square up,
         private const float SHOULDER_FACE_FULL = 40f;   // fully above faces this steep
@@ -350,6 +352,12 @@ namespace Game.Editor.WorldEditorV2.Data
                     // A real top is gentle all round. A spur or rib on a steep face has a crest that still falls steeply along
                     // its length, so it is not a top, and squaring it would leave a thin spike.
                     if (Bilinear(slope, side, j, k, ux * rim, uz * rim) > SHOULDER_TOP_MAX_SLOPE) continue;
+                    // And it is broad: gentle to both sides of the top and past it, as the top of an outcrop or plateau is. The
+                    // crest of a small knoll on a slope falls away within a few metres, and squaring it would leave a spike.
+                    float topX = ux * rim, topZ = uz * rim;
+                    if (Bilinear(slope, side, j, k, topX - uz * SHOULDER_TOP_WIDTH, topZ + ux * SHOULDER_TOP_WIDTH) > SHOULDER_TOP_MAX_SLOPE
+                        || Bilinear(slope, side, j, k, topX + uz * SHOULDER_TOP_WIDTH, topZ - ux * SHOULDER_TOP_WIDTH) > SHOULDER_TOP_MAX_SLOPE
+                        || Bilinear(slope, side, j, k, topX + ux * SHOULDER_TOP_WIDTH, topZ + uz * SHOULDER_TOP_WIDTH) > SHOULDER_TOP_MAX_SLOPE) continue;
 
                     var face = slope[i];
                     for (var step = 1; step <= SHOULDER_FACE_REACH; step++)

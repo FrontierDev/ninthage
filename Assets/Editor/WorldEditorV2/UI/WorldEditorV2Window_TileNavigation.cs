@@ -85,7 +85,7 @@ namespace Game.Editor.WorldEditorV2.UI
         }
 
         private static string ExportSummary(TerrainChunkExport.Report report)
-            => (report.Cancelled ? "Cancelled. " : "") + $"{report.Written:N0} written, {report.Unchanged:N0} unchanged, "
+            => (report.Cancelled ? "Cancelled. " : "") + $"{report.Written:N0} written ({report.Neighbours:N0} out-of-date neighbours), {report.Unchanged:N0} unchanged, "
                 + $"{report.KeptHandEdited:N0} hand-edited kept, {report.Ocean:N0} ocean, {report.StaleRemoved:N0} stale Addressables entries removed, "
                 + $"{report.MapsRefreshed:N0} maps refreshed, {report.AutoPainted:N0} auto-painted, {report.Seconds:N1} s.";
 
@@ -112,6 +112,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     var export = new TerrainChunkExport(_worldEden.Grid, _worldEden.GenerationID, paint);
                     var report = export.Export(tx, tz, 1, 1, _exportOverwrite, ExportGroundLayerName(), _exportAutoPaint);
                     total.Written += report.Written;
+                    total.Neighbours += report.Neighbours;
                     total.Unchanged += report.Unchanged;
                     total.KeptHandEdited += report.KeptHandEdited;
                     total.Ocean += report.Ocean;
