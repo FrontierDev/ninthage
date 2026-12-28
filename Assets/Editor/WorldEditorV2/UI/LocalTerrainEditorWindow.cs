@@ -32,7 +32,12 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             minSize = new Vector2(340f, 360f);
             saveChangesMessage = "The Local Terrain Editor has unsaved changes. Save them?";
-            _tools = new LocalTerrainTool[] { new WaterTool(), new RoadTool() };
+            _tools = new LocalTerrainTool[]
+            {
+                new WaterTool(),
+                new RoadTool(),
+                new TerrainFeatureTool()
+            };
             _open = Mathf.Clamp(_open, 0, _tools.Length - 1);
             foreach (var tool in _tools)
             {
