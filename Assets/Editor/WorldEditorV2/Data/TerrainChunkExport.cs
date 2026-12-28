@@ -728,8 +728,9 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // The tile's cliff meshes, from the detailed field and the heights just written. The meshes are sub-assets of the
-        // TerrainData, reused so their file IDs never change; a tile without cliffs keeps them empty. The terrain stays whole
-        // under them, so any holes an earlier export cut are cleared. They stay clear of the rivers among bodies, if any.
+        // TerrainData, reused so their file IDs never change; a tile without cliffs keeps them empty. The terrain well inside
+        // a mesh is cut away, so that it is not drawn behind the rock; everywhere else it stays whole, and holes an earlier
+        // export cut are cleared. They stay clear of the rivers among bodies, if any.
         internal static void WriteCliffs(TerrainData data, string dataPath, int x, int y, float[] field, in CliffMeshSettings cliffs, IReadOnlyList<WaterBody> bodies = null)
         {
             const int E = TerrainTileDetail.MARGIN;   // exact detailed heights reach 21 m past the tile, more than TerrainTileCliffs.REACH
@@ -743,13 +744,10 @@ namespace Game.Editor.WorldEditorV2.Data
             if (wet == null) wet = hewn;
             else if (hewn != null)
                 for (var i = 0; i < wet.Length; i++) wet[i] |= hewn[i];
+            var solid = new bool[HEIGHTMAP_RESOLUTION - 1, HEIGHTMAP_RESOLUTION - 1];
             TerrainTileCliffs.Build(field, wet, side, E, originX, originZ,
                 data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), data.size.y,
-                cliffs, mesh, collision);
-            var solid = new bool[HEIGHTMAP_RESOLUTION - 1, HEIGHTMAP_RESOLUTION - 1];
-            for (var k = 0; k < HEIGHTMAP_RESOLUTION - 1; k++)
-                for (var j = 0; j < HEIGHTMAP_RESOLUTION - 1; j++)
-                    solid[k, j] = true;
+                cliffs, mesh, collision, solid);
             data.SetHoles(0, 0, solid);
             EditorUtility.SetDirty(mesh);
             EditorUtility.SetDirty(collision);

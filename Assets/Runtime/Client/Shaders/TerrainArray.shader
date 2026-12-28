@@ -2,6 +2,9 @@ Shader "Ninth Age/Terrain Array"
 {
     Properties
     {
+        // The relief pictures the rocky slopes are drawn from (RockSurface.hlsl), bound on the material.
+        [NoScaleOffset] _RockRelief("Relief pictures", 2DArray) = "" {}
+
         // Required by Unity's terrain. Everything else comes from globals and the terrain's property block.
         [HideInInspector] _Control("Control (RGBA)", 2D) = "red" {}
         [HideInInspector] _TerrainHolesTexture("Holes Map (RGB)", 2D) = "white" {}

@@ -77,7 +77,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileDetail
     {
-        internal const int VERSION = 12;
+        internal const int VERSION = 13;
         internal const int MARGIN = 60;                 // metres of smooth field around the tile. A detailed height is exact when the
                                                         // field reaches 39 m past it (APRON_REACH, foot search, gully drain distance
                                                         // and 1 m for the slope), and the form bake needs exact heights within
@@ -104,6 +104,11 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float GULLY_CREST_KEEP = 0.35f;   // share of the next octave kept on crests and gully beds (1 on walls)
         private const float GULLY_DRAIN_METRES = 12f;   // a gully never sinks below this share of the drop this far downhill
         private const float GULLY_DRAIN_SHARE = 0.8f;
+        private const int GULLY_BROAD_RADIUS = 8;       // metres: gullies follow the fall line and steepness of the ground averaged this far
+                                                        // round, so a knoll on a slope neither turns them nor makes them deeper and narrower
+        private const float GULLY_KNOLL_FROM = 0.5f;    // metres a knoll stands above that average ground: from here the gullies on it give
+        private const float GULLY_KNOLL_FULL = 2f;      // way to the average carve round it, and fully from here, so the knoll sinks with
+                                                        // the slope whole instead of being cut into a thin spike
         private const float SHOULDER_TOP_SLOPE = 15f;   // degrees: ground flatter than this is the top a shoulder squares up to
         private const float SHOULDER_TOP_RAGGED = 4f;   // degrees of noise on that, so the square edge wanders
         private const int SHOULDER_REACH = 24;          // metres searched up the fall line for the top
@@ -119,6 +124,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float SHOULDER_EDGE_SHARE = 0.3f; // the square edge is at most this share of the drop from the top to that foot
         private const float SHOULDER_DROP_FROM = 4f;    // metres: slopes that drop less than this are left alone,
         private const float SHOULDER_DROP_FULL = 10f;   // and squared fully from this drop
+        private const float SHOULDER_SIDE_RISE = 0.5f;  // metres per metre: a squared sample rises at most this much above the squaring
+                                                        // beside it, across the fall line, so a squared strip can't stand as a fin
 
         /// <summary>
         /// Returns the detailed heights (world metres) for a side x side smooth field whose sample (j, k) is at world
@@ -232,25 +239,74 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var count = side * side;
             var result = new float[count];
+            // The ground averaged GULLY_BROAD_RADIUS metres round, and its gradient. Gullies take their fall line and steepness
+            // from it, so they run straight past a knoll instead of wrapping round it, and the knoll's steep flanks don't get
+            // the deepest, narrowest gullies.
+            var broad = BoxAverage(smooth, side, GULLY_BROAD_RADIUS);
+            var carved = new float[count];
+            for (var i = 0; i < count; i++)
+            {
+                int j = i % side, k = i / side;
+                int jl = Math.Max(j - 1, 0), jr = Math.Min(j + 1, side - 1), kd = Math.Max(k - 1, 0), ku = Math.Min(k + 1, side - 1);
+                var broadX = (broad[k * side + jr] - broad[k * side + jl]) / (jr - jl);
+                var broadZ = (broad[ku * side + j] - broad[kd * side + j]) / (ku - kd);
+                var slope = Mathf.Atan(Mathf.Sqrt(broadX * broadX + broadZ * broadZ)) * Mathf.Rad2Deg;
+                var mask = SmoothStep(GULLY_SLOPE_START, GULLY_SLOPE_FULL, slope);
+                if (mask <= 0f) continue;   // below GULLY_SLOPE_START, so the broad gradient is not zero past here
+
+                float wx = originX + j, wz = originZ + k;
+                var steepness = SmoothStep(GULLY_SLOPE_FULL, GULLY_STEEP_FULL, slope);
+                var carve = steepness >= 1f ? 0f
+                    : (1f - steepness) * Carve(wx, wz, broadX, broadZ, mask, d.GullySpacing * GULLY_LOW_SPACING, d.GullyDepth * GULLY_LOW_DEPTH);
+                if (steepness > 0f) carve += steepness * Carve(wx, wz, broadX, broadZ, mask, d.GullySpacing, d.GullyDepth);
+                carved[i] = carve;
+            }
+
+            // A knoll, which stands above the broad ground, takes the average carve round it instead of its own gullies:
+            // gullies form in hollows, and cutting them into a knoll, or around it while it keeps its height, leaves a thin,
+            // sharp spike. So it sinks with the slope whole. Then the carve is limited by the drop downhill.
+            var average = BoxAverage(carved, side, GULLY_BROAD_RADIUS);
             for (var i = 0; i < count; i++)
             {
                 var h = smooth[i];
                 result[i] = h;
                 var length = Mathf.Sqrt(gradX[i] * gradX[i] + gradZ[i] * gradZ[i]);
-                var slope = Mathf.Atan(length) * Mathf.Rad2Deg;
-                var mask = SmoothStep(GULLY_SLOPE_START, GULLY_SLOPE_FULL, slope);
-                if (mask <= 0f) continue;   // below GULLY_SLOPE_START, so length > 0 past here
-
+                if (length <= 0f) continue;
                 int j = i % side, k = i / side;
-                float wx = originX + j, wz = originZ + k;
-                var steepness = SmoothStep(GULLY_SLOPE_FULL, GULLY_STEEP_FULL, slope);
-                var carve = steepness >= 1f ? 0f
-                    : (1f - steepness) * Carve(wx, wz, gradX[i], gradZ[i], mask, d.GullySpacing * GULLY_LOW_SPACING, d.GullyDepth * GULLY_LOW_DEPTH);
-                if (steepness > 0f) carve += steepness * Carve(wx, wz, gradX[i], gradZ[i], mask, d.GullySpacing, d.GullyDepth);
-
+                var carve = Mathf.Lerp(carved[i], average[i], SmoothStep(GULLY_KNOLL_FROM, GULLY_KNOLL_FULL, h - broad[i]));
                 float fallX = -gradX[i] / length, fallZ = -gradZ[i] / length;
                 var drop = h - Bilinear(smooth, side, j, k, fallX * GULLY_DRAIN_METRES, fallZ * GULLY_DRAIN_METRES);
                 result[i] = h + Mathf.Max(carve, -GULLY_DRAIN_SHARE * Mathf.Max(drop, 0f));
+            }
+            return result;
+        }
+
+        // The mean of a side x side field over the (2 radius + 1) square round each sample, clamped to the field (two
+        // passes of running sums). Samples within radius of the field's edge are less exact; the margin covers them.
+        private static float[] BoxAverage(float[] field, int side, int radius)
+        {
+            var across = new float[field.Length];
+            var result = new float[field.Length];
+            var width = 2 * radius + 1;
+            for (var k = 0; k < side; k++)
+            {
+                var sum = 0f;
+                for (var a = -radius; a <= radius; a++) sum += field[k * side + Math.Clamp(a, 0, side - 1)];
+                for (var j = 0; j < side; j++)
+                {
+                    across[k * side + j] = sum / width;
+                    sum += field[k * side + Math.Min(j + radius + 1, side - 1)] - field[k * side + Math.Max(j - radius, 0)];
+                }
+            }
+            for (var j = 0; j < side; j++)
+            {
+                var sum = 0f;
+                for (var a = -radius; a <= radius; a++) sum += across[Math.Clamp(a, 0, side - 1) * side + j];
+                for (var k = 0; k < side; k++)
+                {
+                    result[k * side + j] = sum / width;
+                    sum += across[Math.Min(k + radius + 1, side - 1) * side + j] - across[Math.Max(k - radius, 0) * side + j];
+                }
             }
             return result;
         }
@@ -396,6 +452,7 @@ namespace Game.Editor.WorldEditorV2.Data
             // The squared part is set to the top's level, replacing the ledges and roughness there, so the cap is flat and
             // its edge is a clean line. A 3x3 median of the share drops lone squared or missed samples (spikes and pits) and
             // keeps the edge; the level is averaged over the squared samples around, so neighbouring rays agree.
+            var raise = new float[count];
             var window = new float[9];
             for (var k = 0; k < side; k++)
                 for (var j = 0; j < side; j++)
@@ -413,7 +470,32 @@ namespace Game.Editor.WorldEditorV2.Data
                     Array.Sort(window);
                     var i = k * side + j;
                     if (window[4] <= 0f || shareSum <= 0f) continue;
-                    result[i] = Mathf.Lerp(result[i], levelSum / shareSum, window[4]);
+                    raise[i] = window[4] * (levelSum / shareSum - result[i]);
+                }
+
+            // Rays from neighbouring samples can part round a knoll, a spur or a gully, so that only a strip running down the
+            // slope reaches the top and is squared, with unsquared ground to either side: a fin or tower as tall as the edge.
+            // So a squared sample rises at most SHOULDER_SIDE_RISE per metre above the squaring beside it, across the fall
+            // line. A real shoulder edge runs along the contour, so the ground beside it is squared as well and it keeps its
+            // height, and its ends ramp down to the side; a strip narrower than twice its raise is held down.
+            var sideReach = Mathf.CeilToInt(maxRaise / SHOULDER_SIDE_RISE);
+            for (var k = 0; k < side; k++)
+                for (var j = 0; j < side; j++)
+                {
+                    var i = k * side + j;
+                    var limit = raise[i];
+                    var length = Mathf.Sqrt(gradX[i] * gradX[i] + gradZ[i] * gradZ[i]);
+                    if (limit > 0f && length > 0f)
+                    {
+                        float acrossX = -gradZ[i] / length, acrossZ = gradX[i] / length;
+                        for (var step = 1; step <= sideReach && limit > step * SHOULDER_SIDE_RISE; step++)
+                        {
+                            var beside = Mathf.Min(Bilinear(raise, side, j, k, acrossX * step, acrossZ * step),
+                                Bilinear(raise, side, j, k, -acrossX * step, -acrossZ * step));
+                            limit = Mathf.Min(limit, Mathf.Max(beside, 0f) + step * SHOULDER_SIDE_RISE);
+                        }
+                    }
+                    result[i] += limit;
                 }
         }
 

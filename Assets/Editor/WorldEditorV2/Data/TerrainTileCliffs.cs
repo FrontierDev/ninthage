@@ -71,7 +71,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileCliffs
     {
-        internal const int VERSION = 4;
+        internal const int VERSION = 5;
         internal const int REACH = 14;                  // metres of exact detailed heights needed around the tile
         internal const string MESH_NAME = "Cliffs", COLLISION_NAME = "CliffCollision";
         private const int CELLS = 256;                  // terrain cells per tile side
@@ -83,6 +83,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int RING = BLEND_CELLS + 1;       // cells classified around the tile, for edges, skirts and normals
         private const int OPEN_RADIUS = 2;              // cells: covered regions must hold a (2 r + 1) square somewhere
         private const int SPAN = CELLS + 2 * RING;
+        private const int HOLE_MARGIN = RING;           // cells of mesh kept between a cut-away cell and the edge of the covered
+                                                        // region; RING is as far past the tile as the covered map reaches
         private const float RELIEF_LEAST_METRES = 16f;  // the smallest ReliefSize used: its half-size shapes (8 m) still span two cells' drop
         private const float RELIEF_SMALL_SHARE = 0.3f;  // share of Relief taken by the half-size buttresses
         private const float RELIEF_FROM = 0.3f;         // the large buttress noise below this is a hollow (no push),
@@ -100,14 +102,18 @@ namespace Game.Editor.WorldEditorV2.Data
         /// (0, 0) at field sample (margin, margin) and at world (originX, originZ); it must be exact within REACH metres of the
         /// tile; wet, laid out like it, marks samples to keep free of cliffs, or is null. rendered is the tile's normalised 257 x 257 heights as the terrain stores them (row = Z) and heightRange its
         /// size Y; the meshes take their heights from them. mesh (1 m, or 0.5 m when Fine; normals, skirts, LODs) and collision
-        /// (1 m, only when Fine) are cleared and filled in the terrain object's local space. Returns false, with both meshes
-        /// empty, when the tile has no cliff cells.
+        /// (1 m, only when Fine) are cleared and filled in the terrain object's local space. solid, a CELLS x CELLS array
+        /// (row = Z) for the terrain's holes, is filled: false only where the terrain is cut away under the mesh. Returns
+        /// false, with both meshes empty and the whole terrain solid, when the tile has no cliff cells.
         /// </summary>
         internal static bool Build(float[] field, bool[] wet, int side, int margin, int originX, int originZ, float[,] rendered,
-            float heightRange, in CliffMeshSettings s, Mesh mesh, Mesh collision)
+            float heightRange, in CliffMeshSettings s, Mesh mesh, Mesh collision, bool[,] solid)
         {
             mesh.Clear();
             collision.Clear();
+            for (var k = 0; k < CELLS; k++)
+                for (var j = 0; j < CELLS; j++)
+                    solid[k, j] = true;
             if (!s.Enabled) return false;
 
             // 1. Smoothed heights, their slope and the downhill direction, at every field sample.
@@ -158,6 +164,13 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (c && ck >= RING && ck < RING + CELLS && cj >= RING && cj < RING + CELLS) any = true;
                 }
             if (!any) return false;
+
+            // 2b. The terrain under the mesh is cut away, so that it is not drawn or shaded behind the rock: every covered
+            // cell at least HOLE_MARGIN cells inside the covered region. The mesh reaches that region's edge and drops a
+            // skirt there, so it still covers the opening, with metres to spare, where a distant LOD shrinks its border.
+            for (var ck = 0; ck < CELLS; ck++)
+                for (var cj = 0; cj < CELLS; cj++)
+                    solid[ck, cj] = !All(covered, SPAN, cj + RING, ck + RING, HOLE_MARGIN);
 
             // 3. Pushed positions on the 0.5 m vertex grid (one step past the tile for normals), computed once each.
             var settings = s;   // local functions cannot capture an in parameter

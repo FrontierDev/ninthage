@@ -121,7 +121,7 @@ void NARockLay(uint material, float cover, float3 positionWS, float3 dx, float3 
     lies = max(lies / (lies.x + lies.y + lies.z) - NA_ROCK_LEAST_SHARE, 0.0);
     lies /= lies.x + lies.y + lies.z;
     float4 soilAlbedo = 0.0, soilSurface = 0.0;
-    [unroll]
+    [loop]   // not unrolled: three copies of this and of the one below exhaust the terrain shader's registers
     for (uint side = 0; side < 3; side++)
     {
         [branch]
@@ -154,14 +154,15 @@ void NARockLay(uint material, float cover, float3 positionWS, float3 dx, float3 
 
 // sun: unit vector towards it; ground: world height (relative to the floating origin) of the ground the rock stands in, from
 // which soil climbs onto its foot.
-NATerrainArraySurface NARockSurfaceOn(NARock r, float3 sun, float ground)
+// dx, dy: the screen derivatives of the position. Taking them as arguments lets a caller work the rock out inside a
+// branch: every read below is by explicit gradient or level, so none of it needs the quad.
+NATerrainArraySurface NARockSurfaceWith(NARock r, float3 sun, float ground, float3 dx, float3 dy)
 {
     float3 n = normalize(r.normalWS);
     // Exactly the same for every pixel of a rock: far from the world's middle the least difference would shift the pictures.
     float detail = max(round(16.0 * r.baked.a) * 0.25, 0.5);
     float size = NA_ROCK_METRES / detail, depth = NA_ROCK_DEPTH / detail;
     float3 p = r.positionWS + _NAWorldOffset.xyz;   // only for noise
-    float3 dx = ddx(r.positionWS), dy = ddy(r.positionWS);
     float3 eye = GetCameraPositionWS() - r.positionWS;
     float away = length(eye);
     eye /= away;
@@ -176,7 +177,7 @@ NATerrainArraySurface NARockSurfaceOn(NARock r, float3 sun, float ground)
     float lod = max(0.0, log2(max(1e-5, min(length(dx), length(dy)) * NA_ROCK_SIDE / size)));
     float3 albedo = 0.0, normal = 0.0, slope = 0.0;
     float height = 0.0, hollow = 0.0, broad = 0.0, smoothness = 0.0, occlusion = 0.0, sum = 0.0, shade = 0.0;
-    [unroll]
+    [loop]   // not unrolled: three copies of the whole body exceed the terrain shader's register limit
     for (uint axis = 0; axis < 3; axis++)
     {
         [branch]
@@ -256,6 +257,12 @@ NATerrainArraySurface NARockSurfaceOn(NARock r, float3 sun, float ground)
     surface.smoothness = (half)smoothness;
     surface.occlusion = (half)occlusion;
     return surface;
+}
+
+// The same, taking the derivatives here, for a caller that draws the rock at every pixel.
+NATerrainArraySurface NARockSurfaceOn(NARock r, float3 sun, float ground)
+{
+    return NARockSurfaceWith(r, sun, ground, ddx(r.positionWS), ddy(r.positionWS));
 }
 
 // The same, for a rock standing in the terrain under the place itself.
