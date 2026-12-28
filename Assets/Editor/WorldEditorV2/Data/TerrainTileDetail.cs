@@ -77,7 +77,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileDetail
     {
-        internal const int VERSION = 10;
+        internal const int VERSION = 11;
         internal const int MARGIN = 60;                 // metres of smooth field around the tile. A detailed height is exact when the
                                                         // field reaches 39 m past it (APRON_REACH, foot search, gully drain distance
                                                         // and 1 m for the slope), and the form bake needs exact heights within
@@ -85,7 +85,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float BREAKUP_DEGREES = 6f;       // noise on the slope, so cliff edges are ragged
         private const float STRATA_WARP = 0.6f;         // band phase warp, as a fraction of the band height
         private const float RISER_FRACTION = 0.3f;      // share of each band spent rising; the rest is ledge
-        private const float FOOT_MIN_CLIFF = 0.5f;      // cliff weight of the rock above a foot
+        private const float FOOT_MIN_CLIFF = 0.9f;      // cliff weight of the rock above a foot
+        private const float FOOT_REPOSE_MARGIN = 4f;    // degrees: a foot is ground at least this much gentler than the angle of repose
+        private const float APRON_FILL_FADE = 8f;       // degrees: scree thins out over this much below the angle of repose, and none lies steeper
         private const float FOOT_MAX_CLIFF = 0.5f;      // a foot cell itself is below this cliff weight
         private const int FOOT_SEARCH = 2;              // metres searched uphill for that rock
         private const int APRON_REACH = 24;             // metres: a scree cone ends this far from its foot
@@ -127,6 +129,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var result = new float[count];
             var gradX = new float[count];
             var gradZ = new float[count];
+            var steepness = new float[count];   // degrees, of the smooth field
 
             // 1. Slope and cliff weight from the smooth field (central differences at 1 m, one-sided at the outer edge).
             for (var k = 0; k < side; k++)
@@ -138,6 +141,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     gradX[k * side + j] = gx;
                     gradZ[k * side + j] = gz;
                     var slope = Mathf.Atan(Mathf.Sqrt(gx * gx + gz * gz)) * Mathf.Rad2Deg;
+                    steepness[k * side + j] = slope;
                     slope += BREAKUP_DEGREES * (Noise((originX + j) / 18f, (originZ + k) / 18f, 11u) - 0.5f) * 2f;
                     cliff[k * side + j] = SmoothStep(d.CliffSlopeStart, d.CliffSlopeFull, slope);
                 }
@@ -167,8 +171,9 @@ namespace Game.Editor.WorldEditorV2.Data
 
             if (d.ApronHeight <= 0f) return result;
 
-            // 3. Scree aprons. A foot is open ground with higher rock within FOOT_SEARCH metres; it seeds a cone whose top is
-            //    the foot plus a noisy apron height, falling at the angle of repose. Past APRON_FADE metres a cone falls
+            // 3. Scree aprons. A foot is open ground gentler than the angle of repose with higher, clearly cliff rock within
+            //    FOOT_SEARCH metres: scree only comes to rest below a real face, never on a slope it would slide down. It seeds
+            //    a cone whose top is the foot plus a noisy apron height, falling at the angle of repose. Past APRON_FADE metres a cone falls
             //    APRON_FADE_DROP metres more per metre, and it ends at APRON_REACH, so each height depends only on feet within
             //    APRON_REACH and neighbouring tiles agree.
             var apron = new float[count];
@@ -178,7 +183,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var j = FOOT_SEARCH; j < side - FOOT_SEARCH; j++)
                 {
                     var i = k * side + j;
-                    if (cliff[i] >= FOOT_MAX_CLIFF) continue;
+                    if (cliff[i] >= FOOT_MAX_CLIFF || steepness[i] > d.ApronAngle - FOOT_REPOSE_MARGIN) continue;
                     var foot = false;
                     for (var dz = -FOOT_SEARCH; dz <= FOOT_SEARCH && !foot; dz++)
                         for (var dx = -FOOT_SEARCH; dx <= FOOT_SEARCH; dx++)
@@ -198,11 +203,14 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                 }
 
-            // Fill open ground below the cones; rock keeps its own surface.
+            // Fill open ground below the cones; rock keeps its own surface, and ground near or past the angle of repose stays
+            // bare, so a cone never piles up on a slope as steep as itself.
             for (var i = 0; i < count; i++)
             {
                 var fill = apron[i] - result[i];
-                if (fill > 0f) result[i] += Mathf.Min(fill, d.ApronHeight) * (1f - cliff[i]);
+                if (fill > 0f)
+                    result[i] += Mathf.Min(fill, d.ApronHeight) * (1f - cliff[i])
+                        * (1f - SmoothStep(d.ApronAngle - APRON_FILL_FADE, d.ApronAngle, steepness[i]));
             }
             return result;
         }
