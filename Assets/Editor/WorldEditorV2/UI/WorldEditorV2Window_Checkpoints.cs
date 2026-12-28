@@ -629,7 +629,9 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (!sameAlignment) reader.BaseStream.Position = reader.BaseStream.Length;
                     if (reader.BaseStream.Position != reader.BaseStream.Length) throw new InvalidDataException("Invalid saved view.");
                     _viewport.RestoreCheckpointView(x, z, metres); _needsFrame = false;
-                    if ((uint)stage < (uint)STAGE_NAMES.Length) _selectedStage = (PipelineStage)stage;
+                    if ((uint)stage < (uint)STAGE_NAMES.Length)
+                        _selectedStage = (PipelineStage)stage == PipelineStage.TerrainFeatures
+                            ? PipelineStage.Zones : (PipelineStage)stage;
                     _reconstructionOperation = Mathf.Clamp(operation, 0, 4); _inspectorTab = Mathf.Clamp(tab, 0, 1);
                     _dequantisationView = Mathf.Clamp(dv, 0, 3); _elevationView = Mathf.Clamp(ev, 0, 2);
                     _resamplingView = Mathf.Clamp(rv, 0, 3); _featureMapView = fv == 1 ? 1 : 0;

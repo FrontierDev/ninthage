@@ -61,7 +61,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private enum PipelineStage { Import = 0, Align = 1, Reconstruct = 2, TerrainFeatures = 3, Hydrology = 4, Erosion = 5, Refinement = 6, Final = 7, Geology = 8, Zones = 9, Texturing = 10 }
         private enum StageState { Required, Ready, Complete, Locked, NotImplemented }
         private static readonly PipelineStage[] STAGE_ORDER = { PipelineStage.Import, PipelineStage.Geology, PipelineStage.Align, PipelineStage.Reconstruct,
-            PipelineStage.TerrainFeatures, PipelineStage.Hydrology, PipelineStage.Refinement, PipelineStage.Erosion, PipelineStage.Zones, PipelineStage.Texturing, PipelineStage.Final };
+            PipelineStage.Hydrology, PipelineStage.Refinement, PipelineStage.Erosion, PipelineStage.Zones, PipelineStage.Texturing, PipelineStage.Final };
 
         private static readonly string[] STAGE_NAMES =
         {
@@ -141,13 +141,13 @@ namespace Game.Editor.WorldEditorV2.UI
             var width = Mathf.Max(1f, (position.width - 16f - (columns - 1) * 4f) / columns);
             using (new EditorGUI.DisabledScope(IsBusy))
             {
-                for (var start = 0; start < STAGE_NAMES.Length; start += columns)
+                for (var start = 0; start < STAGE_ORDER.Length; start += columns)
                 {
                     EditorGUILayout.BeginHorizontal();
                     try
                     {
                         GUILayout.Space(8f);
-                        for (var i = start; i < Mathf.Min(start + columns, STAGE_NAMES.Length); i++)
+                        for (var i = start; i < Mathf.Min(start + columns, STAGE_ORDER.Length); i++)
                         {
                             var stage = STAGE_ORDER[i];
                             var state = GetStageState(stage);
@@ -159,7 +159,7 @@ namespace Game.Editor.WorldEditorV2.UI
                             var label = new GUIContent($"{i + 1}. {STAGE_NAMES[(int)stage]}\n{StageStateText(state)}", STAGE_DESCRIPTIONS[(int)stage]);
                             if (GUILayout.Toggle(selected, label, style, GUILayout.Width(width), GUILayout.Height(44f)) && !selected)
                                 SelectStage(stage);
-                            if (i + 1 < Mathf.Min(start + columns, STAGE_NAMES.Length)) GUILayout.Space(4f);
+                            if (i + 1 < Mathf.Min(start + columns, STAGE_ORDER.Length)) GUILayout.Space(4f);
                         }
                         GUILayout.FlexibleSpace();
                     }
@@ -180,7 +180,10 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OnEnable()
         {
             EditorApplication.playModeStateChanged += ErosionPlayModeChanged;
-            if ((int)_selectedStage < 0 || (int)_selectedStage >= STAGE_NAMES.Length) _selectedStage = PipelineStage.Import;
+            if ((int)_selectedStage < 0 || (int)_selectedStage >= STAGE_NAMES.Length)
+                _selectedStage = PipelineStage.Import;
+            if (_selectedStage == PipelineStage.TerrainFeatures)
+                _selectedStage = PipelineStage.Zones;
             wantsMouseMove = true;
             minSize = new Vector2(1000f, 540f);
             _configuration = AssetDatabase.LoadAssetAtPath<GameConfiguration>(CONFIG_PATH);
@@ -665,7 +668,7 @@ namespace Game.Editor.WorldEditorV2.UI
             if (stacked)
             {
                 var columns = position.width >= 1050f ? 8 : position.width >= 720f ? 4 : position.width >= 450f ? 3 : 2;
-                var available = Mathf.Max(2f, position.height - 95f - Mathf.CeilToInt((float)STAGE_NAMES.Length / columns) * 48f
+                var available = Mathf.Max(2f, position.height - 95f - Mathf.CeilToInt((float)STAGE_ORDER.Length / columns) * 48f
                     - (collapsed && _showCompactMapControls ? Mathf.Min(180f, position.height * 0.35f) : 0f));
                 EditorGUILayout.BeginVertical();
                 try { DrawMap(available * 0.45f); DrawStageInspector(inspectorWidth); }

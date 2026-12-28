@@ -36,7 +36,7 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 new WaterTool(),
                 new RoadTool(),
-                new TerrainFeatureTool()
+                new ZonePreviewTool()
             };
             _open = Mathf.Clamp(_open, 0, _tools.Length - 1);
             foreach (var tool in _tools)
