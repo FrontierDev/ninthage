@@ -227,13 +227,13 @@ namespace Game.Editor.WorldEditorV2.UI
                     RefreshInventoryMatches();
                 }, ReleaseDepressionInventory)) return;
                 OpenTreatmentOverrides();
-                if (_treatmentOverrides == null || _featureDocument == null) return;
+                if (_treatmentOverrides == null) return;
                 if (!RestoreStage(WorldPipelineCheckpoints.TREATMENTS, path =>
                 {
                     ReadState(path, reader =>
                     {
                         _treatmentPlan = DepressionTreatmentPlan.ReadCheckpoint(_depressionInventory,
-                            _featureDocument, _treatmentOverrides, reader, out var pixels);
+                            _treatmentOverrides, reader, out var pixels);
                         _treatmentPreview = CreateTreatmentPreview(_treatmentPlan, pixels);
                         _treatmentCounts = TreatmentCounts(_treatmentPlan, out _treatmentLimited);
                         _treatmentSettings = _treatmentPlan.Applied;
@@ -292,7 +292,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void RestoreDerivedPipeline()
         {
-            if (!ConditioningCurrent || HasFeatureDraft) return;
+            if (!ConditioningCurrent) return;
             var grid = _localConditioning.Grid;
             var previewBytes = 4L * grid.PreviewWidth * grid.PreviewDepth;
             var k = TerrainMorphology.AnalysisCellSize(grid) / grid.Spacing;
@@ -316,7 +316,6 @@ namespace Game.Editor.WorldEditorV2.UI
                         throw new InvalidOperationException("Derived checkpoint exceeds restore memory limit.");
                     var id = Checkpoints.ReadDerived(stage, parent, limit, decode);
                     if (id == null) { cleanup(); _derivedStatus[index] = "Not saved or stale"; return; }
-                    _featureDocument.EnsureUnchangedForTreatment();
                     _treatmentOverrides.EnsureUnchanged();
                     publish();
                     _derivedIDs[index] = id;

@@ -936,15 +936,16 @@ namespace Game.Editor.WorldEditorV2.Data
             w.Write(bytes);
         }
 
-        internal static DepressionTreatmentPlan ReadCheckpoint(DepressionInventory input, TerrainFeatureDocument features,
+        internal static DepressionTreatmentPlan ReadCheckpoint(DepressionInventory input,
             DepressionTreatmentOverrides overrides, BinaryReader r, out Color32[] pixels)
         {
             var identity = r.ReadString(); var feature = r.ReadString(); var authored = r.ReadString();
-            if (identity != overrides.Identity || feature != features.ContentKey || authored != overrides.ContentKey)
+            if (identity != overrides.Identity || authored != overrides.ContentKey)
                 throw new InvalidDataException("Treatment proposals belong to different authored intent.");
             var settings = Settings.Read(r); var count = r.ReadInt32();
             var unmatched = r.ReadInt32(); var seconds = r.ReadDouble(); var charged = r.ReadInt64();
-            if (count != input.Count || unmatched < 0 || unmatched > features.Count || !double.IsFinite(seconds) || seconds < 0d
+            if (count != input.Count || unmatched < 0 || unmatched > TerrainFeatureDocument.MAX_FEATURES
+                || !double.IsFinite(seconds) || seconds < 0d
                 || charged < 0L || charged > settings.BudgetMillions * 1000000L)
                 throw new InvalidDataException("Invalid treatment summary.");
             var g = input.Input.Input; var records = new Proposal[count];

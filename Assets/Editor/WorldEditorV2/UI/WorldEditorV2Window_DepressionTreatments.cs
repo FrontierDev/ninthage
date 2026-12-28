@@ -18,9 +18,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private int _treatmentFilter, _treatmentLimited;
 
         private bool TreatmentCurrent => InventoryCurrent && _treatmentPlan != null && _treatmentOverrides != null
-            && _featureDocument != null && ReferenceEquals(_treatmentPlan.Input, _depressionInventory)
+            && ReferenceEquals(_treatmentPlan.Input, _depressionInventory)
             && _treatmentPlan.Identity == _treatmentOverrides.Identity
-            && _treatmentPlan.FeatureKey == _featureDocument.ContentKey
             && _treatmentPlan.OverrideKey == _treatmentOverrides.ContentKey
             && _treatmentPlan.Applied.Equals(_treatmentSettings);
 

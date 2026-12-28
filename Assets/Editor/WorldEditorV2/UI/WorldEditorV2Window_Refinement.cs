@@ -18,7 +18,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private long _refinementRequiredBytes, _refinementAvailableBytes;
         private string _refinementAdmissionError;
         private bool RefinementStage => _selectedStage == PipelineStage.Refinement;
-        private string RefinementParentKey => _checkpoints != null && ConditioningCurrent && TerracesCurrent && !HasFeatureDraft
+        private string RefinementParentKey => _checkpoints != null && ConditioningCurrent && TerracesCurrent
             && _derivedIDs[5] != null ? Checkpoints.LastTerrainKey + ":" + _derivedIDs[5] : null;
         private bool RefinementCurrent => _worldRefinement != null && RefinementParentKey != null
             && ReferenceEquals(_worldRefinement.Input, _terraces) && _worldRefinement.ParentKey == RefinementParentKey;
@@ -59,7 +59,7 @@ namespace Game.Editor.WorldEditorV2.UI
             WorldTerrainRefinement result = null; Texture2D preview = null;
             try
             {
-                _featureDocument.EnsureUnchangedForTreatment(); _treatmentOverrides.EnsureUnchanged();
+                _treatmentOverrides.EnsureUnchanged();
                 var directory = Checkpoints.OpenRefinement(parent, out var id);
                 if (directory == null) { _refinementStatus = "Not saved or stale"; return; }
                 float[] heights = null; byte[] types = null;

@@ -421,7 +421,7 @@ namespace Game.Editor.WorldEditorV2.UI
             WorldEdenErosion result = null; Texture2D preview = null;
             try
             {
-                _featureDocument.EnsureUnchangedForTreatment(); _treatmentOverrides.EnsureUnchanged();
+                _treatmentOverrides.EnsureUnchanged();
                 EnsureEdenDocumentsUnchanged();
                 var directory = Checkpoints.OpenEden(parent, out var id); if (directory == null) { _edenStatus = "Not saved or stale"; return; }
                 float[] heights = null; byte[] types = null;

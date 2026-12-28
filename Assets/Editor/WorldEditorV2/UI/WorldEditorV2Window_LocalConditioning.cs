@@ -83,6 +83,12 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (IsBusy || !TreatmentCurrent || HasFeatureDraft || _checkpoints == null
                 || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (_featureDocument == null || _treatmentPlan.FeatureKey != _featureDocument.ContentKey)
+            {
+                _conditioningError = "Terrain features changed since depression treatments were analysed. "
+                    + "Reanalyse treatments before rebuilding local conditioning. Previously applied terrain remains available.";
+                return;
+            }
             var input = _treatmentPlan;
             var features = _featureDocument;
             var overrides = _treatmentOverrides;
