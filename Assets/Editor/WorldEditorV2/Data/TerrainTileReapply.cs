@@ -147,6 +147,17 @@ namespace Game.Editor.WorldEditorV2.Data
 
                 foreach (var (tile, _) in touched) EditorSceneManager.SaveScene(tile.Terrain.gameObject.scene);
                 AssetDatabase.SaveAssets();
+
+                // Read the tiles back from the assets: right after an Apply no sample should differ from the Source map.
+                var check = new Dictionary<(int, int), Tile>();
+                var remaining = 0;
+                foreach (var (tile, _) in touched)
+                {
+                    if (!AddTile(check, tile.Terrain)) continue;
+                    foreach (var edited in check[(tile.X, tile.Y)].Dirty)
+                        if (edited) remaining++;
+                }
+                Debug.Log($"Apply Export Detail: {remaining} samples in {touched.Count} tile(s) still differ from the Source map (expected 0).");
             }
             finally
             {
@@ -527,6 +538,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                 tile.Source.SetPixelData(pixels, 0);
                 tile.Source.Apply(false, false);
+                EditorUtility.SetDirty(tile.Source);
             }
 
             Refresh(tile.Terrain, tile.X, tile.Y, field, paintMask, cliffs, tables);

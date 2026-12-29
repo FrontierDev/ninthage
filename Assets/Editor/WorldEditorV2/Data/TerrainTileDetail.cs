@@ -77,7 +77,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileDetail
     {
-        internal const int VERSION = 13;
+        internal const int VERSION = 14;
         internal const int MARGIN = 60;                 // metres of smooth field around the tile. A detailed height is exact when the
                                                         // field reaches 39 m past it (APRON_REACH, foot search, gully drain distance
                                                         // and 1 m for the slope), and the form bake needs exact heights within
@@ -87,12 +87,16 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float RISER_FRACTION = 0.3f;      // share of each band spent rising; the rest is ledge
         private const float FOOT_MIN_CLIFF = 0.9f;      // cliff weight of the rock above a foot
         private const float FOOT_REPOSE_MARGIN = 4f;    // degrees: a foot is ground at least this much gentler than the angle of repose
-        private const float APRON_FILL_FADE = 8f;       // degrees: scree thins out over this much below the angle of repose, and none lies steeper
+        private const float APRON_FILL_FADE = 8f;       // degrees: over this much of slope, scree thins out to none
+        private const float APRON_BANK_OVER = 12f;      // degrees past the angle of repose that scree still banks up against where a
+                                                        // cone reaches it: the foot of a face is steeper than the scree piled on it
         private const float FOOT_MAX_CLIFF = 0.5f;      // a foot cell itself is below this cliff weight
         private const int FOOT_SEARCH = 2;              // metres searched uphill for that rock
         private const int APRON_REACH = 24;             // metres: a scree cone ends this far from its foot
-        private const float APRON_FADE = 16f;           // metres: past this, a cone falls APRON_FADE_DROP more per metre
-        private const float APRON_FADE_DROP = 1.5f;
+        private const float APRON_FADE = 16f;           // metres: past this a cone thins out, to nothing at APRON_REACH, instead of
+                                                        // ending in a scarp of its own
+        private const float APRON_SEED_LEVEL = 0.75f;   // share of ApronHeight every cone has; the rest is noise this wide (metres),
+        private const float APRON_SEED_METRES = 20f;    // so neighbouring cones differ by little and a bank's top isn't a row of teeth
         private const float GULLY_SLOPE_START = 20f;    // degrees: gullies fade in between these slopes
         private const float GULLY_SLOPE_FULL = 32f;
         private const float GULLY_STEEP_FULL = 50f;     // degrees: from GULLY_SLOPE_FULL to here gullies narrow and deepen to the set values
@@ -182,12 +186,15 @@ namespace Game.Editor.WorldEditorV2.Data
 
             // 3. Scree aprons. A foot is open ground gentler than the angle of repose with higher, clearly cliff rock within
             //    FOOT_SEARCH metres: scree only comes to rest below a real face, never on a slope it would slide down. It seeds
-            //    a cone whose top is the foot plus a noisy apron height, falling at the angle of repose. Past APRON_FADE metres a cone falls
-            //    APRON_FADE_DROP metres more per metre, and it ends at APRON_REACH, so each height depends only on feet within
-            //    APRON_REACH and neighbouring tiles agree.
+            //    a cone whose top is the foot plus a noisy apron height, falling at the angle of repose. A cone is at most as thick
+            //    as that height, thinning from APRON_FADE metres to nothing at APRON_REACH, so its edge peters out instead of
+            //    standing as a scarp, and each height depends only on feet within APRON_REACH, so neighbouring tiles agree.
+            //    Heights are the carved field's, not the detailed one's: a cone seeded on a strata ledge or a rough face stands a
+            //    band higher than the one beside it, which is what turns the top of a bank into a row of teeth.
             var apron = new float[count];
+            var cover = new float[count];
             for (var i = 0; i < count; i++) apron[i] = float.NegativeInfinity;
-            var offsets = ApronOffsets(Mathf.Tan(d.ApronAngle * Mathf.Deg2Rad), out var drops);
+            var offsets = ApronOffsets(Mathf.Tan(d.ApronAngle * Mathf.Deg2Rad), out var drops, out var shares);
             for (var k = FOOT_SEARCH; k < side - FOOT_SEARCH; k++)
                 for (var j = FOOT_SEARCH; j < side - FOOT_SEARCH; j++)
                 {
@@ -198,28 +205,34 @@ namespace Game.Editor.WorldEditorV2.Data
                         for (var dx = -FOOT_SEARCH; dx <= FOOT_SEARCH; dx++)
                         {
                             var n = i + dz * side + dx;
-                            if (cliff[n] >= FOOT_MIN_CLIFF && result[n] > result[i]) { foot = true; break; }
+                            if (cliff[n] >= FOOT_MIN_CLIFF && carved[n] > carved[i]) { foot = true; break; }
                         }
                     if (!foot) continue;
 
-                    var top = result[i] + d.ApronHeight * (0.55f + 0.45f * Noise((originX + j) / 12f, (originZ + k) / 12f, 41u));
+                    var top = carved[i] + d.ApronHeight * (APRON_SEED_LEVEL + (1f - APRON_SEED_LEVEL)
+                        * Noise((originX + j) / APRON_SEED_METRES, (originZ + k) / APRON_SEED_METRES, 41u));
                     for (var o = 0; o < offsets.Length; o++)
                     {
                         int jj = j + offsets[o].x, kk = k + offsets[o].y;
                         if (jj < 0 || jj >= side || kk < 0 || kk >= side) continue;
                         var n = kk * side + jj;
                         apron[n] = Mathf.Max(apron[n], top - drops[o]);
+                        cover[n] = Mathf.Max(cover[n], shares[o]);
                     }
                 }
 
-            // Fill open ground below the cones; rock keeps its own surface, and ground near or past the angle of repose stays
-            // bare, so a cone never piles up on a slope as steep as itself.
+            // Fill the ground below the cones, up to the cone's own thickness: where that leaves the cone's surface standing, the
+            // surface is the cone's, which is smooth scree rather than the bedrock's ledges and roughness showing through it.
+            // Scree banks up against ground as steep as the foot of a face and stops on anything steeper, which leaves that face
+            // its own surface. How much there is is no longer scaled by the cliff weight: that carries BREAKUP_DEGREES of noise,
+            // so it cut the bank away along a line that wandered from cell to cell, leaving a row of teeth facing the rock and a
+            // slot between the two.
             for (var i = 0; i < count; i++)
             {
-                var fill = apron[i] - result[i];
+                var fill = Mathf.Min(apron[i] - result[i], d.ApronHeight * cover[i]);
                 if (fill > 0f)
-                    result[i] += Mathf.Min(fill, d.ApronHeight) * (1f - cliff[i])
-                        * (1f - SmoothStep(d.ApronAngle - APRON_FILL_FADE, d.ApronAngle, steepness[i]));
+                    result[i] += fill * (1f - SmoothStep(d.ApronAngle + APRON_BANK_OVER - APRON_FILL_FADE,
+                        d.ApronAngle + APRON_BANK_OVER, steepness[i]));
             }
             return result;
         }
@@ -353,8 +366,8 @@ namespace Game.Editor.WorldEditorV2.Data
             return carve;
         }
 
-        // The cells within APRON_REACH of a foot, and how far a cone falls at each: the angle of repose times the distance,
-        // plus APRON_FADE_DROP per metre past APRON_FADE.
+        // The cells within APRON_REACH of a foot: how far a cone falls at each (the angle of repose times the distance), and what
+        // share of its thickness it still has there (all of it to APRON_FADE, none at APRON_REACH).
         // Squared shoulders: where steep rock rounds over into its top (a plateau, a ridge, a spur between gullies or a
         // peak) the rounded part is raised to the level of that top, so the face ends in a square edge instead of a curve;
         // a rounded spur or hill becomes a flat-topped block with near-vertical sides. Each sample walks up its fall line
@@ -499,19 +512,22 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
         }
 
-        private static Vector2Int[] ApronOffsets(float repose, out float[] drops)
+        private static Vector2Int[] ApronOffsets(float repose, out float[] drops, out float[] shares)
         {
             var offsets = new List<Vector2Int>();
             var fall = new List<float>();
+            var share = new List<float>();
             for (var dz = -APRON_REACH; dz <= APRON_REACH; dz++)
                 for (var dx = -APRON_REACH; dx <= APRON_REACH; dx++)
                 {
                     var distance = Mathf.Sqrt(dx * dx + dz * dz);
                     if (distance > APRON_REACH) continue;
                     offsets.Add(new Vector2Int(dx, dz));
-                    fall.Add(repose * distance + APRON_FADE_DROP * Mathf.Max(0f, distance - APRON_FADE));
+                    fall.Add(repose * distance);
+                    share.Add(1f - SmoothStep(APRON_FADE, APRON_REACH, distance));
                 }
             drops = fall.ToArray();
+            shares = share.ToArray();
             return offsets.ToArray();
         }
 

@@ -123,13 +123,19 @@ namespace Game.Editor.WorldEditorV2.UI
             return colour;
         }
 
-        // An edge node has a zone and a 4-neighbour inside the grid with a different zone.
+        // An edge node has a zone and a 4-neighbour inside the grid with a different zone or subzone.
         private static bool ZoneEdge(Color32[] nodes, int x, int z, int width, int depth)
         {
-            var r = nodes[z * width + x].r;
-            if (r == 0) return false;
-            return x > 0 && nodes[z * width + x - 1].r != r || x < width - 1 && nodes[z * width + x + 1].r != r
-                || z > 0 && nodes[(z - 1) * width + x].r != r || z < depth - 1 && nodes[(z + 1) * width + x].r != r;
+            var node = nodes[z * width + x];
+            if (node.r == 0) return false;
+
+            bool Different(Color32 neighbour)
+                => neighbour.r != node.r || neighbour.g != node.g;
+
+            return x > 0 && Different(nodes[z * width + x - 1])
+                || x < width - 1 && Different(nodes[z * width + x + 1])
+                || z > 0 && Different(nodes[(z - 1) * width + x])
+                || z < depth - 1 && Different(nodes[(z + 1) * width + x]);
         }
 
         private static Color32 ZoneOutline(Color32 colour)
