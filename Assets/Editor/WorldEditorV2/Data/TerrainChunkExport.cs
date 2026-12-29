@@ -82,6 +82,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             public int x, y;
             public string sourceHash, heightsHash, mapsKey;
+            public string eden;          // the EDEN generation its smooth field belongs to; absent in a manifest from before #1105
         }
 
         [Serializable]
@@ -111,6 +112,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly CliffMeshSettings _cliffs;
         private readonly Manifest _manifest;
         private readonly Dictionary<(int, int), Entry> _entries = new();
+        private readonly bool _sameGrid;                                   // the stored smooth fields still describe this world
+        private readonly Dictionary<(int, int), float[]> _stored = new();   // tile -> its Source map's smooth field, read once
         private readonly float[] _elevation, _margin;
         private readonly byte[] _types, _scratch, _marginBytes;
 
@@ -145,6 +148,10 @@ namespace Game.Editor.WorldEditorV2.Data
 
             _manifest = File.Exists(MANIFEST_PATH) ? JsonUtility.FromJson<Manifest>(File.ReadAllText(MANIFEST_PATH)) : new Manifest();
             foreach (var entry in _manifest.tiles) _entries[(entry.x, entry.y)] = entry;
+            // A tile's Source map holds the smooth field its heights were made from: this export's own field, plus whatever Apply
+            // has added to it. It only stands while the world behind it is the one it was written for. A manifest from before the
+            // tiles recorded their own EDEN generation is trusted as a whole, which is as far as it can be read.
+            _sameGrid = _manifest.version >= 7 && _manifest.spacing == _spacing && _manifest.edenGenerationID == edenGenerationID;
             _manifest.edenGenerationID = edenGenerationID;
             if (_manifest.heightMin <= grid.MinElevation && _manifest.heightMax >= grid.MaxElevation && _manifest.heightMax > _manifest.heightMin)
             {
@@ -511,7 +518,9 @@ namespace Game.Editor.WorldEditorV2.Data
                         var status = Evaluate(next.x, next.y, out var sourceHash, out _);
                         if (status == TileStatus.HandEdited && !overwriteHandEdited)
                         {
+                            // Its heights stay, but the spread carries on past it, so one kept tile does not leave a whole area stale.
                             report.KeptHandEdited++;
+                            queue.Enqueue(next);
                             continue;
                         }
                         if (status != TileStatus.OutOfDate && status != TileStatus.HandEdited) continue;   // new, ocean or up to date
@@ -539,11 +548,30 @@ namespace Game.Editor.WorldEditorV2.Data
             mapsStale = _paint != null && (entry == null || entry.mapsKey != _paint.Data.InputKey);
             var data = AssetDatabase.LoadAssetAtPath<TerrainData>(DataPath(x, y));
             if (data == null) return TileStatus.New;
-            // Heights that only water or roads changed are not hand edits.
+            // Heights that only water or roads changed are not hand edits, and neither are the ones Apply wrote: those edits are in
+            // the tile's stored smooth field, so a rewrite puts them back under the current detail pass instead of losing them.
             if (entry == null || HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION)) != entry.heightsHash
-                && HeightsHash(TerrainTileRoad.Ground(data)) != entry.heightsHash)
+                && HeightsHash(TerrainTileRoad.Ground(data)) != entry.heightsHash && !(_sameGrid && Applied(data)))
                 return TileStatus.HandEdited;
             return entry.sourceHash == sourceHash && File.Exists(ScenePath(x, y)) ? TileStatus.UpToDate : TileStatus.OutOfDate;
+        }
+
+        // Whether the tile stands exactly where Apply left it: every ground height is the one its Source map recorded. Such a tile
+        // holds nothing the owner has sculpted and not applied, so rewriting it loses nothing. The tolerance is the one Apply reads
+        // an edit by (TerrainTileReapply.EDIT_THRESHOLD), so the two always agree on which tiles are untouched.
+        private bool Applied(TerrainData data)
+        {
+            const int R = HEIGHTMAP_RESOLUTION;
+            const float TOLERANCE = 0.01f;
+            var map = FindMap(AssetDatabase.GetAssetPath(data), SOURCE_NAME);
+            if (map == null || map.width != R || map.height != R) return false;
+            var pixels = map.GetPixelData<float>(0);
+            var ground = TerrainTileRoad.Ground(data);
+            var range = HeightMax - HeightMin;
+            for (var k = 0; k < R; k++)
+                for (var j = 0; j < R; j++)
+                    if (Mathf.Abs(HeightMin + ground[k, j] * range - pixels[(k * R + j) * 2 + 1]) > TOLERANCE) return false;
+            return true;
         }
 
         // Reads the tile's samples with a clamped margin into _margin; returns true when the tile is open sea.
@@ -624,6 +652,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         : CatmullRom(rows[(a0 - 1) * side + j], rows[a0 * side + j], rows[(a0 + 1) * side + j], rows[(a0 + 2) * side + j], t);
             }
 
+            if (_sameGrid) TakeStoredFields(field, side, x, y);
             smooth = field;   // Apply returns a new array and leaves its input alone
             if (_detail.Enabled)
             {
@@ -638,6 +667,62 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var j = 0; j < R; j++)
                     heights[k, j] = Mathf.Clamp01((field[(k + E) * side + j + E] - HeightMin) / range);
             return heights;
+        }
+
+        // Over the tile and its margin, puts each tile's stored smooth field in place of the one just computed, where it has one.
+        // For a tile nothing has touched the two hold the same values, sample for sample, so nothing changes. For one Apply has
+        // written, the stored field is this one plus the edits Apply smoothed into it, so the detail pass runs over the edited
+        // shape and the whole tile is written with the pass as it stands now. A tile that was never exported, or one from another
+        // EDEN generation, keeps the field computed here, and so does the margin beyond the exported tiles.
+        private void TakeStoredFields(float[] field, int side, int x, int y)
+        {
+            const int E = TerrainTileDetail.MARGIN;
+            const int R = HEIGHTMAP_RESOLUTION;
+            for (var a = 0; a < side; a++)
+            {
+                var v = a - E;
+                var oz = FloorDiv(v, CHUNK_METRES);
+                for (var b = 0; b < side; b++)
+                {
+                    var u = b - E;
+                    var ox = FloorDiv(u, CHUNK_METRES);
+                    var stored = StoredField(x + ox, y + oz);
+                    int lu = u - ox * CHUNK_METRES, lv = v - oz * CHUNK_METRES;
+                    if (stored == null)
+                    {
+                        // Beyond the exported tiles: this tile's nearest sample, the way Apply reads its own margin.
+                        stored = StoredField(x, y);
+                        lu = Math.Clamp(u, 0, R - 1);
+                        lv = Math.Clamp(v, 0, R - 1);
+                    }
+                    if (stored != null) field[a * side + b] = stored[lv * R + lu];
+                }
+            }
+        }
+
+        // The smooth field (metres, row = Z) a tile's Source map holds, or null when it has none, or when it was written from
+        // another EDEN generation. Read once per run: an export of its own writes the map back with the same values, so it makes
+        // no difference whether the tile has been written yet.
+        private float[] StoredField(int x, int y)
+        {
+            if (_stored.TryGetValue((x, y), out var cached)) return cached;
+            if (_stored.Count > 256) _stored.Clear();   // about 70 MB of fields is enough to hold; reading a map again is cheap
+            const int R = HEIGHTMAP_RESOLUTION;
+            float[] values = null;
+            var entry = _entries.TryGetValue((x, y), out var found) ? found : null;
+            var current = entry != null && (entry.eden == null || entry.eden == _manifest.edenGenerationID);
+            if (current && File.Exists(DataPath(x, y)))
+            {
+                var map = FindMap(DataPath(x, y), SOURCE_NAME);
+                if (map != null && map.width == R && map.height == R)
+                {
+                    var pixels = map.GetPixelData<float>(0);
+                    values = new float[R * R];
+                    for (var i = 0; i < values.Length; i++) values[i] = pixels[i * 2];
+                }
+            }
+            _stored[(x, y)] = values;
+            return values;
         }
 
         // The margin index and Catmull-Rom fraction of a 1 m sample, metre metres from the tile's min edge (may be negative).
@@ -687,7 +772,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 WriteTalus(data, dataPath, x, y, form, _paint != null, _paint?.Rules.RockSlopeStart ?? 0f, _paint?.Rules.RockSlopeFull ?? 0f);
                 WriteSource(data, dataPath, smooth, HeightMin, HeightMax - HeightMin);
                 EditorUtility.SetDirty(data);
-                EntryFor(x, y).heightsHash = HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION));
+                var written = EntryFor(x, y);
+                written.heightsHash = HeightsHash(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION));
+                written.eden = _manifest.edenGenerationID;
             }
             var painted = WriteMaps(data, dataPath, tx, tz);
             AssetDatabase.SaveAssetIfDirty(data);

@@ -775,8 +775,16 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     albedo = lerp(albedo, brightness * NA_ROAD_DUST, saturate(dust)) * (1.0 - NA_ROAD_HOLLOW_DARK * hollow);
     occlusion *= 1.0 - NA_ROAD_HOLLOW_AO * hollow;
 
+    // Bare cliff rock (where the beds below are drawn) is coloured and shaded the way the cliff mesh's rock is: without the
+    // landform's darkening, its sky occlusion and its weathering, and without the large-scale mottling. The form map is a
+    // picture from above; it cannot see a face, and the rock path never used it, so on the terrain in front of a cliff mesh
+    // it made a band the mesh did not have. Occlusion only dims the light from the sky, which is why that band hardly
+    // showed in the sun and stood out wherever the face was in shade.
+    float rockShare = full ? NATerrainRockShare(r, absolutePosition, n) : 0.0;
+    weathering *= 1.0 - rockShare;
     if (full)
     {
+        float3 unformed = albedo;
         // Large-scale light and dark mottling, and a slight saturation drift.
         float mottling = NARuleValueNoise(absoluteXZ / NA_MACRO_LARGE_METRES, 601u) * NA_MACRO_LARGE_WEIGHT
             + NARuleValueNoise(absoluteXZ / NA_MACRO_MEDIUM_METRES, 602u) * (1.0 - NA_MACRO_LARGE_WEIGHT);
@@ -785,6 +793,8 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
         albedo = lerp(luma, albedo, 1.0 + (NARuleValueNoise(absoluteXZ / NA_MACRO_SATURATION_METRES, 603u) - 0.5) * 2.0 * NA_MACRO_SATURATION);
 
         NAApplyForm(form, absolutePosition, n, albedo, skyOcclusion);
+        albedo = lerp(albedo, unformed, rockShare);
+        skyOcclusion = lerp(skyOcclusion, 1.0, rockShare);
     }
 
     // Weathered surfaces: detail normals pushed further from the geometric normal, deeper texture AO, rougher.
@@ -809,7 +819,7 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
 #endif
     // Bare rock keeps the beds and cracks of the stone it is. Only in the lit pass: the depth pass stays as cheap as it is.
     [branch]
-    if (full) NATerrainRockBeds(NATerrainRockShare(r, absolutePosition, n), positionWS, n, dpdx, dpdy, albedo, detail, finalOcclusion);
+    if (full) NATerrainRockBeds(rockShare, positionWS, n, dpdx, dpdy, albedo, detail, finalOcclusion);
 
     surface.albedo = (half3)albedo;
     surface.normalWS = (half3)detail;
