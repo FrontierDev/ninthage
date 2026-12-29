@@ -1,0 +1,292 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Game.Client.Rendering;
+using Game.Shared;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.AI;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
+
+namespace Game.Editor.WorldEditorV2.Data
+{
+    /// <summary>
+    /// Bakes a cave into a scene of its own: the shell's meshes, written as assets, with a collider each, drawn by the cliff shader
+    /// in the local rock; the stream cut into the floor and its water; the paths worn into the floor's paint; the mouth cut into the
+    /// land, with holes in the terrain and the path and stream handed to the land's roads and rivers. Then it checks with Unity's
+    /// NavMesh that a player can walk from outside the mouth to every chamber and every section of every passage; a cave that
+    /// fails that is reported as failed, with the places that cannot be reached.
+    /// </summary>
+    internal static class CaveBake
+    {
+        internal const string SCENE_FOLDER = "Assets/Scenes/caves";
+        internal const string MESH_FOLDER = "Assets/Generated/Caves";
+        internal const float CELL = 1.5f;               // metres between the grid's samples: the size of the shell's triangles
+        internal const float PIECE = 64f;               // metres along a side of one piece of the shell; four to a terrain tile
+        internal const float DAYLIGHT_FULL = 4f;        // metres in from the mouth where daylight starts to fade
+        internal const float DAYLIGHT_GONE = 30f;       // metres in from the mouth where it has gone
+        private const float MOUTH_INSET = 6f;           // metres in from the mouth where the walk is checked from
+        private const float SAMPLE_REACH = 4f;          // metres round a place that the NavMesh is looked for
+        private const string WATER_NAME = "Water";
+        private const float HOLE_DEPTH = 0.3f;          // metres under the ground the cave's air must reach for the terrain to be cut
+        private const float LAND_PAINT = 0.5f;          // shell within this of the ground, at the mouth, is painted like the land
+
+        /// <summary>What a bake did and found.</summary>
+        internal sealed class Report
+        {
+            internal int Triangles;
+            internal int Pieces;
+            internal int Shallow;
+            internal double Seconds;
+            internal string Failure;
+            /// <summary>Metres of stream, the lake's radius and metres of worn path; 0 for none.</summary>
+            internal float Stream, Lake, Paths;
+            /// <summary>Terrain cells the mouth cut.</summary>
+            internal int Holes;
+            /// <summary>What the bake could not do as asked, one sentence each, though the cave was baked.</summary>
+            internal readonly List<string> Notes = new();
+            /// <summary>The chambers and passage sections a player cannot reach from the mouth, by name and place.</summary>
+            internal readonly List<(string Name, Vector3 Place)> Unreachable = new();
+            internal bool Passed => Failure == null && Unreachable.Count == 0;
+        }
+
+        internal static string ScenePath(Cave cave) => $"{SCENE_FOLDER}/{cave.SceneName}.unity";
+
+        /// <summary>Bakes the cave, saves its scene, leaves the scene open in the Editor and checks the walk from the mouth.</summary>
+        internal static Report Bake(Cave cave)
+        {
+            var report = new Report();
+            var started = EditorApplication.timeSinceStartup;
+            if (!cave.Mouth(out var mouth, out var outward))
+            {
+                report.Failure = "The cave has no entrance.";
+                return report;
+            }
+            try
+            {
+                EditorUtility.DisplayProgressBar("Bake cave", "Sampling the shape", 0.1f);
+                var ground = WaterGround.Open();
+                var shape = CaveMouth.Find(cave, ground);
+                if (shape == null) report.Notes.Add("No ground is exported at the mouth, so it is not cut into the land.");
+                else if (cave.Stream && cave.StreamFrom == -1 && CaveHandoff.RiverAt(shape))
+                {
+                    cave.StreamFrom = CaveDocument.MOUTH;
+                    report.Notes.Add("A river on the land ends at the mouth, so the stream now rises there.");
+                }
+                var field = CaveField.Build(cave, CELL, ground, shape);
+                report.Shallow = field.Shallow;
+                EditorUtility.DisplayProgressBar("Bake cave", "Laying the stream and the paths", 0.25f);
+                var start = shape != null ? shape.Inside : mouth.Floor - outward * MOUTH_INSET;
+                var floor = CaveFloor.Build(field);
+                var water = CaveWater.Plan(cave, floor, shape, out var problem);
+                if (water != null)
+                {
+                    water.Carve(field);   // water cuts the rock; paths never do
+                    for (var i = 1; i < water.Course.Count; i++) report.Stream += (water.Course[i] - water.Course[i - 1]).magnitude;
+                    report.Lake = water.LakeRadius;
+                }
+                else if (problem != null) report.Notes.Add($"{problem} The cave has no stream.");
+                var paths = CavePaths.Plan(cave, floor, water, start);
+                if (paths != null) report.Paths = paths.Points.Count * CELL;
+                else if (cave.Paths) report.Notes.Add("No path could be laid from the mouth.");
+                EditorUtility.DisplayProgressBar("Bake cave", "Building the shell", 0.4f);
+                bool OnLand(Vector3 p) => ground.Height(p.x, p.z, out var height) && p.y > height - CaveMouth.RIM;
+                bool Keep(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+                {
+                    if (shape == null) return true;
+                    var middle = (a + b + c + d) * 0.25f;
+                    if (!shape.InRegion(middle) || !OnLand(a) || !OnLand(b) || !OnLand(c) || !OnLand(d)) return true;
+                    ground.Height(middle.x, middle.z, out var height);
+                    return shape.BeyondEdge(middle, height) <= CaveMouth.SKIRT;   // the skirt round the hole; the rest is the terrain's
+                }
+                Vector2 PaintAt(Vector3 place, Vector3 normal)
+                {
+                    if (shape != null && shape.InRegion(place) && ground.Height(place.x, place.z, out var height) && place.y > height - LAND_PAINT)
+                        return new Vector2(1f, 0f);   // painted like the land, as a cliff shell is
+                    return Paint(place, normal, mouth.Floor, paths);
+                }
+                var pieces = CaveMesher.Build(field, PIECE, PaintAt, cave.SceneName, Keep);
+                EditorUtility.DisplayProgressBar("Bake cave", "Writing the scene", 0.7f);
+                var root = WriteScene(cave, pieces, water);
+                foreach (var piece in pieces) report.Triangles += (int)(piece.Mesh.GetIndexCount(0) / 3);
+                report.Pieces = pieces.Count;
+                if (shape != null)
+                {
+                    EditorUtility.DisplayProgressBar("Bake cave", "Cutting the mouth into the land", 0.8f);
+                    var holes = Holes(field, ground, shape);
+                    CaveHoles.Write(cave.ID, holes);
+                    report.Holes = holes.Count;
+                    report.Notes.AddRange(CaveHandoff.Join(cave, shape, paths != null, water != null && cave.StreamTo == CaveDocument.MOUTH));
+                }
+                EditorUtility.DisplayProgressBar("Bake cave", "Checking the walk from the mouth", 0.9f);
+                CheckWalk(cave, root, shape != null ? shape.Lip + shape.Outward * 2f : start, start, report);
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+            }
+            report.Seconds = EditorApplication.timeSinceStartup - started;
+            return report;
+        }
+
+        // The shell's first texture coordinate: x = how much daylight reaches (1 at the mouth, 0 deep in), y = 1 + how worn the
+        // floor is by feet. The shader tells a cave shell from a cliff shell by y >= 1.
+        private static Vector2 Paint(Vector3 place, Vector3 normal, Vector3 mouth, CavePaths paths)
+        {
+            var t = Mathf.Clamp01(((place - mouth).magnitude - DAYLIGHT_FULL) / (DAYLIGHT_GONE - DAYLIGHT_FULL));
+            return new Vector2(1f - t * t * (3f - 2f * t), 1f + (paths != null ? paths.Worn(place, normal) : 0f));
+        }
+
+        // Replaces the shell in the cave's scene, opening or making the scene first, and saves it. Returns the scene's root.
+        private static GameObject WriteScene(Cave cave, List<CaveMesher.Piece> pieces, CaveWater water)
+        {
+            Directory.CreateDirectory(SCENE_FOLDER);
+            var meshFolder = $"{MESH_FOLDER}/{cave.SceneName}";
+            Directory.CreateDirectory(meshFolder);
+            AssetDatabase.Refresh();
+
+            var path = ScenePath(cave);
+            var scene = SceneManager.GetSceneByPath(path);
+            if (!scene.IsValid() || !scene.isLoaded)
+                scene = File.Exists(path) ? EditorSceneManager.OpenScene(path, OpenSceneMode.Additive) : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+
+            GameObject root = null;
+            foreach (var candidate in scene.GetRootGameObjects())
+                if (candidate.name == cave.SceneName) root = candidate;
+            if (root == null)
+            {
+                root = new GameObject(cave.SceneName);
+                SceneManager.MoveGameObjectToScene(root, scene);
+            }
+            for (var i = root.transform.childCount - 1; i >= 0; i--) Object.DestroyImmediate(root.transform.GetChild(i).gameObject);
+
+            foreach (var guid in AssetDatabase.FindAssets("t:Mesh", new[] { meshFolder })) AssetDatabase.DeleteAsset(AssetDatabase.GUIDToAssetPath(guid));
+            AssetDatabase.DeleteAsset($"{meshFolder}/{WATER_NAME}.asset");
+            var material = AssetDatabase.LoadAssetAtPath<Material>(TerrainChunkExport.CLIFF_MATERIAL_PATH) ?? GraphicsSettings.currentRenderPipeline.defaultMaterial;
+            var layer = GroundLayer();
+            foreach (var piece in pieces)
+            {
+                AssetDatabase.CreateAsset(piece.Mesh, $"{meshFolder}/{piece.Mesh.name}.asset");
+                var child = new GameObject($"Shell_{piece.Square.x}_{piece.Square.y}") { layer = layer };
+                child.transform.SetParent(root.transform, false);
+                child.AddComponent<MeshFilter>().sharedMesh = piece.Mesh;
+                var renderer = child.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                renderer.shadowCastingMode = ShadowCastingMode.TwoSided;   // the shell is one-sided: the sun must not shine through the hill
+                child.AddComponent<MeshCollider>().sharedMesh = piece.Mesh;
+                child.AddComponent<CaveShellPaint>();
+            }
+            if (water != null) WriteWater(root, water, meshFolder, layer);
+            AssetDatabase.SaveAssets();
+            EditorSceneManager.MarkSceneDirty(scene);
+            if (!EditorSceneManager.SaveScene(scene, path)) throw new IOException($"The scene {path} could not be saved.");
+            return root;
+        }
+
+        // The stream and lake, drawn by the water shader like a tile's: one mesh, with its depth map in a variant of the base water
+        // material, all in one asset.
+        private static void WriteWater(GameObject root, CaveWater water, string meshFolder, int layer)
+        {
+            var baseMaterial = AssetDatabase.LoadAssetAtPath<Material>(TerrainTileWaterApply.BASE_MATERIAL_PATH);
+            var (mesh, depth) = water.Surface(WATER_NAME);
+            if (baseMaterial == null || mesh == null) return;
+            var material = new Material(baseMaterial) { name = WATER_NAME, parent = baseMaterial };
+            material.RevertAllPropertyOverrides();
+            material.SetTexture("_DepthMap", depth);
+            var path = $"{meshFolder}/{WATER_NAME}.asset";
+            AssetDatabase.CreateAsset(mesh, path);
+            AssetDatabase.AddObjectToAsset(depth, path);
+            AssetDatabase.AddObjectToAsset(material, path);
+            var child = new GameObject(WATER_NAME) { layer = layer };
+            child.transform.SetParent(root.transform, false);
+            child.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = child.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = true;
+            renderer.lightProbeUsage = LightProbeUsage.Off;
+        }
+
+        // The terrain cells, 1 m each, where the cave's open air reaches HOLE_DEPTH under the ground.
+        private static List<Vector2Int> Holes(CaveField field, WaterGround ground, CaveMouth shape)
+        {
+            var cells = new List<Vector2Int>();
+            var region = shape.Region;
+            for (var z = Mathf.FloorToInt(region.yMin); z < Mathf.CeilToInt(region.yMax); z++)
+                for (var x = Mathf.FloorToInt(region.xMin); x < Mathf.CeilToInt(region.xMax); x++)
+                    if (ground.Height(x + 0.5f, z + 0.5f, out var height) && field.Sample(new Vector3(x + 0.5f, height - HOLE_DEPTH, z + 0.5f)) < 0f)
+                        cells.Add(new Vector2Int(x, z));
+            return cells;
+        }
+
+        // The layer the terrain is exported on, so the player's ground checks find the cave floor.
+        private static int GroundLayer()
+        {
+            var guids = AssetDatabase.FindAssets("t:GameConfiguration");
+            var configuration = guids.Length > 0 ? AssetDatabase.LoadAssetAtPath<GameConfiguration>(AssetDatabase.GUIDToAssetPath(guids[0])) : null;
+            var name = configuration != null && !string.IsNullOrWhiteSpace(configuration.GroundDetectionMaskName) ? configuration.GroundDetectionMaskName : TerrainChunkExport.TERRAIN_OBJECT_NAME;
+            var layer = LayerMask.NameToLayer(name);
+            return layer >= 0 ? layer : 0;
+        }
+
+        // Builds a NavMesh over the shell's colliders with the game's own agent (the server's), and looks for a whole path from
+        // just inside the mouth to the floor of every chamber and every passage section.
+        private static void CheckWalk(Cave cave, GameObject root, Vector3 start, Vector3 inside, Report report)
+        {
+            var sources = new List<NavMeshBuildSource>();
+            NavMeshBuilder.CollectSources(root.transform, ~0, NavMeshCollectGeometry.PhysicsColliders, 0, new List<NavMeshBuildMarkup>(), sources);
+            var settings = NavMesh.GetSettingsByID(0);
+            if (settings.agentTypeID < 0)
+            {
+                report.Failure = "The project has no NavMesh agent type, so the walk could not be checked.";
+                return;
+            }
+            var data = NavMeshBuilder.BuildNavMeshData(settings, sources, cave.Extent(), Vector3.zero, Quaternion.identity);
+            if (data == null)
+            {
+                report.Failure = "Unity could not build a NavMesh over the shell.";
+                return;
+            }
+            var instance = NavMesh.AddNavMeshData(data);
+            try
+            {
+                var filter = new NavMeshQueryFilter { agentTypeID = settings.agentTypeID, areaMask = NavMesh.AllAreas };
+                if (!NavMesh.SamplePosition(start + Vector3.up, out var from, SAMPLE_REACH, filter))
+                {
+                    if (!NavMesh.SamplePosition(inside + Vector3.up, out from, SAMPLE_REACH, filter))
+                    {
+                        report.Failure = "There is no walkable floor at the mouth.";
+                        return;
+                    }
+                    report.Notes.Add("The ground just outside the mouth is too steep to stand on, so the walk was checked from just inside.");
+                }
+                var path = new NavMeshPath();
+                void Check(string name, Vector3 floor)
+                {
+                    if (NavMesh.SamplePosition(floor + Vector3.up, out var to, SAMPLE_REACH, filter)
+                        && NavMesh.CalculatePath(from.position, to.position, filter, path) && path.status == NavMeshPathStatus.PathComplete) return;
+                    report.Unreachable.Add((name, floor));
+                }
+                for (var i = 0; i < cave.Chambers.Count; i++) Check($"Chamber {i + 1}", cave.Chambers[i].Floor);
+                for (var i = 0; i < cave.Passages.Count; i++)
+                {
+                    var sections = cave.Passages[i].Sections;
+                    for (var j = 0; j < sections.Count; j++)
+                    {
+                        var floor = sections[j].Floor;
+                        if (cave.Chambers.Exists(chamber => CaveShape.Chamber(chamber, floor + Vector3.up) < 0f)) continue;   // in a chamber's open air: the chamber is checked
+                        Check($"Passage {i + 1}, section {j + 1}", floor);
+                    }
+                }
+            }
+            finally
+            {
+                NavMesh.RemoveNavMeshData(instance);
+                Object.DestroyImmediate(data);
+            }
+        }
+    }
+}

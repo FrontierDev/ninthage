@@ -4,6 +4,8 @@ Shader "Ninth Age/Cliff Array"
     // (RockSurface.hlsl), in the local rock and at the scale of a cliff; flatter faces (ledge tops, the rim) are painted
     // exactly like the terrain, from the same globals and the tile's property block (TerrainTilePaint binds it on the mesh
     // renderer too). Positions and normals come from the mesh.
+    // Cave shells (CaveBake) are drawn by the same shader: they carry texture coordinates, which cliff shells don't. There every
+    // face is the local rock, daylight fades in from the mouth, and floors worn by feet are darker and smoother.
     Properties
     {
         // The studio's pictures of broken stone (Assets/Generated/Rocks/tex_rock_relief_1.asset).
@@ -83,11 +85,16 @@ Shader "Ninth Age/Cliff Array"
             #define NA_CLIFF_ROCK_RAGGED 0.12    // noise on the normal's y where painting turns to rock, so that line is broken
             #define NA_CLIFF_FOOT_REACH 3.0      // metres out from the face where the foot's ground material is read
             #define NA_CLIFF_GROUND_IN 2.0       // metres back into the hill where the ground under a place is read as well
+            #define NA_CAVE_AMBIENT 0.04         // the share of the sky's light that is left deep in a cave
+            #define NA_CAVE_WORN_SHADE 0.78      // how dark the rock is where it is worn by feet
+            #define NA_CAVE_WORN_SMOOTHNESS 0.42 // how smooth it is there
+            #define NA_CAVE_WORN_FLAT 0.7        // how much of the rock's relief feet have worn away
 
             // What RockSurface needs to draw the cliff at this pixel: the local rock's Rock face material from the tile's ID
             // map, and the strongest ground material a little way out from the face (on flat tops, the one at the place itself).
-            // rock is NA_RULE_MISSING where the tile has no ID map.
-            NARock NACliffRock(float3 positionWS, float3 n)
+            // rock is NA_RULE_MISSING where the tile has no ID map. In a cave there is no ground material: the terrain's paint
+            // belongs to the land far above.
+            NARock NACliffRock(float3 positionWS, float3 n, bool cave)
             {
                 float3 absolutePosition = positionWS + _NAWorldOffset.xyz;
                 NARock r;
@@ -95,7 +102,7 @@ Shader "Ninth Age/Cliff Array"
                 r.normalWS = n;
                 r.baked = float4(1.0, 0.5, 0.5, NA_CLIFF_ROCK_GRAIN);   // open to the sky, no edge, height unused, grain
                 r.picture = NA_CLIFF_ROCK_PICTURE;
-                r.overgrown = NA_CLIFF_OVERGROWN;
+                r.overgrown = cave ? 0.0 : NA_CLIFF_OVERGROWN;
                 r.rock = NA_RULE_MISSING;
                 r.ground = NA_RULE_MISSING;
                 [branch]
@@ -107,7 +114,7 @@ Shader "Ninth Age/Cliff Array"
                 float reach = length(n.xz);
                 float2 foot = reach >= 0.2 ? n.xz / reach * NA_CLIFF_FOOT_REACH : float2(0.0, 0.0);
                 [branch]
-                if (_NATileControlParams.w > 0.0) r.ground = NAControlLookup(absolutePosition.xz + foot).materials[0];
+                if (_NATileControlParams.w > 0.0 && !cave) r.ground = NAControlLookup(absolutePosition.xz + foot).materials[0];
                 return r;
             }
 
@@ -154,9 +161,14 @@ Shader "Ninth Age/Cliff Array"
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
+                // A cave shell carries x = daylight (1 at the mouth, 0 deep in) and y = 1 + wear by feet; a cliff shell has none.
+                bool cave = input.uv.y >= 0.5;
+                float daylight = cave ? saturate(input.uv.x) : 1.0;
+                float worn = cave ? saturate(input.uv.y - 1.0) : 0.0;
+
                 // Both surfaces are worked out for every pixel: each takes screen-space derivatives, which a branch would break.
                 float3 cliffNormal = normalize(input.normalWS);
-                NARock rock = NACliffRock(input.positionWS, cliffNormal);
+                NARock rock = NACliffRock(input.positionWS, cliffNormal, cave);
                 bool found = rock.rock != NA_RULE_MISSING;
                 if (!found) rock.rock = 0u;   // only so that the reads below stay in range; its share is 0
 
@@ -167,17 +179,23 @@ Shader "Ninth Age/Cliff Array"
                 // the ledges the terrain itself has, and it is what the terrain shader keys its own beds on.
                 float3 absolutePosition = input.positionWS + _NAWorldOffset.xyz;
                 float ragged = NA_CLIFF_ROCK_RAGGED * 2.0 * (NARuleValueNoise(absolutePosition.xz / 2.3 + absolutePosition.y * 0.37, 1711u) - 0.5);
-                float share = found ? 1.0 - smoothstep(NA_CLIFF_ROCK_FULL_COS, NA_CLIFF_ROCK_NONE_COS,
-                    NACliffGroundUp(input.positionWS.xz, cliffNormal) + ragged) : 0.0;
+                float share = found ? (cave ? 1.0 : 1.0 - smoothstep(NA_CLIFF_ROCK_FULL_COS, NA_CLIFF_ROCK_NONE_COS,
+                    NACliffGroundUp(input.positionWS.xz, cliffNormal) + ragged)) : 0.0;
 
                 // The painting is told the same, so that where it shows through it wears the rock the rock path draws.
                 NATerrainArraySurface surface = NASampleArraySurface(input.positionWS, cliffNormal, true, float2(0.0, 0.0), share);
-                NATerrainArraySurface stone = NARockSurfaceOn(rock, _MainLightPosition.xyz, NACliffFootY(input.positionWS, cliffNormal));
+                float footY = cave ? input.positionWS.y - 1000.0 : NACliffFootY(input.positionWS, cliffNormal);   // no soil climbs a cave wall
+                NATerrainArraySurface stone = NARockSurfaceOn(rock, _MainLightPosition.xyz, footY);
                 surface.albedo = (half3)lerp((float3)surface.albedo, (float3)stone.albedo, share);
                 surface.normalWS = (half3)normalize(lerp((float3)surface.normalWS, (float3)stone.normalWS, share));
                 surface.metallic = (half)lerp((float)surface.metallic, (float)stone.metallic, share);
                 surface.smoothness = (half)lerp((float)surface.smoothness, (float)stone.smoothness, share);
                 surface.occlusion = (half)lerp((float)surface.occlusion, (float)stone.occlusion, share);
+
+                // Feet wear a cave's floor darker, smoother and flatter along its paths.
+                surface.albedo = (half3)((float3)surface.albedo * lerp(1.0, NA_CAVE_WORN_SHADE, worn));
+                surface.normalWS = (half3)normalize(lerp((float3)surface.normalWS, cliffNormal, worn * NA_CAVE_WORN_FLAT));
+                surface.smoothness = (half)lerp((float)surface.smoothness, NA_CAVE_WORN_SMOOTHNESS, worn);
 
                 InputData inputData;
                 InitializeInputData(input, half3(0.0h, 0.0h, 1.0h), inputData);
@@ -191,17 +209,31 @@ Shader "Ninth Age/Cliff Array"
             #endif
 
                 InitializeBakedGIData(input, inputData);
-                // Rain darkens and glosses the rock; under the low cloud the sky light is the deck's.
+                // Rain darkens and glosses the rock; under the low cloud the sky light is the deck's. Neither reaches far into a cave,
+                // where only a little of the sky's light is left.
                 float4 wet = NAWeatherWet(input.positionWS, inputData.normalWS, 0.5, surface.albedo, surface.smoothness);
-                surface.albedo = (half3)wet.rgb;
-                surface.smoothness = (half)wet.a;
-                inputData.bakedGI *= (half)NAWeatherSkyLightScale(input.positionWS);
+                surface.albedo = (half3)lerp((float3)surface.albedo, wet.rgb, daylight);
+                surface.smoothness = (half)lerp((float)surface.smoothness, wet.a, daylight);
+                inputData.bakedGI *= (half)(NAWeatherSkyLightScale(input.positionWS) * lerp(NA_CAVE_AMBIENT, 1.0, daylight));
 
                 half4 colour = UniversalFragmentPBR(
                     inputData, surface.albedo, surface.metallic,
                     half3(0.0h, 0.0h, 0.0h), surface.smoothness,
                     surface.occlusion, half3(0.0h, 0.0h, 0.0h),
                     1.0h);
+
+                // The sun does not reach deep into a cave, but its shadows end at 50 m: take its light back off by hand, as far as the
+                // daylight has faded. Lamps and torches (additional lights) are left alone.
+                [branch]
+                if (daylight < 1.0)
+                {
+                    BRDFData brdf;
+                    half alpha = 1.0h;
+                    InitializeBRDFData(surface.albedo, surface.metallic, half3(0.0h, 0.0h, 0.0h), surface.smoothness, alpha, brdf);
+                    Light sun = GetMainLight(inputData.shadowCoord, inputData.positionWS, inputData.shadowMask);
+                    half3 direct = LightingPhysicallyBased(brdf, sun, inputData.normalWS, inputData.viewDirectionWS);
+                    colour.rgb = max(colour.rgb - direct * (half)(1.0 - daylight), half3(0.0h, 0.0h, 0.0h));
+                }
 
                 colour.rgb = MixFog(colour.rgb, inputData.fogCoord);
                 outColor = half4(colour.rgb, 1.0h);
