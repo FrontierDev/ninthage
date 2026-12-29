@@ -29,9 +29,11 @@ namespace Game.Editor.WorldEditorV2.Data
         /// The shell, in pieces of <paramref name="square"/> metres. <paramref name="paint"/> gives each vertex its first texture
         /// coordinate from its world position and normal (the shader reads it as daylight and wear). <paramref name="keep"/>, if
         /// given, says from a quad's four corners whether it is part of the shell (the mouth leaves out what lies on the land).
+        /// <paramref name="move"/>, if given, moves each vertex before the quads are made (the channel's grid tucks its edges under
+        /// the coarser shell).
         /// </summary>
         internal static List<Piece> Build(CaveField field, float square, Func<Vector3, Vector3, Vector2> paint, string name,
-            Func<Vector3, Vector3, Vector3, Vector3, bool> keep = null)
+            Func<Vector3, Vector3, Vector3, Vector3, bool> keep = null, Func<Vector3, Vector3> move = null)
         {
             int cx = field.X - 1, cy = field.Y - 1, cz = field.Z - 1;
             var cellVertex = new int[cx * cy * cz];
@@ -68,6 +70,9 @@ namespace Game.Editor.WorldEditorV2.Data
                         cellVertex[(z * cy + y) * cx + x] = positions.Count;
                         positions.Add(field.At(x, y, z) + sum / crossings * field.Cell);
                     }
+
+            if (move != null)
+                for (var i = 0; i < positions.Count; i++) positions[i] = move(positions[i]);
 
             // One quad for every grid edge the surface crosses, joining the four cells round it, turned to face the open air.
             var quads = new List<int>();

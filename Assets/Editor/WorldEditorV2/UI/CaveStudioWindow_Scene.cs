@@ -43,7 +43,10 @@ namespace Game.Editor.WorldEditorV2.UI
             if (!_showShell || Open == null || Open.Chambers.Count + Open.Passages.Count == 0) return;
             _ground ??= WaterGround.Open();
             var field = CaveField.Build(Open, PREVIEW_CELL, _ground);
-            foreach (var piece in CaveMesher.Build(field, 4096f, (place, normal) => Vector2.zero, "CavePreview"))
+            // The land's surface is open air in the field; leave its skin out, so only the cave is drawn.
+            bool OnLand(Vector3 p) => _ground != null && _ground.Height(p.x, p.z, out var height) && p.y > height - PREVIEW_CELL * 0.5f;
+            bool Cave(Vector3 a, Vector3 b, Vector3 c, Vector3 d) => !(OnLand(a) && OnLand(b) && OnLand(c) && OnLand(d));
+            foreach (var piece in CaveMesher.Build(field, 4096f, (place, normal) => Vector2.zero, "CavePreview", Cave))
             {
                 piece.Mesh.hideFlags = HideFlags.HideAndDontSave;
                 _preview.Add(piece.Mesh);

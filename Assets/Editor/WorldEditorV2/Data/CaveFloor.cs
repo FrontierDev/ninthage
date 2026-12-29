@@ -21,8 +21,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal IReadOnlyList<int> Links(int point) => _links[point];
 
-        /// <summary>The floor graph of a field.</summary>
-        internal static CaveFloor Build(CaveField field)
+        /// <summary>The floor graph of a field, leaving out the places <paramref name="skip"/> says are not the cave's (the land).</summary>
+        internal static CaveFloor Build(CaveField field, Func<Vector3, bool> skip = null)
         {
             var floor = new CaveFloor();
             var columns = new List<int>[field.X * field.Z];
@@ -36,7 +36,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         while (top < field.Y && field.Values[field.Index(x, top, z)] < 0f) top++;
                         var place = field.At(x, y - 1, z) + Vector3.up * (field.Cell * below / (below - here));
                         var headroom = field.At(x, top, z).y - place.y;
-                        if (headroom < HEADROOM) continue;
+                        if (headroom < HEADROOM || (skip != null && skip(place))) continue;
                         columns[z * field.X + x] ??= new List<int>();
                         columns[z * field.X + x].Add(floor.Points.Count);
                         floor.Points.Add(place);

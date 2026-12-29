@@ -50,6 +50,40 @@ namespace Game.Editor.WorldEditorV2.Data
             Apply(now, true);
         }
 
+        /// <summary>
+        /// Forgets a cave's holes and fills their cells in again in every terrain tile, open or not, keeping the cells other caves
+        /// still cut. A cell a tile's cliffs cut is cut again at the tile's next export.
+        /// </summary>
+        internal static void Remove(int id)
+        {
+            var cells = Read(id);
+            if (File.Exists(PathOf(id))) File.Delete(PathOf(id));
+            const int chunk = TerrainChunkExport.CHUNK_METRES, half = chunk / 2;
+            var byTile = new Dictionary<Vector2Int, List<Vector2Int>>();
+            foreach (var cell in cells)
+            {
+                var tile = new Vector2Int(Mathf.FloorToInt((cell.x + half) / (float)chunk), Mathf.FloorToInt((cell.y + half) / (float)chunk));
+                if (!byTile.TryGetValue(tile, out var inTile)) byTile[tile] = inTile = new List<Vector2Int>();
+                inTile.Add(cell);
+            }
+            foreach (var (tile, inTile) in byTile)
+            {
+                var data = AssetDatabase.LoadAssetAtPath<TerrainData>(TerrainChunkExport.DataPath(tile.x, tile.y));
+                if (data == null || data.holesResolution != SIDE) continue;
+                int originX = tile.x * chunk - half, originZ = tile.y * chunk - half;
+                var solid = data.GetHoles(0, 0, SIDE, SIDE);
+                foreach (var cell in inTile)
+                {
+                    int j = cell.x - originX, k = cell.y - originZ;
+                    if (j >= 0 && k >= 0 && j < SIDE && k < SIDE) solid[k, j] = true;
+                }
+                Cut(solid, originX, originZ);
+                data.SetHoles(0, 0, solid);
+                EditorUtility.SetDirty(data);
+                AssetDatabase.SaveAssetIfDirty(data);
+            }
+        }
+
         /// <summary>Cuts every cave's holes into a tile's solid map (row = Z, column = X; true = solid), whose corner is at originX, originZ.</summary>
         internal static void Cut(bool[,] solid, int originX, int originZ)
         {

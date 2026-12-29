@@ -53,6 +53,48 @@ namespace Game.Editor.WorldEditorV2.Data
             return notes;
         }
 
+        /// <summary>
+        /// Takes back the road and river the cave gave the land, each only while it is still as the cave made it, with the two nodes
+        /// it was given. One that has been carried on since is the Roads or Water tab's now, and stays. Returns what it did, one
+        /// sentence each.
+        /// </summary>
+        internal static List<string> Remove(Cave cave)
+        {
+            var notes = new List<string>();
+            try
+            {
+                if (cave.HandoffRoad > 0)
+                {
+                    var document = RoadStore.Open();
+                    var road = document.Find(cave.HandoffRoad);
+                    if (road != null && road.Nodes.Count > 2) notes.Add($"Left road {road.ID} in place: it has been carried on.");
+                    else if (road != null)
+                    {
+                        document.Remove(road);
+                        RoadStore.Save(document);
+                        notes.Add($"Removed road {road.ID}, which the cave made.");
+                    }
+                }
+                if (cave.HandoffRiver > 0 && WaterStore.Exists())
+                {
+                    var document = WaterStore.Open();
+                    var river = document.Find(cave.HandoffRiver);
+                    if (river != null && river.Nodes.Count > 2) notes.Add($"Left river {river.ID} in place: it has been carried on.");
+                    else if (river != null)
+                    {
+                        document.Remove(river.ID);
+                        WaterStore.Save(document);
+                        notes.Add($"Removed river {river.ID}, which the cave made.");
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException || exception is InvalidDataException || exception is InvalidOperationException || exception is ArgumentException)
+            {
+                notes.Add($"The road or river the cave made could not be taken back: {exception.Message}");
+            }
+            return notes;
+        }
+
         private static void JoinRoad(Cave cave, CaveMouth mouth, List<string> notes)
         {
             var document = RoadStore.Open();

@@ -33,6 +33,10 @@ namespace Game.Editor.WorldEditorV2.Data
         private const string WATER_NAME = "Water";
         private const float HOLE_DEPTH = 0.3f;          // metres under the ground the cave's air must reach for the terrain to be cut
         private const float LAND_PAINT = 0.5f;          // shell within this of the ground, at the mouth, is painted like the land
+        private const float CHANNEL_TOP = 1.9f;         // metres over the floor beside the stream that the channel's finer shell reaches
+        private const float TUCK = 0.04f;               // metres the finer shell lies inside the rock where the coarse one also is
+        private const float COARSE_GAP = 1.1f;          // metres inside the finer shell's edge that the coarse shell is left out: a little over
+                                                        // the reach of one of its quads from its middle, so the two always overlap
 
         /// <summary>What a bake did and found.</summary>
         internal sealed class Report
@@ -54,6 +58,25 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         internal static string ScenePath(Cave cave) => $"{SCENE_FOLDER}/{cave.SceneName}.unity";
+
+        /// <summary>
+        /// Takes a cave's bake away: its scene and everything in it, its meshes and water, the holes it cut in the terrain, and the
+        /// road and river it gave the land while they are still as it made them. Throws <see cref="InvalidOperationException"/>
+        /// before removing anything when its scene is open and cannot be closed. Returns what it did, one sentence each.
+        /// </summary>
+        internal static List<string> Remove(Cave cave)
+        {
+            var path = ScenePath(cave);
+            var scene = SceneManager.GetSceneByPath(path);
+            if (scene.IsValid() && scene.isLoaded && !EditorSceneManager.CloseScene(scene, true))
+                throw new InvalidOperationException($"The scene {path} is open and cannot be closed.");
+            var notes = new List<string>();
+            if (AssetDatabase.DeleteAsset(path)) notes.Add($"Deleted the scene {path}.");
+            if (AssetDatabase.DeleteAsset($"{MESH_FOLDER}/{cave.SceneName}")) notes.Add("Deleted its meshes and water.");
+            CaveHoles.Remove(cave.ID);
+            notes.AddRange(CaveHandoff.Remove(cave));
+            return notes;
+        }
 
         /// <summary>Bakes the cave, saves its scene, leaves the scene open in the Editor and checks the walk from the mouth.</summary>
         internal static Report Bake(Cave cave)
@@ -80,7 +103,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 report.Shallow = field.Shallow;
                 EditorUtility.DisplayProgressBar("Bake cave", "Laying the stream and the paths", 0.25f);
                 var start = shape != null ? shape.Inside : mouth.Floor - outward * MOUTH_INSET;
-                var floor = CaveFloor.Build(field);
+                bool OnLand(Vector3 p) => ground != null && ground.Height(p.x, p.z, out var height) && p.y > height - CaveMouth.RIM;
+                var floor = CaveFloor.Build(field, p => OnLand(p) && (shape == null || !shape.InRegion(p)));   // the land is not the cave's floor
                 var water = CaveWater.Plan(cave, floor, shape, out var problem);
                 if (water != null)
                 {
@@ -93,12 +117,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (paths != null) report.Paths = paths.Points.Count * CELL;
                 else if (cave.Paths) report.Notes.Add("No path could be laid from the mouth.");
                 EditorUtility.DisplayProgressBar("Bake cave", "Building the shell", 0.4f);
-                bool OnLand(Vector3 p) => ground.Height(p.x, p.z, out var height) && p.y > height - CaveMouth.RIM;
                 bool Keep(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
                 {
-                    if (shape == null) return true;
                     var middle = (a + b + c + d) * 0.25f;
-                    if (!shape.InRegion(middle) || !OnLand(a) || !OnLand(b) || !OnLand(c) || !OnLand(d)) return true;
+                    if (water != null && water.Near(middle, out var aside, out var level) && aside < CaveWater.BAND - COARSE_GAP && middle.y < level + CHANNEL_TOP - COARSE_GAP)
+                        return false;   // the channel's finer shell is here
+                    if (!OnLand(a) || !OnLand(b) || !OnLand(c) || !OnLand(d)) return true;
+                    if (shape == null || !shape.InRegion(middle)) return false;   // the land's own skin: the terrain is there
+                    if (shape.CragRock(middle) < 1.5f) return true;                // the crag
                     ground.Height(middle.x, middle.z, out var height);
                     return shape.BeyondEdge(middle, height) <= CaveMouth.SKIRT;   // the skirt round the hole; the rest is the terrain's
                 }
@@ -109,6 +135,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     return Paint(place, normal, mouth.Floor, paths);
                 }
                 var pieces = CaveMesher.Build(field, PIECE, PaintAt, cave.SceneName, Keep);
+                if (water != null) pieces.AddRange(Channel(cave, field, water, PaintAt));
                 EditorUtility.DisplayProgressBar("Bake cave", "Writing the scene", 0.7f);
                 var root = WriteScene(cave, pieces, water);
                 foreach (var piece in pieces) report.Triangles += (int)(piece.Mesh.GetIndexCount(0) / 3);
@@ -138,6 +165,31 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var t = Mathf.Clamp01(((place - mouth).magnitude - DAYLIGHT_FULL) / (DAYLIGHT_GONE - DAYLIGHT_FULL));
             return new Vector2(1f - t * t * (3f - 2f * t), 1f + (paths != null ? paths.Worn(place, normal) : 0f));
+        }
+
+        // The stream's channel, meshed from the finer grid within BAND of its course and up to CHANNEL_TOP over the floor beside it.
+        // The coarse shell leaves out COARSE_GAP less than that, so the two overlap. The finer shell is tucked TUCK into the rock
+        // everywhere but in the channel itself, so where both are, the coarse one is the one seen and no seam shows.
+        private static List<CaveMesher.Piece> Channel(Cave cave, CaveField coarse, CaveWater water, Func<Vector3, Vector3, Vector2> paint)
+        {
+            var fine = water.Channel(coarse, (uint)cave.Seed * 3266489917u + 29u);
+            bool Keep(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+            {
+                var middle = (a + b + c + d) * 0.25f;
+                return water.Near(middle, out var aside, out var level) && aside < CaveWater.BAND && middle.y < level + CHANNEL_TOP;
+            }
+            Vector3 Tuck(Vector3 place)
+            {
+                if (!water.Near(place, out var aside, out var level)) return place;
+                var overlap = Mathf.Max(Mathf.Clamp01((aside - CaveWater.OPEN) / 0.3f), Mathf.Clamp01((place.y - (level + 0.1f)) / 0.3f));
+                if (overlap <= 0f) return place;
+                var e = fine.Cell * 0.5f;
+                var rock = new Vector3(fine.Sample(place + Vector3.right * e) - fine.Sample(place - Vector3.right * e),
+                    fine.Sample(place + Vector3.up * e) - fine.Sample(place - Vector3.up * e),
+                    fine.Sample(place + Vector3.forward * e) - fine.Sample(place - Vector3.forward * e));
+                return rock.sqrMagnitude > 1e-8f ? place + rock.normalized * (TUCK * overlap) : place;
+            }
+            return CaveMesher.Build(fine, PIECE, paint, $"{cave.SceneName}_Channel", Keep, Tuck);
         }
 
         // Replaces the shell in the cave's scene, opening or making the scene first, and saves it. Returns the scene's root.
@@ -170,7 +222,7 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var piece in pieces)
             {
                 AssetDatabase.CreateAsset(piece.Mesh, $"{meshFolder}/{piece.Mesh.name}.asset");
-                var child = new GameObject($"Shell_{piece.Square.x}_{piece.Square.y}") { layer = layer };
+                var child = new GameObject(piece.Mesh.name) { layer = layer };
                 child.transform.SetParent(root.transform, false);
                 child.AddComponent<MeshFilter>().sharedMesh = piece.Mesh;
                 var renderer = child.AddComponent<MeshRenderer>();

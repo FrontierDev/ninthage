@@ -76,6 +76,11 @@ namespace Game.Editor.WorldEditorV2.Data
         public float PathWidth = 2.4f;
         /// <summary>0..0.8: how far the walls of the cut in front of the mouth lean back, in metres out for each metre up.</summary>
         public float MouthLean = 0.35f;
+        /// <summary>
+        /// 0..<see cref="CaveDocument.MOST_CRAG"/>: the most metres a crag of the local rock may rise out of the land round the
+        /// mouth to carry the rock over the opening. 0 for none: then the approach is sunk until the ground alone is high enough.
+        /// </summary>
+        public float MouthCrag = 8f;
         /// <summary>The surface road the cave handed its path to at the mouth, or 0 for none yet.</summary>
         public int HandoffRoad;
         /// <summary>The surface river the cave handed its stream to at the mouth, or 0 for none yet.</summary>
@@ -146,6 +151,8 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>The steepest a passage's floor may climb between two sections, as a fraction (0.5 is about 27 degrees).</summary>
         internal const float MAX_GRADE = 0.5f;
         internal const float ROUGHNESS = 1.8f;
+        /// <summary>The tallest crag a mouth may raise out of the land, in metres.</summary>
+        internal const float MOST_CRAG = 14f;
         /// <summary>Stands for the mouth in <see cref="Cave.StreamFrom"/> and <see cref="Cave.StreamTo"/>.</summary>
         internal const int MOUTH = -2;
 

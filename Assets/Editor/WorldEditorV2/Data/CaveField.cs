@@ -6,13 +6,13 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>
     /// A cave's shape sampled on a grid: negative in the open air, positive in the rock, in about metres. Chambers and passages are
     /// joined with rounded creases, walls and roofs get noise that floors do not, and the rock is kept whole under the ground, but
-    /// for the mouth: there the approach is cut open to the sky, and the land's surface is open air.
+    /// for the mouth: there the approach is cut open to the sky, and a crag may rise out of the land. Above the ground is open air.
     /// </summary>
     internal sealed class CaveField
     {
         internal const float COVER = 6f;            // metres of rock kept between the roof and the ground above
         private const float JOIN = 3f;              // metres of the rounded crease where chambers and passages meet
-        private const float ROCK = 50f;             // the value of solid rock far from any opening
+        internal const float ROCK = 50f;            // the value of solid rock far from any opening
         private const float NOISE_BROAD = 14f;      // metres across the broad bumps of the walls
         private const float NOISE_FINE = 5f;        // metres across the small ones
         private const float FINE_SHARE = 0.33f;     // how strong the small bumps are beside the broad ones
@@ -125,8 +125,10 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < Values.Length; i++) Values[i] += push[i];
         }
 
-        // Nothing opens above the ground; away from the entrance passage, the roof stays COVER metres under it. Over the mouth's
-        // region it is the other way: everything above the ground is open air, with the approach cut down into it.
+        // Nothing of the cave opens above the ground, and away from the entrance passage the roof stays COVER metres under it. The
+        // land's surface itself is open air (SKIN under the ground), everywhere: the bake leaves that skin out of the shell but
+        // round the mouth, so no wall of rock stands where one kind of column meets another. Over the mouth's region the approach
+        // is cut down into the rock, and the crag, if any, rises out of the land.
         private void Cover(Cave cave, WaterGround ground, CaveMouth mouth)
         {
             var entrance = cave.Entrance >= 0 && cave.Entrance < cave.Passages.Count ? cave.Passages[cave.Entrance] : null;
@@ -137,11 +139,17 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (!ground.Height(column.x, column.z, out var height)) continue;
                     if (mouth != null && mouth.InRegion(column))
                     {
+                        // Under the crag's walls the land's skin goes deeper, so their foot reaches well under the terrain.
+                        var near = Mathf.Clamp01(mouth.CragRock(new Vector3(column.x, height, column.z)) / 3f);
+                        var skin = Mathf.Lerp(CaveMouth.CRAG_SKIN, CaveMouth.SKIN, near);
                         for (var y = 0; y < Y; y++)
                         {
                             var i = Index(x, y, z);
                             var place = At(x, y, z);
-                            Values[i] = Mathf.Min(Values[i], Mathf.Min(height - CaveMouth.SKIN - place.y, mouth.Cut(place)));
+                            var crag = -mouth.CragRock(place);                         // above 0 in the crag's rock
+                            var land = Mathf.Max(height - skin - place.y, crag);
+                            var cut = Mathf.Max(mouth.Cut(place, height), crag);       // the cut never takes the brow
+                            Values[i] = Mathf.Min(Values[i], Mathf.Min(land, cut));
                         }
                         continue;
                     }
@@ -150,16 +158,34 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         var i = Index(x, y, z);
                         var place = At(x, y, z);
-                        var closed = Mathf.Max(Values[i], place.y - height);   // never open to the sky here
+                        var closed = Mathf.Max(Values[i], place.y - height);   // the cave never opens to the sky here
                         if (place.y > height - COVER && Values[i] < 0f && (entrance == null || CaveShape.Passage(entrance, place) > ENTRANCE_KEEP))
                         {
                             closed = Mathf.Max(closed, place.y - (height - COVER));
                             shallow = true;
                         }
-                        Values[i] = closed;
+                        Values[i] = Mathf.Min(closed, height - CaveMouth.SKIN - place.y);
                     }
                     if (shallow) Shallow++;
                 }
+        }
+
+        /// <summary>
+        /// An empty grid, all rock, over a box: for finer detail in part of a cave (the stream's channel), filled in by the caller
+        /// from a coarser field.
+        /// </summary>
+        internal static CaveField Empty(Vector3 low, Vector3 high, float cell)
+        {
+            var origin = new Vector3(Mathf.Floor(low.x / cell), Mathf.Floor(low.y / cell), Mathf.Floor(low.z / cell)) * cell;
+            var size = high - origin;
+            return new CaveField(origin, cell, Mathf.CeilToInt(size.x / cell) + 2, Mathf.CeilToInt(size.y / cell) + 2, Mathf.CeilToInt(size.z / cell) + 2);
+        }
+
+        /// <summary>The cell nearest a place, clamped to the grid.</summary>
+        internal Vector3Int CellOf(Vector3 place)
+        {
+            var p = (place - Origin) / Cell;
+            return new Vector3Int(Mathf.Clamp(Mathf.RoundToInt(p.x), 0, X - 1), Mathf.Clamp(Mathf.RoundToInt(p.y), 0, Y - 1), Mathf.Clamp(Mathf.RoundToInt(p.z), 0, Z - 1));
         }
 
         /// <summary>The field at a place, blended from the eight samples round it; rock outside the grid.</summary>

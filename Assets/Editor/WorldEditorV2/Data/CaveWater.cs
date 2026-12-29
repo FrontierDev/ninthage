@@ -5,33 +5,45 @@ using UnityEngine.Rendering;
 namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>
-    /// A cave's stream, as the surface rivers are made: it finds its way down the floor from where it rises to where it ends, its
-    /// level only ever falls, and it cuts its own bed into the rock with banks a player can walk up. It ends in a lake. Falls are
-    /// where the level drops steeply. The water is a mesh for the Ninth Age/Water shader, like a tile's rivers and lakes.
+    /// A cave's stream, as the surface rivers are made: it finds its way down the floor from where it rises to where it ends, and its
+    /// level only ever falls. Like an upland brook it is carved down into the floor: a channel with upright rock edges a little
+    /// above the water and a bed that is deepest in the middle, cut finer than the rest of the cave (<see cref="Channel"/>), so a
+    /// player wades across and steps out. Where the way climbs, the floor round it is first cut down to the stream's level, with
+    /// banks that can be walked up. It ends in a lake. Falls are where the level drops steeply. The water is a mesh for the Ninth
+    /// Age/Water shader, like a tile's rivers and lakes.
     /// </summary>
     internal sealed class CaveWater
     {
-        internal const float DEPTH = 0.5f;          // metres of water in the bed: a player wades across
-        private const float BED_HALF = 0.9f;        // half the width of the bed's flat bottom
-        private const float BANK_SLOPE = 0.45f;     // rise over run of the banks, so they can be walked up (24 degrees)
-        private const float BANK_REACH = 2.8f;      // metres beyond the bed's bottom that the banks are cut
-        private const float OVER = 1f;              // metres above the old floor that the cut reaches, so it opens into the passage
+        internal const float DEPTH = 0.5f;          // metres of water in the middle of the channel: a player wades across
+        internal const float CHANNEL_CELL = 0.5f;   // metres between the samples of the channel's finer grid
+        internal const float BAND = 3.6f;           // metres from the middle that the finer grid's shell reaches
+        internal const float OPEN = 1.6f;           // metres from the middle within which the channel is open, at the most
+        private const float SUNK = 0.3f;            // metres the water lies under the floor beside it: the channel's edge
+        private const float EDGE_DEPTH = 0.2f;      // metres of water at the channel's sides
+        private const float HALF = 1.1f;            // half the channel's width at the water
+        private const float LEAN = 0.25f;           // how far its edges lean back, in metres out for each metre up
+        private const float MEANDER = 0.25f;        // metres its edges wander in and out
+        private const float BANK_SLOPE = 0.45f;     // rise over run of the banks where the floor is cut down, so they can be walked up
+        private const float BANK_FROM = 1.7f;       // metres from the middle where those banks begin
+        private const float OVER = 1f;              // metres above the floor that a cut reaches, so it opens into the passage
         private const float SPEED = 0.6f;           // metres a second the stream runs
         private const float FALL_DROP = 1.2f;       // a drop of more than this within FALL_RUN metres is a fall
         private const float FALL_RUN = 3f;
-        private const float LAKE_DEPTH = 1.6f;      // metres of water in the middle of the lake
+        private const float LAKE_DEPTH = 1.3f;      // metres of water in the middle of the lake
         private const float LAKE_MOST = 12f;        // the largest lake's radius
         private const int LAKE_SIDES = 32;
         private const int DEPTH_SIDE = 128;         // texels along each side of the depth map
         private const float STEP = 1f;              // metres between points of the course
         private const float MOST_REACH = 10f;       // the furthest the banks reach from the middle
-        private const float MOST_HELD = 1.5f;       // the deepest the bed may be cut below the old floor where the way climbs
+        private const float MOST_HELD = 1.5f;       // the deepest the floor may be cut down where the way climbs
+        private const float BELOW = 3f;             // metres under and over a point's level in which it shapes the rock,
+        private const float ABOVE = 2.5f;           // so a stream on one level never cuts through to its course on another
 
-        /// <summary>The course, about every metre: where the water's middle is, and its level.</summary>
+        /// <summary>The course, about every metre: where the channel's middle is, and the level of the floor beside it (the water lies SUNK under it).</summary>
         internal readonly List<Vector3> Course = new();
         /// <summary>The floor's height under each point of the course before the bed was cut: where the level is held below it, the banks reach further.</summary>
         internal readonly List<float> Ground = new();
-        /// <summary>The middle of the lake at the end, and its radius (0 for none). Its level is the course's last.</summary>
+        /// <summary>The middle of the lake at the end, and its radius (0 for none). Its floor level is the course's last.</summary>
         internal Vector3 Lake;
         internal float LakeRadius;
 
@@ -145,53 +157,51 @@ namespace Game.Editor.WorldEditorV2.Data
             return found;
         }
 
-        /// <summary>
-        /// The height of the bed's bottom under a place, and the top of the cut there: MaxValue where the stream and lake cut nothing.
-        /// Only the course near the place's own height counts, so a stream on one level never cuts down to its course on the level
-        /// below.
-        /// </summary>
-        private float Cut(Vector3 place, out float top)
+        // The point of the course a place is nearest, seen from above, among those within BELOW and ABOVE of it: how far it is
+        // from the middle, and the floor level there. False where no point is.
+        private bool Nearest(Vector3 place, float reach, out float aside, out float level, out float along)
         {
-            var bed = float.MaxValue;
-            top = float.MinValue;
-            for (var i = 0; i < Course.Count; i++)
+            aside = float.MaxValue;
+            level = 0f;
+            along = 0f;
+            var run = 0f;
+            for (var i = 0; i + 1 < Course.Count; i++)
             {
-                var point = Course[i];
-                var high = Mathf.Max(point.y, Ground[i]) + OVER;
-                if (place.y < point.y - DEPTH - 3f || place.y > high + 3f) continue;
-                var dx = place.x - point.x;
-                var dz = place.z - point.z;
-                // Where the bed is cut below the old floor, the banks climb at the same slope until they meet it.
-                var reach = Mathf.Min(MOST_REACH, BED_HALF + Mathf.Max(BANK_REACH, (Ground[i] - point.y + DEPTH + 0.3f) / BANK_SLOPE));
-                if (dx * dx + dz * dz > reach * reach) continue;
-                var aside = Mathf.Sqrt(dx * dx + dz * dz);
-                var height = point.y - DEPTH + Mathf.Max(0f, aside - BED_HALF) * BANK_SLOPE;
-                if (height < bed) bed = height;
-                top = Mathf.Max(top, high);
+                Vector3 a = Course[i], b = Course[i + 1];
+                var length = new Vector2(b.x - a.x, b.z - a.z).magnitude;
+                run += length;
+                if (place.y < Mathf.Min(a.y, b.y) - BELOW || place.y > Mathf.Max(a.y, b.y) + ABOVE) continue;
+                var ab = new Vector2(b.x - a.x, b.z - a.z);
+                var ap = new Vector2(place.x - a.x, place.z - a.z);
+                var t = ab.sqrMagnitude > 1e-6f ? Mathf.Clamp01(Vector2.Dot(ap, ab) / ab.sqrMagnitude) : 0f;
+                var distance = (ap - ab * t).magnitude;
+                if (distance >= aside || distance > reach) continue;
+                aside = distance;
+                level = Mathf.Lerp(a.y, b.y, t);
+                along = run - length * (1f - t);
             }
-            if (LakeRadius > 0f && place.y >= Lake.y - LAKE_DEPTH - 3f && place.y <= Lake.y + OVER + 3f)
-            {
-                var aside = new Vector2(place.x - Lake.x, place.z - Lake.z).magnitude;
-                if (aside < LakeRadius + BANK_REACH)
-                {
-                    var t = Mathf.Clamp01(aside / LakeRadius);
-                    var height = Lake.y - LAKE_DEPTH * (1f - t * t) + Mathf.Max(0f, aside - LakeRadius) * BANK_SLOPE;
-                    if (height < bed) bed = height;
-                    top = Mathf.Max(top, Lake.y + OVER);
-                }
-            }
-            return bed;
+            return aside < float.MaxValue;
         }
 
-        /// <summary>Cuts the bed, its banks and the lake's basin into the field: water cuts the rock, roads never do.</summary>
+        /// <summary>
+        /// How far a place is from the channel's middle, seen from above, and the floor level beside the channel there, among the
+        /// course near the place's height. False when it is further than <see cref="BAND"/> and a little.
+        /// </summary>
+        internal bool Near(Vector3 place, out float aside, out float level) => Nearest(place, BAND + 2f, out aside, out level, out _);
+
+        /// <summary>
+        /// Cuts the coarse shell for the water: the lake's basin, and where the way climbs and the stream's level is held under the
+        /// floor, the floor down to it with banks that can be walked up. The channel itself is cut into the finer grid
+        /// (<see cref="Channel"/>). Water cuts the rock; paths never do.
+        /// </summary>
         internal void Carve(CaveField field)
         {
             var low = float.MaxValue;
             var high = float.MinValue;
             for (var i = 0; i < Course.Count; i++)
             {
-                low = Mathf.Min(low, Course[i].y - DEPTH - 3f);
-                high = Mathf.Max(high, Mathf.Max(Course[i].y, Ground[i]) + OVER + 3f);
+                low = Mathf.Min(low, Course[i].y - LAKE_DEPTH - BELOW);
+                high = Mathf.Max(high, Mathf.Max(Course[i].y, Ground[i]) + OVER + ABOVE);
             }
             for (var z = 0; z < field.Z; z++)
                 for (var x = 0; x < field.X; x++)
@@ -199,20 +209,102 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         var place = field.At(x, y, z);
                         if (place.y < low || place.y > high) continue;
-                        var bed = Cut(place, out var top);
-                        if (bed == float.MaxValue) continue;
                         var i = field.Index(x, y, z);
-                        // Open where the place is above the bed and below the top of the cut.
-                        field.Values[i] = Mathf.Min(field.Values[i], Mathf.Max(bed - place.y, place.y - top));
+                        field.Values[i] = Mathf.Min(field.Values[i], Mathf.Min(Held(place), Basin(place)));
                     }
+        }
+
+        // The cut where the level is held under the floor: open above the stream's floor level beside it, out to banks that rise at
+        // BANK_SLOPE until they meet the old floor.
+        private float Held(Vector3 place)
+        {
+            var best = float.MaxValue;
+            for (var i = 0; i < Course.Count; i++)
+            {
+                var held = Ground[i] - Course[i].y;
+                if (held < 0.1f) continue;
+                var point = Course[i];
+                if (place.y < point.y - BELOW || place.y > Ground[i] + OVER + ABOVE) continue;
+                var reach = Mathf.Min(MOST_REACH, BANK_FROM + (held + 0.3f) / BANK_SLOPE);
+                var dx = place.x - point.x;
+                var dz = place.z - point.z;
+                if (dx * dx + dz * dz > reach * reach) continue;
+                var aside = Mathf.Sqrt(dx * dx + dz * dz);
+                var floor = point.y + Mathf.Max(0f, aside - BANK_FROM) * BANK_SLOPE;
+                best = Mathf.Min(best, Mathf.Max(floor - place.y, place.y - (Ground[i] + OVER)));
+            }
+            return best;
+        }
+
+        // The lake's basin: open above a bowl LAKE_DEPTH deep under the water, with banks that rise out of it at BANK_SLOPE.
+        private float Basin(Vector3 place)
+        {
+            if (LakeRadius <= 0f || place.y < Lake.y - SUNK - LAKE_DEPTH - BELOW || place.y > Lake.y + OVER + ABOVE) return float.MaxValue;
+            var aside = new Vector2(place.x - Lake.x, place.z - Lake.z).magnitude;
+            if (aside > LakeRadius + BANK_FROM + 2f) return float.MaxValue;
+            return Mathf.Max(LakeBed(aside) - place.y, place.y - (Lake.y + OVER));
+        }
+
+        private float LakeBed(float aside)
+        {
+            var water = Lake.y - SUNK;
+            var t = Mathf.Clamp01(aside / LakeRadius);
+            return water - LAKE_DEPTH * (1f - t * t) + Mathf.Max(0f, aside - LakeRadius) * BANK_SLOPE;
+        }
+
+        // The channel's bed under a place this far from the middle, below a floor at this level: deepest in the middle.
+        private static float ChannelBed(float aside, float level)
+        {
+            var t = Mathf.Clamp01(aside / HALF);
+            return level - SUNK - DEPTH + (DEPTH - EDGE_DEPTH) * t * t;
+        }
+
+        /// <summary>
+        /// The channel, sampled every <see cref="CHANNEL_CELL"/> metres within <see cref="BAND"/> of the course (and a little more):
+        /// the coarse field there, with the channel cut into it. Its edges are upright rock that lean back a little and wander, the
+        /// water lies SUNK under the floor beside it, and the bed is deepest in the middle. Elsewhere the grid is rock.
+        /// </summary>
+        internal CaveField Channel(CaveField coarse, uint seed)
+        {
+            var low = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            var high = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+            var reach = BAND + 2f * CHANNEL_CELL;
+            foreach (var point in Course)
+            {
+                low = Vector3.Min(low, point - new Vector3(reach, BELOW, reach));
+                high = Vector3.Max(high, point + new Vector3(reach, ABOVE, reach));
+            }
+            var fine = CaveField.Empty(low, high, CHANNEL_CELL);
+            var done = new bool[fine.Values.Length];
+            for (var i = 0; i < Course.Count; i++)
+            {
+                var from = fine.CellOf(Course[i] - new Vector3(reach + 1f, BELOW, reach + 1f));
+                var to = fine.CellOf(Course[i] + new Vector3(reach + 1f, ABOVE, reach + 1f));
+                for (var z = from.z; z <= to.z; z++)
+                    for (var y = from.y; y <= to.y; y++)
+                        for (var x = from.x; x <= to.x; x++)
+                        {
+                            var index = fine.Index(x, y, z);
+                            if (done[index]) continue;
+                            done[index] = true;
+                            var place = fine.At(x, y, z);
+                            if (!Nearest(place, reach, out var aside, out var level, out var along)) continue;
+                            var value = coarse.Sample(place);
+                            // The edge: upright from the water's side, leaning back a little as it rises, and wandering.
+                            var wander = MEANDER * CaveField.Noise(new Vector3(along / 6f, 0.5f, 0.5f), seed);
+                            var side = HALF + wander + LEAN * Mathf.Max(0f, place.y - (level - SUNK - EDGE_DEPTH));
+                            var channel = Mathf.Max(ChannelBed(aside, level) - place.y, Mathf.Max(aside - side, place.y - (level + OVER)));
+                            fine.Values[index] = Mathf.Min(value, channel);
+                        }
+            }
+            return fine;
         }
 
         /// <summary>How near a place is to the water's edge: below 0 in the water, in metres. Paths keep away from it.</summary>
         internal float Distance(Vector3 place)
         {
             var best = float.MaxValue;
-            var edge = BED_HALF + DEPTH / BANK_SLOPE;
-            foreach (var point in Course) best = Mathf.Min(best, new Vector2(place.x - point.x, place.z - point.z).magnitude - edge);
+            foreach (var point in Course) best = Mathf.Min(best, new Vector2(place.x - point.x, place.z - point.z).magnitude - HALF);
             if (LakeRadius > 0f) best = Mathf.Min(best, new Vector2(place.x - Lake.x, place.z - Lake.z).magnitude - LakeRadius);
             return best;
         }
@@ -228,7 +320,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 low = Vector2.Min(low, new Vector2(p.x - reach, p.z - reach));
                 high = Vector2.Max(high, new Vector2(p.x + reach, p.z + reach));
             }
-            var half = BED_HALF + DEPTH / BANK_SLOPE;
+            var half = HALF + 0.1f;   // a little into the channel's edges, so the water's own edge never shows
             foreach (var point in Course) Grow(point, half + 1f);
             if (LakeRadius > 0f) Grow(Lake, LakeRadius + 1f);
             var size = high - low;
@@ -267,7 +359,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var fall = run > 1e-4f ? (back.y - ahead.y) / run : 0f;
                 var normal = new Vector3(direction.x * fall, 1f, direction.y * fall).normalized;
                 for (var k = -1; k <= 1; k++)
-                    Add(Course[i] + side * (k * half), new Vector4(seconds, k * half, white, 0f), new Vector4(direction.x * SPEED, direction.y * SPEED, half, 0f), normal);
+                    Add(Course[i] + side * (k * half) + Vector3.down * SUNK, new Vector4(seconds, k * half, white, 0f), new Vector4(direction.x * SPEED, direction.y * SPEED, half, 0f), normal);
                 if (i == 0) continue;
                 var row = vertices.Count - 3;
                 var before = row - 3;
@@ -282,11 +374,12 @@ namespace Game.Editor.WorldEditorV2.Data
             if (LakeRadius > 0f)
             {
                 var middle = vertices.Count;
-                Add(Lake, Vector4.zero, Vector4.zero, Vector3.up);
+                var surface = Lake + Vector3.down * SUNK;
+                Add(surface, Vector4.zero, Vector4.zero, Vector3.up);
                 for (var k = 0; k <= LAKE_SIDES; k++)
                 {
                     var angle = k * Mathf.PI * 2f / LAKE_SIDES;
-                    Add(Lake + new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle)) * LakeRadius, Vector4.zero, Vector4.zero, Vector3.up);
+                    Add(surface + new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle)) * (LakeRadius + 0.3f), Vector4.zero, Vector4.zero, Vector3.up);
                     if (k == 0) continue;
                     triangles.Add(middle); triangles.Add(middle + k); triangles.Add(middle + k + 1);
                 }
@@ -308,9 +401,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var i = 0; i < DEPTH_SIDE; i++)
                 {
                     var place = new Vector3(low.x + (i + 0.5f) / DEPTH_SIDE * size.x, 0f, low.y + (j + 0.5f) / DEPTH_SIDE * size.y);
-                    var surface = Level(place);
-                    var bed = float.IsNaN(surface) ? float.MaxValue : Cut(new Vector3(place.x, surface, place.z), out _);
-                    depths[j * DEPTH_SIDE + i] = bed == float.MaxValue || float.IsNaN(surface) ? (byte)0 : (byte)Mathf.Clamp(Mathf.RoundToInt((surface - bed) / 16f * 255f), 0, 255);
+                    var surface = Level(place, out var bed);
+                    depths[j * DEPTH_SIDE + i] = float.IsNaN(surface) ? (byte)0 : (byte)Mathf.Clamp(Mathf.RoundToInt((surface - bed) / 16f * 255f), 0, 255);
                 }
             var depth = new Texture2D(DEPTH_SIDE, DEPTH_SIDE, TextureFormat.R8, false, true) { name = "WaterDepth", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
             depth.SetPixelData(depths, 0);
@@ -318,21 +410,28 @@ namespace Game.Editor.WorldEditorV2.Data
             return (mesh, depth);
         }
 
-        // The water's level at a place: the nearest course point's, or the lake's; NaN where there is no water.
-        private float Level(Vector3 place)
+        // The water's level at a place, and the bed under it: the lake's, or the nearest course point's; NaN where there is no water.
+        private float Level(Vector3 place, out float bed)
         {
-            if (LakeRadius > 0f && new Vector2(place.x - Lake.x, place.z - Lake.z).magnitude <= LakeRadius) return Lake.y;
+            bed = 0f;
+            var aside = LakeRadius > 0f ? new Vector2(place.x - Lake.x, place.z - Lake.z).magnitude : float.MaxValue;
+            if (aside <= LakeRadius)
+            {
+                bed = LakeBed(aside);
+                return Lake.y - SUNK;
+            }
             var best = float.MaxValue;
             var level = float.NaN;
-            var half = BED_HALF + DEPTH / BANK_SLOPE;
             foreach (var point in Course)
             {
                 var distance = new Vector2(place.x - point.x, place.z - point.z).sqrMagnitude;
-                if (distance >= best || distance > half * half) continue;
+                if (distance >= best || distance > HALF * HALF) continue;
                 best = distance;
                 level = point.y;
             }
-            return level;
+            if (float.IsNaN(level)) return level;
+            bed = ChannelBed(Mathf.Sqrt(best), level);
+            return level - SUNK;
         }
     }
 }

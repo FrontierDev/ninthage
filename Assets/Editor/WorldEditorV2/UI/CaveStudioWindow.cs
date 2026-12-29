@@ -231,6 +231,14 @@ namespace Game.Editor.WorldEditorV2.UI
                     Open.MouthLean = value;
                     Changed();
                 }));
+            _syncs.Add(LocalTerrainUI.Slider(panel, "Mouth crag", "The most metres a crag of the local rock may rise out of the land round the mouth, to carry the rock over the opening. 0 for none: the cut in front of the mouth is then sunk until the ground alone is high enough.", 0f, CaveDocument.MOST_CRAG, 8f,
+                () => Open?.MouthCrag ?? 8f, value =>
+                {
+                    if (Open == null) return;
+                    Record("Change mouth");
+                    Open.MouthCrag = value;
+                    Changed();
+                }));
             _syncs.Add(LocalTerrainUI.Fact(panel, "Layout", "The style and seed the cave was laid out from.", () => Open == null ? "" : $"{Open.Style}, seed {Open.Seed}"));
             _syncs.Add(LocalTerrainUI.Fact(panel, "Pieces", "How many chambers and passages it has.", () => Open == null ? "" : $"{Open.Chambers.Count} chambers, {Open.Passages.Count} passages"));
             var shell = new Toggle("Show the shell") { value = _showShell, tooltip = "Draw a rough shell of the cave in the Scene view, rebuilt a moment after each change." };
@@ -249,15 +257,7 @@ namespace Game.Editor.WorldEditorV2.UI
             }));
             row.Add(LocalTerrainUI.Button("Add chamber", "A chamber at the Scene view's pivot.", AddChamber));
             row.Add(LocalTerrainUI.Button("Lay out again", "Replace every chamber and passage with a new layout of the style and seed below, from the same mouth.", LayOutAgain));
-            row.Add(LocalTerrainUI.Button("Delete", "Delete the cave. Its scene is left alone.", () =>
-            {
-                if (Open == null || !EditorUtility.DisplayDialog(TITLE, $"Delete {Label(Open)}?", "Delete", "Cancel")) return;
-                Record("Delete cave");
-                _state.Document.Caves.RemoveAt(_state.Cave);
-                _state.Cave = Mathf.Min(_state.Cave, _state.Document.Caves.Count - 1);
-                Deselect();
-                Changed();
-            }));
+            row.Add(LocalTerrainUI.Button("Delete", "Delete the cave, its scene and meshes, and the holes it cut in the terrain. This cannot be undone.", DeleteCave));
             panel.Add(row);
         }
 
@@ -498,6 +498,32 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             Refresh();
             SceneView.RepaintAll();
+        }
+
+        // Takes the open cave away completely: its bake (scene, meshes, terrain holes, the road and river it made), then the cave
+        // itself. None of that can be undone, so the document is saved at once and the Undo history is dropped.
+        private void DeleteCave()
+        {
+            if (Open == null) return;
+            var label = Label(Open);
+            if (!EditorUtility.DisplayDialog(TITLE, $"Delete {label}?\n\nIts scene, meshes and water are deleted, the holes it cut in the terrain are filled in, and the road and river it made are taken back. This cannot be undone, and the Cave Studio is saved.", "Delete", "Cancel")) return;
+            List<string> notes;
+            try
+            {
+                notes = CaveBake.Remove(Open);
+            }
+            catch (InvalidOperationException exception)
+            {
+                EditorUtility.DisplayDialog(TITLE, exception.Message, "OK");
+                return;
+            }
+            _state.Document.Caves.RemoveAt(_state.Cave);
+            _state.Cave = Mathf.Min(_state.Cave, _state.Document.Caves.Count - 1);
+            Deselect();
+            Undo.ClearUndo(_state);
+            Changed();
+            Save();
+            Debug.Log($"Deleted {label}. {string.Join(" ", notes)}");
         }
 
         private void LayOutAgain()
