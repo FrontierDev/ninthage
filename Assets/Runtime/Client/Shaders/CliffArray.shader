@@ -82,6 +82,7 @@ Shader "Ninth Age/Cliff Array"
             #define NA_CLIFF_OVERGROWN 0.6       // how much of the foot's ground material lies on flat ledges
             #define NA_CLIFF_ROCK_RAGGED 0.12    // noise on the normal's y where painting turns to rock, so that line is broken
             #define NA_CLIFF_FOOT_REACH 3.0      // metres out from the face where the foot's ground material is read
+            #define NA_CLIFF_GROUND_IN 2.0       // metres back into the hill where the ground under a place is read as well
 
             // What RockSurface needs to draw the cliff at this pixel: the local rock's Rock face material from the tile's ID
             // map, and the strongest ground material a little way out from the face (on flat tops, the one at the place itself).
@@ -121,6 +122,27 @@ Shader "Ninth Age/Cliff Array"
                 return min(min(NARockGroundY(p + outward * 2.0, 0.0), NARockGroundY(p + outward * 4.0, 0.0)), NARockGroundY(p + outward * 8.0, 0.0));
             }
 
+            // How level the ground itself is under a place on the mesh, as the y of the terrain's own normal: 1 flat, 0 a
+            // wall. Read from the tile's heightmap NA_ROCK_GROUND_STEP metres either way, here and NA_CLIFF_GROUND_IN
+            // metres back into the hill, keeping the steeper: the shell is pushed out from the face it stands on, so at a
+            // place on a face its own XZ can already be past the foot. 0 (all rock) where no heightmap is bound.
+            float NACliffGroundUp(float2 xz, float3 n)
+            {
+                if (_NATileHeightParams.z <= 0.0) return 0.0;
+                float2 flat = n.xz;
+                float2 inward = dot(flat, flat) > 1e-8 ? -normalize(flat) * NA_CLIFF_GROUND_IN : float2(0.0, 0.0);
+                float up = 1.0;
+                [unroll]
+                for (int i = 0; i < 2; i++)
+                {
+                    float2 p = xz + inward * i;
+                    float dx = NARockGroundY(p + float2(NA_ROCK_GROUND_STEP, 0.0), 0.0) - NARockGroundY(p - float2(NA_ROCK_GROUND_STEP, 0.0), 0.0);
+                    float dz = NARockGroundY(p + float2(0.0, NA_ROCK_GROUND_STEP), 0.0) - NARockGroundY(p - float2(0.0, NA_ROCK_GROUND_STEP), 0.0);
+                    up = min(up, rsqrt(1.0 + (dx * dx + dz * dz) / (4.0 * NA_ROCK_GROUND_STEP * NA_ROCK_GROUND_STEP)));
+                }
+                return up;
+            }
+
             void NinthAgeCliffFragment(
                 Varyings input,
                 out half4 outColor : SV_Target0
@@ -134,15 +156,23 @@ Shader "Ninth Age/Cliff Array"
 
                 // Both surfaces are worked out for every pixel: each takes screen-space derivatives, which a branch would break.
                 float3 cliffNormal = normalize(input.normalWS);
-                NATerrainArraySurface surface = NASampleArraySurface(input.positionWS, cliffNormal, true);
                 NARock rock = NACliffRock(input.positionWS, cliffNormal);
                 bool found = rock.rock != NA_RULE_MISSING;
                 if (!found) rock.rock = 0u;   // only so that the reads below stay in range; its share is 0
-                NATerrainArraySurface stone = NARockSurfaceOn(rock, _MainLightPosition.xyz, NACliffFootY(input.positionWS, cliffNormal));
 
+                // How much of this place is bare rock comes from the ground's own slope, not from the mesh's normal. The
+                // shell is pushed out by metres of buttress noise, so its normal swings from facet to facet, and keying the
+                // rock on it drew whole triangles as painted ground: pale, flat patches with straight edges in the middle of
+                // a face, and no agreement with the terrain where the mesh ends. The ground's slope is smooth, it carries
+                // the ledges the terrain itself has, and it is what the terrain shader keys its own beds on.
                 float3 absolutePosition = input.positionWS + _NAWorldOffset.xyz;
                 float ragged = NA_CLIFF_ROCK_RAGGED * 2.0 * (NARuleValueNoise(absolutePosition.xz / 2.3 + absolutePosition.y * 0.37, 1711u) - 0.5);
-                float share = found ? 1.0 - smoothstep(NA_CLIFF_ROCK_FULL_COS, NA_CLIFF_ROCK_NONE_COS, cliffNormal.y + ragged) : 0.0;
+                float share = found ? 1.0 - smoothstep(NA_CLIFF_ROCK_FULL_COS, NA_CLIFF_ROCK_NONE_COS,
+                    NACliffGroundUp(input.positionWS.xz, cliffNormal) + ragged) : 0.0;
+
+                // The painting is told the same, so that where it shows through it wears the rock the rock path draws.
+                NATerrainArraySurface surface = NASampleArraySurface(input.positionWS, cliffNormal, true, float2(0.0, 0.0), share);
+                NATerrainArraySurface stone = NARockSurfaceOn(rock, _MainLightPosition.xyz, NACliffFootY(input.positionWS, cliffNormal));
                 surface.albedo = (half3)lerp((float3)surface.albedo, (float3)stone.albedo, share);
                 surface.normalWS = (half3)normalize(lerp((float3)surface.normalWS, (float3)stone.normalWS, share));
                 surface.metallic = (half)lerp((float)surface.metallic, (float)stone.metallic, share);
