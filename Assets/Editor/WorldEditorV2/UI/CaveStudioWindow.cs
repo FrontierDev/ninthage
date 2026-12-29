@@ -25,6 +25,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private float _newDepth = DEPTH;
         private bool _placing;
         private CaveBake.Report _report;
+        private List<string> _buried = new();   // what the last change lowered to keep the cave under the ground
         private string _loadError;
 
         private VisualElement _caveList, _cavePanel, _chamberPanel, _sectionPanel, _waterPanel, _streamEnds, _problems, _reportPanel;
@@ -108,9 +109,11 @@ namespace Game.Editor.WorldEditorV2.UI
             hasUnsavedChanges = true;
         }
 
-        // Call after any change to the open cave's shape.
+        // Call after any change to the open cave's shape. Whatever the change brought too near the ground is lowered first.
         private void Changed()
         {
+            _ground ??= WaterGround.Open();
+            _buried = Open != null ? CaveBury.Bury(Open, _ground) : new List<string>();
             _report = null;
             PreviewChanged();
             Sync();
@@ -221,6 +224,16 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (Open == null) return;
                     Record("Change roughness");
                     Open.Roughness = value;
+                    Changed();
+                }));
+            _syncs.Add(LocalTerrainUI.Slider(panel, "Entrance heading", "The way the entrance heads into the hill from the mouth, in degrees from north (+Z) towards east (+X). The whole cave turns about its mouth.", 0f, 360f, 0f,
+                () => Open != null && Open.Mouth(out _, out var outward) ? Mathf.Repeat(Mathf.Atan2(-outward.x, -outward.z) * Mathf.Rad2Deg, 360f) : 0f, value =>
+                {
+                    if (Open == null || !Open.Mouth(out _, out var outward)) return;
+                    var now = Mathf.Atan2(-outward.x, -outward.z) * Mathf.Rad2Deg;
+                    if (Mathf.Abs(Mathf.DeltaAngle(now, value)) < 0.05f) return;
+                    Record("Turn cave");
+                    CaveLayout.Turn(Open, Mathf.DeltaAngle(now, value));
                     Changed();
                 }));
             _syncs.Add(LocalTerrainUI.Slider(panel, "Mouth lean", "How far the walls of the cut in front of the mouth lean back: metres out for each metre up.", 0f, 0.8f, 0.35f,
@@ -448,6 +461,12 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     var line = LocalTerrainUI.Muted(problem);
                     line.style.color = LocalTerrainUI.WarningColour;
+                    line.style.whiteSpace = WhiteSpace.Normal;
+                    _problems.Add(line);
+                }
+                foreach (var note in _buried)
+                {
+                    var line = LocalTerrainUI.Muted(note);
                     line.style.whiteSpace = WhiteSpace.Normal;
                     _problems.Add(line);
                 }

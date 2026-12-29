@@ -11,6 +11,7 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class CaveField
     {
         internal const float COVER = 6f;            // metres of rock kept between the roof and the ground above
+        private const float ROOF_LEAST = 2f;        // metres of rock kept over the entrance passage too, away from the mouth's region
         private const float JOIN = 3f;              // metres of the rounded crease where chambers and passages meet
         internal const float ROCK = 50f;            // the value of solid rock far from any opening
         private const float NOISE_BROAD = 14f;      // metres across the broad bumps of the walls
@@ -125,7 +126,8 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < Values.Length; i++) Values[i] += push[i];
         }
 
-        // Nothing of the cave opens above the ground, and away from the entrance passage the roof stays COVER metres under it. The
+        // Nothing of the cave comes within ROOF_LEAST of the ground, so it never breaks out of the land away from the mouth, and away
+        // from the entrance passage the roof stays COVER metres under it (CaveBury lowers the cave so this seldom has to press). The
         // land's surface itself is open air (SKIN under the ground), everywhere: the bake leaves that skin out of the shell but
         // round the mouth, so no wall of rock stands where one kind of column meets another. Over the mouth's region the approach
         // is cut down into the rock, and the crag, if any, rises out of the land.
@@ -158,7 +160,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         var i = Index(x, y, z);
                         var place = At(x, y, z);
-                        var closed = Mathf.Max(Values[i], place.y - height);   // the cave never opens to the sky here
+                        var closed = Mathf.Max(Values[i], place.y - (height - ROOF_LEAST));   // never nearer the sky than this, not even the entrance
                         if (place.y > height - COVER && Values[i] < 0f && (entrance == null || CaveShape.Passage(entrance, place) > ENTRANCE_KEEP))
                         {
                             closed = Mathf.Max(closed, place.y - (height - COVER));

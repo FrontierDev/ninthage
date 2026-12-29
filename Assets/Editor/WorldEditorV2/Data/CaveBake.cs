@@ -92,6 +92,7 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 EditorUtility.DisplayProgressBar("Bake cave", "Sampling the shape", 0.1f);
                 var ground = WaterGround.Open();
+                report.Notes.AddRange(CaveBury.Bury(cave, ground));   // never out of the land again, away from the mouth
                 var shape = CaveMouth.Find(cave, ground);
                 if (shape == null) report.Notes.Add("No ground is exported at the mouth, so it is not cut into the land.");
                 else if (cave.Stream && cave.StreamFrom == -1 && CaveHandoff.RiverAt(shape))

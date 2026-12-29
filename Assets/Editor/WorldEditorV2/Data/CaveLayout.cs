@@ -94,6 +94,25 @@ namespace Game.Editor.WorldEditorV2.Data
             cave.Entrance = made.Passages.Count - 1;
         }
 
+        /// <summary>
+        /// Turns a whole cave about its mouth, by degrees about the vertical (clockwise seen from above, as Unity's yaw), so its
+        /// entrance heads into the hill another way. Nothing else changes; the mouth stays where it is.
+        /// </summary>
+        internal static void Turn(Cave cave, float degrees)
+        {
+            if (!cave.Mouth(out var mouth, out _)) return;
+            var pivot = mouth.Floor;
+            var turn = Quaternion.Euler(0f, degrees, 0f);
+            Vector3 Place(Vector3 place) => pivot + turn * (place - pivot);
+            foreach (var chamber in cave.Chambers)
+            {
+                chamber.Floor = Place(chamber.Floor);
+                chamber.Yaw = Mathf.Repeat(chamber.Yaw + degrees, 360f);
+            }
+            foreach (var passage in cave.Passages)
+                foreach (var section in passage.Sections) section.Floor = Place(section.Floor);
+        }
+
         // What a style has made so far. New passages keep level until they leave the chambers already here.
         private sealed class Made
         {
