@@ -8,6 +8,10 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class CaveShape
     {
+        private const float END_RISE = 0.6f;       // how steeply a passage's floor rises past the ends of a stretch: more than the steepest climb (MAX_GRADE)
+        internal const float SHAFT_BOW = 0.12f;    // how far a shaft's walls bow in and out, as a share of its radius
+        private const float SHAFT_CORNER = 1.5f;   // metres round the edge of its floor
+
         /// <summary>A chamber's distance at a place. The walls lean in by Dome towards the roof and bow out by Bulge halfway up; the floor stays flat.</summary>
         internal static float Chamber(CaveChamber chamber, Vector3 place)
         {
@@ -53,21 +57,45 @@ namespace Game.Editor.WorldEditorV2.Data
             var height = Mathf.Lerp(a.Height, b.Height, t);
             var local = fromA - t * ab;
             var x = Vector3.Dot(local, side);
-            var y = local.y - height * 0.5f;   // the section stands on its floor point
             var along = Vector3.Dot(local, forward);
-            var corner = Mathf.Min(width, height) * round;
-            var across = Rounded(Mathf.Abs(x) - width * 0.5f + corner, Mathf.Abs(y) - height * 0.5f + corner, corner);
+            // Past its ends the stretch reaches on, to fill the outside of a bend, but its floor rises there by END_RISE for each
+            // metre, so it never lies under the next stretch's floor where that one climbs: no step where a passage starts up.
+            var rise = Mathf.Min(Mathf.Abs(along) * END_RISE, height * 0.5f);
+            var y = local.y - (height + rise) * 0.5f;   // the section stands on its floor point
+            var half = (height - rise) * 0.5f;
+            var corner = Mathf.Min(Mathf.Min(width, height) * round, half);
+            var across = Rounded(Mathf.Abs(x) - width * 0.5f + corner, Mathf.Abs(y) - half + corner, corner);
             var end = Mathf.Abs(along) - corner;   // rounds off the ends, so a passage that stops is closed
             return Rounded(across, end, 0f);
         }
 
-        /// <summary>The nearest chamber or passage of a cave, with no smoothing at the joins.</summary>
+        /// <summary>
+        /// A shaft's distance at a place: a column with rounded edges, open from <see cref="CaveShaft.OVER"/> over its top down to
+        /// its flat floor. Its walls bow in and out round the column by a few metres, so it is not a drilled hole.
+        /// </summary>
+        internal static float Shaft(CaveShaft shaft, Vector3 place)
+        {
+            if (!shaft.Any) return float.MaxValue;
+            var middle = shaft.Middle(place.y);
+            var offset = new Vector2(place.x - middle.x, place.z - middle.z);
+            var turn = Mathf.Atan2(offset.y, offset.x);
+            var seed = (uint)Mathf.RoundToInt(shaft.Top.x * 7f + shaft.Top.z * 13f);
+            var radius = shaft.Radius * (1f + SHAFT_BOW * CaveField.Noise(new Vector3(Mathf.Cos(turn) * 1.6f, place.y / 9f, Mathf.Sin(turn) * 1.6f), seed));
+            var floor = shaft.Top.y - shaft.Depth;
+            var top = shaft.Top.y + CaveShaft.OVER;
+            var across = offset.magnitude - radius + SHAFT_CORNER;
+            var along = Mathf.Abs(place.y - (floor + top) * 0.5f) - (top - floor) * 0.5f + SHAFT_CORNER;
+            // The lean stretches distances across the column; dividing keeps the field from overshooting.
+            return Rounded(across, along, SHAFT_CORNER) / Mathf.Sqrt(1f + shaft.Lean.sqrMagnitude);
+        }
+
+        /// <summary>The nearest chamber, passage or shaft of a cave, with no smoothing at the joins.</summary>
         internal static float Distance(Cave cave, Vector3 place)
         {
             var best = float.MaxValue;
             foreach (var chamber in cave.Chambers) best = Mathf.Min(best, Chamber(chamber, place));
             foreach (var passage in cave.Passages) best = Mathf.Min(best, Passage(passage, place));
-            return best;
+            return Mathf.Min(best, Shaft(cave.Shaft, place));
         }
 
         /// <summary>The two together, the way two crossing pieces of open air become one with a rounded crease of about k metres.</summary>

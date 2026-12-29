@@ -658,6 +658,7 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 int originX = x * CHUNK_METRES - CHUNK_METRES / 2 - E, originZ = y * CHUNK_METRES - CHUNK_METRES / 2 - E;
                 field = TerrainTileDetail.Apply(field, side, originX, originZ, _detail);
+                CaveGround.Hold(field, smooth, side, originX, originZ);   // cave mouths keep their floors, and the land behind their portals
             }
             form = TerrainTileForm.Bake(field, side, E);
 
@@ -831,6 +832,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (wet == null) wet = hewn;
             else if (hewn != null)
                 for (var i = 0; i < wet.Length; i++) wet[i] |= hewn[i];
+            wet = CaveHoles.Bare(wet, side, originX - E, originZ - E);   // no cliff mesh where a cave's portal stands
             var solid = new bool[HEIGHTMAP_RESOLUTION - 1, HEIGHTMAP_RESOLUTION - 1];
             TerrainTileCliffs.Build(field, wet, side, E, originX, originZ,
                 data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), data.size.y,

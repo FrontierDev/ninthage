@@ -113,7 +113,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void Changed()
         {
             _ground ??= WaterGround.Open();
-            _buried = Open != null ? CaveBury.Bury(Open, _ground) : new List<string>();
+            _buried = Open != null ? CaveBury.Bury(Open, CaveGround.Before(Open.ID, _ground)) : new List<string>();
             _report = null;
             PreviewChanged();
             Sync();
@@ -234,6 +234,14 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (Mathf.Abs(Mathf.DeltaAngle(now, value)) < 0.05f) return;
                     Record("Turn cave");
                     CaveLayout.Turn(Open, Mathf.DeltaAngle(now, value));
+                    Changed();
+                }));
+            _syncs.Add(LocalTerrainUI.Slider(panel, "Entrance angle", $"How steeply the entrance goes down from the mouth, in degrees. 0 walks straight in, for a hillside; up to {CaveDocument.WALK_ANGLE:0} the entrance is a passage walked down. Steeper, the mouth is a hole in the ground over a shaft leaning into the hill by this angle (90 is straight down), with a ledge spiralling down its walls so the cave can still be walked.", 0f, 90f, CaveDocument.MOUTH_ANGLE,
+                () => Open?.MouthAngle ?? CaveDocument.MOUTH_ANGLE, value =>
+                {
+                    if (Open == null || Mathf.Abs(Open.MouthAngle - value) < 0.05f) return;
+                    Record("Change entrance angle");
+                    CaveLayout.Pitch(Open, value);
                     Changed();
                 }));
             _syncs.Add(LocalTerrainUI.Slider(panel, "Mouth lean", "How far the walls of the cut in front of the mouth lean back: metres out for each metre up.", 0f, 0.8f, 0.35f,

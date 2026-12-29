@@ -4,34 +4,47 @@ using UnityEngine;
 namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>
-    /// The shape of a cave's mouth on the land above, worked out from the entrance passage and the ground. Going in from the mouth:
-    /// the lip, where the floor meets open ground; the approach, a cut open to the sky that sinks as it goes in, with banks at the
-    /// lip and rough, steep rock walls deeper in; the face, a flat wall of rock across the way in, with a brow that overhangs the
-    /// opening; then the passage. Where the ground does not stand <see cref="LINTEL"/> metres over the opening by itself, a crag of
-    /// the local rock rises out of the land round the face and carries the rest (up to the cave's MouthCrag), so the approach can
-    /// stay a few metres deep on any slope instead of becoming a pit.
+    /// The shape of a cave's mouth, worked out from the entrance passage and the ground as it was before the cave. Going in from the
+    /// mouth: the lip, where the floor meets open ground; the approach, a cut open to the sky that sinks as it goes in, with steep
+    /// walls that round over into banks; the face, where the land stands up over the opening; then the passage. The approach, and the
+    /// crag that rises round the face where the ground does not stand <see cref="LINTEL"/> metres over the opening by itself (up to
+    /// the cave's MouthCrag), are the terrain's own: <see cref="Ground"/> gives the land's new heights, which CaveGround writes into
+    /// the tiles' smooth field before the export's detail is run over them again, so the cut and the crag are eroded, painted and
+    /// given cliff meshes like any other ground. Only the portal, a slab of rock standing out from the face with the opening through
+    /// it and a brow over it, is the cave's own shell, because a heightmap cannot hold an opening in a wall.
+    /// A steep mouth (<see cref="Shafted"/>) is a hole in the ground instead: the cave's shaft comes up through the land, which the
+    /// terrain's holes and the land's skin round them can show as they are, so it has no approach, no crag and no portal.
     /// </summary>
     internal sealed class CaveMouth
     {
-        internal const float LINTEL = 4f;        // metres of rock the face keeps over the top of the opening
-        internal const float SKIRT = 3f;         // metres round the hole the shell runs on under the terrain, so the hole's edge never shows
-        internal const float SKIN = 0.05f;       // metres the shell's skirt lies under the terrain
-        internal const float CRAG_SKIN = 0.5f;   // metres under the terrain the crag's walls reach, so no gap shows at their foot
-        internal const float RIM = 0.2f;         // shell within this of the ground, or above it, belongs to the land, not the cave
-        internal const float OUTSIDE = 4f;       // metres past the lip where the handed-off road or river node goes
-        private const float STEP = 1f;           // metres between the approach's sections
-        private const float LONGEST = 90f;       // the longest approach looked for
-        private const float SHORTEST = 5f;       // the shortest: the face never stands right at the lip
-        private const float LEAST_CUT = 2.5f;    // metres the approach is sunk at the face, at least, crag or not
-        private const float FLARE = 0.6f;        // how much wider than the passage the approach is at the lip (times the width)
-        private const float BANK = 2.5f;         // metres under the ground in which the walls round over into banks
-        private const float BANK_LEAN = 1.1f;    // how far the banks lean back, in metres out for each metre up
-        private const float BROW = 1.6f;         // metres the brow overhangs the opening
-        private const float WALL_NOISE = 1.4f;   // metres the approach's walls and the crag are pushed in and out
-        private const float TIER = 2.2f;         // metres between the beds of the rock
-        private const float CRAG_SIDE = 5f;      // metres the crag reaches past the opening on each side, at its foot
-        private const float CRAG_DEPTH = 9f;     // metres the crag reaches back from the face, at least
-        private const float CRAG_TAPER = 0.15f;  // how far its sides and back lean in, in metres in for each metre up
+        internal const float LINTEL = 4f;         // metres of rock the face keeps over the top of the opening
+        internal const float SKIN = 0.05f;        // metres under the terrain that the land's own surface lies in the cave's field
+        internal const float PORTAL_SKIN = 0.5f;  // metres under the terrain the portal's walls reach, so no gap shows at their foot
+        internal const float SKIRT = 2f;          // metres round a hole that the land's skin is kept under the terrain, so its edge never shows
+        private const float STEP = 1f;            // metres between the approach's sections
+        private const float LONGEST = 90f;        // the longest approach looked for
+        private const float SHORTEST = 5f;        // the shortest: the face never stands right at the lip
+        private const float LEAST_CUT = 2.5f;     // metres the approach is sunk at the face, at least, crag or not
+        private const float FLARE = 0.6f;         // how much wider than the passage the approach is at the lip (times the width)
+        private const float BANK = 2.5f;          // metres over which the approach's walls round over into the land
+        private const float WALL_STEEP = 3f;      // metres up for each metre out, of the approach's walls when they do not lean
+        private const float FRONT_STEEP = 20f;    // the same for the land behind the face and the crag's front: one step of the heightmap
+        private const float SIDE_STEEP = 5f;      // the crag's sides
+        private const float BACK_STEEP = 2f;      // the crag's back, where it falls into the hill
+        private const float OUTLINE_NOISE = 1.2f; // metres the outlines of the approach and the crag wander in and out
+        private const float CRAG_SIDE = 5f;       // metres the crag reaches past the opening on each side, at its foot
+        private const float CRAG_DEPTH = 9f;      // metres the crag reaches back from the face, at least
+        private const float CRAG_ROUND = 2f;      // metres round its outline's corners
+        private const float BROW = 2.2f;          // metres the brow stands out from the face
+        private const float JAMB = 1.4f;          // metres the portal's sides of the opening stand out from it
+        private const float PORTAL_SIDE = 3f;     // metres the portal reaches past the opening on each side
+        private const float PORTAL_DEPTH = 3f;    // metres it reaches back into the land behind the face
+        private const float PORTAL_CAP = 0.5f;    // metres its top stands over the land it covers, which is kept that far under it
+        private const float PORTAL_NOISE = 0.4f;  // metres its rock is pushed in and out; less than JAMB - 1, so the land's step never shows in front
+        private const float TIER = 2.2f;          // metres between the beds of the portal's rock
+        private const float HOLD_EDGE = 1.5f;     // metres over which the floor's hold fades at its edges
+        private const float RIM = 16f;            // metres round a shaft's walls that its mouth may open the land, ramp and all
+        private const float INSIDE_DEPTH = 2f;    // metres under the ground the ramp's floor is where the walk is checked from
 
         /// <summary>The approach's sections, from the lip in to the face, about every metre.</summary>
         internal readonly List<CaveSection> Approach = new();
@@ -40,28 +53,41 @@ namespace Game.Editor.WorldEditorV2.Data
         internal Vector3 Outward;
         /// <summary>How high the crag stands over the ground at the face: 0 for none.</summary>
         internal float Crag;
+        /// <summary>Whether the mouth is a hole in the ground over the cave's shaft, not an opening walked into.</summary>
+        internal bool Shafted;
+        private CaveShaft _shaft;
+        private Vector3 _inside;
+        private float _holdReach;
         private float _lean;
         private float _length;
+        private float _faceAlong;
         private float _cragTop;
+        private float _portalTop;
         private uint _seed;
         private Rect _region;
 
-        /// <summary>The ground above the mouth's region: x = X, y = Z.</summary>
+        /// <summary>The ground the mouth changes, with the portal: x = X, y = Z.</summary>
         internal Rect Region => _region;
         /// <summary>The face's floor point, where the open cut becomes a passage under rock.</summary>
         internal Vector3 Face => Approach[Approach.Count - 1].Floor;
-        /// <summary>Where the node handed to the land outside goes.</summary>
-        internal Vector3 Outside => Lip + Outward * OUTSIDE;
-        /// <summary>A place on the floor just inside the lip, where a stream or path leaves the cave.</summary>
-        internal Vector3 Inside => Approach[Mathf.Min(2, Approach.Count - 1)].Floor;
+        /// <summary>Where the node handed to the land outside goes: on the floor just outside the portal.</summary>
+        internal Vector3 Outside => Face + Outward * JAMB;
+        /// <summary>A place on the cave's own floor just inside the portal, where a stream or path leaves the cave.</summary>
+        internal Vector3 Inside => Shafted ? _inside : Face - Outward * 2f;
+        /// <summary>The highest the land under the portal is left, world Y: LINTEL and a metre over the opening.</summary>
+        internal float PortalTop => _portalTop;
         private CaveSection Opening => Approach[Approach.Count - 1];
         private float CragDepth => CRAG_DEPTH + Crag * 0.6f;
 
-        /// <summary>The mouth of a cave on this ground, or null when it has no entrance or no ground was exported there.</summary>
-        internal static CaveMouth Find(Cave cave, WaterGround ground)
+        /// <summary>
+        /// The mouth of a cave on this ground (as it was before the cave shaped it), or null when it has no entrance or no ground was
+        /// exported there.
+        /// </summary>
+        internal static CaveMouth Find(Cave cave, GroundAt ground)
         {
             if (ground == null || !cave.Mouth(out var mouth, out var outward)) return null;
-            if (!ground.Height(mouth.Floor.x, mouth.Floor.z, out _)) return null;
+            if (!ground(mouth.Floor.x, mouth.Floor.z, out _)) return null;
+            if (cave.Shaft.Any) return Shaft(cave, mouth, outward, ground);
             var sections = cave.Passages[cave.Entrance].Sections;
             var crag = Mathf.Clamp(cave.MouthCrag, 0f, CaveDocument.MOST_CRAG);
             var found = new CaveMouth
@@ -82,22 +108,24 @@ namespace Game.Editor.WorldEditorV2.Data
                     var t = s / Mathf.Max(length, 1e-3f);
                     var section = new CaveSection { Floor = Vector3.Lerp(a.Floor, b.Floor, t), Width = Mathf.Lerp(a.Width, b.Width, t), Height = Mathf.Lerp(a.Height, b.Height, t) };
                     found.Approach.Add(section);
-                    if (walked < SHORTEST || !ground.Height(section.Floor.x, section.Floor.z, out var height)) continue;
+                    if (walked < SHORTEST || !ground(section.Floor.x, section.Floor.z, out var height)) continue;
                     var sunk = height - section.Floor.y;
                     faced = sunk >= LEAST_CUT && sunk + crag >= section.Height + LINTEL;
                 }
             }
             if (found.Approach.Count == 0) found.Approach.Add(mouth);
-            found._length = Mathf.Max(1f, found.Along(found.Face));
+            found._faceAlong = found.Along(found.Face);
+            found._length = Mathf.Max(1f, found._faceAlong);
 
             // The crag: whatever the ground lacks over the opening, plus a metre, so its top is never level with the lintel.
             var opening = found.Opening;
-            ground.Height(opening.Floor.x, opening.Floor.z, out var faceGround);
+            ground(opening.Floor.x, opening.Floor.z, out var faceGround);
             var need = opening.Floor.y + opening.Height + LINTEL + 1f;
             found.Crag = need > faceGround ? Mathf.Min(need - faceGround, crag + 1f) : 0f;
             found._cragTop = faceGround + found.Crag;
+            found._portalTop = need;
 
-            // The region: the approach and the crag, with room for the banks and the skirt.
+            // The region: the approach with its banks, the crag with its slopes, and the portal.
             var low = new Vector2(float.MaxValue, float.MaxValue);
             var high = new Vector2(float.MinValue, float.MinValue);
             void Grow(Vector3 place, float reach)
@@ -105,93 +133,194 @@ namespace Game.Editor.WorldEditorV2.Data
                 low = Vector2.Min(low, new Vector2(place.x - reach, place.z - reach));
                 high = Vector2.Max(high, new Vector2(place.x + reach, place.z + reach));
             }
+            var steep = 1f / (found._lean + 1f / WALL_STEEP);
             foreach (var section in found.Approach)
             {
-                ground.Height(section.Floor.x, section.Floor.z, out var height);
+                ground(section.Floor.x, section.Floor.z, out var height);
                 var depth = Mathf.Max(0f, height - section.Floor.y);
-                Grow(section.Floor, section.Width * 0.5f * (1f + FLARE) + found._lean * depth + BANK_LEAN * BANK + WALL_NOISE + SKIRT + 2f);
+                Grow(section.Floor, section.Width * 0.5f * (1f + FLARE) + (depth + BANK) / steep + OUTLINE_NOISE + 3f);
             }
             if (found.Crag > 0f)
             {
-                var reach = opening.Width * 0.5f + CRAG_SIDE + WALL_NOISE + SKIRT + 2f;
-                Grow(opening.Floor + outward * (BROW + 1f), reach);
-                Grow(opening.Floor - outward * (found.CragDepth + 2f), reach);
+                var reach = opening.Width * 0.5f + CRAG_SIDE + found.Crag / SIDE_STEEP + OUTLINE_NOISE + 2f;
+                Grow(opening.Floor, reach);
+                Grow(opening.Floor - outward * (found.CragDepth + found.Crag / BACK_STEEP + OUTLINE_NOISE + 2f), reach);
             }
+            Grow(opening.Floor + outward * (BROW + SKIRT + 1f), opening.Width * 0.5f + PORTAL_SIDE + SKIRT + 1f);
+            Grow(opening.Floor - outward * (PORTAL_DEPTH + SKIRT + 1f), opening.Width * 0.5f + PORTAL_SIDE + SKIRT + 1f);
             found._region = Rect.MinMaxRect(low.x, low.y, high.x, high.y);
             return found;
         }
 
+        // A shaft's mouth: the region round the shaft's top where the land may open, the ground held round the hole, and the
+        // place down the ramp the walk is checked from.
+        private static CaveMouth Shaft(Cave cave, CaveSection mouth, Vector3 outward, GroundAt ground)
+        {
+            var shaft = cave.Shaft;
+            var found = new CaveMouth { Lip = mouth.Floor, Outward = outward, Shafted = true, _shaft = shaft, _inside = mouth.Floor - outward * 2f };
+            found.Approach.Add(mouth);
+            var sections = cave.Passages[cave.Entrance].Sections;
+            for (var i = sections.Count - 1; i >= 0; i--)
+                if (ground(sections[i].Floor.x, sections[i].Floor.z, out var height) && height - sections[i].Floor.y >= INSIDE_DEPTH)
+                {
+                    found._inside = sections[i].Floor;
+                    break;
+                }
+            found._holdReach = shaft.Radius * 1.2f + mouth.Width + SKIRT + 1f;
+            var reach = shaft.Radius * 1.2f + RIM;
+            Vector3 low = shaft.Middle(shaft.Top.y - shaft.Depth), high = shaft.Middle(shaft.Top.y + CaveShaft.OVER);
+            found._region = Rect.MinMaxRect(Mathf.Min(low.x, high.x) - reach, Mathf.Min(low.z, high.z) - reach, Mathf.Max(low.x, high.x) + reach, Mathf.Max(low.z, high.z) + reach);
+            return found;
+        }
+
         internal bool InRegion(Vector3 place) => _region.Contains(new Vector2(place.x, place.z));
+
+        /// <summary>The box the portal stands in, with room round it.</summary>
+        internal Bounds PortalBounds()
+        {
+            if (Shafted) return new Bounds(Lip, Vector3.zero);
+            var opening = Opening;
+            var side = new Vector3(-Outward.z, 0f, Outward.x) * (opening.Width * 0.5f + PORTAL_SIDE + SKIRT + 1f);
+            var bounds = new Bounds(opening.Floor, Vector3.zero);
+            foreach (var along in new[] { BROW + SKIRT + 1f, -(PORTAL_DEPTH + SKIRT + 1f) })
+            {
+                bounds.Encapsulate(opening.Floor + Outward * along + side + Vector3.up * (_portalTop - opening.Floor.y + 1f));
+                bounds.Encapsulate(opening.Floor + Outward * along - side - Vector3.up * 4f);
+            }
+            return bounds;
+        }
 
         // How far in from the lip a place is, along the way in.
         private float Along(Vector3 place) => -((place.x - Lip.x) * Outward.x + (place.z - Lip.z) * Outward.z);
         // How far to the side of the way in, measured from the opening's middle.
         private float Across(Vector3 place) => (place.x - Face.x) * -Outward.z + (place.z - Face.z) * Outward.x;
 
-        // Noise in beds: each bed of rock, TIER metres thick, stands out or is set back by its own amount, as bedded, jointed stone
-        // does, with smaller bumps over it. The steps between beds make the ledges.
-        private float Rough(Vector3 place)
-        {
-            var bed = Mathf.Floor(place.y / TIER);
-            return WALL_NOISE * (0.6f * CaveField.Noise(new Vector3(place.x / 6f, bed * 1.7f, place.z / 6f), _seed)
-                + 0.25f * CaveField.Noise(new Vector3(place.x / 9f, place.y / 2.2f, place.z / 9f), _seed + 1u)
-                + 0.15f * CaveField.Noise(new Vector3(place.x / 2.5f, place.y / 1.2f, place.z / 2.5f), _seed + 2u));
-        }
-
         /// <summary>
-        /// The approach cut's distance at a place, in about metres: below 0 in the open air of the cut. Its floor follows the
-        /// passage's; its walls are steep and rough below the ground and round over into banks near it; it widens towards the lip
-        /// and ends at the face, which is flat across the way in.
+        /// The land's height at a place, with the approach and the crag, from its height there before the cave
+        /// (<paramref name="before"/>). hold, 0 to 1, is how much of the export's detail is kept off the place: all of it on the
+        /// approach's floor, so the floor stays as level as the cave's and meets it, and under the portal, so the land stays where
+        /// the portal hides it.
         /// </summary>
-        internal float Cut(Vector3 place, float groundY)
+        internal float Ground(float x, float z, float before, out float hold)
         {
+            hold = 0f;
+            var place = new Vector3(x, 0f, z);
+            if (!InRegion(place)) return before;
+            if (Shafted)
+            {
+                // The land stays as it was, and the detail pass is held off the hole and the skirt round it, so the terrain
+                // stays where the cave's skin under its edges lies.
+                var middle = _shaft.Middle(before);
+                var from = new Vector2(x - middle.x, z - middle.z).magnitude;
+                hold = Mathf.Clamp01((_holdReach - from) / HOLD_EDGE);
+                return before;
+            }
             Nearest(place, out var aside, out var floor, out var width);
             var along = Along(place);
-            var open = 1f - Mathf.Clamp01(along / _length);              // 1 at the lip, 0 at the face
-            var up = Mathf.Max(0f, place.y - floor);
-            var bank = Mathf.Max(0f, place.y - (groundY - BANK));
-            var half = width * 0.5f * (1f + FLARE * open * open) + _lean * up + BANK_LEAN * bank;
-            var wall = aside - half + Rough(place) * Mathf.Clamp01(up / 2f);
-            var end = along - Along(Face) + 0.5f * Rough(place + Vector3.up * 50f);
-            return Mathf.Max(floor - place.y, Mathf.Max(wall, end)) * 0.8f;
+            var fromFace = along - _faceAlong;
+            var wander = OUTLINE_NOISE * CaveField.Noise(new Vector3(x / 7f, 0.5f, z / 7f), _seed);
+
+            // The approach: a floor that sinks from the lip to the face between steep walls, which round over into banks where they
+            // meet the land; behind the face the land stands up in a single step. No rounding where the land is level with the
+            // floor, so the floor never dips at the lip.
+            var open = 1f - Mathf.Clamp01(along / _length);
+            var half = width * 0.5f * (1f + FLARE * open * open) + 0.5f * wander;
+            var steep = 1f / (_lean + 1f / WALL_STEEP);
+            var height = before;
+            if (before > floor)
+            {
+                var rise = Mathf.Max(Mathf.Max(0f, aside - half) * steep, fromFace * FRONT_STEEP);
+                height = SoftMin(before, floor + Mathf.Max(0f, rise), BANK * Mathf.Clamp01((before - floor) / BANK));
+            }
+
+            // The crag: a block of the hill standing up behind the face, its top falling away behind and to the sides, its sides
+            // steep, its back falling into the hill.
+            var across = Mathf.Abs(Across(place));
+            var opening = Opening;
+            if (Crag > 0f)
+            {
+                // Its outline is a box with rounded corners, from the face back into the hill. Its front stands straight up across
+                // the portal and leans back like its sides beyond, so the land beside the portal is a slope the cliff meshes cover.
+                var side = opening.Width * 0.5f + CRAG_SIDE + wander;
+                var depth = CragDepth + wander;
+                var top = _cragTop - 0.25f * Mathf.Max(0f, fromFace) - 0.45f * Mathf.Max(0f, across - opening.Width * 0.5f - 1f);
+                var outSide = across - (side - CRAG_ROUND);
+                var outEnd = Mathf.Abs(fromFace - depth * 0.5f) - (depth * 0.5f - CRAG_ROUND);
+                var outside = new Vector2(Mathf.Max(0f, outSide), Mathf.Max(0f, outEnd)).magnitude + Mathf.Min(0f, Mathf.Max(outSide, outEnd)) - CRAG_ROUND;
+                var fall = fromFace > depth * 0.5f ? BACK_STEEP
+                    : Mathf.Lerp(FRONT_STEEP, SIDE_STEEP, Mathf.Clamp01((across - opening.Width * 0.5f - PORTAL_SIDE + 1f) / 1.5f));
+                height = Mathf.Max(height, top - fall * Mathf.Max(0f, outside));
+            }
+
+            // Under the portal the land stays below its top, so the portal closes in the land's step behind the face, holes and all.
+            if (UnderPortal(x, z)) height = Mathf.Min(height, _portalTop - PORTAL_CAP);
+
+            // The hold: the approach's floor, from the lip to the face, and the ground under the portal.
+            var onFloor = Mathf.Clamp01((half - aside) / HOLD_EDGE + 0.5f) * Mathf.Clamp01((along + HOLD_EDGE) / HOLD_EDGE)
+                * Mathf.Clamp01(1f - fromFace / HOLD_EDGE);
+            var underPortal = Mathf.Clamp01((opening.Width * 0.5f + PORTAL_SIDE + 1f - across) / HOLD_EDGE)
+                * Mathf.Clamp01((fromFace + BROW + 1f) / HOLD_EDGE) * Mathf.Clamp01((PORTAL_DEPTH + 1f - fromFace) / HOLD_EDGE);
+            hold = Mathf.Max(onFloor, underPortal);
+            return height;
         }
 
         /// <summary>
-        /// The crag's distance at a place, in about metres: below 0 in its rock. MaxValue where there is no crag. Its front is the
-        /// face, with the brow over the opening; its sides and back lean in as it rises, and its top falls away behind and to
-        /// the sides, so it reads as an outcrop of the hill.
+        /// The portal's distance at a place, in about metres: below 0 in its rock. It stands JAMB out from the face beside the
+        /// opening and BROW over it, and reaches PORTAL_SIDE past the opening on each side and PORTAL_DEPTH back into the land. Its
+        /// top is level, PORTAL_CAP over <see cref="PortalTop"/>, and the land under it is kept below that (<see cref="Ground"/>), so
+        /// every hole the passage cuts in the land there is closed in by its rock. The opening itself is the passage's.
         /// </summary>
-        internal float CragRock(Vector3 place)
+        internal float Portal(Vector3 place)
         {
-            if (Crag <= 0f) return float.MaxValue;
+            if (Shafted) return CaveField.ROCK;
             var opening = Opening;
-            var along = Along(place) - Along(Face);                       // 0 at the face, rising inwards
+            var fromFace = Along(place) - _faceAlong;
             var across = Mathf.Abs(Across(place));
-            var above = place.y - (opening.Floor.y + opening.Height);    // over the top of the opening
-            var brow = BROW * Mathf.Clamp01((above - 0.4f) / 1.2f) * Mathf.Clamp01((LINTEL + 1.5f - above) / 2f);
-            var rise = Mathf.Max(0f, place.y - (_cragTop - Crag));
-            var side = opening.Width * 0.5f + CRAG_SIDE - CRAG_TAPER * rise;
-            var back = CragDepth - CRAG_TAPER * rise;
-            var top = _cragTop - 0.25f * Mathf.Max(0f, along) - 0.45f * Mathf.Max(0f, across - opening.Width * 0.5f - 1f);
-            var front = -along - brow;
-            var box = Mathf.Max(Mathf.Max(front, across - side), Mathf.Max(along - back, place.y - top));
-            return box + Rough(place);
+            var above = place.y - (opening.Floor.y + opening.Height);
+            var reach = JAMB + (BROW - JAMB) * Mathf.Clamp01((above + 0.5f) / 1.5f);   // the brow stands out further over the opening
+            var front = -fromFace - reach;
+            var back = fromFace - PORTAL_DEPTH;
+            var side = across - (opening.Width * 0.5f + PORTAL_SIDE);
+            var top = place.y - (_portalTop + PORTAL_CAP);
+            var bottom = opening.Floor.y - 3f - place.y;
+            return Mathf.Max(Mathf.Max(front, back), Mathf.Max(side, Mathf.Max(top, bottom))) + PORTAL_NOISE * Bedded(place);
         }
 
-        /// <summary>How far a place on the ground lies outside the cut's edge there, in metres.</summary>
-        internal float BeyondEdge(Vector3 place, float groundY)
+        /// <summary>Whether a place lies under the portal, seen from above.</summary>
+        internal bool UnderPortal(float x, float z)
         {
-            Nearest(place, out var aside, out var floor, out var width);
-            var open = 1f - Mathf.Clamp01(Along(place) / _length);
-            var half = width * 0.5f * (1f + FLARE * open * open) + _lean * Mathf.Max(0f, groundY - floor) + BANK_LEAN * BANK;
-            return Mathf.Max(aside - half, Along(place) - Along(Face));
+            if (Shafted) return false;
+            var place = new Vector3(x, 0f, z);
+            var fromFace = Along(place) - _faceAlong;
+            return fromFace >= -BROW && fromFace <= PORTAL_DEPTH && Mathf.Abs(Across(place)) <= Opening.Width * 0.5f + PORTAL_SIDE;
+        }
+
+        /// <summary>Whether a place lies out in front of the portal, where nothing of the cave reaches: the approach is the land's.</summary>
+        internal bool InFront(Vector3 place) => !Shafted && Along(place) - _faceAlong < -(BROW + 0.5f);
+
+        // Noise in beds, -1 to 1: each bed of rock, TIER metres thick, stands out or is set back by its own amount, as bedded,
+        // jointed stone does, with smaller bumps over it.
+        private float Bedded(Vector3 place)
+        {
+            var bed = Mathf.Floor(place.y / TIER);
+            return 0.6f * CaveField.Noise(new Vector3(place.x / 6f, bed * 1.7f, place.z / 6f), _seed)
+                + 0.25f * CaveField.Noise(new Vector3(place.x / 9f, place.y / 2.2f, place.z / 9f), _seed + 1u)
+                + 0.15f * CaveField.Noise(new Vector3(place.x / 2.5f, place.y / 1.2f, place.z / 2.5f), _seed + 2u);
+        }
+
+        // The smaller of a and b, rounded over k where they are within k of each other.
+        private static float SoftMin(float a, float b, float k)
+        {
+            if (k < 1e-4f) return Mathf.Min(a, b);
+            var h = Mathf.Clamp01(0.5f + 0.5f * (b - a) / k);
+            return Mathf.Lerp(b, a, h) - k * h * (1f - h);
         }
 
         // The approach's floor level and width nearest a place, seen from above, and how far from its middle the place is. Past
         // the face the cut does not go on, so there it is measured straight across from the face's section.
         private void Nearest(Vector3 place, out float aside, out float floor, out float width)
         {
-            if (Along(place) > Along(Face))
+            if (Along(place) > _faceAlong)
             {
                 aside = Mathf.Abs(Across(place));
                 floor = Opening.Floor.y;

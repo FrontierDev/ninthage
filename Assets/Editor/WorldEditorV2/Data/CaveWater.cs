@@ -99,9 +99,9 @@ namespace Game.Editor.WorldEditorV2.Data
             if (!toMouth) water.LakeRadius = Mathf.Min(LAKE_MOST, 0.3f * Mathf.Min(cave.Chambers[to].Size.x, cave.Chambers[to].Size.z));
             else
             {
-                // On out over the lip, where the river outside takes it up.
-                water.Course.Add(new Vector3(mouth.Lip.x, Mathf.Min(water.Course[water.Course.Count - 1].y, mouth.Lip.y), mouth.Lip.z));
-                water.Ground.Add(mouth.Lip.y);
+                // On out of the portal, where the river on the land takes it up.
+                water.Course.Add(new Vector3(mouth.Outside.x, Mathf.Min(water.Course[water.Course.Count - 1].y, mouth.Outside.y), mouth.Outside.z));
+                water.Ground.Add(mouth.Outside.y);
             }
             return water;
         }
@@ -210,7 +210,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         var place = field.At(x, y, z);
                         if (place.y < low || place.y > high) continue;
                         var i = field.Index(x, y, z);
-                        field.Values[i] = Mathf.Min(field.Values[i], Mathf.Min(Held(place), Basin(place)));
+                        field.Cut(i, Mathf.Min(Held(place), Basin(place)));
                     }
         }
 

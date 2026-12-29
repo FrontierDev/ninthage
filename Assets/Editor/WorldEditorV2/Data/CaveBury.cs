@@ -20,6 +20,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float JOIN = 1f;            // metres more, for the rounded creases where pieces meet
         private const float SAMPLE = 3f;          // metres between the ground samples over a chamber
         private const float TIE = 0.3f;           // metres a passage's end may come to differ from what it opens into
+        private const float RAMP_SLACK = 0.5f;    // metres a section of the ramp down a shaft may lie off the ramp's round
         private const int ROUNDS = 3000;          // the most rounds; each lowers something or the work is done
 
         // One chamber or section: how high its floor is, how high it may stay, and what holds it up.
@@ -35,7 +36,7 @@ namespace Game.Editor.WorldEditorV2.Data
         /// Lowers what lies too near the ground, and says what it lowered, or could not, one line for each chamber or passage.
         /// Nothing is done, and nothing said, where no ground is exported.
         /// </summary>
-        internal static List<string> Bury(Cave cave, WaterGround ground)
+        internal static List<string> Bury(Cave cave, GroundAt ground)
         {
             var notes = new List<string>();
             if (ground == null || cave.Chambers.Count + cave.Passages.Count == 0) return notes;
@@ -80,6 +81,19 @@ namespace Game.Editor.WorldEditorV2.Data
                 var sections = cave.Passages[cave.Entrance].Sections;
                 var mouth = first[cave.Entrance] + sections.Count - 1;
                 pieces[mouth].Fixed = true;
+                // The ramp down a shaft's walls stays where it is: it comes up to the ground on purpose, and the shaft is built round
+                // it. It is the sections from the mouth in that keep the mouth's distance from the shaft's middle.
+                if (cave.Shaft.Any)
+                {
+                    float Ring(Vector3 floor)
+                    {
+                        var middle = cave.Shaft.Middle(floor.y);
+                        return new Vector2(floor.x - middle.x, floor.z - middle.z).magnitude;
+                    }
+                    var ring = Ring(sections[sections.Count - 1].Floor);
+                    for (var j = sections.Count - 1; j >= 0 && Mathf.Abs(Ring(sections[j].Floor) - ring) < RAMP_SLACK; j--)
+                        pieces[first[cave.Entrance] + j].Fixed = true;
+                }
                 // From the mouth in, until the first section that is deep enough, it is near the ground on purpose.
                 for (var i = mouth; i >= first[cave.Entrance] && pieces[i].Y > pieces[i].Most + 0.01f; i--) pieces[i].Mouth = true;
             }
@@ -171,7 +185,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // The lowest ground over a chamber: its turned box, bowed out by Bulge, and 2 m round it.
-        private static float Lowest(WaterGround ground, CaveChamber chamber)
+        private static float Lowest(GroundAt ground, CaveChamber chamber)
         {
             var half = new Vector2(chamber.Size.x, chamber.Size.z) * (0.5f * (1f + chamber.Bulge)) + Vector2.one * 2f;
             var turn = chamber.Turn;
@@ -180,20 +194,20 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var z = -half.y; z <= half.y + 0.01f; z += Mathf.Min(SAMPLE, half.y))
                 {
                     var place = chamber.Floor + turn * new Vector3(x, 0f, z);
-                    if (ground.Height(place.x, place.z, out var height)) lowest = Mathf.Min(lowest, height);
+                    if (ground(place.x, place.z, out var height)) lowest = Mathf.Min(lowest, height);
                 }
             return lowest == float.MaxValue ? float.MaxValue / 4f : lowest;
         }
 
         // The lowest ground within a radius of a place: its middle and eight points round it.
-        private static float Lowest(WaterGround ground, Vector3 place, float radius)
+        private static float Lowest(GroundAt ground, Vector3 place, float radius)
         {
             var lowest = float.MaxValue;
             for (var k = -1; k < 8; k++)
             {
                 var angle = k * Mathf.PI / 4f;
                 var at = k < 0 ? place : place + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * radius;
-                if (ground.Height(at.x, at.z, out var height)) lowest = Mathf.Min(lowest, height);
+                if (ground(at.x, at.z, out var height)) lowest = Mathf.Min(lowest, height);
             }
             return lowest == float.MaxValue ? float.MaxValue / 4f : lowest;
         }

@@ -17,7 +17,15 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float ENTRANCE_GRADE = 0.3f;    // the entrance passage's climb, as a fraction
         private const float ENTRANCE_LEVEL = 30f;     // metres of the entrance passage that do not count towards its climb
         private const int HEADINGS = 16;              // headings tried for the entrance passage
-        private const float MOUTH_GRADE = 0.36f;      // how steeply the entrance goes down from the mouth until it reaches the cave's level
+        private const float SHAFT_RADIUS = 6.5f;      // metres from a shaft's middle to its walls
+        private const float RAMP_WIDTH = 6.5f;        // the ledge that spirals down a shaft's walls
+        private const float RAMP_HEIGHT = 7f;
+        private const float RAMP_INTO = 1.5f;         // metres the ramp reaches into the shaft's open air, so it is a ledge open on that side
+        private const float LEDGE = 3f;               // metres of rock between one turn of the ramp and the next
+        private const float EXIT = 4f;                // metres past the ramp's outer wall that the way on from a shaft's foot goes straight out
+        private const float LEDGE_SPARE = 1.2f;       // how much more than the turns' sideways shift under a leaning shaft is allowed for
+        private const float UNDER_RAMP = 5f;          // metres of rock kept under the middle of the ramp where a leaning shaft passes under it
+        private const float RAMP_STEP = 0.45f;        // radians round the shaft between the ramp's sections
 
         /// <summary>
         /// Replaces the cave's chambers and passages with a new layout. <paramref name="mouth"/> is the world position of the mouth's
@@ -61,17 +69,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 outer = end;
             }
             var entrance = Between(random, made, inner, outer, 7f, 9f, 7f, 8f, 10f);
-            // Down from the mouth at MOUTH_GRADE, then level to the cave: the ground is soon high over the roof, so the cut in
-            // front of the mouth stays short even on flat ground.
-            var walked = 0f;
-            var sections = entrance.Sections;
-            for (var i = sections.Count - 2; i >= 0; i--)
-            {
-                walked += Flat(sections[i + 1].Floor - sections[i].Floor);
-                var floor = sections[i].Floor;
-                floor.y = Mathf.Max(inner.y, Mathf.Min(floor.y, outer.y - MOUTH_GRADE * walked));
-                sections[i].Floor = floor;
-            }
+            Regrade(entrance.Sections, cave.MouthAngle);
             made.Passages.Add(entrance);
 
             // Turn the layout about its mouth so the entrance heads into the hill, then move it onto the mouth.
@@ -92,6 +90,132 @@ namespace Game.Editor.WorldEditorV2.Data
             cave.Chambers = made.Chambers;
             cave.Passages = made.Passages;
             cave.Entrance = made.Passages.Count - 1;
+            cave.Shaft = new CaveShaft();
+            if (cave.MouthAngle > CaveDocument.WALK_ANGLE) Pitch(cave, cave.MouthAngle);
+        }
+
+        /// <summary>
+        /// Sets how steeply the entrance goes down from the mouth, in degrees, and lays the entrance out again to match. Up to
+        /// <see cref="CaveDocument.WALK_ANGLE"/> the entrance passage goes down from the mouth at that slope until it meets an even
+        /// climb from the cave. Steeper, the mouth is a hole in the ground over a shaft that leans into the hill by the angle
+        /// (straight down at 90), and the entrance passage spirals down the shaft's walls as a ledge open to the shaft, so the
+        /// cave can still be walked from the mouth; a short way at the foot joins it to where the entrance met the cave. The mouth
+        /// and the rest of the cave stay where they are.
+        /// </summary>
+        internal static void Pitch(Cave cave, float degrees)
+        {
+            cave.MouthAngle = Mathf.Clamp(degrees, 0f, 90f);
+            if (!cave.Mouth(out var mouth, out var outward)) return;
+            var entrance = cave.Passages[cave.Entrance];
+            var inner = entrance.Sections[0];
+            var top = mouth.Floor;
+            var random = new CaveRandom(cave.Seed * 31 + 7);
+            var width = Mathf.Max(CaveDocument.MIN_PASSAGE_WIDTH, inner.Width);
+            var height = Mathf.Max(CaveDocument.MIN_PASSAGE_HEIGHT, inner.Height);
+            List<CaveSection> Way(Vector3 from, Vector3 to, float wiggle)
+            {
+                var way = new List<CaveSection>();
+                foreach (var point in Path(random, Others(cave), from, to, wiggle, 0)) way.Add(new CaveSection { Floor = point, Width = width, Height = height });
+                return way;
+            }
+
+            if (cave.MouthAngle <= CaveDocument.WALK_ANGLE)
+            {
+                if (cave.Shaft.Any)
+                {
+                    // Back to the passage it was, from where the entrance now meets the cave to the mouth; a new one if none was kept.
+                    var kept = cave.Shaft.WalkIn;
+                    cave.Shaft = new CaveShaft();
+                    if (kept.Count >= 2)
+                    {
+                        kept[0].Floor = inner.Floor;
+                        kept[kept.Count - 1].Floor = top;
+                        entrance.Sections = kept;
+                    }
+                    else entrance.Sections = Way(inner.Floor, top, 8f);
+                }
+                Regrade(entrance.Sections, cave.MouthAngle);
+                return;
+            }
+
+            // Where the ramp's middle runs round the shaft's: a leaning shaft passes under the ramp on its lower side, so there
+            // the ramp keeps further out, until UNDER_RAMP of rock is left under its middle.
+            var slant = cave.MouthAngle >= 89.5f ? 0f : 1f / Mathf.Tan(cave.MouthAngle * Mathf.Deg2Rad);
+            var ring = Mathf.Max(SHAFT_RADIUS + RAMP_WIDTH * 0.5f - RAMP_INTO, SHAFT_RADIUS * (1f + CaveShape.SHAFT_BOW) + UNDER_RAMP * slant);
+            // The shaft's middle stays where it was, or is the ramp's reach in from the mouth; the ramp starts at the mouth.
+            var middle = cave.Shaft.Any ? cave.Shaft.Top : top - outward * ring;
+            var from = new Vector3(top.x - middle.x, 0f, top.z - middle.z);
+            var u = from.sqrMagnitude > 1e-4f ? from.normalized : outward;
+            middle = new Vector3(top.x - u.x * ring, top.y, top.z - u.z * ring);
+            // Metres down for each turn round. Under a leaning shaft the turn below lies off to one side, so straight down it
+            // is met further round, where it is higher: the turns stand further apart by as much, to keep LEDGE between them.
+            var turn = RAMP_HEIGHT + LEDGE;
+            turn += LEDGE_SPARE * slant * turn * turn / (Mathf.PI * 2f * ring);
+            var drop = turn / (Mathf.PI * 2f);   // metres down for each radian round
+            var depth = Mathf.Max(top.y - inner.Floor.y, turn);
+            var lean = -u * slant;
+            cave.Shaft = new CaveShaft { Top = middle, Radius = SHAFT_RADIUS, Depth = depth, Lean = lean, WalkIn = cave.Shaft.Any ? cave.Shaft.WalkIn : entrance.Sections };
+            var side = Vector3.Cross(Vector3.up, u);
+            // The ramp ends facing the cave, so the way on leaves the shaft straight out under the turn a whole round above,
+            // never under the ramp's last turn: as many rounds as fit, and then round to the cave's side.
+            Vector3 Out(float angle) => Mathf.Cos(angle) * u + Mathf.Sin(angle) * side;
+            var below = cave.Shaft.Middle(inner.Floor.y);
+            var toCave = new Vector3(inner.Floor.x - below.x, 0f, inner.Floor.z - below.z);
+            var facing = toCave.sqrMagnitude > 1e-4f ? Mathf.Repeat(Mathf.Atan2(Vector3.Dot(toCave, side), Vector3.Dot(toCave, u)), Mathf.PI * 2f) : 0f;
+            var round = facing + Mathf.PI * 2f * Mathf.Floor((depth / drop - facing) / (Mathf.PI * 2f));
+            if (round < Mathf.PI) round += Mathf.PI * 2f;   // at least half a turn, even if the foot then lies under the cave's end
+            var count = Mathf.Max(2, Mathf.CeilToInt(round / RAMP_STEP));
+            var ramp = new List<CaveSection>();
+            for (var i = count; i >= 0; i--)
+            {
+                var angle = round * i / count;
+                var floor = cave.Shaft.Middle(top.y - drop * angle) + Out(angle) * ring;
+                ramp.Add(new CaveSection { Floor = i == 0 ? top : floor, Width = RAMP_WIDTH, Height = RAMP_HEIGHT });
+            }
+            var foot = ramp[0].Floor;
+            cave.Shaft.Depth = top.y - foot.y;
+            var exit = cave.Shaft.Middle(foot.y) + Out(round) * (ring + RAMP_WIDTH * 0.5f + EXIT);
+            var sections = Way(inner.Floor, exit, 3f);
+            sections.AddRange(ramp);
+            entrance.Sections = sections;
+        }
+
+        // Everything of a cave but its entrance passage, so a new entrance keeps level until it has left the chambers.
+        private static Made Others(Cave cave)
+        {
+            var made = new Made();
+            made.Chambers.AddRange(cave.Chambers);
+            for (var p = 0; p < cave.Passages.Count; p++)
+                if (p != cave.Entrance) made.Passages.Add(cave.Passages[p]);
+            return made;
+        }
+
+        // Grades the floor of a walked-in entrance (sections from the cave out to the mouth): down from the mouth at the angle until
+        // it meets an even climb of ENTRANCE_GRADE (steeper if the passage is too short for that) from where it leaves the cave,
+        // and never below the cave's end. So at 0 it runs level in from the mouth before it goes down. The two ends keep their
+        // heights.
+        private static void Regrade(List<CaveSection> sections, float degrees)
+        {
+            if (sections.Count < 3) return;
+            var mouth = sections[sections.Count - 1].Floor.y;
+            var inner = sections[0].Floor.y;
+            if (mouth < inner + 0.5f) return;   // the cave lies level with the mouth or above it: nothing to go down
+            var along = new float[sections.Count];
+            for (var i = 1; i < sections.Count; i++) along[i] = along[i - 1] + Flat(sections[i].Floor - sections[i - 1].Floor);
+            var total = along[sections.Count - 1];
+            var leave = 0f;   // how far the floor keeps the cave's level, while it leaves the chamber it starts in
+            for (var i = 1; i < sections.Count && Mathf.Abs(sections[i].Floor.y - inner) < 0.05f; i++) leave = along[i];
+            leave = Mathf.Min(leave, total * 0.4f);
+            var down = Mathf.Tan(Mathf.Clamp(degrees, 0f, CaveDocument.WALK_ANGLE) * Mathf.Deg2Rad);
+            var climb = Mathf.Max(ENTRANCE_GRADE, (mouth - inner) / Mathf.Max(total - leave, 1f));
+            for (var i = 1; i < sections.Count - 1; i++)
+            {
+                var fromMouth = mouth - down * (total - along[i]);
+                var fromCave = inner + climb * Mathf.Max(0f, along[i] - leave);
+                var floor = sections[i].Floor;
+                floor.y = Mathf.Max(inner, Mathf.Min(fromMouth, fromCave));
+                sections[i].Floor = floor;
+            }
         }
 
         /// <summary>
@@ -111,6 +235,10 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             foreach (var passage in cave.Passages)
                 foreach (var section in passage.Sections) section.Floor = Place(section.Floor);
+            if (!cave.Shaft.Any) return;
+            cave.Shaft.Top = Place(cave.Shaft.Top);
+            cave.Shaft.Lean = turn * cave.Shaft.Lean;
+            foreach (var section in cave.Shaft.WalkIn) section.Floor = Place(section.Floor);
         }
 
         // What a style has made so far. New passages keep level until they leave the chambers already here.

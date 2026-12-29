@@ -32,7 +32,12 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float SAMPLE_REACH = 4f;          // metres round a place that the NavMesh is looked for
         private const string WATER_NAME = "Water";
         private const float HOLE_DEPTH = 0.3f;          // metres under the ground the cave's air must reach for the terrain to be cut
-        private const float LAND_PAINT = 0.5f;          // shell within this of the ground, at the mouth, is painted like the land
+        private const float HOLE_OVER = 0.5f;           // metres over the land, under the portal, that the cave's air is looked for
+        private static readonly Vector2[] MIDDLE_SPOT = { new(0.5f, 0.5f) };
+        private static readonly Vector2[] SHAFT_SPOTS = { new(0.5f, 0.5f), new(0f, 0f), new(1f, 0f), new(0f, 1f), new(1f, 1f) };   // where a cell is looked at over a shaft
+        private const float SHAFT_HOLE_REACH = 1.5f;    // metres round a shaft's hole that the terrain is cut too: a cell of the field
+        private const float HOLE_STEP = 0.5f;           // metres between the heights a cell is looked at
+        private const float PORTAL_SLACK = 0.25f;       // metres by which the portal's rock may lie under the land's skin and still be the portal
         private const float CHANNEL_TOP = 1.9f;         // metres over the floor beside the stream that the channel's finer shell reaches
         private const float TUCK = 0.04f;               // metres the finer shell lies inside the rock where the coarse one also is
         private const float COARSE_GAP = 1.1f;          // metres inside the finer shell's edge that the coarse shell is left out: a little over
@@ -74,6 +79,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (AssetDatabase.DeleteAsset(path)) notes.Add($"Deleted the scene {path}.");
             if (AssetDatabase.DeleteAsset($"{MESH_FOLDER}/{cave.SceneName}")) notes.Add("Deleted its meshes and water.");
             CaveHoles.Remove(cave.ID);
+            notes.AddRange(CaveGround.Remove(cave));
             notes.AddRange(CaveHandoff.Remove(cave));
             return notes;
         }
@@ -91,21 +97,21 @@ namespace Game.Editor.WorldEditorV2.Data
             try
             {
                 EditorUtility.DisplayProgressBar("Bake cave", "Sampling the shape", 0.1f);
-                var ground = WaterGround.Open();
-                report.Notes.AddRange(CaveBury.Bury(cave, ground));   // never out of the land again, away from the mouth
-                var shape = CaveMouth.Find(cave, ground);
+                var before = CaveGround.Before(cave.ID, WaterGround.Open());   // the land as it was before this cave shaped it
+                report.Notes.AddRange(CaveBury.Bury(cave, before));   // never out of the land again, away from the mouth
+                var shape = CaveMouth.Find(cave, before);
                 if (shape == null) report.Notes.Add("No ground is exported at the mouth, so it is not cut into the land.");
                 else if (cave.Stream && cave.StreamFrom == -1 && CaveHandoff.RiverAt(shape))
                 {
                     cave.StreamFrom = CaveDocument.MOUTH;
                     report.Notes.Add("A river on the land ends at the mouth, so the stream now rises there.");
                 }
-                var field = CaveField.Build(cave, CELL, ground, shape);
+                var land = shape != null ? CaveGround.Predicted(shape, before) : before;   // the land as the bake leaves it, under the detail
+                var field = CaveField.Build(cave, CELL, land, shape);
                 report.Shallow = field.Shallow;
                 EditorUtility.DisplayProgressBar("Bake cave", "Laying the stream and the paths", 0.25f);
                 var start = shape != null ? shape.Inside : mouth.Floor - outward * MOUTH_INSET;
-                bool OnLand(Vector3 p) => ground != null && ground.Height(p.x, p.z, out var height) && p.y > height - CaveMouth.RIM;
-                var floor = CaveFloor.Build(field, p => OnLand(p) && (shape == null || !shape.InRegion(p)));   // the land is not the cave's floor
+                var floor = CaveFloor.Build(field, p => !field.Ours(p));   // the land and the portal are not the cave's floor
                 var water = CaveWater.Plan(cave, floor, shape, out var problem);
                 if (water != null)
                 {
@@ -117,40 +123,47 @@ namespace Game.Editor.WorldEditorV2.Data
                 var paths = CavePaths.Plan(cave, floor, water, start);
                 if (paths != null) report.Paths = paths.Points.Count * CELL;
                 else if (cave.Paths) report.Notes.Add("No path could be laid from the mouth.");
-                EditorUtility.DisplayProgressBar("Bake cave", "Building the shell", 0.4f);
+                var skirt = new HashSet<Vector2Int>();
+                if (shape != null)
+                {
+                    // The land first: the holes the cave's air cuts in it and the samples the portal covers go with the tiles
+                    // as they are written again with the export's detail over the approach and the crag.
+                    EditorUtility.DisplayProgressBar("Bake cave", "Shaping the land at the mouth", 0.35f);
+                    var holes = Holes(field, land, shape);
+                    CaveHoles.Write(cave.ID, holes, Bare(shape, land));
+                    report.Holes = holes.Count;
+                    if (!CaveGround.Write(cave, shape, report.Notes))
+                    {
+                        report.Failure = "The land at the mouth could not be shaped, because the open scenes were not saved. Save them, then bake again.";
+                        return report;
+                    }
+                    foreach (var cell in holes)
+                        for (var dz = -(int)CaveMouth.SKIRT; dz <= (int)CaveMouth.SKIRT; dz++)
+                            for (var dx = -(int)CaveMouth.SKIRT; dx <= (int)CaveMouth.SKIRT; dx++)
+                                skirt.Add(cell + new Vector2Int(dx, dz));
+                }
+                EditorUtility.DisplayProgressBar("Bake cave", "Building the shell", 0.5f);
                 bool Keep(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
                 {
                     var middle = (a + b + c + d) * 0.25f;
                     if (water != null && water.Near(middle, out var aside, out var level) && aside < CaveWater.BAND - COARSE_GAP && middle.y < level + CHANNEL_TOP - COARSE_GAP)
                         return false;   // the channel's finer shell is here
-                    if (!OnLand(a) || !OnLand(b) || !OnLand(c) || !OnLand(d)) return true;
-                    if (shape == null || !shape.InRegion(middle)) return false;   // the land's own skin: the terrain is there
-                    if (shape.CragRock(middle) < 1.5f) return true;                // the crag
-                    ground.Height(middle.x, middle.z, out var height);
-                    return shape.BeyondEdge(middle, height) <= CaveMouth.SKIRT;   // the skirt round the hole; the rest is the terrain's
+                    if (field.Ours(middle)) return true;                                                  // the cave's walls, roofs and floors
+                    if (shape == null || !land(middle.x, middle.z, out var height)) return false;           // the land's own skin: the terrain is there
+                    if (-shape.Portal(middle) >= height - CaveMouth.SKIN - middle.y - PORTAL_SLACK) return true;   // the portal's rock
+                    return skirt.Contains(new Vector2Int(Mathf.FloorToInt(middle.x), Mathf.FloorToInt(middle.z)));   // the skirt under the holes' edges
                 }
-                Vector2 PaintAt(Vector3 place, Vector3 normal)
-                {
-                    if (shape != null && shape.InRegion(place) && ground.Height(place.x, place.z, out var height) && place.y > height - LAND_PAINT)
-                        return new Vector2(1f, 0f);   // painted like the land, as a cliff shell is
-                    return Paint(place, normal, mouth.Floor, paths);
-                }
+                // The portal and the skirt are painted like the land, as a cliff shell is; the cave's own surfaces as the cave.
+                Vector2 PaintAt(Vector3 place, Vector3 normal) => field.Ours(place) ? Paint(place, normal, shape != null ? shape.Face : mouth.Floor, paths) : new Vector2(1f, 0f);
                 var pieces = CaveMesher.Build(field, PIECE, PaintAt, cave.SceneName, Keep);
-                if (water != null) pieces.AddRange(Channel(cave, field, water, PaintAt));
+                if (water != null) pieces.AddRange(Channel(cave, field, water, PaintAt, shape));
                 EditorUtility.DisplayProgressBar("Bake cave", "Writing the scene", 0.7f);
                 var root = WriteScene(cave, pieces, water);
                 foreach (var piece in pieces) report.Triangles += (int)(piece.Mesh.GetIndexCount(0) / 3);
                 report.Pieces = pieces.Count;
-                if (shape != null)
-                {
-                    EditorUtility.DisplayProgressBar("Bake cave", "Cutting the mouth into the land", 0.8f);
-                    var holes = Holes(field, ground, shape);
-                    CaveHoles.Write(cave.ID, holes);
-                    report.Holes = holes.Count;
-                    report.Notes.AddRange(CaveHandoff.Join(cave, shape, paths != null, water != null && cave.StreamTo == CaveDocument.MOUTH));
-                }
+                if (shape != null) report.Notes.AddRange(CaveHandoff.Join(cave, shape, paths != null, water != null && cave.StreamTo == CaveDocument.MOUTH));
                 EditorUtility.DisplayProgressBar("Bake cave", "Checking the walk from the mouth", 0.9f);
-                CheckWalk(cave, root, shape != null ? shape.Lip + shape.Outward * 2f : start, start, report);
+                CheckWalk(cave, root, start, start, report);
             }
             finally
             {
@@ -171,13 +184,14 @@ namespace Game.Editor.WorldEditorV2.Data
         // The stream's channel, meshed from the finer grid within BAND of its course and up to CHANNEL_TOP over the floor beside it.
         // The coarse shell leaves out COARSE_GAP less than that, so the two overlap. The finer shell is tucked TUCK into the rock
         // everywhere but in the channel itself, so where both are, the coarse one is the one seen and no seam shows.
-        private static List<CaveMesher.Piece> Channel(Cave cave, CaveField coarse, CaveWater water, Func<Vector3, Vector3, Vector2> paint)
+        private static List<CaveMesher.Piece> Channel(Cave cave, CaveField coarse, CaveWater water, Func<Vector3, Vector3, Vector2> paint, CaveMouth mouth)
         {
             var fine = water.Channel(coarse, (uint)cave.Seed * 3266489917u + 29u);
             bool Keep(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
             {
                 var middle = (a + b + c + d) * 0.25f;
-                return water.Near(middle, out var aside, out var level) && aside < CaveWater.BAND && middle.y < level + CHANNEL_TOP;
+                return water.Near(middle, out var aside, out var level) && aside < CaveWater.BAND && middle.y < level + CHANNEL_TOP
+                    && (mouth == null || !mouth.InFront(middle));   // out in front of the portal, the river on the land takes over
             }
             Vector3 Tuck(Vector3 place)
             {
@@ -263,16 +277,50 @@ namespace Game.Editor.WorldEditorV2.Data
             renderer.lightProbeUsage = LightProbeUsage.Off;
         }
 
-        // The terrain cells, 1 m each, where the cave's open air reaches HOLE_DEPTH under the ground.
-        private static List<Vector2Int> Holes(CaveField field, WaterGround ground, CaveMouth shape)
+        // The terrain cells, 1 m each, the cave's own air comes up through: where it reaches HOLE_DEPTH under the land anywhere in
+        // the cell's height, or, under the portal, where it passes through the portal's rock over the land (the floor through the
+        // opening, and the land's step behind the face across it).
+        private static List<Vector2Int> Holes(CaveField field, GroundAt land, CaveMouth shape)
         {
             var cells = new List<Vector2Int>();
             var region = shape.Region;
             for (var z = Mathf.FloorToInt(region.yMin); z < Mathf.CeilToInt(region.yMax); z++)
                 for (var x = Mathf.FloorToInt(region.xMin); x < Mathf.CeilToInt(region.xMax); x++)
-                    if (ground.Height(x + 0.5f, z + 0.5f, out var height) && field.Sample(new Vector3(x + 0.5f, height - HOLE_DEPTH, z + 0.5f)) < 0f)
-                        cells.Add(new Vector2Int(x, z));
+                {
+                    if (!land(x, z, out var a) || !land(x + 1, z, out var b) || !land(x, z + 1, out var c) || !land(x + 1, z + 1, out var d)) continue;
+                    land(x + 0.5f, z + 0.5f, out var middle);
+                    var under = shape.UnderPortal(x + 0.5f, z + 0.5f);
+                    float low = Mathf.Min(Mathf.Min(a, b), Mathf.Min(c, d)) - HOLE_DEPTH, high = Mathf.Max(Mathf.Max(a, b), Mathf.Max(c, d));
+                    high += under ? HOLE_OVER : -HOLE_DEPTH;
+                    // Over a shaft the cell goes if the air comes within SHAFT_HOLE_REACH of any part of it, its corners too: the
+                    // terrain's stepped edge then lies over the flat of the land's skin, past where the skin rounds over into the
+                    // shaft, and never reaches out over the drop.
+                    var spots = shape.Shafted ? SHAFT_SPOTS : MIDDLE_SPOT;
+                    var reach = shape.Shafted ? SHAFT_HOLE_REACH : 0f;
+                    var cut = false;
+                    for (var y = low; y <= high && !cut; y += HOLE_STEP)
+                        foreach (var spot in spots)
+                        {
+                            var place = new Vector3(x + spot.x, y, z + spot.y);
+                            if (field.OpenAt(place) >= reach || (y > middle - HOLE_DEPTH && !(under && shape.Portal(place) < 0f))) continue;
+                            cut = true;
+                            break;
+                        }
+                    if (cut) cells.Add(new Vector2Int(x, z));
+                }
             return cells;
+        }
+
+        // The terrain samples the portal hides, where no cliff mesh is built: under it, and no higher than its top.
+        private static List<Vector2Int> Bare(CaveMouth shape, GroundAt land)
+        {
+            var samples = new List<Vector2Int>();
+            var region = shape.Region;
+            for (var z = Mathf.FloorToInt(region.yMin); z <= Mathf.CeilToInt(region.yMax); z++)
+                for (var x = Mathf.FloorToInt(region.xMin); x <= Mathf.CeilToInt(region.xMax); x++)
+                    if (shape.UnderPortal(x, z) && land(x, z, out var height) && height <= shape.PortalTop + 0.5f)
+                        samples.Add(new Vector2Int(x, z));
+            return samples;
         }
 
         // The layer the terrain is exported on, so the player's ground checks find the cave floor.

@@ -97,24 +97,59 @@ namespace Game.Editor.WorldEditorV2.Data
         /// Applies the export's detail steps to the edits in the given tiles and in the eight tiles around each. Scenes that
         /// are not open are opened for the run and closed again. Every tile the edits reach is saved.
         /// </summary>
-        internal static Report Apply(IReadOnlyList<Terrain> scope)
+        internal static Report Apply(IReadOnlyList<Terrain> scope) => Run(scope, new List<Scene>(), default, null);
+
+        /// <summary>
+        /// Gives the smooth field new heights over an area of samples (world X and Z in whole metres, both ends included) and writes
+        /// the tiles under it again the way Apply does: the detail pass within INFLUENCE of every changed sample, then the form map,
+        /// cliff and talus meshes, roads, water and paint. reshape is given each sample's X, Z, smooth height and the height the
+        /// terrain holds now, and returns its new smooth height. Scenes of tiles that are not open are opened for the run and closed
+        /// again. Edits made by hand on these tiles and not applied yet are applied with it. Cave mouths shape the land this way
+        /// (CaveGround).
+        /// </summary>
+        internal static Report Reshape(RectInt area, Func<int, int, float, float, float> reshape)
+        {
+            var opened = new List<Scene>();
+            var scope = new List<Terrain>();
+            int x0 = FloorDiv(area.xMin + CHUNK / 2, CHUNK), x1 = FloorDiv(area.xMax + CHUNK / 2, CHUNK);
+            int z0 = FloorDiv(area.yMin + CHUNK / 2, CHUNK), z1 = FloorDiv(area.yMax + CHUNK / 2, CHUNK);
+            for (var tz = z0; tz <= z1; tz++)
+                for (var tx = x0; tx <= x1; tx++)
+                {
+                    var path = TerrainChunkExport.ScenePath(tx, tz);
+                    if (!File.Exists(path)) continue;
+                    var scene = SceneManager.GetSceneByPath(path);
+                    if (!scene.IsValid() || !scene.isLoaded)
+                    {
+                        scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+                        opened.Add(scene);
+                    }
+                    var terrain = FindTerrain(scene);
+                    if (terrain != null) scope.Add(terrain);
+                }
+            return Run(scope, opened, area, reshape);
+        }
+
+        // Apply, with the smooth field first given new heights over area by reshape, when there is one. Closes the scenes in opened
+        // when it is done.
+        private static Report Run(IReadOnlyList<Terrain> scope, List<Scene> opened, RectInt area, Func<int, int, float, float, float> reshape)
         {
             var report = new Report();
-            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
-            {
-                report.Cancelled = true;
-                return report;
-            }
-
             var painter = TerrainTileAutoPainter.DefaultShader();
             var tables = AssetDatabase.LoadAssetAtPath<TerrainPaintTables>(TerrainChunkExport.TABLES_PATH);
             var detail = TerrainDetailSettings.Load();
             var cliffs = CliffMeshSettings.Load();
             var water = TerrainTileWaterApply.Applied();
-            var opened = new List<Scene>();
             try
             {
+                if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                {
+                    report.Cancelled = true;
+                    return report;
+                }
                 var tiles = Gather(scope, opened, ref report);
+                if (reshape != null)
+                    foreach (var tile in tiles.Values) Reshape(tile, area, reshape);
                 foreach (var tile in tiles.Values)
                     if (tile.AnyDirty) report.Edited++;
                 if (report.Edited == 0) return report;
@@ -453,6 +488,28 @@ namespace Game.Editor.WorldEditorV2.Data
             return true;
         }
 
+        // Gives one tile's samples inside area their new smooth heights, and marks those that changed as edited.
+        private static void Reshape(Tile tile, RectInt area, Func<int, int, float, float, float> reshape)
+        {
+            int originX = tile.X * CHUNK - CHUNK / 2, originZ = tile.Y * CHUNK - CHUNK / 2;
+            for (var k = 0; k < R; k++)
+            {
+                var z = originZ + k;
+                if (z < area.yMin || z > area.yMax) continue;
+                for (var j = 0; j < R; j++)
+                {
+                    var x = originX + j;
+                    if (x < area.xMin || x > area.xMax) continue;
+                    var i = k * R + j;
+                    var smooth = reshape(x, z, tile.Smooth[i], tile.Current[i]);
+                    if (Mathf.Abs(smooth - tile.Smooth[i]) <= EDIT_THRESHOLD) continue;
+                    tile.Smooth[i] = smooth;
+                    tile.Dirty[i] = true;
+                    tile.AnyDirty = true;
+                }
+            }
+        }
+
         private static bool NearEdit(Dictionary<(int, int), Tile> tiles, Tile tile)
         {
             for (var dz = -1; dz <= 1; dz++)
@@ -505,6 +562,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
             int originX = tile.X * CHUNK - CHUNK / 2 - E, originZ = tile.Y * CHUNK - CHUNK / 2 - E;
             var detailed = detail.Enabled ? TerrainTileDetail.Apply(smooth, SIDE, originX, originZ, detail) : smooth;
+            CaveGround.Hold(detailed, smooth, SIDE, originX, originZ);   // cave mouths keep their floors, and the land behind their portals
             var field = new float[SIDE * SIDE];
             for (var i = 0; i < field.Length; i++)
                 field[i] = current[i] + Mathf.Clamp01((INFLUENCE - distance[i]) / FEATHER) * (detailed[i] - current[i]);
