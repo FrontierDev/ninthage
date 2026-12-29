@@ -11,7 +11,7 @@ namespace Game.Editor.WorldEditorV2.UI
 {
     /// <summary>
     /// The Local Terrain Editor's roads tab: dirt paths and roads of three states of repair. A road's course over the ground is
-    /// worked out again by itself after every change to its nodes or its limits. Editing changes the saved roads only; Apply puts
+    /// worked out again by itself after every change to its nodes or its limits. Junctions are places of their own that roads join. Editing changes the saved roads only; Apply puts
     /// them on the exported tiles and Remove takes them off again.
     /// </summary>
     internal sealed partial class RoadTool : LocalTerrainTool
@@ -29,11 +29,12 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private RoadDocument _document;
         private int _version, _savedVersion;
-        private int _selected;           // ID of the selected road, PAINT, or 0 for none
+        private int _selected;           // ID of the selected road or junction, PAINT, or 0 for none
         private int _node;               // the node of the selected road that the panel shows
         private bool _placing;           // clicks in the Scene view add nodes: to the end of the selected road, or to a new one
         private RoadKind _placeKind;     // of the new one,
-        private Vector2? _first;         // and its first node: a road needs two before it can be made
+        private RoadJunctionKind? _placeJunction;   // or one click makes a junction of this kind instead;
+        private Vector2? _first;         // of a new road also its first node: a road needs two before it can be made
         private TerrainTileRoadApply.State _applied;   // the roads the tiles hold, null when none or unreadable,
         private DateTime _appliedStamp;   // and when that was recorded
         private bool _onTiles;           // the exported tiles hold roads
@@ -57,8 +58,9 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool _lay = true;                                     // and whether it has to be done again
         private readonly Dictionary<int, RoadPreview> _previews = new();
         private List<Road> _near = new();   // what is within NEAR of the view, and the selection
+        private List<RoadJunction> _nearJunctions = new();
         private List<(Color Colour, Vector3[] Line)> _far = new();   // what is within FAR
-        private readonly Dictionary<int, float> _distances = new();   // metres from the view, by road ID
+        private readonly Dictionary<int, float> _distances = new();   // metres from the view, by the ID of a road or junction
         private Vector2 _pivot, _eye;   // where the view was when that was sorted out
         private bool _look;             // it has to be sorted out again
         private string _error, _status;
@@ -109,6 +111,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _selected = 0;
             _node = 0;
             _placing = false;
+            _placeJunction = null;
             _first = null;
             _look = true;
             RefreshOnTiles();
@@ -142,6 +145,7 @@ namespace Game.Editor.WorldEditorV2.UI
         }
 
         private Road Selected => _document?.Find(_selected);
+        private RoadJunction SelectedJunction => _document?.FindJunction(_selected);
 
         // After a change to a road. One to its nodes or limits calls for another course; one to its surface or wear does not.
         private void Changed(Road road, bool course)
@@ -154,6 +158,14 @@ namespace Game.Editor.WorldEditorV2.UI
                 SolveSoon();
             }
             _edited.Add(road.ID);
+            Touched();
+        }
+
+        // After a change to a junction. One to its place or size sets it level with the land there again.
+        private void Changed(RoadJunction junction, bool place)
+        {
+            if (place && _ground != null) RoadLayout.Level(junction, _ground.Height);
+            _edited.Add(junction.ID);
             Touched();
         }
 
@@ -188,6 +200,13 @@ namespace Game.Editor.WorldEditorV2.UI
                 _distances[road.ID] = distance;
                 if (distance < NEAR || road.ID == _selected) _near.Add(road);
                 else if (distance < FAR && FarLine(road) is { } line) _far.Add((Colour(road.Kind), line));
+            }
+            _nearJunctions = new List<RoadJunction>();
+            foreach (var junction in _document.Junctions)
+            {
+                var distance = Mathf.Min(Vector2.Distance(junction.Position, _pivot), Vector2.Distance(junction.Position, _eye));
+                _distances[junction.ID] = distance;
+                if (distance < NEAR || junction.ID == _selected) _nearJunctions.Add(junction);
             }
             foreach (var id in new List<int>(_previews.Keys))
                 if (!_near.Exists(road => road.ID == id)) _previews.Remove(id);
@@ -342,7 +361,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _laid.Clear();
             _meetings.Clear();
             var notes = new List<(int ID, string Text)>();
-            foreach (var road in RoadLayout.Lay(_document.Roads, _rivers, notes))
+            foreach (var road in RoadLayout.Lay(_document.Roads, _document.Junctions, _rivers, notes))
             {
                 var same = !_edited.Contains(road.ID) && was.TryGetValue(road.ID, out var old) && RoadLayout.Same(old, road);
                 _laid[road.ID] = same ? was[road.ID] : road;
@@ -364,12 +383,23 @@ namespace Game.Editor.WorldEditorV2.UI
             return preview;
         }
 
-        // Whether the tiles hold this road as it is set up now.
-        private bool IsApplied(Road road)
+        // The road that a junction is laid as.
+        private Road Laid(RoadJunction junction)
         {
-            if (_applied == null || !_applied.Current || road.Course.Count < 2 || !_applied.Roads.TryGetValue(road.ID, out var there)) return false;
-            var laid = Laid(road);   // first: it drops the texts of roads that changed
-            if (!_texts.TryGetValue(road.ID, out var here)) _texts[road.ID] = here = TerrainTileRoadApply.Text(laid);
+            if (_lay) LayRoads();
+            return _laid[junction.ID];
+        }
+
+        // Whether the tiles hold this road, or this junction, as it is set up now.
+        private bool IsApplied(Road road) => road.Course.Count > 1 && OnTiles(road.ID, () => Laid(road));
+
+        private bool IsApplied(RoadJunction junction) => OnTiles(junction.ID, () => Laid(junction));
+
+        private bool OnTiles(int id, Func<Road> lay)
+        {
+            if (_applied == null || !_applied.Current || !_applied.Roads.TryGetValue(id, out var there)) return false;
+            var laid = lay();   // first: it drops the texts of what changed
+            if (!_texts.TryGetValue(id, out var here)) _texts[id] = here = TerrainTileRoadApply.Text(laid);
             return here == there;
         }
 
@@ -469,7 +499,14 @@ namespace Game.Editor.WorldEditorV2.UI
         private void UpdatePlaceholder()
         {
             if (_look && _document != null) LookAround();
-            _placeholder?.Show(_showPlaceholder && _document != null ? _near.FindAll(road => (road.Course.Count > 1 || Waits(road)) && !IsApplied(road)).ConvertAll(Laid) : null, _ground);
+            List<Road> shown = null;
+            if (_showPlaceholder && _document != null)
+            {
+                shown = _near.FindAll(road => (road.Course.Count > 1 || Waits(road)) && !IsApplied(road)).ConvertAll(road => Laid(road));
+                foreach (var junction in _nearJunctions)
+                    if (!IsApplied(junction)) shown.Add(Laid(junction));
+            }
+            _placeholder?.Show(shown, _ground);
         }
 
         private void Fail(string error)
@@ -488,6 +525,61 @@ namespace Game.Editor.WorldEditorV2.UI
             StartPlacing();
         }
 
+        private void NewJunction(RoadJunctionKind kind)
+        {
+            StopPlacing();
+            Select(0);
+            _placeJunction = kind;
+            StartPlacing();
+        }
+
+        private void PlaceJunction(RoadJunctionKind kind, Vector2 spot)
+        {
+            if (_ground == null || !_ground.Height(spot.x, spot.y, out _))
+            {
+                Fail("There is no exported tile there, so a junction has no land to lie on.");
+                return;
+            }
+            RoadJunction junction;
+            try
+            {
+                RoadStore.Load(_document, RegionFiles.Of(spot));
+                junction = _document.AddJunction(kind, spot);
+            }
+            catch (Exception e) when (e is InvalidOperationException || e is InvalidDataException)
+            {
+                Fail(e.Message);
+                return;
+            }
+            _placing = false;
+            _placeJunction = null;
+            _selected = junction.ID;
+            _look = true;
+            Changed(junction, true);
+        }
+
+        private void MoveJunction(RoadJunction junction, Vector2 to)
+        {
+            try { RoadStore.Load(_document, RegionFiles.Of(to)); }
+            catch (InvalidDataException e)
+            {
+                Fail(e.Message);
+                return;
+            }
+            junction.Position = to;
+            Changed(junction, true);
+        }
+
+        private void Delete(RoadJunction junction)
+        {
+            if (!EditorUtility.DisplayDialog("Local Terrain Editor", $"Delete \"{Name(junction)}\"? The roads that meet there stay.", "Delete", "Cancel")) return;
+            _document.Junctions.Remove(junction);
+            _texts.Remove(junction.ID);
+            _selected = 0;
+            _look = true;
+            Touched();
+        }
+
         private void StartPlacing()
         {
             _placing = true;
@@ -498,6 +590,11 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void PlaceNode(Vector2 spot)
         {
+            if (_placeJunction is { } junction)
+            {
+                PlaceJunction(junction, spot);
+                return;
+            }
             var road = Selected;
             var start = road != null ? road.Nodes[0].Position : _first ?? spot;
             if (Mathf.Max(Mathf.Abs(spot.x - start.x), Mathf.Abs(spot.y - start.y)) > RoadDocument.MAX_SPAN)
@@ -541,6 +638,7 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (!_placing) return;
             _placing = false;
+            _placeJunction = null;
             _first = null;
             SolveSoon();
             Sync();
@@ -634,6 +732,11 @@ namespace Game.Editor.WorldEditorV2.UI
         }
 
         private static string Name(Road road) => string.IsNullOrEmpty(road.Name) ? $"{KindName(road.Kind)} {road.ID}" : road.Name;
+
+        private static string Name(RoadJunction junction) => string.IsNullOrEmpty(junction.Name) ? $"{junction.Kind} {junction.ID}" : junction.Name;
+
+        // What a road or junction with this ID is called, or null when there is none.
+        private string NameOf(int id) => _document.Find(id) is { } road ? Name(road) : _document.FindJunction(id) is { } junction ? Name(junction) : null;
 
         private static string Count(int count, string what) => $"{count:N0} {what}{(count == 1 ? "" : "s")}";
 

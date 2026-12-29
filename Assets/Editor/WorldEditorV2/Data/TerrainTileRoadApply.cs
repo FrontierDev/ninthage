@@ -35,7 +35,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const string DECK_MATERIAL_PATH = "Assets/Materials/mat_road_deck.mat";
         private const string DECK_SHADER = "Ninth Age/Road Deck";
         // Raise this with every change to how roads shape, paint or build a tile: the next Apply then builds them all.
-        internal const int BUILD = 13;
+        internal const int BUILD = 14;
 
         private const int R = TerrainChunkExport.HEIGHTMAP_RESOLUTION;
         private const int CHUNK = TerrainChunkExport.CHUNK_METRES;
@@ -135,7 +135,7 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var road in document.Roads)
                 if (road.Course == null || road.Course.Count < 2) report.Notes.Add($"{Name(road)}: has no course yet, so it is not applied.");
             var notes = new List<(int ID, string Text)>();
-            var laid = RoadLayout.Lay(document.Roads, Rivers(water), notes);
+            var laid = RoadLayout.Lay(document.Roads, document.Junctions, Rivers(water), notes);
             foreach (var (id, text) in notes) report.Notes.Add($"{Name(document.Find(id))}: {text}");
             var bridges = RoadCrossings.Find(laid, Rivers(water));
             foreach (var road in laid)

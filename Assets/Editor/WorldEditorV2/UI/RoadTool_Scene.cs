@@ -14,6 +14,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private static readonly Color LINE_COLOUR = new(1f, 0.85f, 0.55f, 1f);
         private static readonly Color DIM_LINE_COLOUR = new(1f, 0.85f, 0.55f, 0.5f);
         private static readonly Color NODE_COLOUR = new(1f, 0.85f, 0.1f, 1f);
+        private static readonly Color JUNCTION_COLOUR = new(1f, 0.6f, 0.95f, 1f);
         private static readonly Color PROBLEM_COLOUR = new(1f, 0.25f, 0.2f, 1f);
 
         private void Frame(Road road)
@@ -24,6 +25,14 @@ namespace Game.Editor.WorldEditorV2.UI
             var level = road.Course.Count > 0 ? road.Course[road.Course.Count / 2].Level
                 : _ground != null && _ground.Height(road.Nodes[0].Position.x, road.Nodes[0].Position.y, out var height) ? height : view.pivot.y;
             view.Frame(new Bounds(new Vector3(bounds.center.x, level, bounds.center.y), new Vector3(Mathf.Max(bounds.width, 8f), 8f, Mathf.Max(bounds.height, 8f))), false);
+        }
+
+        private void Frame(RoadJunction junction)
+        {
+            var view = SceneView.lastActiveSceneView;
+            if (view == null) return;
+            var size = Mathf.Max(junction.Width, junction.Kind == RoadJunctionKind.Square ? junction.Length : 0f) + 10f;
+            view.Frame(new Bounds(new Vector3(junction.Position.x, junction.Level + junction.Raise, junction.Position.y), new Vector3(size, 8f, size)), false);
         }
 
         internal override void OnSceneGui(SceneView view)
@@ -39,7 +48,9 @@ namespace Game.Editor.WorldEditorV2.UI
                     Handles.DrawAAPolyLine(2f, line);
                 }
             foreach (var road in _near) DrawRoad(road, road.ID == _selected);
+            foreach (var junction in _nearJunctions) DrawJunction(junction, junction.ID == _selected);
             if (_placing) Place(view);
+            else if (SelectedJunction is { } chosen) EditJunction(chosen, view);
             else if (Selected is { } selected) Edit(selected, view);
             Handles.zTest = previousTest;
         }
@@ -85,6 +96,53 @@ namespace Game.Editor.WorldEditorV2.UI
             if (selected || _placing) return;
             var size = HandleUtility.GetHandleSize(middle) * HANDLE_SIZE;
             if (Handles.Button(middle, Quaternion.identity, size, size * 1.5f, Handles.SphereHandleCap)) Select(road.ID);
+        }
+
+        // A junction's edge, and for a roundabout that of its island too. A dot in its middle selects it.
+        private void DrawJunction(RoadJunction junction, bool selected)
+        {
+            var laid = Laid(junction);
+            var level = laid.Course[0].Level;
+            var middle = RoadPreview.Lay(_ground, junction.Position, level, IsApplied(junction) || _ground == null);
+            Handles.color = selected ? JUNCTION_COLOUR : new Color(JUNCTION_COLOUR.r, JUNCTION_COLOUR.g, JUNCTION_COLOUR.b, 0.5f);
+            if (Event.current.type == EventType.Repaint)
+            {
+                var thick = selected ? 4f : 2f;
+                Handles.DrawAAPolyLine(thick, Edge(laid, 1f));
+                Handles.DrawAAPolyLine(thick, Edge(laid, -1f));
+                if (laid.Shape == RoadShape.Area)
+                {
+                    Vector3[] left = Edge(laid, 1f), right = Edge(laid, -1f);
+                    Handles.DrawAAPolyLine(thick, left[0], right[0]);
+                    Handles.DrawAAPolyLine(thick, left[^1], right[^1]);
+                }
+            }
+            Handles.Label(middle + Vector3.up * HandleUtility.GetHandleSize(middle) * 0.3f, Name(junction));
+            if (selected || _placing) return;
+            var size = HandleUtility.GetHandleSize(middle) * HANDLE_SIZE;
+            if (Handles.Button(middle, Quaternion.identity, size, size * 1.5f, Handles.SphereHandleCap)) Select(junction.ID);
+        }
+
+        // One side of a laid road, at the height of its surface or on the ground where that is higher.
+        private Vector3[] Edge(Road laid, float side)
+        {
+            var line = new Vector3[laid.Course.Count];
+            for (var i = 0; i < line.Length; i++)
+                line[i] = RoadPreview.Lay(_ground, laid.Course[i].Position + RoadPreview.Side(laid.Course, i) * (side * RoadLayout.HalfAt(laid, i)), laid.Course[i].Level, _ground == null);
+            return line;
+        }
+
+        // The selected junction: drag its middle to move it.
+        private void EditJunction(RoadJunction junction, SceneView view)
+        {
+            var place = RoadPreview.Lay(_ground, junction.Position, junction.Level + junction.Raise, IsApplied(junction) || _ground == null);
+            var eye = view.camera.transform;
+            Handles.color = NODE_COLOUR;
+            EditorGUI.BeginChangeCheck();
+            Handles.Slider2D(place, eye.forward, eye.right, eye.up, 1.9f * HandleUtility.GetHandleSize(place) * HANDLE_SIZE, Handles.CubeHandleCap, Vector2.zero);
+            if (!EditorGUI.EndChangeCheck()) return;
+            var spot = OnGround(Event.current.mousePosition, place.y);
+            MoveJunction(junction, new Vector2(spot.x, spot.z));
         }
 
         // Where a road's nodes lie on the ground. Where no tile is exported, a node takes the height of the one before.

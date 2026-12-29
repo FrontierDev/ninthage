@@ -75,10 +75,13 @@ namespace Game.Editor.WorldEditorV2.Data
             var min = new Vector2((chunkX - 0.5f) * CHUNK, (chunkZ - 0.5f) * CHUNK);
             const float AROUND = 1.5f;   // stones of the neighbouring tile reach over the edge
             var area = Rect.MinMaxRect(min.x - AROUND, min.y - AROUND, min.x + CHUNK + AROUND, min.y + CHUNK + AROUND);
+            var rings = RoadLayout.Rings(roads);
             Result result = null;
             float[] distances = null;
             foreach (var road in roads)
             {
+                // Kerbs run along roads; a cobbled place has none.
+                if (road.Shape == RoadShape.Area && road.Surface == RoadSurface.Cobble) continue;
                 if (!RoadPaint.IsPaved(road) || road.Course == null || road.Course.Count < 2) continue;
                 var box = road.Bounds();
                 if (box.xMax < area.xMin || box.xMin > area.xMax || box.yMax < area.yMin || box.yMin > area.yMax) continue;
@@ -88,7 +91,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 bool Here(float s, float aside)
                 {
                     var place = section.Place(s, aside);
-                    if (!area.Contains(place) || RoadLayout.Covered(roads, road, place, Mathf.Abs(aside) - section.Half(s))) return false;
+                    if (!area.Contains(place) || RoadLayout.Covered(roads, road, place, Mathf.Abs(aside) - section.Half(s)) || RoadLayout.InRing(rings, road, place)) return false;
+                    if (road.Shape == RoadShape.Area && RoadLayout.Box(road, place) > -0.2f) return false;
                     var deck = DeckAt(s);
                     return deck == null || road.Surface == RoadSurface.Flagstone || !deck.Arched || s < deck.From + RoadBridges.LEAD || s > deck.To - RoadBridges.LEAD;
                 }

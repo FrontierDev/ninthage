@@ -7,7 +7,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>
     /// Brings the roads of the world together. Every road finds its course by itself, over the bare land; this then lays copies of
     /// them that meet: an end that lies on or beside another road turns into it, and where two roads cross, the lesser one rises or
-    /// falls to the greater one. Where a road fords a river it goes down into the water. What is previewed and what goes on the tiles are these copies. The saved roads are not
+    /// falls to the greater one. Junctions are laid as roads of a shape of their own, which every road that comes to them joins. Where a road fords a river it goes down into the water. What is previewed and what goes on the tiles are these copies. The saved roads are not
     /// changed, so moving one road only bends the ends of those that join it. The same roads always give the same copies.
     /// </summary>
     internal static class RoadLayout
@@ -24,6 +24,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float RAMP = 12f;             // metres at least over which a road comes to the level of another,
         private const float RAMP_SHARE = 0.6f;      // and the share of its steepest climb that this may add
         private const float CORNER_BLEND = 1.17f;   // Blend's width for each metre of a corner's radius
+        private const float AREA_STEP = 2f;         // metres between the points of a junction's course
+        private const float ENTRY = 1.5f;           // metres that a road's edge goes on into a square
+        private const float RING_TURN = 0.5f;       // radians round a roundabout that a merging road bears to its left
         private const int ROUNDS = 3;               // a road's level and how deep it has sunk depend on each other
 
         // A road that is being laid, and the roads its ends join.
@@ -49,23 +52,26 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         /// <summary>
-        /// Copies of those <paramref name="roads"/> that have a course, in the same order, brought together where they meet.
+        /// Copies of those <paramref name="roads"/> that have a course, in the same order, brought together where they meet, and after them the <paramref name="junctions"/> as roads.
         /// <paramref name="rivers"/> (may be null) are those on the tiles, for the fords.
         /// <paramref name="notes"/> (may be null) gets a sentence for each road that passes another too high up or too far down.
         /// </summary>
-        internal static List<Road> Lay(IReadOnlyList<Road> roads, IReadOnlyList<WaterBody> rivers, List<(int ID, string Text)> notes = null)
+        internal static List<Road> Lay(IReadOnlyList<Road> roads, IReadOnlyList<RoadJunction> junctions, IReadOnlyList<WaterBody> rivers, List<(int ID, string Text)> notes = null)
         {
             var plans = new List<Plan>();
-            foreach (var road in roads)
+            void Add(Road road)
             {
-                if (road.Course == null || road.Course.Count < 2) continue;
                 var box = road.Bounds();
                 var beside = 0.5f * road.Width + JOIN_REACH;
-                plans.Add(new Plan { Road = road.Copy(), Box = Rect.MinMaxRect(box.xMin - beside, box.yMin - beside, box.xMax + beside, box.yMax + beside) });
+                plans.Add(new Plan { Road = road, Box = Rect.MinMaxRect(box.xMin - beside, box.yMin - beside, box.xMax + beside, box.yMax + beside) });
             }
+            foreach (var road in roads)
+                if (road.Course != null && road.Course.Count > 1) Add(road.Copy());
+            foreach (var junction in junctions) Add(Junction(junction));
             var laid = plans.ConvertAll(plan => plan.Road);
             foreach (var plan in plans)
             {
+                if (plan.Road.Shape != RoadShape.Line) continue;
                 plan.Start = Target(plan, true, plans);
                 plan.End = Target(plan, false, plans);
             }
@@ -79,6 +85,141 @@ namespace Game.Editor.WorldEditorV2.Data
             return laid;
         }
 
+        /// <summary>
+        /// A junction as a road: a place round a short straight course, or a ring. It is level, and its two ends count as joined to
+        /// itself, so nothing fades out there.
+        /// </summary>
+        internal static Road Junction(RoadJunction junction)
+        {
+            var road = new Road { ID = junction.ID, Name = junction.Name, Seed = junction.ID * 7919 + 17, StartAt = junction.ID, EndAt = junction.ID };
+            RoadPresets.Apply(road, junction.Surface switch
+            {
+                RoadSurface.Cobble => RoadKind.MaintainedRoad,
+                RoadSurface.Flagstone => RoadKind.AncientRoad,
+                RoadSurface.Gravel => RoadKind.RuralRoad,
+                _ => RoadKind.DirtPath
+            });
+            road.Disrepair = junction.Disrepair;
+            road.Wear = RoadPresets.Wear(road.Kind, junction.Disrepair);
+            road.Nodes.Add(new RoadNode { Position = junction.Position });
+            var level = junction.Level + junction.Raise;
+            if (junction.Kind == RoadJunctionKind.Roundabout)
+            {
+                road.Shape = RoadShape.Ring;
+                road.Width = Mathf.Min(junction.Lane, 0.5f * (junction.Width - RoadDocument.MIN_ISLAND));
+                var radius = 0.5f * (junction.Width - road.Width);
+                var steps = Mathf.Max(16, Mathf.CeilToInt(2f * Mathf.PI * radius / AREA_STEP));
+                for (var i = 0; i <= steps; i++)
+                {
+                    var angle = 2f * Mathf.PI * (i % steps) / steps;
+                    road.Course.Add(new RoadPoint { Position = junction.Position + radius * new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)), Level = level, HalfWidth = 0.5f * road.Width, Curve = 1f / radius });
+                }
+                return road;
+            }
+            road.Shape = RoadShape.Area;
+            road.Gauge = 0f;    // wheels cross a place every way
+            road.Width = junction.Width;
+            var square = junction.Kind == RoadJunctionKind.Square;
+            var length = square ? junction.Length : junction.Width;
+            road.Round = square ? Mathf.Min(junction.Round, 0.5f * Mathf.Min(junction.Width, length)) : 0.5f * junction.Width;
+            var turn = square ? junction.Turn * Mathf.Deg2Rad : 0f;
+            var along = new Vector2(Mathf.Sin(turn), Mathf.Cos(turn));
+            var count = Mathf.Max(2, Mathf.CeilToInt(length / AREA_STEP));
+            for (var i = 0; i <= count; i++)
+                road.Course.Add(new RoadPoint { Position = junction.Position + along * (length * ((float)i / count - 0.5f)), Level = level, HalfWidth = 0.5f * junction.Width });
+            return road;
+        }
+
+        /// <summary>Sets a junction's level to the average height of the land it covers. False, and unchanged, where no tile is exported.</summary>
+        internal static bool Level(RoadJunction junction, RoadRouter.GroundHeight ground)
+        {
+            const int HALF = 3;
+            var square = junction.Kind == RoadJunctionKind.Square;
+            var turn = square ? junction.Turn * Mathf.Deg2Rad : 0f;
+            Vector2 along = new(Mathf.Sin(turn), Mathf.Cos(turn)), across = new(along.y, -along.x);
+            var sum = 0f;
+            var count = 0;
+            for (var a = -HALF; a <= HALF; a++)
+                for (var b = -HALF; b <= HALF; b++)
+                {
+                    if (!square && a * a + b * b > HALF * HALF) continue;
+                    var place = junction.Position + along * (0.5f * (square ? junction.Length : junction.Width) * a / HALF) + across * (0.5f * junction.Width * b / HALF);
+                    if (!ground(place.x, place.y, out var height)) continue;
+                    sum += height;
+                    count++;
+                }
+            if (count == 0) return false;
+            junction.Level = sum / count;
+            return true;
+        }
+
+        /// <summary>Metres from a place to the edge of a laid <see cref="RoadShape.Area"/>, negative inside it.</summary>
+        internal static float Box(Road area, Vector2 place)
+        {
+            Vector2 from = area.Course[0].Position, to = area.Course[^1].Position;
+            var half = 0.5f * (to - from);
+            var length = half.magnitude;
+            var along = half / Mathf.Max(1e-4f, length);
+            var off = place - 0.5f * (from + to);
+            var x = Mathf.Abs(Vector2.Dot(off, along)) - length + area.Round;
+            var y = Mathf.Abs(along.x * off.y - along.y * off.x) - area.Course[0].HalfWidth + area.Round;
+            return Mathf.Min(Mathf.Max(x, y), 0f) + new Vector2(Mathf.Max(x, 0f), Mathf.Max(y, 0f)).magnitude - area.Round;
+        }
+
+        /// <summary>Half the width that is covered at a point of a laid road's course: less than its own where a place's corners are round.</summary>
+        internal static float HalfAt(Road road, int point)
+        {
+            var half = road.Course[point].HalfWidth;
+            if (road.Shape != RoadShape.Area || road.Round <= 0f) return half;
+            var end = Mathf.Min(Vector2.Distance(road.Course[point].Position, road.Course[0].Position), Vector2.Distance(road.Course[point].Position, road.Course[^1].Position));
+            var into = Mathf.Max(0f, road.Round - end);
+            return half - road.Round + Mathf.Sqrt(Mathf.Max(0f, road.Round * road.Round - into * into));
+        }
+
+        /// <summary>The rings among these laid roads.</summary>
+        internal static List<Road> Rings(IReadOnlyList<Road> roads)
+        {
+            var rings = new List<Road>();
+            foreach (var road in roads)
+                if (road.Shape == RoadShape.Ring) rings.Add(road);
+            return rings;
+        }
+
+        /// <summary>Whether a place lies within the middle line of a ring other than <paramref name="road"/> itself. Nothing of another road is laid there.</summary>
+        internal static bool InRing(List<Road> rings, Road road, Vector2 place)
+        {
+            foreach (var ring in rings)
+                if (ring != road && InRing(ring, place)) return true;
+            return false;
+        }
+
+        /// <summary>Whether a place lies within the middle line of this ring.</summary>
+        internal static bool InRing(Road ring, Vector2 place) => Vector2.Distance(place, ring.Nodes[0].Position) < Radius(ring);
+
+        private static float Radius(Road ring) => Vector2.Distance(ring.Course[0].Position, ring.Nodes[0].Position);
+
+        /// <summary>
+        /// The laid roads as lines to travel along: places have none, so the roads that join one all go on to its middle. Changes the
+        /// courses of <paramref name="laid"/>.
+        /// </summary>
+        internal static List<Road> Lines(List<Road> laid)
+        {
+            foreach (var road in laid)
+            {
+                if (road.Shape != RoadShape.Line) continue;
+                if (laid.Find(other => other.ID == road.StartAt && other.Shape == RoadShape.Area) is { } first) road.Course.Insert(0, Middle(first, road.Course[0]));
+                if (laid.Find(other => other.ID == road.EndAt && other.Shape == RoadShape.Area) is { } last) road.Course.Add(Middle(last, road.Course[^1]));
+            }
+            return laid.FindAll(road => road.Shape != RoadShape.Area);
+
+            static RoadPoint Middle(Road area, RoadPoint end)
+            {
+                end.Position = area.Nodes[0].Position;
+                end.Level = area.Course[0].Level;
+                return end;
+            }
+        }
+
         /// <summary>Whether two laid copies of a road are alike in all that <see cref="Lay"/> decides.</summary>
         internal static bool Same(Road a, Road b)
         {
@@ -90,9 +231,9 @@ namespace Game.Editor.WorldEditorV2.Data
             return true;
         }
 
-        /// <summary>Whether road <paramref name="a"/> runs on through <paramref name="b"/> where they meet: the better kind does, then the wider road, then the older one.</summary>
+        /// <summary>Whether road <paramref name="a"/> runs on through <paramref name="b"/> where they meet: a junction does, then the better kind, then the wider road, then the older one.</summary>
         internal static bool Outranks(Road a, Road b)
-            => a.Kind != b.Kind ? a.Kind > b.Kind : a.Width != b.Width ? a.Width > b.Width : a.ID < b.ID;
+            => a.Shape == RoadShape.Line != (b.Shape == RoadShape.Line) ? b.Shape == RoadShape.Line : a.Kind != b.Kind ? a.Kind > b.Kind : a.Width != b.Width ? a.Width > b.Width : a.ID < b.ID;
 
         /// <summary>Metres over which an end turns into the road it joins, when that is not set by hand.</summary>
         internal static float NormalTurn(Road road) => Mathf.Clamp(2.5f * road.MinRadius, 8f, 30f);
@@ -158,13 +299,22 @@ namespace Game.Editor.WorldEditorV2.Data
         // Metres from a road's edge; negative on the road.
         private static float Over(Road road, Vector2 position)
         {
-            var place = Nearest(road.Course, position);
+            var place = Nearest(road, position);
             return Past(road, place.Index, place.T, position) ? float.PositiveInfinity : place.Distance - Half(road.Course, place);
         }
 
-        // The road that an end joins: the nearest one within JOIN_REACH, or null.
+        // The nearest place on a road. For a place its distance tells how near the edge is there, as if it were a road that wide.
+        private static Place Nearest(Road road, Vector2 position)
+        {
+            var place = Nearest(road.Course, position);
+            if (road.Shape == RoadShape.Area) place.Distance = Mathf.Max(0f, Half(road.Course, place) + Box(road, position));
+            return place;
+        }
+
+        // The road that an end joins: a junction within JOIN_REACH, or else the nearest road that is, or null.
         private static Plan Target(Plan plan, bool atStart, List<Plan> plans)
         {
+            const float FIRST = 1000f;
             var road = plan.Road;
             if ((atStart ? road.Start : road.End).Apart) return null;
             var end = atStart ? road.Course[0] : road.Course[^1];
@@ -173,8 +323,9 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var other in plans)
             {
                 if (other == plan || !other.Box.Contains(end.Position)) continue;
-                var place = Nearest(other.Road.Course, end.Position);
+                var place = Nearest(other.Road, end.Position);
                 var gap = place.Distance - Half(other.Road.Course, place);
+                if (other.Road.Shape != RoadShape.Line && (gap < JOIN_REACH || other.Road.Shape == RoadShape.Ring && InRing(other.Road, end.Position))) gap -= FIRST;
                 if (gap >= least || Mathf.Abs(Level(other.Road.Course, place) - end.Level) > MEET_HEIGHT) continue;
                 (best, least) = (other, gap);
             }
@@ -196,6 +347,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (plan.Begun) return;
             plan.Begun = true;
             var road = plan.Road;
+            if (road.Shape != RoadShape.Line) return;
             if (plan.Start != null) LayOut(plan.Start, plans, rivers, notes);
             if (plan.End != null) LayOut(plan.End, plans, rivers, notes);
             foreach (var other in plans)
@@ -244,12 +396,19 @@ namespace Game.Editor.WorldEditorV2.Data
             var arc = Arcs(course);
             var turn = Mathf.Min(options.Length > 0f ? options.Length : NormalTurn(road), MOST_TURN * arc[^1]);
 
-            // Where it first comes to the middle of the other road, or else is nearest to it.
+            // Where it first comes to the middle of the other road, or to a junction's edge, or else is nearest to it.
             var end = arc[^1];
+            var line = into.Shape == RoadShape.Line;
             var to = Nearest(into.Course, course[^1].Position);
-            var look = end - 2f * JOIN_REACH - road.Width - into.Width;
+            var look = end - 2f * JOIN_REACH - road.Width - into.Width - (into.Shape == RoadShape.Ring ? 2f * Radius(into) : 0f);
             for (var i = 0; i + 1 < course.Count; i++)
             {
+                if (!line)
+                {
+                    if (arc[i] < look || Over(into, course[i].Position) > 0f && !(into.Shape == RoadShape.Ring && InRing(into, course[i].Position))) continue;
+                    end = arc[i];
+                    break;
+                }
                 if (arc[i + 1] < look || !Crosses(course[i].Position, course[i + 1].Position, into.Course, out var share, out var there)) continue;
                 end = Mathf.Lerp(arc[i], arc[i + 1], share);
                 to = there;
@@ -265,11 +424,12 @@ namespace Game.Editor.WorldEditorV2.Data
             var along = Way(into.Course, to);
             var theirs = Arcs(into.Course);
             var at = Mathf.Lerp(theirs[to.Index], theirs[to.Index + 1], to.T);
-            var atTheirStart = at < AT_END;
-            var atTheirEnd = !atTheirStart && at > theirs[^1] - AT_END;
+            var atTheirStart = line && at < AT_END;
+            var atTheirEnd = line && !atTheirStart && at > theirs[^1] - AT_END;
             var outward = atTheirStart ? -along : along;
             Vector2 heading;
-            if ((atTheirStart || atTheirEnd) && Vector2.Dot(from.Position - target, outward) > Mathf.Abs(Vector2.Dot(from.Position - target, new Vector2(-along.y, along.x))))
+            if (!line) Enter(road, into, options.Meeting, from.Position, last.Position, out target, out heading);
+            else if ((atTheirStart || atTheirEnd) && Vector2.Dot(from.Position - target, outward) > Mathf.Abs(Vector2.Dot(from.Position - target, new Vector2(-along.y, along.x))))
                 heading = -outward;     // the two run on into each other
             else
             {
@@ -316,6 +476,40 @@ namespace Game.Editor.WorldEditorV2.Data
             if (atTheirEnd && into.EndAt == 0) into.EndAt = road.ID;
         }
 
+        // Where a road that comes from a place ends in a junction, and the way it runs there: at the middle of a crossroads, on the middle
+        // line of a roundabout, or a little way into a square, where its last node lies.
+        private static void Enter(Road road, Road junction, RoadMeeting meeting, Vector2 from, Vector2 end, out Vector2 target, out Vector2 heading)
+        {
+            var middle = junction.Nodes[0].Position;
+            var inward = (middle - from).normalized;
+            if (junction.Shape == RoadShape.Ring)
+            {
+                var round = new Vector2(-inward.y, inward.x);
+                var bears = meeting == RoadMeeting.Merging ? RING_TURN : 0f;
+                target = middle + Radius(junction) * (Mathf.Sin(bears) * round - Mathf.Cos(bears) * inward);
+                heading = (Mathf.Cos(2f * bears) * inward + Mathf.Sin(2f * bears) * round).normalized;
+                return;
+            }
+            Vector2 first = junction.Course[0].Position, last = junction.Course[^1].Position;
+            float half = junction.Course[0].HalfWidth, length = 0.5f * Vector2.Distance(first, last);
+            if (junction.Round >= Mathf.Min(half, length) - 0.01f)
+            {
+                (target, heading) = (middle, inward);
+                return;
+            }
+            Vector2 along = (last - first).normalized, across = new(-along.y, along.x);
+            var inset = Mathf.Min(0.5f * road.Width + ENTRY, Mathf.Min(half, length));
+            target = middle + along * Mathf.Clamp(Vector2.Dot(end - middle, along), inset - length, length - inset)
+                + across * Mathf.Clamp(Vector2.Dot(end - middle, across), inset - half, half - inset);
+            // The side it comes in at is the one it is furthest out from.
+            float a = Vector2.Dot(from - middle, along), b = Vector2.Dot(from - middle, across);
+            var straight = Mathf.Abs(a) - length > Mathf.Abs(b) - half ? -Mathf.Sign(a) * along : -Mathf.Sign(b) * across;
+            var beside = new Vector2(-straight.y, straight.x);
+            var most = Mathf.Sqrt(1f - LEAST_ACROSS * LEAST_ACROSS);
+            var aside = meeting == RoadMeeting.Square ? 0f : Mathf.Clamp(Vector2.Dot((target - from).normalized, beside), -most, most);
+            heading = beside * aside + straight * Mathf.Sqrt(1f - aside * aside);
+        }
+
         // Where a road lies on another, its surface has to be at that one's level.
         private static void Meet(Road road, Road other, float corner, List<Pin> pins, List<(int ID, string Text)> notes)
         {
@@ -327,8 +521,9 @@ namespace Game.Editor.WorldEditorV2.Data
             var past = 0f;
             for (var i = 0; i < road.Course.Count; i++)
             {
-                var place = Nearest(other.Course, road.Course[i].Position);
+                var place = Nearest(other, road.Course[i].Position);
                 var beyond = place.Distance - Half(other.Course, place) - shoulder;
+                if (other.Shape == RoadShape.Ring && InRing(other, road.Course[i].Position)) beyond = 0f;
                 if (beyond > 0f)
                 {
                     i += (int)(beyond / STEP);   // no point before that can be on it

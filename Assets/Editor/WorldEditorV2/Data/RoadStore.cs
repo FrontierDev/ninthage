@@ -7,7 +7,8 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>
     /// Saves and opens the world's roads, each in the file of its region (RegionFiles): <c>WorldAuthoring/Roads/world.json</c> holds
-    /// the next ID, and <c>WorldAuthoring/Roads/Regions/Region_X_Z.json</c> holds the roads whose first node lies in that region.
+    /// the next ID, and <c>WorldAuthoring/Roads/Regions/Region_X_Z.json</c> holds the roads whose first node, and
+    /// the junctions whose middle, lies in that region.
     /// A save writes only the regions that changed.
     /// </summary>
     internal static class RoadStore
@@ -27,6 +28,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             public int Format = RoadDocument.FORMAT;
             public List<Road> Roads = new();
+            public List<RoadJunction> Junctions = new();
         }
 
         /// <summary>
@@ -70,29 +72,35 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static void Save(RoadDocument document, string folder = FOLDER)
         {
             Validate(document);
-            var byRegion = new Dictionary<Vector2Int, List<Road>>();
+            var byRegion = new Dictionary<Vector2Int, RegionFile>();
             var changed = new HashSet<Vector2Int>();
             var now = new Dictionary<int, (Vector2Int Region, Hash128 Hash)>();
             foreach (var road in document.Roads)
             {
                 road.Pack();
-                var region = RegionFiles.Of(road.Anchor);
-                var hash = Hash128.Compute(JsonUtility.ToJson(road));
-                now[road.ID] = (region, hash);
-                if (!byRegion.TryGetValue(region, out var list)) byRegion[region] = list = new List<Road>();
-                list.Add(road);
-                if (document.Saved.TryGetValue(road.ID, out var saved) && saved.Region == region && saved.Hash == hash) continue;
+                FileOf(road.ID, RegionFiles.Of(road.Anchor), JsonUtility.ToJson(road)).Roads.Add(road);
+            }
+            foreach (var junction in document.Junctions) FileOf(junction.ID, RegionFiles.Of(junction.Position), JsonUtility.ToJson(junction)).Junctions.Add(junction);
+
+            // The file a road or junction belongs in, which has to be written when its text is not what was saved.
+            RegionFile FileOf(int id, Vector2Int region, string text)
+            {
+                var hash = Hash128.Compute(text);
+                now[id] = (region, hash);
+                if (!byRegion.TryGetValue(region, out var file)) byRegion[region] = file = new RegionFile();
+                if (document.Saved.TryGetValue(id, out var saved) && saved.Region == region && saved.Hash == hash) return file;
                 changed.Add(region);
-                if (saved.Hash.isValid) changed.Add(saved.Region);   // the road has moved out of the region it was saved in
+                if (saved.Hash.isValid) changed.Add(saved.Region);   // it has moved out of the region it was saved in
+                return file;
             }
             foreach (var (id, saved) in document.Saved)
-                if (!now.ContainsKey(id)) changed.Add(saved.Region);   // the road was removed
+                if (!now.ContainsKey(id)) changed.Add(saved.Region);   // it was removed
             foreach (var region in changed)
                 if (!document.Loaded.Contains(region)) throw new InvalidOperationException($"Region {region.x}, {region.y} is not open, so it cannot be saved.");
 
             var texts = new Dictionary<Vector2Int, string>();
             foreach (var region in changed)
-                texts[region] = byRegion.TryGetValue(region, out var roads) ? JsonUtility.ToJson(new RegionFile { Roads = roads }, true) : null;
+                texts[region] = byRegion.TryGetValue(region, out var file) ? JsonUtility.ToJson(file, true) : null;
             RegionFiles.Write(folder, JsonUtility.ToJson(new WorldFile { NextID = document.NextID }, true), texts);
 
             document.Saved.Clear();
@@ -125,6 +133,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 var hash = Hash128.Compute(JsonUtility.ToJson(road));
                 document.Roads.Add(road);
                 document.Saved[road.ID] = (region, hash);
+            }
+            foreach (var junction in file.Junctions ?? new List<RoadJunction>())
+            {
+                if (junction == null || RegionFiles.Of(junction.Position) != region) throw new InvalidDataException($"{path} has a junction that lies in another region.");
+                if (document.Find(junction.ID) != null || document.FindJunction(junction.ID) != null) throw new InvalidDataException($"Junction {junction.ID} is saved twice.");
+                document.Junctions.Add(junction);
+                document.Saved[junction.ID] = (region, Hash128.Compute(JsonUtility.ToJson(junction)));
             }
             document.Loaded.Add(region);
         }
@@ -171,6 +186,21 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (!float.IsFinite(point.Position.x) || !float.IsFinite(point.Position.y) || !float.IsFinite(point.Level + point.Curve + point.Hairpin + point.Grade)
                         || !(point.HalfWidth >= 0f && point.HalfWidth <= RoadDocument.MAX_WIDTH))
                         throw new InvalidDataException($"{name} has a bad point in its course.");
+            }
+            foreach (var junction in document.Junctions)
+            {
+                if (junction == null || junction.ID < 1 || junction.ID >= document.NextID || !seen.Add(junction.ID))
+                    throw new InvalidDataException("A junction has a missing, duplicate or unissued ID.");
+                var name = $"Junction {junction.ID}";
+                if (junction.Name == null || junction.Name.Length > RoadDocument.MAX_NAME_LENGTH) throw new InvalidDataException($"{name} has an invalid name.");
+                if (!Enum.IsDefined(typeof(RoadJunctionKind), junction.Kind) || !Enum.IsDefined(typeof(RoadSurface), junction.Surface))
+                    throw new InvalidDataException($"{name} has an unknown kind or surface.");
+                var most = junction.Kind == RoadJunctionKind.Square ? RoadDocument.MAX_SQUARE : RoadDocument.MAX_ROUND_JUNCTION;
+                if (!float.IsFinite(junction.Position.x + junction.Position.y + junction.Level + junction.Turn)
+                    || !(junction.Width >= RoadDocument.MIN_JUNCTION && junction.Width <= most) || !(junction.Length >= RoadDocument.MIN_JUNCTION && junction.Length <= RoadDocument.MAX_SQUARE)
+                    || !(junction.Round >= 0f && junction.Round <= RoadDocument.MAX_SQUARE) || !(junction.Lane >= RoadDocument.MIN_LANE && junction.Lane <= RoadDocument.MAX_LANE)
+                    || !(junction.Disrepair >= 0f && junction.Disrepair <= 1f) || !(Mathf.Abs(junction.Raise) <= RoadDocument.MAX_RAISE))
+                    throw new InvalidDataException($"{name} has a place or a size out of bounds.");
             }
         }
     }

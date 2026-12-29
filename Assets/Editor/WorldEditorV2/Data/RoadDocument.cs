@@ -99,6 +99,43 @@ namespace Game.Editor.WorldEditorV2.Data
         public float Corner;
     }
 
+    /// <summary>What a laid road covers: a strip along its course, a square or round place around it, or a ring that closes on itself.</summary>
+    internal enum RoadShape { Line = 0, Area = 1, Ring = 2 }
+
+    /// <summary>What a junction looks like: a round place where any number of roads meet, a ring road round an island, or an open square.</summary>
+    internal enum RoadJunctionKind { Crossroads = 0, Roundabout = 1, Square = 2 }
+
+    /// <summary>
+    /// A place that is made for roads to meet. A road whose end lies in it or close beside it joins it, and one that runs through it
+    /// rises or falls to its level. RoadLayout turns it into a laid road of its own (<see cref="RoadShape"/>).
+    /// </summary>
+    [Serializable]
+    internal sealed class RoadJunction
+    {
+        public int ID;
+        public string Name = "";
+        public RoadJunctionKind Kind;
+        /// <summary>Its middle: x = world X, y = world Z.</summary>
+        public Vector2 Position;
+        /// <summary>Metres across, from edge to edge.</summary>
+        public float Width;
+        /// <summary>Metres from end to end of a square; not used by the round ones.</summary>
+        public float Length;
+        /// <summary>Radius of a square's own corners, in metres.</summary>
+        public float Round;
+        /// <summary>Degrees that a square is turned, clockwise from above.</summary>
+        public float Turn;
+        /// <summary>Width of a roundabout's ring road, in metres.</summary>
+        public float Lane;
+        public RoadSurface Surface;
+        /// <summary>0 new .. 1 ruined.</summary>
+        public float Disrepair;
+        /// <summary>World Y of the land there: its average height when the junction was last placed or changed.</summary>
+        public float Level;
+        /// <summary>Metres that it lies above that, or below.</summary>
+        public float Raise;
+    }
+
     /// <summary>
     /// One road or path: the nodes it is made to pass through, how it is built and how worn it is. RoadCourse (a later issue) works
     /// out <see cref="Course"/> from the nodes and the ground.
@@ -135,6 +172,9 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>Set with them: the end lies in the middle of the other road, not the other road's end at this one.</summary>
         public bool StartInto, EndInto;
         public List<RoadMeet> Meets = new();
+        /// <summary>Set by RoadLayout for a junction that it lays as a road: what it covers, and the radius of a place's corners. A place lies round its course from end to end.</summary>
+        public RoadShape Shape;
+        public float Round;
         /// <summary>What RoadCourse made of the nodes. Kept with the road, so tiles built at different times still match.</summary>
         [NonSerialized] public List<RoadPoint> Course = new();
         /// <summary>The <see cref="RoadRouter.VERSION"/> that worked out the course. The Roads tab works out one from an older version again.</summary>
@@ -224,12 +264,15 @@ namespace Game.Editor.WorldEditorV2.Data
         /// </summary>
         internal const float MAX_SPAN = 4000f;
         internal const float MIN_WIDTH = 0.8f, MAX_WIDTH = 12f, MIN_GRADE = 0.02f, MAX_GRADE = 0.3f, MIN_RADIUS = 2f, MAX_RADIUS = 40f, MAX_GAUGE = 2.5f;
+        internal const float MIN_JUNCTION = 4f, MAX_ROUND_JUNCTION = 50f, MAX_SQUARE = 80f, MIN_LANE = 1.5f, MAX_LANE = 10f, MIN_ISLAND = 2f, MAX_RAISE = 5f;
 
         internal int NextID = 1;
         internal readonly List<Road> Roads = new();
+        /// <summary>The junctions of the same regions. Roads and junctions share their IDs.</summary>
+        internal readonly List<RoadJunction> Junctions = new();
         /// <summary>The regions whose roads are all in <see cref="Roads"/>. Only these can be saved.</summary>
         internal readonly HashSet<Vector2Int> Loaded = new();
-        /// <summary>What the files hold: each saved road's region and a hash of its text. RoadStore.Save writes what differs.</summary>
+        /// <summary>What the files hold: each saved road's or junction's region and a hash of its text. RoadStore.Save writes what differs.</summary>
         internal readonly Dictionary<int, (Vector2Int Region, Hash128 Hash)> Saved = new();
 
         internal Road Find(int id)
@@ -259,5 +302,34 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         internal void Remove(Road road) => Roads.Remove(road);
+
+        internal RoadJunction FindJunction(int id) => Junctions.Find(junction => junction.ID == id);
+
+        /// <summary>
+        /// Adds a junction with its middle at <paramref name="position"/> (x = world X, y = world Z) and the usual size of its kind, and
+        /// gives it the next ID. Its <see cref="RoadJunction.Level"/> is still to be set. Throws <see cref="InvalidOperationException"/>
+        /// when the region of the position is not in <see cref="Loaded"/>.
+        /// </summary>
+        internal RoadJunction AddJunction(RoadJunctionKind kind, Vector2 position)
+        {
+            var region = RegionFiles.Of(position);
+            if (!Loaded.Contains(region)) throw new InvalidOperationException($"Region {region.x}, {region.y} is not open.");
+            var junction = new RoadJunction { ID = NextID++, Position = position };
+            Reset(junction, kind);
+            Junctions.Add(junction);
+            return junction;
+        }
+
+        /// <summary>Gives a junction the usual size and surface of a kind.</summary>
+        internal static void Reset(RoadJunction junction, RoadJunctionKind kind)
+        {
+            junction.Kind = kind;
+            junction.Width = kind switch { RoadJunctionKind.Crossroads => 9f, RoadJunctionKind.Roundabout => 26f, _ => 24f };
+            junction.Length = kind == RoadJunctionKind.Square ? 32f : junction.Width;
+            junction.Round = 3f;
+            junction.Lane = 5.5f;
+            junction.Surface = RoadSurface.Cobble;
+            junction.Disrepair = 0.15f;
+        }
     }
 }

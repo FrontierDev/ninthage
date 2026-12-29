@@ -65,7 +65,7 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var road in roads)
             {
                 var course = road.Course;
-                if (course == null || course.Count < 2) continue;
+                if (course == null || course.Count < 2 || road.Shape != RoadShape.Line) continue;   // junctions don't cross rivers
                 var length = 0f;
                 var arc = new float[course.Count];
                 for (var i = 1; i < course.Count; i++) arc[i] = length += Vector2.Distance(course[i].Position, course[i - 1].Position);

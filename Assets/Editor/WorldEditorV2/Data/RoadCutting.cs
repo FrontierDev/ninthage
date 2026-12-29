@@ -70,7 +70,8 @@ namespace Game.Editor.WorldEditorV2.Data
             RoadStones.Part[] parts = null;
             foreach (var road in roads)
             {
-                if (road.Course == null || road.Course.Count < 2) continue;
+                // A place is cut into a hillside with plain banks: it has no sides for the rock to follow.
+                if (road.Course == null || road.Course.Count < 2 || road.Shape == RoadShape.Area) continue;
                 var reach = RoadGrade.Reach(road);
                 var box = road.Bounds();
                 if (box.xMax + reach < min.x || box.xMin - reach > min.x + CHUNK || box.yMax + reach < min.y || box.yMin - reach > min.y + CHUNK) continue;

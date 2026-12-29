@@ -87,7 +87,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var triangles = new List<int>(course.Count * ACROSS * 6);
             for (var i = 0; i < course.Count; i++)
             {
-                var side = RoadPreview.Side(course, i) * course[i].HalfWidth;
+                var side = RoadPreview.Side(course, i) * RoadLayout.HalfAt(road, i);
                 for (var k = 0; k <= ACROSS; k++)
                 {
                     var v = i * (ACROSS + 1) + k;

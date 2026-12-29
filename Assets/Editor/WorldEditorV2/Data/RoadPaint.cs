@@ -45,6 +45,7 @@ namespace Game.Editor.WorldEditorV2.Data
             Array.Fill(owner, -1);
             float[] near = new float[SIDE * SIDE], half = new float[SIDE * SIDE];     // one road's edge, and half its width there,
             var past = new bool[SIDE * SIDE];       // and whether that is past an end in the middle of another road
+            var rings = RoadLayout.Rings(roads);
             var any = false;
             for (var index = 0; index < roads.Count; index++)
             {
@@ -78,6 +79,7 @@ namespace Game.Editor.WorldEditorV2.Data
                             float dx = wx - (a.x + ab.x * t), dz = wz - (a.y + ab.y * t);
                             var width = Width(road, Mathf.Lerp(course[i].HalfWidth, course[i + 1].HalfWidth, t), wx, wz);
                             var distance = Mathf.Sqrt(dx * dx + dz * dz) - width;
+                            if (road.Shape == RoadShape.Area) distance = course[i].HalfWidth + RoadLayout.Box(road, new Vector2(wx, wz)) - width;
                             var texel = v * SIDE + u;
                             if (!drawn)
                             {
@@ -93,7 +95,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (!drawn) continue;
                 for (var i = 0; i < near.Length; i++)
                 {
-                    if (near[i] >= REACH + broad || past[i]) continue;
+                    if (near[i] >= REACH + broad || past[i] || rings.Count > 0 && RoadLayout.InRing(rings, road, new Vector2(originX + i % SIDE * SPACING, originZ + i / SIDE * SPACING))) continue;
                     any |= near[i] < REACH;
                     if (owner[i] >= 0)
                     {

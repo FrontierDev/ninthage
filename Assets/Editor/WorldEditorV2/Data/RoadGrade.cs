@@ -40,6 +40,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float MAX_HEWN_STEP = 3.6f;      // the same on hewn slopes, whose rock faces hide them
         private const float END_FADE = 12f;             // metres from either end of a road over which grading fades in
         private const float HOLLOW_TAPER = 20f;         // metres from either end over which a sunken lane rises to the ground
+        private const float ISLAND = 0.4f, ISLAND_EASE = 4f;          // metres by which the middle of a roundabout stands above its road, and over which it rises
         private const float CROWN_SHARE = 0.03f;        // how much higher the middle is than the edge, as a share of half the width
 
         /// <summary>How deep each point of the road's course has sunk (<see cref="Hollow"/>), tapering to nothing over the last <see cref="HOLLOW_TAPER"/> metres at each end.</summary>
@@ -71,6 +72,7 @@ namespace Game.Editor.WorldEditorV2.Data
         /// </summary>
         internal static float Hollow(Road road, float grade)
         {
+            if (road.Shape != RoadShape.Line) return 0f;
             float start, perGrade, cap;
             switch (road.Kind)
             {
@@ -112,6 +114,7 @@ namespace Game.Editor.WorldEditorV2.Data
             // and its verge; the sum of their heights and of what each counts for; and how far grading has faded in.
             float[] edge = null, own = null, verge = null, heights = null, weights = null, faded = null;
             int[] nearest = null;
+            var rings = RoadLayout.Rings(roads);
             for (var index = 0; index < roads.Count; index++)
             {
                 var road = roads[index];
@@ -180,10 +183,11 @@ namespace Game.Editor.WorldEditorV2.Data
                     int i = segment[s];
                     float t = along[s];
                     var here = new Vector2(originX + s % side, originZ + s / side);
-                    if (RoadLayout.Past(road, i, t, here)) continue;
+                    if (RoadLayout.Past(road, i, t, here) || rings.Count > 0 && RoadLayout.InRing(rings, road, here)) continue;
                     RoadPoint p0 = course[i], p1 = course[i + 1];
                     var level = Mathf.Lerp(p0.Level, p1.Level, t);
                     var half = Mathf.Lerp(p0.HalfWidth, p1.HalfWidth, t);
+                    if (road.Shape == RoadShape.Area) d = Mathf.Max(0f, half + RoadLayout.Box(road, here));
                     var distance = Mathf.Lerp(arc[i], arc[i + 1], t);
                     // A worn road rises again to the deck of a bridge, which does not sink.
                     var sunk = Mathf.Lerp(hollow[i], hollow[i + 1], t) * (1f - Smooth(RoadCrossings.Near(bridges, road.ID, distance, BRIDGE_RAMP)));
@@ -199,6 +203,14 @@ namespace Game.Editor.WorldEditorV2.Data
                     var lip = level - sunk - crown - SINK;
                     var old = ground[s];
                     var over = d - half;   // metres beyond its edge
+                    if (over > 0f && road.Shape == RoadShape.Ring && RoadLayout.InRing(road, here))
+                    {
+                        // The island of a roundabout.
+                        (nearest[s], own[s], edge[s], verge[s], faded[s]) = (index, 0f, 0f, shoulder, 1f);
+                        heights[s] = lip + ISLAND * Smooth(over / ISLAND_EASE);
+                        weights[s] = 1f;
+                        continue;
+                    }
                     if (over < broad)
                     {
                         // What it counts for in the surface here falls to nothing where its verge and its corners end.
@@ -235,7 +247,7 @@ namespace Game.Editor.WorldEditorV2.Data
                                 var slope = Mathf.Lerp(CUT_SLOPE, BANK_SLOPE, Mathf.Clamp01(sunk)) * (1f - 0.35f * wear.Slumping) * wobble * Low(old - lip);
                                 h = Rounded(old, lip + slope * run, run, -1f);
                                 // Hewn: a plain steep slope, hidden behind the faces that RoadCutting builds.
-                                if (RoadPaint.IsPaved(road))
+                                if (RoadPaint.IsPaved(road) && road.Shape != RoadShape.Area)
                                 {
                                     hewn[s] |= old - lip > DEEP_FROM;
                                     h = Mathf.Min(old, Mathf.Lerp(h, lip + HEWN_SLOPE * Mathf.Max(0f, bare - HEWN_BACK), Smooth((old - lip - DEEP_FROM) / DEEP_RANGE * 2f)));

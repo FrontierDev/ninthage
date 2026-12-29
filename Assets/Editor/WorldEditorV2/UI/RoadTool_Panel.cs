@@ -161,6 +161,17 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             AddPair(RoadKind.DirtPath, RoadKind.RuralRoad);
             AddPair(RoadKind.AncientRoad, RoadKind.MaintainedRoad);
+            var junctions = LocalTerrainUI.Row();
+            foreach (RoadJunctionKind kind in Enum.GetValues(typeof(RoadJunctionKind)))
+            {
+                var button = LocalTerrainUI.Button($"+ {kind}", "A place for roads to meet. Click the terrain where its middle is to be, then end roads in it or run them through it.", () => NewJunction(kind));
+                button.style.flexGrow = 1f;
+                button.style.flexBasis = 0f;
+                button.style.paddingLeft = button.style.paddingRight = 2f;
+                junctions.Add(button);
+            }
+            junctions[junctions.childCount - 1].style.marginRight = 0f;
+            _side.Add(junctions);
 
             void Relist()
             {
@@ -169,7 +180,7 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             var find = LocalTerrainUI.Row();
             find.style.marginTop = find.style.marginBottom = 2f;
-            _search = new ToolbarSearchField { tooltip = "Finds roads by their name, in the whole world." };
+            _search = new ToolbarSearchField { tooltip = "Finds roads and junctions by their name, in the whole world." };
             _search.style.width = StyleKeyword.Auto;
             _search.style.flexGrow = _search.style.flexShrink = 1f;
             _search.style.flexBasis = 0f;
@@ -240,18 +251,21 @@ namespace Game.Editor.WorldEditorV2.UI
             var changed = 0;
             foreach (var road in _document.Roads)
                 if (!IsApplied(road)) changed++;
+            foreach (var junction in _document.Junctions)
+                if (!IsApplied(junction)) changed++;
             if (_applied != null)
                 foreach (var id in _applied.Roads.Keys)
-                    if (_document.Find(id) == null) changed++;
+                    if (_document.Find(id) == null && _document.FindJunction(id) == null) changed++;
             var left = _applied?.Unfinished ?? 0;   // by a run that was stopped
             _tilesDot.style.backgroundColor = _onTiles && changed == 0 && left == 0 ? LocalTerrainUI.GoodColour : LocalTerrainUI.WarningColour;
-            LocalTerrainUI.Show(_tilesDot, _onTiles || _document.Roads.Count > 0);
+            var any = _document.Roads.Count > 0 || _document.Junctions.Count > 0;
+            LocalTerrainUI.Show(_tilesDot, _onTiles || any);
             _tilesTitle.text = !_onTiles ? "Not on the tiles" : changed > 0 ? $"{Count(changed, "change")} to apply" : left > 0 ? $"{Count(left, "tile")} left to build" : "On the tiles";
-            _tilesText.text = _document.Roads.Count == 0 && !_onTiles ? "Export from the World Editor and sculpt the ground first, then lay roads over it."
+            _tilesText.text = !any && !_onTiles ? "Export from the World Editor and sculpt the ground first, then lay roads over it."
                 : changed > 0 || left > 0 ? "What you see in the Scene view is a preview. Apply it to lay the road into the ground."
                 : "To sculpt the ground again, remove the roads first.";
             _apply.text = Dirty ? "Save and apply" : "Apply to tiles";
-            _apply.SetEnabled(_document.Roads.Count > 0 || _onTiles);
+            _apply.SetEnabled(any || _onTiles);
             _remove.SetEnabled(_onTiles);
             LocalTerrainUI.Show(_rebuild, _onTiles);
         }
@@ -273,7 +287,15 @@ namespace Game.Editor.WorldEditorV2.UI
             // The selection is always there, so it can be seen what the settings are for.
             if (Selected is { } selected && !found.Contains(selected)) found.Insert(0, selected);
 
-            while (_rows.Count < found.Count)
+            var junctions = filter == WITH_PROBLEMS ? new List<RoadJunction>() : (filter == NEARBY ? _nearJunctions : _document.Junctions).FindAll(junction =>
+                (wanted.Length == 0 || Name(junction).IndexOf(wanted, StringComparison.OrdinalIgnoreCase) >= 0) && (filter != NOT_APPLIED || !IsApplied(junction)));
+            junctions.Sort((a, b) => _distances[a.ID] != _distances[b.ID] ? _distances[a.ID].CompareTo(_distances[b.ID]) : a.ID.CompareTo(b.ID));
+            if (junctions.Count > MAX_ROWS) junctions.RemoveRange(MAX_ROWS, junctions.Count - MAX_ROWS);
+            if (SelectedJunction is { } chosen && !junctions.Contains(chosen)) junctions.Insert(0, chosen);
+            var ids = found.ConvertAll(road => road.ID);
+            ids.AddRange(junctions.ConvertAll(junction => junction.ID));
+
+            while (_rows.Count < ids.Count)
             {
                 var row = NewRow();
                 _rows.Add(row);
@@ -281,8 +303,8 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             for (var i = 0; i < _rows.Count; i++)
             {
-                LocalTerrainUI.Show(_rows[i].Root, i < found.Count);
-                _rows[i].ID = i < found.Count ? found[i].ID : 0;
+                LocalTerrainUI.Show(_rows[i].Root, i < ids.Count);
+                _rows[i].ID = i < ids.Count ? ids[i] : 0;
             }
             var all = _document.Roads.Count;
             _count.text = all == 0 ? "No roads yet. Add one of the four kinds."
@@ -290,6 +312,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 : total == all ? $"All {all:N0} in the world."
                 : filter == NEARBY ? $"{total:N0} near the view, {all:N0} in the world."
                 : $"{total:N0} of {all:N0} in the world.";
+            if (_document.Junctions.Count > 0) _count.text += $" {Count(_document.Junctions.Count, "junction")}.";
         }
 
         private void SyncRows()
@@ -301,6 +324,16 @@ namespace Game.Editor.WorldEditorV2.UI
             Mark(_paint);
             foreach (var row in _rows)
             {
+                if (_document.FindJunction(row.ID) is { } junction)
+                {
+                    Mark(row);
+                    row.Dot.style.backgroundColor = JUNCTION_COLOUR;
+                    row.Name.text = Name(junction);
+                    row.Detail.text = $"{Count(Laid(junction).Meets.Count, "road")} meet{(Laid(junction).Meets.Count == 1 ? "s" : "")}";
+                    LocalTerrainUI.Show(row.Problems, false);
+                    row.Pending.style.visibility = IsApplied(junction) ? Visibility.Hidden : Visibility.Visible;
+                    continue;
+                }
                 if (_document.Find(row.ID) is not { } road) continue;
                 Mark(row);
                 row.Dot.style.backgroundColor = Colour(road.Kind);
@@ -331,7 +364,9 @@ namespace Game.Editor.WorldEditorV2.UI
             row.Root.RegisterCallback<ClickEvent>(click =>
             {
                 Select(row.ID);
-                if (click.clickCount == 2 && _document.Find(row.ID) is { } road) Frame(road);
+                if (click.clickCount != 2) return;
+                if (_document.Find(row.ID) is { } road) Frame(road);
+                else if (_document.FindJunction(row.ID) is { } junction) Frame(junction);
             });
             row.Dot = LocalTerrainUI.Dot(Color.gray);
             row.Name = new Label();
@@ -416,6 +451,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 BuildPaint();
                 return;
             }
+            if (SelectedJunction is { } junction)
+            {
+                BuildJunction(junction);
+                return;
+            }
             var road = Selected;
             if (road != null) BuildHeader(road);
             BuildPlacing();
@@ -431,6 +471,83 @@ namespace Game.Editor.WorldEditorV2.UI
             void SyncNothing() => LocalTerrainUI.Show(nothing, !_placing);
             SyncNothing();
             _syncs.Add(SyncNothing);
+        }
+
+        // Everything of the selected junction.
+        private void BuildJunction(RoadJunction junction)
+        {
+            var name = new TextField { tooltip = "Name", maxLength = RoadDocument.MAX_NAME_LENGTH };
+            name.style.marginLeft = name.style.marginRight = 0f;
+            name.style.fontSize = 14f;
+            name.style.unityFontStyleAndWeight = FontStyle.Bold;
+            name.SetValueWithoutNotify(Name(junction));
+            name.RegisterValueChangedCallback(changed =>
+            {
+                junction.Name = changed.newValue == Name(junction) ? junction.Name : changed.newValue;
+                _version++;
+                Sync();
+            });
+            _inspector.Add(name);
+            var actions = LocalTerrainUI.Row(true);
+            actions.style.marginTop = 2f;
+            actions.style.marginBottom = 6f;
+            actions.Add(LocalTerrainUI.Button("Frame", "Shows it in the Scene view. Double-clicking it in the list does the same.", () => Frame(junction)));
+            actions.Add(LocalTerrainUI.Button("Level with the land", "Sets it to the average height of the land it covers, as when it was placed. Use it after sculpting the ground there.", () => Changed(junction, true)));
+            actions.Add(LocalTerrainUI.Spring());
+            actions.Add(LocalTerrainUI.Button("Delete", "Takes it off this list. It goes from the tiles when you apply.", () => Delete(junction)));
+            _inspector.Add(actions);
+
+            var about = Section("Junction");
+            Fact(about, "Roads", "A road joins it whose first or last node lies in it or close beside it, or that runs through it.", () =>
+            {
+                var names = new List<string>();
+                foreach (var meet in Laid(junction).Meets)
+                    if (NameOf(meet.ID) is { } other) names.Add(other);
+                return names.Count > 0 ? string.Join(", ", names) : $"none yet: end a road in it, or within {RoadLayout.JOIN_REACH:0} m of its edge";
+            });
+            var kinds = new List<string>(Enum.GetNames(typeof(RoadJunctionKind)));
+            var kind = new DropdownField("Kind", kinds, (int)junction.Kind);
+            kind.style.marginLeft = 0f;
+            kind.labelElement.style.width = kind.labelElement.style.minWidth = FIELD_LABEL_WIDTH;
+            kind.RegisterValueChangedCallback(_ =>
+            {
+                RoadDocument.Reset(junction, (RoadJunctionKind)kind.index);
+                _shownDocument = null;   // other settings go with another kind
+                Changed(junction, true);
+            });
+            about.Add(kind);
+            var surface = new DropdownField("Surface", SURFACES, (int)junction.Surface);
+            surface.style.marginLeft = 0f;
+            surface.labelElement.style.width = surface.labelElement.style.minWidth = FIELD_LABEL_WIDTH;
+            surface.RegisterValueChangedCallback(_ =>
+            {
+                junction.Surface = (RoadSurface)surface.index;
+                Changed(junction, false);
+            });
+            about.Add(surface);
+
+            var normal = new RoadJunction();
+            RoadDocument.Reset(normal, junction.Kind);
+            void Size(string label, string tooltip, float from, float to, Func<RoadJunction, float> get, Action<float> set, bool place)
+                => _syncs.Add(LocalTerrainUI.Slider(about, label, tooltip, from, to, () => get(normal), () => get(junction), value =>
+                {
+                    set(Mathf.Clamp(value, from, to));
+                    Changed(junction, place);
+                }));
+            var square = junction.Kind == RoadJunctionKind.Square;
+            Size("Width", "Metres from edge to edge.", RoadDocument.MIN_JUNCTION, square ? RoadDocument.MAX_SQUARE : RoadDocument.MAX_ROUND_JUNCTION, of => of.Width, value => junction.Width = value, true);
+            if (square)
+            {
+                Size("Length", "Metres from end to end.", RoadDocument.MIN_JUNCTION, RoadDocument.MAX_SQUARE, of => of.Length, value => junction.Length = value, true);
+                Size("Turned", "Degrees, clockwise from above.", 0f, 180f, of => of.Turn, value => junction.Turn = value, true);
+                Size("Round corners", "Metres of radius of its own corners.", 0f, 20f, of => of.Round, value => junction.Round = value, false);
+            }
+            if (junction.Kind == RoadJunctionKind.Roundabout)
+                Size("Road width", "Metres of the road round the island.", RoadDocument.MIN_LANE, RoadDocument.MAX_LANE, of => of.Lane, value => junction.Lane = value, false);
+            Size("Raised", "Metres above the average height of the land it covers, or below it.", -RoadDocument.MAX_RAISE, RoadDocument.MAX_RAISE, of => of.Raise, value => junction.Raise = value, false);
+            Size("Disrepair", "How run down it is, from new to ruined.", 0f, 1f, of => of.Disrepair, value => junction.Disrepair = value, false);
+            Number(about, "Position X", "World X.", () => junction.Position.x, value => MoveJunction(junction, new Vector2(value, junction.Position.y)));
+            Number(about, "Position Z", "World Z.", () => junction.Position.y, value => MoveJunction(junction, new Vector2(junction.Position.x, value)));
         }
 
         // The selection's name, and what can be done with all of it.
@@ -492,8 +609,8 @@ namespace Game.Editor.WorldEditorV2.UI
             void SyncPlacing()
             {
                 LocalTerrainUI.Show(placing, _placing);
-                title.text = Selected != null ? "Placing nodes" : $"Placing a new {KindName(_placeKind).ToLowerInvariant()}";
-                text.text = Selected != null ? "Click the terrain to go on from the last node. Press Enter or Escape in the Scene view to finish."
+                title.text = _placeJunction is { } kind ? $"Placing a {kind.ToString().ToLowerInvariant()}" : Selected != null ? "Placing nodes" : $"Placing a new {KindName(_placeKind).ToLowerInvariant()}";
+                text.text = _placeJunction != null ? "Click the terrain where its middle is to be. Press Escape in the Scene view to stop." : Selected != null ? "Click the terrain to go on from the last node. Press Enter or Escape in the Scene view to finish."
                     : _first == null ? "Click the terrain where the road begins." : "Click where it goes next. The road finds its own way over the ground between nodes.";
             }
             SyncPlacing();
@@ -663,14 +780,14 @@ namespace Game.Editor.WorldEditorV2.UI
         private void BuildEnds(Road road)
         {
             var section = Section("Where it meets other roads");
-            var hint = LocalTerrainUI.Muted($"A first or last node on another road, or within {RoadLayout.JOIN_REACH:0} m of its edge, joins it.");
+            var hint = LocalTerrainUI.Muted($"A first or last node on another road or a junction, or within {RoadLayout.JOIN_REACH:0} m of its edge, joins it.");
             hint.style.marginBottom = 4f;
             section.Add(hint);
             foreach (var atStart in new[] { true, false })
             {
                 RoadEnd Options() => atStart ? road.Start : road.End;
-                Road Into() => _document.Find(atStart ? Laid(road).StartAt : Laid(road).EndAt);
-                Fact(section, atStart ? "Its start" : "Its end", "", () => road.Course.Count < 2 ? "" : Options().Apart ? "kept apart" : Into() is { } into ? $"meets {Name(into)}" : "meets no road");
+                string Into() => NameOf(atStart ? Laid(road).StartAt : Laid(road).EndAt);
+                Fact(section, atStart ? "Its start" : "Its end", "", () => road.Course.Count < 2 ? "" : Options().Apart ? "kept apart" : Into() is { } into ? $"meets {into}" : "meets no road");
                 var join = new Toggle { text = atStart ? "The start joins a road it touches" : "The end joins a road it touches", value = !Options().Apart };
                 join.style.marginLeft = 0f;
                 join.RegisterValueChangedCallback(changed =>
@@ -702,7 +819,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 {
                     join.SetValueWithoutNotify(!Options().Apart);
                     meeting.SetValueWithoutNotify(MEETINGS[(int)Options().Meeting]);
-                    LocalTerrainUI.Show(settings, !Options().Apart && Into() != null);
+                    LocalTerrainUI.Show(settings, !Options().Apart && (atStart ? Laid(road).StartInto : Laid(road).EndInto));
                 }
                 SyncEnd();
                 _syncs.Add(SyncEnd);
