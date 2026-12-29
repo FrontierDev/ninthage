@@ -291,8 +291,10 @@ Shader "Ninth Age/Cliff Array"
             {
                 UNITY_SETUP_INSTANCE_ID(input);
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-                NATerrainArraySurface surface = NASampleArraySurface(input.positionWS, normalize(input.normalWS), false);
-                outNormalWS = half4(surface.normalWS, 0.0h);
+                // The lit pass draws a steep face with the rock surface, not with the painted ground, so painting the ground
+                // here as well, only to take its normal, cost a full surface for every cliff pixel and agreed with nothing
+                // that shows. Occlusion is worked out from the face itself.
+                outNormalWS = half4(normalize(input.normalWS), 0.0h);
             #if defined(_WRITE_RENDERING_LAYERS)
                 outRenderingLayers = EncodeMeshRenderingLayer();
             #endif

@@ -712,7 +712,9 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     setup.sideIsX = abs(n.x) > abs(n.z);
     setup.sideWeight = 1.0 - smoothstep(NA_SIDE_COS_FULL, NA_SIDE_COS_NONE, abs(n.y));
     setup.far = smoothstep(NA_FAR_START_METRES, NA_FAR_END_METRES, cameraDistance);
-    setup.stochastic = 1.0 - smoothstep(NA_STOCHASTIC_START_METRES, NA_STOCHASTIC_END_METRES, cameraDistance);
+    // Three offset reads in place of one are how the tiling is hidden in the lit image. The depth-normals pass only feeds
+    // screen-space occlusion, which cannot show tiling, so there they are three quarters of its reads for nothing.
+    setup.stochastic = full ? 1.0 - smoothstep(NA_STOCHASTIC_START_METRES, NA_STOCHASTIC_END_METRES, cameraDistance) : 0.0;
     setup.topPatch = (NAStochasticPatch)0;
     setup.sidePatch = (NAStochasticPatch)0;
     if (setup.stochastic > 0.0)
