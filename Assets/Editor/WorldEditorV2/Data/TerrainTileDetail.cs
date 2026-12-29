@@ -77,7 +77,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileDetail
     {
-        internal const int VERSION = 14;
+        internal const int VERSION = 15;
         internal const int MARGIN = 60;                 // metres of smooth field around the tile. A detailed height is exact when the
                                                         // field reaches 39 m past it (APRON_REACH, foot search, gully drain distance
                                                         // and 1 m for the slope), and the form bake needs exact heights within
@@ -87,9 +87,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float RISER_FRACTION = 0.3f;      // share of each band spent rising; the rest is ledge
         private const float FOOT_MIN_CLIFF = 0.9f;      // cliff weight of the rock above a foot
         private const float FOOT_REPOSE_MARGIN = 4f;    // degrees: a foot is ground at least this much gentler than the angle of repose
-        private const float APRON_FILL_FADE = 8f;       // degrees: over this much of slope, scree thins out to none
-        private const float APRON_BANK_OVER = 12f;      // degrees past the angle of repose that scree still banks up against where a
-                                                        // cone reaches it: the foot of a face is steeper than the scree piled on it
+        private const float APRON_EDGE = 1.5f;          // metres of scree over which its surface takes over from the bedrock's, so
+                                                        // that the edge of an apron is not a lip of the rock it covers
         private const float FOOT_MAX_CLIFF = 0.5f;      // a foot cell itself is below this cliff weight
         private const int FOOT_SEARCH = 2;              // metres searched uphill for that rock
         private const int APRON_REACH = 24;             // metres: a scree cone ends this far from its foot
@@ -189,8 +188,9 @@ namespace Game.Editor.WorldEditorV2.Data
             //    a cone whose top is the foot plus a noisy apron height, falling at the angle of repose. A cone is at most as thick
             //    as that height, thinning from APRON_FADE metres to nothing at APRON_REACH, so its edge peters out instead of
             //    standing as a scarp, and each height depends only on feet within APRON_REACH, so neighbouring tiles agree.
-            //    Heights are the carved field's, not the detailed one's: a cone seeded on a strata ledge or a rough face stands a
-            //    band higher than the one beside it, which is what turns the top of a bank into a row of teeth.
+            //    Heights are the carved field's, not the detailed one's, both for the cones and for the ground they are measured
+            //    against: a cone seeded on a strata ledge stands a band higher than the one beside it, and scree laid on the
+            //    detailed heights carries the ledges and the roughness of the rock below it up to its own surface.
             var apron = new float[count];
             var cover = new float[count];
             for (var i = 0; i < count; i++) apron[i] = float.NegativeInfinity;
@@ -221,18 +221,19 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                 }
 
-            // Fill the ground below the cones, up to the cone's own thickness: where that leaves the cone's surface standing, the
-            // surface is the cone's, which is smooth scree rather than the bedrock's ledges and roughness showing through it.
-            // Scree banks up against ground as steep as the foot of a face and stops on anything steeper, which leaves that face
-            // its own surface. How much there is is no longer scaled by the cliff weight: that carries BREAKUP_DEGREES of noise,
-            // so it cut the bank away along a line that wandered from cell to cell, leaving a row of teeth facing the rock and a
-            // slot between the two.
+            // Lay the scree on the carved ground, as the cone's own surface where the cone stands clear of it and as a sheet of
+            // the cone's thickness where the cone is higher than scree can lie; rock standing above that is left showing through.
+            // The thickness is measured from the carved ground, not from the detailed heights: measuring it from those raised the
+            // rock's strata ledges and roughness bodily, which is what stands at the foot of a tall cliff as a row of flat-topped
+            // slabs with the gullies between them kept intact. No slope fade is needed to keep scree off a face: a cone falling at
+            // the angle of repose is below any ground that rises faster than that, so it pinches out against the face on its own,
+            // and fading it by slope is what cut a bank away along a wandering line and left a slot between it and the rock.
             for (var i = 0; i < count; i++)
             {
-                var fill = Mathf.Min(apron[i] - result[i], d.ApronHeight * cover[i]);
-                if (fill > 0f)
-                    result[i] += fill * (1f - SmoothStep(d.ApronAngle + APRON_BANK_OVER - APRON_FILL_FADE,
-                        d.ApronAngle + APRON_BANK_OVER, steepness[i]));
+                var thickness = Mathf.Min(apron[i] - carved[i], d.ApronHeight * cover[i]);
+                if (thickness <= 0f) continue;
+                var scree = Mathf.Lerp(result[i], carved[i] + thickness, Mathf.Min(1f, thickness / APRON_EDGE));
+                if (scree > result[i]) result[i] = scree;
             }
             return result;
         }
