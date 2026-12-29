@@ -45,6 +45,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float PORTAL_NOISE = 0.4f;  // metres its rock is pushed in and out; less than JAMB - 1, so the land's step never shows in front
         private const float TIER = 2.2f;          // metres between the beds of the portal's rock
         private const float HOLD_EDGE = 1.5f;     // metres over which the floor's hold fades at its edges
+        internal const float FACE_SLOPE = 30f;    // degrees the land must rise into the hill at a mouth for it to be walked in through a face, not a hole
+        private const float FACE_RUN = 4f;        // metres either side of the mouth over which that is measured
         private const float AIR_DEPTH = 1f;       // metres under the ground the way out's roof may lie and still be part of a hole's opening
         private const float RIM = 6f;             // metres more round a hole's entrance that its mouth may open the land
 
@@ -59,6 +61,8 @@ namespace Game.Editor.WorldEditorV2.Data
         internal bool InGround;
         /// <summary>The node the mouth opens at.</summary>
         internal int Node;
+        /// <summary>Whether a hole's way down is too steep to walk somewhere, so the walk is checked from below that.</summary>
+        internal bool Drops;
         private readonly List<Vector3> _way = new();   // over a hole: the way out's line where it comes near the ground
         private readonly CavePassage _air = new();     // over a hole: the way out's sections there
         private Vector3 _inside;
@@ -86,8 +90,10 @@ namespace Game.Editor.WorldEditorV2.Data
 
         /// <summary>
         /// The mouth at the end of one of a cave's ways out, on this ground (as it was before the cave shaped it), or null when no
-        /// ground was exported there. A way out that goes down more steeply than <see cref="CaveDocument.WALK_ANGLE"/> from the
-        /// mouth opens as a hole in the ground; a gentler one is walked into through the land's face.
+        /// ground was exported there. The mouth is a hole in the ground, cut where the way out meets it, unless the land at the
+        /// mouth is a hillside or cliff (steeper than <see cref="FACE_SLOPE"/> degrees, rising into the hill) and the way is gentle
+        /// enough to walk: only then is it walked into through the land's face, with an approach, a crag if needed and a portal,
+        /// because a heightmap cannot hold an opening in a steep face. On flat or gently sloping ground it is always a hole.
         /// </summary>
         internal static CaveMouth Find(Cave cave, CaveEntrance entrance, GroundAt ground)
         {
@@ -95,7 +101,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var mouth = entrance.Mouth;
             var outward = entrance.Outward;
             if (!ground(mouth.Floor.x, mouth.Floor.z, out _)) return null;
-            if (entrance.Angle > CaveDocument.WALK_ANGLE) return Hole(entrance, ground);
+            if (entrance.Angle > CaveDocument.WALK_ANGLE || !Hillside(mouth.Floor, outward, ground)) return Hole(entrance, ground);
             var sections = entrance.Sections;
             var crag = Mathf.Clamp(cave.MouthCrag, 0f, CaveDocument.MOST_CRAG);
             var found = new CaveMouth
@@ -160,15 +166,27 @@ namespace Game.Editor.WorldEditorV2.Data
             return found;
         }
 
+        // Whether the land at a mouth rises into the hill more steeply than FACE_SLOPE, over FACE_RUN metres either side of it.
+        private static bool Hillside(Vector3 mouth, Vector3 outward, GroundAt ground)
+        {
+            if (!ground(mouth.x - outward.x * FACE_RUN, mouth.z - outward.z * FACE_RUN, out var behind)
+                || !ground(mouth.x + outward.x * FACE_RUN, mouth.z + outward.z * FACE_RUN, out var before)) return false;
+            return behind - before > 2f * FACE_RUN * Mathf.Tan(FACE_SLOPE * Mathf.Deg2Rad);
+        }
+
         // A mouth that is a hole in the ground: the region round the way out's line where it comes near the ground, the ground held
-        // round it, and the walk checked from the foot of the steep part, since a steep way down is no floor to walk.
+        // round it, and the walk checked from the foot of any part too steep to walk.
         private static CaveMouth Hole(CaveEntrance entrance, GroundAt ground)
         {
             var sections = entrance.Sections;
             var mouth = entrance.Mouth;
             var foot = sections.Count - 1;
             while (foot > 0 && Steep(sections[foot - 1].Floor, sections[foot].Floor)) foot--;
-            var found = new CaveMouth { Lip = mouth.Floor, Outward = entrance.Outward, Node = entrance.Node, InGround = true, _inside = sections[foot].Floor };
+            var found = new CaveMouth
+            {
+                Lip = mouth.Floor, Outward = entrance.Outward, Node = entrance.Node, InGround = true, _inside = sections[foot].Floor,
+                Drops = foot < sections.Count - 1,
+            };
             found.Approach.Add(mouth);
             var breaking = true;   // the way out still breaks the ground: its roof is no deeper than AIR_DEPTH under it
             for (var i = sections.Count - 1; i >= 0; i--)

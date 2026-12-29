@@ -119,7 +119,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     foreach (var mouth in mouths.All)
                     {
                         starts.Add(mouth.Inside);
-                        if (mouth.InGround) report.Notes.Add($"The mouth at node {mouth.Node + 1} goes down too steeply to walk, so the walk is checked from the foot of its steep part.");
+                        if (mouth.Drops) report.Notes.Add($"The way down from the mouth at node {mouth.Node + 1} is too steep to walk in places, so the walk is checked from below it.");
                     }
                 else
                     foreach (var entrance in cave.Entrances) starts.Add(entrance.Mouth.Floor - entrance.Outward * MOUTH_INSET);
