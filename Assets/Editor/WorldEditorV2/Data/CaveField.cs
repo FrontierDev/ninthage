@@ -19,7 +19,6 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float NOISE_FINE = 5f;        // metres across the small ones
         private const float FINE_SHARE = 0.33f;     // how strong the small bumps are beside the broad ones
         private const float OPEN_DEPTH = 0.3f;      // metres under the ground the air over a shaft must reach to open the column: as the bake cuts the terrain
-        private const float OWN_AIR = 4f;           // metres outside the way out's smooth air that its walls' noise (at most 4 m) may still open the ground over a hole
         private const float OURS = 0.3f;            // how much nearer open the cave's own air must be than the whole field's, for a surface to be the cave's
 
         internal readonly Vector3 Origin;
@@ -149,13 +148,16 @@ namespace Game.Editor.WorldEditorV2.Data
                         // mouths, chambers and other passages just under the ground too. The hole's edge is where the field just
                         // under the ground crosses 0, so it is as smooth as the field, not stepped like its grid, and the roof
                         // stands its full thickness right up to it: no thin lip.
-                        var top = new Vector3(column.x, height - OPEN_DEPTH, column.z);
-                        var outside = mouth.Air(top) < OWN_AIR ? Column(x, z, height - OPEN_DEPTH) : ROCK;
+                        // The opening is decided by the way out's own smooth air, not the rough field: where a way meets the ground at
+                        // a shallow angle, the walls' noise would otherwise open it in patches, with squares of terrain left between.
+                        // The way out is open all through too, so no bump of its walls closes part of its opening.
+                        var outside = mouth.Air(new Vector3(column.x, height - OPEN_DEPTH, column.z));
                         for (var y = 0; y < Y; y++)
                         {
                             var i = Index(x, y, z);
                             var place = At(x, y, z);
-                            var open = Mathf.Max(Values[i], Mathf.Min(place.y - (height - ROOF_LEAST), outside));
+                            var own = Mathf.Min(Values[i], mouth.Air(place));
+                            var open = Mathf.Max(own, Mathf.Min(place.y - (height - ROOF_LEAST), outside));
                             Open[i] = open;
                             Values[i] = Mathf.Min(open, height - CaveMouth.SKIN - place.y);
                         }

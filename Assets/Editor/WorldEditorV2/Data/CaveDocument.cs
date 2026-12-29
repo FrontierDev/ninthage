@@ -188,10 +188,10 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float ROUGHNESS = 1.8f;
         /// <summary>The tallest crag a mouth may raise out of the land, in metres.</summary>
         internal const float MOST_CRAG = 14f;
+        /// <summary>The steepest floor a player can walk, in degrees: the game's NavMesh agent's slope (ProjectSettings/NavMeshAreas).</summary>
+        internal const float WALK_SLOPE = 45f;
         /// <summary>The steepest entrance, in degrees, whose mouth is walked into through the land's face; steeper is a hole in the ground.</summary>
-        internal const float WALK_ANGLE = 25f;
-        /// <summary>The steepest floor a player can walk, in degrees, about the game's NavMesh agent's slope.</summary>
-        internal const float WALK_SLOPE = 30f;
+        internal const float WALK_ANGLE = WALK_SLOPE;
         /// <summary>Stands for the mouth in <see cref="Cave.StreamFrom"/> and <see cref="Cave.StreamTo"/>.</summary>
         internal const int MOUTH = -2;
 

@@ -355,10 +355,10 @@ namespace Game.Editor.WorldEditorV2.Data
             return new List<Vector2Int>(samples);
         }
 
-        // Whether the floor on either side of a passage's section is too steep to walk.
-        private static bool Steep(List<CaveSection> sections, int index)
+        // Whether the floor on either side of a passage's section is steeper than the agent walks, in degrees.
+        private static bool Steep(List<CaveSection> sections, int index, float slope)
         {
-            var most = Mathf.Tan((CaveDocument.WALK_SLOPE + 5f) * Mathf.Deg2Rad);
+            var most = Mathf.Tan(Mathf.Clamp(slope, 1f, 89f) * Mathf.Deg2Rad);
             bool Too(int a, int b)
             {
                 if (a < 0 || b >= sections.Count) return false;
@@ -416,8 +416,15 @@ namespace Game.Editor.WorldEditorV2.Data
                         if (NavMesh.CalculatePath(from, to.position, filter, path) && path.status == NavMeshPathStatus.PathComplete) return true;
                     return false;
                 }
+                // A chamber is reached if any of nine places across its floor is: its middle may be under the stream's lake.
                 foreach (var chamber in cave.Chambers)
-                    if (!Reached(chamber.Floor)) report.Unreachable.Add(($"the chamber at node {chamber.Node + 1}", chamber.Floor));
+                {
+                    var reached = false;
+                    for (var dz = -1; dz <= 1 && !reached; dz++)
+                        for (var dx = -1; dx <= 1 && !reached; dx++)
+                            reached = Reached(chamber.Floor + chamber.Turn * new Vector3(dx * chamber.Size.x * 0.3f, 0f, dz * chamber.Size.z * 0.3f));
+                    if (!reached) report.Unreachable.Add(($"the chamber at node {chamber.Node + 1}", chamber.Floor));
+                }
                 // One line for each passage, at the first place along it that cannot be reached.
                 foreach (var passage in cave.Passages)
                 {
@@ -428,7 +435,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         if (cave.Chambers.Exists(chamber => CaveShape.Chamber(chamber, floor + Vector3.up) < 0f)) continue;   // in a chamber's open air: the chamber is checked
                         var mouth = mouths?.At(floor.x, floor.z);
                         if (mouth != null && mouth.InFront(floor + Vector3.up)) continue;   // the approach to a mouth is the land's, not the cave's
-                        if (Steep(sections, j) || Reached(floor)) continue;   // on a drop or a steep climb there is no floor to stand on
+                        if (Steep(sections, j, settings.agentSlope) || Reached(floor)) continue;   // on a drop or a climb steeper than the agent walks there is no floor to stand on
                         report.Unreachable.Add(($"the passage from node {passage.Nodes[0] + 1} to node {passage.Nodes[passage.Nodes.Count - 1] + 1}", floor));
                         break;
                     }
