@@ -33,9 +33,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const string WATER_NAME = "Water";
         private const float HOLE_DEPTH = 0.3f;          // metres under the ground the cave's air must reach for the terrain to be cut
         private const float HOLE_OVER = 0.5f;           // metres over the land, under the portal, that the cave's air is looked for
-        private static readonly Vector2[] MIDDLE_SPOT = { new(0.5f, 0.5f) };
-        private static readonly Vector2[] SHAFT_SPOTS = { new(0.5f, 0.5f), new(0f, 0f), new(1f, 0f), new(0f, 1f), new(1f, 1f) };   // where a cell is looked at over a shaft
-        private const float SHAFT_HOLE_REACH = 1.5f;    // metres round a shaft's hole that the terrain is cut too: a cell of the field
+        private const float HOLE_AIR_REACH = 0.75f; // metres round a hole's opening that the terrain is cut too, so its stepped edge lies over the land's skin
         private const float HOLE_STEP = 0.5f;           // metres between the heights a cell is looked at
         private const float PORTAL_SLACK = 0.25f;       // metres by which the portal's rock may lie under the land's skin and still be the portal
         private const float CHANNEL_TOP = 1.9f;         // metres over the floor beside the stream that the channel's finer shell reaches
@@ -320,20 +318,20 @@ namespace Game.Editor.WorldEditorV2.Data
                     var under = shape.UnderPortal(x + 0.5f, z + 0.5f);
                     float low = Mathf.Min(Mathf.Min(a, b), Mathf.Min(c, d)) - HOLE_DEPTH, high = Mathf.Max(Mathf.Max(a, b), Mathf.Max(c, d));
                     high += under ? HOLE_OVER : -HOLE_DEPTH;
-                    // Over a shaft the cell goes if the air comes within SHAFT_HOLE_REACH of any part of it, its corners too: the
-                    // terrain's stepped edge then lies over the flat of the land's skin, past where the skin rounds over into the
-                    // shaft, and never reaches out over the drop.
-                    var spots = shape.InGround ? SHAFT_SPOTS : MIDDLE_SPOT;
-                    var reach = shape.InGround ? SHAFT_HOLE_REACH : 0f;
+                    // Over a hole the cell goes where its middle is within HOLE_AIR_REACH of the opening's outline, the same outline the
+                    // field opens the ground by: one clean outline with no islands, its stepped edge over the flat of the land's skin.
+                    if (shape.InGround)
+                    {
+                        if (shape.HoleOutline(x + 0.5f, z + 0.5f, out _) < HOLE_AIR_REACH) cells.Add(new Vector2Int(x, z));
+                        continue;
+                    }
                     var cut = false;
                     for (var y = low; y <= high && !cut; y += HOLE_STEP)
-                        foreach (var spot in spots)
-                        {
-                            var place = new Vector3(x + spot.x, y, z + spot.y);
-                            if (field.OpenAt(place) >= reach || (y > middle - HOLE_DEPTH && !(under && shape.Portal(place) < 0f))) continue;
-                            cut = true;
-                            break;
-                        }
+                    {
+                        var place = new Vector3(x + 0.5f, y, z + 0.5f);
+                        if (field.OpenAt(place) >= 0f || (y > middle - HOLE_DEPTH && !(under && shape.Portal(place) < 0f))) continue;
+                        cut = true;
+                    }
                     if (cut) cells.Add(new Vector2Int(x, z));
                 }
             }

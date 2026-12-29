@@ -47,6 +47,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float HOLD_EDGE = 1.5f;     // metres over which the floor's hold fades at its edges
         internal const float FACE_SLOPE = 30f;    // degrees the land must rise into the hill at a mouth for it to be walked in through a face, not a hole
         private const float FACE_RUN = 4f;        // metres either side of the mouth over which that is measured
+        private const float OPENING_SHARE = 0.85f; // share of the way's width a hole's opening is, so its upright sides stand inside the way's walls
         private const float AIR_DEPTH = 1f;       // metres under the ground the way out's roof may lie and still be part of a hole's opening
         private const float RIM = 6f;             // metres more round a hole's entrance that its mouth may open the land
 
@@ -222,6 +223,36 @@ namespace Game.Editor.WorldEditorV2.Data
         /// it. Only that opens the ground, so a chamber or another passage just under the ground there keeps its roof.
         /// </summary>
         internal float Air(Vector3 place) => _air.Sections.Count > 1 ? CaveShape.Passage(_air, place) : CaveField.ROCK;
+
+        /// <summary>
+        /// Over a hole: the outline of its opening in the ground, seen from above, as a distance (below 0 inside). It is the way
+        /// out's line from the lip to the last section whose roof still comes within AIR_DEPTH of the ground, widened to
+        /// OPENING_SHARE of each section's width. It is decided along the way, never by where the roof grazes bumpy ground, so the
+        /// opening is one clean outline: the field opens the ground by it and the bake cuts the terrain by it. Bottom is the height
+        /// of the way's middle (half its height over its floor) at the nearest place along it: the opening is open from there up.
+        /// </summary>
+        internal float HoleOutline(float x, float z, out float bottom)
+        {
+            var sections = _air.Sections;
+            bottom = float.MaxValue;
+            if (sections.Count == 0) return CaveField.ROCK;
+            var p = new Vector2(x, z);
+            var best = float.MaxValue;
+            for (var i = 0; i < sections.Count; i++)
+            {
+                var a = sections[i];
+                var b = sections[Mathf.Min(i + 1, sections.Count - 1)];
+                var from = new Vector2(a.Floor.x, a.Floor.z);
+                var along = new Vector2(b.Floor.x, b.Floor.z) - from;
+                var t = along.sqrMagnitude > 1e-6f ? Mathf.Clamp01(Vector2.Dot(p - from, along) / along.sqrMagnitude) : 0f;
+                var half = 0.5f * OPENING_SHARE * Mathf.Lerp(a.Width, b.Width, t);
+                var distance = (p - (from + along * t)).magnitude - half;
+                if (distance >= best) continue;
+                best = distance;
+                bottom = Mathf.Lerp(a.Floor.y + 0.5f * a.Height, b.Floor.y + 0.5f * b.Height, t);
+            }
+            return best;
+        }
 
         // How far a place is from the way out's line near the ground, seen from above.
         private float FromWay(float x, float z)

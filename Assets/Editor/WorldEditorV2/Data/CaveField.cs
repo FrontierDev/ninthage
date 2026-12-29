@@ -18,7 +18,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float NOISE_BROAD = 14f;      // metres across the broad bumps of the walls
         private const float NOISE_FINE = 5f;        // metres across the small ones
         private const float FINE_SHARE = 0.33f;     // how strong the small bumps are beside the broad ones
-        private const float OPEN_DEPTH = 0.3f;      // metres under the ground the air over a shaft must reach to open the column: as the bake cuts the terrain
+        private const float COLLAR_ROUND = 1.5f;    // metres over which a hole's upright opening rounds into the way below it
         private const float OURS = 0.3f;            // how much nearer open the cave's own air must be than the whole field's, for a surface to be the cave's
 
         internal readonly Vector3 Origin;
@@ -143,21 +143,19 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                     if (mouth != null && mouth.InGround)
                     {
-                        // Over a hole in the ground the hole is wherever the way out's air comes up to the ground (as near as the
-                        // bake cuts the terrain): there the column is open to the sky. Elsewhere it keeps a roof, as away from the
-                        // mouths, chambers and other passages just under the ground too. The hole's edge is where the field just
-                        // under the ground crosses 0, so it is as smooth as the field, not stepped like its grid, and the roof
-                        // stands its full thickness right up to it: no thin lip.
-                        // The opening is decided by the way out's own smooth air, not the rough field: where a way meets the ground at
-                        // a shallow angle, the walls' noise would otherwise open it in patches, with squares of terrain left between.
-                        // The way out is open all through too, so no bump of its walls closes part of its opening.
-                        var outside = mouth.Air(new Vector3(column.x, height - OPEN_DEPTH, column.z));
+                        // Over a hole in the ground the column is open to the sky inside the opening and keeps a roof elsewhere, as away
+                        // from the mouths. The opening is the mouth's outline (CaveMouth.HoleOutline), decided along the way, so bumps in the ground where the
+                        // roof meets it at a shallow angle cannot open it in patches. Inside it the column is open from the way's middle
+                        // height up to the sky, so it never digs below the way's floor, rounded into the way's own air, so the way's roof
+                        // never leaves a lid in the opening.
+                        var outside = mouth.HoleOutline(column.x, column.z, out var bottom);
                         for (var y = 0; y < Y; y++)
                         {
                             var i = Index(x, y, z);
                             var place = At(x, y, z);
                             var own = Mathf.Min(Values[i], mouth.Air(place));
                             var open = Mathf.Max(own, Mathf.Min(place.y - (height - ROOF_LEAST), outside));
+                            open = CaveShape.SmoothUnion(open, Mathf.Max(outside, bottom - place.y), COLLAR_ROUND);
                             Open[i] = open;
                             Values[i] = Mathf.Min(open, height - CaveMouth.SKIN - place.y);
                         }
