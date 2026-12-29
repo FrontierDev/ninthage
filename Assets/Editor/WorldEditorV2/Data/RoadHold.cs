@@ -7,7 +7,8 @@ namespace Game.Editor.WorldEditorV2.Data
     /// Rivers are cut after the roads are graded, and a river's valley reaches much further than its water. This gives a road
     /// back the ground it stands on: its surface and verge as they were graded, and beside them ground that falls steeply
     /// towards the river and hardly at all away from it, so a river below a road leaves a rock face there and takes nothing
-    /// from behind the road. The channel itself stays free, and so does the ground under bridges. Every value depends only on
+    /// from behind the road. The channel itself stays free, and so does the ground under bridges; in a ford the road lies across
+    /// the channel, just under the water, with a gentle slope of its own on either side. Every value depends only on
     /// the courses and the sample's own heights, so neighbouring tiles agree at their shared edges.
     /// </summary>
     internal static class RoadHold
@@ -19,6 +20,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float BACK_SLOPE = 0.3f;          // the same away from the river
         private const float BEND = 0.035f;              // how much steeper both get with every metre, so that the hold ends in the river's own valley
         private const float BRIDGE_END = 12f;   // metres before a bridge over which the river gives way to the road
+        private const float FORD_FADE = 3f;             // metres past the water over which a ford becomes a road again
+        private const float FORD_APRON = 4f, FORD_SLOPE = 0.35f;      // metres beside its verge that a ford reaches into the river, and how they fall
         private const float BANK = 0.9f, BANK_FADE = 2.5f;   // metres beside the water that the river keeps, and over which the road takes over
 
         /// <summary>
@@ -35,6 +38,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (rivers.Count == 0) return carved;
 
             var bridges = RoadCrossings.Find(roads, bodies);
+            var fords = RoadCrossings.Fords(roads, bodies);
             var held = carved;
             foreach (var road in roads)
             {
@@ -67,12 +71,17 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                     // Up to the end of a bridge the road is held whole: the bridge's walls stand between it and the water.
                     dry = Mathf.Max(dry, Mathf.Clamp01(2f * RoadCrossings.Near(bridges, road.ID, Mathf.Lerp(arc[i], arc[i + 1], t), BRIDGE_END)) * (1f - Mathf.Clamp01(run + VERGE - RoadCrossings.WALL)));
-                    var floor = ground[s];
+                    var ford = RoadCrossings.Near(fords, road.ID, Mathf.Lerp(arc[i], arc[i + 1], t), FORD_FADE);
+                    dry = Mathf.Max(dry, ford * (1f - RiverCourse.SmoothStep(0f, FORD_APRON, run)));
+                    var level = Mathf.Lerp(line[i].Level, line[i + 1].Level, t);
+                    // The banks that the road cut down to a ford end where the river begins.
+                    var floor = Mathf.Lerp(ground[s], Mathf.Min(ground[s], level), ford);
                     if (run > 0f)
                     {
                         var face = FACE_SLOPE * Mathf.Lerp(1f - FACE_UNEVEN, 1f + FACE_UNEVEN, TerrainTileDetail.Noise(place.x / 6f, place.y / 6f, 681u));
                         var slope = Mathf.Lerp(BACK_SLOPE, face, RiverCourse.SmoothStep(0f, 0.7f, towards));
-                        floor = Mathf.Min(floor, Mathf.Lerp(line[i].Level, line[i + 1].Level, t) - (slope + BEND * run) * run);
+                        slope = Mathf.Lerp(slope, FORD_SLOPE, ford);
+                        floor = Mathf.Min(floor, level - (slope + BEND * run) * run);
                     }
                     held[s] = Mathf.Max(held[s], Mathf.Lerp(carved[s], floor, dry));
                 }

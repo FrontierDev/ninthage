@@ -20,7 +20,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 EditorUtility.DisplayDialog("Road graph", $"The saved roads cannot be read: {e.Message}", "OK");
                 return;
             }
-            var data = RoadGraph.Build(document.Roads);
+            var data = RoadGraph.Build(RoadLayout.Lay(document.Roads, null));
             var folder = Path.GetDirectoryName(PATH);
             if (!Directory.Exists(folder)) Directory.CreateDirectory(folder);
             File.WriteAllText(PATH, RoadGraph.ToJson(data));

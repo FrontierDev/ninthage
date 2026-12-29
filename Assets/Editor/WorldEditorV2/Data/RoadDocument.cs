@@ -75,6 +75,30 @@ namespace Game.Editor.WorldEditorV2.Data
         private static bool In(float value) => value >= 0f && value <= 1f;
     }
 
+    /// <summary>How the end of a road comes into the road it joins: the way it was drawn, at a right angle, or slowly, nearly the way the other runs.</summary>
+    internal enum RoadMeeting { AsDrawn = 0, Square = 1, Merging = 2 }
+
+    /// <summary>What an end of a road does where it lies on or beside another road (RoadLayout).</summary>
+    [Serializable]
+    internal sealed class RoadEnd
+    {
+        /// <summary>It ends by itself, even beside another road.</summary>
+        public bool Apart;
+        public RoadMeeting Meeting;
+        /// <summary>Metres over which it turns into the other road; 0 for what suits the road.</summary>
+        public float Length;
+        /// <summary>Radius of the two corners there in metres; 0 for what suits the road.</summary>
+        public float Corner;
+    }
+
+    /// <summary>Another road that a laid road meets, and the radius of the corners between them.</summary>
+    [Serializable]
+    internal struct RoadMeet
+    {
+        public int ID;
+        public float Corner;
+    }
+
     /// <summary>
     /// One road or path: the nodes it is made to pass through, how it is built and how worn it is. RoadCourse (a later issue) works
     /// out <see cref="Course"/> from the nodes and the ground.
@@ -102,12 +126,32 @@ namespace Game.Editor.WorldEditorV2.Data
         public RoadWear Wear = new();
         /// <summary>Makes every random choice of this road repeatable.</summary>
         public int Seed;
+        /// <summary>How its first and last node join another road.</summary>
+        public RoadEnd Start = new(), End = new();
+        /// <summary>IDs of the rivers this road wades through instead of crossing them on a bridge.</summary>
+        public List<int> Fords = new();
+        /// <summary>Set by RoadLayout on the copies it lays, and empty on saved roads: the IDs of the roads its two ends run into (0 where it just ends), and all roads it meets.</summary>
+        public int StartAt, EndAt;
+        /// <summary>Set with them: the end lies in the middle of the other road, not the other road's end at this one.</summary>
+        public bool StartInto, EndInto;
+        public List<RoadMeet> Meets = new();
         /// <summary>What RoadCourse made of the nodes. Kept with the road, so tiles built at different times still match.</summary>
         [NonSerialized] public List<RoadPoint> Course = new();
         /// <summary>The <see cref="RoadRouter.VERSION"/> that worked out the course. The Roads tab works out one from an older version again.</summary>
         public int Solver;
         /// <summary>The course as saved: RoadStore packs it before writing and unpacks it after reading.</summary>
         public string Packed = "";
+
+        /// <summary>A copy for RoadLayout to lay, with a course of its own. It shares the nodes and the settings with this road.</summary>
+        internal Road Copy()
+        {
+            var copy = (Road)MemberwiseClone();
+            copy.Course = new List<RoadPoint>(Course);
+            copy.Meets = new List<RoadMeet>();
+            copy.StartAt = copy.EndAt = 0;
+            copy.StartInto = copy.EndInto = false;
+            return copy;
+        }
 
         /// <summary>The place the road is filed under: its first node.</summary>
         internal Vector2 Anchor => Nodes[0].Position;

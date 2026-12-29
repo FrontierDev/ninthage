@@ -82,7 +82,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static Report Apply(WaterDocument document, bool everything = false)
         {
             var report = new Report();
-            var ground = WaterGround.Open() ?? throw new InvalidOperationException($"{TerrainChunkExport.MANIFEST_PATH} is missing: export the terrain first.");
+            var ground = WaterGround.Open(true) ?? throw new InvalidOperationException($"{TerrainChunkExport.MANIFEST_PATH} is missing: export the terrain first.");
             var applied = Applied() ?? new WaterDocument();
             everything |= applied.Build != BUILD;
             // A terrain edit or an export marks what is applied there, because the saved bodies were not open then.
@@ -127,18 +127,20 @@ namespace Game.Editor.WorldEditorV2.Data
 
         /// <summary>
         /// Builds applied water again on the tiles in <paramref name="around"/>, whose ground has changed, and the eight around each.
-        /// Rivers keep the courses and bodies the wind they have, so these tiles still match the ones around them; the next
-        /// Apply finds out whether the new ground gives other courses.
+        /// Rivers keep the courses and bodies the wind they have, so these tiles still match the ones around them. With
+        /// <paramref name="newLand"/> the next Apply finds out whether the new ground gives other courses; without it only roads
+        /// were laid or taken off, which rivers take no notice of.
         /// </summary>
-        internal static Report Run(WaterDocument applied, IEnumerable<Vector2Int> around)
+        internal static Report Run(WaterDocument applied, IEnumerable<Vector2Int> around, bool newLand = true)
         {
             var report = new Report { Applied = applied };
             var wanted = new HashSet<Vector2Int>();
             foreach (var tile in around)
                 for (var dz = -1; dz <= 1; dz++)
                     for (var dx = -1; dx <= 1; dx++) wanted.Add(new Vector2Int(tile.x + dx, tile.y + dz));
-            foreach (var body in applied.Bodies)
-                if (body.Kind != WaterKind.Lake && Reach(body, FAR).Overlaps(wanted)) body.Stale = true;
+            if (newLand)
+                foreach (var body in applied.Bodies)
+                    if (body.Kind != WaterKind.Lake && Reach(body, FAR).Overlaps(wanted)) body.Stale = true;
             WaterStore.Save(applied, WaterStore.APPLIED_FOLDER);
             wanted.IntersectWith(Shores(applied, wanted));
             Build(applied, wanted, report, (text, done) => EditorUtility.DisplayProgressBar("Applying water", text, done));

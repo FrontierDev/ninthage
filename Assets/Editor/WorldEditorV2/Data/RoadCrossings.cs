@@ -6,7 +6,10 @@ using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
-    /// <summary>A stretch of a road that crosses a river on a bridge: the ground is left alone under it and the mesh builds a deck there.</summary>
+    /// <summary>
+    /// A stretch of a road that crosses a river: on a bridge, where the ground is left alone under it and the mesh builds a deck, or
+    /// through a ford, where the road itself goes down into the water.
+    /// </summary>
     internal sealed class RoadBridge
     {
         public int RoadID;
@@ -23,6 +26,11 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>Where the road crosses the river, world X and Z.</summary>
         public Vector2 Place;
         public string RiverName;
+        public int RiverID;
+        /// <summary>The road wades through, and <see cref="From"/> and <see cref="To"/> are where it leaves the water and its gravel.</summary>
+        public bool Ford;
+        /// <summary>The river is too narrow for a bridge, so there is no choice.</summary>
+        public bool Narrow;
     }
 
     /// <summary>Where roads cross rivers.</summary>
@@ -31,7 +39,9 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>Bridges begin and end on multiples of this, the road mesh's row length, so that the road meets the deck exactly.</summary>
         internal const float GRID = 0.5f;
         internal const float LOW_CLEARANCE = 0.8f;
-        private const float MIN_WIDTH = 2f;         // narrower rivers are not bridged: the river layer cuts a gap in the road's bank
+        private const float MIN_WIDTH = 2f;         // narrower rivers are not bridged but forded
+        /// <summary>Metres of water over the middle of a road in a ford.</summary>
+        internal const float FORD_DEPTH = 0.25f;
         private const float ABUTMENT = 2.8f;        // metres of bank each end of the deck stands on, past the water and its bar of gravel
         private const float MIN_ANGLE = 0.35f;      // sine of the smallest angle across which a span is lengthened
         private const float MAX_SKEW = 0.7f;        // a bridge follows the river no further than this
@@ -43,7 +53,12 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float MIN_FADE = 0.5f;        // where a river has become the lake or sea it runs into there is nothing to bridge
 
         /// <summary>The bridges of <paramref name="roads"/> over <paramref name="rivers"/> (water bodies of kind river with a course), in the order of the roads and along each.</summary>
-        internal static List<RoadBridge> Find(IReadOnlyList<Road> roads, IReadOnlyList<WaterBody> rivers)
+        internal static List<RoadBridge> Find(IReadOnlyList<Road> roads, IReadOnlyList<WaterBody> rivers) => All(roads, rivers).FindAll(crossing => !crossing.Ford);
+
+        /// <summary>The same for the fords: rivers in <see cref="Road.Fords"/>, and those too narrow for a bridge.</summary>
+        internal static List<RoadBridge> Fords(IReadOnlyList<Road> roads, IReadOnlyList<WaterBody> rivers) => All(roads, rivers).FindAll(crossing => crossing.Ford);
+
+        private static List<RoadBridge> All(IReadOnlyList<Road> roads, IReadOnlyList<WaterBody> rivers)
         {
             var bridges = new List<RoadBridge>();
             if (rivers == null || rivers.Count == 0) return bridges;
@@ -71,13 +86,15 @@ namespace Game.Editor.WorldEditorV2.Data
                             var point = u;
                             var fade = Mathf.Lerp(water[j].Fade, water[j + 1].Fade, point);
                             var half = Mathf.Lerp(water[j].HalfWidth, water[j + 1].HalfWidth, point);
-                            if (fade < MIN_FADE || half * 2f < MIN_WIDTH) continue;
+                            if (fade < MIN_FADE) continue;
+                            var narrow = half * 2f < MIN_WIDTH;
+                            var ford = narrow || road.Fords.Contains(river.ID);
                             var bar = Mathf.Lerp(water[j].Bar, water[j + 1].Bar, point);
                             var wet = (half + bar) / Mathf.Max(MIN_ANGLE, sine);
                             Vector2 way = (b - a).normalized, flow = (d - c).normalized;
                             var beside = flow.y * way.x - flow.x * way.y;   // how far the river runs to the left of the road
                             var skew = Mathf.Abs(beside) < 1e-3f ? 0f : Mathf.Clamp(Vector2.Dot(flow, way) / beside, -MAX_SKEW, MAX_SKEW);
-                            var reach = Mathf.Min(wet + Mathf.Abs(skew) * (course[i].HalfWidth + 0.6f) + ABUTMENT, MAX_HALF_SPAN);
+                            var reach = Mathf.Min(wet + Mathf.Abs(skew) * (course[i].HalfWidth + 0.6f) + (ford ? 0f : ABUTMENT), MAX_HALF_SPAN);
                             var at = Mathf.Lerp(arc[i], arc[i + 1], t);
                             var level = Mathf.Lerp(course[i].Level, course[i + 1].Level, t);
                             found.Add(new RoadBridge
@@ -85,25 +102,28 @@ namespace Game.Editor.WorldEditorV2.Data
                                 RoadID = road.ID,
                                 From = Mathf.Max(0f, Mathf.Floor((at - reach) / GRID) * GRID),
                                 To = Mathf.Min(Mathf.Floor(length / GRID) * GRID, Mathf.Ceil((at + reach) / GRID) * GRID),
-                                WetFrom = at - Mathf.Min(wet, reach - ABUTMENT),
-                                WetTo = at + Mathf.Min(wet, reach - ABUTMENT),
+                                WetFrom = at - Mathf.Min(wet, ford ? reach : reach - ABUTMENT),
+                                WetTo = at + Mathf.Min(wet, ford ? reach : reach - ABUTMENT),
                                 Water = Mathf.Lerp(water[j].Level, water[j + 1].Level, point),
                                 Depth = Mathf.Lerp(water[j].Depth, water[j + 1].Depth, point),
                                 Skew = skew,
                                 Clearance = level - Mathf.Lerp(water[j].Level, water[j + 1].Level, point),
                                 Place = Vector2.Lerp(a, b, t),
-                                RiverName = RiverCourse.Name(river)
+                                RiverName = RiverCourse.Name(river),
+                                RiverID = river.ID,
+                                Ford = ford,
+                                Narrow = narrow
                             });
                         }
                     }
                 }
                 found.Sort((x, y) => x.From.CompareTo(y.From));
-                // Bridges that touch are one.
+                // Bridges that touch are one, and so are fords of one river.
                 foreach (var bridge in found)
                 {
                     if (bridge.To - bridge.From < GRID) continue;
                     var last = bridges.Count > 0 && bridges[^1].RoadID == road.ID ? bridges[^1] : null;
-                    if (last != null && bridge.From <= last.To + 2f)
+                    if (last != null && last.Ford == bridge.Ford && (!bridge.Ford || last.RiverID == bridge.RiverID) && bridge.From <= last.To + 2f)
                     {
                         last.To = Mathf.Max(last.To, bridge.To);
                         last.WetFrom = Mathf.Min(last.WetFrom, bridge.WetFrom);
@@ -112,6 +132,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         last.Depth = Mathf.Max(last.Depth, bridge.Depth);
                         last.Skew = 0.5f * (last.Skew + bridge.Skew);
                         last.Clearance = Mathf.Min(last.Clearance, bridge.Clearance);
+                        last.Narrow &= bridge.Narrow;
                     }
                     else bridges.Add(bridge);
                 }
@@ -142,6 +163,24 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < bridges.Count; i++)
                 if (bridges[i].RoadID == roadID) near = Mathf.Max(near, 1f - Mathf.Max(0f, Mathf.Max(bridges[i].From - s, s - bridges[i].To)) / metres);
             return near;
+        }
+
+        /// <summary>Whether a place, world X and Z, lies on or close beside the road in one of its <paramref name="fords"/>.</summary>
+        internal static bool InFord(IReadOnlyList<Road> roads, IReadOnlyList<RoadBridge> fords, Vector2 place)
+        {
+            const float BESIDE = 1.5f;
+            foreach (var ford in fords)
+            {
+                var reach = ford.To - ford.From + 6f;
+                if (Vector2.Distance(place, ford.Place) > reach) continue;
+                foreach (var road in roads)
+                {
+                    if (road.ID != ford.RoadID) continue;
+                    foreach (var point in road.Course)
+                        if (Vector2.Distance(point.Position, place) < point.HalfWidth + BESIDE && Vector2.Distance(point.Position, ford.Place) < reach) return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>The bridges of one road as text, so that a road whose bridges change counts as changed.</summary>

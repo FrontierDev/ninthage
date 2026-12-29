@@ -162,6 +162,10 @@ namespace Game.Editor.WorldEditorV2.Data
                     throw new InvalidDataException($"{name} has a width, grade, radius or gauge out of bounds.");
                 if (!(road.Disrepair >= 0f && road.Disrepair <= 1f) || road.Wear == null || !road.Wear.IsValid())
                     throw new InvalidDataException($"{name} has a wear value out of bounds.");
+                foreach (var end in new[] { road.Start, road.End })
+                    if (end == null || !Enum.IsDefined(typeof(RoadMeeting), end.Meeting) || !(end.Length >= 0f && end.Length <= RoadLayout.MAX_TURN) || !(end.Corner >= 0f && end.Corner <= RoadLayout.MAX_CORNER))
+                        throw new InvalidDataException($"{name} has an end that joins other roads in an unknown way.");
+                if (road.Fords == null || road.Fords.Count != new HashSet<int>(road.Fords).Count) throw new InvalidDataException($"{name} fords the same river twice.");
                 if (road.Course == null || road.Course.Count > RoadDocument.MAX_POINTS) throw new InvalidDataException($"{name} has too long a course.");
                 foreach (var point in road.Course)
                     if (!float.IsFinite(point.Position.x) || !float.IsFinite(point.Position.y) || !float.IsFinite(point.Level + point.Curve + point.Hairpin + point.Grade)

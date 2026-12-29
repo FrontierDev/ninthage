@@ -31,21 +31,28 @@ namespace Game.Editor.WorldEditorV2.Data
 
         /// <summary>
         /// The maps of <paramref name="roads"/> on tile (x, z), or null when none comes near it. Under a bridge
-        /// (<paramref name="bridges"/>, may be null) the ground is left alone. Where roads meet, the nearest edge counts.
+        /// (<paramref name="bridges"/>, may be null) the ground is left alone. Where roads meet, their corners are rounded and the greater one
+        /// (RoadLayout.Outranks) runs on through the other.
         /// </summary>
         internal static Maps Of(IReadOnlyList<Road> roads, IReadOnlyList<RoadBridge> bridges, int x, int z)
         {
             float originX = x * CHUNK - CHUNK / 2, originZ = z * CHUNK - CHUNK / 2;
-            var edge = new float[SIDE * SIDE];
+            var edge = new float[SIDE * SIDE];      // metres to the edge of all roads together,
             Array.Fill(edge, REACH);
-            var half = new float[SIDE * SIDE];
+            var own = new float[SIDE * SIDE];       // to that of the road that is drawn there,
+            var aside = new float[SIDE * SIDE];     // and to its middle
             var owner = new int[SIDE * SIDE];
+            Array.Fill(owner, -1);
+            float[] near = new float[SIDE * SIDE], half = new float[SIDE * SIDE];     // one road's edge, and half its width there,
+            var past = new bool[SIDE * SIDE];       // and whether that is past an end in the middle of another road
             var any = false;
             for (var index = 0; index < roads.Count; index++)
             {
                 var road = roads[index];
                 var course = road.Course;
                 if (course == null || course.Count < 2) continue;
+                var broad = RoadLayout.Broad(road);
+                var drawn = false;
                 var along = 0f;
                 for (var i = 0; i + 1 < course.Count; i++)
                 {
@@ -60,7 +67,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         any |= Mathf.Min(a.x, b.x) < originX + CHUNK && Mathf.Max(a.x, b.x) >= originX && Mathf.Min(a.y, b.y) < originZ + CHUNK && Mathf.Max(a.y, b.y) >= originZ;
                         continue;
                     }
-                    var reach = Mathf.Max(course[i].HalfWidth, course[i + 1].HalfWidth) + ROAD_VERGE + REACH;
+                    var reach = Mathf.Max(course[i].HalfWidth, course[i + 1].HalfWidth) + ROAD_VERGE + REACH + broad;
                     int u0 = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(a.x, b.x) - reach - originX) / SPACING)), u1 = Mathf.Min(SIDE - 1, Mathf.CeilToInt((Mathf.Max(a.x, b.x) + reach - originX) / SPACING));
                     int v0 = Mathf.Max(0, Mathf.FloorToInt((Mathf.Min(a.y, b.y) - reach - originZ) / SPACING)), v1 = Mathf.Min(SIDE - 1, Mathf.CeilToInt((Mathf.Max(a.y, b.y) + reach - originZ) / SPACING));
                     for (var v = v0; v <= v1; v++)
@@ -72,12 +79,32 @@ namespace Game.Editor.WorldEditorV2.Data
                             var width = Width(road, Mathf.Lerp(course[i].HalfWidth, course[i + 1].HalfWidth, t), wx, wz);
                             var distance = Mathf.Sqrt(dx * dx + dz * dz) - width;
                             var texel = v * SIDE + u;
-                            if (distance >= edge[texel]) continue;
-                            edge[texel] = distance;
+                            if (!drawn)
+                            {
+                                Array.Fill(near, float.PositiveInfinity);
+                                drawn = true;
+                            }
+                            if (distance >= near[texel]) continue;
+                            near[texel] = distance;
                             half[texel] = width;
-                            owner[texel] = index;
-                            any = true;
+                            past[texel] = RoadLayout.Past(road, i, t, new Vector2(wx, wz));
                         }
+                }
+                if (!drawn) continue;
+                for (var i = 0; i < near.Length; i++)
+                {
+                    if (near[i] >= REACH + broad || past[i]) continue;
+                    any |= near[i] < REACH;
+                    if (owner[i] >= 0)
+                    {
+                        var other = roads[owner[i]];
+                        edge[i] = RoadLayout.Blend(edge[i], near[i], RoadLayout.Corner(other, road));
+                        if (near[i] < 0f && own[i] < 0f ? RoadLayout.Outranks(other, road) : near[i] >= own[i]) continue;
+                    }
+                    else edge[i] = near[i];
+                    own[i] = near[i];
+                    aside[i] = near[i] + half[i];
+                    owner[i] = index;
                 }
             }
             if (!any) return null;
@@ -85,11 +112,12 @@ namespace Game.Editor.WorldEditorV2.Data
             var maps = new Maps { Road = new ushort[SIDE * SIDE * 4], Wear = new byte[SIDE * SIDE * 4] };
             for (var i = 0; i < SIDE * SIDE; i++)
             {
-                maps.Road[i * 4] = Mathf.FloatToHalf(edge[i]);
+                maps.Road[i * 4] = Mathf.FloatToHalf(Mathf.Min(edge[i], REACH));
                 if (edge[i] >= REACH) continue;
                 var road = roads[owner[i]];
                 var wear = road.Wear;
-                maps.Road[i * 4 + 1] = Mathf.FloatToHalf(half[i]);
+                // The shader finds the way to the middle from these two, and the wheel tracks from that: they run on straight past a corner.
+                maps.Road[i * 4 + 1] = Mathf.FloatToHalf(aside[i] - edge[i]);
                 maps.Road[i * 4 + 2] = Mathf.FloatToHalf(road.Gauge * 0.5f);
                 maps.Road[i * 4 + 3] = Mathf.FloatToHalf(Made(road.Surface));
                 maps.Wear[i * 4] = Byte(wear.Ruts);

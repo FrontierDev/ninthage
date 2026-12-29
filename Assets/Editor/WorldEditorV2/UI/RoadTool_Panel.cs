@@ -23,6 +23,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private const int MAX_ROWS = 200;            // the nearest ones; the others are found by searching or by moving the view
         private const int NEARBY = 0, ANYWHERE = 1, NOT_APPLIED = 2, WITH_PROBLEMS = 3;   // what the list shows, in the order of its menu
         private static readonly List<string> FILTERS = new() { "Near the view", "Everywhere", "Not applied yet", "With problems" };
+        private static readonly List<string> MEETINGS = new() { "As it was drawn", "At a right angle", "Merging slowly" };   // by RoadMeeting
         private static readonly List<string> SURFACES = new() { "Dirt", "Gravel", "Cobble", "Flagstone" };   // by RoadSurface
 
         // One line of the list. Lines are reused: the ID is that of the road it shows now.
@@ -374,6 +375,8 @@ namespace Game.Editor.WorldEditorV2.UI
             var found = new List<string>();
             if (_ground == null) found.Add("No tiles are exported, so there is no ground to lay the road over. Export the terrain from the World Editor first.");
             if (_problems.TryGetValue(road.ID, out var problem)) found.Add(problem);
+            Laid(road);   // so that what is known of its meetings is up to date
+            if (_meetings.TryGetValue(road.ID, out var meeting)) found.Add(meeting);
             if (_previews.TryGetValue(road.ID, out var preview) && road.Course.Count > 1)
                 foreach (var bridge in preview.Bridges)
                     if (bridge.Clearance < RoadCrossings.LOW_CLEARANCE)
@@ -512,13 +515,6 @@ namespace Game.Editor.WorldEditorV2.UI
             });
             Fact(course, "Ground", "In the Scene view, red posts go down to the road where it is cut in, and blue ones up to it where it is banked.",
                 () => Preview(road) is { } now ? $"cut in up to {now.DeepestCut:0.#} m, banked up to {now.HighestBank:0.#} m" : "");
-            Fact(course, "Bridges", "Where it crosses a river that is on the tiles.", () =>
-            {
-                if (Preview(road) is not { Bridges: { Count: > 0 } bridges }) return "";
-                var parts = new List<string>();
-                foreach (var bridge in bridges) parts.Add($"{bridge.To - bridge.From:0} m over {bridge.RiverName}");
-                return string.Join(", ", parts);
-            });
             Fact(course, "Tiles", "", () =>
             {
                 if (road.Course.Count < 2) return "";
@@ -556,6 +552,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 () => normal.MinRadius, () => road.MinRadius, value => road.MinRadius = value, true);
             Slider(shape, road, "Wheel gauge", "Metres between the two ruts that carts wear. 0 for a path that has none.", 0f, RoadDocument.MAX_GAUGE, () => normal.Gauge, () => road.Gauge, value => road.Gauge = value, false);
 
+            BuildCrossings(road);
+            BuildEnds(road);
             BuildWear(road, normal);
             BuildNodes(road);
 
@@ -610,6 +608,105 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             Sync();
             _syncs.Add(Sync);
+        }
+
+        // The rivers it crosses, each with the choice of a bridge or a ford.
+        private void BuildCrossings(Road road)
+        {
+            var section = Section("Rivers it crosses");
+            var rows = new VisualElement();
+            section.Add(rows);
+            string shown = null;
+            void SyncCrossings()
+            {
+                var all = new List<RoadBridge>();
+                if (Preview(road) is { } preview)
+                {
+                    all.AddRange(preview.Bridges);
+                    all.AddRange(preview.Fords);
+                }
+                all.Sort((a, b) => a.From.CompareTo(b.From));
+                LocalTerrainUI.Show(section, all.Count > 0);
+                var now = string.Join("|", all.ConvertAll(crossing => $"{crossing.RiverID} {crossing.Ford} {crossing.Narrow} {crossing.To - crossing.From:0} {crossing.RiverName}"));
+                if (now == shown) return;
+                shown = now;
+                rows.Clear();
+                var listed = new HashSet<int>();
+                foreach (var crossing in all)
+                {
+                    if (!listed.Add(crossing.RiverID)) continue;
+                    var length = $"{crossing.To - crossing.From:0} m";
+                    if (crossing.Narrow)
+                    {
+                        rows.Add(LocalTerrainUI.Muted($"{crossing.RiverName}: a ford, {length}. It is too narrow for a bridge."));
+                        continue;
+                    }
+                    var choice = new DropdownField(crossing.RiverName, new List<string> { $"Bridge{(crossing.Ford ? "" : ", " + length)}", $"Ford{(crossing.Ford ? ", " + length : "")}" }, crossing.Ford ? 1 : 0)
+                        { tooltip = "On a bridge the road keeps its height. Through a ford it goes down to the river and lies just under the water." };
+                    choice.style.marginLeft = 0f;
+                    choice.labelElement.style.width = choice.labelElement.style.minWidth = FIELD_LABEL_WIDTH;
+                    var river = crossing.RiverID;
+                    choice.RegisterValueChangedCallback(_ =>
+                    {
+                        road.Fords.Remove(river);
+                        if (choice.index == 1) road.Fords.Add(river);
+                        Changed(road, false);
+                    });
+                    rows.Add(choice);
+                }
+            }
+            SyncCrossings();
+            _syncs.Add(SyncCrossings);
+        }
+
+        // How each end joins the road it lies on or beside. The settings show only where there is one.
+        private void BuildEnds(Road road)
+        {
+            var section = Section("Where it meets other roads");
+            var hint = LocalTerrainUI.Muted($"A first or last node on another road, or within {RoadLayout.JOIN_REACH:0} m of its edge, joins it.");
+            hint.style.marginBottom = 4f;
+            section.Add(hint);
+            foreach (var atStart in new[] { true, false })
+            {
+                RoadEnd Options() => atStart ? road.Start : road.End;
+                Road Into() => _document.Find(atStart ? Laid(road).StartAt : Laid(road).EndAt);
+                Fact(section, atStart ? "Its start" : "Its end", "", () => road.Course.Count < 2 ? "" : Options().Apart ? "kept apart" : Into() is { } into ? $"meets {Name(into)}" : "meets no road");
+                var join = new Toggle { text = atStart ? "The start joins a road it touches" : "The end joins a road it touches", value = !Options().Apart };
+                join.style.marginLeft = 0f;
+                join.RegisterValueChangedCallback(changed =>
+                {
+                    Options().Apart = !changed.newValue;
+                    Changed(road, false);
+                });
+                section.Add(join);
+                var settings = new VisualElement();
+                settings.style.marginLeft = 12f;
+                settings.style.marginBottom = 8f;
+                section.Add(settings);
+                var meeting = new DropdownField("Comes in", MEETINGS, (int)Options().Meeting) { tooltip = "Merging slowly bends it along the other road first, as where two ways to the same place come together." };
+                meeting.style.marginLeft = 0f;
+                meeting.labelElement.style.width = meeting.labelElement.style.minWidth = FIELD_LABEL_WIDTH;
+                meeting.RegisterValueChangedCallback(_ =>
+                {
+                    Options().Meeting = (RoadMeeting)meeting.index;
+                    Changed(road, false);
+                });
+                settings.Add(meeting);
+                Slider(settings, road, "Turns over", "Metres before the other road from which it bends towards it.", RoadLayout.MIN_TURN, RoadLayout.MAX_TURN,
+                    () => RoadLayout.NormalTurn(road), () => Options().Length > 0f ? Options().Length : RoadLayout.NormalTurn(road),
+                    value => Options().Length = Mathf.Approximately(value, RoadLayout.NormalTurn(road)) ? 0f : Mathf.Clamp(value, RoadLayout.MIN_TURN, RoadLayout.MAX_TURN), false);
+                Slider(settings, road, "Corners", "Metres of radius of the two corners between the roads.", RoadLayout.MIN_CORNER, RoadLayout.MAX_CORNER,
+                    () => RoadLayout.NormalCorner(road), () => Options().Corner > 0f ? Options().Corner : RoadLayout.NormalCorner(road),
+                    value => Options().Corner = Mathf.Approximately(value, RoadLayout.NormalCorner(road)) ? 0f : Mathf.Clamp(value, RoadLayout.MIN_CORNER, RoadLayout.MAX_CORNER), false);
+                void SyncEnd()
+                {
+                    join.SetValueWithoutNotify(!Options().Apart);
+                    meeting.SetValueWithoutNotify(MEETINGS[(int)Options().Meeting]);
+                    LocalTerrainUI.Show(settings, !Options().Apart && Into() != null);
+                }
+                SyncEnd();
+                _syncs.Add(SyncEnd);
+            }
         }
 
         private void BuildWear(Road road, Road normal)

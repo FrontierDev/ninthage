@@ -106,9 +106,10 @@ namespace Game.Editor.WorldEditorV2.Data
 
         /// <summary>
         /// Places the boulders of tile (<paramref name="chunkX"/>, <paramref name="chunkZ"/>). <paramref name="originY"/> is the Terrain
-        /// object's world Y; <paramref name="ground"/> returns the world Y of the ground at a world X, Z. Null when there are none.
+        /// object's world Y; <paramref name="ground"/> returns the world Y of the ground at a world X, Z. None are placed where
+        /// <paramref name="kept"/> is true. Null when there are none.
         /// </summary>
-        internal static Result Build(IReadOnlyList<WaterBody> bodies, int chunkX, int chunkZ, float originY, Func<float, float, float> ground)
+        internal static Result Build(IReadOnlyList<WaterBody> bodies, int chunkX, int chunkZ, float originY, Func<float, float, float> ground, Func<Vector2, bool> kept)
         {
             int originX = chunkX * (SIDE - 1) - (SIDE - 1) / 2, originZ = chunkZ * (SIDE - 1) - (SIDE - 1) / 2;
             var result = new Result();
@@ -173,7 +174,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 // In clusters, with gaps between them; less so beside a waterfall.
                 var cluster = 1.9f * RiverCourse.SmoothStep(0.25f, 0.75f, TerrainTileDetail.Noise(place.x / CLUSTER, place.y / CLUSTER, 671u));
                 chance *= Mathf.Lerp(cluster, 1.1f, Mathf.Max(0.7f * fall, 0.4f * cut));
-                if (Random01(seed, 3) >= chance) return false;
+                if (Random01(seed, 3) >= chance || kept(place)) return false;
 
                 float worldX = place.x, worldZ = place.y, height = ground(worldX, worldZ);
                 var normal = new Vector3(ground(worldX - 0.5f, worldZ) - ground(worldX + 0.5f, worldZ), 1f, ground(worldX, worldZ - 0.5f) - ground(worldX, worldZ + 0.5f)).normalized;

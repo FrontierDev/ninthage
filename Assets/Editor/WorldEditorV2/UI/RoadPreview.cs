@@ -6,7 +6,7 @@ using UnityEngine;
 namespace Game.Editor.WorldEditorV2.UI
 {
     /// <summary>What a stretch of road is like, as the preview colours it.</summary>
-    internal enum RoadStretch { Easy, Steep, Hairpin, Bridge }
+    internal enum RoadStretch { Easy, Steep, Hairpin, Bridge, Ford }
 
     /// <summary>
     /// A road's course as lines laid over the terrain in the Scene view: its two edges, its middle in the colour of what the road
@@ -28,7 +28,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private static readonly Color MissingColour = new(1f, 0.15f, 0.1f, 0.9f);
         private static readonly Color[] StretchColours =   // by RoadStretch
         {
-            new(0.5f, 1f, 0.55f, 1f), new(1f, 0.95f, 0.35f, 1f), new(1f, 0.35f, 0.9f, 1f), new(0.3f, 0.85f, 1f, 1f)
+            new(0.5f, 1f, 0.55f, 1f), new(1f, 0.95f, 0.35f, 1f), new(1f, 0.35f, 0.9f, 1f), new(0.3f, 0.85f, 1f, 1f), new(0.25f, 0.45f, 1f, 1f)
         };
 
         private readonly List<RoadPoint> _course;
@@ -51,6 +51,7 @@ namespace Game.Editor.WorldEditorV2.UI
         internal float Steepest { get; }
         internal int Hairpins { get; }
         internal IReadOnlyList<RoadBridge> Bridges { get; }
+        internal IReadOnlyList<RoadBridge> Fords { get; }
 
         internal static Color Colour(RoadStretch stretch) => StretchColours[(int)stretch];
         /// <summary>Metres of road that are like this.</summary>
@@ -58,7 +59,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         /// <summary>
         /// <paramref name="built"/> is whether the tiles hold the road as it is here: its lines then lie on the road itself, and
-        /// otherwise on the ground it has yet to be cut into. <paramref name="rivers"/> (may be null) are those it is bridged over.
+        /// otherwise on the ground it has yet to be cut into. <paramref name="rivers"/> (may be null) are those it may cross.
         /// </summary>
         internal RoadPreview(Road road, WaterGround ground, IReadOnlyList<WaterBody> rivers, bool built)
         {
@@ -66,6 +67,7 @@ namespace Game.Editor.WorldEditorV2.UI
             _built = built;
             var count = _course.Count;
             Bridges = RoadCrossings.Find(new[] { road }, rivers);
+            Fords = RoadCrossings.Fords(new[] { road }, rivers);
             _left = new Vector3[count];
             _right = new Vector3[count];
             var middle = new Vector3[count];
@@ -84,7 +86,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 var step = i == 0 ? 0f : Vector2.Distance(point.Position, _course[i - 1].Position);
                 length += step;
                 var bridged = RoadCrossings.On(Bridges, road.ID, length);
-                stretches[i] = bridged ? RoadStretch.Bridge : point.Hairpin > HAIRPIN ? RoadStretch.Hairpin
+                stretches[i] = bridged ? RoadStretch.Bridge : RoadCrossings.On(Fords, road.ID, length) ? RoadStretch.Ford : point.Hairpin > HAIRPIN ? RoadStretch.Hairpin
                     : Mathf.Abs(point.Grade) > road.PreferredGrade + GRADE_SLACK ? RoadStretch.Steep : RoadStretch.Easy;
                 if (point.Hairpin > HAIRPIN && (i == 0 || _course[i - 1].Hairpin <= HAIRPIN)) hairpins++;
                 if (i > 0)
@@ -112,6 +114,8 @@ namespace Game.Editor.WorldEditorV2.UI
             if (highest >= 0 && bank >= POST_LEAST) _labels.Add((middle[highest], $"Bank {bank:0.#} m"));
             foreach (var bridge in Bridges)
                 _labels.Add((new Vector3(bridge.Place.x, _course[Nearest(_course, bridge.Place)].Level + LIFT, bridge.Place.y), $"Bridge {bridge.To - bridge.From:0} m"));
+            foreach (var ford in Fords)
+                _labels.Add((new Vector3(ford.Place.x, ford.Water + LIFT, ford.Place.y), $"Ford {ford.To - ford.From:0} m"));
 
             foreach (var tile in Tiles(road))
             {

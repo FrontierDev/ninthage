@@ -258,7 +258,7 @@ namespace Game.Editor.WorldEditorV2.UI
             foreach (var hit in Physics.RaycastAll(ray, 20000f))
                 if (hit.collider is TerrainCollider && (nearest == null || hit.distance < nearest.Value.distance)) nearest = hit;
             if (nearest != null) return nearest.Value.point;
-            _ground ??= WaterGround.Open();
+            _ground ??= WaterGround.Open(true);
             if (_ground != null && _ground.Look(ray, out var place)) return place;
             return new Plane(Vector3.up, new Vector3(0f, height, 0f)).Raycast(ray, out var distance) ? ray.GetPoint(Mathf.Min(distance, 6000f)) : ray.GetPoint(100f);
         }

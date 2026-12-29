@@ -87,7 +87,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 RoadBridges.Deck DeckAt(float s) => decks.Find(deck => s >= deck.From && s <= deck.To);
                 bool Here(float s, float aside)
                 {
-                    if (!area.Contains(section.Place(s, aside))) return false;
+                    var place = section.Place(s, aside);
+                    if (!area.Contains(place) || RoadLayout.Covered(roads, road, place, Mathf.Abs(aside) - section.Half(s))) return false;
                     var deck = DeckAt(s);
                     return deck == null || road.Surface == RoadSurface.Flagstone || !deck.Arched || s < deck.From + RoadBridges.LEAD || s > deck.To - RoadBridges.LEAD;
                 }
@@ -188,7 +189,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var middle = Middle(shape);
                 var sunk = road.Disrepair * SINK * (0.6f * TerrainTileDetail.Noise(middle.x / 1.9f, middle.y / 1.9f, seed + 25u) + 0.4f * Hash(k, j, own + 1u));
                 // The slabs run into the ground at the road's ends.
-                sunk += 0.05f * (1f - Mathf.Clamp01(Mathf.Min(middle.x, section.Length - middle.x) / (0.5f * END_FADE)));
+                sunk += 0.05f * (1f - Mathf.Clamp01(RoadGrade.ToEnd(road, middle.x, section.Length) / (0.5f * END_FADE)));
                 stones.Add(new Stone
                 {
                     Outline = Wear(shape, 0.035f + 0.04f * road.Disrepair, own), Middle = middle, Lift = LIFT + 0.012f * Hash(k, j, own + 2u) - sunk,
@@ -222,7 +223,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         Outline = Wear(shape, 0.025f, seed + 3u), Middle = middle,
                         Lift = KERB_LIFT + 0.012f * (2f * Hash(k, side, seed + 4u) - 1f) - 0.05f * road.Disrepair * Hash(k, side, seed + 5u)
-                            - 0.08f * (1f - Mathf.Clamp01(Mathf.Min(middle.x, section.Length - middle.x) / (0.5f * END_FADE))),
+                            - 0.08f * (1f - Mathf.Clamp01(RoadGrade.ToEnd(road, middle.x, section.Length) / (0.5f * END_FADE))),
                         Tilt = (0.15f + road.Disrepair) * 0.07f * new Vector2(2f * Hash(k, side, seed + 6u) - 1f, 2f * Hash(k, side, seed + 7u) - 1f),
                         Bevel = 0.016f, Inset = 0.025f, Own = Hash(k, side, seed + 8u), Bed = 0.4f * -side
                     });
@@ -237,7 +238,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var seed = (uint)road.Seed;
             var kept = 0.62f * TerrainTileDetail.Noise(place.x / 2.8f, place.y / 1.9f, seed + 41u) + 0.38f * Hash(k, j, seed + 43u);
             var outer = Mathf.Clamp01(Mathf.Abs(place.y) / half);
-            var end = 1f - Mathf.Clamp01(Mathf.Min(place.x, section.Length - place.x) / END_FADE);
+            var end = 1f - Mathf.Clamp01(RoadGrade.ToEnd(road, place.x, section.Length) / END_FADE);
             return kept < 0.41f * road.Wear.SurfaceLoss + 0.2f * road.Wear.EdgeErosion * outer * outer * outer + 0.45f * end * end * (0.3f + road.Disrepair);
         }
 

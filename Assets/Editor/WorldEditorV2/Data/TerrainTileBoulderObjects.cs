@@ -33,7 +33,10 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var terrainObject = terrain.gameObject;
             var originY = terrainObject.transform.position.y;
-            var result = TerrainTileBoulders.Build(bodies, x, z, originY, (wx, wz) => terrain.SampleHeight(new Vector3(wx, 0f, wz)) + originY);
+            // Whoever made a ford has cleared the boulders out of it.
+            var roads = TerrainTileRoadApply.On(x, z);
+            var fords = RoadCrossings.Fords(roads, bodies);
+            var result = TerrainTileBoulders.Build(bodies, x, z, originY, (wx, wz) => terrain.SampleHeight(new Vector3(wx, 0f, wz)) + originY, place => RoadCrossings.InFord(roads, fords, place));
             var banks = TerrainTileStreamBanks.Build(bodies, x, z, originY, ground, out var turf);
             if (turf != null && result != null) TerrainTileStreamBanks.Clear(turf, result.Collision, x, z, originY, ground);
             var assetPath = AssetPath(x, z);

@@ -214,7 +214,7 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             if (!_solve || GUIUtility.hotControl != 0 || EditorApplication.timeSinceStartup < _solveAt || _document == null) return;
             _solve = false;
-            _ground ??= WaterGround.Open();
+            _ground ??= WaterGround.Open(true);
             var stale = _near.FindAll(body => body.Stale);
             if (_ground != null && stale.Count > 0)
             {
@@ -229,7 +229,8 @@ namespace Game.Editor.WorldEditorV2.UI
         // While a brush stroke is still on the GPU the heights can't be read; the last call of a stroke has them.
         private void OnHeightsChanged(Terrain terrain, RectInt region, bool synched)
         {
-            if (synched && !_applying) GroundChanged(terrain);
+            // Roads that are being laid on the tiles change the ground too, but rivers take no notice of roads.
+            if (synched && !_applying && !TerrainTileRoadApply.Laying) GroundChanged(terrain);
         }
 
         private void OnUndo()
@@ -363,7 +364,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void NewMarsh(Vector3 spot, string name)
         {
-            _ground ??= WaterGround.Open();
+            _ground ??= WaterGround.Open(true);
             if (_ground == null || !_ground.Height(spot.x, spot.z, out _))
             {
                 Fail("There is no exported tile there, so a marsh has no ground to spread over.");

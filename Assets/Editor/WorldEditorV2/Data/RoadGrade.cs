@@ -55,6 +55,10 @@ namespace Game.Editor.WorldEditorV2.Data
             return hollow;
         }
 
+        /// <summary>Metres from a place <paramref name="s"/> metres along a road, <paramref name="length"/> long, to the nearer end at which it just ends. An end that runs into another road does not count.</summary>
+        internal static float ToEnd(Road road, float s, float length)
+            => Mathf.Min(road.StartAt != 0 ? float.PositiveInfinity : s, road.EndAt != 0 ? float.PositiveInfinity : length - s);
+
         /// <summary>How wide the flat verge beside a road's surface is, in metres.</summary>
         internal static float Shoulder(Road road) => RoadPaint.IsPaved(road) ? PAVED_SHOULDER : SHOULDER;
 
@@ -97,16 +101,20 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <paramref name="originX"/>, <paramref name="originZ"/>, 1 m apart) graded for every road in <paramref name="roads"/>.
         /// Within a road's surface and verge the ground is the road's; beside it the ground drops into a ditch where the land
         /// is higher, and then a cut bank or a fill bank runs out to meet the old ground. Grading fades in over the first
-        /// <see cref="END_FADE"/> metres from either end of a road. Under a bridge (<paramref name="bridges"/>, may be null) the ground is left alone. Where roads overlap, the one the sample is nearest to
-        /// (as a share of its half width) sets the surface; beside them the higher fill or the deeper cut wins, and a cut wins from a fill. Returns <paramref name="ground"/> itself when no road is near.
+        /// <see cref="END_FADE"/> metres from either end of a road that just ends. Under a bridge (<paramref name="bridges"/>, may be null) the ground is left alone. Where roads meet,
+        /// their surfaces pass gradually into each other, also in the rounded corners between them (RoadLayout.Blend); beside them the higher fill or the deeper cut wins, and a cut wins from a fill. Returns <paramref name="ground"/> itself when no road is near.
         /// </summary>
         internal static float[] Apply(float[] ground, int side, int originX, int originZ, IReadOnlyList<Road> roads, IReadOnlyList<RoadBridge> bridges = null)
         {
             float[] result = null;
             bool[] forced = null, hewn = null;
-            float[] key = null;
-            foreach (var road in roads)
+            // Of the surfaces at each sample: metres to the edge of all of them together and to that of the nearest, which road that is
+            // and its verge; the sum of their heights and of what each counts for; and how far grading has faded in.
+            float[] edge = null, own = null, verge = null, heights = null, weights = null, faded = null;
+            int[] nearest = null;
+            for (var index = 0; index < roads.Count; index++)
             {
+                var road = roads[index];
                 var course = road.Course;
                 if (course.Count < 2) continue;
                 var reach = Reach(road);
@@ -117,7 +125,14 @@ namespace Game.Editor.WorldEditorV2.Data
                     result = (float[])ground.Clone();
                     forced = new bool[side * side];
                     hewn = new bool[side * side];
-                    key = new float[side * side];
+                    edge = new float[side * side];
+                    own = new float[side * side];
+                    verge = new float[side * side];
+                    heights = new float[side * side];
+                    weights = new float[side * side];
+                    faded = new float[side * side];
+                    nearest = new int[side * side];
+                    Array.Fill(nearest, -1);
                 }
 
                 // Each point's distance along the road and how deep it has sunk.
@@ -126,6 +141,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var i = 1; i < n; i++) arc[i] = arc[i - 1] + Vector2.Distance(course[i].Position, course[i - 1].Position);
                 var hollow = Hollows(road);
                 var shoulder = Shoulder(road);
+                var broad = shoulder + RoadLayout.Broad(road);
 
                 // The nearest place on the course to every sample within reach.
                 var near = new float[side * side];
@@ -163,6 +179,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (d > reach) continue;
                     int i = segment[s];
                     float t = along[s];
+                    var here = new Vector2(originX + s % side, originZ + s / side);
+                    if (RoadLayout.Past(road, i, t, here)) continue;
                     RoadPoint p0 = course[i], p1 = course[i + 1];
                     var level = Mathf.Lerp(p0.Level, p1.Level, t);
                     var half = Mathf.Lerp(p0.HalfWidth, p1.HalfWidth, t);
@@ -175,71 +193,69 @@ namespace Game.Editor.WorldEditorV2.Data
                         result[s] = Mathf.Min(result[s], level - UNDER_BRIDGE + Mathf.Max(0f, d - half - BESIDE_BRIDGE));
                         continue;
                     }
-                    var share = Smooth(Mathf.Min(distance, arc[n - 1] - distance) / END_FADE);
+                    var share = Smooth(ToEnd(road, distance, arc[n - 1]) / END_FADE);
                     var wear = road.Wear;
                     var crown = Crown(road, half);
-                    var edge = level - sunk - crown - SINK;
+                    var lip = level - sunk - crown - SINK;
                     var old = ground[s];
-                    bool surface;
-                    float h;
-                    if (d <= half)
+                    var over = d - half;   // metres beyond its edge
+                    if (over < broad)
                     {
-                        var u = d / half;
-                        h = level - sunk - crown * u * u - SINK;
-                        surface = true;
+                        // What it counts for in the surface here falls to nothing where its verge and its corners end.
+                        var u = Mathf.Min(1f, d / half);
+                        var weight = 1f - Mathf.Max(0f, over) / broad;
+                        weight *= weight * Mathf.Max(share, 1e-3f);
+                        heights[s] += weight * (level - sunk - crown * u * u - SINK);
+                        weights[s] += weight;
+                        faded[s] = Mathf.Max(faded[s], share);
+                        edge[s] = nearest[s] < 0 ? over : RoadLayout.Blend(edge[s], over, RoadLayout.Corner(roads[nearest[s]], road));
+                        if (nearest[s] < 0 || over < own[s]) (nearest[s], own[s], verge[s]) = (index, over, shoulder);
                     }
-                    else if (d <= half + shoulder)
+                    if (over >= shoulder)
                     {
-                        h = edge;
-                        surface = true;
-                    }
-                    else
-                    {
-                        surface = false;
+                        float h;
                         var run = d - half - shoulder;
-                        var cut = old >= edge - 0.1f;
+                        var cut = old >= lip - 0.1f;
                         var ditch = cut && road.Kind != RoadKind.DirtPath;
                         if (ditch && run <= DITCH_WIDTH)
                         {
                             var shape = Mathf.Sin(Mathf.PI * run / DITCH_WIDTH);
-                            h = Mathf.Min(old, edge - DITCH_DEPTH * (1f - 0.8f * wear.CamberLoss) * shape * shape);
+                            h = Mathf.Min(old, lip - DITCH_DEPTH * (1f - 0.8f * wear.CamberLoss) * shape * shape);
                         }
                         else
                         {
                             if (ditch) run -= DITCH_WIDTH;
-                            if (cut && old - edge > DEEP_FROM && !RoadPaint.IsPaved(road))
-                                h = Worn(ground, side, s, old, edge, run, sunk, distance, originX, originZ, road);
+                            if (cut && old - lip > DEEP_FROM && !RoadPaint.IsPaved(road))
+                                h = Worn(ground, side, s, old, lip, run, sunk, distance, originX, originZ, road);
                             else if (cut)
                             {
                                 var wobble = 0.85f + 0.3f * TerrainTileDetail.Noise((originX + s % side) * 0.12f, (originZ + s / side) * 0.12f, (uint)road.Seed);
                                 var bare = run;
                                 run = Ease(run);
-                                var slope = Mathf.Lerp(CUT_SLOPE, BANK_SLOPE, Mathf.Clamp01(sunk)) * (1f - 0.35f * wear.Slumping) * wobble * Low(old - edge);
-                                h = Rounded(old, edge + slope * run, run, -1f);
+                                var slope = Mathf.Lerp(CUT_SLOPE, BANK_SLOPE, Mathf.Clamp01(sunk)) * (1f - 0.35f * wear.Slumping) * wobble * Low(old - lip);
+                                h = Rounded(old, lip + slope * run, run, -1f);
                                 // Hewn: a plain steep slope, hidden behind the faces that RoadCutting builds.
                                 if (RoadPaint.IsPaved(road))
                                 {
-                                    hewn[s] |= old - edge > DEEP_FROM;
-                                    h = Mathf.Min(old, Mathf.Lerp(h, edge + HEWN_SLOPE * Mathf.Max(0f, bare - HEWN_BACK), Smooth((old - edge - DEEP_FROM) / DEEP_RANGE * 2f)));
+                                    hewn[s] |= old - lip > DEEP_FROM;
+                                    h = Mathf.Min(old, Mathf.Lerp(h, lip + HEWN_SLOPE * Mathf.Max(0f, bare - HEWN_BACK), Smooth((old - lip - DEEP_FROM) / DEEP_RANGE * 2f)));
                                 }
                             }
-                            else h = Rounded(old, edge - FILL_SLOPE * (1f - 0.2f * wear.Slumping) * Low(edge - old) * Ease(run), run, 1f);
+                            else h = Rounded(old, lip - FILL_SLOPE * (1f - 0.2f * wear.Slumping) * Low(lip - old) * Ease(run), run, 1f);
                         }
+                        var value = old + share * (h - old);
+                        // Between two banks the higher fill or the deeper cut wins, and a cut wins from a fill, so neither road is buried.
+                        result[s] = value >= old && result[s] >= old ? Mathf.Max(result[s], value) : Mathf.Min(result[s], value);
                     }
-                    var value = old + share * (h - old);
-                    var ratio = d / half;
-                    if (surface)
-                    {
-                        if (forced[s] && ratio >= key[s]) continue;
-                        forced[s] = true;
-                        key[s] = ratio;
-                        result[s] = value;
-                    }
-                    // Between two banks the higher fill or the deeper cut wins, and a cut wins from a fill, so neither road is buried.
-                    else if (!forced[s]) result[s] = value >= old && result[s] >= old ? Mathf.Max(result[s], value) : Mathf.Min(result[s], value);
                 }
             }
             if (result == null) return ground;
+            for (var s = 0; s < side * side; s++)
+            {
+                if (nearest[s] < 0 || edge[s] > verge[s] || weights[s] <= 0f) continue;
+                forced[s] = true;
+                result[s] = ground[s] + faded[s] * (heights[s] / weights[s] - ground[s]);
+            }
             Limit(result, forced, hewn, side);
             return result;
         }

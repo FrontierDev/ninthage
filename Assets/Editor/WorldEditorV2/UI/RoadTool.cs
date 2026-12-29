@@ -44,13 +44,17 @@ namespace Game.Editor.WorldEditorV2.UI
         private DateTime _groundStamp;
         private Func<Vector2, bool> _blocked;   // the lakes and marshes roads keep out of, or null
         private DateTime _blockedStamp;
-        private List<WaterBody> _rivers;   // on the tiles: what roads are bridged over
+        private List<WaterBody> _rivers;   // on the tiles: what roads cross on bridges or through fords
         private DateTime _riversStamp;
         private bool _solve;             // some roads wait for their course
         private double _solveAt;
         private readonly RoadRouter.Legs _legs = new();
         private readonly Dictionary<int, string> _problems = new();   // what the last try at a road's course had to say, by road ID
         private readonly Dictionary<int, string> _texts = new();      // what of each road goes on the tiles, by road ID
+        private readonly Dictionary<int, Road> _laid = new();         // the roads as RoadLayout brings them together, by road ID,
+        private readonly Dictionary<int, string> _meetings = new();   // what it had to say of them,
+        private readonly HashSet<int> _edited = new();                // the roads that changed since,
+        private bool _lay = true;                                     // and whether it has to be done again
         private readonly Dictionary<int, RoadPreview> _previews = new();
         private List<Road> _near = new();   // what is within NEAR of the view, and the selection
         private List<(Color Colour, Vector3[] Line)> _far = new();   // what is within FAR
@@ -93,6 +97,8 @@ namespace Game.Editor.WorldEditorV2.UI
             _version = _savedVersion = 0;
             _problems.Clear();
             _texts.Clear();
+            _laid.Clear();
+            _lay = true;
             _previews.Clear();
             // These are not tried again by themselves: the last try may have taken a minute, and scripts reload often.
             if (_document != null)
@@ -147,13 +153,14 @@ namespace Game.Editor.WorldEditorV2.UI
                 _problems.Remove(road.ID);
                 SolveSoon();
             }
-            _texts.Remove(road.ID);
+            _edited.Add(road.ID);
             Touched();
         }
 
         private void Touched()
         {
             _version++;
+            _lay = true;
             _error = _status = null;
             UpdatePlaceholder();
             Sync();
@@ -248,7 +255,8 @@ namespace Game.Editor.WorldEditorV2.UI
                         if (RoadRouter.Solve(road, _ground.Height, _ground.Sea, _blocked, out var problem, _legs))
                         {
                             road.Pack();
-                            _texts.Remove(road.ID);
+                            _edited.Add(road.ID);
+                            _lay = true;
                             _version++;
                         }
                         else if (problem == RoadRouter.STOPPED)
@@ -319,6 +327,31 @@ namespace Game.Editor.WorldEditorV2.UI
             _placeholder?.Clear();
         }
 
+        // The road as it is laid: brought together with those it meets. The road itself while it has no course.
+        private Road Laid(Road road)
+        {
+            if (_lay) LayRoads();
+            return _laid.TryGetValue(road.ID, out var laid) ? laid : road;
+        }
+
+        // Brings the roads together again after a change. Those that come out as they were keep their previews.
+        private void LayRoads()
+        {
+            _lay = false;
+            var was = new Dictionary<int, Road>(_laid);
+            _laid.Clear();
+            _meetings.Clear();
+            var notes = new List<(int ID, string Text)>();
+            foreach (var road in RoadLayout.Lay(_document.Roads, _rivers, notes))
+            {
+                var same = !_edited.Contains(road.ID) && was.TryGetValue(road.ID, out var old) && RoadLayout.Same(old, road);
+                _laid[road.ID] = same ? was[road.ID] : road;
+                if (!same) _texts.Remove(road.ID);
+            }
+            foreach (var (id, text) in notes) _meetings[id] = text;
+            _edited.Clear();
+        }
+
         // The lines and figures of a road's course. While it is being worked out again these are the old ones; null when there are none.
         private RoadPreview Preview(Road road)
         {
@@ -326,7 +359,8 @@ namespace Game.Editor.WorldEditorV2.UI
             if (_ground == null || _problems.ContainsKey(road.ID) && road.Course.Count < 2) return null;
             if (road.Course.Count < 2) return preview;
             var built = IsApplied(road);
-            if (preview == null || !preview.Shows(road, built)) _previews[road.ID] = preview = new RoadPreview(road, _ground, _rivers, built);
+            var laid = Laid(road);
+            if (preview == null || !preview.Shows(laid, built)) _previews[road.ID] = preview = new RoadPreview(laid, _ground, _rivers, built);
             return preview;
         }
 
@@ -334,7 +368,8 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool IsApplied(Road road)
         {
             if (_applied == null || !_applied.Current || road.Course.Count < 2 || !_applied.Roads.TryGetValue(road.ID, out var there)) return false;
-            if (!_texts.TryGetValue(road.ID, out var here)) _texts[road.ID] = here = TerrainTileRoadApply.Text(road);
+            var laid = Laid(road);   // first: it drops the texts of roads that changed
+            if (!_texts.TryGetValue(road.ID, out var here)) _texts[road.ID] = here = TerrainTileRoadApply.Text(laid);
             return here == there;
         }
 
@@ -405,7 +440,7 @@ namespace Game.Editor.WorldEditorV2.UI
             UpdatePlaceholder();
         }
 
-        // What roads need to know of the water: the saved lakes and marshes they go round, and the rivers on the tiles they are bridged over.
+        // What roads need to know of the water: the saved lakes and marshes they go round, and the rivers on the tiles that they cross.
         private void RefreshWater()
         {
             var saved = WaterStore.Saved(WaterStore.FOLDER);
@@ -427,13 +462,14 @@ namespace Game.Editor.WorldEditorV2.UI
             _rivers = null;
             try { _rivers = TerrainTileWaterApply.Applied()?.Bodies.FindAll(body => body.Kind == WaterKind.River && body.Course.Count > 1); }
             catch (Exception e) when (e is InvalidDataException || e is IOException) { }   // the water tab reports it
+            _lay = true;
             _previews.Clear();
         }
 
         private void UpdatePlaceholder()
         {
             if (_look && _document != null) LookAround();
-            _placeholder?.Show(_showPlaceholder && _document != null ? _near.FindAll(road => (road.Course.Count > 1 || Waits(road)) && !IsApplied(road)) : null, _ground);
+            _placeholder?.Show(_showPlaceholder && _document != null ? _near.FindAll(road => (road.Course.Count > 1 || Waits(road)) && !IsApplied(road)).ConvertAll(Laid) : null, _ground);
         }
 
         private void Fail(string error)
@@ -527,7 +563,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void Reverse(Road road)
         {
-            // It is filed under its first node, which is another one now.
+            // It is filed under its first node, which is another one now. What was set for its two ends goes with them.
             try { RoadStore.Load(_document, RegionFiles.Of(road.Nodes[^1].Position)); }
             catch (InvalidDataException e)
             {
@@ -535,6 +571,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 return;
             }
             road.Nodes.Reverse();
+            (road.Start, road.End) = (road.End, road.Start);
             _node = road.Nodes.Count - 1 - _node;
             Changed(road, true);
         }

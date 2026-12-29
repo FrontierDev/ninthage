@@ -35,7 +35,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const string DECK_MATERIAL_PATH = "Assets/Materials/mat_road_deck.mat";
         private const string DECK_SHADER = "Ninth Age/Road Deck";
         // Raise this with every change to how roads shape, paint or build a tile: the next Apply then builds them all.
-        internal const int BUILD = 11;
+        internal const int BUILD = 13;
 
         private const int R = TerrainChunkExport.HEIGHTMAP_RESOLUTION;
         private const int CHUNK = TerrainChunkExport.CHUNK_METRES;
@@ -80,6 +80,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private static string StonesPath(int x, int z) => $"{FOLDER}/RoadStones_{x}_{z}.asset";
         private static string CuttingPath(int x, int z) => $"{FOLDER}/RoadCutting_{x}_{z}.asset";
 
+        /// <summary>Whether roads are being laid on the tiles or taken off them now: the ground changes, but not the land itself.</summary>
+        internal static bool Laying { get; private set; }
+
         private static List<Road> _recorded;       // the roads of the record as it was when last read, for On
         private static DateTime _recordedAt;
 
@@ -107,7 +110,7 @@ namespace Game.Editor.WorldEditorV2.Data
             return state;
         }
 
-        /// <summary>What of a road goes on the tiles, as text: all but its name.</summary>
+        /// <summary>What of a laid road (RoadLayout) goes on the tiles, as text: all but its name.</summary>
         internal static string Text(Road road)
         {
             var name = road.Name;
@@ -129,15 +132,14 @@ namespace Game.Editor.WorldEditorV2.Data
             var report = new Report();
             var wanted = new List<AppliedRoad>();
             var water = TerrainTileWaterApply.Applied();
-            var solved = document.Roads.FindAll(road => road.Course != null && road.Course.Count >= 2);
-            var bridges = RoadCrossings.Find(solved, Rivers(water));
             foreach (var road in document.Roads)
+                if (road.Course == null || road.Course.Count < 2) report.Notes.Add($"{Name(road)}: has no course yet, so it is not applied.");
+            var notes = new List<(int ID, string Text)>();
+            var laid = RoadLayout.Lay(document.Roads, Rivers(water), notes);
+            foreach (var (id, text) in notes) report.Notes.Add($"{Name(document.Find(id))}: {text}");
+            var bridges = RoadCrossings.Find(laid, Rivers(water));
+            foreach (var road in laid)
             {
-                if (road.Course == null || road.Course.Count < 2)
-                {
-                    report.Notes.Add($"{Name(road)}: has no course yet, so it is not applied.");
-                    continue;
-                }
                 var json = Text(road);
                 // A road whose bridges change counts as changed.
                 var hash = Hash128.Compute(json + "|" + RoadCrossings.Text(bridges, road.ID)).ToString();
@@ -179,7 +181,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var report = new Report();
             var roads = record.Roads.ConvertAll(Read);
             var bridges = RoadCrossings.Find(roads, Rivers(water));
-            if (reached.Count > 0) Build(reached.ToList(), roads, bridges, report, water, (text, done) => EditorUtility.DisplayProgressBar("Applying roads", text, done));
+            if (reached.Count > 0) Build(reached.ToList(), roads, bridges, report, water, true, (text, done) => EditorUtility.DisplayProgressBar("Applying roads", text, done));
             EditorUtility.ClearProgressBar();
             // The tiles that roads do not reach still get their water.
             var rest = tiles.Where(tile => !reached.Contains(tile)).ToList();
@@ -212,6 +214,7 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var bridge in bridges)
                 if (bridge.Clearance < RoadCrossings.LOW_CLEARANCE)
                     report.Notes.Add($"The bridge over {bridge.RiverName} at ({bridge.Place.x:0}, {bridge.Place.y:0}) is only {Mathf.Max(0f, bridge.Clearance):0.0} m above the water: floods will reach it. Move a node so the road crosses higher up.");
+            Laying = true;
             try
             {
                 for (var start = 0; start < tiles.Count; start += PART_TILES)
@@ -222,7 +225,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var parts = (tiles.Count + PART_TILES - 1) / PART_TILES;
                     var part = start / PART_TILES;
                     var label = parts > 1 ? $"Part {part + 1:N0} of {parts:N0}. " : "";
-                    Build(batch, roads, bridges, report, water, (text, done) =>
+                    Build(batch, roads, bridges, report, water, false, (text, done) =>
                     {
                         if (parts == 1) EditorUtility.DisplayProgressBar("Applying roads", text, done);
                         else if (EditorUtility.DisplayCancelableProgressBar(report.Stopped ? "Stopping after this part" : "Applying roads", label + text, (part + done) / parts))
@@ -236,14 +239,19 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (parts > 1) EditorUtility.UnloadUnusedAssetsImmediate();
                 }
             }
-            finally { EditorUtility.ClearProgressBar(); }
+            finally
+            {
+                Laying = false;
+                EditorUtility.ClearProgressBar();
+            }
             record.Unfinished = new List<Vector2Int>();
             WriteRecord(record);
         }
 
         // Shapes the ground of these tiles for the roads (taking it back where there are none), puts the water over it again, and
-        // builds each tile's mesh and paint. Building a tile again without changes gives the same tile.
-        private static void Build(List<Vector2Int> tiles, List<Road> roads, List<RoadBridge> bridges, Report report, WaterDocument water, Action<string, float> progress)
+        // builds each tile's mesh and paint. Building a tile again without changes gives the same tile. `newLand` is whether the
+        // ground under the roads is new as well, so that rivers may have to find another course.
+        private static void Build(List<Vector2Int> tiles, List<Road> roads, List<RoadBridge> bridges, Report report, WaterDocument water, bool newLand, Action<string, float> progress)
         {
             if (tiles.Count == 0) return;
             report.Tiles += tiles.Count;
@@ -314,7 +322,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (water != null && written.Count > 0)
                 {
                     progress("Putting the water back over the new ground", 0.4f);
-                    TerrainTileWaterApply.Run(water, written);
+                    TerrainTileWaterApply.Run(water, written, newLand);
                 }
 
                 // Then everything that follows from the ground, now that every neighbour holds its final heights.
@@ -625,7 +633,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private static Rect Inflate(Rect box, float metres) => Rect.MinMaxRect(box.xMin - metres, box.yMin - metres, box.xMax + metres, box.yMax + metres);
 
-        // The rivers of the applied water: what roads are bridged over.
+        // The rivers of the applied water: what roads cross, on bridges or through fords.
         private static List<WaterBody> Rivers(WaterDocument water)
             => water == null ? new List<WaterBody>() : water.Bodies.FindAll(body => body.Kind == WaterKind.River && body.Course.Count > 1);
 
