@@ -4,7 +4,7 @@ namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>
     /// The shape of a cave as signed distances: negative in the open air of a chamber or passage, positive in the rock, in about
-    /// metres. CaveLayout uses it to keep new passages clear of what is there; the bake samples it on a grid and smooths the joins.
+    /// metres. Chambers and passages are built from the nodes by CaveGraph; the bake samples it on a grid and smooths the joins.
     /// </summary>
     internal static class CaveShape
     {
@@ -39,12 +39,15 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static float Passage(CavePassage passage, Vector3 place)
         {
             var best = float.MaxValue;
-            for (var i = 0; i + 1 < passage.Sections.Count; i++) best = Mathf.Min(best, Stretch(passage.Sections[i], passage.Sections[i + 1], passage.Round, place));
+            for (var i = 0; i + 1 < passage.Sections.Count; i++) best = Mathf.Min(best, Stretch(passage.Sections[i], passage.Sections[i + 1], place));
             return best;
         }
 
-        /// <summary>One stretch of a passage, from section a to section b.</summary>
-        internal static float Stretch(CaveSection a, CaveSection b, float round, Vector3 place)
+        /// <summary>
+        /// One stretch of a passage, from section a to section b. Its width, height, roundness and lean are blended from a's to b's;
+        /// a lean tips the section over about its middle, to the right of the way from a to b.
+        /// </summary>
+        internal static float Stretch(CaveSection a, CaveSection b, Vector3 place)
         {
             var ab = b.Floor - a.Floor;
             var length = ab.magnitude;
@@ -60,6 +63,8 @@ namespace Game.Editor.WorldEditorV2.Data
             var t = Mathf.Clamp01(Vector3.Dot(fromA, forward) / length);
             var width = Mathf.Lerp(a.Width, b.Width, t);
             var height = Mathf.Lerp(a.Height, b.Height, t);
+            var round = Mathf.Lerp(a.Round, b.Round, t);
+            var lean = Mathf.Lerp(a.Lean, b.Lean, t) * Mathf.Deg2Rad;
             var local = fromA - t * ab;
             var x = Vector3.Dot(local, side);
             var along = Vector3.Dot(local, forward);
@@ -67,6 +72,14 @@ namespace Game.Editor.WorldEditorV2.Data
             // metre, so it never lies under the next stretch's floor where that one climbs: no step where a passage starts up.
             var rise = Mathf.Min(Mathf.Abs(along) * END_RISE, height * 0.5f);
             var y = Vector3.Dot(local, up) - (height * (1f - centred) + rise) * 0.5f;   // the section stands on its floor point
+            if (Mathf.Abs(lean) > 1e-4f)
+            {
+                // Tipped over about the section's middle: the floor stays where it is under the middle, the roof goes over to the side.
+                float c = Mathf.Cos(lean), s = Mathf.Sin(lean);
+                var tipped = c * x - s * y;
+                y = s * x + c * y;
+                x = tipped;
+            }
             var half = (height - rise) * 0.5f;
             var corner = Mathf.Min(Mathf.Min(width, height) * round, half);
             var across = Rounded(Mathf.Abs(x) - width * 0.5f + corner, Mathf.Abs(y) - half + corner, corner);

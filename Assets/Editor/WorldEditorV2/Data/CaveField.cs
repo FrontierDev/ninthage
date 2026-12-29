@@ -6,20 +6,20 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>
     /// A cave's shape sampled on a grid: negative in the open air, positive in the rock, in about metres. Chambers and passages are
     /// joined with rounded creases, walls and roofs get noise that floors do not, and the rock is kept whole under the ground, but
-    /// for the mouth, where the passage comes out through the portal. Above the ground is open air, but for the portal's rock. The
+    /// at the mouths, where a way out comes out through its portal or up through its hole. Above the ground is open air, but for
+    /// the portals' rock. The
     /// cave's own part (<see cref="Open"/>) is kept apart, so the shell can tell the cave's surfaces from the land's (<see cref="Ours"/>).
     /// </summary>
     internal sealed class CaveField
     {
-        internal const float COVER = 6f;            // metres of rock kept between the roof and the ground above
-        private const float ROOF_LEAST = 2f;        // metres of rock kept over the entrance passage too, away from the mouth's region
+        private const float ROOF_LEAST = CaveGraph.ROOF_LEAST;   // metres of rock kept between the roof and the ground, away from the mouths
         private const float JOIN = 3f;              // metres of the rounded crease where chambers and passages meet
         internal const float ROCK = 50f;            // the value of solid rock far from any opening
         private const float NOISE_BROAD = 14f;      // metres across the broad bumps of the walls
         private const float NOISE_FINE = 5f;        // metres across the small ones
         private const float FINE_SHARE = 0.33f;     // how strong the small bumps are beside the broad ones
-        private const float ENTRANCE_KEEP = 1f;     // metres round the entrance passage that the ground does not close
         private const float OPEN_DEPTH = 0.3f;      // metres under the ground the air over a shaft must reach to open the column: as the bake cuts the terrain
+        private const float OWN_AIR = 4f;           // metres outside the way out's smooth air that its walls' noise (at most 4 m) may still open the ground over a hole
         private const float OURS = 0.3f;            // how much nearer open the cave's own air must be than the whole field's, for a surface to be the cave's
 
         internal readonly Vector3 Origin;
@@ -28,7 +28,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal readonly float[] Values;
         /// <summary>The cave's own open air, without the land's: Values is never above it. Null in a grid made by <see cref="Empty"/>.</summary>
         internal readonly float[] Open;
-        /// <summary>How many grid columns had rock put back because the ground above was too close.</summary>
+        /// <summary>How many grid columns had their roof lowered because the ground above was too close.</summary>
         internal int Shallow { get; private set; }
 
         private CaveField(Vector3 origin, float cell, int x, int y, int z, bool open)
@@ -50,13 +50,14 @@ namespace Game.Editor.WorldEditorV2.Data
 
         /// <summary>
         /// Samples a cave every <paramref name="cell"/> metres. With <paramref name="ground"/>, nothing opens above the ground but
-        /// through the mouth's portal (<paramref name="mouth"/>, if any), and away from the entrance passage the roof stays
-        /// <see cref="COVER"/> metres under it. The ground is the land as the mouth leaves it (CaveGround.Predicted).
+        /// through the mouths (<paramref name="mouths"/>, if any), and away from them the roof stays ROOF_LEAST metres under it.
+        /// The ground is the land as the mouths leave it (CaveGround.Predicted).
         /// </summary>
-        internal static CaveField Build(Cave cave, float cell, GroundAt ground, CaveMouth mouth = null)
+        internal static CaveField Build(Cave cave, float cell, GroundAt ground, CaveMouths mouths = null)
         {
             var extent = cave.Extent();
-            if (mouth != null && ground != null) extent.Encapsulate(mouth.PortalBounds());   // the portal is whole
+            if (mouths != null && ground != null)
+                foreach (var mouth in mouths.All) extent.Encapsulate(mouth.PortalBounds());   // the portals are whole
             var low = new Vector3(Mathf.Floor(extent.min.x / cell), Mathf.Floor(extent.min.y / cell), Mathf.Floor(extent.min.z / cell)) * cell - Vector3.one * cell;
             var size = extent.max - low;
             var field = new CaveField(low, cell, Mathf.CeilToInt(size.x / cell) + 2, Mathf.CeilToInt(size.y / cell) + 2, Mathf.CeilToInt(size.z / cell) + 2, true);
@@ -80,7 +81,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 field.Join(bounds.min, bounds.max, place => CaveShape.Passage(passage, place));
             }
             field.Roughen(cave);
-            if (ground != null) field.Cover(cave, ground, mouth);
+            if (ground != null) field.Cover(ground, mouths);
             else Array.Copy(field.Values, field.Open, field.Values.Length);
             return field;
         }
@@ -125,30 +126,31 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < Values.Length; i++) Values[i] += push[i];
         }
 
-        // Nothing of the cave comes within ROOF_LEAST of the ground, so it never breaks out of the land away from the mouth, and away
-        // from the entrance passage the roof stays COVER metres under it (CaveBury lowers the cave so this seldom has to press). The
+        // Nothing of the cave comes within ROOF_LEAST of the ground, so it never breaks out of the land away from the mouths. The
         // land's surface itself is open air (SKIN under the ground), everywhere: the bake leaves that skin out of the shell but round
-        // the holes, so no wall of rock stands where one kind of column meets another. At the mouth the portal's rock stands on the
-        // land, the passage opens through it, and nothing of the cave reaches out in front of it.
-        private void Cover(Cave cave, GroundAt ground, CaveMouth mouth)
+        // the holes, so no wall of rock stands where one kind of column meets another. At a walked-in mouth the portal's rock stands
+        // on the land, the passage opens through it, and nothing of the cave reaches out in front of it.
+        private void Cover(GroundAt ground, CaveMouths mouths)
         {
-            var entrance = cave.Entrance >= 0 && cave.Entrance < cave.Passages.Count ? cave.Passages[cave.Entrance] : null;
             for (var z = 0; z < Z; z++)
                 for (var x = 0; x < X; x++)
                 {
                     var column = At(x, 0, z);
+                    var mouth = mouths?.At(column.x, column.z);
                     if (!ground(column.x, column.z, out var height))
                     {
                         for (var y = 0; y < Y; y++) Open[Index(x, y, z)] = Values[Index(x, y, z)];
                         continue;
                     }
-                    if (mouth != null && mouth.InGround && mouth.InRegion(column))
+                    if (mouth != null && mouth.InGround)
                     {
-                        // Over a hole in the ground the hole is wherever the cave's air comes up to the ground (as near as the bake cuts the
-                        // terrain): there the column is open to the sky. Elsewhere it keeps a roof, as away from the mouth. The
-                        // hole's edge is where the field just under the ground crosses 0, so it is as smooth as the field, not
-                        // stepped like its grid, and the roof stands its full thickness right up to it: no thin lip.
-                        var outside = Column(x, z, height - OPEN_DEPTH);
+                        // Over a hole in the ground the hole is wherever the way out's air comes up to the ground (as near as the
+                        // bake cuts the terrain): there the column is open to the sky. Elsewhere it keeps a roof, as away from the
+                        // mouths, chambers and other passages just under the ground too. The hole's edge is where the field just
+                        // under the ground crosses 0, so it is as smooth as the field, not stepped like its grid, and the roof
+                        // stands its full thickness right up to it: no thin lip.
+                        var top = new Vector3(column.x, height - OPEN_DEPTH, column.z);
+                        var outside = mouth.Air(top) < OWN_AIR ? Column(x, z, height - OPEN_DEPTH) : ROCK;
                         for (var y = 0; y < Y; y++)
                         {
                             var i = Index(x, y, z);
@@ -159,7 +161,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         }
                         continue;
                     }
-                    if (mouth != null && mouth.InRegion(column))
+                    if (mouth != null)
                     {
                         // Under the portal's walls the land's skin goes deeper, so their foot reaches well under the terrain.
                         var near = Mathf.Clamp01(mouth.Portal(new Vector3(column.x, height, column.z)) / 3f);
@@ -180,12 +182,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         var i = Index(x, y, z);
                         var place = At(x, y, z);
-                        var closed = Mathf.Max(Values[i], place.y - (height - ROOF_LEAST));   // never nearer the sky than this, not even the entrance
-                        if (place.y > height - COVER && Values[i] < 0f && (entrance == null || CaveShape.Passage(entrance, place) > ENTRANCE_KEEP))
-                        {
-                            closed = Mathf.Max(closed, place.y - (height - COVER));
-                            shallow = true;
-                        }
+                        var closed = Mathf.Max(Values[i], place.y - (height - ROOF_LEAST));   // never nearer the sky than this
+                        if (closed > Values[i] && Values[i] < 0f) shallow = true;
                         Open[i] = closed;
                         Values[i] = Mathf.Min(closed, height - CaveMouth.SKIN - place.y);
                     }

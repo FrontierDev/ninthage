@@ -87,7 +87,7 @@ namespace Game.Editor.WorldEditorV2.Data
         /// terrain draws them. Where the detail is held (the approach's floor and the ground under the portal) it is what the terrain
         /// will hold.
         /// </summary>
-        internal static GroundAt Predicted(CaveMouth mouth, GroundAt before)
+        internal static GroundAt Predicted(CaveMouths mouth, GroundAt before)
         {
             var heights = new Dictionary<(int, int), float>();
             bool At(int x, int z, out float height)
@@ -119,7 +119,7 @@ namespace Game.Editor.WorldEditorV2.Data
         /// it was before the cave, so a bake can be repeated. Adds what it did to notes. False when it could not run (the open scenes
         /// were not saved), and then nothing has changed.
         /// </summary>
-        internal static bool Write(Cave cave, CaveMouth mouth, List<string> notes)
+        internal static bool Write(Cave cave, CaveMouths mouth, List<string> notes)
         {
             var path = PathOf(cave.ID);
             var old = Read(path);

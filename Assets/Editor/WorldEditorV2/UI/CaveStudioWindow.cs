@@ -10,32 +10,31 @@ using UnityEngine.UIElements;
 namespace Game.Editor.WorldEditorV2.UI
 {
     /// <summary>
-    /// The Cave Studio: lays out caves from a style and a seed, edits their chambers and passages as boxes in the Scene view and
-    /// here, shows what breaks the camera's limits, and bakes a cave into its scene with the walk from the mouth checked.
-    /// Every change can be undone with the Editor's Undo.
+    /// The Cave Studio: caves built node by node like rivers, from a mouth on the ground inwards. Nodes are placed, moved, inserted,
+    /// removed and branched in the Scene view; each node's section (width, height, roundness, lean) shapes the passage round it,
+    /// and a node can be made a chamber, a box resized by its faces. Shows what breaks the camera's limits and what comes too near
+    /// the ground, and bakes a cave into its scene with the walk from its mouths checked. Every change can be undone.
     /// </summary>
     internal sealed partial class CaveStudioWindow : EditorWindow
     {
         private const string TITLE = "Cave Studio";
-        private const float DEPTH = 35f;   // metres below the mouth that a new cave's main level lies
+        private const float DESCENT = 15f;   // degrees a new node goes down from the one it is built on from, at first
 
         private CaveStudioState _state;
-        private CaveStyle _newStyle = CaveStyle.Network;
-        private int _newSeed = 1;
-        private float _newDepth = DEPTH;
         private bool _placing;
+        private bool _adding;
+        private float _descent = DESCENT;
         private CaveBake.Report _report;
-        private List<string> _buried = new();   // what the last change lowered to keep the cave under the ground
+        private List<string> _notes = new();   // what the last build found near the ground
         private string _loadError;
 
-        private VisualElement _caveList, _cavePanel, _chamberPanel, _sectionPanel, _waterPanel, _streamEnds, _problems, _reportPanel;
-        private Label _placeHint;
+        private VisualElement _caveList, _cavePanel, _buildPanel, _nodePanel, _chamberFields, _waterPanel, _streamEnds, _problems, _reportPanel;
+        private Label _placeHint, _addHint;
+        private Button _addButton;
         private readonly List<Action> _syncs = new();
 
         private Cave Open => _state != null && _state.Cave >= 0 && _state.Cave < _state.Document.Caves.Count ? _state.Document.Caves[_state.Cave] : null;
-        private CaveChamber SelectedChamber => Open != null && _state.Chamber >= 0 && _state.Chamber < Open.Chambers.Count ? Open.Chambers[_state.Chamber] : null;
-        private CavePassage SelectedPassage => Open != null && _state.Passage >= 0 && _state.Passage < Open.Passages.Count ? Open.Passages[_state.Passage] : null;
-        private CaveSection SelectedSection => SelectedPassage != null && _state.Section >= 0 && _state.Section < SelectedPassage.Sections.Count ? SelectedPassage.Sections[_state.Section] : null;
+        private CaveNode SelectedNode => Open != null && _state.Node >= 0 && _state.Node < Open.Nodes.Count ? Open.Nodes[_state.Node] : null;
 
         [MenuItem("Tools/Cave Studio")]
         private static void OpenWindow() => GetWindow<CaveStudioWindow>(TITLE);
@@ -82,9 +81,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 _loadError = exception.Message;
             }
             _state.Cave = _state.Document.Caves.Count > 0 ? 0 : -1;
-            Deselect();
+            _state.Node = -1;
             hasUnsavedChanges = false;
             _report = null;
+            Rebuild();
             PreviewChanged();
         }
 
@@ -98,6 +98,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OnUndo()
         {
             hasUnsavedChanges = true;
+            Rebuild();
             PreviewChanged();
             Refresh();
         }
@@ -109,22 +110,27 @@ namespace Game.Editor.WorldEditorV2.UI
             hasUnsavedChanges = true;
         }
 
-        // Call after any change to the open cave's shape. Whatever the change brought too near the ground is lowered first.
+        // Call after any change to the open cave's nodes: builds its chambers, passages and mouths from them again.
         private void Changed()
         {
-            _ground ??= WaterGround.Open();
-            _buried = Open != null ? CaveBury.Bury(Open, CaveGround.Before(Open.ID, _ground)) : new List<string>();
+            Rebuild();
             _report = null;
             PreviewChanged();
             Sync();
             SceneView.RepaintAll();
         }
 
-        private void Deselect()
+        // Builds the open cave from its nodes, on the land as it was before the cave.
+        private void Rebuild()
         {
-            _state.Chamber = -1;
-            _state.Passage = -1;
-            _state.Section = -1;
+            _notes = Open != null ? CaveGraph.Build(Open, Before()) : new List<string>();
+        }
+
+        private GroundAt Before()
+        {
+            if (Open == null) return null;
+            _ground ??= WaterGround.Open();
+            return CaveGround.Before(Open.ID, _ground);
         }
 
         private void CreateGUI()
@@ -152,19 +158,12 @@ namespace Game.Editor.WorldEditorV2.UI
             caves.Add(_caveList);
             var card = LocalTerrainUI.Card();
             card.Add(LocalTerrainUI.Heading("New cave"));
-            var style = new EnumField("Style", _newStyle) { tooltip = "The kind of cave system to lay out. Every chamber and passage can be changed afterwards." };
-            style.RegisterValueChangedCallback(changed => _newStyle = (CaveStyle)changed.newValue);
-            card.Add(style);
-            var seed = new IntegerField("Seed") { value = _newSeed, tooltip = "The same seed, style and mouth give the same cave." };
-            seed.RegisterValueChangedCallback(changed => _newSeed = changed.newValue);
-            card.Add(seed);
-            LocalTerrainUI.Slider(card, "Depth", "About how far below the mouth the cave's main level lies, in metres.", 10f, 120f, DEPTH, () => _newDepth, value => _newDepth = value);
-            card.Add(LocalTerrainUI.MainButton("Place the mouth", "Click the ground in the Scene view where the mouth goes. The cave heads the way the Scene view looks.", () =>
+            card.Add(LocalTerrainUI.MainButton("Place the mouth", "Click the ground in the Scene view where the cave opens. Then click on inwards to add its nodes.", () =>
             {
                 _placing = !_placing;
                 Refresh();
             }));
-            _placeHint = LocalTerrainUI.Muted("Click the ground in the Scene view where the mouth goes. Esc stops.");
+            _placeHint = LocalTerrainUI.Muted("Click the ground in the Scene view where the cave opens. Esc stops.");
             card.Add(_placeHint);
             caves.Add(card);
             well.Add(caves);
@@ -173,13 +172,13 @@ namespace Game.Editor.WorldEditorV2.UI
             BuildCavePanel(_cavePanel);
             well.Add(_cavePanel);
 
-            _chamberPanel = LocalTerrainUI.Section("Chamber");
-            BuildChamberPanel(_chamberPanel);
-            well.Add(_chamberPanel);
+            _buildPanel = LocalTerrainUI.Section("Nodes");
+            BuildNodesPanel(_buildPanel);
+            well.Add(_buildPanel);
 
-            _sectionPanel = LocalTerrainUI.Section("Passage");
-            BuildSectionPanel(_sectionPanel);
-            well.Add(_sectionPanel);
+            _nodePanel = LocalTerrainUI.Section("Node");
+            BuildNodePanel(_nodePanel);
+            well.Add(_nodePanel);
 
             _waterPanel = LocalTerrainUI.Section("Water and paths");
             BuildWaterPanel(_waterPanel);
@@ -191,15 +190,18 @@ namespace Game.Editor.WorldEditorV2.UI
             well.Add(problems);
 
             var bake = LocalTerrainUI.Section("Bake");
-            bake.Add(LocalTerrainUI.MainButton("Bake", "Save, then build the cave's shell into Assets/Scenes/caves and check the walk from the mouth.", Bake));
+            bake.Add(LocalTerrainUI.MainButton("Bake", "Save, then build the cave's shell into Assets/Scenes/caves and check the walk from its mouths.", Bake));
             _reportPanel = new VisualElement();
             bake.Add(_reportPanel);
             well.Add(bake);
 
             var keys = LocalTerrainUI.Section("Scene view", false);
-            LocalTerrainUI.Hint(keys, "Click a dot", "Select a chamber (in its middle) or a passage section (on its floor).");
-            LocalTerrainUI.Hint(keys, "Drag a box face", "Resize the chamber or section. A chamber keeps its floor.");
-            LocalTerrainUI.Hint(keys, "Drag the arrows", "Move it. The ring turns a chamber.");
+            LocalTerrainUI.Hint(keys, "Click a node", "Select it. Drag the arrows to move it, up and down too.");
+            LocalTerrainUI.Hint(keys, "Add nodes, then click", "Build a node on from the selected one, where you click. From a node that already has one, it branches.");
+            LocalTerrainUI.Hint(keys, "Click a small dot", "Insert a node halfway between two.");
+            LocalTerrainUI.Hint(keys, "Ctrl+click a node", "Remove it. What was built on from it joins the node before.");
+            LocalTerrainUI.Hint(keys, "Drag a box face", "Change the node's section, or its chamber.");
+            LocalTerrainUI.Hint(keys, "Esc", "Stop placing or adding.");
             LocalTerrainUI.Hint(keys, "Ctrl+Z", "Undo.");
             well.Add(keys);
 
@@ -219,49 +221,13 @@ namespace Game.Editor.WorldEditorV2.UI
             panel.Add(name);
             _syncs.Add(() => name.SetValueWithoutNotify(Open?.Name ?? ""));
             _syncs.Add(LocalTerrainUI.Slider(panel, "Roughness", "Metres the walls and roof are pushed in and out. Floors stay smooth.", 0f, 4f, CaveDocument.ROUGHNESS,
-                () => Open?.Roughness ?? CaveDocument.ROUGHNESS, value =>
-                {
-                    if (Open == null) return;
-                    Record("Change roughness");
-                    Open.Roughness = value;
-                    Changed();
-                }));
-            _syncs.Add(LocalTerrainUI.Slider(panel, "Entrance heading", "The way the entrance heads into the hill from the mouth, in degrees from north (+Z) towards east (+X). The whole cave turns about its mouth.", 0f, 360f, 0f,
-                () => Open != null && Open.Mouth(out _, out var outward) ? Mathf.Repeat(Mathf.Atan2(-outward.x, -outward.z) * Mathf.Rad2Deg, 360f) : 0f, value =>
-                {
-                    if (Open == null || !Open.Mouth(out _, out var outward)) return;
-                    var now = Mathf.Atan2(-outward.x, -outward.z) * Mathf.Rad2Deg;
-                    if (Mathf.Abs(Mathf.DeltaAngle(now, value)) < 0.05f) return;
-                    Record("Turn cave");
-                    CaveLayout.Turn(Open, Mathf.DeltaAngle(now, value));
-                    Changed();
-                }));
-            _syncs.Add(LocalTerrainUI.Slider(panel, "Entrance angle", $"How steeply the entrance goes down, in degrees: a straight way from the mouth at this angle down to the first chamber's level, the rest of the cave moving to meet it. 90 is a straight drop into the first chamber. Up to {CaveDocument.WALK_ANGLE:0} the mouth is walked into through the land's face; steeper, it is a hole in the ground.", CaveDocument.LEAST_ANGLE, 90f, CaveDocument.MOUTH_ANGLE,
-                () => Open?.MouthAngle ?? CaveDocument.MOUTH_ANGLE, value =>
-                {
-                    if (Open == null || Mathf.Abs(Open.MouthAngle - value) < 0.05f) return;
-                    Record("Change entrance angle");
-                    CaveLayout.Pitch(Open, value);
-                    Changed();
-                }));
-            _syncs.Add(LocalTerrainUI.Slider(panel, "Mouth lean", "How far the walls of the cut in front of the mouth lean back: metres out for each metre up.", 0f, 0.8f, 0.35f,
-                () => Open?.MouthLean ?? 0.35f, value =>
-                {
-                    if (Open == null) return;
-                    Record("Change mouth");
-                    Open.MouthLean = value;
-                    Changed();
-                }));
-            _syncs.Add(LocalTerrainUI.Slider(panel, "Mouth crag", "The most metres a crag of the local rock may rise out of the land round the mouth, to carry the rock over the opening. 0 for none: the cut in front of the mouth is then sunk until the ground alone is high enough.", 0f, CaveDocument.MOST_CRAG, 8f,
-                () => Open?.MouthCrag ?? 8f, value =>
-                {
-                    if (Open == null) return;
-                    Record("Change mouth");
-                    Open.MouthCrag = value;
-                    Changed();
-                }));
-            _syncs.Add(LocalTerrainUI.Fact(panel, "Layout", "The style and seed the cave was laid out from.", () => Open == null ? "" : $"{Open.Style}, seed {Open.Seed}"));
-            _syncs.Add(LocalTerrainUI.Fact(panel, "Pieces", "How many chambers and passages it has.", () => Open == null ? "" : $"{Open.Chambers.Count} chambers, {Open.Passages.Count} passages"));
+                () => Open?.Roughness ?? CaveDocument.ROUGHNESS, value => EditCave("Change roughness", cave => cave.Roughness = value)));
+            _syncs.Add(LocalTerrainUI.Slider(panel, "Mouth lean", "How far the walls of the cut in front of a walked-in mouth lean back: metres out for each metre up.", 0f, 0.8f, 0.35f,
+                () => Open?.MouthLean ?? 0.35f, value => EditCave("Change mouth", cave => cave.MouthLean = value)));
+            _syncs.Add(LocalTerrainUI.Slider(panel, "Mouth crag", "The most metres a crag of the local rock may rise out of the land round a walked-in mouth, to carry the rock over the opening. 0 for none: the cut in front of the mouth is then sunk until the ground alone is high enough.", 0f, CaveDocument.MOST_CRAG, 8f,
+                () => Open?.MouthCrag ?? 8f, value => EditCave("Change mouth", cave => cave.MouthCrag = value)));
+            _syncs.Add(LocalTerrainUI.Fact(panel, "Nodes", "How many nodes, chambers and mouths it has.", () => Open == null ? "" :
+                $"{Open.Nodes.Count} nodes, {Open.Chambers.Count} chambers, {Open.Entrances.Count} mouth{(Open.Entrances.Count == 1 ? "" : "s")}"));
             var shell = new Toggle("Show the shell") { value = _showShell, tooltip = "Draw a rough shell of the cave in the Scene view, rebuilt a moment after each change." };
             shell.RegisterValueChangedCallback(changed =>
             {
@@ -276,119 +242,81 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 if (Open != null && SceneView.lastActiveSceneView != null) SceneView.lastActiveSceneView.Frame(Open.Extent(), false);
             }));
-            row.Add(LocalTerrainUI.Button("Add chamber", "A chamber at the Scene view's pivot.", AddChamber));
-            row.Add(LocalTerrainUI.Button("Lay out again", "Replace every chamber and passage with a new layout of the style and seed below, from the same mouth.", LayOutAgain));
             row.Add(LocalTerrainUI.Button("Delete", "Delete the cave, its scene and meshes, and the holes it cut in the terrain. This cannot be undone.", DeleteCave));
             panel.Add(row);
         }
 
-        private void BuildChamberPanel(VisualElement panel)
+        private void BuildNodesPanel(VisualElement panel)
         {
-            var floor = new Vector3Field("Floor") { tooltip = "World position of the middle of the floor." };
-            floor.RegisterValueChangedCallback(changed => EditChamber("Move chamber", chamber => chamber.Floor = changed.newValue));
-            panel.Add(floor);
-            _syncs.Add(() => floor.SetValueWithoutNotify(SelectedChamber?.Floor ?? Vector3.zero));
-            var size = new Vector3Field("Size") { tooltip = "Width, height and length in metres." };
-            size.RegisterValueChangedCallback(changed => EditChamber("Resize chamber", chamber => chamber.Size = Clamp(changed.newValue)));
-            panel.Add(size);
-            _syncs.Add(() => size.SetValueWithoutNotify(SelectedChamber?.Size ?? Vector3.zero));
-            _syncs.Add(LocalTerrainUI.Slider(panel, "Turn", "Degrees about the vertical.", 0f, 360f, 0f, () => SelectedChamber?.Yaw ?? 0f, value => EditChamber("Turn chamber", chamber => chamber.Yaw = value)));
-            _syncs.Add(LocalTerrainUI.Slider(panel, "Dome", "How much the walls lean in towards the roof.", 0f, 0.8f, 0.35f, () => SelectedChamber?.Dome ?? 0f, value => EditChamber("Change dome", chamber => chamber.Dome = value)));
-            _syncs.Add(LocalTerrainUI.Slider(panel, "Bulge", "How much the walls bow out halfway up.", 0f, 0.4f, 0.1f, () => SelectedChamber?.Bulge ?? 0f, value => EditChamber("Change bulge", chamber => chamber.Bulge = value)));
-            var row = LocalTerrainUI.Row(true);
-            row.Add(LocalTerrainUI.Button("Add passage", "A passage leading 24 m out of the chamber, the way it faces. Drag its sections into place.", AddPassage));
-            row.Add(LocalTerrainUI.Button("Remove", "Remove the chamber.", () =>
+            _addButton = LocalTerrainUI.MainButton("Add nodes", "Click in the Scene view to build nodes on from the selected one, one after another. Esc stops.", () =>
             {
-                if (SelectedChamber == null) return;
-                Record("Remove chamber");
-                Open.Chambers.RemoveAt(_state.Chamber);
-                Deselect();
-                Changed();
-            }));
-            panel.Add(row);
+                _adding = !_adding && Open != null;
+                _placing = false;
+                Refresh();
+                SceneView.RepaintAll();
+            });
+            panel.Add(_addButton);
+            _addHint = LocalTerrainUI.Muted("Click where the next node goes. It is built on from the selected node and becomes the selected one. Esc stops.");
+            _addHint.style.whiteSpace = WhiteSpace.Normal;
+            panel.Add(_addHint);
+            LocalTerrainUI.Slider(panel, "Descent", "Degrees a new node goes down from the node it is built on from. Negative climbs. Drag the node up or down after, to change it.", -30f, 80f, DESCENT,
+                () => _descent, value => _descent = value);
         }
 
-        private void BuildSectionPanel(VisualElement panel)
+        private void BuildNodePanel(VisualElement panel)
         {
-            _syncs.Add(LocalTerrainUI.Fact(panel, "Section", "Which passage and section is selected.", () => SelectedSection == null ? "" :
-                $"Passage {_state.Passage + 1}{(_state.Passage == Open.Entrance ? " (entrance)" : "")}, section {_state.Section + 1} of {SelectedPassage.Sections.Count}"));
-            var floor = new Vector3Field("Floor") { tooltip = "World position of the middle of the section's floor." };
-            floor.RegisterValueChangedCallback(changed => EditSection("Move section", section => section.Floor = changed.newValue));
+            _syncs.Add(LocalTerrainUI.Fact(panel, "Node", "Which node is selected.", () => SelectedNode == null ? "" : Describe(_state.Node)));
+            var floor = new Vector3Field("Floor") { tooltip = "World position of the middle of the floor." };
+            floor.RegisterValueChangedCallback(changed => EditNode("Move node", node => node.Floor = changed.newValue));
             panel.Add(floor);
-            _syncs.Add(() => floor.SetValueWithoutNotify(SelectedSection?.Floor ?? Vector3.zero));
-            _syncs.Add(LocalTerrainUI.Slider(panel, "Width", $"Metres across. At least {CaveDocument.MIN_PASSAGE_WIDTH:0} m keeps the camera clear.", CaveDocument.MIN_PASSAGE_WIDTH, 30f, CaveDocument.PASSAGE_WIDTH,
-                () => SelectedSection?.Width ?? CaveDocument.PASSAGE_WIDTH, value => EditSection("Widen section", section => section.Width = value)));
-            _syncs.Add(LocalTerrainUI.Slider(panel, "Height", $"Metres from floor to roof. At least {CaveDocument.MIN_PASSAGE_HEIGHT:0} m.", CaveDocument.MIN_PASSAGE_HEIGHT, 40f, CaveDocument.PASSAGE_HEIGHT,
-                () => SelectedSection?.Height ?? CaveDocument.PASSAGE_HEIGHT, value => EditSection("Heighten section", section => section.Height = value)));
-            _syncs.Add(LocalTerrainUI.Slider(panel, "Roundness", "How round the passage's corners are.", 0.1f, 0.5f, 0.45f,
-                () => SelectedPassage?.Round ?? 0.45f, value =>
-                {
-                    if (SelectedPassage == null) return;
-                    Record("Change roundness");
-                    SelectedPassage.Round = value;
-                    Changed();
-                }));
+            _syncs.Add(() => floor.SetValueWithoutNotify(SelectedNode?.Floor ?? Vector3.zero));
+            _syncs.Add(LocalTerrainUI.Slider(panel, "Width", $"Metres across the passage here. At least {CaveDocument.MIN_PASSAGE_WIDTH:0} m keeps the camera clear.", CaveDocument.MIN_PASSAGE_WIDTH, 40f, CaveDocument.PASSAGE_WIDTH,
+                () => SelectedNode?.Width ?? CaveDocument.PASSAGE_WIDTH, value => EditNode("Widen passage", node => node.Width = value)));
+            _syncs.Add(LocalTerrainUI.Slider(panel, "Height", $"Metres from floor to roof here. At least {CaveDocument.MIN_PASSAGE_HEIGHT:0} m.", CaveDocument.MIN_PASSAGE_HEIGHT, 60f, CaveDocument.PASSAGE_HEIGHT,
+                () => SelectedNode?.Height ?? CaveDocument.PASSAGE_HEIGHT, value => EditNode("Heighten passage", node => node.Height = value)));
+            _syncs.Add(LocalTerrainUI.Slider(panel, "Roundness", "How round the passage's corners are here: 0.1 is nearly square, 0.5 a tube.", 0.1f, 0.5f, 0.45f,
+                () => SelectedNode?.Round ?? 0.45f, value => EditNode("Change roundness", node => node.Round = value)));
+            _syncs.Add(LocalTerrainUI.Slider(panel, "Lean", "Degrees the passage leans over here, to the right of the way in (negative: to the left), as a rift does.", -CaveDocument.MOST_LEAN, CaveDocument.MOST_LEAN, 0f,
+                () => SelectedNode?.Lean ?? 0f, value => EditNode("Lean passage", node => node.Lean = value)));
+            var chamber = new Toggle("Chamber") { tooltip = "Make the node a chamber: a box standing on its floor, which passages join." };
+            chamber.RegisterValueChangedCallback(changed => EditNode(changed.newValue ? "Make chamber" : "Remove chamber", node => node.Chamber = changed.newValue));
+            panel.Add(chamber);
+            _syncs.Add(() => chamber.SetValueWithoutNotify(SelectedNode?.Chamber ?? false));
+            _chamberFields = new VisualElement();
+            var size = new Vector3Field("Size") { tooltip = "The chamber's width, height and length in metres." };
+            size.RegisterValueChangedCallback(changed => EditNode("Resize chamber", node => node.Size = Clamp(changed.newValue)));
+            _chamberFields.Add(size);
+            _syncs.Add(() => size.SetValueWithoutNotify(SelectedNode?.Size ?? Vector3.zero));
+            _syncs.Add(LocalTerrainUI.Slider(_chamberFields, "Turn", "Degrees about the vertical.", 0f, 360f, 0f, () => SelectedNode?.Yaw ?? 0f, value => EditNode("Turn chamber", node => node.Yaw = value)));
+            _syncs.Add(LocalTerrainUI.Slider(_chamberFields, "Dome", "How much the walls lean in towards the roof.", 0f, 0.8f, 0.3f, () => SelectedNode?.Dome ?? 0f, value => EditNode("Change dome", node => node.Dome = value)));
+            _syncs.Add(LocalTerrainUI.Slider(_chamberFields, "Bulge", "How much the walls bow out halfway up.", 0f, 0.4f, 0.12f, () => SelectedNode?.Bulge ?? 0f, value => EditNode("Change bulge", node => node.Bulge = value)));
+            panel.Add(_chamberFields);
             var row = LocalTerrainUI.Row(true);
-            row.Add(LocalTerrainUI.Button("Add after", "A new section halfway to the next one, or 8 m on past the last.", AddSection));
-            row.Add(LocalTerrainUI.Button("Remove", "Remove the section. A passage keeps at least two.", () =>
+            row.Add(LocalTerrainUI.Button("Insert before", "Add a node halfway between this one and the node it was built on from.", () =>
             {
-                if (SelectedSection == null || SelectedPassage.Sections.Count <= 2) return;
-                Record("Remove section");
-                SelectedPassage.Sections.RemoveAt(_state.Section);
-                _state.Section = Mathf.Min(_state.Section, SelectedPassage.Sections.Count - 1);
+                if (SelectedNode == null || SelectedNode.Parent < 0) return;
+                Record("Insert node");
+                _state.Node = CaveGraph.Insert(Open, _state.Node);
                 Changed();
             }));
-            row.Add(LocalTerrainUI.Button("Remove passage", "Remove the whole passage.", () =>
-            {
-                if (SelectedPassage == null) return;
-                Record("Remove passage");
-                Open.Passages.RemoveAt(_state.Passage);
-                if (Open.Entrance == _state.Passage) Open.Entrance = -1;
-                else if (Open.Entrance > _state.Passage) Open.Entrance--;
-                Deselect();
-                Changed();
-            }));
-            row.Add(LocalTerrainUI.Button("Make entrance", "This passage leads out: its last section is the mouth.", () =>
-            {
-                if (SelectedPassage == null) return;
-                Record("Choose entrance");
-                Open.Entrance = _state.Passage;
-                Changed();
-            }));
+            row.Add(LocalTerrainUI.Button("Remove", "Remove the node. What was built on from it joins the node before.", () => RemoveNode(_state.Node)));
             panel.Add(row);
         }
 
         private void BuildWaterPanel(VisualElement panel)
         {
             var stream = new Toggle("Stream") { tooltip = "A stream that finds its way down the floor, cuts its own bed and ends in a lake." };
-            stream.RegisterValueChangedCallback(changed =>
-            {
-                if (Open == null) return;
-                Record("Change stream");
-                Open.Stream = changed.newValue;
-                Changed();
-            });
+            stream.RegisterValueChangedCallback(changed => EditCave("Change stream", cave => cave.Stream = changed.newValue));
             panel.Add(stream);
             _syncs.Add(() => stream.SetValueWithoutNotify(Open?.Stream ?? false));
             _streamEnds = new VisualElement();
             panel.Add(_streamEnds);
-            var paths = new Toggle("Paths") { tooltip = "Worn paths from the mouth to every chamber. They are only paint: they never cut the rock." };
-            paths.RegisterValueChangedCallback(changed =>
-            {
-                if (Open == null) return;
-                Record("Change paths");
-                Open.Paths = changed.newValue;
-                Changed();
-            });
+            var paths = new Toggle("Paths") { tooltip = "Worn paths from the first mouth to every chamber. They are only paint: they never cut the rock." };
+            paths.RegisterValueChangedCallback(changed => EditCave("Change paths", cave => cave.Paths = changed.newValue));
             panel.Add(paths);
             _syncs.Add(() => paths.SetValueWithoutNotify(Open?.Paths ?? false));
-            _syncs.Add(LocalTerrainUI.Slider(panel, "Path width", "Metres across the worn paths.", 1.5f, 5f, 2.4f, () => Open?.PathWidth ?? 2.4f, value =>
-            {
-                if (Open == null) return;
-                Record("Change path width");
-                Open.PathWidth = value;
-                Changed();
-            }));
+            _syncs.Add(LocalTerrainUI.Slider(panel, "Path width", "Metres across the worn paths.", 1.5f, 5f, 2.4f, () => Open?.PathWidth ?? 2.4f,
+                value => EditCave("Change path width", cave => cave.PathWidth = value)));
             _syncs.Add(ShowStreamEnds);
         }
 
@@ -397,25 +325,15 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             _streamEnds.Clear();
             if (Open == null || !Open.Stream) return;
-            var choices = new List<string> { "Chosen by height", "The mouth" };
-            for (var i = 0; i < Open.Chambers.Count; i++) choices.Add($"Chamber {i + 1}");
+            var choices = new List<string> { "Chosen by height", "The first mouth" };
+            foreach (var chamber in Open.Chambers) choices.Add($"The chamber at node {chamber.Node + 1}");
             int Index(int value) => value == CaveDocument.MOUTH ? 1 : value >= 0 && value < Open.Chambers.Count ? value + 2 : 0;
             int Value(int index) => index == 1 ? CaveDocument.MOUTH : index >= 2 ? index - 2 : -1;
-            var from = new PopupField<string>("Rises in", choices, Index(Open.StreamFrom)) { tooltip = "Chosen by height: the highest chamber. The mouth: a river from outside runs in." };
-            from.RegisterValueChangedCallback(_ =>
-            {
-                Record("Change stream");
-                Open.StreamFrom = Value(from.index);
-                Changed();
-            });
+            var from = new PopupField<string>("Rises in", choices, Index(Open.StreamFrom)) { tooltip = "Chosen by height: the highest chamber. The first mouth: a river from outside runs in." };
+            from.RegisterValueChangedCallback(_ => EditCave("Change stream", cave => cave.StreamFrom = Value(from.index)));
             _streamEnds.Add(from);
-            var to = new PopupField<string>("Ends in", choices, Index(Open.StreamTo)) { tooltip = "Chosen by height: a lake in the lowest roomy chamber. The mouth: it runs out and on as a river outside." };
-            to.RegisterValueChangedCallback(_ =>
-            {
-                Record("Change stream");
-                Open.StreamTo = Value(to.index);
-                Changed();
-            });
+            var to = new PopupField<string>("Ends in", choices, Index(Open.StreamTo)) { tooltip = "Chosen by height: a lake in the lowest roomy chamber. The first mouth: it runs out and on as a river outside." };
+            to.RegisterValueChangedCallback(_ => EditCave("Change stream", cave => cave.StreamTo = Value(to.index)));
             _streamEnds.Add(to);
         }
 
@@ -431,8 +349,10 @@ namespace Game.Editor.WorldEditorV2.UI
                 var row = LocalTerrainUI.Button(Label(_state.Document.Caves[i]), "Open this cave.", () =>
                 {
                     _state.Cave = index;
-                    Deselect();
+                    _state.Node = -1;
+                    _adding = false;
                     _report = null;
+                    Rebuild();
                     PreviewChanged();
                     Refresh();
                     SceneView.RepaintAll();
@@ -441,28 +361,33 @@ namespace Game.Editor.WorldEditorV2.UI
                 row.style.backgroundColor = LocalTerrainUI.RowColour(i == _state.Cave);
                 _caveList.Add(row);
             }
-            if (_state.Document.Caves.Count == 0) _caveList.Add(LocalTerrainUI.Muted("No caves yet. Place a mouth to lay one out."));
+            if (_state.Document.Caves.Count == 0) _caveList.Add(LocalTerrainUI.Muted("No caves yet. Place a mouth to start one."));
             LocalTerrainUI.Show(_placeHint, _placing);
             Sync();
         }
 
-        // Shows the values of the open cave and the selection again.
+        // Shows the values of the open cave and the selected node again.
         private void Sync()
         {
             if (_cavePanel == null) return;
+            if (Open == null) _adding = false;
             LocalTerrainUI.Show(_cavePanel, Open != null);
-            LocalTerrainUI.Show(_chamberPanel, SelectedChamber != null);
-            LocalTerrainUI.Show(_sectionPanel, SelectedSection != null);
+            LocalTerrainUI.Show(_buildPanel, Open != null);
+            LocalTerrainUI.Show(_nodePanel, SelectedNode != null);
+            LocalTerrainUI.Show(_chamberFields, SelectedNode != null && SelectedNode.Chamber);
             LocalTerrainUI.Show(_waterPanel, Open != null);
+            LocalTerrainUI.Show(_addHint, _adding);
+            _addButton.text = _adding ? "Stop adding nodes" : "Add nodes";
             foreach (var sync in _syncs) sync();
             _problems.Clear();
             if (Open != null)
             {
                 var problems = CaveDocument.Problems(Open);
-                if (problems.Count == 0)
+                if (problems.Count == 0 && _notes.Count == 0)
                 {
-                    var fine = LocalTerrainUI.Muted("Every chamber and passage is within the camera's limits.");
+                    var fine = LocalTerrainUI.Muted("Every node is within the camera's limits, and the cave keeps clear of the ground but at its mouths.");
                     fine.style.color = LocalTerrainUI.GoodColour;
+                    fine.style.whiteSpace = WhiteSpace.Normal;
                     _problems.Add(fine);
                 }
                 foreach (var problem in problems)
@@ -472,7 +397,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     line.style.whiteSpace = WhiteSpace.Normal;
                     _problems.Add(line);
                 }
-                foreach (var note in _buried)
+                foreach (var note in _notes)
                 {
                     var line = LocalTerrainUI.Muted(note);
                     line.style.whiteSpace = WhiteSpace.Normal;
@@ -486,23 +411,26 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             _reportPanel.Clear();
             if (_report == null) return;
-            var head = LocalTerrainUI.Heading(_report.Passed ? "Baked: a player can walk from the mouth to everywhere." : "Bake failed.");
+            var head = LocalTerrainUI.Heading(_report.Passed ? "Baked: a player can walk from the mouths to everywhere." : "Bake failed.");
             head.style.color = _report.Passed ? LocalTerrainUI.GoodColour : LocalTerrainUI.WarningColour;
             head.style.whiteSpace = WhiteSpace.Normal;
             _reportPanel.Add(head);
-            if (_report.Failure != null) _reportPanel.Add(LocalTerrainUI.Muted(_report.Failure));
+            if (_report.Failure != null)
+            {
+                var failure = LocalTerrainUI.Muted(_report.Failure);
+                failure.style.whiteSpace = WhiteSpace.Normal;
+                _reportPanel.Add(failure);
+            }
             _reportPanel.Add(LocalTerrainUI.Muted($"{_report.Triangles:N0} triangles in {_report.Pieces} pieces, {_report.Seconds:0.0} s."));
             if (_report.Stream > 0f) _reportPanel.Add(LocalTerrainUI.Muted($"Stream {_report.Stream:0} m long{(_report.Lake > 0f ? $", ending in a lake {_report.Lake * 2f:0} m across" : "")}."));
-            if (_report.Holes > 0) _reportPanel.Add(LocalTerrainUI.Muted($"The mouth cut {_report.Holes} m² of terrain."));
+            if (_report.Holes > 0) _reportPanel.Add(LocalTerrainUI.Muted($"The mouths cut {_report.Holes} m² of terrain."));
             if (_report.Paths > 0f) _reportPanel.Add(LocalTerrainUI.Muted($"About {_report.Paths:0} m of worn path."));
             foreach (var note in _report.Notes)
             {
                 var line = LocalTerrainUI.Muted(note);
-                line.style.color = LocalTerrainUI.WarningColour;
                 line.style.whiteSpace = WhiteSpace.Normal;
                 _reportPanel.Add(line);
             }
-            if (_report.Shallow > 0) _reportPanel.Add(LocalTerrainUI.Muted($"The ground above is less than {CaveField.COVER:0} m over the roof in {_report.Shallow} places; the roof was lowered there."));
             foreach (var (name, place) in _report.Unreachable)
                 _reportPanel.Add(LocalTerrainUI.Button($"Can't reach {name}", "Show it in the Scene view.", () =>
                 {
@@ -546,100 +474,74 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             _state.Document.Caves.RemoveAt(_state.Cave);
             _state.Cave = Mathf.Min(_state.Cave, _state.Document.Caves.Count - 1);
-            Deselect();
+            _state.Node = -1;
             Undo.ClearUndo(_state);
             Changed();
             Save();
             Debug.Log($"Deleted {label}. {string.Join(" ", notes)}");
         }
 
-        private void LayOutAgain()
-        {
-            if (Open == null || !Open.Mouth(out var mouth, out var outward)) return;
-            if (!EditorUtility.DisplayDialog(TITLE, $"Replace every chamber and passage of {Label(Open)} with a new {_newStyle} layout, seed {_newSeed}?", "Lay out", "Cancel")) return;
-            Record("Lay out cave");
-            var inward = Mathf.Atan2(-outward.x, -outward.z) * Mathf.Rad2Deg;
-            CaveLayout.LayOut(Open, _newStyle, _newSeed, mouth.Floor, inward, _newDepth);
-            Deselect();
-            Changed();
-        }
-
-        // A new cave with its mouth at a place in the world, heading into the hill the given way.
-        private void Place(Vector3 mouth, float inward)
+        // A new cave whose first node, its mouth, is on the ground at a place. Nodes are then added on from it.
+        private void NewCave(Vector3 mouth)
         {
             Record("New cave");
             var cave = _state.Document.Add($"Cave {_state.Document.NextID}");
-            CaveLayout.LayOut(cave, _newStyle, _newSeed, mouth, inward, _newDepth);
+            cave.Nodes.Add(new CaveNode { Floor = mouth });
             _state.Cave = _state.Document.Caves.Count - 1;
-            Deselect();
+            _state.Node = 0;
             _placing = false;
+            _adding = true;
             Changed();
             Refresh();
         }
 
-        private void AddChamber()
+        // Builds a node on from the selected one at a place seen from above, and selects it.
+        private void AddNode(Vector3 place)
         {
-            if (Open == null || SceneView.lastActiveSceneView == null) return;
-            Record("Add chamber");
-            Open.Chambers.Add(new CaveChamber { Floor = SceneView.lastActiveSceneView.pivot, Size = new Vector3(20f, 12f, 20f), Dome = 0.35f, Bulge = 0.1f });
-            Deselect();
-            _state.Chamber = Open.Chambers.Count - 1;
+            if (SelectedNode == null) return;
+            Record("Add node");
+            _state.Node = CaveGraph.Extend(Open, _state.Node, place, _descent);
             Changed();
         }
 
-        private void AddPassage()
+        private void RemoveNode(int index)
         {
-            var chamber = SelectedChamber;
-            if (chamber == null) return;
-            Record("Add passage");
-            var ahead = chamber.Turn * Vector3.forward;
-            var passage = new CavePassage();
-            for (var i = 0; i < 4; i++)
-                passage.Sections.Add(new CaveSection { Floor = chamber.Floor + ahead * (i * 8f), Width = CaveDocument.PASSAGE_WIDTH, Height = CaveDocument.PASSAGE_HEIGHT });
-            Open.Passages.Add(passage);
-            Deselect();
-            _state.Passage = Open.Passages.Count - 1;
-            _state.Section = 3;
-            Changed();
-        }
-
-        private void AddSection()
-        {
-            var passage = SelectedPassage;
-            var section = SelectedSection;
-            if (section == null) return;
-            Record("Add section");
-            var last = _state.Section == passage.Sections.Count - 1;
-            CaveSection added;
-            if (last)
+            if (Open == null || index < 0 || index >= Open.Nodes.Count) return;
+            Record("Remove node");
+            if (!CaveGraph.Remove(Open, index))
             {
-                var way = section.Floor - passage.Sections[_state.Section - 1].Floor;
-                added = new CaveSection { Floor = section.Floor + way.normalized * 8f, Width = section.Width, Height = section.Height };
+                Debug.LogWarning("The first node can only be removed when one node is built on from it.");
+                return;
             }
-            else
-            {
-                var next = passage.Sections[_state.Section + 1];
-                added = new CaveSection { Floor = (section.Floor + next.Floor) * 0.5f, Width = (section.Width + next.Width) * 0.5f, Height = (section.Height + next.Height) * 0.5f };
-            }
-            passage.Sections.Insert(_state.Section + 1, added);
-            _state.Section++;
+            _state.Node = Mathf.Min(index, Open.Nodes.Count - 1);
             Changed();
         }
 
-        private void EditChamber(string what, Action<CaveChamber> edit)
+        private void EditCave(string what, Action<Cave> edit)
         {
-            if (SelectedChamber == null) return;
+            if (Open == null) return;
             Record(what);
-            edit(SelectedChamber);
+            edit(Open);
             Changed();
         }
 
-        private void EditSection(string what, Action<CaveSection> edit)
+        private void EditNode(string what, Action<CaveNode> edit)
         {
-            if (SelectedSection == null) return;
+            if (SelectedNode == null) return;
             Record(what);
-            edit(SelectedSection);
+            edit(SelectedNode);
             Changed();
+        }
+
+        // "Node 3, a mouth" and the like.
+        private string Describe(int index)
+        {
+            var node = Open.Nodes[index];
+            var parts = new List<string>();
+            if (Open.Entrances.Exists(entrance => entrance.Node == index)) parts.Add("a mouth");
+            if (node.Chamber) parts.Add("a chamber");
+            parts.Add(node.Parent < 0 ? "the first node" : $"built on from node {node.Parent + 1}");
+            return $"Node {index + 1}, {string.Join(", ", parts)}";
         }
 
         private static Vector3 Clamp(Vector3 size) => new(
@@ -647,6 +549,6 @@ namespace Game.Editor.WorldEditorV2.UI
             Mathf.Clamp(size.y, CaveDocument.MIN_CHAMBER_HEIGHT, CaveDocument.MAX_SIZE),
             Mathf.Clamp(size.z, CaveDocument.MIN_CHAMBER_SIDE, CaveDocument.MAX_SIZE));
 
-        private static string Label(Cave cave) => string.IsNullOrWhiteSpace(cave.Name) ? $"Cave {cave.ID}" : $"{cave.Name} ({cave.Style})";
+        private static string Label(Cave cave) => string.IsNullOrWhiteSpace(cave.Name) ? $"Cave {cave.ID}" : cave.Name;
     }
 }

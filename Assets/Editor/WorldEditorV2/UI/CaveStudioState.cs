@@ -9,11 +9,7 @@ namespace Game.Editor.WorldEditorV2.UI
         public CaveDocument Document = new();
         /// <summary>Index of the open cave in Document.Caves, or -1.</summary>
         public int Cave = -1;
-        /// <summary>The open cave's selected chamber, or -1.</summary>
-        public int Chamber = -1;
-        /// <summary>The selected passage, or -1.</summary>
-        public int Passage = -1;
-        /// <summary>The selected section of that passage, or -1.</summary>
-        public int Section = -1;
+        /// <summary>The open cave's selected node, or -1.</summary>
+        public int Node = -1;
     }
 }

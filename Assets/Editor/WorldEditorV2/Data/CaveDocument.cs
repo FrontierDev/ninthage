@@ -4,11 +4,39 @@ using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
-    /// <summary>The kind of cave system <see cref="CaveLayout"/> lays out. Each is only a start: every chamber and passage can be changed afterwards.</summary>
-    internal enum CaveStyle { Network = 0, Hall = 1, Tube = 2, Shaft = 3, Rift = 4, Grotto = 5 }
-
-    /// <summary>A room of a cave: a box turned about the vertical, standing on its floor. Its walls can lean in and bow out.</summary>
+    /// <summary>
+    /// One node of a cave, placed by hand like a river's. The first node is a mouth, on the ground; every other node is built on
+    /// from one before it (<see cref="Parent"/>), so the cave grows inwards from its mouth and branches wherever more than one node
+    /// is built on from the same node. Passages run on a smooth curve through the nodes, each node's section shaping the passage
+    /// round it. A node can be a chamber as well, a box standing on its floor.
+    /// </summary>
     [Serializable]
+    internal sealed class CaveNode
+    {
+        /// <summary>World position of the middle of the floor.</summary>
+        public Vector3 Floor;
+        /// <summary>The node this one was built on from, or -1 for the first node, the cave's mouth.</summary>
+        public int Parent = -1;
+        /// <summary>The passage's section at this node: metres across and from floor to roof.</summary>
+        public float Width = CaveDocument.PASSAGE_WIDTH;
+        public float Height = CaveDocument.PASSAGE_HEIGHT;
+        /// <summary>0.1..0.5: how round the section's corners are, as a share of its smaller side. 0.5 is a tube.</summary>
+        public float Round = 0.45f;
+        /// <summary>Degrees the section leans over to the right of the way in, as a rift does; up to <see cref="CaveDocument.MOST_LEAN"/> either way.</summary>
+        public float Lean;
+        /// <summary>Whether the node is a chamber: a box of <see cref="Size"/> standing on <see cref="Floor"/>.</summary>
+        public bool Chamber;
+        /// <summary>The chamber's width, height and length in metres.</summary>
+        public Vector3 Size = new(24f, 12f, 30f);
+        /// <summary>The chamber's turn about the vertical, in degrees.</summary>
+        public float Yaw;
+        /// <summary>0..0.8: how much the chamber's walls lean in towards the roof.</summary>
+        public float Dome = 0.3f;
+        /// <summary>0..0.4: how much they bow out halfway up.</summary>
+        public float Bulge = 0.12f;
+    }
+
+    /// <summary>A room of a cave, built from a chamber node: a box turned about the vertical, standing on its floor.</summary>
     internal sealed class CaveChamber
     {
         /// <summary>World position of the middle of the floor.</summary>
@@ -21,49 +49,62 @@ namespace Game.Editor.WorldEditorV2.Data
         public float Dome;
         /// <summary>0..0.4: how much the walls bow out halfway up.</summary>
         public float Bulge;
+        /// <summary>The node it was built from.</summary>
+        public int Node;
 
         /// <summary>World position of the middle of the box.</summary>
         internal Vector3 Centre => Floor + Vector3.up * (Size.y * 0.5f);
         internal Quaternion Turn => Quaternion.Euler(0f, Yaw, 0f);
     }
 
-    /// <summary>One cross-section of a passage: a box across the way, standing on its floor point.</summary>
-    [Serializable]
+    /// <summary>One cross-section of a built passage: a box across the way, standing on its floor point.</summary>
     internal sealed class CaveSection
     {
         /// <summary>World position of the middle of the floor.</summary>
         public Vector3 Floor;
         public float Width;
         public float Height;
+        /// <summary>0.1..0.5: how round the corners are.</summary>
+        public float Round = 0.45f;
+        /// <summary>Degrees the section leans over to the right of the way the passage runs.</summary>
+        public float Lean;
     }
 
-    /// <summary>A way through the rock: sections in order, the cave's shape swept from one to the next.</summary>
-    [Serializable]
+    /// <summary>A built way through the rock: sections in order along the curve through a run of nodes.</summary>
     internal sealed class CavePassage
     {
         public List<CaveSection> Sections = new();
-        /// <summary>0.1..0.5: how round the section's corners are, as a share of its smaller side.</summary>
-        public float Round = 0.45f;
+        /// <summary>The nodes it runs through, in order.</summary>
+        public List<int> Nodes = new();
+    }
+
+    /// <summary>A way out of a cave: the node it opens at and the sections leading out to it, from inside out.</summary>
+    internal sealed class CaveEntrance
+    {
+        public int Node;
+        public List<CaveSection> Sections = new();
+        /// <summary>The level way out of the cave at the mouth.</summary>
+        public Vector3 Outward = Vector3.forward;
+        /// <summary>Degrees the way goes down from the mouth over its first few metres.</summary>
+        public float Angle;
+        internal CaveSection Mouth => Sections[Sections.Count - 1];
     }
 
     /// <summary>
-    /// One cave system. Everything is in world coordinates. The passage named by <see cref="Entrance"/> leads out: its last section
-    /// is the mouth. A cave is saved as a file of its own by <see cref="CaveStore"/> and baked into a scene of its own by CaveBake.
+    /// One cave system. Everything is in world coordinates. What is saved is the nodes; the chambers, passages and entrances are
+    /// built from them by <see cref="CaveGraph.Build"/>. A cave is saved as a file of its own by <see cref="CaveStore"/> and baked
+    /// into a scene of its own by CaveBake.
     /// </summary>
     [Serializable]
     internal sealed class Cave
     {
         public int ID;
         public string Name = "";
-        public CaveStyle Style;
-        /// <summary>The seed the layout was made from. Laying out again with the same seed, style and mouth gives the same cave.</summary>
+        /// <summary>Seeds the noise of the walls and the mouths.</summary>
         public int Seed;
         /// <summary>Metres the walls and roof are pushed in and out by noise. Floors are kept smooth.</summary>
         public float Roughness = CaveDocument.ROUGHNESS;
-        public List<CaveChamber> Chambers = new();
-        public List<CavePassage> Passages = new();
-        /// <summary>The passage that leads out, or -1 for none.</summary>
-        public int Entrance = -1;
+        public List<CaveNode> Nodes = new();
         /// <summary>Whether a stream runs through the cave.</summary>
         public bool Stream = true;
         /// <summary>The chamber the stream rises in: -1 for the highest, <see cref="CaveDocument.MOUTH"/> for a river that runs in at the mouth.</summary>
@@ -74,46 +115,30 @@ namespace Game.Editor.WorldEditorV2.Data
         public bool Paths = true;
         /// <summary>Metres across the worn paths.</summary>
         public float PathWidth = 2.4f;
-        /// <summary>0..0.8: how far the walls of the cut in front of the mouth lean back, in metres out for each metre up.</summary>
+        /// <summary>0..0.8: how far the walls of the cut in front of a walked-in mouth lean back, in metres out for each metre up.</summary>
         public float MouthLean = 0.35f;
         /// <summary>
-        /// 0..<see cref="CaveDocument.MOST_CRAG"/>: the most metres a crag of the local rock may rise out of the land round the
+        /// 0..<see cref="CaveDocument.MOST_CRAG"/>: the most metres a crag of the local rock may rise out of the land round a walked-in
         /// mouth to carry the rock over the opening. 0 for none: then the approach is sunk until the ground alone is high enough.
         /// </summary>
         public float MouthCrag = 8f;
-        /// <summary>
-        /// <see cref="CaveDocument.LEAST_ANGLE"/>..90: how steeply the entrance goes down, in degrees. The entrance passage runs
-        /// straight from the mouth at this angle down to the cave's level, and the rest of the cave sits where it ends: at 90 it is
-        /// a straight drop into the first chamber. Up to <see cref="CaveDocument.WALK_ANGLE"/> the mouth is walked into through
-        /// the land's face; steeper, it is a hole in the ground. Set with CaveLayout.Pitch.
-        /// </summary>
-        public float MouthAngle = CaveDocument.MOUTH_ANGLE;
-        /// <summary>The level way out of the mouth, kept for an entrance that drops straight down and so has no way of its own.</summary>
-        public Vector3 MouthOutward;
-        /// <summary>The surface road the cave handed its path to at the mouth, or 0 for none yet.</summary>
+        /// <summary>The surface road the cave handed its path to at the first mouth, or 0 for none yet.</summary>
         public int HandoffRoad;
-        /// <summary>The surface river the cave handed its stream to at the mouth, or 0 for none yet.</summary>
+        /// <summary>The surface river the cave handed its stream to at the first mouth, or 0 for none yet.</summary>
         public int HandoffRiver;
+
+        /// <summary>Built from the nodes by <see cref="CaveGraph.Build"/>; not saved.</summary>
+        [NonSerialized] internal List<CaveChamber> Chambers = new();
+        [NonSerialized] internal List<CavePassage> Passages = new();
+        /// <summary>
+        /// The ways out, one for each end node at the ground, the first node's first. Built by <see cref="CaveGraph.Build"/>; not saved.
+        /// </summary>
+        [NonSerialized] internal List<CaveEntrance> Entrances = new();
 
         /// <summary>The name of the cave's scene and of the folder its meshes are written to.</summary>
         internal string SceneName => $"Cave_{ID}";
 
-        /// <summary>The mouth: the floor of the entrance passage's last section. False when the cave has no entrance.</summary>
-        internal bool Mouth(out CaveSection mouth, out Vector3 outward)
-        {
-            mouth = null;
-            outward = Vector3.forward;
-            if (Entrance < 0 || Entrance >= Passages.Count || Passages[Entrance].Sections.Count < 2) return false;
-            var sections = Passages[Entrance].Sections;
-            mouth = sections[sections.Count - 1];
-            var way = mouth.Floor - sections[sections.Count - 2].Floor;
-            way.y = 0f;
-            if (way.sqrMagnitude > 0.25f) outward = way.normalized;
-            else if (MouthOutward.sqrMagnitude > 1e-4f) outward = MouthOutward.normalized;   // a drop: it heads no way of its own
-            return true;
-        }
-
-        /// <summary>A box round every chamber and passage, walls included.</summary>
+        /// <summary>A box round every node, chamber and passage, walls included.</summary>
         internal Bounds Extent()
         {
             var bounds = new Bounds();
@@ -137,8 +162,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 foreach (var section in passage.Sections)
                 {
                     var reach = Mathf.Max(section.Width, section.Height);
-                    Grow(section.Floor - new Vector3(reach, 0f, reach), section.Floor + new Vector3(reach, section.Height, reach));
+                    Grow(section.Floor - Vector3.one * reach, section.Floor + new Vector3(reach, section.Height + reach, reach));
                 }
+            foreach (var node in Nodes) Grow(node.Floor - Vector3.one * node.Width, node.Floor + Vector3.one * Mathf.Max(node.Width, node.Height));
             bounds.Expand(2f * (Roughness + 2f));
             return bounds;
         }
@@ -158,17 +184,14 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float MIN_CHAMBER_SIDE = 10f;
         internal const float MIN_CHAMBER_HEIGHT = 8f;
         internal const float MAX_SIZE = 200f;
-        /// <summary>The steepest a passage's floor may climb between two sections, as a fraction (0.5 is about 27 degrees).</summary>
-        internal const float MAX_GRADE = 0.5f;
+        internal const float MOST_LEAN = 35f;
         internal const float ROUGHNESS = 1.8f;
         /// <summary>The tallest crag a mouth may raise out of the land, in metres.</summary>
         internal const float MOST_CRAG = 14f;
         /// <summary>The steepest entrance, in degrees, whose mouth is walked into through the land's face; steeper is a hole in the ground.</summary>
         internal const float WALK_ANGLE = 25f;
-        /// <summary>The gentlest entrance, in degrees: gentler, the straight way down would run on for hundreds of metres.</summary>
-        internal const float LEAST_ANGLE = 10f;
-        /// <summary>A new cave's entrance angle, in degrees.</summary>
-        internal const float MOUTH_ANGLE = 20f;
+        /// <summary>The steepest floor a player can walk, in degrees, about the game's NavMesh agent's slope.</summary>
+        internal const float WALK_SLOPE = 30f;
         /// <summary>Stands for the mouth in <see cref="Cave.StreamFrom"/> and <see cref="Cave.StreamTo"/>.</summary>
         internal const int MOUTH = -2;
 
@@ -180,38 +203,28 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>Adds an empty cave with the next ID.</summary>
         internal Cave Add(string name)
         {
-            var cave = new Cave { ID = NextID++, Name = name };
+            var cave = new Cave { ID = NextID, Name = name, Seed = NextID * 7919 + 13 };
+            NextID++;
             Caves.Add(cave);
             return cave;
         }
 
-        /// <summary>What is wrong with a cave's shape, one line each; empty when nothing is.</summary>
+        /// <summary>What breaks the camera's limits in a cave's nodes, one line each; empty when nothing does.</summary>
         internal static List<string> Problems(Cave cave)
         {
             var problems = new List<string>();
-            if (cave.Chambers.Count == 0 && cave.Passages.Count == 0) problems.Add("The cave is empty.");
-            if (!cave.Mouth(out _, out _)) problems.Add("The cave has no entrance.");
-            for (var i = 0; i < cave.Chambers.Count; i++)
+            if (cave.Nodes.Count == 0) problems.Add("The cave has no nodes yet. Place its mouth.");
+            else if (cave.Nodes.Count == 1) problems.Add("Add a node to lead in from the mouth.");
+            for (var i = 0; i < cave.Nodes.Count; i++)
             {
-                var size = cave.Chambers[i].Size;
-                if (size.y < MIN_CHAMBER_HEIGHT) problems.Add($"Chamber {i + 1} is {size.y:0.#} m high; at least {MIN_CHAMBER_HEIGHT:0} m keeps the camera clear.");
-                if (Mathf.Min(size.x, size.z) < MIN_CHAMBER_SIDE) problems.Add($"Chamber {i + 1} is {Mathf.Min(size.x, size.z):0.#} m across; at least {MIN_CHAMBER_SIDE:0} m.");
-            }
-            for (var i = 0; i < cave.Passages.Count; i++)
-            {
-                var sections = cave.Passages[i].Sections;
-                if (sections.Count < 2) problems.Add($"Passage {i + 1} needs at least two sections.");
-                for (var j = 0; j < sections.Count; j++)
+                var node = cave.Nodes[i];
+                if (node.Chamber)
                 {
-                    var section = sections[j];
-                    if (section.Width < MIN_PASSAGE_WIDTH) problems.Add($"Passage {i + 1}, section {j + 1} is {section.Width:0.#} m wide; at least {MIN_PASSAGE_WIDTH:0} m.");
-                    if (section.Height < MIN_PASSAGE_HEIGHT) problems.Add($"Passage {i + 1}, section {j + 1} is {section.Height:0.#} m high; at least {MIN_PASSAGE_HEIGHT:0} m.");
-                    if (j == 0) continue;
-                    var step = section.Floor - sections[j - 1].Floor;
-                    var run = new Vector2(step.x, step.z).magnitude;
-                    if (i != cave.Entrance && Mathf.Abs(step.y) > MAX_GRADE * Mathf.Max(run, 0.5f))   // the entrance goes down at the cave's angle
-                        problems.Add($"Passage {i + 1} climbs too steeply before section {j + 1} ({Mathf.Abs(step.y) / Mathf.Max(run, 0.5f) * 100f:0}%, at most {MAX_GRADE * 100f:0}%).");
+                    if (node.Size.y < MIN_CHAMBER_HEIGHT) problems.Add($"Node {i + 1}'s chamber is {node.Size.y:0.#} m high; at least {MIN_CHAMBER_HEIGHT:0} m keeps the camera clear.");
+                    if (Mathf.Min(node.Size.x, node.Size.z) < MIN_CHAMBER_SIDE) problems.Add($"Node {i + 1}'s chamber is {Mathf.Min(node.Size.x, node.Size.z):0.#} m across; at least {MIN_CHAMBER_SIDE:0} m.");
                 }
+                if (node.Width < MIN_PASSAGE_WIDTH) problems.Add($"Node {i + 1} is {node.Width:0.#} m wide; at least {MIN_PASSAGE_WIDTH:0} m.");
+                if (node.Height < MIN_PASSAGE_HEIGHT) problems.Add($"Node {i + 1} is {node.Height:0.#} m high; at least {MIN_PASSAGE_HEIGHT:0} m.");
             }
             return problems;
         }

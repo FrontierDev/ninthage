@@ -12,7 +12,8 @@ namespace Game.Editor.WorldEditorV2.Data
     internal static class CaveStore
     {
         internal const string FOLDER = "WorldAuthoring/Caves";
-        internal const int FORMAT = 1;
+        internal const int FORMAT = 2;
+        private const int NODELESS = 1;   // caves saved before nodes: read with no nodes, so they can still be deleted
         private const string WORLD_FILE = "world.json";
         private const long MAX_BYTES = 8L * 1024 * 1024;
 
@@ -40,14 +41,14 @@ namespace Game.Editor.WorldEditorV2.Data
             var worldPath = $"{folder}/{WORLD_FILE}";
             if (!File.Exists(worldPath)) return document;
             var world = ReadFile<WorldFile>(worldPath);
-            if (world == null || world.Format != FORMAT || world.NextID < 1) throw new InvalidDataException($"{worldPath} has an unknown format.");
+            if (world == null || (world.Format != FORMAT && world.Format != NODELESS) || world.NextID < 1) throw new InvalidDataException($"{worldPath} has an unknown format.");
             document.NextID = world.NextID;
             var paths = new List<string>(Directory.GetFiles(folder, "Cave_*.json"));
             paths.Sort(string.CompareOrdinal);
             foreach (var path in paths)
             {
                 var file = ReadFile<CaveFile>(path);
-                if (file == null || file.Format != FORMAT || file.Cave == null) throw new InvalidDataException($"{path} has an unknown format.");
+                if (file == null || (file.Format != FORMAT && file.Format != NODELESS) || file.Cave == null) throw new InvalidDataException($"{path} has an unknown format.");
                 if (document.Find(file.Cave.ID) != null) throw new InvalidDataException($"{path} repeats cave {file.Cave.ID}.");
                 document.Caves.Add(file.Cave);
                 document.NextID = Mathf.Max(document.NextID, file.Cave.ID + 1);

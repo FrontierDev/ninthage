@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>
-    /// The shape of a cave's mouth, worked out from the entrance passage and the ground as it was before the cave. Going in from the
+    /// The shape of one of a cave's mouths, worked out from its way out and the ground as it was before the cave. Going in from the
     /// mouth: the lip, where the floor meets open ground; the approach, a cut open to the sky that sinks as it goes in, with steep
     /// walls that round over into banks; the face, where the land stands up over the opening; then the passage. The approach, and the
     /// crag that rises round the face where the ground does not stand <see cref="LINTEL"/> metres over the opening by itself (up to
@@ -12,8 +12,10 @@ namespace Game.Editor.WorldEditorV2.Data
     /// the tiles' smooth field before the export's detail is run over them again, so the cut and the crag are eroded, painted and
     /// given cliff meshes like any other ground. Only the portal, a slab of rock standing out from the face with the opening through
     /// it and a brow over it, is the cave's own shell, because a heightmap cannot hold an opening in a wall.
-    /// A steep mouth (<see cref="InGround"/>) is a hole in the ground instead: the straight entrance comes up through the land,
-    /// which the terrain's holes and the land's skin round them can show as they are, so it has no approach, no crag and no portal.
+    /// A steep mouth (<see cref="InGround"/>) is a hole in the ground instead: the way out comes up through the land, which the
+    /// terrain's holes and the land's skin round them can show as they are, so it has no approach, no crag and no portal. Only the
+    /// way out's own air opens the ground there (<see cref="Air"/>), never a chamber or another passage near it.
+    /// A cave has as many mouths as it has nodes at the ground (CaveMouths).
     /// </summary>
     internal sealed class CaveMouth
     {
@@ -43,6 +45,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float PORTAL_NOISE = 0.4f;  // metres its rock is pushed in and out; less than JAMB - 1, so the land's step never shows in front
         private const float TIER = 2.2f;          // metres between the beds of the portal's rock
         private const float HOLD_EDGE = 1.5f;     // metres over which the floor's hold fades at its edges
+        private const float AIR_DEPTH = 1f;       // metres under the ground the way out's roof may lie and still be part of a hole's opening
         private const float RIM = 6f;             // metres more round a hole's entrance that its mouth may open the land
 
         /// <summary>The approach's sections, from the lip in to the face, about every metre.</summary>
@@ -52,9 +55,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal Vector3 Outward;
         /// <summary>How high the crag stands over the ground at the face: 0 for none.</summary>
         internal float Crag;
-        /// <summary>Whether the mouth is a hole in the ground over the cave's shaft, not an opening walked into.</summary>
+        /// <summary>Whether the mouth is a hole in the ground, not an opening walked into.</summary>
         internal bool InGround;
-        private readonly List<Vector3> _way = new();   // over a hole: the entrance's line where it comes near the ground
+        /// <summary>The node the mouth opens at.</summary>
+        internal int Node;
+        private readonly List<Vector3> _way = new();   // over a hole: the way out's line where it comes near the ground
+        private readonly CavePassage _air = new();     // over a hole: the way out's sections there
         private Vector3 _inside;
         private float _holdReach;
         private float _lean;
@@ -79,20 +85,23 @@ namespace Game.Editor.WorldEditorV2.Data
         private float CragDepth => CRAG_DEPTH + Crag * 0.6f;
 
         /// <summary>
-        /// The mouth of a cave on this ground (as it was before the cave shaped it), or null when it has no entrance or no ground was
-        /// exported there.
+        /// The mouth at the end of one of a cave's ways out, on this ground (as it was before the cave shaped it), or null when no
+        /// ground was exported there. A way out that goes down more steeply than <see cref="CaveDocument.WALK_ANGLE"/> from the
+        /// mouth opens as a hole in the ground; a gentler one is walked into through the land's face.
         /// </summary>
-        internal static CaveMouth Find(Cave cave, GroundAt ground)
+        internal static CaveMouth Find(Cave cave, CaveEntrance entrance, GroundAt ground)
         {
-            if (ground == null || !cave.Mouth(out var mouth, out var outward)) return null;
+            if (ground == null || entrance.Sections.Count < 2) return null;
+            var mouth = entrance.Mouth;
+            var outward = entrance.Outward;
             if (!ground(mouth.Floor.x, mouth.Floor.z, out _)) return null;
-            if (cave.MouthAngle > CaveDocument.WALK_ANGLE) return Hole(cave, mouth, outward, ground);
-            var sections = cave.Passages[cave.Entrance].Sections;
+            if (entrance.Angle > CaveDocument.WALK_ANGLE) return Hole(entrance, ground);
+            var sections = entrance.Sections;
             var crag = Mathf.Clamp(cave.MouthCrag, 0f, CaveDocument.MOST_CRAG);
             var found = new CaveMouth
             {
-                Lip = mouth.Floor, Outward = outward, _lean = Mathf.Clamp(cave.MouthLean, 0f, 0.8f),
-                _seed = (uint)cave.Seed * 2246822519u + 13u,
+                Lip = mouth.Floor, Outward = outward, Node = entrance.Node, _lean = Mathf.Clamp(cave.MouthLean, 0f, 0.8f),
+                _seed = (uint)cave.Seed * 2246822519u + 13u + (uint)entrance.Node * 101u,
             };
             // Walk in from the mouth until the approach is sunk LEAST_CUT and the ground, with the crag, stands LINTEL over the
             // top of the opening.
@@ -151,17 +160,24 @@ namespace Game.Editor.WorldEditorV2.Data
             return found;
         }
 
-        // A mouth that is a hole in the ground: the region round the entrance's line where it comes near the ground, the ground
-        // held round it, and the walk checked from the entrance's foot, since a steep way down is no floor to walk.
-        private static CaveMouth Hole(Cave cave, CaveSection mouth, Vector3 outward, GroundAt ground)
+        // A mouth that is a hole in the ground: the region round the way out's line where it comes near the ground, the ground held
+        // round it, and the walk checked from the foot of the steep part, since a steep way down is no floor to walk.
+        private static CaveMouth Hole(CaveEntrance entrance, GroundAt ground)
         {
-            var sections = cave.Passages[cave.Entrance].Sections;
-            var found = new CaveMouth { Lip = mouth.Floor, Outward = outward, InGround = true, _inside = sections[0].Floor };
+            var sections = entrance.Sections;
+            var mouth = entrance.Mouth;
+            var foot = sections.Count - 1;
+            while (foot > 0 && Steep(sections[foot - 1].Floor, sections[foot].Floor)) foot--;
+            var found = new CaveMouth { Lip = mouth.Floor, Outward = entrance.Outward, Node = entrance.Node, InGround = true, _inside = sections[foot].Floor };
             found.Approach.Add(mouth);
+            var breaking = true;   // the way out still breaks the ground: its roof is no deeper than AIR_DEPTH under it
             for (var i = sections.Count - 1; i >= 0; i--)
             {
+                var known = ground(sections[i].Floor.x, sections[i].Floor.z, out var height);
                 found._way.Add(sections[i].Floor);
-                if (ground(sections[i].Floor.x, sections[i].Floor.z, out var height) && height - sections[i].Floor.y > 2f * sections[i].Height + RIM) break;
+                if (breaking) found._air.Sections.Insert(0, sections[i]);
+                breaking &= !known || height - (sections[i].Floor.y + sections[i].Height) <= AIR_DEPTH;
+                if (known && height - sections[i].Floor.y > 2f * sections[i].Height + RIM) break;
             }
             found._holdReach = mouth.Width * 0.5f + mouth.Height + SKIRT + 1f;
             var low = new Vector2(float.MaxValue, float.MaxValue);
@@ -176,7 +192,20 @@ namespace Game.Editor.WorldEditorV2.Data
             return found;
         }
 
-        // How far a place is from the entrance's line near the ground, seen from above.
+        // Whether the floor from a to b is too steep to walk.
+        private static bool Steep(Vector3 a, Vector3 b)
+        {
+            var run = new Vector2(b.x - a.x, b.z - a.z).magnitude;
+            return Mathf.Abs(b.y - a.y) > run * Mathf.Tan(CaveDocument.WALK_SLOPE * Mathf.Deg2Rad);
+        }
+
+        /// <summary>
+        /// Over a hole: the distance at a place to the way out's own open air near the ground, without the walls' noise; below 0 in
+        /// it. Only that opens the ground, so a chamber or another passage just under the ground there keeps its roof.
+        /// </summary>
+        internal float Air(Vector3 place) => _air.Sections.Count > 1 ? CaveShape.Passage(_air, place) : CaveField.ROCK;
+
+        // How far a place is from the way out's line near the ground, seen from above.
         private float FromWay(float x, float z)
         {
             var p = new Vector2(x, z);
