@@ -71,15 +71,18 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileCliffs
     {
-        internal const int VERSION = 5;
-        internal const int REACH = 14;                  // metres of exact detailed heights needed around the tile
+        internal const int VERSION = 6;
+        internal const int REACH = 14;                  // metres of exact detailed heights needed around the tile: RING, the
+                                                        // opening (2 OPEN_RADIUS), SLOPE_RADIUS and one for the slope, all used
         internal const string MESH_NAME = "Cliffs", COLLISION_NAME = "CliffCollision";
         private const int CELLS = 256;                  // terrain cells per tile side
         private const int SUB = 2;                      // mesh vertices per metre
         private const int GRID = CELLS * SUB + 1;       // mesh vertex grid side (513)
         private const int SLOPE_RADIUS = 4;             // box radius (m) of the heights the slope and push direction use
-        private const float BLEND = 2f;                 // metres over which the detail fades in from the region edge
-        private const int BLEND_CELLS = 2;              // cells searched for the region edge (>= BLEND)
+        private const float BLEND = 4f;                 // metres over which the detail fades in from the region edge. The rock
+                                                        // leaves the ground about half of this in: far enough from the edge's
+                                                        // 1 m cell steps that the line it leaves along is smooth (see TUCK_RISE)
+        private const int BLEND_CELLS = 4;              // cells searched for the region edge (>= BLEND)
         private const int RING = BLEND_CELLS + 1;       // cells classified around the tile, for edges, skirts and normals
         private const int OPEN_RADIUS = 2;              // cells: covered regions must hold a (2 r + 1) square somewhere
         private const int SPAN = CELLS + 2 * RING;
@@ -93,7 +96,13 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float STANDOFF = 0.25f;           // metres the whole mesh stands out from the terrain
         private const float SKIRT = 1f;                 // metres the skirt reaches below the terrain at the region edge
         private const float TUCK = 0.3f;                // metres the region edge sits inside the terrain (horizontally, uphill)
-        private const float TUCK_RISE = 0.5f;           // edge weight (about 1 m in) by which the mesh is out at STANDOFF
+        private const float TUCK_RISE = 0.85f;          // edge weight (about 3 m in) by which the mesh is out at STANDOFF. It
+                                                        // crosses the terrain at 0.55 of this, about 1.9 m in. The region's edge
+                                                        // runs along 1 m cells, so the line at a fixed distance in from it is a
+                                                        // chain of arcs around the steps' corners, and those only join up into a
+                                                        // smooth line once the distance passes half the corners' spacing (0.7 m on
+                                                        // a diagonal). At 0.7 m in, where the rock used to emerge, they barely
+                                                        // touched, and on a steep face each one stood metres tall: the sawtooth.
         private const float EMERGE_RAGGED = 0.2f;       // metres of noise on the tuck, so the line where rock leaves the ground wanders
         private const float EMERGE_NOISE_METRES = 1.5f; // size of that noise
 
