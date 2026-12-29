@@ -21,7 +21,8 @@
 #define NA_ROCK_SOIL 0.45            // metres above the ground up to which soil lies in the hollows
 #define NA_ROCK_GROUND_STEP 0.75     // metres to either side at which the slope of the ground is measured
 
-TEXTURE2D_ARRAY(_RockRelief); SAMPLER(sampler_RockRelief);   // slope across and up, height, hollow or ridge
+// _RockRelief is declared in TerrainArraySurface.hlsl, which every shader that includes this one includes first: the
+// terrain and the painted parts of a cliff mesh read the same pictures for their beds.
 TEXTURE2D(_NATileHeight);            // the tile's terrain heightmap (TerrainTilePaint), 257 x 257, 1 m
 float4 _NATileHeightParams;          // terrain world Y, terrain height range, 1 when bound (else 0), unused
 

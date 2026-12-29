@@ -1,0 +1,231 @@
+{
+    "Format": 1,
+    "Roads": [
+        {
+            "ID": 25,
+            "Name": "",
+            "Kind": 2,
+            "Surface": 1,
+            "Nodes": [
+                {
+                    "Position": {
+                        "x": 42220.7734375,
+                        "y": 37122.28515625
+                    }
+                },
+                {
+                    "Position": {
+                        "x": 42231.31640625,
+                        "y": 37115.2578125
+                    }
+                },
+                {
+                    "Position": {
+                        "x": 42266.32421875,
+                        "y": 37112.96484375
+                    }
+                }
+            ],
+            "Width": 3.799999952316284,
+            "MaxGrade": 0.10000000149011612,
+            "PreferredGrade": 0.05999999865889549,
+            "MinRadius": 6.0,
+            "Gauge": 1.399999976158142,
+            "Disrepair": 0.5,
+            "Wear": {
+                "SurfaceLoss": 0.4000000059604645,
+                "Ruts": 0.699999988079071,
+                "Potholes": 0.6000000238418579,
+                "EdgeErosion": 0.5,
+                "Washouts": 0.4000000059604645,
+                "Overgrowth": 0.4000000059604645,
+                "CamberLoss": 0.5,
+                "Slumping": 0.30000001192092898,
+                "Braiding": 0.15000000596046449
+            },
+            "Seed": 197992,
+            "Start": {
+                "Apart": false,
+                "Meeting": 0,
+                "Length": 0.0,
+                "Corner": 0.0
+            },
+            "End": {
+                "Apart": false,
+                "Meeting": 0,
+                "Length": 0.0,
+                "Corner": 0.0
+            },
+            "Fords": [],
+            "StartAt": 0,
+            "EndAt": 0,
+            "StartInto": false,
+            "EndInto": false,
+            "Meets": [],
+            "Shape": 0,
+            "Round": 0.0,
+            "Solver": 1,
+            "Packed": "xuwkR0kCEUdZrcZDMzPzPwAAAAAAAAAAAAAAAJbtJEezARFHWa3GQzMz8z/ll2W8AAAAAAAAAABk7iRHGgERR1mtxkMzM/M/NHOyuwAAAAAAAAAAMe8kR4AAEUdZrcZDMzPzP1xTS7sAAAAAAAAAAP7vJEfl/xBHWa3GQzMz8z9/Csw7AAAAAAAAAADL8CRHTP8QR1mtxkMzM/M/C5b+OwAAAAAAAAAAmvEkR7T+EEdZrcZDMzPzPz6AhD0AAAAAAAAAAHLyJEcq/hBHWa3GQzMz8z+DqAg9AAAAAAAAAABP8yRHp/0QR1mtxkMzM/M/AAAAAAAAAAAAAAAALPQkRyT9EEdZrcZDMzPzPzV+rrsAAAAAAAAAAAj1JEeg/BBHWa3GQzMz8z8AAAAAAAAAAAAAAADk9SRHHPwQR1mtxkMzM/M/V8sDuwAAAAAAAAAAv/YkR5j7EEdZrcZDMzPzP0OprjwAAAAAAAAAAJ73JEcY+xBHWa3GQzMz8z9p1qk8AAAAAAAAAAB/+CRHnfoQR1mtxkMzM/M/1KWOPAAAAAAAAAAAYvkkRyb6EEdZrcZDMzPzP21xRz0AAAAAAAAAAEv6JEe6+RBHWa3GQzMz8z8mAY48AAAAAAAAAAA2+yRHUvkQR1mtxkMzM/M/cI/IPAAAAAAAAAAAI/wkR/D4EEdZrcZDMzPzP/R7gjwAAAAAAAAAABH9JEeS+BBHWa3GQzMz8z/YM1Q9AAAAAAAAAAAF/iRHQPgQR1mtxkMzM/M/AXpFvQAAAAAAAAAA8/4kR+P3EEdZrcZDMzPzP0oe4DwAAAAAAAAAAOX/JEeM9xBHWa3GQzMz8z9OqyU9AAAAAAAAAADaACVHP/cQR1mtxkMzM/M/uxmrvAAAAAAAAAAAzQElR+32EEdZrcZDMzPzP5/eEj0AAAAAAAAAAMICJUek9hBHWa3GQzMz8z+be9I8AAAAAAAAAAC6AyVHYfYQR1mtxkMzM/M/rOk0PQAAAAAAAAAAtQQlRyn2EEdZrcZDMzPzP18oHz0AAAAAAAAAALEFJUf79RBHWa3GQzMz8z/OyxI9AAAAAAAAAACvBiVH1vUQR1mtxkMzM/M/xw0gPQAAAAAAAAAArgclR7v1EEdZrcZDMzPzP970Tz0AAAAAAAAAAK4IJUet9RBHWa3GQzMz8z+Acb88AAAAAAAAAACuCSVHpfUQR1mtxkMzM/M/PUE/PQAAAAAAAAAArwolR6n1EEdZrcZDMzPzP+KP/zwAAAAAAAAAAK8LJUe19RBHWa3GQzMz8z+osS49AAAAAAAAAACvDCVHzPUQR1mtxkMzM/M/xsSBPAAAAAAAAAAArg0lR+f1EEdZrcZDMzPzP7hUED0AAAAAAAAAAKwOJUcL9hBHWa3GQzMz8z8e+4I8AAAAAAAAAACpDyVHM/YQR1mtxkMzM/M/JoIAPQAAAAAAAAAApRAlR2P2EEdZrcZDMzPzP/oyOzwAAAAAAAAAAKERJUeW9hBHWa3GQzMz8z8X96g8AAAAAAAAAACbEiVHzvYQR1mtxkMzM/M/J1c6PAAAAAAAAAAAlRMlRwn3EEdZrcZDMzPzP8klizwAAAAAAAAAAI0UJUdI9xBHWa3GQzMz8z855XY8AAAAAAAAAACFFSVHi/cQR1mtxkMzM/M/2NdIPAAAAAAAAAAAfBYlR9H3EEdZrcZDMzPzP38uSTwAAAAAAAAAAHIXJUca+BBHWa3GQzMz8z+ZAJ87AAAAAAAAAABnGCVHZPgQR1mtxkMzM/M/hkqTugAAAAAAAAAAXRklR674EEdZrcZDMzPzP9Lcc7sAAAAAAAAAAFMaJUf3+BBHWa3GQzMz8z8AAAAAAAAAAAAAAAA="
+        },
+        {
+            "ID": 26,
+            "Name": "",
+            "Kind": 0,
+            "Surface": 0,
+            "Nodes": [
+                {
+                    "Position": {
+                        "x": 42217.7421875,
+                        "y": 37130.375
+                    }
+                },
+                {
+                    "Position": {
+                        "x": 42221.63671875,
+                        "y": 37139.859375
+                    }
+                },
+                {
+                    "Position": {
+                        "x": 42217.52734375,
+                        "y": 37157.56640625
+                    }
+                }
+            ],
+            "Width": 1.600000023841858,
+            "MaxGrade": 0.1599999964237213,
+            "PreferredGrade": 0.07999999821186066,
+            "MinRadius": 4.0,
+            "Gauge": 0.0,
+            "Disrepair": 0.4000000059604645,
+            "Wear": {
+                "SurfaceLoss": 0.0,
+                "Ruts": 0.4000000059604645,
+                "Potholes": 0.24000000953674317,
+                "EdgeErosion": 0.48000001907348635,
+                "Washouts": 0.48000001907348635,
+                "Overgrowth": 0.6000000238418579,
+                "CamberLoss": 0.0,
+                "Slumping": 0.320000022649765,
+                "Braiding": 0.6000000238418579
+            },
+            "Seed": 205911,
+            "Start": {
+                "Apart": false,
+                "Meeting": 0,
+                "Length": 0.0,
+                "Corner": 0.0
+            },
+            "End": {
+                "Apart": false,
+                "Meeting": 0,
+                "Length": 0.0,
+                "Corner": 0.0
+            },
+            "Fords": [
+                36
+            ],
+            "StartAt": 0,
+            "EndAt": 0,
+            "StartInto": false,
+            "EndInto": false,
+            "Meets": [],
+            "Shape": 0,
+            "Round": 0.0,
+            "Solver": 1,
+            "Packed": "vukkR2AKEUdZrcZDzcxMPwAAAAAAAAAAAAAAADjqJEc+CxFHWa3GQ83MTD+ANmu8AAAAAAAAAAC16iRHGgwRR1mtxkPNzEw/Bz6yOwAAAAAAAAAAMeskR/cMEUdZrcZDzcxMPzck2zwAAAAAAAAAAKfrJEfXDRFHWa3GQ83MTD9vJBk9AAAAAAAAAAAV7CRHvA4RR1mtxkPNzEw/PoC0PQAAAAAAAAAAbuwkR6gPEUdZrcZDzcxMP3E+eT0AAAAAAAAAALnsJEeaEBFHWa3GQ83MTD8R2w88AAAAAAAAAAAC7SRHjRERR1mtxkPNzEw/JmIGPQAAAAAAAAAAQ+0kR4ISEUdZrcZDzcxMP+KMFj0AAAAAAAAAAHvtJEd5ExFHWa3GQ83MTD/9zWk9AAAAAAAAAACl7SRHcxQRR1mtxkPNzEw/Dj6LPQAAAAAAAAAAvu0kR24VEUdZrcZDzcxMP8qlnD0AAAAAAAAAAMTtJEdsFhFHWa3GQ83MTD+smYo9AAAAAAAAAAC57SRHaRcRR1mtxkPNzEw/ErS8PQAAAAAAAAAAl+0kR2QYEUdZrcZDzcxMP/7fVj0AAAAAAAAAAGjtJEddGRFHWa3GQ83MTD8Sl+08AAAAAAAAAAAy7SRHVBoRR1mtxkPNzEw/Ut/GPAAAAAAAAAAA9uwkR0obEUdZrcZDzcxMP8y2Xj0AAAAAAAAAAK3sJEc8HBFHWa3GQ83MTD/wmqK9AAAAAAAAAAB37CRHNB0RR1mtxkPNzEw/Tg/GvAAAAAAAAAAAR+wkRy0eEUdZrcZDzcxMP2j3TDwAAAAAAAAAABTsJEclHxFHWa3GQ83MTD81NFo9AAAAAAAAAADU6yRHGiARR1mtxkPNzEw/d3yBPQAAAAAAAAAAheskRwohEUdZrcZDzcxMP/4hOj0AAAAAAAAAACvrJEf3IRFHWa3GQ83MTD+qsS89AAAAAAAAAADH6iRH4CIRR1mtxkPNzEw/mku9PAAAAAAAAAAAXuokR8YjEUdZrcZDzcxMPy7hTTwAAAAAAAAAAPLpJEerJBFHWa3GQ83MTD+sra27AAAAAAAAAACH6SRHkSURR1mtxkPNzEw/AAAAAAAAAAAAAAAA"
+        },
+        {
+            "ID": 27,
+            "Name": "",
+            "Kind": 3,
+            "Surface": 2,
+            "Nodes": [
+                {
+                    "Position": {
+                        "x": 42211.76953125,
+                        "y": 37125.23828125
+                    }
+                },
+                {
+                    "Position": {
+                        "x": 42204.16015625,
+                        "y": 37131.9140625
+                    }
+                },
+                {
+                    "Position": {
+                        "x": 42201.4609375,
+                        "y": 37140.1640625
+                    }
+                },
+                {
+                    "Position": {
+                        "x": 42201.2578125,
+                        "y": 37149.09765625
+                    }
+                }
+            ],
+            "Width": 5.5,
+            "MaxGrade": 0.07000000029802323,
+            "PreferredGrade": 0.03999999910593033,
+            "MinRadius": 8.0,
+            "Gauge": 1.399999976158142,
+            "Disrepair": 0.10000000149011612,
+            "Wear": {
+                "SurfaceLoss": 0.15000000596046449,
+                "Ruts": 0.10000000149011612,
+                "Potholes": 0.15000000596046449,
+                "EdgeErosion": 0.10000000149011612,
+                "Washouts": 0.05000000074505806,
+                "Overgrowth": 0.10000000149011612,
+                "CamberLoss": 0.10000000149011612,
+                "Slumping": 0.05000000074505806,
+                "Braiding": 0.0
+            },
+            "Seed": 213830,
+            "Start": {
+                "Apart": false,
+                "Meeting": 0,
+                "Length": 0.0,
+                "Corner": 0.0
+            },
+            "End": {
+                "Apart": false,
+                "Meeting": 0,
+                "Length": 0.0,
+                "Corner": 0.0
+            },
+            "Fords": [],
+            "StartAt": 0,
+            "EndAt": 0,
+            "StartInto": false,
+            "EndInto": false,
+            "Meets": [],
+            "Shape": 0,
+            "Round": 0.0,
+            "Solver": 1,
+            "Packed": "xeMkRz0FEUdZrcZDAAAwQAAAAAAAAAAAAAAAAPXiJEfPBRFHWa3GQwAAMEDduUO8AAAAAAAAAAAm4iRHZAYRR1mtxkMAADBATHIAvAAAAAAAAAAAWeEkR/oGEUdZrcZDAAAwQLwSvLwAAAAAAAAAAI/gJEeVBxFHWa3GQwAAMECE3gi9AAAAAAAAAADL3yRHNggRR1mtxkMAADBAvcjovAAAAAAAAAAAC98kR90IEUdZrcZDAAAwQDfcQr0AAAAAAAAAAFPeJEeNCRFHWa3GQwAAMEA890K9AAAAAAAAAACk3SRHRQoRR1mtxkMAADBA0KVxvQAAAAAAAAAAAN0kRwcLEUdZrcZDAAAwQO0gcL0AAAAAAAAAAGfcJEfTCxFHWa3GQwAAMEAPYI29AAAAAAAAAADd2yRHqAwRR1mtxkMAADBAryaHvQAAAAAAAAAAYdskR4YNEUdZrcZDAAAwQBVKgr0AAAAAAAAAAPPaJEdsDhFHWa3GQwAAMEDFbn+9AAAAAAAAAACU2iRHVw8RR1mtxkMAADBALzF8vQAAAAAAAAAAQ9okR0kQEUdZrcZDAAAwQG5cQ70AAAAAAAAAAP7ZJEc9ERFHWa3GQwAAMEAkCk29AAAAAAAAAADF2SRHNRIRR1mtxkMAADBANzdFvQAAAAAAAAAAmNkkRy8TEUdZrcZDAAAwQJwvBb0AAAAAAAAAAHPZJEcrFBFHWa3GQwAAMEBobxK9AAAAAAAAAABX2SRHKBURR1mtxkMAADBAtIARvQAAAAAAAAAARNkkRyUWEUdZrcZDAAAwQE2pxLwAAAAAAAAAADfZJEcjFxFHWa3GQwAAMEDKy6K8AAAAAAAAAAAv2SRHIhgRR1mtxkMAADBA+n7BvAAAAAAAAAAALdkkRyAZEUdZrcZDAAAwQAAEgrwAAAAAAAAAAC/ZJEceGhFHWa3GQwAAMEC/uAC8AAAAAAAAAAAz2SRHHRsRR1mtxkMAADBAs4ZDvAAAAAAAAAAAOtkkRxscEUdZrcZDAAAwQHPagbsAAAAAAAAAAELZJEcZHRFHWa3GQwAAMEAAAAAAAAAAAAAAAAA="
+        }
+    ],
+    "Junctions": [
+        {
+            "ID": 24,
+            "Name": "",
+            "Kind": 1,
+            "Position": {
+                "x": 42216.40625,
+                "y": 37125.1796875
+            },
+            "Width": 14.5,
+            "Length": 26.0,
+            "Round": 3.0,
+            "Turn": 0.0,
+            "Lane": 5.5,
+            "Surface": 2,
+            "Disrepair": 0.15000000596046449,
+            "Level": 397.3544006347656,
+            "Raise": 0.0
+        }
+    ]
+}

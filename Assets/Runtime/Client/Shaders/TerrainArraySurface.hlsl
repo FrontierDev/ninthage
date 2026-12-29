@@ -570,15 +570,17 @@ NATerrainRuleResult NACliffFaceMaterials(NATerrainRuleResult r, float3 absoluteP
 }
 #endif
 
-#ifndef NA_ARRAY_MESH
 TEXTURE2D_ARRAY(_RockRelief); SAMPLER(sampler_RockRelief);   // slope across and up, height, hollow or ridge
 
-// Ground too gentle for a cliff mesh but still bare rock wears the local rock's Rock face material, projected from the
-// side: the same picture again and again down a whole mountainside. These are the beds and cracks of the cliffs' own
-// stone, from the pictures the Cliff Array shader follows into (RockSurface.hlsl), laid over that painting as shape
-// alone: the slope they give the surface, the shade in their hollows and the pale wear on their edges. The rock path
-// itself is not used here. It works out a whole second surface, which neither fits in this fragment's registers nor
-// would be worth its cost over the ground a mountainside covers; two texture reads carry the look at these angles.
+// Bare rock that no cliff mesh draws as rock wears the local rock's Rock face material, projected from the side: the
+// same picture again and again down a whole mountainside. These are the beds and cracks of the cliffs' own stone, from
+// the pictures the Cliff Array shader follows into (RockSurface.hlsl), laid over that painting as shape alone: the
+// slope they give the surface, the shade in their hollows and the pale wear on their edges. The rock path itself is not
+// used here. It works out a whole second surface, which neither fits in the terrain fragment's registers nor would be
+// worth its cost over the ground a mountainside covers; two texture reads carry the look at these angles.
+// A cliff mesh needs them as well. It draws its steep faces with the rock path, but the rest of it (its last metres
+// before the terrain takes over, and any face too flat for that path) is painted ground, and without these the painting
+// met the terrain's own beds along a drawn line wherever the mesh ended.
 #define NA_TERRAIN_BED_PICTURE 1.0      // the layered picture (0 weathered, 1 layered, 2 cracked)
 #define NA_TERRAIN_BED_METRES 8.0       // the size of a picture on the ground: the cliff mesh's own grain
 #define NA_TERRAIN_BED_DEPTH 0.34       // metres from its lowest to its highest there, as the cliff's
@@ -642,7 +644,6 @@ void NATerrainRockBeds(float share, float3 positionWS, float3 n, float3 dpdx, fl
     albedo *= lerp(1.0, tint, share);
     occlusion *= lerp(1.0, lerp(NA_TERRAIN_BED_SHADE, 1.0, smoothstep(0.1, 0.55, fine.a + 0.25 * fine.b)), share);
 }
-#endif
 
 // positionWS: world position relative to the floating origin; n: unit geometric world normal. painted: metres from there to the place
 // whose painted materials it wears; rock: on meshes that stand on the terrain, how much of it is bare rock instead, 0..1.
@@ -806,11 +807,9 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
     if (road.cobbled + road.slab > 0.0 || (road.gap > 0.0 && road.gap < NA_ROAD_SLAB_SHADE))
         NARoadStones(road, positionWS, absolutePosition, base, dpdx, dpdy, cameraDistance, albedo, detail, finalSmoothness, finalOcclusion);
 #endif
-#ifndef NA_ARRAY_MESH
     // Bare rock keeps the beds and cracks of the stone it is. Only in the lit pass: the depth pass stays as cheap as it is.
     [branch]
     if (full) NATerrainRockBeds(NATerrainRockShare(r, absolutePosition, n), positionWS, n, dpdx, dpdy, albedo, detail, finalOcclusion);
-#endif
 
     surface.albedo = (half3)albedo;
     surface.normalWS = (half3)detail;

@@ -1,0 +1,60 @@
+{
+    "Format": 10,
+    "Bodies": [
+        {
+            "ID": 36,
+            "Name": "River 36",
+            "Kind": 1,
+            "Level": 0.0,
+            "ErosionHeight": 2.0,
+            "ErosionRange": 10.0,
+            "Wind": {
+                "x": -0.7071067094802856,
+                "y": -0.7071068286895752
+            },
+            "Outline": [],
+            "Nodes": [
+                {
+                    "Position": {
+                        "x": 42191.171875,
+                        "y": 37142.71484375
+                    },
+                    "Waterfall": false,
+                    "CutBack": 0.0
+                },
+                {
+                    "Position": {
+                        "x": 42208.08203125,
+                        "y": 37143.1171875
+                    },
+                    "Waterfall": false,
+                    "CutBack": 0.0
+                },
+                {
+                    "Position": {
+                        "x": 42232.24609375,
+                        "y": 37134.30078125
+                    },
+                    "Waterfall": false,
+                    "CutBack": 0.0
+                }
+            ],
+            "FromID": 0,
+            "IntoID": 0,
+            "Meander": 0.6000000238418579,
+            "Water": 1.0,
+            "Plain": 1.0,
+            "Boulders": 1.0,
+            "Pools": 1.0,
+            "Step": 0.0,
+            "Open": 0.0,
+            "Course": [],
+            "CourseData": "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",
+            "Brings": 0.8843711614608765,
+            "Notes": [
+                "Its last node is on dry land: end it in a lake, a marsh, a river or the sea."
+            ],
+            "Stale": false
+        }
+    ]
+}
