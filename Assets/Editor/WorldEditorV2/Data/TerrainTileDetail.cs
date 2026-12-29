@@ -77,7 +77,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileDetail
     {
-        internal const int VERSION = 15;
+        internal const int VERSION = 16;
         internal const int MARGIN = 60;                 // metres of smooth field around the tile. A detailed height is exact when the
                                                         // field reaches 39 m past it (APRON_REACH, foot search, gully drain distance
                                                         // and 1 m for the slope), and the form bake needs exact heights within
@@ -89,6 +89,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float FOOT_REPOSE_MARGIN = 4f;    // degrees: a foot is ground at least this much gentler than the angle of repose
         private const float APRON_EDGE = 1.5f;          // metres of scree over which its surface takes over from the bedrock's, so
                                                         // that the edge of an apron is not a lip of the rock it covers
+        private const float APRON_FILLET = 4f;          // metres: scree meets a rock face in a hollow this wide, not in a crease
+        private const float APRON_LUMP = 0.35f;         // share of its thickness that scree varies by, over APRON_LUMP_METRES, so
+        private const float APRON_LUMP_METRES = 7f;     // that it meets the rock along an uneven line with ribs standing through it
         private const float FOOT_MAX_CLIFF = 0.5f;      // a foot cell itself is below this cliff weight
         private const int FOOT_SEARCH = 2;              // metres searched uphill for that rock
         private const int APRON_REACH = 24;             // metres: a scree cone ends this far from its foot
@@ -230,10 +233,13 @@ namespace Game.Editor.WorldEditorV2.Data
             // and fading it by slope is what cut a bank away along a wandering line and left a slot between it and the rock.
             for (var i = 0; i < count; i++)
             {
-                var thickness = Mathf.Min(apron[i] - carved[i], d.ApronHeight * cover[i]);
+                float wx = originX + i % side, wz = originZ + i / side;
+                var lump = 1f - APRON_LUMP * Noise(wx / APRON_LUMP_METRES, wz / APRON_LUMP_METRES, 42u);
+                var thickness = Mathf.Min(apron[i] - carved[i], d.ApronHeight * cover[i] * lump);
                 if (thickness <= 0f) continue;
-                var scree = Mathf.Lerp(result[i], carved[i] + thickness, Mathf.Min(1f, thickness / APRON_EDGE));
-                if (scree > result[i]) result[i] = scree;
+                var edge = Mathf.Min(1f, thickness / APRON_EDGE);
+                var scree = Mathf.Lerp(result[i], carved[i] + thickness, edge);
+                result[i] = SoftMax(result[i], scree, APRON_FILLET * edge);
             }
             return result;
         }
@@ -542,6 +548,15 @@ namespace Game.Editor.WorldEditorV2.Data
             int x0 = Math.Clamp(j + wholeX, 0, side - 2), z0 = Math.Clamp(k + wholeZ, 0, side - 2);
             var i = z0 * side + x0;
             return Mathf.Lerp(Mathf.Lerp(field[i], field[i + 1], tx), Mathf.Lerp(field[i + side], field[i + side + 1], tx), tz);
+        }
+
+        // The greater of two surfaces, with a hollow k wide where they cross instead of a crease. Scree lies against a rock face
+        // in a corner whose walls are tens of degrees apart, and a plain Max leaves that corner as a drawn line.
+        private static float SoftMax(float a, float b, float k)
+        {
+            if (k <= 0f) return Mathf.Max(a, b);
+            var h = Mathf.Clamp01(0.5f + 0.5f * (b - a) / k);
+            return Mathf.Lerp(a, b, h) + k * h * (1f - h);
         }
 
         private static float SmoothStep(float a, float b, float x)
