@@ -79,14 +79,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 field.Join(bounds.min, bounds.max, place => CaveShape.Passage(passage, place));
             }
-            if (cave.Shaft.Any)
-            {
-                var shaft = cave.Shaft;
-                var reach = shaft.Radius * 1.2f + JOIN;
-                Vector3 foot = shaft.Middle(shaft.Top.y - shaft.Depth), head = shaft.Middle(shaft.Top.y + CaveShaft.OVER);
-                field.Join(Vector3.Min(foot, head) - new Vector3(reach, JOIN, reach), Vector3.Max(foot, head) + new Vector3(reach, JOIN, reach),
-                    place => CaveShape.Shaft(shaft, place));
-            }
             field.Roughen(cave);
             if (ground != null) field.Cover(cave, ground, mouth);
             else Array.Copy(field.Values, field.Open, field.Values.Length);
@@ -150,9 +142,9 @@ namespace Game.Editor.WorldEditorV2.Data
                         for (var y = 0; y < Y; y++) Open[Index(x, y, z)] = Values[Index(x, y, z)];
                         continue;
                     }
-                    if (mouth != null && mouth.Shafted && mouth.InRegion(column))
+                    if (mouth != null && mouth.InGround && mouth.InRegion(column))
                     {
-                        // Over a shaft the hole is wherever the cave's air comes up to the ground (as near as the bake cuts the
+                        // Over a hole in the ground the hole is wherever the cave's air comes up to the ground (as near as the bake cuts the
                         // terrain): there the column is open to the sky. Elsewhere it keeps a roof, as away from the mouth. The
                         // hole's edge is where the field just under the ground crosses 0, so it is as smooth as the field, not
                         // stepped like its grid, and the roof stands its full thickness right up to it: no thin lip.

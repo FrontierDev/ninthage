@@ -111,6 +111,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 report.Shallow = field.Shallow;
                 EditorUtility.DisplayProgressBar("Bake cave", "Laying the stream and the paths", 0.25f);
                 var start = shape != null ? shape.Inside : mouth.Floor - outward * MOUTH_INSET;
+                if (shape != null && shape.InGround)
+                    report.Notes.Add($"The entrance goes down at {cave.MouthAngle:0} degrees, too steep to walk, so the walk is checked from its foot.");
                 var floor = CaveFloor.Build(field, p => !field.Ours(p));   // the land and the portal are not the cave's floor
                 var water = CaveWater.Plan(cave, floor, shape, out var problem);
                 if (water != null)
@@ -295,8 +297,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     // Over a shaft the cell goes if the air comes within SHAFT_HOLE_REACH of any part of it, its corners too: the
                     // terrain's stepped edge then lies over the flat of the land's skin, past where the skin rounds over into the
                     // shaft, and never reaches out over the drop.
-                    var spots = shape.Shafted ? SHAFT_SPOTS : MIDDLE_SPOT;
-                    var reach = shape.Shafted ? SHAFT_HOLE_REACH : 0f;
+                    var spots = shape.InGround ? SHAFT_SPOTS : MIDDLE_SPOT;
+                    var reach = shape.InGround ? SHAFT_HOLE_REACH : 0f;
                     var cut = false;
                     for (var y = low; y <= high && !cut; y += HOLE_STEP)
                         foreach (var spot in spots)

@@ -37,32 +37,6 @@ namespace Game.Editor.WorldEditorV2.Data
         public float Height;
     }
 
-    /// <summary>
-    /// The open shaft under a mouth that is a hole in the ground: a column of open air with a flat floor, its middle moving by
-    /// <see cref="Lean"/> for each metre down, so it leans into the hill. The entrance passage spirals down its walls as a ledge.
-    /// </summary>
-    [Serializable]
-    internal sealed class CaveShaft
-    {
-        /// <summary>The shaft's middle at the level of the mouth's floor.</summary>
-        public Vector3 Top;
-        /// <summary>Metres from its middle to its walls; 0 for no shaft.</summary>
-        public float Radius;
-        /// <summary>Metres from <see cref="Top"/> down to its floor.</summary>
-        public float Depth;
-        /// <summary>How far its middle moves, seen from above, for each metre down (y is 0); zero for a shaft straight down.</summary>
-        public Vector3 Lean;
-        /// <summary>The entrance passage as it was before it became the ramp, so a gentler angle can give it back.</summary>
-        public List<CaveSection> WalkIn = new();
-
-        /// <summary>Metres its open air stands over Top, so it comes up through the ground however the ground slopes there.</summary>
-        internal const float OVER = 12f;
-
-        internal bool Any => Radius > 0f;
-        /// <summary>The shaft's middle at a height.</summary>
-        internal Vector3 Middle(float y) => new Vector3(Top.x + Lean.x * (Top.y - y), y, Top.z + Lean.z * (Top.y - y));
-    }
-
     /// <summary>A way through the rock: sections in order, the cave's shape swept from one to the next.</summary>
     [Serializable]
     internal sealed class CavePassage
@@ -108,13 +82,14 @@ namespace Game.Editor.WorldEditorV2.Data
         /// </summary>
         public float MouthCrag = 8f;
         /// <summary>
-        /// 0..90: how steeply the entrance goes down from the mouth, in degrees. Up to <see cref="CaveDocument.WALK_ANGLE"/> the
-        /// entrance passage goes down at that slope (0 walks straight in, for a hillside); steeper, the mouth is a hole in the
-        /// ground over a <see cref="Shaft"/> that leans into the hill by the angle (straight down at 90). Set with CaveLayout.Pitch.
+        /// <see cref="CaveDocument.LEAST_ANGLE"/>..90: how steeply the entrance goes down, in degrees. The entrance passage runs
+        /// straight from the mouth at this angle down to the cave's level, and the rest of the cave sits where it ends: at 90 it is
+        /// a straight drop into the first chamber. Up to <see cref="CaveDocument.WALK_ANGLE"/> the mouth is walked into through
+        /// the land's face; steeper, it is a hole in the ground. Set with CaveLayout.Pitch.
         /// </summary>
         public float MouthAngle = CaveDocument.MOUTH_ANGLE;
-        /// <summary>The shaft under a steep mouth; its Radius is 0 when the entrance is walked into.</summary>
-        public CaveShaft Shaft = new();
+        /// <summary>The level way out of the mouth, kept for an entrance that drops straight down and so has no way of its own.</summary>
+        public Vector3 MouthOutward;
         /// <summary>The surface road the cave handed its path to at the mouth, or 0 for none yet.</summary>
         public int HandoffRoad;
         /// <summary>The surface river the cave handed its stream to at the mouth, or 0 for none yet.</summary>
@@ -133,7 +108,8 @@ namespace Game.Editor.WorldEditorV2.Data
             mouth = sections[sections.Count - 1];
             var way = mouth.Floor - sections[sections.Count - 2].Floor;
             way.y = 0f;
-            if (way.sqrMagnitude > 1e-4f) outward = way.normalized;
+            if (way.sqrMagnitude > 0.25f) outward = way.normalized;
+            else if (MouthOutward.sqrMagnitude > 1e-4f) outward = MouthOutward.normalized;   // a drop: it heads no way of its own
             return true;
         }
 
@@ -163,15 +139,6 @@ namespace Game.Editor.WorldEditorV2.Data
                     var reach = Mathf.Max(section.Width, section.Height);
                     Grow(section.Floor - new Vector3(reach, 0f, reach), section.Floor + new Vector3(reach, section.Height, reach));
                 }
-            if (Shaft.Any)
-            {
-                var reach = Shaft.Radius * 1.2f;
-                foreach (var y in new[] { Shaft.Top.y - Shaft.Depth, Shaft.Top.y + CaveShaft.OVER })
-                {
-                    var middle = Shaft.Middle(y);
-                    Grow(middle - new Vector3(reach, 0f, reach), middle + new Vector3(reach, 0f, reach));
-                }
-            }
             bounds.Expand(2f * (Roughness + 2f));
             return bounds;
         }
@@ -196,8 +163,10 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float ROUGHNESS = 1.8f;
         /// <summary>The tallest crag a mouth may raise out of the land, in metres.</summary>
         internal const float MOST_CRAG = 14f;
-        /// <summary>The steepest entrance, in degrees, that is still a passage walked down from the mouth; steeper is a shaft.</summary>
+        /// <summary>The steepest entrance, in degrees, whose mouth is walked into through the land's face; steeper is a hole in the ground.</summary>
         internal const float WALK_ANGLE = 25f;
+        /// <summary>The gentlest entrance, in degrees: gentler, the straight way down would run on for hundreds of metres.</summary>
+        internal const float LEAST_ANGLE = 10f;
         /// <summary>A new cave's entrance angle, in degrees.</summary>
         internal const float MOUTH_ANGLE = 20f;
         /// <summary>Stands for the mouth in <see cref="Cave.StreamFrom"/> and <see cref="Cave.StreamTo"/>.</summary>
@@ -240,7 +209,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (j == 0) continue;
                     var step = section.Floor - sections[j - 1].Floor;
                     var run = new Vector2(step.x, step.z).magnitude;
-                    if (Mathf.Abs(step.y) > MAX_GRADE * Mathf.Max(run, 0.5f))
+                    if (i != cave.Entrance && Mathf.Abs(step.y) > MAX_GRADE * Mathf.Max(run, 0.5f))   // the entrance goes down at the cave's angle
                         problems.Add($"Passage {i + 1} climbs too steeply before section {j + 1} ({Mathf.Abs(step.y) / Mathf.Max(run, 0.5f) * 100f:0}%, at most {MAX_GRADE * 100f:0}%).");
                 }
             }

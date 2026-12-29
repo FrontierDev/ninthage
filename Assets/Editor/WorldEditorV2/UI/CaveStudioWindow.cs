@@ -236,7 +236,7 @@ namespace Game.Editor.WorldEditorV2.UI
                     CaveLayout.Turn(Open, Mathf.DeltaAngle(now, value));
                     Changed();
                 }));
-            _syncs.Add(LocalTerrainUI.Slider(panel, "Entrance angle", $"How steeply the entrance goes down from the mouth, in degrees. 0 walks straight in, for a hillside; up to {CaveDocument.WALK_ANGLE:0} the entrance is a passage walked down. Steeper, the mouth is a hole in the ground over a shaft leaning into the hill by this angle (90 is straight down), with a ledge spiralling down its walls so the cave can still be walked.", 0f, 90f, CaveDocument.MOUTH_ANGLE,
+            _syncs.Add(LocalTerrainUI.Slider(panel, "Entrance angle", $"How steeply the entrance goes down, in degrees: a straight way from the mouth at this angle down to the first chamber's level, the rest of the cave moving to meet it. 90 is a straight drop into the first chamber. Up to {CaveDocument.WALK_ANGLE:0} the mouth is walked into through the land's face; steeper, it is a hole in the ground.", CaveDocument.LEAST_ANGLE, 90f, CaveDocument.MOUTH_ANGLE,
                 () => Open?.MouthAngle ?? CaveDocument.MOUTH_ANGLE, value =>
                 {
                     if (Open == null || Mathf.Abs(Open.MouthAngle - value) < 0.05f) return;

@@ -12,8 +12,8 @@ namespace Game.Editor.WorldEditorV2.Data
     /// the tiles' smooth field before the export's detail is run over them again, so the cut and the crag are eroded, painted and
     /// given cliff meshes like any other ground. Only the portal, a slab of rock standing out from the face with the opening through
     /// it and a brow over it, is the cave's own shell, because a heightmap cannot hold an opening in a wall.
-    /// A steep mouth (<see cref="Shafted"/>) is a hole in the ground instead: the cave's shaft comes up through the land, which the
-    /// terrain's holes and the land's skin round them can show as they are, so it has no approach, no crag and no portal.
+    /// A steep mouth (<see cref="InGround"/>) is a hole in the ground instead: the straight entrance comes up through the land,
+    /// which the terrain's holes and the land's skin round them can show as they are, so it has no approach, no crag and no portal.
     /// </summary>
     internal sealed class CaveMouth
     {
@@ -43,8 +43,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float PORTAL_NOISE = 0.4f;  // metres its rock is pushed in and out; less than JAMB - 1, so the land's step never shows in front
         private const float TIER = 2.2f;          // metres between the beds of the portal's rock
         private const float HOLD_EDGE = 1.5f;     // metres over which the floor's hold fades at its edges
-        private const float RIM = 16f;            // metres round a shaft's walls that its mouth may open the land, ramp and all
-        private const float INSIDE_DEPTH = 2f;    // metres under the ground the ramp's floor is where the walk is checked from
+        private const float RIM = 6f;             // metres more round a hole's entrance that its mouth may open the land
 
         /// <summary>The approach's sections, from the lip in to the face, about every metre.</summary>
         internal readonly List<CaveSection> Approach = new();
@@ -54,8 +53,8 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>How high the crag stands over the ground at the face: 0 for none.</summary>
         internal float Crag;
         /// <summary>Whether the mouth is a hole in the ground over the cave's shaft, not an opening walked into.</summary>
-        internal bool Shafted;
-        private CaveShaft _shaft;
+        internal bool InGround;
+        private readonly List<Vector3> _way = new();   // over a hole: the entrance's line where it comes near the ground
         private Vector3 _inside;
         private float _holdReach;
         private float _lean;
@@ -73,7 +72,7 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>Where the node handed to the land outside goes: on the floor just outside the portal.</summary>
         internal Vector3 Outside => Face + Outward * JAMB;
         /// <summary>A place on the cave's own floor just inside the portal, where a stream or path leaves the cave.</summary>
-        internal Vector3 Inside => Shafted ? _inside : Face - Outward * 2f;
+        internal Vector3 Inside => InGround ? _inside : Face - Outward * 2f;
         /// <summary>The highest the land under the portal is left, world Y: LINTEL and a metre over the opening.</summary>
         internal float PortalTop => _portalTop;
         private CaveSection Opening => Approach[Approach.Count - 1];
@@ -87,7 +86,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             if (ground == null || !cave.Mouth(out var mouth, out var outward)) return null;
             if (!ground(mouth.Floor.x, mouth.Floor.z, out _)) return null;
-            if (cave.Shaft.Any) return Shaft(cave, mouth, outward, ground);
+            if (cave.MouthAngle > CaveDocument.WALK_ANGLE) return Hole(cave, mouth, outward, ground);
             var sections = cave.Passages[cave.Entrance].Sections;
             var crag = Mathf.Clamp(cave.MouthCrag, 0f, CaveDocument.MOST_CRAG);
             var found = new CaveMouth
@@ -152,25 +151,44 @@ namespace Game.Editor.WorldEditorV2.Data
             return found;
         }
 
-        // A shaft's mouth: the region round the shaft's top where the land may open, the ground held round the hole, and the
-        // place down the ramp the walk is checked from.
-        private static CaveMouth Shaft(Cave cave, CaveSection mouth, Vector3 outward, GroundAt ground)
+        // A mouth that is a hole in the ground: the region round the entrance's line where it comes near the ground, the ground
+        // held round it, and the walk checked from the entrance's foot, since a steep way down is no floor to walk.
+        private static CaveMouth Hole(Cave cave, CaveSection mouth, Vector3 outward, GroundAt ground)
         {
-            var shaft = cave.Shaft;
-            var found = new CaveMouth { Lip = mouth.Floor, Outward = outward, Shafted = true, _shaft = shaft, _inside = mouth.Floor - outward * 2f };
-            found.Approach.Add(mouth);
             var sections = cave.Passages[cave.Entrance].Sections;
+            var found = new CaveMouth { Lip = mouth.Floor, Outward = outward, InGround = true, _inside = sections[0].Floor };
+            found.Approach.Add(mouth);
             for (var i = sections.Count - 1; i >= 0; i--)
-                if (ground(sections[i].Floor.x, sections[i].Floor.z, out var height) && height - sections[i].Floor.y >= INSIDE_DEPTH)
-                {
-                    found._inside = sections[i].Floor;
-                    break;
-                }
-            found._holdReach = shaft.Radius * 1.2f + mouth.Width + SKIRT + 1f;
-            var reach = shaft.Radius * 1.2f + RIM;
-            Vector3 low = shaft.Middle(shaft.Top.y - shaft.Depth), high = shaft.Middle(shaft.Top.y + CaveShaft.OVER);
-            found._region = Rect.MinMaxRect(Mathf.Min(low.x, high.x) - reach, Mathf.Min(low.z, high.z) - reach, Mathf.Max(low.x, high.x) + reach, Mathf.Max(low.z, high.z) + reach);
+            {
+                found._way.Add(sections[i].Floor);
+                if (ground(sections[i].Floor.x, sections[i].Floor.z, out var height) && height - sections[i].Floor.y > 2f * sections[i].Height + RIM) break;
+            }
+            found._holdReach = mouth.Width * 0.5f + mouth.Height + SKIRT + 1f;
+            var low = new Vector2(float.MaxValue, float.MaxValue);
+            var high = new Vector2(float.MinValue, float.MinValue);
+            foreach (var point in found._way)
+            {
+                low = Vector2.Min(low, new Vector2(point.x, point.z));
+                high = Vector2.Max(high, new Vector2(point.x, point.z));
+            }
+            var reach = mouth.Width + mouth.Height + RIM;
+            found._region = Rect.MinMaxRect(low.x - reach, low.y - reach, high.x + reach, high.y + reach);
             return found;
+        }
+
+        // How far a place is from the entrance's line near the ground, seen from above.
+        private float FromWay(float x, float z)
+        {
+            var p = new Vector2(x, z);
+            var best = float.MaxValue;
+            for (var i = 0; i < _way.Count; i++)
+            {
+                var a = new Vector2(_way[i].x, _way[i].z);
+                var ab = new Vector2(_way[Mathf.Min(i + 1, _way.Count - 1)].x, _way[Mathf.Min(i + 1, _way.Count - 1)].z) - a;
+                var t = ab.sqrMagnitude > 1e-6f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude) : 0f;
+                best = Mathf.Min(best, (p - (a + ab * t)).magnitude);
+            }
+            return best;
         }
 
         internal bool InRegion(Vector3 place) => _region.Contains(new Vector2(place.x, place.z));
@@ -178,7 +196,7 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>The box the portal stands in, with room round it.</summary>
         internal Bounds PortalBounds()
         {
-            if (Shafted) return new Bounds(Lip, Vector3.zero);
+            if (InGround) return new Bounds(Lip, Vector3.zero);
             var opening = Opening;
             var side = new Vector3(-Outward.z, 0f, Outward.x) * (opening.Width * 0.5f + PORTAL_SIDE + SKIRT + 1f);
             var bounds = new Bounds(opening.Floor, Vector3.zero);
@@ -206,13 +224,11 @@ namespace Game.Editor.WorldEditorV2.Data
             hold = 0f;
             var place = new Vector3(x, 0f, z);
             if (!InRegion(place)) return before;
-            if (Shafted)
+            if (InGround)
             {
                 // The land stays as it was, and the detail pass is held off the hole and the skirt round it, so the terrain
                 // stays where the cave's skin under its edges lies.
-                var middle = _shaft.Middle(before);
-                var from = new Vector2(x - middle.x, z - middle.z).magnitude;
-                hold = Mathf.Clamp01((_holdReach - from) / HOLD_EDGE);
+                hold = Mathf.Clamp01((_holdReach - FromWay(x, z)) / HOLD_EDGE);
                 return before;
             }
             Nearest(place, out var aside, out var floor, out var width);
@@ -272,7 +288,7 @@ namespace Game.Editor.WorldEditorV2.Data
         /// </summary>
         internal float Portal(Vector3 place)
         {
-            if (Shafted) return CaveField.ROCK;
+            if (InGround) return CaveField.ROCK;
             var opening = Opening;
             var fromFace = Along(place) - _faceAlong;
             var across = Mathf.Abs(Across(place));
@@ -289,14 +305,14 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>Whether a place lies under the portal, seen from above.</summary>
         internal bool UnderPortal(float x, float z)
         {
-            if (Shafted) return false;
+            if (InGround) return false;
             var place = new Vector3(x, 0f, z);
             var fromFace = Along(place) - _faceAlong;
             return fromFace >= -BROW && fromFace <= PORTAL_DEPTH && Mathf.Abs(Across(place)) <= Opening.Width * 0.5f + PORTAL_SIDE;
         }
 
         /// <summary>Whether a place lies out in front of the portal, where nothing of the cave reaches: the approach is the land's.</summary>
-        internal bool InFront(Vector3 place) => !Shafted && Along(place) - _faceAlong < -(BROW + 0.5f);
+        internal bool InFront(Vector3 place) => !InGround && Along(place) - _faceAlong < -(BROW + 0.5f);
 
         // Noise in beds, -1 to 1: each bed of rock, TIER metres thick, stands out or is set back by its own amount, as bedded,
         // jointed stone does, with smaller bumps over it.

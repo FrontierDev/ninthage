@@ -20,7 +20,6 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float JOIN = 1f;            // metres more, for the rounded creases where pieces meet
         private const float SAMPLE = 3f;          // metres between the ground samples over a chamber
         private const float TIE = 0.3f;           // metres a passage's end may come to differ from what it opens into
-        private const float RAMP_SLACK = 0.5f;    // metres a section of the ramp down a shaft may lie off the ramp's round
         private const int ROUNDS = 3000;          // the most rounds; each lowers something or the work is done
 
         // One chamber or section: how high its floor is, how high it may stay, and what holds it up.
@@ -81,19 +80,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 var sections = cave.Passages[cave.Entrance].Sections;
                 var mouth = first[cave.Entrance] + sections.Count - 1;
                 pieces[mouth].Fixed = true;
-                // The ramp down a shaft's walls stays where it is: it comes up to the ground on purpose, and the shaft is built round
-                // it. It is the sections from the mouth in that keep the mouth's distance from the shaft's middle.
-                if (cave.Shaft.Any)
-                {
-                    float Ring(Vector3 floor)
-                    {
-                        var middle = cave.Shaft.Middle(floor.y);
-                        return new Vector2(floor.x - middle.x, floor.z - middle.z).magnitude;
-                    }
-                    var ring = Ring(sections[sections.Count - 1].Floor);
-                    for (var j = sections.Count - 1; j >= 0 && Mathf.Abs(Ring(sections[j].Floor) - ring) < RAMP_SLACK; j--)
-                        pieces[first[cave.Entrance] + j].Fixed = true;
-                }
+                // The entrance runs straight from the mouth at the cave's angle: it stays as it is.
+                for (var j = 0; j < sections.Count; j++) pieces[first[cave.Entrance] + j].Fixed = true;
                 // From the mouth in, until the first section that is deep enough, it is near the ground on purpose.
                 for (var i = mouth; i >= first[cave.Entrance] && pieces[i].Y > pieces[i].Most + 0.01f; i--) pieces[i].Mouth = true;
             }
