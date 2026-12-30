@@ -832,10 +832,20 @@ namespace Game.Editor.WorldEditorV2.Data
             else if (hewn != null)
                 for (var i = 0; i < wet.Length; i++) wet[i] |= hewn[i];
             wet = CaveHoles.Bare(wet, side, originX - E, originZ - E);   // no cliff mesh round a cave's holes
+            // The cells cave mouths cut: the cliff mesh leaves out exactly those, so it ends where the terrain does.
+            var caveSolid = new bool[HEIGHTMAP_RESOLUTION - 1, HEIGHTMAP_RESOLUTION - 1];
+            for (var k = 0; k < HEIGHTMAP_RESOLUTION - 1; k++)
+                for (var j = 0; j < HEIGHTMAP_RESOLUTION - 1; j++)
+                    caveSolid[k, j] = true;
+            CaveHoles.Cut(caveSolid, originX, originZ);
+            var caveCut = new bool[HEIGHTMAP_RESOLUTION - 1, HEIGHTMAP_RESOLUTION - 1];
+            for (var k = 0; k < HEIGHTMAP_RESOLUTION - 1; k++)
+                for (var j = 0; j < HEIGHTMAP_RESOLUTION - 1; j++)
+                    caveCut[k, j] = !caveSolid[k, j];
             var solid = new bool[HEIGHTMAP_RESOLUTION - 1, HEIGHTMAP_RESOLUTION - 1];
             TerrainTileCliffs.Build(field, wet, side, E, originX, originZ,
                 data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), data.size.y,
-                cliffs, mesh, collision, solid, CaveHoles.Opening(originX, originZ));   // and none in a cave mouth's opening through a face
+                cliffs, mesh, collision, solid, caveCut, CaveHoles.Opening(originX, originZ));
             CaveHoles.Cut(solid, originX, originZ);   // cave mouths (CaveBake) cut the terrain as well
             data.SetHoles(0, 0, solid);
             EditorUtility.SetDirty(mesh);

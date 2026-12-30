@@ -230,6 +230,17 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        /// <summary>The height of the highest roof of a mouth's opening: the terrain over it is never filled in as part of its cut.</summary>
+        internal float OpeningTop
+        {
+            get
+            {
+                var top = float.MinValue;
+                foreach (var section in _air.Sections) top = Mathf.Max(top, section.Floor.y + section.Height);
+                return top;
+            }
+        }
+
         internal float Air(Vector3 place) => _air.Sections.Count > 1 ? CaveShape.Passage(_air, place) : CaveField.ROCK;
 
         // How far a place is from the way out's line near the ground, seen from above.

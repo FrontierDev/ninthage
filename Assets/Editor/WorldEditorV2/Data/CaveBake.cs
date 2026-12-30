@@ -332,7 +332,17 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var z = 0; z < depth; z++)
                     for (var x = 0; x < width; x++)
                         cut[x, z] = shape.InGround ? Opened(field, land, x0 + x, z0 + z) : Through(field, land, x0 + x, z0 + z);
-                cut = Filled(shape.InGround ? Grown(cut) : cut);   // through a face, a cell grown is a strip metres down it
+                if (shape.InGround) cut = Filled(Grown(cut));
+                else
+                {
+                    // Through a face a cell grown is a strip metres down it, and a cell the cut encloses in plan may lie far up the
+                    // face over the opening: only those reaching down into the opening are filled in.
+                    var filled = Filled(cut);
+                    var top = shape.OpeningTop;
+                    for (var z = 0; z < depth; z++)
+                        for (var x = 0; x < width; x++)
+                            if (filled[x, z] && !cut[x, z] && Lowest(land, x0 + x, z0 + z) <= top) cut[x, z] = true;
+                }
                 for (var z = 0; z < depth; z++)
                     for (var x = 0; x < width; x++)
                         if (cut[x, z]) cells.Add(new Vector2Int(x0 + x, z0 + z));
@@ -384,6 +394,16 @@ namespace Game.Editor.WorldEditorV2.Data
                             if (x + dx >= 0 && z + dz >= 0 && x + dx < width && z + dz < depth) grown[x + dx, z + dz] = true;
                 }
             return grown;
+        }
+
+        // The lowest corner of a terrain cell.
+        private static float Lowest(GroundAt land, int x, int z)
+        {
+            var lowest = float.MaxValue;
+            for (var dz = 0; dz <= 1; dz++)
+                for (var dx = 0; dx <= 1; dx++)
+                    if (land(x + dx, z + dz, out var height)) lowest = Mathf.Min(lowest, height);
+            return lowest;
         }
 
         // Any cells the cut encloses are cut too, so no island of terrain is left in an opening.
