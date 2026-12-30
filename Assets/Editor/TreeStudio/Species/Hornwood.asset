@@ -37,7 +37,7 @@ MonoBehaviour:
     CrownRadius: 6.845894
     TrunkRadius: 0.66006774
     TrunkFraction: 0.4278542
-    ClumpSize: 1.47
+    ClumpSize: 2.03
     Density: 1
     RootCount: 7
     RootReach: 9.16

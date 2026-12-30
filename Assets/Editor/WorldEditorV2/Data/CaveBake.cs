@@ -39,10 +39,15 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float HOLE_DEPTH = 0.3f;          // metres under the ground the cave's air must reach for the terrain to be cut
         private static readonly Vector2[] HOLE_SPOTS = { new(0.5f, 0.5f), new(0f, 0f), new(1f, 0f), new(0f, 1f), new(1f, 1f) };   // where a cell over a hole is looked at
         private const float HOLE_STEP = 0.5f;           // metres between the heights a cell is looked at
-        private const float COLLAR_SLACK = 3f;          // metres past a collar's edge its skin is kept, under the land, so its edge never shows
-                                                        // and a cut cell reaching past the collar up a face is still closed
-        private const float COLLAR_INSIDE = 1f;         // metres inside a collar's edge the middle of every cell cut through a face must lie
-        private static readonly Vector2[] THROUGH_SPOTS = { new(0.5f, 0.5f), new(0.15f, 0.15f), new(0.85f, 0.15f), new(0.15f, 0.85f), new(0.85f, 0.85f) };   // the columns a cell at a walked-in mouth is looked down
+        private const float COLLAR_SLACK = 3f;          // metres past a collar's edge its skin is kept, under the land, so its edge never shows;
+                                                        // past that, the skirt still closes any cut cell, however far up a face it reaches
+        private static readonly Vector2[] THROUGH_SPOTS =                                                                    // the columns a cell at a walked-in mouth is looked down
+        {
+            new(0.5f, 0.5f), new(0f, 0f), new(0.5f, 0f), new(1f, 0f), new(0f, 0.5f), new(1f, 0.5f), new(0f, 1f), new(0.5f, 1f), new(1f, 1f),
+            new(0.25f, 0.25f), new(0.75f, 0.25f), new(0.25f, 0.75f), new(0.75f, 0.75f)
+        };
+        private const float THROUGH_REACH = 1f;         // metres: at a walked-in mouth a cell is cut where the land comes this near the cave's air;
+                                                        // the collar (CaveMouth.Collar) covers the cut's edge, so a wide cut never shows
         private const float WATER_OURS = 1.5f;          // metres from the water's edge within which the shell is the cave's own, however cut
 
         /// <summary>What a bake did and found.</summary>
@@ -171,7 +176,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (field.Ours(middle)) return true;                                                    // the cave's walls, roofs and floors
                     if (!land(middle.x, middle.z, out _)) return false;                                       // the land's own skin: the terrain is there
                     var mouth = mouths?.At(middle.x, middle.z);
-                    if (mouth != null && !mouth.InGround) return mouth.Air(middle) < mouth.Collar + COLLAR_SLACK;  // the collar round an opening through a face
+                    if (mouth != null && !mouth.InGround && mouth.Air(middle) < mouth.Collar + COLLAR_SLACK) return true;  // the collar round an opening through a face
                     return skirt.Contains(new Vector2Int(Mathf.FloorToInt(middle.x), Mathf.FloorToInt(middle.z)));   // the skirt under the holes' edges
                 }
                 // The land's skin over the cuts and round them is painted like the land, as a cliff shell is; the cave's own
@@ -347,13 +352,6 @@ namespace Game.Editor.WorldEditorV2.Data
                     for (var z = 0; z < depth; z++)
                         for (var x = 0; x < width; x++)
                             if (filled[x, z] && !cut[x, z] && Lowest(land, x0 + x, z0 + z) <= top) cut[x, z] = true;
-                    // Every cut cell has its middle inside the collar, which covers its edge. On a face a cell is a strip metres tall
-                    // and may reach past the collar: the cave's skin is kept COLLAR_SLACK past it, under the land, so the cut is
-                    // never open to the sky.
-                    for (var z = 0; z < depth; z++)
-                        for (var x = 0; x < width; x++)
-                            if (cut[x, z] && land(x0 + x + 0.5f, z0 + z + 0.5f, out var middle)
-                                && shape.Air(new Vector3(x0 + x + 0.5f, middle, z0 + z + 0.5f)) > shape.Collar - COLLAR_INSIDE) cut[x, z] = false;
                 }
                 for (var z = 0; z < depth; z++)
                     for (var x = 0; x < width; x++)
@@ -376,8 +374,9 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // At a walked-in mouth: whether the cave's air comes through the land in the cell. On a steep face a cell of terrain spans
-        // metres of height, so each of five columns through it is looked down, from the cell's highest corner to under its lowest:
-        // the cell is cut where the cave's air lies under the land's surface in any of them.
+        // metres of height, so thirteen columns through it (corners, edge middles and inner points) are looked down, from the
+        // land's surface there to under the cell's lowest corner: the cell is cut where the land, or anything under it, comes within
+        // THROUGH_REACH of the cave's air in any of them. The surface itself is looked at too, so land that grazes the rim is cut.
         private static bool Through(CaveField field, GroundAt land, int x, int z)
         {
             if (!land(x, z, out var a) || !land(x + 1, z, out var b) || !land(x, z + 1, out var c) || !land(x + 1, z + 1, out var d)) return false;
@@ -386,8 +385,10 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 float px = x + spot.x, pz = z + spot.y;
                 if (!land(px, pz, out var surface)) continue;
-                for (var y = low; y <= Mathf.Min(high, surface - HOLE_DEPTH); y += HOLE_STEP)
-                    if (field.OpenAt(new Vector3(px, y, pz)) < 0f) return true;
+                var top = Mathf.Min(high, surface);
+                for (var y = low; y < top; y += HOLE_STEP)
+                    if (field.OpenAt(new Vector3(px, y, pz)) < THROUGH_REACH) return true;
+                if (field.OpenAt(new Vector3(px, top, pz)) < THROUGH_REACH) return true;
             }
             return false;
         }
