@@ -105,6 +105,12 @@ namespace Game.Editor.WorldEditorV2.Data
                                                         // touched, and on a steep face each one stood metres tall: the sawtooth.
         private const float EMERGE_RAGGED = 0.2f;       // metres of noise on the tuck, so the line where rock leaves the ground wanders
         private const float EMERGE_NOISE_METRES = 1.5f; // size of that noise
+        private const float CALM = 4f;                  // metres from a cave mouth's opening over which the buttresses come back,
+                                                        // so the rock round a mouth lies at the standoff, close over the land
+        private const float FLOOR_CLEAR = 1f;           // metres under a cave mouth's floor its opening leaves out too, so no
+                                                        // rock pokes up through the threshold where the land is uneven
+        private const float REVEAL = 1.5f;              // metres the mesh's edge round a cave mouth's opening turns in towards
+                                                        // the hill, closing the standoff between it and the cave's own walls
 
         /// <summary>
         /// Builds the cliff meshes for one tile. field is the side x side detailed field (world metres), with tile sample
@@ -113,10 +119,12 @@ namespace Game.Editor.WorldEditorV2.Data
         /// size Y; the meshes take their heights from them. mesh (1 m, or 0.5 m when Fine; normals, skirts, LODs) and collision
         /// (1 m, only when Fine) are cleared and filled in the terrain object's local space. solid, a CELLS x CELLS array
         /// (row = Z) for the terrain's holes, is filled: false only where the terrain is cut away under the mesh. Returns
-        /// false, with both meshes empty and the whole terrain solid, when the tile has no cliff cells.
+        /// false, with both meshes empty and the whole terrain solid, when the tile has no cliff cells. opening, when given, is
+        /// the distance at a world place to the open air of the cave mouths walked in through a face (below 0 in it, CaveHoles.Opening):
+        /// the mesh is left out there, its edge turns in towards the hill, and its buttresses calm down round it.
         /// </summary>
         internal static bool Build(float[] field, bool[] wet, int side, int margin, int originX, int originZ, float[,] rendered,
-            float heightRange, in CliffMeshSettings s, Mesh mesh, Mesh collision, bool[,] solid)
+            float heightRange, in CliffMeshSettings s, Mesh mesh, Mesh collision, bool[,] solid, Func<Vector3, float> opening = null)
         {
             mesh.Clear();
             collision.Clear();
@@ -190,7 +198,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 var c = (vk + 1) * (GRID + 2) + vj + 1;
                 if (!cached[c])
                 {
-                    cache[c] = Pushed(field, side, margin, originX, originZ, covered, downX, downZ, vj, vk, settings);
+                    cache[c] = Pushed(field, side, margin, originX, originZ, covered, downX, downZ, vj, vk, settings, opening);
                     cached[c] = true;
                 }
                 return cache[c];
@@ -198,17 +206,18 @@ namespace Game.Editor.WorldEditorV2.Data
 
             // 4. The render mesh with normals and skirts; with Fine, also a 1 m collision mesh (otherwise collision stays
             // empty and the 1 m render mesh collides, its skirts hidden inside the terrain).
-            Surface(mesh, covered, rendered, heightRange, originX, originZ, At, s.Fine ? 1 : SUB, true);
+            Surface(mesh, covered, rendered, heightRange, originX, originZ, At, s.Fine ? 1 : SUB, true, opening);
             MeshLodUtility.GenerateMeshLods(mesh, -1);
-            if (s.Fine) Surface(collision, covered, rendered, heightRange, originX, originZ, At, SUB, false);
+            if (s.Fine) Surface(collision, covered, rendered, heightRange, originX, originZ, At, SUB, false, opening);
             return true;
         }
 
         // Fills mesh from every covered tile cell on the vertex grid every step (1 = 0.5 m, SUB = 1 m): positions pushed out
         // horizontally but with the terrain's own heights, two triangles per quad, clockwise seen from above like the
-        // terrain's. With detail, also normals from the pushed neighbours and a skirt along every region edge.
+        // terrain's. With detail, also normals from the pushed neighbours and a skirt along every region edge. Quads in a cave
+        // mouth's opening are left out, and with detail the edge round them turns in towards the hill (AddReveal).
         private static void Surface(Mesh mesh, bool[] covered, float[,] rendered, float heightRange,
-            int originX, int originZ, Func<int, int, Vector3> at, int step, bool detail)
+            int originX, int originZ, Func<int, int, Vector3> at, int step, bool detail, Func<Vector3, float> opening)
         {
             var size = (GRID - 1) / step + 1;
             var quads = SUB / step;
@@ -236,6 +245,11 @@ namespace Game.Editor.WorldEditorV2.Data
                         }
                 }
 
+            // The quads in a cave mouth's opening, judged at their middles in world space.
+            var origin = new Vector3(originX, 0f, originZ);
+            var open = opening != null ? new bool[(size - 1) * (size - 1)] : null;
+            var kept = opening != null ? new bool[(size - 1) * (size - 1)] : null;
+            bool Open(int gj, int gk) => open != null && gj >= 0 && gk >= 0 && gj < size - 1 && gk < size - 1 && open[gk * (size - 1) + gj];
             var triangles = new List<int>();
             for (var ck = 0; ck < CELLS; ck++)
                 for (var cj = 0; cj < CELLS; cj++)
@@ -247,6 +261,13 @@ namespace Game.Editor.WorldEditorV2.Data
                             int gj = cj * quads + a, gk = ck * quads + b;
                             int v00 = index[gk * size + gj], v10 = index[gk * size + gj + 1];
                             int v01 = index[(gk + 1) * size + gj], v11 = index[(gk + 1) * size + gj + 1];
+                            var middle = (vertices[v00] + vertices[v10] + vertices[v01] + vertices[v11]) * 0.25f + origin;
+                            if (open != null && (opening(middle) < 0f || opening(middle + Vector3.up * FLOOR_CLEAR) < 0f))
+                            {
+                                open[gk * (size - 1) + gj] = true;
+                                continue;
+                            }
+                            if (kept != null) kept[gk * (size - 1) + gj] = true;
                             triangles.Add(v00); triangles.Add(v01); triangles.Add(v11);
                             triangles.Add(v00); triangles.Add(v11); triangles.Add(v10);
                         }
@@ -262,6 +283,19 @@ namespace Game.Editor.WorldEditorV2.Data
                         if (!covered[hk * SPAN + hj + 1]) AddSkirt(vertices, normals, triangles, bases, index, size, (cj + 1) * quads, ck * quads, 0, 1, quads, Vector3.right);
                         if (!covered[(hk - 1) * SPAN + hj]) AddSkirt(vertices, normals, triangles, bases, index, size, cj * quads, ck * quads, 1, 0, quads, Vector3.back);
                         if (!covered[(hk + 1) * SPAN + hj]) AddSkirt(vertices, normals, triangles, bases, index, size, cj * quads, (ck + 1) * quads, 1, 0, quads, Vector3.forward);
+                    }
+
+            // The edge round a cave mouth's opening: every side of a kept quad that borders a left-out one.
+            if (detail && open != null)
+                for (var gk = 0; gk < size - 1; gk++)
+                    for (var gj = 0; gj < size - 1; gj++)
+                    {
+                        if (!kept[gk * (size - 1) + gj]) continue;
+                        int v00 = index[gk * size + gj], v10 = index[gk * size + gj + 1], v01 = index[(gk + 1) * size + gj], v11 = index[(gk + 1) * size + gj + 1];
+                        if (Open(gj - 1, gk)) AddReveal(vertices, normals, triangles, bases, v00, v01, opening, origin);
+                        if (Open(gj + 1, gk)) AddReveal(vertices, normals, triangles, bases, v10, v11, opening, origin);
+                        if (Open(gj, gk - 1)) AddReveal(vertices, normals, triangles, bases, v00, v10, opening, origin);
+                        if (Open(gj, gk + 1)) AddReveal(vertices, normals, triangles, bases, v01, v11, opening, origin);
                     }
 
             mesh.indexFormat = vertices.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
@@ -293,6 +327,34 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
+        // One side of the mesh's edge round a cave mouth's opening: two vertices REVEAL metres in from the unpushed terrain points,
+        // against the way the mesh is pushed out, and four triangles (both windings), so the rock seems to run on into the hill
+        // and no gap shows between the mesh and the cave's own walls behind it. Not where it would reach into the opening (under
+        // its floor, the land rises into the hill above the floor's level).
+        private static void AddReveal(List<Vector3> vertices, List<Vector3> normals, List<int> triangles, List<Vector3> bases, int top0, int top1,
+            Func<Vector3, float> opening, Vector3 origin)
+        {
+            Vector3 Inward(int top)
+            {
+                var out_ = vertices[top] - bases[top];
+                out_.y = 0f;
+                if (out_.sqrMagnitude < 1e-6f) out_ = new Vector3(normals[top].x, 0f, normals[top].z);
+                return out_.sqrMagnitude > 1e-6f ? -out_.normalized : Vector3.zero;
+            }
+            Vector3 low0Place = bases[top0] + Inward(top0) * REVEAL, low1Place = bases[top1] + Inward(top1) * REVEAL;
+            if (opening(low0Place + origin) < 0f || opening(low1Place + origin) < 0f) return;
+            var low0 = vertices.Count;
+            vertices.Add(low0Place);
+            normals.Add(normals[top0]);
+            vertices.Add(low1Place);
+            normals.Add(normals[top1]);
+            var low1 = low0 + 1;
+            triangles.Add(top0); triangles.Add(top1); triangles.Add(low1);
+            triangles.Add(top0); triangles.Add(low1); triangles.Add(low0);
+            triangles.Add(top0); triangles.Add(low1); triangles.Add(top1);
+            triangles.Add(top0); triangles.Add(low0); triangles.Add(low1);
+        }
+
         // Whether every cell within radius (Chebyshev) of (cj, ck) is set, or any is.
         private static bool All(bool[] cells, int span, int cj, int ck, int radius)
         {
@@ -313,7 +375,7 @@ namespace Game.Editor.WorldEditorV2.Data
         // The pushed world position of mesh vertex (vj, vk) (0.5 m grid from the tile's min corner; may lie outside the
         // tile by one step, for normals), on the detailed field's own heights.
         private static Vector3 Pushed(float[] field, int side, int margin, int originX, int originZ, bool[] covered,
-            float[] downX, float[] downZ, int vj, int vk, in CliffMeshSettings s)
+            float[] downX, float[] downZ, int vj, int vk, in CliffMeshSettings s, Func<Vector3, float> opening)
         {
             float x = originX + vj / (float)SUB, z = originZ + vk / (float)SUB;
             var y = Base(field, side, margin, vj, vk);
@@ -332,6 +394,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var large = Smooth(RELIEF_FROM, RELIEF_FULL, Noise3(x / size, y * RELIEF_SQUASH / size, z / size, 61u));
             var small = Noise3(2f * x / size, 2f * y * RELIEF_SQUASH / size, 2f * z / size, 62u);
             var shape = s.Relief * ((1f - RELIEF_SMALL_SHARE) * large + RELIEF_SMALL_SHARE * small);
+            if (opening != null) shape *= Smooth(0f, CALM, opening(new Vector3(x, y, z)));   // calm round a cave mouth
 
             // At the region edge the mesh sits inside the terrain and rises out to the standoff about 1 m in, so there is
             // no step for the sun to cast a shadow line under; the noise makes the emergence line wander.

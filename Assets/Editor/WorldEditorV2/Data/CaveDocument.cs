@@ -152,12 +152,9 @@ namespace Game.Editor.WorldEditorV2.Data
         public bool Paths = true;
         /// <summary>Metres across the worn paths.</summary>
         public float PathWidth = 2.4f;
-        /// <summary>0..0.8: how far the walls of the cut in front of a walked-in mouth lean back, in metres out for each metre up.</summary>
+        /// <summary>No longer used: walked-in mouths have no cut in front of them. Kept so older cave files still read.</summary>
         public float MouthLean = 0.35f;
-        /// <summary>
-        /// 0..<see cref="CaveDocument.MOST_CRAG"/>: the most metres a crag of the local rock may rise out of the land round a walked-in
-        /// mouth to carry the rock over the opening. 0 for none: then the approach is sunk until the ground alone is high enough.
-        /// </summary>
+        /// <summary>No longer used: walked-in mouths raise no crag. Kept so older cave files still read.</summary>
         public float MouthCrag = 8f;
         /// <summary>The surface road the cave handed its path to at the first mouth, or 0 for none yet.</summary>
         public int HandoffRoad;
@@ -227,7 +224,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float WETNESS = 0.4f;
         internal const float DEBRIS = 0.5f;         // a new cave's wetness: damp
         /// <summary>The tallest crag a mouth may raise out of the land, in metres.</summary>
-        internal const float MOST_CRAG = 14f;
+        internal const float MOST_CRAG = 14f;   // no longer used (Cave.MouthCrag)
         /// <summary>The steepest floor a player can walk, in degrees: the game's NavMesh agent's slope (ProjectSettings/NavMeshAreas).</summary>
         internal const float WALK_SLOPE = 45f;
         /// <summary>The steepest entrance, in degrees, whose mouth is walked into through the land's face; steeper is a hole in the ground.</summary>

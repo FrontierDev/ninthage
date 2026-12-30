@@ -7,15 +7,15 @@ using UnityEngine;
 namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>
-    /// The holes cave mouths cut in the terrain, and where their portals stand: one file for each baked cave, listing the 1 m
+    /// The holes cave mouths cut in the terrain, and where cliff meshes are kept off round them: one file for each baked cave, listing the 1 m
     /// terrain cells (world X and Z of the cell's corner) where the cave's open air comes up through the ground, and the terrain
-    /// samples (world X and Z) its portal covers, where no cliff mesh is built. The terrain export cuts the holes and keeps the cliff
+    /// samples (world X and Z) round them where no cliff mesh is built. The terrain export cuts the holes and keeps the cliff
     /// meshes off every time it writes a tile (TerrainChunkExport.WriteCliffs), and a bake cuts the holes at once.
     /// </summary>
     internal static class CaveHoles
     {
         internal const string FOLDER = CaveStore.FOLDER + "/Holes";
-        private const int FORMAT = 2;
+        private const int FORMAT = 3;
         private const int SIDE = TerrainChunkExport.HEIGHTMAP_RESOLUTION - 1;   // hole cells along a tile's side
 
         [Serializable]
@@ -24,7 +24,24 @@ namespace Game.Editor.WorldEditorV2.Data
             public int Format = FORMAT;
             public List<Vector2Int> Cells = new();
             public List<Vector2Int> Bare = new();
+            public List<OpeningFile> Openings = new();
         }
+
+        // The open air of a mouth walked in through a face, as its way out's sections there: the cliff meshes leave it out.
+        [Serializable]
+        private sealed class OpeningFile
+        {
+            public List<Section> Sections = new();
+        }
+
+        [Serializable]
+        private sealed class Section
+        {
+            public Vector3 Floor;
+            public float Width, Height, Round, Lean;
+        }
+
+        private const float OPENING_REACH = 8f;   // metres round an opening within which its distance is worked out; farther is "far"
 
         private static string PathOf(int id) => $"{FOLDER}/Cave_{id}.json";
 
@@ -35,6 +52,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (file == null || file.Format < 1 || file.Format > FORMAT) return new HoleFile();
             file.Cells ??= new List<Vector2Int>();
             file.Bare ??= new List<Vector2Int>();
+            file.Openings ??= new List<OpeningFile>();
             return file;
         }
 
@@ -42,14 +60,23 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static List<Vector2Int> Read(int id) => ReadFile(PathOf(id)).Cells;
 
         /// <summary>
-        /// Saves a cave's cells and the samples its portal covers, cuts the cells in the terrain tiles, and fills in again the cells
-        /// it cut before and no longer does (a tile's cliffs may cut some of those again at its next write).
+        /// Saves a cave's cells, the samples kept free of cliff meshes round its holes and the open air of its mouths walked in through
+        /// a face, cuts the cells in the terrain tiles, and fills in again the cells it cut before and no longer does (a tile's cliffs
+        /// may cut some of those again at its next write).
         /// </summary>
-        internal static void Write(int id, List<Vector2Int> cells, List<Vector2Int> bare)
+        internal static void Write(int id, List<Vector2Int> cells, List<Vector2Int> bare, IEnumerable<CavePassage> openings)
         {
             var before = new HashSet<Vector2Int>(Read(id));
+            var file = new HoleFile { Cells = cells, Bare = bare };
+            foreach (var passage in openings)
+            {
+                var opening = new OpeningFile();
+                foreach (var section in passage.Sections)
+                    opening.Sections.Add(new Section { Floor = section.Floor, Width = section.Width, Height = section.Height, Round = section.Round, Lean = section.Lean });
+                file.Openings.Add(opening);
+            }
             Directory.CreateDirectory(FOLDER);
-            File.WriteAllText(PathOf(id), JsonUtility.ToJson(new HoleFile { Cells = cells, Bare = bare }, true));
+            File.WriteAllText(PathOf(id), JsonUtility.ToJson(file, true));
             before.ExceptWith(cells);
             Set(before);
             Set(cells);
@@ -79,8 +106,8 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         /// <summary>
-        /// Marks the samples every cave's portal covers in a side x side mask of samples kept free of cliffs (row = Z), whose sample
-        /// (0, 0) is at world (originX, originZ). Returns the mask, made when wet is null and a portal reaches it.
+        /// Marks the samples kept free of cliff meshes round every cave's cuts in a side x side mask of samples kept free of cliffs (row = Z), whose sample
+        /// (0, 0) is at world (originX, originZ). Returns the mask, made when wet is null and a cave's samples reach it.
         /// </summary>
         internal static bool[] Bare(bool[] wet, int side, int originX, int originZ)
         {
@@ -94,6 +121,44 @@ namespace Game.Editor.WorldEditorV2.Data
                     wet[k * side + j] = true;
                 }
             return wet;
+        }
+
+        /// <summary>
+        /// The distance at a world place to the open air of every cave mouth walked in through a face near a tile whose corner is at
+        /// originX, originZ (below 0 in it, without the walls' noise), for the tile's cliff meshes (TerrainTileCliffs.Build); null
+        /// when no such mouth comes near it.
+        /// </summary>
+        internal static Func<Vector3, float> Opening(int originX, int originZ)
+        {
+            if (!Directory.Exists(FOLDER)) return null;
+            var near = new List<(CavePassage Passage, Bounds Bounds)>();
+            var tile = new Rect(originX - TerrainTileCliffs.REACH, originZ - TerrainTileCliffs.REACH, SIDE + 2 * TerrainTileCliffs.REACH, SIDE + 2 * TerrainTileCliffs.REACH);
+            foreach (var path in Directory.GetFiles(FOLDER, "Cave_*.json"))
+            {
+                if (!CaveStore.Owns(path)) continue;
+                foreach (var opening in ReadFile(path).Openings)
+                {
+                    if (opening.Sections == null || opening.Sections.Count < 2) continue;
+                    var passage = new CavePassage();
+                    var bounds = new Bounds(opening.Sections[0].Floor, Vector3.zero);
+                    foreach (var section in opening.Sections)
+                    {
+                        passage.Sections.Add(new CaveSection { Floor = section.Floor, Width = section.Width, Height = section.Height, Round = section.Round, Lean = section.Lean });
+                        var size = Mathf.Max(section.Width, section.Height);
+                        bounds.Encapsulate(new Bounds(section.Floor + Vector3.up * section.Height * 0.5f, Vector3.one * size));
+                    }
+                    bounds.Expand(2f * OPENING_REACH);
+                    if (tile.Overlaps(Rect.MinMaxRect(bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z))) near.Add((passage, bounds));
+                }
+            }
+            if (near.Count == 0) return null;
+            return place =>
+            {
+                var best = OPENING_REACH;
+                foreach (var (passage, bounds) in near)
+                    if (bounds.Contains(place)) best = Mathf.Min(best, CaveShape.Passage(passage, place));
+                return best;
+            };
         }
 
         // Writes the holes of every cave into the terrain tiles under the given cells, open or not: the cells are filled in, then

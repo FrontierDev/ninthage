@@ -410,16 +410,10 @@ namespace Game.Editor.WorldEditorV2.UI
             panel.Add(_chamberFields);
             _mouthFields = LocalTerrainUI.Card();
             _mouthFields.Add(LocalTerrainUI.Heading("Mouth"));
-            var mouth = new EnumField("Mouth", CaveMouthKind.Auto) { tooltip = "Auto: a hole in the ground, unless the land rises steeply into a hillside and the way in can be walked: then walked in through a face. Hole: always a hole. Walk-in: always walked in through a face." };
+            var mouth = new EnumField("Mouth", CaveMouthKind.Auto) { tooltip = "Auto: a hole in the ground, unless the land rises steeply into a hillside and the way in can be walked: then walked in through a face. Hole: always a hole. Walk-in: always walked in through the land's face: the way runs out through the hill as it is, arched over where the land stands over it, open above where it does not." };
             mouth.RegisterValueChangedCallback(changed => EditNode("Change mouth", node => node.Mouth = (CaveMouthKind)changed.newValue));
             _mouthFields.Add(mouth);
             _syncs.Add(() => mouth.SetValueWithoutNotify(SelectedNode?.Mouth ?? CaveMouthKind.Auto));
-            var walkIn = LocalTerrainUI.Muted("For every walked-in mouth of the cave:");
-            _mouthFields.Add(walkIn);
-            _syncs.Add(LocalTerrainUI.Slider(_mouthFields, "Cut lean", "How far the walls of the cut in front of a walked-in mouth lean back: metres out for each metre up.", 0f, 0.8f, 0.35f,
-                () => Open?.MouthLean ?? 0.35f, value => EditCave("Change mouth", cave => cave.MouthLean = value)));
-            _syncs.Add(LocalTerrainUI.Slider(_mouthFields, "Crag", "The most metres a crag of the local rock may rise out of the land round a walked-in mouth, to carry the rock over the opening. 0 for none: the cut in front of the mouth is then sunk until the ground alone is high enough.", 0f, CaveDocument.MOST_CRAG, 8f,
-                () => Open?.MouthCrag ?? 8f, value => EditCave("Change mouth", cave => cave.MouthCrag = value)));
             panel.Add(_mouthFields);
             var row = LocalTerrainUI.Row(true);
             row.Add(LocalTerrainUI.Button("Insert before", "Add a node halfway between this one and the node it was built on from.", () =>

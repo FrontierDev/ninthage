@@ -6,8 +6,7 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>
     /// A cave's shape sampled on a grid: negative in the open air, positive in the rock, in about metres. Chambers and passages are
     /// joined with rounded creases, walls and roofs get noise that floors do not, and the rock is kept whole under the ground, but
-    /// at the mouths, where a way out comes out through its portal or up through its hole. Above the ground is open air, but for
-    /// the portals' rock. The
+    /// at the mouths, where a way out comes out through the land's face or up through its hole. Above the ground is open air. The
     /// cave's own part (<see cref="Open"/>) is kept apart, so the shell can tell the cave's surfaces from the land's (<see cref="Ours"/>).
     /// </summary>
     internal sealed class CaveField
@@ -19,6 +18,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float NOISE_FINE = 5f;        // metres across the small ones
         private const float FINE_SHARE = 0.33f;     // how strong the small bumps are beside the broad ones
         private const float OPENING_ROUND = 1f;     // metres over which a hole's upright opening rounds into the way below it
+        private const float STEEP_FROM = 0.7f, STEEP_FULL = 2.5f;   // metres up for each metre out: where the land's skin starts to go deeper, and where it is deepest
         private const float GROUND_SPAN = 3f;       // metres either side over which the ground is averaged for the depth a hole opens from
         private const float OURS = 0.3f;            // how much nearer open the cave's own air must be than the whole field's, for a surface to be the cave's
         private const float FLOOR_KEEP = 0.1f;      // share of the walls' noise a floor keeps,
@@ -63,7 +63,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var extent = cave.Extent();
             if (mouths != null && ground != null)
-                foreach (var mouth in mouths.All) extent.Encapsulate(mouth.PortalBounds());   // the portals are whole
+                foreach (var mouth in mouths.All) extent.Encapsulate(mouth.SkinBounds());   // the land's skin up a face over an opening
             var low = new Vector3(Mathf.Floor(extent.min.x / cell), Mathf.Floor(extent.min.y / cell), Mathf.Floor(extent.min.z / cell)) * cell - Vector3.one * cell;
             var size = extent.max - low;
             var field = new CaveField(low, cell, Mathf.CeilToInt(size.x / cell) + 2, Mathf.CeilToInt(size.y / cell) + 2, Mathf.CeilToInt(size.z / cell) + 2, true);
@@ -161,8 +161,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // Nothing of the cave comes within ROOF_LEAST of the ground, so it never breaks out of the land away from the mouths. The
         // land's surface itself is open air (SKIN under the ground), everywhere: the bake leaves that skin out of the shell but round
-        // the holes, so no wall of rock stands where one kind of column meets another. At a walked-in mouth the portal's rock stands
-        // on the land, the passage opens through it, and nothing of the cave reaches out in front of it.
+        // the cuts, so no wall of rock stands where one kind of column meets another. At every mouth only the way out's own air
+        // comes through the land.
         private void Cover(GroundAt ground, CaveMouths mouths, float wallReach)
         {
             for (var z = 0; z < Z; z++)
@@ -204,17 +204,23 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                     if (mouth != null)
                     {
-                        // Under the portal's walls the land's skin goes deeper, so their foot reaches well under the terrain.
-                        var near = Mathf.Clamp01(mouth.Portal(new Vector3(column.x, height, column.z)) / 3f);
-                        var skin = Mathf.Lerp(CaveMouth.PORTAL_SKIN, CaveMouth.SKIN, near);
-                        var under = mouth.UnderPortal(column.x, column.z);
+                        // At a walked-in mouth the land is rock out to its own surface, as the export left it, and the way out's own
+                        // air (walls and all: the field within wallReach of its smooth shape) comes out through it wherever it
+                        // reaches it: an arch where the land stands over the way, a notch where the way's roof comes up past it. The
+                        // rest of the cave is kept ROOF_LEAST under the ground as anywhere else. The rim is rounded over
+                        // OPENING_ROUND. The terrain is cut where this air comes through the land (CaveBake.Holes), so the cut and the
+                        // opening agree, and the land's skin, deeper on a steep face, carries the land's surface over the cut.
+                        var skin = Mathf.Lerp(CaveMouth.SKIN, CaveMouth.STEEP_SKIN, Steepness(ground, column, height));
                         for (var y = 0; y < Y; y++)
                         {
                             var i = Index(x, y, z);
                             var place = At(x, y, z);
-                            var open = mouth.InFront(place) ? ROCK : under ? Values[i] : Mathf.Max(Values[i], place.y - (height - ROOF_LEAST));
+                            var own = Mathf.Min(Values[i], mouth.Air(place));
+                            var way = Mathf.Max(own, mouth.Air(place) - wallReach);
+                            var rest = Mathf.Max(own, place.y - (height - ROOF_LEAST));
+                            var open = Mathf.Min(way, rest);
                             Open[i] = open;
-                            Values[i] = Mathf.Min(open, Mathf.Max(height - skin - place.y, -mouth.Portal(place)));
+                            Values[i] = CaveShape.SmoothUnion(open, height - skin - place.y, OPENING_ROUND);
                         }
                         continue;
                     }
@@ -230,6 +236,15 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                     if (shallow) Shallow++;
                 }
+        }
+
+        // How steep the ground is at a column, 0 up to STEEP_FROM metres up for each metre out, 1 from STEEP_FULL (a cliff).
+        private static float Steepness(GroundAt ground, Vector3 column, float height)
+        {
+            var rise = 0f;
+            foreach (var (dx, dz) in new[] { (1f, 0f), (-1f, 0f), (0f, 1f), (0f, -1f) })
+                if (ground(column.x + dx, column.z + dz, out var near)) rise = Mathf.Max(rise, Mathf.Abs(near - height));
+            return Mathf.Clamp01((rise - STEEP_FROM) / (STEEP_FULL - STEEP_FROM));
         }
 
         // The ground's height at a column, averaged with four places GROUND_SPAN round it where they are known.
@@ -265,7 +280,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         /// <summary>
         /// Whether the surface at a place is the cave's own (its walls, roofs and floors, and the water's cuts), not the land's
-        /// skin or the portal's rock. Decided by which of the two is open there, not by how near the ground the place is, so the
+        /// skin. Decided by which of the two is open there, not by how near the ground the place is, so the
         /// land's skin is told apart however steep the ground.
         /// </summary>
         internal bool Ours(Vector3 place) => Open == null || Sample(Open, place) - Sample(Values, place) < OURS;

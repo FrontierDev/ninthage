@@ -34,6 +34,10 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>The path of a cave's file.</summary>
         internal static string CavePath(int id, string folder = FOLDER) => $"{folder}/Cave_{id}.json";
 
+        /// <summary>Whether a cave's file still exists for a per-cave file named Cave_{id}.json (a hole file), so one left behind by a deleted cave is ignored.</summary>
+        internal static bool Owns(string path) =>
+            int.TryParse(Path.GetFileNameWithoutExtension(path).Substring("Cave_".Length), out var id) && File.Exists(CavePath(id));
+
         /// <summary>Every saved cave. An empty document when nothing is saved yet. Throws <see cref="InvalidDataException"/> for a file it cannot read.</summary>
         internal static CaveDocument Open(string folder = FOLDER)
         {

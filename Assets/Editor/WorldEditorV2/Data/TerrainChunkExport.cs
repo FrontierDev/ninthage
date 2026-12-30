@@ -831,11 +831,11 @@ namespace Game.Editor.WorldEditorV2.Data
             if (wet == null) wet = hewn;
             else if (hewn != null)
                 for (var i = 0; i < wet.Length; i++) wet[i] |= hewn[i];
-            wet = CaveHoles.Bare(wet, side, originX - E, originZ - E);   // no cliff mesh where a cave's portal stands
+            wet = CaveHoles.Bare(wet, side, originX - E, originZ - E);   // no cliff mesh round a cave's holes
             var solid = new bool[HEIGHTMAP_RESOLUTION - 1, HEIGHTMAP_RESOLUTION - 1];
             TerrainTileCliffs.Build(field, wet, side, E, originX, originZ,
                 data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), data.size.y,
-                cliffs, mesh, collision, solid);
+                cliffs, mesh, collision, solid, CaveHoles.Opening(originX, originZ));   // and none in a cave mouth's opening through a face
             CaveHoles.Cut(solid, originX, originZ);   // cave mouths (CaveBake) cut the terrain as well
             data.SetHoles(0, 0, solid);
             EditorUtility.SetDirty(mesh);
