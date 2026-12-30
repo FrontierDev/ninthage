@@ -23,12 +23,12 @@ namespace Game.Editor.WorldEditorV2.Data
         private float _half;
 
         /// <summary>Lays the paths, or returns null when the cave has none or the mouth has no floor.</summary>
-        internal static CavePaths Plan(Cave cave, CaveFloor floor, CaveWater water, Vector3 start)
+        internal static CavePaths Plan(Cave cave, CaveFloor floor, CaveWater water, Vector3 start, float width = 0f)
         {
             if (!cave.Paths) return null;
             var from = floor.Nearest(start, 8f);
             if (from < 0) return null;
-            var paths = new CavePaths { _half = Mathf.Max(0.5f, cave.PathWidth * 0.5f) };
+            var paths = new CavePaths { _half = Mathf.Max(0.5f, (width > 0f ? width : cave.PathWidth) * 0.5f) };
             var laid = new HashSet<int>();
             float Cost(int a, int b)
             {

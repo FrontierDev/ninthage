@@ -12,6 +12,17 @@ namespace Game.Editor.WorldEditorV2.Data
     internal static class CaveGraph
     {
         private const float STEP = 3f;          // metres between a passage's built sections
+        private const float VARY_WIDTH = 0.25f; // how much a passage's width wanders along it, as a share of the nodes' width, for each
+                                                // unit of Spread (below)
+        private const float VARY_HEIGHT = 0.2f; // the same for its height
+        private const float VARY_LEAN = 10f;    // degrees its lean wanders either way
+        private const float VARY_SIZE_EVEN = 20f;  // metres between the bumps of that wandering at irregularity 0,
+        private const float VARY_SIZE_ODD = 8f;    // and at irregularity 1
+        private const float WIND = 0.5f;
+        // How far inside a chamber's wall the way into it reaches the chamber's floor, and how far outside the wall the next node
+        // must be for that point to be added.
+        private const float DOORSTEP_IN = 2f;
+        private const float DOORSTEP_OUT = 3f;        // how far a passage winds from side to side at irregularity 1, times its width
         internal const float AT_GROUND = 2f;    // metres: a node whose floor is no lower than this under the ground is at the ground
         internal const float ROOF_LEAST = 2f;   // metres of rock the bake keeps over the cave away from its mouths
         private const float ANGLE_RUN = 10f;    // metres of the way in over which a mouth's angle and heading are measured
@@ -45,7 +56,12 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < nodes.Count; i++)
             {
                 var node = nodes[i];
-                if (node.Chamber) cave.Chambers.Add(new CaveChamber { Floor = node.Floor, Size = node.Size, Yaw = node.Yaw, Dome = node.Dome, Bulge = node.Bulge, Node = i });
+                if (node.Chamber)
+                    cave.Chambers.Add(new CaveChamber
+                    {
+                        Floor = node.Floor, Size = node.Size, Yaw = node.Yaw, Dome = node.Dome, Bulge = node.Bulge, Node = i,
+                        Irregular = Mathf.Clamp01(node.Irregular), Finish = node.Finish,
+                    });
             }
 
             // A run starts at the first node and at every node that branches, ends or is a chamber, and goes on through nodes with
@@ -80,7 +96,16 @@ namespace Game.Editor.WorldEditorV2.Data
             var nodes = cave.Nodes;
             var passage = new CavePassage { Nodes = new List<int>(run) };
             var points = new List<Vector3>();
-            foreach (var i in run) points.Add(nodes[i].Floor);
+            var owners = new List<CaveNode>();
+            foreach (var i in run)
+            {
+                points.Add(nodes[i].Floor);
+                owners.Add(nodes[i]);
+            }
+            // A run that ends in a chamber comes down to the chamber's floor at its wall, not at its middle, so the floor runs on
+            // level into it and does not step down off the passage.
+            if (nodes[run[run.Count - 1]].Chamber) Doorstep(points, owners, points.Count - 1, points.Count - 2);
+            if (nodes[run[0]].Chamber) Doorstep(points, owners, 0, 1);
             // The way into the run's first node carries on through it, if it is a passage of its own: no kink at a branch.
             var first = nodes[run[0]];
             var before = first.Parent >= 0 && !first.Chamber ? nodes[first.Parent].Floor : 2f * points[0] - points[1];
@@ -97,18 +122,83 @@ namespace Game.Editor.WorldEditorV2.Data
                 tangent.y = down * up <= 0f ? 0f : Mathf.Sign(tangent.y) * Mathf.Min(Mathf.Abs(tangent.y), 3f * Mathf.Min(Mathf.Abs(down), Mathf.Abs(up)));
                 tangents[k] = tangent;
             }
+            var sides = new List<Vector3>();
             for (var k = 0; k + 1 < points.Count; k++)
             {
-                CaveNode a = nodes[run[k]], b = nodes[run[k + 1]];
+                CaveNode a = owners[k], b = owners[k + 1];
                 var count = Mathf.Max(1, Mathf.CeilToInt((points[k + 1] - points[k]).magnitude / STEP));
                 for (var j = 0; j < count; j++)
                 {
                     var t = (float)j / count;
                     passage.Sections.Add(Section(Hermite(points[k], tangents[k], points[k + 1], tangents[k + 1], t), a, b, t));
+                    sides.Add(Side(Hermite(points[k], tangents[k], points[k + 1], tangents[k + 1], Mathf.Min(1f, t + 0.01f)) - passage.Sections[passage.Sections.Count - 1].Floor, points[k + 1] - points[k]));
                 }
             }
-            passage.Sections.Add(Section(points[points.Count - 1], nodes[run[run.Count - 2]], nodes[run[run.Count - 1]], 1f));
+            passage.Sections.Add(Section(points[points.Count - 1], owners[owners.Count - 2], owners[owners.Count - 1], 1f));
+            sides.Add(Side(points[points.Count - 1] - points[points.Count - 2], points[points.Count - 1] - points[points.Count - 2]));
+
+            // How far along the run each section lies, so the winding fades out at both ends: the passage meets the chambers,
+            // branches and mouths at its ends where they are.
+            var along = new float[passage.Sections.Count];
+            for (var i = 1; i < along.Length; i++) along[i] = along[i - 1] + (passage.Sections[i].Floor - passage.Sections[i - 1].Floor).magnitude;
+            var total = Mathf.Max(along[along.Length - 1], 1e-3f);
+            for (var i = 0; i < passage.Sections.Count; i++)
+            {
+                var fade = Mathf.Clamp01(Mathf.Min(along[i], total - along[i]) / Mathf.Max(passage.Sections[i].Width, 4f));
+                passage.Sections[i] = Vary(passage.Sections[i], sides[i], fade * fade * (3f - 2f * fade), (uint)cave.Seed);
+            }
             return passage;
+        }
+
+        // Puts a point on the chamber's floor DOORSTEP_IN inside its wall, on the way to the node next to it, between the two, so
+        // the passage reaches the chamber's floor level there. The point takes the passage's size. Nothing is added where the
+        // next node is inside the chamber or barely outside it.
+        private static void Doorstep(List<Vector3> points, List<CaveNode> owners, int chamberAt, int nextAt)
+        {
+            var chamber = owners[chamberAt];
+            var centre = points[chamberAt];
+            var away = points[nextAt] - centre;
+            away.y = 0f;
+            var reach = away.magnitude;
+            if (reach < 1e-3f) return;
+            away /= reach;
+            var local = Quaternion.Inverse(Quaternion.Euler(0f, chamber.Yaw, 0f)) * away;
+            float halfX = chamber.Size.x * 0.5f, halfZ = chamber.Size.z * 0.5f;
+            var toWall = Mathf.Min(Mathf.Abs(local.x) > 1e-4f ? halfX / Mathf.Abs(local.x) : float.MaxValue,
+                                   Mathf.Abs(local.z) > 1e-4f ? halfZ / Mathf.Abs(local.z) : float.MaxValue);
+            var at = Mathf.Max(0f, toWall - DOORSTEP_IN);
+            if (at < 1f || reach < toWall + DOORSTEP_OUT) return;
+            var step = centre + away * at;
+            var insertAt = Mathf.Max(chamberAt, nextAt);
+            points.Insert(insertAt, step);
+            owners.Insert(insertAt, owners[nextAt]);
+        }
+
+        // The level direction to the right of a way, from its direction near by (or, where that is vertical, from fallback).
+        private static Vector3 Side(Vector3 ahead, Vector3 fallback)
+        {
+            var flat = new Vector3(ahead.x, 0f, ahead.z);
+            if (flat.sqrMagnitude < 1e-6f) flat = new Vector3(fallback.x, 0f, fallback.z);
+            if (flat.sqrMagnitude < 1e-6f) return Vector3.right;
+            flat.Normalize();
+            return new Vector3(flat.z, 0f, -flat.x);
+        }
+
+        // A section's width, height and lean wander about the nodes' along the way, by where it lies, and the passage winds from
+        // side to side, so it swells and narrows, rises and dips and leans one way and the other instead of running on as an even
+        // tube; never under the camera-safe least width and height. How much, and how close together the bumps are, follow the
+        // section's irregularity. The winding is level (floors never step) and fades out by `fade` at the run's ends.
+        private static CaveSection Vary(CaveSection section, Vector3 side, float fade, uint seed)
+        {
+            var irregular = Mathf.Clamp01(section.Irregular);
+            var spread = 0.4f + 2f * irregular;
+            var at = section.Floor / Mathf.Lerp(VARY_SIZE_EVEN, VARY_SIZE_ODD, irregular);
+            float Wander(Vector3 offset, uint salt) => (CaveField.Noise(at + offset, seed + salt) + 0.5f * CaveField.Noise((at + offset) * 2.3f, seed + salt + 7u)) / 1.5f;
+            section.Width = Mathf.Max(CaveDocument.MIN_PASSAGE_WIDTH, section.Width * (1f + VARY_WIDTH * spread * Wander(Vector3.zero, 101u)));
+            section.Height = Mathf.Max(CaveDocument.MIN_PASSAGE_HEIGHT, section.Height * (1f + VARY_HEIGHT * spread * Wander(new Vector3(17.3f, 5.1f, 9.7f), 202u)));
+            section.Lean = Mathf.Clamp(section.Lean + VARY_LEAN * spread * Wander(new Vector3(3.7f, 11.9f, 23.1f), 303u), -CaveDocument.MOST_LEAN, CaveDocument.MOST_LEAN);
+            section.Floor += side * (WIND * irregular * section.Width * fade * Wander(new Vector3(29.1f, 2.3f, 13.7f), 404u));
+            return section;
         }
 
         private static CaveSection Section(Vector3 floor, CaveNode a, CaveNode b, float t) => new()
@@ -118,6 +208,8 @@ namespace Game.Editor.WorldEditorV2.Data
             Height = Mathf.Lerp(a.Height, b.Height, t),
             Round = Mathf.Lerp(a.Round, b.Round, t),
             Lean = Mathf.Lerp(a.Lean, b.Lean, t),
+            Irregular = Mathf.Lerp(a.Irregular, b.Irregular, t),
+            Cover = t < 0.5f ? a.Cover : b.Cover,
         };
 
         private static Vector3 Hermite(Vector3 p0, Vector3 m0, Vector3 p1, Vector3 m1, float t)

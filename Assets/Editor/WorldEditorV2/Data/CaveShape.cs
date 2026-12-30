@@ -10,11 +10,28 @@ namespace Game.Editor.WorldEditorV2.Data
     {
         private const float STEEP_LOW = 0.6f;      // the sine of the slope (about 37 degrees) from which a stretch's section starts to move onto its line
         private const float STEEP_HIGH = 0.9f;     // and (about 64 degrees) by which it is centred on it
+        private const float FLOOR_ROUND = 0.12f;   // how round a passage's floor corners are, at the most (times its width or height): floors stay flat
         private const float END_RISE = 0.6f;       // how steeply a passage's floor rises past the ends of a stretch: more than the steepest climb (MAX_GRADE)
+        internal const float WARP_SHARE = 0.18f;    // how far an irregular chamber's walls are pushed in and out, at irregularity 1, times its smaller side
+        private const float WARP_SIZE = 0.45f;     // metres between those pushes, times its smaller side,
+        private const float WARP_SIZE_LEAST = 6f;  // at the least
+        private const float WARP_ROUGH_UP = 0.35f; // how much of the push a rough floor takes up and down (a smooth one stays level)
 
         /// <summary>A chamber's distance at a place. The walls lean in by Dome towards the roof and bow out by Bulge halfway up; the floor stays flat.</summary>
         internal static float Chamber(CaveChamber chamber, Vector3 place)
         {
+            if (chamber.Irregular > 0f)
+            {
+                // Irregular: the place is moved by smooth noise before the box is measured, so the walls bulge in and out of it in
+                // lobes and bays. Level only, unless the floor is rough, so a smooth floor stays flat.
+                var smaller = Mathf.Min(chamber.Size.x, chamber.Size.z);
+                var reach = chamber.Irregular * WARP_SHARE * smaller;
+                var at = place / Mathf.Max(WARP_SIZE_LEAST, WARP_SIZE * smaller);
+                var seed = 7919u + (uint)chamber.Node * 104729u;
+                var up = chamber.Finish == CaveFloorFinish.Rough ? WARP_ROUGH_UP : 0f;
+                place += reach * new Vector3(CaveField.Noise(at, seed), up * CaveField.Noise(at + new Vector3(31.7f, 0f, 0f), seed + 1u),
+                    CaveField.Noise(at + new Vector3(0f, 0f, 57.3f), seed + 2u));
+            }
             var q = Quaternion.Inverse(chamber.Turn) * (place - chamber.Centre);
             var half = chamber.Size * 0.5f;
             var t = Mathf.Clamp01((q.y + half.y) / Mathf.Max(2f * half.y, 0.01f));
@@ -81,9 +98,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 x = tipped;
             }
             var half = (height - rise) * 0.5f;
-            var corner = Mathf.Min(Mathf.Min(width, height) * round, half);
+            // The roof's corners are as round as the section asks; the floor's stay nearly square, so the floor is flat and wide
+            // and the section reads as a way worn through rock, not a tube.
+            var roof = Mathf.Min(Mathf.Min(width, height) * round, half);
+            var corner = y > 0f ? roof : Mathf.Min(roof, Mathf.Min(width, height) * FLOOR_ROUND);
             var across = Rounded(Mathf.Abs(x) - width * 0.5f + corner, Mathf.Abs(y) - half + corner, corner);
-            var end = Mathf.Abs(along) - corner;   // rounds off the ends, so a passage that stops is closed
+            var end = Mathf.Abs(along) - roof;   // rounds off the ends, so a passage that stops is closed
             return Rounded(across, end, 0f);
         }
 

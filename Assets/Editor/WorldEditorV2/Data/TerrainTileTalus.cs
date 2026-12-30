@@ -24,6 +24,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float LOD1_SCALE = 1.15f;         // the octahedron is grown to keep about the full rock's bulk
         private const int SIDE = 257;                   // heightmap and form map side
         private const float CELL = 0.6f;                // metres between candidate rocks
+        private const int HOLE_CLEAR = 2;               // metres round a terrain hole (a cave's mouth) where no rock lies
         private const float MAX_CELL_SHARE = 0.45f;     // share of candidates kept where talus is full
         private const int MAX_ROCKS = 6000;             // per tile; past it the rest are dropped
         private const float SIZE_MIN = 0.25f, SIZE_MAX = 0.7f;   // metres across before stretch
@@ -99,6 +100,20 @@ namespace Game.Editor.WorldEditorV2.Data
             internal readonly MeshData Lod1 = new();
         }
 
+        // Whether a hole in the terrain lies within HOLE_CLEAR metres of a place (tile metres).
+        private static bool NearHole(bool[,] solid, float lx, float lz)
+        {
+            int rows = solid.GetLength(0), columns = solid.GetLength(1);
+            int x = Mathf.FloorToInt(lx), z = Mathf.FloorToInt(lz);
+            for (var dz = -HOLE_CLEAR; dz <= HOLE_CLEAR; dz++)
+                for (var dx = -HOLE_CLEAR; dx <= HOLE_CLEAR; dx++)
+                {
+                    int cx = x + dx, cz = z + dz;
+                    if (cx >= 0 && cz >= 0 && cx < columns && cz < rows && !solid[cz, cx]) return true;
+                }
+            return false;
+        }
+
         /// <summary>The section mesh names, as sub-assets of the TerrainData.</summary>
         internal static string Lod0Name(int x, int z) => $"{SECTION_PREFIX}0 {x} {z}";
         internal static string Lod1Name(int x, int z) => $"{SECTION_PREFIX}1 {x} {z}";
@@ -109,10 +124,11 @@ namespace Game.Editor.WorldEditorV2.Data
         /// (TerrainTileForm); rockSlopeStart / rockSlopeFull are the Texturing rules' rock slope (degrees). originX/Z is the
         /// tile's min corner in world metres. Each vertex carries the rock's centre (terrain-local X, Z) in UV0 and its height
         /// above the ground in UV1.x, for the talus shader. sections receives the draw sections that hold rocks, in no order.
-        /// Returns the rock count; the mesh is left empty when there are none.
+        /// solid, if given, is the tile's hole map (TerrainData.GetHoles, row = Z, false = hole): no rock lies within
+        /// HOLE_CLEAR metres of a hole. Returns the rock count; the mesh is left empty when there are none.
         /// </summary>
         internal static int Build(float[,] rendered, float heightRange, byte[] form, float rockSlopeStart, float rockSlopeFull,
-            int originX, int originZ, Mesh mesh, List<Section> sections)
+            int originX, int originZ, Mesh mesh, List<Section> sections, bool[,] solid = null)
         {
             sections.Clear();
             var all = new MeshData();
@@ -130,6 +146,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     float wz = (cz + Mathf.Lerp(0.05f, 0.95f, Random01(seed, 2))) * CELL;
                     float lx = wx - originX, lz = wz - originZ;
                     if (lx < 0f || lz < 0f || lx >= SIDE - 1 || lz >= SIDE - 1) continue;   // each rock belongs to one tile
+                    if (solid != null && NearHole(solid, lx, lz)) continue;                  // a cave's mouth opens here
 
                     var groundNormal = Normal(rendered, heightRange, lx, lz);
                     var slope = Mathf.Acos(Mathf.Clamp(groundNormal.y, -1f, 1f)) * Mathf.Rad2Deg;

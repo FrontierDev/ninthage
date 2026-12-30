@@ -654,11 +654,10 @@ namespace Game.Editor.WorldEditorV2.Data
 
             if (_sameGrid) TakeStoredFields(field, side, x, y);
             smooth = field;   // Apply returns a new array and leaves its input alone
-            if (_detail.Enabled)
             {
                 int originX = x * CHUNK_METRES - CHUNK_METRES / 2 - E, originZ = y * CHUNK_METRES - CHUNK_METRES / 2 - E;
-                field = TerrainTileDetail.Apply(field, side, originX, originZ, _detail);
-                CaveGround.Hold(field, smooth, side, originX, originZ);   // cave mouths keep their floors, and the land behind their portals
+                field = _detail.Enabled ? TerrainTileDetail.Apply(field, side, originX, originZ, _detail) : (float[])field.Clone();
+                CaveGround.Lay(field, side, originX, originZ);   // cave mouths, laid on the land after its detail
             }
             form = TerrainTileForm.Bake(field, side, E);
 
@@ -855,7 +854,8 @@ namespace Game.Editor.WorldEditorV2.Data
             else
                 TerrainTileTalus.Build(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), data.size.y, form,
                     rockSlopeStart, rockSlopeFull,
-                    x * CHUNK_METRES - CHUNK_METRES / 2, y * CHUNK_METRES - CHUNK_METRES / 2, mesh, sections);
+                    x * CHUNK_METRES - CHUNK_METRES / 2, y * CHUNK_METRES - CHUNK_METRES / 2, mesh, sections,
+                    data.GetHoles(0, 0, data.holesResolution, data.holesResolution));
             EditorUtility.SetDirty(mesh);
 
             var used = new HashSet<string>();

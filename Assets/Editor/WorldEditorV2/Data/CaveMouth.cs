@@ -28,12 +28,14 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float SHORTEST = 5f;        // the shortest: the face never stands right at the lip
         private const float LEAST_CUT = 2.5f;     // metres the approach is sunk at the face, at least, crag or not
         private const float FLARE = 0.6f;         // how much wider than the passage the approach is at the lip (times the width)
-        private const float BANK = 2.5f;          // metres over which the approach's walls round over into the land
-        private const float WALL_STEEP = 3f;      // metres up for each metre out, of the approach's walls when they do not lean
+        private const float BANK = 4f;            // metres over which the approach's walls round over into the land
+        private const float WALL_STEEP = 0.9f;    // metres up for each metre out, of the approach's walls when they do not lean: 42
+                                                  // degrees, under the cliff meshes' slope, so the walls stay smooth painted rock
+        private const float WALL_HOLD = 6f;       // metres beyond the approach's floor that the export's detail is held off its walls
         private const float FRONT_STEEP = 20f;    // the same for the land behind the face and the crag's front: one step of the heightmap
         private const float SIDE_STEEP = 5f;      // the crag's sides
         private const float BACK_STEEP = 2f;      // the crag's back, where it falls into the hill
-        private const float OUTLINE_NOISE = 1.2f; // metres the outlines of the approach and the crag wander in and out
+        private const float OUTLINE_NOISE = 0.4f; // metres the outlines of the approach and the crag wander in and out
         private const float CRAG_SIDE = 5f;       // metres the crag reaches past the opening on each side, at its foot
         private const float CRAG_DEPTH = 9f;      // metres the crag reaches back from the face, at least
         private const float CRAG_ROUND = 2f;      // metres round its outline's corners
@@ -50,6 +52,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float AIR_DEPTH = 3f;       // metres under the ground the way out's roof may lie and still be part of a hole's way (more than ROOF_LEAST)
         private const float OUTDOORS = 4f;        // metres out on the land past the lip, or past a hole's rim, where the walk is checked from
         private const float RIM_CLEAR = 2f;       // metres past a hole's way that its cut and the wall's bumps may reach
+        private const float TAKE_REACH = 8f;      // metres past the lip, the face or a hole's rim within which a road's end belongs to the mouth
+        private const float TAKE_SIDE = 4f;       // metres beside the approach within which it does
         private const float RIM = 6f;             // metres more round a hole's entrance that its mouth may open the land
 
         /// <summary>The approach's sections, from the lip in to the face, about every metre.</summary>
@@ -82,8 +86,39 @@ namespace Game.Editor.WorldEditorV2.Data
         internal Rect Region => _region;
         /// <summary>The face's floor point, where the open cut becomes a passage under rock.</summary>
         internal Vector3 Face => Approach[Approach.Count - 1].Floor;
-        /// <summary>Where the node handed to the land outside goes: on the floor just outside the portal.</summary>
-        internal Vector3 Outside => Face + Outward * JAMB;
+        /// <summary>
+        /// Where the node handed to the land outside goes: on the floor just outside the portal, or on the land just past a hole's
+        /// rim, on its outward side.
+        /// </summary>
+        internal Vector3 Outside => InGround ? Lip + Outward * RimRadius : Face + Outward * JAMB;
+        /// <summary>How far from a hole's entrance point its rim is, with room to stand: past its way's half width and RIM_CLEAR.</summary>
+        internal float RimRadius => _width * 0.5f + RIM_CLEAR + 1f;
+
+        /// <summary>
+        /// Whether a road that ends at a place (x = X, y = Z) was drawn up to this mouth: anywhere along a walked-in mouth's
+        /// approach, from TAKE_REACH metres out past its lip to its face and up to TAKE_SIDE metres beside it, or within TAKE_REACH
+        /// of a hole's rim.
+        /// </summary>
+        internal bool Takes(Vector2 end)
+        {
+            if (InGround) return (end - new Vector2(Lip.x, Lip.z)).magnitude <= RimRadius + TAKE_REACH;
+            var place = new Vector3(end.x, 0f, end.y);
+            var along = Along(place);
+            return along >= -(OUTDOORS + TAKE_REACH) && along <= _faceAlong + 1f && Mathf.Abs(Across(place)) <= _width * 0.5f * (1f + FLARE) + TAKE_SIDE;
+        }
+
+        /// <summary>
+        /// Where a road coming from a place (x = X, y = Z) ends at the mouth: just outside the portal, on the approach's floor, so
+        /// its level meets the cave's; or on a hole's rim on the road's side.
+        /// </summary>
+        internal Vector2 Doorstep(Vector2 from)
+        {
+            if (!InGround) return new Vector2(Outside.x, Outside.z);
+            var middle = new Vector2(Lip.x, Lip.z);
+            var away = from - middle;
+            if (away.sqrMagnitude < 1e-4f) away = new Vector2(Outward.x, Outward.z);
+            return middle + away.normalized * RimRadius;
+        }
         /// <summary>A place on the cave's own floor just inside the portal, where a stream or path leaves the cave.</summary>
         internal Vector3 Inside => InGround ? _inside : Face - Outward * 2f;
         /// <summary>
@@ -336,8 +371,9 @@ namespace Game.Editor.WorldEditorV2.Data
             // Under the portal the land stays below its top, so the portal closes in the land's step behind the face, holes and all.
             if (UnderPortal(x, z)) height = Mathf.Min(height, _portalTop - PORTAL_CAP);
 
-            // The hold: the approach's floor, from the lip to the face, and the ground under the portal.
-            var onFloor = Mathf.Clamp01((half - aside) / HOLD_EDGE + 0.5f) * Mathf.Clamp01((along + HOLD_EDGE) / HOLD_EDGE)
+            // The hold: the approach's floor and its walls, from the lip to the face, so the export's erosion and strata never
+            // make them jagged, and the ground under the portal.
+            var onFloor = Mathf.Clamp01((half + WALL_HOLD - aside) / HOLD_EDGE + 0.5f) * Mathf.Clamp01((along + HOLD_EDGE) / HOLD_EDGE)
                 * Mathf.Clamp01(1f - fromFace / HOLD_EDGE);
             var underPortal = Mathf.Clamp01((opening.Width * 0.5f + PORTAL_SIDE + 1f - across) / HOLD_EDGE)
                 * Mathf.Clamp01((fromFace + BROW + 1f) / HOLD_EDGE) * Mathf.Clamp01((PORTAL_DEPTH + 1f - fromFace) / HOLD_EDGE);

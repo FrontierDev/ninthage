@@ -7,6 +7,15 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>How a mouth meets the land: chosen from the ground and the way in (Auto), a hole in the ground, or walked in through a face.</summary>
     internal enum CaveMouthKind { Auto = 0, Hole = 1, WalkIn = 2 }
 
+    /// <summary>A chamber's floor: smoothed flat, or rough and jagged (broken rock, which also gathers more debris).</summary>
+    internal enum CaveFloorFinish { Smooth = 0, Rough = 1 }
+
+    /// <summary>
+    /// What lies on the floor round a node: chosen from the wet, the stream and the paths (Auto), bare rock, or the biome's own
+    /// dirt, gravel or mud (the materials roads use).
+    /// </summary>
+    internal enum CaveFloorCover { Auto = 0, Rock = 1, Dirt = 2, Gravel = 3, Mud = 4 }
+
     /// <summary>
     /// One node of a cave, placed by hand like a river's. The first node is a mouth, on the ground; every other node is built on
     /// from one before it (<see cref="Parent"/>), so the cave grows inwards from its mouth and branches wherever more than one node
@@ -39,6 +48,15 @@ namespace Game.Editor.WorldEditorV2.Data
         public float Bulge = 0.12f;
         /// <summary>When the node is a mouth (at the ground): how it meets the land.</summary>
         public CaveMouthKind Mouth;
+        /// <summary>
+        /// 0..1: how irregular the cave is round this node: how much a passage's width, height and lean wander and how far it winds
+        /// from side to side, and how far a chamber's walls are pushed in and out of its box.
+        /// </summary>
+        public float Irregular = CaveDocument.IRREGULAR;
+        /// <summary>A chamber's floor: smoothed, or rough and jagged.</summary>
+        public CaveFloorFinish Finish;
+        /// <summary>What lies on the floor round this node, and along the passage on to it.</summary>
+        public CaveFloorCover Cover;
     }
 
     /// <summary>A room of a cave, built from a chamber node: a box turned about the vertical, standing on its floor.</summary>
@@ -56,6 +74,10 @@ namespace Game.Editor.WorldEditorV2.Data
         public float Bulge;
         /// <summary>The node it was built from.</summary>
         public int Node;
+        /// <summary>0..1: how far its walls are pushed in and out of the box.</summary>
+        public float Irregular;
+        /// <summary>Its floor: smoothed, or rough and jagged.</summary>
+        public CaveFloorFinish Finish;
 
         /// <summary>World position of the middle of the box.</summary>
         internal Vector3 Centre => Floor + Vector3.up * (Size.y * 0.5f);
@@ -73,6 +95,10 @@ namespace Game.Editor.WorldEditorV2.Data
         public float Round = 0.45f;
         /// <summary>Degrees the section leans over to the right of the way the passage runs.</summary>
         public float Lean;
+        /// <summary>0..1: how irregular the passage is here (CaveNode.Irregular).</summary>
+        public float Irregular;
+        /// <summary>What lies on the floor here: the nearer node's.</summary>
+        public CaveFloorCover Cover;
     }
 
     /// <summary>A built way through the rock: sections in order along the curve through a run of nodes.</summary>
@@ -116,6 +142,12 @@ namespace Game.Editor.WorldEditorV2.Data
         public int StreamFrom = -1;
         /// <summary>The chamber it ends in, in a lake: -1 for the lowest roomy one, <see cref="CaveDocument.MOUTH"/> to run out at the mouth.</summary>
         public int StreamTo = -1;
+        /// <summary>More chambers the stream rises in, or <see cref="CaveDocument.MOUTH"/>: each sends a stream of its own down to join it.</summary>
+        public List<int> Springs = new();
+        /// <summary>0..1: how wet the cave is: 0 dry, 0.5 damp, 1 wet. Wet rock is darker and glossier, and mud lies in the hollows.</summary>
+        public float Wetness = CaveDocument.WETNESS;
+        /// <summary>How much loose rock lies on the floors, 0..1.</summary>
+        public float Debris = CaveDocument.DEBRIS;
         /// <summary>Whether worn paths lead from the mouth to every chamber.</summary>
         public bool Paths = true;
         /// <summary>Metres across the worn paths.</summary>
@@ -191,6 +223,9 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float MAX_SIZE = 200f;
         internal const float MOST_LEAN = 35f;
         internal const float ROUGHNESS = 1.8f;
+        internal const float IRREGULAR = 0.5f;       // a new node's irregularity
+        internal const float WETNESS = 0.4f;
+        internal const float DEBRIS = 0.5f;         // a new cave's wetness: damp
         /// <summary>The tallest crag a mouth may raise out of the land, in metres.</summary>
         internal const float MOST_CRAG = 14f;
         /// <summary>The steepest floor a player can walk, in degrees: the game's NavMesh agent's slope (ProjectSettings/NavMeshAreas).</summary>

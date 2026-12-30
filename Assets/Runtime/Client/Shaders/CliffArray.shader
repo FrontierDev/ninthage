@@ -74,6 +74,7 @@ Shader "Ninth Age/Cliff Array"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/LitForwardPass.hlsl"
             #define NA_ARRAY_MESH
+            #define NA_CAVE_COVER                // cave shells lay dirt, gravel and mud on their floors (TerrainArraySurface.hlsl)
             #include "TerrainArraySurface.hlsl"
             #include "RockSurface.hlsl"
 
@@ -89,6 +90,15 @@ Shader "Ninth Age/Cliff Array"
             #define NA_CAVE_WORN_SHADE 0.78      // how dark the rock is where it is worn by feet
             #define NA_CAVE_WORN_SMOOTHNESS 0.42 // how smooth it is there
             #define NA_CAVE_WORN_FLAT 0.7        // how much of the rock's relief feet have worn away
+            #define NA_CAVE_COVER_FLAT_FROM 0.55 // cave faces flatter than this (normal y) begin to take the ground the cover lays
+            #define NA_CAVE_COVER_FLAT_FULL 0.8  // and from this take all of it: the walls stay rock
+            #define NA_CAVE_WET_SHADE 0.6        // how dark soaked cave rock is
+            #define NA_CAVE_WET_SMOOTHNESS 0.7   // how glossy it is
+
+            // The cave's cover volume (CaveCover.cs), bound per renderer by CaveShellPaint: R dirt, G gravel, B mud, A wetness.
+            TEXTURE3D(_NACaveCover);
+            float4 _NACaveCoverOrigin;           // world position of the first texel's middle; w = texels per metre
+            float4 _NACaveCoverSize;             // 1 / texel count on each axis; w = 1 when one is bound, 0 when not
 
             // What RockSurface needs to draw the cliff at this pixel: the local rock's Rock face material from the tile's ID
             // map, and the strongest ground material a little way out from the face (on flat tops, the one at the place itself).
@@ -182,6 +192,20 @@ Shader "Ninth Age/Cliff Array"
                 float share = found ? (cave ? 1.0 : 1.0 - smoothstep(NA_CLIFF_ROCK_FULL_COS, NA_CLIFF_ROCK_NONE_COS,
                     NACliffGroundUp(input.positionWS.xz, cliffNormal) + ragged)) : 0.0;
 
+                // A cave's floors wear the ground its cover volume lays there (dirt, gravel, mud) in place of rock, and all of its
+                // surfaces take the wetness. Only faces turned up take the ground: the walls stay rock.
+                float4 cover = float4(0.0, 0.0, 0.0, 0.0);
+                [branch]
+                if (cave && _NACaveCoverSize.w > 0.0)
+                {
+                    float3 coverUVW = ((absolutePosition - _NACaveCoverOrigin.xyz) * _NACaveCoverOrigin.w + 0.5) * _NACaveCoverSize.xyz;
+                    cover = SAMPLE_TEXTURE3D_LOD(_NACaveCover, sampler_linear_clamp, coverUVW, 0);
+                    cover.rgb *= smoothstep(NA_CAVE_COVER_FLAT_FROM, NA_CAVE_COVER_FLAT_FULL, cliffNormal.y);
+                }
+                naCaveCover = cover.rgb;
+                naCaveWet = cover.a;
+                share *= 1.0 - saturate(cover.r + cover.g + cover.b);
+
                 // The painting is told the same, so that where it shows through it wears the rock the rock path draws.
                 NATerrainArraySurface surface = NASampleArraySurface(input.positionWS, cliffNormal, true, float2(0.0, 0.0), share);
                 float footY = cave ? input.positionWS.y - 1000.0 : NACliffFootY(input.positionWS, cliffNormal);   // no soil climbs a cave wall
@@ -196,6 +220,11 @@ Shader "Ninth Age/Cliff Array"
                 surface.albedo = (half3)((float3)surface.albedo * lerp(1.0, NA_CAVE_WORN_SHADE, worn));
                 surface.normalWS = (half3)normalize(lerp((float3)surface.normalWS, cliffNormal, worn * NA_CAVE_WORN_FLAT));
                 surface.smoothness = (half)lerp((float)surface.smoothness, NA_CAVE_WORN_SMOOTHNESS, worn);
+
+                // A damp or wet cave's rock is darker and glistens; its ground was wetted with it, above.
+                float soaked = cover.a * share;
+                surface.albedo = (half3)((float3)surface.albedo * lerp(1.0, NA_CAVE_WET_SHADE, soaked));
+                surface.smoothness = (half)lerp((float)surface.smoothness, NA_CAVE_WET_SMOOTHNESS, soaked);
 
                 InputData inputData;
                 InitializeInputData(input, half3(0.0h, 0.0h, 1.0h), inputData);

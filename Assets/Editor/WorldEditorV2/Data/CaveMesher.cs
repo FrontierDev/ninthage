@@ -8,7 +8,9 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>
     /// Turns a <see cref="CaveField"/> into the cave's shell: one vertex in each grid cell the surface passes through (surface nets),
     /// so a 1.5 m grid gives plain, even triangles and the shader draws the rock's detail. The shell faces into the open air, and is
-    /// cut into square pieces on a world grid so each piece lies on one terrain tile and can be culled on its own.
+    /// cut into square pieces on a world grid so each piece lies on one terrain tile and can be culled on its own. Where a finer
+    /// shape is cut into the rock (a stream's channel), the triangles there are halved and laid on that shape, so the shell stays
+    /// one piece of surface with no seam.
     /// </summary>
     internal static class CaveMesher
     {
@@ -29,11 +31,11 @@ namespace Game.Editor.WorldEditorV2.Data
         /// The shell, in pieces of <paramref name="square"/> metres. <paramref name="paint"/> gives each vertex its first texture
         /// coordinate from its world position and normal (the shader reads it as daylight and wear). <paramref name="keep"/>, if
         /// given, says from a quad's four corners whether it is part of the shell (the mouth leaves out what lies on the land).
-        /// <paramref name="move"/>, if given, moves each vertex before the quads are made (the channel's grid tucks its edges under
-        /// the coarser shell).
+        /// <paramref name="levels"/>, if given, says how many times the triangles round a place are halved, and
+        /// <paramref name="shape"/> the shape their corners are then laid on (below 0 in the open air): see <see cref="Refine"/>.
         /// </summary>
         internal static List<Piece> Build(CaveField field, float square, Func<Vector3, Vector3, Vector2> paint, string name,
-            Func<Vector3, Vector3, Vector3, Vector3, bool> keep = null, Func<Vector3, Vector3> move = null)
+            Func<Vector3, Vector3, Vector3, Vector3, bool> keep = null, Func<Vector3, int> levels = null, Func<Vector3, float> shape = null)
         {
             int cx = field.X - 1, cy = field.Y - 1, cz = field.Z - 1;
             var cellVertex = new int[cx * cy * cz];
@@ -71,12 +73,8 @@ namespace Game.Editor.WorldEditorV2.Data
                         positions.Add(field.At(x, y, z) + sum / crossings * field.Cell);
                     }
 
-            if (move != null)
-                for (var i = 0; i < positions.Count; i++) positions[i] = move(positions[i]);
-
             // One quad for every grid edge the surface crosses, joining the four cells round it, turned to face the open air.
-            var quads = new List<int>();
-            var normals = new Vector3[positions.Count];
+            var triangles = new List<int>();
             int Cell(int x, int y, int z) => cellVertex[(z * cy + y) * cx + x];
             for (var z = 1; z < cz; z++)
                 for (var y = 1; y < cy; y++)
@@ -108,42 +106,59 @@ namespace Game.Editor.WorldEditorV2.Data
                             var outward = Vector3.zero;
                             outward[axis] = here < 0f ? -1f : 1f;   // towards the open air
                             var facing = Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]) + Vector3.Cross(positions[c] - positions[a], positions[d] - positions[a]);
-                            if (Vector3.Dot(facing, outward) < 0f)
-                            {
-                                (b, d) = (d, b);
-                                facing = -facing;
-                            }
-                            quads.Add(a);
-                            quads.Add(b);
-                            quads.Add(c);
-                            quads.Add(d);
-                            normals[a] += facing;
-                            normals[b] += facing;
-                            normals[c] += facing;
-                            normals[d] += facing;
+                            if (Vector3.Dot(facing, outward) < 0f) (b, d) = (d, b);
+                            // Split along the shorter diagonal, so the quad folds the way the surface does.
+                            if ((positions[a] - positions[c]).sqrMagnitude <= (positions[b] - positions[d]).sqrMagnitude)
+                                triangles.AddRange(new[] { a, b, c, a, c, d });
+                            else
+                                triangles.AddRange(new[] { a, b, d, b, c, d });
                         }
                     }
-            for (var i = 0; i < normals.Length; i++) normals[i] = normals[i].sqrMagnitude > 1e-12f ? normals[i].normalized : Vector3.up;
 
-            // Cut into squares by each quad's middle. Vertices on a cut are repeated, with the same normal, so no seam shows.
-            var pieces = new Dictionary<Vector2Int, (List<int> Quads, Dictionary<int, int> Local)>();
-            for (var q = 0; q < quads.Count; q += 4)
+            var fine = levels != null && shape != null ? Refine(positions, triangles, levels, shape) : null;
+            var normals = new Vector3[positions.Count];
+            for (var t = 0; t < triangles.Count; t += 3)
             {
-                var middle = (positions[quads[q]] + positions[quads[q + 1]] + positions[quads[q + 2]] + positions[quads[q + 3]]) * 0.25f;
+                int a = triangles[t], b = triangles[t + 1], c = triangles[t + 2];
+                var facing = Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]);
+                normals[a] += facing;
+                normals[b] += facing;
+                normals[c] += facing;
+            }
+            for (var i = 0; i < normals.Length; i++)
+            {
+                // A vertex laid on the finer shape takes that shape's own normal, so its rounded lip shades smoothly.
+                if (fine != null && fine.Contains(i))
+                {
+                    var rock = Gradient(shape, positions[i]);
+                    if (rock.sqrMagnitude > 1e-8f && Vector3.Dot(rock, normals[i]) < 0f)
+                    {
+                        normals[i] = -rock.normalized;
+                        continue;
+                    }
+                }
+                normals[i] = normals[i].sqrMagnitude > 1e-12f ? normals[i].normalized : Vector3.up;
+            }
+
+            // Cut into squares by each triangle's middle. Vertices on a cut are repeated, with the same normal, so no seam shows.
+            var pieces = new Dictionary<Vector2Int, (List<int> Triangles, Dictionary<int, int> Local)>();
+            for (var t = 0; t < triangles.Count; t += 3)
+            {
+                var middle = (positions[triangles[t]] + positions[triangles[t + 1]] + positions[triangles[t + 2]]) / 3f;
                 var key = new Vector2Int(Mathf.FloorToInt(middle.x / square), Mathf.FloorToInt(middle.z / square));
                 if (!pieces.TryGetValue(key, out var piece)) pieces[key] = piece = (new List<int>(), new Dictionary<int, int>());
-                for (var k = 0; k < 4; k++) piece.Quads.Add(quads[q + k]);
+                for (var k = 0; k < 3; k++) piece.Triangles.Add(triangles[t + k]);
             }
             var built = new List<Piece>();
             var keys = new List<Vector2Int>(pieces.Keys);
             keys.Sort((p, q) => p.y != q.y ? p.y.CompareTo(q.y) : p.x.CompareTo(q.x));
             foreach (var key in keys)
             {
-                var (pieceQuads, local) = pieces[key];
+                var (pieceTriangles, local) = pieces[key];
                 var vertices = new List<Vector3>();
                 var pieceNormals = new List<Vector3>();
                 var uvs = new List<Vector2>();
-                var triangles = new List<int>(pieceQuads.Count / 4 * 6);
+                var indices = new List<int>(pieceTriangles.Count);
                 int Local(int global)
                 {
                     if (local.TryGetValue(global, out var index)) return index;
@@ -154,30 +169,145 @@ namespace Game.Editor.WorldEditorV2.Data
                     uvs.Add(paint(positions[global], normals[global]));
                     return index;
                 }
-                for (var q = 0; q < pieceQuads.Count; q += 4)
-                {
-                    int a = Local(pieceQuads[q]), b = Local(pieceQuads[q + 1]), c = Local(pieceQuads[q + 2]), d = Local(pieceQuads[q + 3]);
-                    // Split along the shorter diagonal, so the quad folds the way the surface does.
-                    if ((vertices[a] - vertices[c]).sqrMagnitude <= (vertices[b] - vertices[d]).sqrMagnitude)
-                    {
-                        triangles.Add(a); triangles.Add(b); triangles.Add(c);
-                        triangles.Add(a); triangles.Add(c); triangles.Add(d);
-                    }
-                    else
-                    {
-                        triangles.Add(a); triangles.Add(b); triangles.Add(d);
-                        triangles.Add(b); triangles.Add(c); triangles.Add(d);
-                    }
-                }
+                foreach (var global in pieceTriangles) indices.Add(Local(global));
                 var mesh = new Mesh { name = $"{name}_{key.x}_{key.y}", indexFormat = vertices.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
                 mesh.SetVertices(vertices);
                 mesh.SetNormals(pieceNormals);
                 mesh.SetUVs(0, uvs);
-                mesh.SetTriangles(triangles, 0);
+                mesh.SetTriangles(indices, 0);
                 mesh.RecalculateBounds();
                 built.Add(new Piece(key, mesh));
             }
             return built;
+        }
+
+        private const int MOST_LEVELS = 3;          // the most times a triangle is halved
+        private const int RELAX = 2;                // rounds of evening out the new corners along the surface
+        private const int PROJECT_STEPS = 6;        // steps that lay a corner on the shape
+        private const float PROJECT_CLOSE = 0.005f; // metres from the shape that is close enough
+        private const float PROJECT_MOST = 0.6f;    // the furthest one step moves a corner
+        private const float SLOPE_STEP = 0.05f;     // metres either side at which the shape's slope is sampled
+
+        /// <summary>
+        /// Halves the triangles round each place <paramref name="levels"/> times (an edge is halved when its middle asks for at
+        /// least that many), so the shell stays one surface with no cracks: a triangle with one, two or three halved edges is cut
+        /// into two, three or four. After each round, every corner of a halved triangle is laid on <paramref name="shape"/>; the
+        /// new corners are then evened out along it. Returns the corners laid on the shape.
+        /// </summary>
+        private static HashSet<int> Refine(List<Vector3> positions, List<int> triangles, Func<Vector3, int> levels, Func<Vector3, float> shape)
+        {
+            var laid = new HashSet<int>();
+            var added = new HashSet<int>();
+            for (var level = 1; level <= MOST_LEVELS; level++)
+            {
+                var middles = new Dictionary<long, int>();
+                int Middle(int a, int b)
+                {
+                    var key = a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+                    if (middles.TryGetValue(key, out var found)) return found;
+                    var middle = (positions[a] + positions[b]) * 0.5f;
+                    var index = -1;
+                    if (levels(middle) >= level)
+                    {
+                        index = positions.Count;
+                        positions.Add(middle);
+                        added.Add(index);
+                    }
+                    middles[key] = index;
+                    return index;
+                }
+                var next = new List<int>(triangles.Count * 2);
+                var any = false;
+                var v = new int[3];
+                var m = new int[3];
+                for (var t = 0; t < triangles.Count; t += 3)
+                {
+                    v[0] = triangles[t]; v[1] = triangles[t + 1]; v[2] = triangles[t + 2];
+                    var halved = 0;
+                    for (var k = 0; k < 3; k++)
+                    {
+                        m[k] = Middle(v[k], v[(k + 1) % 3]);   // the middle of the edge from corner k to the next
+                        if (m[k] >= 0) halved++;
+                    }
+                    if (halved == 0)
+                    {
+                        next.Add(v[0]); next.Add(v[1]); next.Add(v[2]);
+                        continue;
+                    }
+                    any = true;
+                    laid.Add(v[0]); laid.Add(v[1]); laid.Add(v[2]);
+                    if (halved == 3)
+                    {
+                        next.AddRange(new[] { v[0], m[0], m[2], m[0], v[1], m[1], m[2], m[1], v[2], m[0], m[1], m[2] });
+                    }
+                    else if (halved == 1)
+                    {
+                        var k = m[0] >= 0 ? 0 : m[1] >= 0 ? 1 : 2;
+                        next.AddRange(new[] { v[k], m[k], v[(k + 2) % 3], m[k], v[(k + 1) % 3], v[(k + 2) % 3] });
+                    }
+                    else
+                    {
+                        var j = m[0] < 0 ? 0 : m[1] < 0 ? 1 : 2;   // the edge left whole
+                        int a = v[j], b = v[(j + 1) % 3], c = v[(j + 2) % 3], bc = m[(j + 1) % 3], ca = m[(j + 2) % 3];
+                        next.AddRange(new[] { bc, c, ca, a, b, bc, a, bc, ca });
+                    }
+                }
+                triangles.Clear();
+                triangles.AddRange(next);
+                if (!any) break;
+                foreach (var index in added) laid.Add(index);
+                foreach (var index in laid) positions[index] = Project(shape, positions[index]);
+            }
+            if (added.Count == 0) return laid;
+
+            // Even out the new corners: each moves halfway to the middle of its neighbours, then back onto the shape.
+            var neighbours = new Dictionary<int, HashSet<int>>();
+            for (var t = 0; t < triangles.Count; t += 3)
+                for (var k = 0; k < 3; k++)
+                {
+                    var a = triangles[t + k];
+                    if (!added.Contains(a)) continue;
+                    if (!neighbours.TryGetValue(a, out var set)) neighbours[a] = set = new HashSet<int>();
+                    set.Add(triangles[t + (k + 1) % 3]);
+                    set.Add(triangles[t + (k + 2) % 3]);
+                }
+            for (var round = 0; round < RELAX; round++)
+            {
+                var moved = new Dictionary<int, Vector3>();
+                foreach (var pair in neighbours)
+                {
+                    var sum = Vector3.zero;
+                    foreach (var other in pair.Value) sum += positions[other];
+                    var place = positions[pair.Key];
+                    moved[pair.Key] = Project(shape, Vector3.Lerp(place, sum / pair.Value.Count, 0.5f));
+                }
+                foreach (var pair in moved) positions[pair.Key] = pair.Value;
+            }
+            return laid;
+        }
+
+        // Lays a place on the shape: steps along the shape's slope until it is within PROJECT_CLOSE of it.
+        private static Vector3 Project(Func<Vector3, float> shape, Vector3 place)
+        {
+            for (var step = 0; step < PROJECT_STEPS; step++)
+            {
+                var value = shape(place);
+                if (Mathf.Abs(value) < PROJECT_CLOSE) break;
+                var slope = Gradient(shape, place);
+                if (slope.sqrMagnitude < 1e-8f) break;
+                var move = slope * (value / slope.sqrMagnitude);
+                if (move.magnitude > PROJECT_MOST) move = move.normalized * PROJECT_MOST;
+                place -= move;
+            }
+            return place;
+        }
+
+        // The shape's slope at a place: towards the rock.
+        private static Vector3 Gradient(Func<Vector3, float> shape, Vector3 place)
+        {
+            return new Vector3(shape(place + Vector3.right * SLOPE_STEP) - shape(place - Vector3.right * SLOPE_STEP),
+                shape(place + Vector3.up * SLOPE_STEP) - shape(place - Vector3.up * SLOPE_STEP),
+                shape(place + Vector3.forward * SLOPE_STEP) - shape(place - Vector3.forward * SLOPE_STEP)) / (2f * SLOPE_STEP);
         }
     }
 }

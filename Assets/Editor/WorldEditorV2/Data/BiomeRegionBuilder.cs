@@ -22,6 +22,13 @@ namespace Game.Editor.WorldEditorV2.Data
         private static readonly int[] OFFSET_X = { -1, 0, 1, -1, 1, -1, 0, 1 };
         private static readonly int[] OFFSET_Z = { -1, -1, -1, 0, 0, 1, 1, 1 };
 
+        private static int NodeCount(double extent)
+        {
+            double spacing = TARGET_CELL_METRES;
+            while (Math.Ceiling(extent / spacing) + 1d > MAX_GRID_SIDE) spacing *= 2d;
+            return (int)Math.Ceiling(extent / spacing) + 1;
+        }
+
         internal readonly struct Settings
         {
             internal readonly float BarrierWeight;     // 0..200, default 40

@@ -21,6 +21,12 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float OPENING_ROUND = 1f;     // metres over which a hole's upright opening rounds into the way below it
         private const float GROUND_SPAN = 3f;       // metres either side over which the ground is averaged for the depth a hole opens from
         private const float OURS = 0.3f;            // how much nearer open the cave's own air must be than the whole field's, for a surface to be the cave's
+        private const float FLOOR_KEEP = 0.1f;      // share of the walls' noise a floor keeps,
+        private const float SMOOTH_KEEP = 0f;       // a smooth chamber's floor,
+        private const float ROUGH_KEEP = 0.75f;     // and a rough one's
+        private const float JAG = 0.55f;            // metres a rough floor is broken up and down by besides, in sharp-edged blocks,
+        private const float JAG_SIZE = 3.2f;        // this far across: low enough to walk over (the NavMesh agent climbs 0.75 m)
+        private const float FINISH_REACH = 3f;      // metres beyond a chamber's walls over which its floor's finish fades into the passages
 
         internal readonly Vector3 Origin;
         internal readonly float Cell;
@@ -64,8 +70,9 @@ namespace Game.Editor.WorldEditorV2.Data
 
             foreach (var chamber in cave.Chambers)
             {
-                var reach = 0.5f * new Vector2(chamber.Size.x, chamber.Size.z).magnitude * (1f + chamber.Bulge) + JOIN;
-                field.Join(chamber.Floor - new Vector3(reach, JOIN, reach), chamber.Floor + new Vector3(reach, chamber.Size.y + JOIN, reach),
+                var warp = chamber.Irregular * CaveShape.WARP_SHARE * Mathf.Min(chamber.Size.x, chamber.Size.z);
+                var reach = 0.5f * new Vector2(chamber.Size.x, chamber.Size.z).magnitude * (1f + chamber.Bulge) + JOIN + warp;
+                field.Join(chamber.Floor - new Vector3(reach, JOIN + warp, reach), chamber.Floor + new Vector3(reach, chamber.Size.y + JOIN + warp, reach),
                     place => CaveShape.Chamber(chamber, place));
             }
             foreach (var passage in cave.Passages)
@@ -102,12 +109,22 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // Pushes walls and roofs in and out by the cave's roughness. Where the open air lies above (a floor), the noise fades to a
-        // tenth, so floors stay walkable.
+        // tenth (FLOOR_KEEP), so floors stay walkable; a smooth chamber's floor keeps none of it, and a rough chamber's keeps most of
+        // it and is broken into low blocks as well (JAG).
         private void Roughen(Cave cave)
         {
-            if (cave.Roughness <= 0f) return;
+            var rough = cave.Chambers.FindAll(chamber => chamber.Finish == CaveFloorFinish.Rough);
+            var smooth = cave.Chambers.FindAll(chamber => chamber.Finish == CaveFloorFinish.Smooth);
+            if (cave.Roughness <= 0f && rough.Count == 0) return;
             var seed = (uint)cave.Seed * 2654435761u + 97u;
             var scale = cave.Roughness / (1f + FINE_SHARE);
+            // How much a place belongs to chambers of each finish: 1 inside or on their walls, fading over FINISH_REACH beyond.
+            float Share(System.Collections.Generic.List<CaveChamber> chambers, Vector3 place)
+            {
+                var share = 0f;
+                foreach (var chamber in chambers) share = Mathf.Max(share, Mathf.Clamp01(1f - CaveShape.Chamber(chamber, place) / FINISH_REACH));
+                return share;
+            }
             var push = new float[Values.Length];
             for (var z = 1; z < Z - 1; z++)
                 for (var y = 1; y < Y - 1; y++)
@@ -119,9 +136,25 @@ namespace Game.Editor.WorldEditorV2.Data
                         var gy = Values[Index(x, y + 1, z)] - Values[Index(x, y - 1, z)];
                         var gz = Values[Index(x, y, z + 1)] - Values[Index(x, y, z - 1)];
                         var up = Mathf.Clamp01(-gy / (Mathf.Sqrt(gx * gx + gy * gy + gz * gz) + 1e-4f));
-                        var keep = 1f - 0.9f * Mathf.Clamp01((up - 0.3f) / 0.4f);
+                        var floor = Mathf.Clamp01((up - 0.3f) / 0.4f);
                         var place = At(x, y, z);
-                        push[i] = scale * keep * (Noise(place / NOISE_BROAD, seed) + FINE_SHARE * Noise(place / NOISE_FINE, seed + 1u));
+                        var floorKeep = FLOOR_KEEP;
+                        var jag = 0f;
+                        if (floor > 0f && (rough.Count > 0 || smooth.Count > 0))
+                        {
+                            var isRough = rough.Count > 0 ? Share(rough, place) : 0f;
+                            var isSmooth = smooth.Count > 0 ? Share(smooth, place) : 0f;
+                            floorKeep = Mathf.Lerp(Mathf.Lerp(FLOOR_KEEP, SMOOTH_KEEP, isSmooth), ROUGH_KEEP, isRough);
+                            if (isRough > 0f)
+                            {
+                                // Ridged noise, quantised a little, so the floor breaks into blocks with edges, not into soft bumps.
+                                var ridge = 1f - Mathf.Abs(Noise(place / JAG_SIZE, seed + 2u));
+                                var block = Mathf.Round(ridge * 3f) / 3f;
+                                jag = JAG * isRough * floor * (Mathf.Lerp(ridge, block, 0.6f) - 0.5f);
+                            }
+                        }
+                        var keep = 1f - (1f - floorKeep) * floor;
+                        push[i] = scale * keep * (Noise(place / NOISE_BROAD, seed) + FINE_SHARE * Noise(place / NOISE_FINE, seed + 1u)) - jag;
                     }
             for (var i = 0; i < Values.Length; i++) Values[i] += push[i];
         }
@@ -261,7 +294,7 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>The field at a place, blended from the eight samples round it; rock outside the grid.</summary>
         internal float Sample(Vector3 place) => Sample(Values, place);
 
-        private float Sample(float[] values, Vector3 place)
+        internal float Sample(float[] values, Vector3 place)
         {
             var p = (place - Origin) / Cell;
             int x = Mathf.FloorToInt(p.x), y = Mathf.FloorToInt(p.y), z = Mathf.FloorToInt(p.z);

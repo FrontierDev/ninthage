@@ -15,33 +15,8 @@ MonoBehaviour:
   m_GroupName: World_Scenes
   m_GUID: f510df59de97faa42ac3db54e18e7b87
   m_SerializeEntries:
-  - m_GUID: 0faf51d27a889a9439e9c819e6d844db
-    m_Address: World_164_144
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: 16d087ad9360ee74288212cea4aed42f
-    m_Address: World_164_143
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
   - m_GUID: 242f0b84ec3b7414fbb65c6b5b8269b4
     m_Address: dungeon_0
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: 277aaecb3eb0d7349af6589bb7a7a49a
-    m_Address: World_167_145
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: 30a273666e2b5ee44b5b6d21116cc6ef
-    m_Address: World_167_144
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: 39a6839a113dc464f8f05266515bef7e
-    m_Address: World_164_146
     m_ReadOnly: 0
     m_SerializedLabels: []
     FlaggedDuringContentUpdateRestriction: 0
@@ -50,23 +25,8 @@ MonoBehaviour:
     m_ReadOnly: 0
     m_SerializedLabels: []
     FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: 6675ca34488e1cc469c00c2388801ee0
-    m_Address: World_166_143
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
   - m_GUID: 6872139ca8d799e49a673a41bd4b44d1
     m_Address: World_0_0
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: 782a7afddc4addb499ebc8a9c91a832a
-    m_Address: World_165_143
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: 856a227f0172afc4dbcd27a3f2bb9614
-    m_Address: World_166_145
     m_ReadOnly: 0
     m_SerializedLabels: []
     FlaggedDuringContentUpdateRestriction: 0
@@ -80,23 +40,8 @@ MonoBehaviour:
     m_ReadOnly: 0
     m_SerializedLabels: []
     FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: 95a4477a497d33a4498bbfdc5241c482
-    m_Address: World_166_146
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: ab420816d9d473848b1a1efa410531c1
-    m_Address: World_165_145
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
   - m_GUID: b47a210922010c74cbd3fbdea655dab6
     m_Address: World_-1_1
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: b530ce9f3ff227c4e80eef3053b18a1a
-    m_Address: World_164_145
     m_ReadOnly: 0
     m_SerializedLabels: []
     FlaggedDuringContentUpdateRestriction: 0
@@ -105,33 +50,8 @@ MonoBehaviour:
     m_ReadOnly: 0
     m_SerializedLabels: []
     FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: cacf17b0cfb977745b7c959dd5e9ff06
-    m_Address: World_165_144
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: e22f367cb728e8e4ca0bfc1267a3b1e2
-    m_Address: World_166_144
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
   - m_GUID: e796caf4431c7f94c96550d433932b46
     m_Address: World_-1_0
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: ea25cdc2e170a5646967e90f49405124
-    m_Address: World_165_146
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: ec195b6f32c1f274d94e999ed1d45c68
-    m_Address: World_167_143
-    m_ReadOnly: 0
-    m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
-  - m_GUID: f3ef03b4e04624c43b19ed7bebc6b7d9
-    m_Address: World_167_146
     m_ReadOnly: 0
     m_SerializedLabels: []
     FlaggedDuringContentUpdateRestriction: 0

@@ -570,6 +570,49 @@ NATerrainRuleResult NACliffFaceMaterials(NATerrainRuleResult r, float3 absoluteP
 }
 #endif
 
+#ifdef NA_CAVE_COVER
+// A cave's floor: dirt, gravel and mud from the cave's cover volume (CaveCover.cs), drawn in the local biome's own dirt, gravel
+// and mud materials, the ones its roads use. The cave shell's fragment sets these two before it asks for its surface; there the
+// ground takes the place of the paint of the land far above.
+static float3 naCaveCover = float3(0.0, 0.0, 0.0);   // how much of the place dirt (x), gravel (y) and mud (z) cover, together at most 1
+static float naCaveWet = 0.0;                          // how wet it is: 0 dry, 1 soaked
+
+// The palette id of a biome's material for a slot (3 dirt, 5 sand, 6 gravel, 7 mud), or NA_RULE_MISSING when it has none.
+uint NACaveBiomeMaterial(uint region, uint slot)
+{
+    uint word = _NATerrainRegionTable[region * NA_RULE_REGION_STRIDE + 1 + (slot - 2) * NA_RULE_VARIANTS];
+    return word == 0 ? (uint)NA_RULE_MISSING : word & 0xFFu;
+}
+
+// The cave's ground in place of r. Built directly, without the candidate lists, which cost the most registers. A biome without
+// dirt lies on its mud, then its gravel, then its sand; without gravel or mud, on its dirt. r is kept where it has none of them.
+NATerrainRuleResult NACaveCoverMaterials(NATerrainRuleResult r, float3 absolutePosition)
+{
+    int2 cell = (int2)round((absolutePosition.xz - _NATileIDOrigin.xy) / _NATileIDOrigin.z);
+    uint region = NALoadTileIDs(cell).x;
+    uint dirt = NACaveBiomeMaterial(region, 3u);
+    uint gravel = NACaveBiomeMaterial(region, 6u);
+    uint mud = NACaveBiomeMaterial(region, 7u);
+    if (dirt == NA_RULE_MISSING) dirt = mud;
+    if (dirt == NA_RULE_MISSING) dirt = gravel;
+    if (dirt == NA_RULE_MISSING) dirt = NACaveBiomeMaterial(region, 5u);
+    if (dirt == NA_RULE_MISSING) return r;
+    if (gravel == NA_RULE_MISSING) gravel = dirt;
+    if (mud == NA_RULE_MISSING) mud = dirt;
+    float3 w = naCaveCover / max(naCaveCover.x + naCaveCover.y + naCaveCover.z, 1e-4);
+    if (gravel == dirt) { w.x += w.y; w.y = 0.0; }
+    if (mud == dirt) { w.x += w.z; w.z = 0.0; }
+    else if (mud == gravel) { w.y += w.z; w.z = 0.0; }
+    r.materials[0] = dirt;
+    r.weights[0] = w.x;
+    r.materials[1] = w.y > 0.0 ? gravel : (uint)NA_RULE_MISSING;
+    r.weights[1] = w.y;
+    r.materials[2] = w.z > 0.0 ? mud : (uint)NA_RULE_MISSING;
+    r.weights[2] = w.z;
+    return r;
+}
+#endif
+
 TEXTURE2D_ARRAY(_RockRelief); SAMPLER(sampler_RockRelief);   // slope across and up, height, hollow or ridge
 
 // Bare rock that no cliff mesh draws as rock wears the local rock's Rock face material, projected from the side: the
@@ -677,6 +720,14 @@ NATerrainArraySurface NASampleArraySurface(float3 positionWS, float3 n, bool ful
 #endif
 #ifdef NA_ARRAY_MESH
     r = NACliffFaceMaterials(r, absolutePosition, rock);
+#endif
+#ifdef NA_CAVE_COVER
+    [branch]
+    if (naCaveCover.x + naCaveCover.y + naCaveCover.z > 0.0)
+    {
+        r = NACaveCoverMaterials(r, absolutePosition);
+        wetness = 0.5 * naCaveWet;   // 0.5 is wet ground at the waterline; the land's own wetness is not the cave's
+    }
 #endif
 
     float cameraDistance = distance(positionWS, GetCameraPositionWS());

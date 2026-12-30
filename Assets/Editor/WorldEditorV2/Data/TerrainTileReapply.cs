@@ -107,7 +107,7 @@ namespace Game.Editor.WorldEditorV2.Data
         /// again. Edits made by hand on these tiles and not applied yet are applied with it. Cave mouths shape the land this way
         /// (CaveGround).
         /// </summary>
-        internal static Report Reshape(RectInt area, Func<int, int, float, float, float> reshape)
+        internal static Report Reshape(RectInt area, Func<int, int, float, float, float> reshape, Func<int, int, bool> mark = null)
         {
             var opened = new List<Scene>();
             var scope = new List<Terrain>();
@@ -127,12 +127,13 @@ namespace Game.Editor.WorldEditorV2.Data
                     var terrain = FindTerrain(scene);
                     if (terrain != null) scope.Add(terrain);
                 }
-            return Run(scope, opened, area, reshape);
+            return Run(scope, opened, area, reshape, mark);
         }
 
         // Apply, with the smooth field first given new heights over area by reshape, when there is one. Closes the scenes in opened
         // when it is done.
-        private static Report Run(IReadOnlyList<Terrain> scope, List<Scene> opened, RectInt area, Func<int, int, float, float, float> reshape)
+        private static Report Run(IReadOnlyList<Terrain> scope, List<Scene> opened, RectInt area, Func<int, int, float, float, float> reshape,
+            Func<int, int, bool> mark = null)
         {
             var report = new Report();
             var painter = TerrainTileAutoPainter.DefaultShader();
@@ -149,7 +150,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 var tiles = Gather(scope, opened, ref report);
                 if (reshape != null)
-                    foreach (var tile in tiles.Values) Reshape(tile, area, reshape);
+                    foreach (var tile in tiles.Values) Reshape(tile, area, reshape, mark);
                 foreach (var tile in tiles.Values)
                     if (tile.AnyDirty) report.Edited++;
                 if (report.Edited == 0) return report;
@@ -489,7 +490,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // Gives one tile's samples inside area their new smooth heights, and marks those that changed as edited.
-        private static void Reshape(Tile tile, RectInt area, Func<int, int, float, float, float> reshape)
+        private static void Reshape(Tile tile, RectInt area, Func<int, int, float, float, float> reshape, Func<int, int, bool> mark)
         {
             int originX = tile.X * CHUNK - CHUNK / 2, originZ = tile.Y * CHUNK - CHUNK / 2;
             for (var k = 0; k < R; k++)
@@ -502,7 +503,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (x < area.xMin || x > area.xMax) continue;
                     var i = k * R + j;
                     var smooth = reshape(x, z, tile.Smooth[i], tile.Current[i]);
-                    if (Mathf.Abs(smooth - tile.Smooth[i]) <= EDIT_THRESHOLD) continue;
+                    if (Mathf.Abs(smooth - tile.Smooth[i]) <= EDIT_THRESHOLD && (mark == null || !mark(x, z))) continue;   // mark: written again all the same
                     tile.Smooth[i] = smooth;
                     tile.Dirty[i] = true;
                     tile.AnyDirty = true;
@@ -561,8 +562,8 @@ namespace Game.Editor.WorldEditorV2.Data
             if (nearest >= DERIVED_REACH) return false;
 
             int originX = tile.X * CHUNK - CHUNK / 2 - E, originZ = tile.Y * CHUNK - CHUNK / 2 - E;
-            var detailed = detail.Enabled ? TerrainTileDetail.Apply(smooth, SIDE, originX, originZ, detail) : smooth;
-            CaveGround.Hold(detailed, smooth, SIDE, originX, originZ);   // cave mouths keep their floors, and the land behind their portals
+            var detailed = detail.Enabled ? TerrainTileDetail.Apply(smooth, SIDE, originX, originZ, detail) : (float[])smooth.Clone();
+            CaveGround.Lay(detailed, SIDE, originX, originZ);   // cave mouths, laid on the land after its detail
             var field = new float[SIDE * SIDE];
             for (var i = 0; i < field.Length; i++)
                 field[i] = current[i] + Mathf.Clamp01((INFLUENCE - distance[i]) / FEATHER) * (detailed[i] - current[i]);

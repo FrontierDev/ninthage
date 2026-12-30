@@ -34,15 +34,14 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float AROUND = 30f;               // metres round the cave that the walk's NavMesh covers, terrain and all
         private const float DROP_WIDTH = 2f;            // metres across a drop's NavMesh link
         private const string WATER_NAME = "Water";
+        private const string COVER_NAME = "Cover";      // the cover volume: dirt, gravel, mud and wetness on the floors
+        private const string DEBRIS_NAME = "Debris";    // the loose rocks
         private const float HOLE_DEPTH = 0.3f;          // metres under the ground the cave's air must reach for the terrain to be cut
         private const float HOLE_OVER = 0.5f;           // metres over the land, under the portal, that the cave's air is looked for
         private static readonly Vector2[] HOLE_SPOTS = { new(0.5f, 0.5f), new(0f, 0f), new(1f, 0f), new(0f, 1f), new(1f, 1f) };   // where a cell over a hole is looked at
         private const float HOLE_STEP = 0.5f;           // metres between the heights a cell is looked at
         private const float PORTAL_SLACK = 0.25f;       // metres by which the portal's rock may lie under the land's skin and still be the portal
-        private const float CHANNEL_TOP = 1.9f;         // metres over the floor beside the stream that the channel's finer shell reaches
-        private const float TUCK = 0.04f;               // metres the finer shell lies inside the rock where the coarse one also is
-        private const float COARSE_GAP = 1.1f;          // metres inside the finer shell's edge that the coarse shell is left out: a little over
-                                                        // the reach of one of its quads from its middle, so the two always overlap
+        private const float WATER_OURS = 1.5f;          // metres from the water's edge within which the shell is the cave's own, however cut
 
         /// <summary>What a bake did and found.</summary>
         internal sealed class Report
@@ -132,12 +131,16 @@ namespace Game.Editor.WorldEditorV2.Data
                 var water = CaveWater.Plan(cave, floor, first, out var problem);
                 if (water != null)
                 {
+                    water.Settle(field, (uint)cave.Seed * 3266489917u + 29u);   // levels from the floor the shell really has
                     water.Carve(field);   // water cuts the rock; paths never do
-                    for (var i = 1; i < water.Course.Count; i++) report.Stream += (water.Course[i] - water.Course[i - 1]).magnitude;
+                    foreach (var stream in new List<CaveWater>(water.Tributaries) { water })
+                        for (var i = 1; i < stream.Course.Count; i++) report.Stream += (stream.Course[i] - stream.Course[i - 1]).magnitude;
                     report.Lake = water.LakeRadius;
+                    report.Notes.AddRange(water.Notes);
                 }
                 else if (problem != null) report.Notes.Add($"{problem} The cave has no stream.");
-                var paths = CavePaths.Plan(cave, floor, water, insides[0]);
+                var roadWidth = CaveHandoff.MeetRoads(cave, mouths, report.Notes);   // roads drawn up to the mouths end at them; the path takes their width
+                var paths = CavePaths.Plan(cave, floor, water, insides[0], roadWidth);
                 if (paths != null) report.Paths = paths.Points.Count * CELL;
                 else if (cave.Paths) report.Notes.Add("No path could be laid from the first mouth.");
                 var skirt = new HashSet<Vector2Int>();
@@ -163,8 +166,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 bool Keep(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
                 {
                     var middle = (a + b + c + d) * 0.25f;
-                    if (water != null && water.Near(middle, out var aside, out var level) && aside < CaveWater.BAND - COARSE_GAP && middle.y < level + CHANNEL_TOP - COARSE_GAP)
-                        return false;   // the channel's finer shell is here
                     if (field.Ours(middle)) return true;                                                    // the cave's walls, roofs and floors
                     if (!land(middle.x, middle.z, out var height)) return false;                              // the land's own skin: the terrain is there
                     var mouth = mouths?.At(middle.x, middle.z);
@@ -172,11 +173,20 @@ namespace Game.Editor.WorldEditorV2.Data
                     return skirt.Contains(new Vector2Int(Mathf.FloorToInt(middle.x), Mathf.FloorToInt(middle.z)));   // the skirt under the holes' edges
                 }
                 // The portals and the skirt are painted like the land, as a cliff shell is; the cave's own surfaces as the cave.
-                Vector2 PaintAt(Vector3 place, Vector3 normal) => field.Ours(place) ? Paint(place, normal, Daylight(cave, mouths, place), paths) : new Vector2(1f, 0f);
-                var pieces = CaveMesher.Build(field, PIECE, PaintAt, cave.SceneName, Keep);
-                if (water != null) pieces.AddRange(Channel(cave, field, water, PaintAt, mouths));
+                Vector2 PaintAt(Vector3 place, Vector3 normal) => field.Ours(place) || (water != null && water.Distance(place) < WATER_OURS)
+                    ? Paint(place, normal, Daylight(cave, mouths, place), paths) : new Vector2(1f, 0f);
+                // Round the water the shell is made finer and laid on the channel and the lake's edge, cut into the rock.
+                var pieces = water != null
+                    ? CaveMesher.Build(field, PIECE, PaintAt, cave.SceneName, Keep, water.Levels, place => water.Shape(place, field.Sample(place)))
+                    : CaveMesher.Build(field, PIECE, PaintAt, cave.SceneName, Keep);
+                EditorUtility.DisplayProgressBar("Bake cave", "Laying the ground and the loose rock", 0.65f);
+                var cover = CaveCover.Volume(cave, field, floor, water, paths, COVER_NAME);
+                var debris = CaveCover.Debris(cave, field, floor, water, paths, PaintAt, DEBRIS_NAME);
+                var coverOrigin = new Vector4(field.Origin.x, field.Origin.y, field.Origin.z, 1f / CaveCover.CELL);
+                var coverSize = new Vector4(1f / cover.width, 1f / cover.height, 1f / cover.depth, 1f);
                 EditorUtility.DisplayProgressBar("Bake cave", "Writing the scene", 0.7f);
-                WriteScene(cave, pieces, water, drops);
+                WriteScene(cave, pieces, water, drops, cover, coverOrigin, coverSize, debris);
+                if (debris != null) report.Triangles += (int)(debris.GetIndexCount(0) / 3);
                 foreach (var piece in pieces) report.Triangles += (int)(piece.Mesh.GetIndexCount(0) / 3);
                 report.Pieces = pieces.Count;
                 if (first != null) report.Notes.AddRange(CaveHandoff.Join(cave, first, paths != null, water != null && cave.StreamTo == CaveDocument.MOUTH));
@@ -209,35 +219,9 @@ namespace Game.Editor.WorldEditorV2.Data
             return new Vector2(1f - t * t * (3f - 2f * t), 1f + (paths != null ? paths.Worn(place, normal) : 0f));
         }
 
-        // The stream's channel, meshed from the finer grid within BAND of its course and up to CHANNEL_TOP over the floor beside it.
-        // The coarse shell leaves out COARSE_GAP less than that, so the two overlap. The finer shell is tucked TUCK into the rock
-        // everywhere but in the channel itself, so where both are, the coarse one is the one seen and no seam shows.
-        private static List<CaveMesher.Piece> Channel(Cave cave, CaveField coarse, CaveWater water, Func<Vector3, Vector3, Vector2> paint, CaveMouths mouths)
-        {
-            var fine = water.Channel(coarse, (uint)cave.Seed * 3266489917u + 29u);
-            bool Keep(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
-            {
-                var middle = (a + b + c + d) * 0.25f;
-                var mouth = mouths?.At(middle.x, middle.z);
-                return water.Near(middle, out var aside, out var level) && aside < CaveWater.BAND && middle.y < level + CHANNEL_TOP
-                    && (mouth == null || !mouth.InFront(middle));   // out in front of a portal, the river on the land takes over
-            }
-            Vector3 Tuck(Vector3 place)
-            {
-                if (!water.Near(place, out var aside, out var level)) return place;
-                var overlap = Mathf.Max(Mathf.Clamp01((aside - CaveWater.OPEN) / 0.3f), Mathf.Clamp01((place.y - (level + 0.1f)) / 0.3f));
-                if (overlap <= 0f) return place;
-                var e = fine.Cell * 0.5f;
-                var rock = new Vector3(fine.Sample(place + Vector3.right * e) - fine.Sample(place - Vector3.right * e),
-                    fine.Sample(place + Vector3.up * e) - fine.Sample(place - Vector3.up * e),
-                    fine.Sample(place + Vector3.forward * e) - fine.Sample(place - Vector3.forward * e));
-                return rock.sqrMagnitude > 1e-8f ? place + rock.normalized * (TUCK * overlap) : place;
-            }
-            return CaveMesher.Build(fine, PIECE, paint, $"{cave.SceneName}_Channel", Keep, Tuck);
-        }
-
         // Replaces the shell in the cave's scene, with the drops' NavMesh links, opening or making the scene first, and saves it.
-        private static void WriteScene(Cave cave, List<CaveMesher.Piece> pieces, CaveWater water, List<(Vector3 Top, Vector3 Foot)> drops)
+        private static void WriteScene(Cave cave, List<CaveMesher.Piece> pieces, CaveWater water, List<(Vector3 Top, Vector3 Foot)> drops,
+            Texture3D cover, Vector4 coverOrigin, Vector4 coverSize, Mesh debris)
         {
             Directory.CreateDirectory(SCENE_FOLDER);
             var meshFolder = $"{MESH_FOLDER}/{cave.SceneName}";
@@ -261,6 +245,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
             foreach (var guid in AssetDatabase.FindAssets("t:Mesh", new[] { meshFolder })) AssetDatabase.DeleteAsset(AssetDatabase.GUIDToAssetPath(guid));
             AssetDatabase.DeleteAsset($"{meshFolder}/{WATER_NAME}.asset");
+            AssetDatabase.DeleteAsset($"{meshFolder}/{COVER_NAME}.asset");
+            AssetDatabase.CreateAsset(cover, $"{meshFolder}/{COVER_NAME}.asset");
             var material = AssetDatabase.LoadAssetAtPath<Material>(TerrainChunkExport.CLIFF_MATERIAL_PATH) ?? GraphicsSettings.currentRenderPipeline.defaultMaterial;
             var layer = GroundLayer();
             foreach (var piece in pieces)
@@ -273,9 +259,24 @@ namespace Game.Editor.WorldEditorV2.Data
                 renderer.sharedMaterial = material;
                 renderer.shadowCastingMode = ShadowCastingMode.TwoSided;   // the shell is one-sided: the sun must not shine through the hill
                 child.AddComponent<MeshCollider>().sharedMesh = piece.Mesh;
-                child.AddComponent<CaveShellPaint>();
+                child.AddComponent<CaveShellPaint>().SetCover(cover, coverOrigin, coverSize);
             }
-            if (water != null) WriteWater(root, water, meshFolder, layer);
+            if (debris != null)
+            {
+                // Drawn as the shell is, without a collider: the rocks are small, and lie mostly at the foot of the walls.
+                AssetDatabase.CreateAsset(debris, $"{meshFolder}/{DEBRIS_NAME}.asset");
+                var child = new GameObject(DEBRIS_NAME) { layer = layer };
+                child.transform.SetParent(root.transform, false);
+                child.AddComponent<MeshFilter>().sharedMesh = debris;
+                var renderer = child.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                child.AddComponent<CaveShellPaint>().SetCover(cover, coverOrigin, coverSize);
+            }
+            if (water != null)
+            {
+                WriteWater(root, water, WATER_NAME, meshFolder, layer);
+                for (var i = 0; i < water.Tributaries.Count; i++) WriteWater(root, water.Tributaries[i], $"{WATER_NAME} {i + 2}", meshFolder, layer);
+            }
             for (var i = 0; i < drops.Count; i++)
             {
                 var child = new GameObject($"Drop link {i + 1}");
@@ -294,19 +295,19 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // The stream and lake, drawn by the water shader like a tile's: one mesh, with its depth map in a variant of the base water
         // material, all in one asset.
-        private static void WriteWater(GameObject root, CaveWater water, string meshFolder, int layer)
+        private static void WriteWater(GameObject root, CaveWater water, string name, string meshFolder, int layer)
         {
             var baseMaterial = AssetDatabase.LoadAssetAtPath<Material>(TerrainTileWaterApply.BASE_MATERIAL_PATH);
-            var (mesh, depth) = water.Surface(WATER_NAME);
+            var (mesh, depth) = water.Surface(name);
             if (baseMaterial == null || mesh == null) return;
-            var material = new Material(baseMaterial) { name = WATER_NAME, parent = baseMaterial };
+            var material = new Material(baseMaterial) { name = name, parent = baseMaterial };
             material.RevertAllPropertyOverrides();
             material.SetTexture("_DepthMap", depth);
-            var path = $"{meshFolder}/{WATER_NAME}.asset";
+            var path = $"{meshFolder}/{name}.asset";
             AssetDatabase.CreateAsset(mesh, path);
             AssetDatabase.AddObjectToAsset(depth, path);
             AssetDatabase.AddObjectToAsset(material, path);
-            var child = new GameObject(WATER_NAME) { layer = layer };
+            var child = new GameObject(name) { layer = layer };
             child.transform.SetParent(root.transform, false);
             child.AddComponent<MeshFilter>().sharedMesh = mesh;
             var renderer = child.AddComponent<MeshRenderer>();

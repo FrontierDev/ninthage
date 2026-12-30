@@ -9,18 +9,20 @@ namespace Game.Editor.WorldEditorV2.Data
     internal delegate bool GroundAt(float x, float z, out float height);
 
     /// <summary>
-    /// The land a cave's mouth shapes: the approach cut into it and the crag raised out of it (CaveMouth.Ground). The new heights go
-    /// into the tiles' smooth field, the field the export's detail pass works from, and the tiles are written again with that pass
-    /// (TerrainTileReapply.Reshape), so the cut and the crag are eroded, given cliff and talus meshes and painted like the land round
-    /// them. One file for each baked cave keeps the heights the land had before, so baking again starts from them and deleting the
-    /// cave gives them back, and the samples whose detail is held off: the approach's floor and the ground under the portal. The
-    /// export and Apply Export Detail keep holding those (<see cref="Hold"/>).
+    /// The land a cave's mouth shapes: the approach cut into it and the crag raised out of it (CaveMouth.Ground). The shape is laid
+    /// on the land AFTER the export's detail pass, never put into the smooth field the pass works from, so the pass never takes the
+    /// cut's floor for the foot of a new cliff (it would throw scree cones out over the land below) and never erodes the cut again.
+    /// The tiles under the mouth are written again (TerrainTileReapply.Reshape), so their cliff and talus meshes, form map, roads
+    /// and paint are made from the shaped land. One file for each baked cave keeps, for each sample the mouth moves, the smooth
+    /// field and the height the land had before, so baking again starts from them and deleting the cave gives them back, and the
+    /// height the mouth gives it, which the export and Apply Export Detail lay over their detail (<see cref="Lay"/>).
     /// </summary>
     internal static class CaveGround
     {
         internal const string FOLDER = CaveStore.FOLDER + "/Ground";
-        private const int FORMAT = 1;
-        private const float SAME = 0.005f;   // metres: a sample the mouth moves less than this, and does not hold, is the land's own again
+        private const int FORMAT = 2;        // 1: the shape went into the smooth field and the detail was held off it; such a cave is
+                                             // laid no longer and is put right by baking it again
+        private const float SAME = 0.005f;   // metres: a sample the mouth moves less than this, and does not hold, is the land's own
 
         [Serializable]
         private sealed class Sample
@@ -28,13 +30,7 @@ namespace Game.Editor.WorldEditorV2.Data
             public int X, Z;          // world metres
             public float Smooth;      // the smooth field before the cave
             public float Written;     // the height the terrain held before the cave
-        }
-
-        [Serializable]
-        private sealed class Held
-        {
-            public int X, Z;
-            public float Hold;        // 0 to 1: how much of the detail pass is kept off
+            public float Height;      // the height the mouth gives it (format 2)
         }
 
         [Serializable]
@@ -42,10 +38,11 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             public int Format = FORMAT;
             public List<Sample> Samples = new();
-            public List<Held> Holds = new();
         }
 
         private static readonly Dictionary<string, (DateTime Stamp, GroundFile File)> Cache = new();
+        private static int _writing = -1;                          // the cave being written: its heights come from _laying, not its file
+        private static Dictionary<(int, int), float> _laying;
 
         private static string PathOf(int id) => $"{FOLDER}/Cave_{id}.json";
 
@@ -55,9 +52,8 @@ namespace Game.Editor.WorldEditorV2.Data
             var stamp = File.GetLastWriteTimeUtc(path);
             if (Cache.TryGetValue(path, out var cached) && cached.Stamp == stamp) return cached.File;
             var file = JsonUtility.FromJson<GroundFile>(File.ReadAllText(path));
-            if (file == null || file.Format != FORMAT) file = new GroundFile();
+            if (file == null || file.Format < 1 || file.Format > FORMAT) file = new GroundFile();
             file.Samples ??= new List<Sample>();
-            file.Holds ??= new List<Held>();
             Cache[path] = (stamp, file);
             return file;
         }
@@ -83,9 +79,8 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         /// <summary>
-        /// The land as baking a mouth leaves it, before the detail pass: the mouth's heights at every sample, between them as the
-        /// terrain draws them. Where the detail is held (the approach's floor and the ground under the portal) it is what the terrain
-        /// will hold.
+        /// The land as baking a mouth leaves it: the mouth's heights at every sample, between them as the terrain draws them. It is
+        /// what the terrain will hold, since the shape is laid after the detail pass.
         /// </summary>
         internal static GroundAt Predicted(CaveMouths mouth, GroundAt before)
         {
@@ -115,27 +110,27 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         /// <summary>
-        /// Shapes the land at a cave's mouth and writes the tiles under it again with the export's detail, starting from the land as
-        /// it was before the cave, so a bake can be repeated. Adds what it did to notes. False when it could not run (the open scenes
-        /// were not saved), and then nothing has changed.
+        /// Shapes the land at a cave's mouth and writes the tiles under it again, starting from the land as it was before the cave,
+        /// so a bake can be repeated. A cave baked the old way (format 1) is first removed, so its land is given back whole. Adds
+        /// what it did to notes. False when it could not run (the open scenes were not saved), and then nothing has changed.
         /// </summary>
         internal static bool Write(Cave cave, CaveMouths mouth, List<string> notes)
         {
-            var path = PathOf(cave.ID);
-            var old = Read(path);
+            var old = Read(PathOf(cave.ID));
+            if (old.Format < FORMAT && old.Samples.Count > 0)
+            {
+                // Baked the old way: the detail pass also moved land the file does not know (scree thrown out from the cut), so the
+                // land is first given back whole, then shaped from there.
+                notes.AddRange(Remove(cave));
+                if (File.Exists(PathOf(cave.ID))) return false;   // the open scenes were not saved
+                old = new GroundFile();
+            }
             var originals = new Dictionary<(int, int), Sample>();
             foreach (var sample in old.Samples) originals[(sample.X, sample.Z)] = sample;
+            var before = new HashSet<(int, int)>(originals.Keys);   // samples the cave shaped last time: written again, to be given back
 
-            // The samples to hold go into the file first: the tiles are written with them.
             var region = mouth.Region;
             int x0 = Mathf.FloorToInt(region.xMin), x1 = Mathf.CeilToInt(region.xMax), z0 = Mathf.FloorToInt(region.yMin), z1 = Mathf.CeilToInt(region.yMax);
-            var file = new GroundFile();
-            for (var z = z0; z <= z1; z++)
-                for (var x = x0; x <= x1; x++)
-                {
-                    mouth.Ground(x, z, 0f, out var hold);
-                    if (hold > 0f) file.Holds.Add(new Held { X = x, Z = z, Hold = hold });
-                }
             foreach (var sample in old.Samples)
             {
                 x0 = Mathf.Min(x0, sample.X);
@@ -143,8 +138,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 z0 = Mathf.Min(z0, sample.Z);
                 z1 = Mathf.Max(z1, sample.Z);
             }
-            file.Samples = old.Samples;
-            Save(cave.ID, file);
 
             var shaped = new Dictionary<(int, int), Sample>();
             float Shape(int x, int z, float smooth, float written)
@@ -155,40 +148,52 @@ namespace Game.Editor.WorldEditorV2.Data
                     originals[(x, z)] = original;
                 }
                 var target = mouth.Ground(x, z, original.Written, out var hold);
-                if (Mathf.Abs(target - original.Written) < SAME && hold <= 0f)
+                if (Mathf.Abs(target - original.Written) >= SAME || hold > 0f)
+                {
+                    original.Height = target;
+                    shaped[(x, z)] = original;
+                    _laying[(x, z)] = target;
+                }
+                else
                 {
                     shaped.Remove((x, z));
-                    return original.Smooth;   // the land's own: as it was before the cave
+                    _laying.Remove((x, z));
                 }
-                shaped[(x, z)] = original;
-                // Moved by as much as the land's surface is; where the detail is held, exactly the height wanted.
-                return Mathf.Lerp(original.Smooth + (target - original.Written), target, hold);
+                return original.Smooth;   // the land's own: the shape is laid on its detail, not put into it
             }
-            var report = TerrainTileReapply.Reshape(new RectInt(x0, z0, x1 - x0, z1 - z0), Shape);
-            if (report.Cancelled)
+            bool Mark(int x, int z) => shaped.ContainsKey((x, z)) || before.Contains((x, z));
+
+            TerrainTileReapply.Report report;
+            _writing = cave.ID;
+            _laying = new Dictionary<(int, int), float>();
+            try
             {
-                Save(cave.ID, old);
-                return false;
+                report = TerrainTileReapply.Reshape(new RectInt(x0, z0, x1 - x0, z1 - z0), Shape, Mark);
             }
-            file.Samples = new List<Sample>(shaped.Values);
-            Save(cave.ID, file);
-            notes.Add($"Shaped the land at the mouth and ran the export's detail over it again: {report.Rewritten} tile(s) written.");
+            finally
+            {
+                _writing = -1;
+                _laying = null;
+            }
+            if (report.Cancelled) return false;
+            Save(cave.ID, new GroundFile { Samples = new List<Sample>(shaped.Values) });
+            notes.Add($"Shaped the land at the mouth over the export's detail and rebuilt the tiles' meshes and paint: {report.Rewritten} tile(s) written.");
             if (report.NoSource > 0)
                 notes.Add($"{report.NoSource} tile(s) at the mouth were exported before terrain edits could be applied, so their land was not shaped. Export them again, then bake.");
             return true;
         }
 
         /// <summary>
-        /// Gives the land at a cave's mouth back the heights it had before the cave, writes the tiles again with the export's detail,
-        /// and forgets the cave's file. Returns what it did, one sentence each.
+        /// Gives the land at a cave's mouth back the heights it had before the cave, writes the tiles again, and forgets the cave's
+        /// file. Returns what it did, one sentence each.
         /// </summary>
         internal static List<string> Remove(Cave cave)
         {
             var notes = new List<string>();
             var path = PathOf(cave.ID);
-            var old = Read(path);
             if (!File.Exists(path)) return notes;
-            File.Delete(path);   // first, so the tiles are written without its holds
+            var old = Read(path);
+            File.Delete(path);   // first, so the tiles are written without its heights
             Cache.Remove(path);
             if (old.Samples.Count == 0) return notes;
             var originals = new Dictionary<(int, int), Sample>();
@@ -202,31 +207,38 @@ namespace Game.Editor.WorldEditorV2.Data
                 z1 = Mathf.Max(z1, sample.Z);
             }
             float Shape(int x, int z, float smooth, float written) => originals.TryGetValue((x, z), out var original) ? original.Smooth : smooth;
-            var report = TerrainTileReapply.Reshape(new RectInt(x0, z0, x1 - x0, z1 - z0), Shape);
+            bool Mark(int x, int z) => originals.ContainsKey((x, z));
+            var report = TerrainTileReapply.Reshape(new RectInt(x0, z0, x1 - x0, z1 - z0), Shape, Mark);
             if (report.Cancelled)
             {
                 Save(cave.ID, old);
                 notes.Add("The land at the mouth was not given back its old shape, because the open scenes were not saved. Delete the cave again to do it.");
             }
-            else notes.Add($"Gave the land at the mouth back its old shape and ran the export's detail over it again: {report.Rewritten} tile(s) written.");
+            else notes.Add($"Gave the land at the mouth back its old shape and rebuilt the tiles' meshes and paint: {report.Rewritten} tile(s) written.");
             return notes;
         }
 
         /// <summary>
-        /// Keeps the detail pass off the samples the caves hold: detailed and smooth are side x side fields (world metres, row = Z)
-        /// whose sample (0, 0) is at world (originX, originZ); detailed becomes smooth where a cave holds all of it.
+        /// Lays the caves' mouths on detailed heights: a side x side field (world metres, row = Z) whose sample (0, 0) is at world
+        /// (originX, originZ), straight after the detail pass. Each sample a mouth shapes takes the height it gives it.
         /// </summary>
-        internal static void Hold(float[] detailed, float[] smooth, int side, int originX, int originZ)
+        internal static void Lay(float[] heights, int side, int originX, int originZ)
         {
-            if (detailed == smooth || !Directory.Exists(FOLDER)) return;
-            foreach (var path in Directory.GetFiles(FOLDER, "Cave_*.json"))
-                foreach (var held in Read(path).Holds)
+            void Set(int x, int z, float height)
+            {
+                int j = x - originX, k = z - originZ;
+                if (j >= 0 && k >= 0 && j < side && k < side) heights[k * side + j] = height;
+            }
+            if (Directory.Exists(FOLDER))
+                foreach (var path in Directory.GetFiles(FOLDER, "Cave_*.json"))
                 {
-                    int j = held.X - originX, k = held.Z - originZ;
-                    if (j < 0 || k < 0 || j >= side || k >= side) continue;
-                    var i = k * side + j;
-                    detailed[i] = Mathf.Lerp(detailed[i], smooth[i], held.Hold);
+                    if (_laying != null && Path.GetFileName(path) == $"Cave_{_writing}.json") continue;
+                    var file = Read(path);
+                    if (file.Format < FORMAT) continue;   // baked the old way: put right by baking it again
+                    foreach (var sample in file.Samples) Set(sample.X, sample.Z, sample.Height);
                 }
+            if (_laying != null)
+                foreach (var pair in _laying) Set(pair.Key.Item1, pair.Key.Item2, pair.Value);
         }
     }
 }
