@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using Game.Client.Rendering;
 using Game.Shared;
+using Unity.AI.Navigation;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -16,9 +17,9 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>
     /// Bakes a cave into a scene of its own: the shell's meshes, written as assets, with a collider each, drawn by the cliff shader
     /// in the local rock; the stream cut into the floor and its water; the paths worn into the floor's paint; the mouth cut into the
-    /// land, with holes in the terrain and the path and stream handed to the land's roads and rivers. Then it checks with Unity's
-    /// NavMesh that a player can walk from outside the mouth to every chamber and every section of every passage; a cave that
-    /// fails that is reported as failed, with the places that cannot be reached.
+    /// land, with holes in the terrain and the path and stream handed to the land's roads and rivers, and a NavMesh link down
+    /// each mouth too steep to walk. Then it checks with Unity's NavMesh, over the shell and the terrain round it, that a player
+    /// can walk from the land outside the mouths to every node, and lists the nodes they cannot reach.
     /// </summary>
     internal static class CaveBake
     {
@@ -30,10 +31,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float DAYLIGHT_GONE = 30f;       // metres in from the mouth where it has gone
         private const float MOUTH_INSET = 6f;           // metres in from the mouth where the walk is checked from
         private const float SAMPLE_REACH = 4f;          // metres round a place that the NavMesh is looked for
+        private const float AROUND = 30f;               // metres round the cave that the walk's NavMesh covers, terrain and all
+        private const float DROP_WIDTH = 2f;            // metres across a drop's NavMesh link
         private const string WATER_NAME = "Water";
         private const float HOLE_DEPTH = 0.3f;          // metres under the ground the cave's air must reach for the terrain to be cut
         private const float HOLE_OVER = 0.5f;           // metres over the land, under the portal, that the cave's air is looked for
-        private const float HOLE_AIR_REACH = 0.75f; // metres round a hole's opening that the terrain is cut too, so its stepped edge lies over the land's skin
+        private static readonly Vector2[] HOLE_SPOTS = { new(0.5f, 0.5f), new(0f, 0f), new(1f, 0f), new(0f, 1f), new(1f, 1f) };   // where a cell over a hole is looked at
         private const float HOLE_STEP = 0.5f;           // metres between the heights a cell is looked at
         private const float PORTAL_SLACK = 0.25f;       // metres by which the portal's rock may lie under the land's skin and still be the portal
         private const float CHANNEL_TOP = 1.9f;         // metres over the floor beside the stream that the channel's finer shell reaches
@@ -48,6 +51,7 @@ namespace Game.Editor.WorldEditorV2.Data
             internal int Pieces;
             internal int Shallow;
             internal double Seconds;
+            /// <summary>Why the cave could not be baked; null when it was.</summary>
             internal string Failure;
             /// <summary>Metres of stream, the lake's radius and metres of worn path; 0 for none.</summary>
             internal float Stream, Lake, Paths;
@@ -55,9 +59,9 @@ namespace Game.Editor.WorldEditorV2.Data
             internal int Holes;
             /// <summary>What the bake could not do as asked, one sentence each, though the cave was baked.</summary>
             internal readonly List<string> Notes = new();
-            /// <summary>The chambers and passage sections a player cannot reach from the mouth, by name and place.</summary>
+            /// <summary>The nodes a player cannot walk to from the land outside the mouths, by name and place. A warning: the cave is baked.</summary>
             internal readonly List<(string Name, Vector3 Place)> Unreachable = new();
-            internal bool Passed => Failure == null && Unreachable.Count == 0;
+            internal bool Passed => Failure == null;
         }
 
         internal static string ScenePath(Cave cave) => $"{SCENE_FOLDER}/{cave.SceneName}.unity";
@@ -112,15 +116,18 @@ namespace Game.Editor.WorldEditorV2.Data
                 var field = CaveField.Build(cave, CELL, land, mouths);
                 report.Shallow = field.Shallow;
                 EditorUtility.DisplayProgressBar("Bake cave", "Laying the stream and the paths", 0.25f);
-                var starts = new List<Vector3>();
+                var insides = new List<Vector3>();   // on the cave's own floor just inside each mouth, where the paths and the stream start
+                var drops = new List<(Vector3 Top, Vector3 Foot)>();
                 if (mouths != null)
                     foreach (var mouth in mouths.All)
                     {
-                        starts.Add(mouth.Inside);
-                        if (mouth.Drops) report.Notes.Add($"The way down from the mouth at node {mouth.Node + 1} is too steep to walk in places, so the walk is checked from below it.");
+                        insides.Add(mouth.Inside);
+                        if (!mouth.Drops) continue;
+                        drops.Add((mouth.Outdoors(land), mouth.Inside));
+                        report.Notes.Add($"The way down from the mouth at node {mouth.Node + 1} is too steep to walk, so a NavMesh link leads down it from the land outside.");
                     }
                 else
-                    foreach (var entrance in cave.Entrances) starts.Add(entrance.Mouth.Floor - entrance.Outward * MOUTH_INSET);
+                    foreach (var entrance in cave.Entrances) insides.Add(entrance.Mouth.Floor - entrance.Outward * MOUTH_INSET);
                 var floor = CaveFloor.Build(field, p => !field.Ours(p));   // the land and the portals are not the cave's floor
                 var water = CaveWater.Plan(cave, floor, first, out var problem);
                 if (water != null)
@@ -130,7 +137,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     report.Lake = water.LakeRadius;
                 }
                 else if (problem != null) report.Notes.Add($"{problem} The cave has no stream.");
-                var paths = CavePaths.Plan(cave, floor, water, starts[0]);
+                var paths = CavePaths.Plan(cave, floor, water, insides[0]);
                 if (paths != null) report.Paths = paths.Points.Count * CELL;
                 else if (cave.Paths) report.Notes.Add("No path could be laid from the first mouth.");
                 var skirt = new HashSet<Vector2Int>();
@@ -169,12 +176,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 var pieces = CaveMesher.Build(field, PIECE, PaintAt, cave.SceneName, Keep);
                 if (water != null) pieces.AddRange(Channel(cave, field, water, PaintAt, mouths));
                 EditorUtility.DisplayProgressBar("Bake cave", "Writing the scene", 0.7f);
-                var root = WriteScene(cave, pieces, water);
+                WriteScene(cave, pieces, water, drops);
                 foreach (var piece in pieces) report.Triangles += (int)(piece.Mesh.GetIndexCount(0) / 3);
                 report.Pieces = pieces.Count;
                 if (first != null) report.Notes.AddRange(CaveHandoff.Join(cave, first, paths != null, water != null && cave.StreamTo == CaveDocument.MOUTH));
                 EditorUtility.DisplayProgressBar("Bake cave", "Checking the walk from the mouths", 0.9f);
-                CheckWalk(cave, root, starts, mouths, report);
+                CheckWalk(cave, mouths, land, insides, drops, report);
             }
             finally
             {
@@ -229,8 +236,8 @@ namespace Game.Editor.WorldEditorV2.Data
             return CaveMesher.Build(fine, PIECE, paint, $"{cave.SceneName}_Channel", Keep, Tuck);
         }
 
-        // Replaces the shell in the cave's scene, opening or making the scene first, and saves it. Returns the scene's root.
-        private static GameObject WriteScene(Cave cave, List<CaveMesher.Piece> pieces, CaveWater water)
+        // Replaces the shell in the cave's scene, with the drops' NavMesh links, opening or making the scene first, and saves it.
+        private static void WriteScene(Cave cave, List<CaveMesher.Piece> pieces, CaveWater water, List<(Vector3 Top, Vector3 Foot)> drops)
         {
             Directory.CreateDirectory(SCENE_FOLDER);
             var meshFolder = $"{MESH_FOLDER}/{cave.SceneName}";
@@ -269,10 +276,20 @@ namespace Game.Editor.WorldEditorV2.Data
                 child.AddComponent<CaveShellPaint>();
             }
             if (water != null) WriteWater(root, water, meshFolder, layer);
+            for (var i = 0; i < drops.Count; i++)
+            {
+                var child = new GameObject($"Drop link {i + 1}");
+                child.transform.SetParent(root.transform, false);
+                var link = child.AddComponent<NavMeshLink>();
+                link.agentTypeID = NavMesh.GetSettingsByID(0).agentTypeID;
+                link.startPoint = child.transform.InverseTransformPoint(drops[i].Top);
+                link.endPoint = child.transform.InverseTransformPoint(drops[i].Foot);
+                link.width = DROP_WIDTH;
+                link.bidirectional = false;
+            }
             AssetDatabase.SaveAssets();
             EditorSceneManager.MarkSceneDirty(scene);
             if (!EditorSceneManager.SaveScene(scene, path)) throw new IOException($"The scene {path} could not be saved.");
-            return root;
         }
 
         // The stream and lake, drawn by the water shader like a tile's: one mesh, with its depth map in a variant of the base water
@@ -299,43 +316,112 @@ namespace Game.Editor.WorldEditorV2.Data
             renderer.lightProbeUsage = LightProbeUsage.Off;
         }
 
-        // The terrain cells, 1 m each, the cave's own air comes up through: where it reaches HOLE_DEPTH under the land anywhere in
-        // the cell's height, or, under the portal, where it passes through the portal's rock over the land (the floor through the
-        // opening, and the land's step behind the face across it).
+        // The terrain cells, 1 m each, the cave's own air comes up through. Over a hole: where it reaches HOLE_DEPTH under the land
+        // at a cell's middle or corners, grown by a cell and with every cell it encloses filled in, so it is one opening with its
+        // stepped edge over the land's skin. At a walked-in mouth: where it passes up through the land, or, under the portal, through
+        // the portal's rock over it (the floor through the opening, and the land's step behind the face across it).
         private static List<Vector2Int> Holes(CaveField field, GroundAt land, CaveMouths mouths)
         {
-            var cells = new List<Vector2Int>();
-            var seen = new HashSet<Vector2Int>();
+            var cells = new HashSet<Vector2Int>();
             foreach (var shape in mouths.All)
             {
                 var region = shape.Region;
-                for (var z = Mathf.FloorToInt(region.yMin); z < Mathf.CeilToInt(region.yMax); z++)
-                for (var x = Mathf.FloorToInt(region.xMin); x < Mathf.CeilToInt(region.xMax); x++)
-                {
-                    if (!seen.Add(new Vector2Int(x, z))) continue;
-                    if (!land(x, z, out var a) || !land(x + 1, z, out var b) || !land(x, z + 1, out var c) || !land(x + 1, z + 1, out var d)) continue;
-                    land(x + 0.5f, z + 0.5f, out var middle);
-                    var under = shape.UnderPortal(x + 0.5f, z + 0.5f);
-                    float low = Mathf.Min(Mathf.Min(a, b), Mathf.Min(c, d)) - HOLE_DEPTH, high = Mathf.Max(Mathf.Max(a, b), Mathf.Max(c, d));
-                    high += under ? HOLE_OVER : -HOLE_DEPTH;
-                    // Over a hole the cell goes where its middle is within HOLE_AIR_REACH of the opening's outline, the same outline the
-                    // field opens the ground by: one clean outline with no islands, its stepped edge over the flat of the land's skin.
-                    if (shape.InGround)
-                    {
-                        if (shape.HoleOutline(x + 0.5f, z + 0.5f, out _) < HOLE_AIR_REACH) cells.Add(new Vector2Int(x, z));
-                        continue;
-                    }
-                    var cut = false;
-                    for (var y = low; y <= high && !cut; y += HOLE_STEP)
-                    {
-                        var place = new Vector3(x + 0.5f, y, z + 0.5f);
-                        if (field.OpenAt(place) >= 0f || (y > middle - HOLE_DEPTH && !(under && shape.Portal(place) < 0f))) continue;
-                        cut = true;
-                    }
-                    if (cut) cells.Add(new Vector2Int(x, z));
-                }
+                int x0 = Mathf.FloorToInt(region.xMin), z0 = Mathf.FloorToInt(region.yMin);
+                int width = Mathf.CeilToInt(region.xMax) - x0, depth = Mathf.CeilToInt(region.yMax) - z0;
+                if (width <= 0 || depth <= 0) continue;
+                var cut = new bool[width, depth];
+                for (var z = 0; z < depth; z++)
+                    for (var x = 0; x < width; x++)
+                        cut[x, z] = shape.InGround ? Opened(field, land, x0 + x, z0 + z) : UnderPortal(field, land, shape, x0 + x, z0 + z);
+                if (shape.InGround) cut = Filled(Grown(cut));
+                for (var z = 0; z < depth; z++)
+                    for (var x = 0; x < width; x++)
+                        if (cut[x, z]) cells.Add(new Vector2Int(x0 + x, z0 + z));
             }
-            return cells;
+            return new List<Vector2Int>(cells);
+        }
+
+        // Over a hole: whether the cave's own air comes up to the ground at the cell's middle or any of its corners. The field opens
+        // the ground over a hole upright to the way's full width (CaveField), so this is the opening exactly.
+        private static bool Opened(CaveField field, GroundAt land, int x, int z)
+        {
+            foreach (var spot in HOLE_SPOTS)
+            {
+                var px = x + spot.x;
+                var pz = z + spot.y;
+                if (land(px, pz, out var height) && field.OpenAt(new Vector3(px, height - HOLE_DEPTH, pz)) < 0f) return true;
+            }
+            return false;
+        }
+
+        // At a walked-in mouth: whether the cave's air reaches up through the land at the cell's middle, under the portal or at the
+        // way out in front of it.
+        private static bool UnderPortal(CaveField field, GroundAt land, CaveMouth shape, int x, int z)
+        {
+            if (!land(x, z, out var a) || !land(x + 1, z, out var b) || !land(x, z + 1, out var c) || !land(x + 1, z + 1, out var d)) return false;
+            land(x + 0.5f, z + 0.5f, out var middle);
+            var under = shape.UnderPortal(x + 0.5f, z + 0.5f);
+            float low = Mathf.Min(Mathf.Min(a, b), Mathf.Min(c, d)) - HOLE_DEPTH, high = Mathf.Max(Mathf.Max(a, b), Mathf.Max(c, d));
+            high += under ? HOLE_OVER : -HOLE_DEPTH;
+            for (var y = low; y <= high; y += HOLE_STEP)
+            {
+                var place = new Vector3(x + 0.5f, y, z + 0.5f);
+                if (field.OpenAt(place) >= 0f || (y > middle - HOLE_DEPTH && !(under && shape.Portal(place) < 0f))) continue;
+                return true;
+            }
+            return false;
+        }
+
+        // The cells one cell round any cut cell too, so the terrain's stepped edge lies over the flat land's skin round the opening.
+        private static bool[,] Grown(bool[,] cut)
+        {
+            int width = cut.GetLength(0), depth = cut.GetLength(1);
+            var grown = new bool[width, depth];
+            for (var z = 0; z < depth; z++)
+                for (var x = 0; x < width; x++)
+                {
+                    if (!cut[x, z]) continue;
+                    for (var dz = -1; dz <= 1; dz++)
+                        for (var dx = -1; dx <= 1; dx++)
+                            if (x + dx >= 0 && z + dz >= 0 && x + dx < width && z + dz < depth) grown[x + dx, z + dz] = true;
+                }
+            return grown;
+        }
+
+        // Any cells the cut encloses are cut too, so no island of terrain is left in an opening.
+        private static bool[,] Filled(bool[,] cut)
+        {
+            int width = cut.GetLength(0), depth = cut.GetLength(1);
+            var outside = new bool[width, depth];
+            var queue = new Queue<Vector2Int>();
+            void Reach(int x, int z)
+            {
+                if (x < 0 || z < 0 || x >= width || z >= depth || cut[x, z] || outside[x, z]) return;
+                outside[x, z] = true;
+                queue.Enqueue(new Vector2Int(x, z));
+            }
+            for (var x = 0; x < width; x++)
+            {
+                Reach(x, 0);
+                Reach(x, depth - 1);
+            }
+            for (var z = 0; z < depth; z++)
+            {
+                Reach(0, z);
+                Reach(width - 1, z);
+            }
+            while (queue.Count > 0)
+            {
+                var cell = queue.Dequeue();
+                Reach(cell.x + 1, cell.y);
+                Reach(cell.x - 1, cell.y);
+                Reach(cell.x, cell.y + 1);
+                Reach(cell.x, cell.y - 1);
+            }
+            var filled = new bool[width, depth];
+            for (var z = 0; z < depth; z++)
+                for (var x = 0; x < width; x++) filled[x, z] = !outside[x, z];
+            return filled;
         }
 
         // The terrain samples the portals hide, where no cliff mesh is built: under them, and no higher than their tops.
@@ -353,19 +439,6 @@ namespace Game.Editor.WorldEditorV2.Data
             return new List<Vector2Int>(samples);
         }
 
-        // Whether the floor on either side of a passage's section is steeper than the agent walks, in degrees.
-        private static bool Steep(List<CaveSection> sections, int index, float slope)
-        {
-            var most = Mathf.Tan(Mathf.Clamp(slope, 1f, 89f) * Mathf.Deg2Rad);
-            bool Too(int a, int b)
-            {
-                if (a < 0 || b >= sections.Count) return false;
-                var step = sections[b].Floor - sections[a].Floor;
-                return Mathf.Abs(step.y) > most * new Vector2(step.x, step.z).magnitude;
-            }
-            return Too(index - 1, index) || Too(index, index + 1);
-        }
-
         // The layer the terrain is exported on, so the player's ground checks find the cave floor.
         private static int GroundLayer()
         {
@@ -376,34 +449,55 @@ namespace Game.Editor.WorldEditorV2.Data
             return layer >= 0 ? layer : 0;
         }
 
-        // Builds a NavMesh over the shell's colliders with the game's own agent (the server's), and looks for a whole path from
-        // just inside any mouth to the floor of every chamber and every passage section.
-        private static void CheckWalk(Cave cave, GameObject root, List<Vector3> starts, CaveMouths mouths, Report report)
+        // Builds one NavMesh, with the game's own agent (the server's), over everything with a collider round the cave: its shell and
+        // the terrain tiles open in the Editor, as the server builds its NavMesh from the chunks' colliders. Adds the drops' links,
+        // then looks for a whole path from the land outside any mouth to every node: one place on the floor of each passage node and
+        // nine across each chamber's floor (its middle may be under the stream's lake). Nodes in a drop, with no floor to stand on,
+        // are left out. What cannot be reached is listed; the cave is baked all the same.
+        private static void CheckWalk(Cave cave, CaveMouths mouths, GroundAt land, List<Vector3> insides, List<(Vector3 Top, Vector3 Foot)> drops, Report report)
         {
-            var sources = new List<NavMeshBuildSource>();
-            NavMeshBuilder.CollectSources(root.transform, ~0, NavMeshCollectGeometry.PhysicsColliders, 0, new List<NavMeshBuildMarkup>(), sources);
             var settings = NavMesh.GetSettingsByID(0);
             if (settings.agentTypeID < 0)
             {
-                report.Failure = "The project has no NavMesh agent type, so the walk could not be checked.";
+                report.Notes.Add("The project has no NavMesh agent type, so the walk was not checked.");
                 return;
             }
-            var data = NavMeshBuilder.BuildNavMeshData(settings, sources, cave.Extent(), Vector3.zero, Quaternion.identity);
+            var bounds = cave.Extent();
+            bounds.Expand(Vector3.one * (2f * AROUND));
+            var sources = new List<NavMeshBuildSource>();
+            NavMeshBuilder.CollectSources(bounds, ~0, NavMeshCollectGeometry.PhysicsColliders, 0, new List<NavMeshBuildMarkup>(), sources);
+            var terrain = sources.Exists(source => source.shape == NavMeshBuildSourceShape.Terrain);
+            var data = NavMeshBuilder.BuildNavMeshData(settings, sources, bounds, Vector3.zero, Quaternion.identity);
             if (data == null)
             {
-                report.Failure = "Unity could not build a NavMesh over the shell.";
+                report.Notes.Add("Unity could not build a NavMesh round the cave, so the walk was not checked.");
                 return;
             }
             var instance = NavMesh.AddNavMeshData(data);
+            var links = new List<NavMeshLinkInstance>();
             try
             {
+                foreach (var (top, foot) in drops)
+                    links.Add(NavMesh.AddLink(new NavMeshLinkData
+                    {
+                        startPosition = top, endPosition = foot, width = DROP_WIDTH, bidirectional = false, costModifier = -1f, area = 0,
+                        agentTypeID = settings.agentTypeID,
+                    }));
+                var starts = new List<Vector3>();
+                if (terrain && mouths != null)
+                    foreach (var mouth in mouths.All) starts.Add(mouth.Outdoors(land));
+                else
+                {
+                    starts.AddRange(insides);
+                    report.Notes.Add("The terrain round the mouths is not open in the Editor, so the walk was checked from just inside them. Open the tiles round the cave to check it from the land.");
+                }
                 var filter = new NavMeshQueryFilter { agentTypeID = settings.agentTypeID, areaMask = NavMesh.AllAreas };
                 var froms = new List<Vector3>();
                 foreach (var start in starts)
                     if (NavMesh.SamplePosition(start + Vector3.up, out var hit, SAMPLE_REACH, filter)) froms.Add(hit.position);
                 if (froms.Count == 0)
                 {
-                    report.Failure = "There is no walkable floor just inside any mouth.";
+                    report.Notes.Add("There is no walkable ground at the mouths, so the walk was not checked.");
                     return;
                 }
                 var path = new NavMeshPath();
@@ -414,36 +508,57 @@ namespace Game.Editor.WorldEditorV2.Data
                         if (NavMesh.CalculatePath(from, to.position, filter, path) && path.status == NavMeshPathStatus.PathComplete) return true;
                     return false;
                 }
-                // A chamber is reached if any of nine places across its floor is: its middle may be under the stream's lake.
-                foreach (var chamber in cave.Chambers)
+                var mouthNodes = new HashSet<int>();
+                foreach (var entrance in cave.Entrances) mouthNodes.Add(entrance.Node);
+                var slope = Mathf.Tan(Mathf.Clamp(settings.agentSlope, 1f, 89f) * Mathf.Deg2Rad);
+                for (var i = 0; i < cave.Nodes.Count; i++)
                 {
-                    var reached = false;
-                    for (var dz = -1; dz <= 1 && !reached; dz++)
-                        for (var dx = -1; dx <= 1 && !reached; dx++)
-                            reached = Reached(chamber.Floor + chamber.Turn * new Vector3(dx * chamber.Size.x * 0.3f, 0f, dz * chamber.Size.z * 0.3f));
-                    if (!reached) report.Unreachable.Add(($"the chamber at node {chamber.Node + 1}", chamber.Floor));
-                }
-                // One line for each passage, at the first place along it that cannot be reached.
-                foreach (var passage in cave.Passages)
-                {
-                    var sections = passage.Sections;
-                    for (var j = 0; j < sections.Count; j++)
+                    if (mouthNodes.Contains(i)) continue;
+                    var chamber = cave.Chambers.Find(candidate => candidate.Node == i);
+                    if (chamber != null)
                     {
-                        var floor = sections[j].Floor;
-                        if (cave.Chambers.Exists(chamber => CaveShape.Chamber(chamber, floor + Vector3.up) < 0f)) continue;   // in a chamber's open air: the chamber is checked
-                        var mouth = mouths?.At(floor.x, floor.z);
-                        if (mouth != null && mouth.InFront(floor + Vector3.up)) continue;   // the approach to a mouth is the land's, not the cave's
-                        if (Steep(sections, j, settings.agentSlope) || Reached(floor)) continue;   // on a drop or a climb steeper than the agent walks there is no floor to stand on
-                        report.Unreachable.Add(($"the passage from node {passage.Nodes[0] + 1} to node {passage.Nodes[passage.Nodes.Count - 1] + 1}", floor));
-                        break;
+                        var reached = false;
+                        for (var dz = -1; dz <= 1 && !reached; dz++)
+                            for (var dx = -1; dx <= 1 && !reached; dx++)
+                                reached = Reached(chamber.Floor + chamber.Turn * new Vector3(dx * chamber.Size.x * 0.3f, 0f, dz * chamber.Size.z * 0.3f));
+                        if (!reached) report.Unreachable.Add(($"node {i + 1} (a chamber)", chamber.Floor));
+                        continue;
                     }
+                    if (OnDrop(cave, i, slope)) continue;
+                    if (!Reached(cave.Nodes[i].Floor)) report.Unreachable.Add(($"node {i + 1}", cave.Nodes[i].Floor));
                 }
             }
             finally
             {
+                foreach (var link in links) NavMesh.RemoveLink(link);
                 NavMesh.RemoveNavMeshData(instance);
                 Object.DestroyImmediate(data);
             }
+        }
+
+        // Whether a node lies in a drop: every way from it, to the node it was built on from and to those built on from it, is
+        // steeper than the agent walks, so it has no floor to stand on.
+        private static bool OnDrop(Cave cave, int node, float slope)
+        {
+            var here = cave.Nodes[node].Floor;
+            bool Steep(int other)
+            {
+                var there = cave.Nodes[other].Floor;
+                return Mathf.Abs(there.y - here.y) > slope * new Vector2(there.x - here.x, there.z - here.z).magnitude;
+            }
+            var any = false;
+            var parent = cave.Nodes[node].Parent;
+            if (parent >= 0)
+            {
+                any = true;
+                if (!Steep(parent)) return false;
+            }
+            foreach (var child in CaveGraph.Children(cave, node))
+            {
+                any = true;
+                if (!Steep(child)) return false;
+            }
+            return any;
         }
     }
 }

@@ -120,6 +120,66 @@
             "Round": 0.0,
             "Solver": 0,
             "Packed": ""
+        },
+        {
+            "ID": 33,
+            "Name": "Cave 19 path",
+            "Kind": 0,
+            "Surface": 0,
+            "Nodes": [
+                {
+                    "Position": {
+                        "x": 42530.74609375,
+                        "y": 36995.02734375
+                    }
+                },
+                {
+                    "Position": {
+                        "x": 42526.07421875,
+                        "y": 36988.53125
+                    }
+                }
+            ],
+            "Width": 1.600000023841858,
+            "MaxGrade": 0.1599999964237213,
+            "PreferredGrade": 0.07999999821186066,
+            "MinRadius": 4.0,
+            "Gauge": 0.0,
+            "Disrepair": 0.4000000059604645,
+            "Wear": {
+                "SurfaceLoss": 0.0,
+                "Ruts": 0.4000000059604645,
+                "Potholes": 0.24000000953674317,
+                "EdgeErosion": 0.48000001907348635,
+                "Washouts": 0.48000001907348635,
+                "Overgrowth": 0.6000000238418579,
+                "CamberLoss": 0.0,
+                "Slumping": 0.320000022649765,
+                "Braiding": 0.6000000238418579
+            },
+            "Seed": 261344,
+            "Start": {
+                "Apart": false,
+                "Meeting": 0,
+                "Length": 0.0,
+                "Corner": 0.0
+            },
+            "End": {
+                "Apart": false,
+                "Meeting": 0,
+                "Length": 0.0,
+                "Corner": 0.0
+            },
+            "Fords": [],
+            "StartAt": 0,
+            "EndAt": 0,
+            "StartInto": false,
+            "EndInto": false,
+            "Meets": [],
+            "Shape": 0,
+            "Round": 0.0,
+            "Solver": 0,
+            "Packed": ""
         }
     ],
     "Junctions": []

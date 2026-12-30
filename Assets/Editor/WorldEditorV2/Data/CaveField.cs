@@ -18,7 +18,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float NOISE_BROAD = 14f;      // metres across the broad bumps of the walls
         private const float NOISE_FINE = 5f;        // metres across the small ones
         private const float FINE_SHARE = 0.33f;     // how strong the small bumps are beside the broad ones
-        private const float COLLAR_ROUND = 1.5f;    // metres over which a hole's upright opening rounds into the way below it
+        private const float OPENING_ROUND = 1f;     // metres over which a hole's upright opening rounds into the way below it
+        private const float GROUND_SPAN = 3f;       // metres either side over which the ground is averaged for the depth a hole opens from
         private const float OURS = 0.3f;            // how much nearer open the cave's own air must be than the whole field's, for a surface to be the cave's
 
         internal readonly Vector3 Origin;
@@ -80,7 +81,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 field.Join(bounds.min, bounds.max, place => CaveShape.Passage(passage, place));
             }
             field.Roughen(cave);
-            if (ground != null) field.Cover(ground, mouths);
+            if (ground != null) field.Cover(ground, mouths, cave.Roughness + 1f);
             else Array.Copy(field.Values, field.Open, field.Values.Length);
             return field;
         }
@@ -129,7 +130,7 @@ namespace Game.Editor.WorldEditorV2.Data
         // land's surface itself is open air (SKIN under the ground), everywhere: the bake leaves that skin out of the shell but round
         // the holes, so no wall of rock stands where one kind of column meets another. At a walked-in mouth the portal's rock stands
         // on the land, the passage opens through it, and nothing of the cave reaches out in front of it.
-        private void Cover(GroundAt ground, CaveMouths mouths)
+        private void Cover(GroundAt ground, CaveMouths mouths, float wallReach)
         {
             for (var z = 0; z < Z; z++)
                 for (var x = 0; x < X; x++)
@@ -143,19 +144,26 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                     if (mouth != null && mouth.InGround)
                     {
-                        // Over a hole in the ground the column is open to the sky inside the opening and keeps a roof elsewhere, as away
-                        // from the mouths. The opening is the mouth's outline (CaveMouth.HoleOutline), decided along the way, so bumps in the ground where the
-                        // roof meets it at a shallow angle cannot open it in patches. Inside it the column is open from the way's middle
-                        // height up to the sky, so it never digs below the way's floor, rounded into the way's own air, so the way's roof
-                        // never leaves a lid in the opening.
-                        var outside = mouth.HoleOutline(column.x, column.z, out var bottom);
+                        // Over a hole in the ground, three kinds of air:
+                        // - the way out's own air, walls and all (the field within wallReach of its smooth shape), which may come up
+                        //   through the ground as it is;
+                        // - the rest of the cave, kept ROOF_LEAST under the ground (averaged, so bumps do not matter) as anywhere else;
+                        // - and over the way: its section at that depth, stood upright up to the sky. Where the way's roof comes within
+                        //   ROOF_LEAST of the ground, the ground over it is opened to the way's full width, walls' bumps and all, so
+                        //   no lip of land overhangs it and the opening is exactly as wide as the way under it.
+                        // The terrain is cut wherever this air reaches the ground (CaveBake.Holes), so the cut and the opening agree.
+                        var reference = Averaged(ground, column, height) - ROOF_LEAST;
+                        var atReference = new Vector3(column.x, reference, column.z);
+                        var wayAtReference = Mathf.Max(Mathf.Min(Column(x, z, reference), mouth.Air(atReference)), mouth.Air(atReference) - wallReach);
                         for (var y = 0; y < Y; y++)
                         {
                             var i = Index(x, y, z);
                             var place = At(x, y, z);
                             var own = Mathf.Min(Values[i], mouth.Air(place));
-                            var open = Mathf.Max(own, Mathf.Min(place.y - (height - ROOF_LEAST), outside));
-                            open = CaveShape.SmoothUnion(open, Mathf.Max(outside, bottom - place.y), COLLAR_ROUND);
+                            var way = Mathf.Max(own, mouth.Air(place) - wallReach);
+                            var rest = Mathf.Max(own, place.y - reference);
+                            var upright = Mathf.Max(wayAtReference, reference - place.y);
+                            var open = CaveShape.SmoothUnion(Mathf.Min(way, rest), upright, OPENING_ROUND);
                             Open[i] = open;
                             Values[i] = Mathf.Min(open, height - CaveMouth.SKIN - place.y);
                         }
@@ -189,6 +197,20 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                     if (shallow) Shallow++;
                 }
+        }
+
+        // The ground's height at a column, averaged with four places GROUND_SPAN round it where they are known.
+        private static float Averaged(GroundAt ground, Vector3 column, float height)
+        {
+            var sum = height;
+            var count = 1;
+            foreach (var (dx, dz) in new[] { (1f, 0f), (-1f, 0f), (0f, 1f), (0f, -1f) })
+                if (ground(column.x + dx * GROUND_SPAN, column.z + dz * GROUND_SPAN, out var near))
+                {
+                    sum += near;
+                    count++;
+                }
+            return sum / count;
         }
 
         // The field in a column at a height, blended from the two samples round it.

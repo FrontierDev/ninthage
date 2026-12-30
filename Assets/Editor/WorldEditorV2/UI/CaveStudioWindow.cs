@@ -12,8 +12,10 @@ namespace Game.Editor.WorldEditorV2.UI
     /// <summary>
     /// The Cave Studio: caves built node by node like rivers, from a mouth on the ground inwards. Nodes are placed, moved, inserted,
     /// removed and branched in the Scene view; each node's section (width, height, roundness, lean) shapes the passage round it,
-    /// and a node can be made a chamber, a box resized by its faces. Shows what breaks the camera's limits and what comes too near
-    /// the ground, and bakes a cave into its scene with the walk from its mouths checked. Every change can be undone.
+    /// and a node can be made a chamber, a box resized by its faces. An automatic layout can be grown from the end of the way in
+    /// placed by hand, as nodes that can then be edited. Each mouth can be left to choose, or made a hole or a walked-in mouth.
+    /// Shows what breaks the camera's limits and what comes too near the ground, and bakes a cave into its scene with the walk
+    /// from the land outside its mouths checked. Every change can be undone.
     /// </summary>
     internal sealed partial class CaveStudioWindow : EditorWindow
     {
@@ -24,11 +26,13 @@ namespace Game.Editor.WorldEditorV2.UI
         private bool _placing;
         private bool _adding;
         private float _descent = DESCENT;
+        private CaveStyle _style = CaveStyle.Network;
+        private int _layoutSeed = 1;
         private CaveBake.Report _report;
         private List<string> _notes = new();   // what the last build found near the ground
         private string _loadError;
 
-        private VisualElement _caveList, _cavePanel, _buildPanel, _nodePanel, _chamberFields, _waterPanel, _streamEnds, _problems, _reportPanel;
+        private VisualElement _caveList, _cavePanel, _buildPanel, _nodePanel, _chamberFields, _mouthFields, _waterPanel, _streamEnds, _problems, _reportPanel;
         private Label _placeHint, _addHint;
         private Button _addButton;
         private readonly List<Action> _syncs = new();
@@ -261,6 +265,40 @@ namespace Game.Editor.WorldEditorV2.UI
             panel.Add(_addHint);
             LocalTerrainUI.Slider(panel, "Descent", "Degrees a new node goes down from the node it is built on from. Negative climbs. Drag the node up or down after, to change it.", -30f, 80f, DESCENT,
                 () => _descent, value => _descent = value);
+
+            // Automatic layouts, grown from the end of the way in.
+            var layoutHint = LocalTerrainUI.Muted("Place the mouth and the way in to where the first chamber should be, select its last node, then grow a layout from it. The layout is ordinary nodes: edit it as you like.");
+            layoutHint.style.whiteSpace = WhiteSpace.Normal;
+            panel.Add(layoutHint);
+            var style = new EnumField("Layout", _style) { tooltip = "Network: chambers joined at different levels. Hall: one great hall with galleries. Tube: a long winding lava tube. Shaft: levels round a deep shaft with a spiral ramp. Rift: tall narrow fissures. Grotto: broad low chambers, each lower than the last." };
+            style.RegisterValueChangedCallback(changed => _style = (CaveStyle)changed.newValue);
+            panel.Add(style);
+            var seed = new IntegerField("Seed") { value = _layoutSeed, tooltip = "The same seed grows the same layout." };
+            seed.RegisterValueChangedCallback(changed => _layoutSeed = changed.newValue);
+            panel.Add(seed);
+            var row = LocalTerrainUI.Row(true);
+            row.Add(LocalTerrainUI.Button("Grow layout", "Grow the layout from the selected node, which becomes its first chamber (or the start of its tube or ramp).", () => GrowLayout(false)));
+            row.Add(LocalTerrainUI.Button("Grow again", "Remove everything built on from the selected node and grow the layout there again with the next seed.", () =>
+            {
+                _layoutSeed++;
+                seed.SetValueWithoutNotify(_layoutSeed);
+                GrowLayout(true);
+            }));
+            panel.Add(row);
+        }
+
+        private void GrowLayout(bool again)
+        {
+            if (Open == null || SelectedNode == null) return;
+            if (SelectedNode.Parent < 0)
+            {
+                EditorUtility.DisplayDialog(TITLE, "Select the last node of the way in, not the mouth. Add a node or two from the mouth first, to where the first chamber should be.", "OK");
+                return;
+            }
+            Record(again ? "Grow layout again" : "Grow layout");
+            if (again) CaveLayout.Clear(Open, _state.Node);
+            CaveLayout.Grow(Open, _state.Node, _style, _layoutSeed, Before());
+            Changed();
         }
 
         private void BuildNodePanel(VisualElement panel)
@@ -291,6 +329,12 @@ namespace Game.Editor.WorldEditorV2.UI
             _syncs.Add(LocalTerrainUI.Slider(_chamberFields, "Dome", "How much the walls lean in towards the roof.", 0f, 0.8f, 0.3f, () => SelectedNode?.Dome ?? 0f, value => EditNode("Change dome", node => node.Dome = value)));
             _syncs.Add(LocalTerrainUI.Slider(_chamberFields, "Bulge", "How much the walls bow out halfway up.", 0f, 0.4f, 0.12f, () => SelectedNode?.Bulge ?? 0f, value => EditNode("Change bulge", node => node.Bulge = value)));
             panel.Add(_chamberFields);
+            _mouthFields = new VisualElement();
+            var mouth = new EnumField("Mouth", CaveMouthKind.Auto) { tooltip = "Auto: a hole in the ground, unless the land rises steeply into a hillside and the way in can be walked: then walked in through a face. Hole: always a hole. Walk-in: always walked in through a face." };
+            mouth.RegisterValueChangedCallback(changed => EditNode("Change mouth", node => node.Mouth = (CaveMouthKind)changed.newValue));
+            _mouthFields.Add(mouth);
+            _syncs.Add(() => mouth.SetValueWithoutNotify(SelectedNode?.Mouth ?? CaveMouthKind.Auto));
+            panel.Add(_mouthFields);
             var row = LocalTerrainUI.Row(true);
             row.Add(LocalTerrainUI.Button("Insert before", "Add a node halfway between this one and the node it was built on from.", () =>
             {
@@ -375,6 +419,7 @@ namespace Game.Editor.WorldEditorV2.UI
             LocalTerrainUI.Show(_buildPanel, Open != null);
             LocalTerrainUI.Show(_nodePanel, SelectedNode != null);
             LocalTerrainUI.Show(_chamberFields, SelectedNode != null && SelectedNode.Chamber);
+            LocalTerrainUI.Show(_mouthFields, SelectedNode != null && Open.Entrances.Exists(entrance => entrance.Node == _state.Node));
             LocalTerrainUI.Show(_waterPanel, Open != null);
             LocalTerrainUI.Show(_addHint, _adding);
             _addButton.text = _adding ? "Stop adding nodes" : "Add nodes";
@@ -411,8 +456,10 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             _reportPanel.Clear();
             if (_report == null) return;
-            var head = LocalTerrainUI.Heading(_report.Passed ? "Baked: a player can walk from the mouths to everywhere." : "Bake failed.");
-            head.style.color = _report.Passed ? LocalTerrainUI.GoodColour : LocalTerrainUI.WarningColour;
+            var everywhere = _report.Passed && _report.Unreachable.Count == 0;
+            var head = LocalTerrainUI.Heading(!_report.Passed ? "Bake failed." : everywhere ? "Baked: a player can walk from the land outside to every node."
+                : "Baked. These nodes can't be walked to from the land outside:");
+            head.style.color = everywhere ? LocalTerrainUI.GoodColour : LocalTerrainUI.WarningColour;
             head.style.whiteSpace = WhiteSpace.Normal;
             _reportPanel.Add(head);
             if (_report.Failure != null)

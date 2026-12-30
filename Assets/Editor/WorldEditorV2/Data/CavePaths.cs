@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>
-    /// The worn paths of a cave, as the surface roads are laid: from the mouth to every chamber, keeping to the middle of the way, off
+    /// The worn paths of a cave, as the surface roads are laid: from the mouth to every chamber and every passage end, keeping to the middle of the way, off
     /// steep ground and out of the water, and joining into one branching network. Paths never cut the rock: they are only paint,
     /// the floor worn darker and smoother, which the cliff shader draws from the shell's texture coordinates.
     /// </summary>
@@ -38,9 +38,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 return laid.Contains(b) ? cost * SHARED : cost;
             }
 
-            // Furthest chamber first, so the nearer ones branch off its path.
+            // Every chamber and the far end of every passage that goes no further, furthest first, so the nearer ones branch off its path.
             var targets = new List<Vector3>();
             foreach (var chamber in cave.Chambers) targets.Add(chamber.Floor);
+            for (var i = 1; i < cave.Nodes.Count; i++)
+                if (!cave.Nodes[i].Chamber && CaveGraph.Children(cave, i).Count == 0) targets.Add(cave.Nodes[i].Floor);
             targets.Sort((a, b) => (b - start).sqrMagnitude.CompareTo((a - start).sqrMagnitude));
             foreach (var target in targets)
             {

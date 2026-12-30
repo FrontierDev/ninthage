@@ -47,8 +47,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float HOLD_EDGE = 1.5f;     // metres over which the floor's hold fades at its edges
         internal const float FACE_SLOPE = 30f;    // degrees the land must rise into the hill at a mouth for it to be walked in through a face, not a hole
         private const float FACE_RUN = 4f;        // metres either side of the mouth over which that is measured
-        private const float OPENING_SHARE = 0.85f; // share of the way's width a hole's opening is, so its upright sides stand inside the way's walls
-        private const float AIR_DEPTH = 1f;       // metres under the ground the way out's roof may lie and still be part of a hole's opening
+        private const float AIR_DEPTH = 3f;       // metres under the ground the way out's roof may lie and still be part of a hole's way (more than ROOF_LEAST)
+        private const float OUTDOORS = 4f;        // metres out on the land past the lip, or past a hole's rim, where the walk is checked from
+        private const float RIM_CLEAR = 2f;       // metres past a hole's way that its cut and the wall's bumps may reach
         private const float RIM = 6f;             // metres more round a hole's entrance that its mouth may open the land
 
         /// <summary>The approach's sections, from the lip in to the face, about every metre.</summary>
@@ -62,11 +63,12 @@ namespace Game.Editor.WorldEditorV2.Data
         internal bool InGround;
         /// <summary>The node the mouth opens at.</summary>
         internal int Node;
-        /// <summary>Whether a hole's way down is too steep to walk somewhere, so the walk is checked from below that.</summary>
+        /// <summary>Whether a hole's way down has a drop too steep to walk: the bake puts a NavMesh link down it, from <see cref="Outdoors"/> to <see cref="Inside"/>.</summary>
         internal bool Drops;
         private readonly List<Vector3> _way = new();   // over a hole: the way out's line where it comes near the ground
         private readonly CavePassage _air = new();     // over a hole: the way out's sections there
         private Vector3 _inside;
+        private float _width;
         private float _holdReach;
         private float _lean;
         private float _length;
@@ -84,6 +86,17 @@ namespace Game.Editor.WorldEditorV2.Data
         internal Vector3 Outside => Face + Outward * JAMB;
         /// <summary>A place on the cave's own floor just inside the portal, where a stream or path leaves the cave.</summary>
         internal Vector3 Inside => InGround ? _inside : Face - Outward * 2f;
+        /// <summary>
+        /// A place on the land outside the mouth, where a player coming from the open world stands: OUTDOORS metres out past the
+        /// lip of a walked-in mouth, or past the rim of a hole. Its height is the land's, as the bake leaves it.
+        /// </summary>
+        internal Vector3 Outdoors(GroundAt ground)
+        {
+            var place = Lip + Outward * (OUTDOORS + (InGround ? _width * 0.5f + RIM_CLEAR : 0f));
+            if (ground != null && ground(place.x, place.z, out var height)) place.y = height;
+            return place;
+        }
+
         /// <summary>The highest the land under the portal is left, world Y: LINTEL and a metre over the opening.</summary>
         internal float PortalTop => _portalTop;
         private CaveSection Opening => Approach[Approach.Count - 1];
@@ -94,7 +107,8 @@ namespace Game.Editor.WorldEditorV2.Data
         /// ground was exported there. The mouth is a hole in the ground, cut where the way out meets it, unless the land at the
         /// mouth is a hillside or cliff (steeper than <see cref="FACE_SLOPE"/> degrees, rising into the hill) and the way is gentle
         /// enough to walk: only then is it walked into through the land's face, with an approach, a crag if needed and a portal,
-        /// because a heightmap cannot hold an opening in a steep face. On flat or gently sloping ground it is always a hole.
+        /// because a heightmap cannot hold an opening in a steep face. On flat or gently sloping ground it is always a hole. The mouth
+        /// node's <see cref="CaveNode.Mouth"/> can choose either kind instead.
         /// </summary>
         internal static CaveMouth Find(Cave cave, CaveEntrance entrance, GroundAt ground)
         {
@@ -102,12 +116,15 @@ namespace Game.Editor.WorldEditorV2.Data
             var mouth = entrance.Mouth;
             var outward = entrance.Outward;
             if (!ground(mouth.Floor.x, mouth.Floor.z, out _)) return null;
-            if (entrance.Angle > CaveDocument.WALK_ANGLE || !Hillside(mouth.Floor, outward, ground)) return Hole(entrance, ground);
+            var kind = entrance.Node >= 0 && entrance.Node < cave.Nodes.Count ? cave.Nodes[entrance.Node].Mouth : CaveMouthKind.Auto;
+            if (kind == CaveMouthKind.Hole
+                || kind == CaveMouthKind.Auto && (entrance.Angle > CaveDocument.WALK_ANGLE || !Hillside(mouth.Floor, outward, ground)))
+                return Hole(entrance, ground);
             var sections = entrance.Sections;
             var crag = Mathf.Clamp(cave.MouthCrag, 0f, CaveDocument.MOST_CRAG);
             var found = new CaveMouth
             {
-                Lip = mouth.Floor, Outward = outward, Node = entrance.Node, _lean = Mathf.Clamp(cave.MouthLean, 0f, 0.8f),
+                Lip = mouth.Floor, Outward = outward, Node = entrance.Node, _lean = Mathf.Clamp(cave.MouthLean, 0f, 0.8f), _width = mouth.Width,
                 _seed = (uint)cave.Seed * 2246822519u + 13u + (uint)entrance.Node * 101u,
             };
             // Walk in from the mouth until the approach is sunk LEAST_CUT and the ground, with the crag, stands LINTEL over the
@@ -185,11 +202,11 @@ namespace Game.Editor.WorldEditorV2.Data
             while (foot > 0 && Steep(sections[foot - 1].Floor, sections[foot].Floor)) foot--;
             var found = new CaveMouth
             {
-                Lip = mouth.Floor, Outward = entrance.Outward, Node = entrance.Node, InGround = true, _inside = sections[foot].Floor,
+                Lip = mouth.Floor, Outward = entrance.Outward, Node = entrance.Node, InGround = true, _inside = sections[foot].Floor, _width = mouth.Width,
                 Drops = foot < sections.Count - 1,
             };
             found.Approach.Add(mouth);
-            var breaking = true;   // the way out still breaks the ground: its roof is no deeper than AIR_DEPTH under it
+            var breaking = true;   // the way out is still near the ground: its roof is no deeper than AIR_DEPTH under it
             for (var i = sections.Count - 1; i >= 0; i--)
             {
                 var known = ground(sections[i].Floor.x, sections[i].Floor.z, out var height);
@@ -223,36 +240,6 @@ namespace Game.Editor.WorldEditorV2.Data
         /// it. Only that opens the ground, so a chamber or another passage just under the ground there keeps its roof.
         /// </summary>
         internal float Air(Vector3 place) => _air.Sections.Count > 1 ? CaveShape.Passage(_air, place) : CaveField.ROCK;
-
-        /// <summary>
-        /// Over a hole: the outline of its opening in the ground, seen from above, as a distance (below 0 inside). It is the way
-        /// out's line from the lip to the last section whose roof still comes within AIR_DEPTH of the ground, widened to
-        /// OPENING_SHARE of each section's width. It is decided along the way, never by where the roof grazes bumpy ground, so the
-        /// opening is one clean outline: the field opens the ground by it and the bake cuts the terrain by it. Bottom is the height
-        /// of the way's middle (half its height over its floor) at the nearest place along it: the opening is open from there up.
-        /// </summary>
-        internal float HoleOutline(float x, float z, out float bottom)
-        {
-            var sections = _air.Sections;
-            bottom = float.MaxValue;
-            if (sections.Count == 0) return CaveField.ROCK;
-            var p = new Vector2(x, z);
-            var best = float.MaxValue;
-            for (var i = 0; i < sections.Count; i++)
-            {
-                var a = sections[i];
-                var b = sections[Mathf.Min(i + 1, sections.Count - 1)];
-                var from = new Vector2(a.Floor.x, a.Floor.z);
-                var along = new Vector2(b.Floor.x, b.Floor.z) - from;
-                var t = along.sqrMagnitude > 1e-6f ? Mathf.Clamp01(Vector2.Dot(p - from, along) / along.sqrMagnitude) : 0f;
-                var half = 0.5f * OPENING_SHARE * Mathf.Lerp(a.Width, b.Width, t);
-                var distance = (p - (from + along * t)).magnitude - half;
-                if (distance >= best) continue;
-                best = distance;
-                bottom = Mathf.Lerp(a.Floor.y + 0.5f * a.Height, b.Floor.y + 0.5f * b.Height, t);
-            }
-            return best;
-        }
 
         // How far a place is from the way out's line near the ground, seen from above.
         private float FromWay(float x, float z)

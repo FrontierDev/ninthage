@@ -4,6 +4,9 @@ using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
+    /// <summary>How a mouth meets the land: chosen from the ground and the way in (Auto), a hole in the ground, or walked in through a face.</summary>
+    internal enum CaveMouthKind { Auto = 0, Hole = 1, WalkIn = 2 }
+
     /// <summary>
     /// One node of a cave, placed by hand like a river's. The first node is a mouth, on the ground; every other node is built on
     /// from one before it (<see cref="Parent"/>), so the cave grows inwards from its mouth and branches wherever more than one node
@@ -34,6 +37,8 @@ namespace Game.Editor.WorldEditorV2.Data
         public float Dome = 0.3f;
         /// <summary>0..0.4: how much they bow out halfway up.</summary>
         public float Bulge = 0.12f;
+        /// <summary>When the node is a mouth (at the ground): how it meets the land.</summary>
+        public CaveMouthKind Mouth;
     }
 
     /// <summary>A room of a cave, built from a chamber node: a box turned about the vertical, standing on its floor.</summary>
