@@ -169,7 +169,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 return smooth;   // the land's own, as the tile holds it now: the shape is laid on its detail, never put into it
             }
-            bool Mark(int x, int z) => shaped.ContainsKey((x, z)) || before.Contains((x, z));
+            // Every sample round a mouth is written again, though the land there keeps its height: the tiles' cliff and talus
+            // meshes, form map and paint are rebuilt with the new holes (without this a bake changed none of them).
+            bool Mark(int x, int z) => shaped.ContainsKey((x, z)) || before.Contains((x, z)) || mouth.At(x, z) != null;
 
             TerrainTileReapply.Report report;
             _writing = cave.ID;

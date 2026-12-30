@@ -199,7 +199,17 @@ namespace Game.Editor.WorldEditorV2.Data
             if (ground(mouth.Floor.x - entrance.Outward.x * 2f, mouth.Floor.z - entrance.Outward.z * 2f, out var behind)
                 && ground(mouth.Floor.x + entrance.Outward.x * 2f, mouth.Floor.z + entrance.Outward.z * 2f, out var before))
                 rise = Mathf.Max(0f, (behind - before) / 4f);
-            found.Collar = hole ? HOLE_COLLAR : Mathf.Clamp(COLLAR_LEAST + COLLAR_PER_RISE * rise, COLLAR_LEAST, COLLAR_MOST);
+            if (hole)
+            {
+                // A hole in a slope: its collar widens with the slope's steepness, as through a face, to cover the taller steps of
+                // the cut and keep the cliff mesh calm round it.
+                rise = 0f;
+                if (ground(mouth.Floor.x + 2f, mouth.Floor.z, out var east) && ground(mouth.Floor.x - 2f, mouth.Floor.z, out var west)
+                    && ground(mouth.Floor.x, mouth.Floor.z + 2f, out var north) && ground(mouth.Floor.x, mouth.Floor.z - 2f, out var south))
+                    rise = new Vector2((east - west) / 4f, (north - south) / 4f).magnitude;
+                found.Collar = Mathf.Clamp(HOLE_COLLAR + COLLAR_PER_RISE * rise, HOLE_COLLAR, COLLAR_MOST);
+            }
+            else found.Collar = Mathf.Clamp(COLLAR_LEAST + COLLAR_PER_RISE * rise, COLLAR_LEAST, COLLAR_MOST);
 
             var low = new Vector2(float.MaxValue, float.MaxValue);
             var high = new Vector2(float.MinValue, float.MinValue);
@@ -242,16 +252,22 @@ namespace Game.Editor.WorldEditorV2.Data
         /// opens the land, so a chamber or another passage just under the ground there keeps its roof.
         /// </summary>
         /// <summary>
-        /// For a mouth walked in through a face: its way out's sections near the ground, run on OPENING_OUT metres out of the land, for
-        /// the cliff meshes to leave out (CaveHoles.Opening). Null for a hole.
+        /// The way out's sections near the ground, for the cliff meshes to stay calm round (CaveHoles.Opening): through a face run
+        /// on OPENING_OUT metres out of the land; over a hole run on straight up OPENING_OUT metres past the land at its top.
         /// </summary>
         internal CavePassage Opening
         {
             get
             {
-                if (InGround || _air.Sections.Count == 0) return null;
+                if (_air.Sections.Count == 0) return null;
                 var opening = new CavePassage();
                 opening.Sections.AddRange(_air.Sections);
+                if (InGround)
+                {
+                    var top = _air.Sections[_air.Sections.Count - 1];   // the section at the mouth, at the ground
+                    opening.Sections.Add(new CaveSection { Floor = top.Floor + Vector3.up * (top.Height + OPENING_OUT), Width = top.Width, Height = top.Height, Round = top.Round, Lean = top.Lean });
+                    return opening;
+                }
                 var last = _air.Sections[_air.Sections.Count - 1];
                 var outward = new Vector3(Outward.x, 0f, Outward.z).normalized;
                 opening.Sections.Add(new CaveSection { Floor = last.Floor + outward * OPENING_OUT, Width = last.Width, Height = last.Height, Round = last.Round, Lean = last.Lean });

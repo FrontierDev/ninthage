@@ -472,24 +472,12 @@ namespace Game.Editor.WorldEditorV2.Data
             return filled;
         }
 
-        // The terrain samples where no cliff mesh is built: the corners of the cells cut over holes. At a mouth walked in through a
-        // face the cliff mesh stays, and leaves out only the mouth's own opening (Openings): on a steep face one cell of the
-        // terrain's plan is a strip metres tall, so keeping cliffs off cells would strip the face above the opening.
-        private static List<Vector2Int> Bare(List<Vector2Int> holes, CaveMouths mouths)
-        {
-            var samples = new HashSet<Vector2Int>();
-            foreach (var cell in holes)
-            {
-                var mouth = mouths.At(cell.x + 0.5f, cell.y + 0.5f);
-                if (mouth == null || !mouth.InGround) continue;
-                for (var dz = 0; dz <= 1; dz++)
-                    for (var dx = 0; dx <= 1; dx++)
-                        samples.Add(cell + new Vector2Int(dx, dz));
-            }
-            return new List<Vector2Int>(samples);
-        }
+        // The terrain samples where no cliff mesh is built: none. Round every mouth, a hole in a slope as well as an opening through
+        // a face, the cliff mesh stays, leaves out exactly the cut cells and is calm over the collar (Openings), which covers its
+        // edge. Keeping it off the cut's cells as a region ended it in a staircase standing in the opening.
+        private static List<Vector2Int> Bare(List<Vector2Int> holes, CaveMouths mouths) => new List<Vector2Int>();
 
-        // The open air of every mouth walked in through a face, for the cliff meshes to leave out.
+        // The open air of every mouth, with its collar, for the cliff meshes to stay calm round.
         private static List<(CavePassage Passage, float Collar)> Openings(CaveMouths mouths)
         {
             var openings = new List<(CavePassage, float)>();
