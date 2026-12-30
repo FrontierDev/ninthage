@@ -186,9 +186,16 @@ namespace Game.Editor.WorldEditorV2.Data
                         //   ROOF_LEAST of the ground, the ground over it is opened to the way's full width, walls' bumps and all, so
                         //   no lip of land overhangs it and the opening is exactly as wide as the way under it.
                         // The terrain is cut wherever this air reaches the ground (CaveBake.Holes), so the cut and the opening agree.
-                        var reference = Averaged(ground, column, height) - ROOF_LEAST;
+                        // Round the opening the land's skin is a collar, as through a face: out of the land by PROUD over the cut's
+                        // stepped edge (1 m cells, grown one), over the land's bumps filled in, and back under the land at its edge
+                        // along a smooth line, so neither the terrain's steps nor the 1.5 m shell's edge show.
+                        var smooth = Averaged(ground, column, height);
+                        var reference = smooth - ROOF_LEAST;
                         var atReference = new Vector3(column.x, reference, column.z);
                         var wayAtReference = Mathf.Max(Mathf.Min(Column(x, z, reference), mouth.Air(atReference)), mouth.Air(atReference) - wallReach);
+                        var rim = Mathf.Min(wayAtReference, mouth.Air(new Vector3(column.x, height, column.z)));   // metres from the opening, out over the land
+                        var tuck = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(mouth.Collar - CaveMouth.COLLAR_TUCK, mouth.Collar, rim));
+                        var top = Mathf.Lerp(Mathf.Max(height, smooth) + CaveMouth.PROUD, height - CaveMouth.SKIN - CaveMouth.COLLAR_DEEP, tuck);
                         for (var y = 0; y < Y; y++)
                         {
                             var i = Index(x, y, z);
@@ -199,7 +206,7 @@ namespace Game.Editor.WorldEditorV2.Data
                             var upright = Mathf.Max(wayAtReference, reference - place.y);
                             var open = CaveShape.SmoothUnion(Mathf.Min(way, rest), upright, OPENING_ROUND);
                             Open[i] = open;
-                            Values[i] = Mathf.Min(open, height - CaveMouth.SKIN - place.y);
+                            Values[i] = CaveShape.SmoothUnion(open, top - place.y, OPENING_ROUND);
                         }
                         continue;
                     }

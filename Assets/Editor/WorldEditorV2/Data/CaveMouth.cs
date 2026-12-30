@@ -39,6 +39,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float PROUD = 0.5f;        // metres the collar of rock round an opening through a face stands out of the land
         internal const float COLLAR_DEEP = 0.3f;  // metres deeper than the land's skin that the collar's skin lies past its edge
         internal const float COLLAR_TUCK = 1.5f;  // metres, at the collar's edge, over which it sinks back under the land
+        private const float HOLE_COLLAR = 3f;                        // metres out from a hole's rim its collar reaches: past the cut grown a cell
         private const float COLLAR_LEAST = 4f, COLLAR_MOST = 7.5f;   // metres out from the opening's smooth shape the collar reaches, by how steep
                                                                      // the land is: past the walls' bumps (up to about 1.5 m out of it) and 2.5 m on
         private const float COLLAR_PER_RISE = 1.2f;                  // collar metres for each metre the land rises per metre at the mouth: a 1 m
@@ -199,7 +200,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (ground(mouth.Floor.x - entrance.Outward.x * 2f, mouth.Floor.z - entrance.Outward.z * 2f, out var behind)
                 && ground(mouth.Floor.x + entrance.Outward.x * 2f, mouth.Floor.z + entrance.Outward.z * 2f, out var before))
                 rise = Mathf.Max(0f, (behind - before) / 4f);
-            found.Collar = hole ? 0f : Mathf.Clamp(COLLAR_LEAST + COLLAR_PER_RISE * rise, COLLAR_LEAST, COLLAR_MOST);
+            found.Collar = hole ? HOLE_COLLAR : Mathf.Clamp(COLLAR_LEAST + COLLAR_PER_RISE * rise, COLLAR_LEAST, COLLAR_MOST);
 
             found._holdReach = mouth.Width * 0.5f + mouth.Height + SKIRT + 1f;
             var low = new Vector2(float.MaxValue, float.MaxValue);

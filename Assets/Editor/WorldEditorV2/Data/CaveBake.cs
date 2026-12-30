@@ -176,7 +176,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (field.Ours(middle)) return true;                                                    // the cave's walls, roofs and floors
                     if (!land(middle.x, middle.z, out _)) return false;                                       // the land's own skin: the terrain is there
                     var mouth = mouths?.At(middle.x, middle.z);
-                    if (mouth != null && !mouth.InGround && mouth.Air(middle) < mouth.Collar + COLLAR_SLACK) return true;  // the collar round an opening through a face
+                    if (mouth != null && mouth.Air(middle) < mouth.Collar + COLLAR_SLACK) return true;  // the collar round an opening, through a face or a hole
                     return skirt.Contains(new Vector2Int(Mathf.FloorToInt(middle.x), Mathf.FloorToInt(middle.z)));   // the skirt under the holes' edges
                 }
                 // The land's skin over the cuts and round them is painted like the land, as a cliff shell is; the cave's own
