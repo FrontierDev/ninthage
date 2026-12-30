@@ -5,8 +5,9 @@ using UnityEngine.UIElements;
 namespace Game.Editor.WorldEditorV2.UI
 {
     /// <summary>
-    /// One tab of the Local Terrain Editor: something laid onto the exported tiles, with its own saved document, panel and Scene
-    /// view handles. To add one, derive from this and list it in LocalTerrainEditorWindow.
+    /// One tab of a local terrain editor window: something laid onto the exported tiles, with its own saved document, panel and
+    /// Scene view handles. To add one, derive from this and list it in the CreateTools of the Environment, Infrastructure or
+    /// Gameplay editor window.
     /// </summary>
     internal abstract class LocalTerrainTool
     {

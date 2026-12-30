@@ -43,7 +43,7 @@ namespace Game.Editor.TreeStudio
         private readonly StudioKind[] _kinds = { new TreeKind(), new BushKind(), new FlowerKind(), new RockKind(), new LogKind() };
         private readonly StudioFields _fields = new();
         private readonly List<Action> _rows = new();                 // show the library's lines again
-        private List<string> _zones = new();                         // the names of the World Editor's zones
+        private List<string> _zones = new();                         // the names of the Gameplay Editor's zones
         private StudioKind _kind;                                    // the kind of what is selected
         private StudioViewport _view;
         private VisualElement _body, _library, _middle, _side, _forms, _bar, _settings, _dot;
@@ -80,18 +80,18 @@ namespace Game.Editor.TreeStudio
 
         private void CreateGUI()
         {
-            _zones = ZoneStore.AllNames();
+            _zones = ZoneLayoutStore.AllNames();
             BuildFrame();
             foreach (var kind in _kinds) kind.Find();
             Select(_selected);
             if (_inScene && _selected != null) ShowInScene();
         }
 
-        // Zones may have been added or renamed in the World Editor.
+        // Zones may have been added or renamed in the Gameplay Editor.
         private void OnFocus()
         {
             if (_view == null) return;
-            var zones = ZoneStore.AllNames();
+            var zones = ZoneLayoutStore.AllNames();
             if (string.Join("\n", zones) == string.Join("\n", _zones)) return;
             _zones = zones;
             Select(_selected);
@@ -360,7 +360,7 @@ namespace Game.Editor.TreeStudio
             return _search.Length == 0 || Has(item.name) || Has(kind.Title) || homes.Biomes.Exists(Has) || homes.Zones.Exists(Has);
         }
 
-        // Those of the World Editor, and those that entries name although they are gone or renamed there.
+        // Those of the Gameplay Editor, and those that entries name although they are gone or renamed there.
         private IEnumerable<string> AllZones()
         {
             var zones = new SortedSet<string>(_zones);
@@ -488,7 +488,7 @@ namespace Game.Editor.TreeStudio
             _fields.Homes(section, StudioHomes.BIOMES, () => _kind.Homes(_selected).Biomes);
             var zones = new SortedSet<string>(_zones);
             zones.UnionWith(_kind.Homes(_selected).Zones);
-            section.Add(LocalTerrainUI.Muted(zones.Count > 0 ? "Zones" : "Zones that you name in the World Editor show up here."));
+            section.Add(LocalTerrainUI.Muted(zones.Count > 0 ? "Zones" : "Zones that you name in the Gameplay Editor show up here."));
             _fields.Homes(section, zones, () => _kind.Homes(_selected).Zones);
             _settings.Add(section);
         }

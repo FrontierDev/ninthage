@@ -104,20 +104,6 @@ namespace Game.Editor.WorldEditorV2.UI
                     if (_inspectorTab != previousTab) ResetInspectorScroll();
                     DrawGeologyHeader(width);
                 }
-                else if (ZoneStage)
-                {
-                    if (_inspectorTab != previousTab) { ResetInspectorScroll(); DisarmZoneTool(); }
-                    if (_inspectorTab == 0)
-                    {
-                        var page = GUILayout.Toolbar(_zonePage, ZONE_PAGES, GUILayout.Width(width));
-                        if (page != _zonePage)
-                        {
-                            _zonePage = page;
-                            ResetInspectorScroll();
-                            DisarmZoneTool();
-                        }
-                    }
-                }
                 else if (TextureStage)
                 {
                     if (_inspectorTab != previousTab) ResetInspectorScroll();
@@ -212,7 +198,6 @@ namespace Game.Editor.WorldEditorV2.UI
                 PipelineStage.Refinement => _refinementError,
                 PipelineStage.Erosion => _edenError,
                 PipelineStage.Geology => _geologyError,
-                PipelineStage.Zones => _zoneError,
                 PipelineStage.Texturing => _textureError,
                 _ => null
             };
@@ -253,7 +238,6 @@ namespace Game.Editor.WorldEditorV2.UI
                     case PipelineStage.Refinement: DrawRefinementControls(); break;
                     case PipelineStage.Erosion: DrawEdenControls(); break;
                     case PipelineStage.Geology: DrawGeologyControls(); break;
-                    case PipelineStage.Zones: DrawZoneControls(); break;
                     case PipelineStage.Texturing: DrawTextureControls(); break;
                     case PipelineStage.Final: DrawExportControls(); break;
                     default:
@@ -277,7 +261,6 @@ namespace Game.Editor.WorldEditorV2.UI
                 case PipelineStage.Refinement: DrawRefinementDiagnostics(); return;
                 case PipelineStage.Erosion: DrawEdenDiagnostics(); return;
                 case PipelineStage.Geology: DrawGeologyDiagnostics(); return;
-                case PipelineStage.Zones: DrawZoneDiagnostics(); return;
                 case PipelineStage.Texturing: DrawTextureDiagnostics(); return;
                 case PipelineStage.Final: DrawExportDiagnostics(); return;
                 default:

@@ -7,6 +7,8 @@ namespace Game.Editor.WorldEditorV2.Data
     /// <summary>Refines the Azgaar biome raster onto the eroded terrain, then splits each biome into separate regions.</summary>
     internal static class BiomeRegionBuilder
     {
+        private const int TARGET_CELL_METRES = 32;   // node spacing, doubled until a side fits MAX_GRID_SIDE
+        private const int MAX_GRID_SIDE = 4096;
         private const int SMALL_RADIUS_NODES = 8;
         private const int LARGE_RADIUS_NODES = 32;
         private const float MIN_RELIEF = 4f;
@@ -90,8 +92,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 Settings settings, Action<string, float> progress)
             {
                 _eroded = eroded; _world = world; _environment = environment; _settings = settings; _progress = progress;
-                _w = ZoneDocument.NodeCount(world.Width);
-                _d = ZoneDocument.NodeCount(world.Depth);
+                _w = NodeCount(world.Width);
+                _d = NodeCount(world.Depth);
                 _count = _w * _d;
                 _sx = world.Width / (_w - 1);
                 _sz = world.Depth / (_d - 1);

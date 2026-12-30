@@ -398,7 +398,7 @@ namespace Game.Editor.WorldEditorV2.UI
             DrawInspectorHeading("1. Rules");
             var v = document.Rules.ToArray();
             var changed = false;
-            if (ZoneFoldout(ref _paintFoldRock, "Rock and scree"))
+            if (InspectorFoldout(ref _paintFoldRock, "Rock and scree"))
             {
                 changed |= PaintRuleSlider(v, 0, "Rock slope start (°)", 0f, 90f);
                 changed |= PaintRuleSlider(v, 1, "Rock slope full (°)", 0f, 90f);
@@ -407,7 +407,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 changed |= PaintRuleSlider(v, 4, "Scree slope max (°)", 0f, 90f);
                 changed |= PaintRuleSlider(v, 5, "Scree deposit (m)", 0f, 4f);
             }
-            if (ZoneFoldout(ref _paintFoldSoil, "Soil"))
+            if (InspectorFoldout(ref _paintFoldSoil, "Soil"))
             {
                 changed |= PaintRuleSlider(v, 6, "Dirt slope start (°)", 0f, 90f);
                 changed |= PaintRuleSlider(v, 7, "Dirt slope full (°)", 0f, 90f);
@@ -419,12 +419,12 @@ namespace Game.Editor.WorldEditorV2.UI
                 changed |= PaintRuleSlider(v, 13, "Shore (m)", 0f, 255f);
                 changed |= PaintRuleSlider(v, 14, "Bar deposit (m)", 0f, 4f);
             }
-            if (ZoneFoldout(ref _paintFoldSnow, "Snow and ice"))
+            if (InspectorFoldout(ref _paintFoldSnow, "Snow and ice"))
             {
                 changed |= PaintRuleSlider(v, 15, "Snow line (m)", -500f, 9000f);
                 changed |= PaintRuleSlider(v, 16, "Snow temperature (°C)", -40f, 20f);
             }
-            if (ZoneFoldout(ref _paintFoldVariety, "Variety"))
+            if (InspectorFoldout(ref _paintFoldVariety, "Variety"))
             {
                 changed |= PaintRuleSlider(v, 17, "Variant patch size (m)", 4f, 400f);
                 changed |= PaintRuleSlider(v, 18, "Region border (m)", 0f, 256f);

@@ -40,6 +40,25 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private bool TextureStage => _selectedStage == PipelineStage.Texturing;
         private bool TextureDirty => _textureDocument != null && _textureDocument.Version != _textureSavedVersion;
+
+        // Texturing is the only stage with a document that is saved by hand, so it owns the window's unsaved-changes flag.
+        private void SyncUnsaved()
+        {
+            if (hasUnsavedChanges != TextureDirty) hasUnsavedChanges = TextureDirty;
+        }
+
+        public override void SaveChanges()
+        {
+            SaveTextures();
+            base.SaveChanges();
+        }
+
+        private bool InspectorFoldout(ref bool open, string label)
+        {
+            var rect = GUILayoutUtility.GetRect(_inspectorContentWidth, EditorGUIUtility.singleLineHeight, GUILayout.ExpandWidth(false));
+            open = EditorGUI.Foldout(rect, open, label, true);
+            return open;
+        }
         private bool TextureRegionsStale => _textureDocument?.Regions != null
             && _textureDocument.RegionEnvironmentHash != AppliedEnvironmentKey;
         private bool TextureClickReady => TextureStage && _inspectorTab == 0 && _textureDocument != null
@@ -623,7 +642,7 @@ namespace Game.Editor.WorldEditorV2.UI
             var band = s.BorderBand;
             var stiffness = s.Stiffness;
             var gap = s.MaxGapArea;
-            if (ZoneFoldout(ref _showTextureRegionSettings, "Border refinement"))
+            if (InspectorFoldout(ref _showTextureRegionSettings, "Border refinement"))
             {
                 barrier = TextureSetting("Barrier weight", null, barrier, 0f, 200f);
                 ridge = TextureSetting("Ridge sensitivity", null, ridge, .5f, 2f);

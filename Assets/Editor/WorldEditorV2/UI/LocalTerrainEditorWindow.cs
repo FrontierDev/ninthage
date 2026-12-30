@@ -8,12 +8,13 @@ using UnityEngine.UIElements;
 namespace Game.Editor.WorldEditorV2.UI
 {
     /// <summary>
-    /// Edits what lies on the exported tiles, in the Scene view: one tab for each LocalTerrainTool. The window itself has the
-    /// tabs, and Save and Revert for the tab that is open.
+    /// A window that edits what lies on the exported tiles, in the Scene view: one tab for each LocalTerrainTool, with Save and
+    /// Revert for the tab that is open. Each kind of window (Environment, Infrastructure, Gameplay) lists its own tools. Only the
+    /// window used last draws and handles its open tab in the Scene view, so two open windows never answer the same click.
     /// </summary>
-    internal sealed class LocalTerrainEditorWindow : EditorWindow
+    internal abstract class LocalTerrainEditorWindow : EditorWindow
     {
-        private const string TITLE = "Local Terrain Editor";
+        private static LocalTerrainEditorWindow _active;   // the window used last: the one whose open tab owns the Scene view
 
         [SerializeField] private int _open;   // index of the tab that is open
         private LocalTerrainTool[] _tools;
@@ -25,31 +26,31 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private LocalTerrainTool Open => _tools[_open];
 
-        [MenuItem("Tools/Local Terrain Editor")]
-        private static void OpenWindow() => GetWindow<LocalTerrainEditorWindow>(TITLE);
+        /// <summary>Name on the window's tab and in its dialogs.</summary>
+        protected abstract string WindowName { get; }
+
+        /// <summary>The window's tools, one per tab, in tab order. Called once each time the window is enabled.</summary>
+        protected abstract LocalTerrainTool[] CreateTools();
 
         private void OnEnable()
         {
             minSize = new Vector2(340f, 360f);
-            saveChangesMessage = "The Local Terrain Editor has unsaved changes. Save them?";
-            _tools = new LocalTerrainTool[]
-            {
-                new WaterTool(),
-                new RoadTool(),
-                new ZonePreviewTool()
-            };
+            saveChangesMessage = $"The {WindowName} has unsaved changes. Save them?";
+            _tools = CreateTools();
             _open = Mathf.Clamp(_open, 0, _tools.Length - 1);
             foreach (var tool in _tools)
             {
                 tool.Enable();
                 tool.StateChanged += Sync;
             }
+            if (_active == null) _active = this;
             SceneView.duringSceneGui += OnSceneGui;
         }
 
         private void OnDisable()
         {
             SceneView.duringSceneGui -= OnSceneGui;
+            if (_active == this) _active = null;
             foreach (var tool in _tools)
             {
                 tool.StateChanged -= Sync;
@@ -102,6 +103,7 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             if (index != _open) Open.Leave();
             _open = index;
+            _active = this;
             for (var i = 0; i < _tools.Length; i++)
             {
                 LocalTerrainUI.MarkTab(_tabs[i], i == _open);
@@ -114,6 +116,12 @@ namespace Game.Editor.WorldEditorV2.UI
         private void OnFocus()
         {
             if (_tools == null) return;
+            if (_active != this)
+            {
+                if (_active != null) _active.Open.Leave();
+                _active = this;
+                SceneView.RepaintAll();
+            }
             foreach (var tool in _tools) tool.Focus();
         }
 
@@ -122,7 +130,10 @@ namespace Game.Editor.WorldEditorV2.UI
             foreach (var tool in _tools) tool.Update();
         }
 
-        private void OnSceneGui(SceneView view) => Open.OnSceneGui(view);
+        private void OnSceneGui(SceneView view)
+        {
+            if (_active == this) Open.OnSceneGui(view);
+        }
 
         public override void SaveChanges()
         {
@@ -134,7 +145,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         private void Revert()
         {
-            if (EditorUtility.DisplayDialog(TITLE, $"Drop the unsaved changes in {Open.Title}?", "Drop them", "Keep them")) Open.Reload();
+            if (EditorUtility.DisplayDialog(WindowName, $"Drop the unsaved changes in {Open.Title}?", "Drop them", "Keep them")) Open.Reload();
         }
 
         private void Sync()
