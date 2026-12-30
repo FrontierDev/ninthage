@@ -169,6 +169,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     // go with the tiles as they are written again, with the hold on the detail over the mouths.
                     EditorUtility.DisplayProgressBar("Bake cave", "Shaping the land at the mouths", 0.35f);
                     var holes = Holes(field, land, mouths);
+                    field.Recollar(land, mouths, holes);   // each hole's collar reaches past the cut's edge, measured from the cut itself
                     CaveHoles.Write(cave.ID, holes, Bare(holes, mouths), Openings(mouths));
                     report.Holes = holes.Count;
                     if (!CaveGround.Write(cave, mouths, report.Notes))

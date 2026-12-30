@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
@@ -22,6 +23,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float HOLE_TUCK = 1.5f;       // metres, at a hole collar's edge, over which it sinks back under the land: it starts past the cut,
                                                     // which is grown a cell (up to 1.4 m) round the opening
         private const float HOLE_ROUND = 1f;        // metres over which a hole's collar rolls over into its rim
+        private const float HOLE_COVER = 1.5f;      // metres past the nearest cut cell a hole's collar stays full height: past the 1.5 m shell's stray
+        private const float HOLE_REDO = 3f;         // metres under the land a hole's collar is laid again from the cut (CaveField.Recollar)
         private const float OPENING_ROUND = 1f;     // metres over which a hole's upright opening rounds into the way below it
         private const float STEEP_FROM = 0.7f, STEEP_FULL = 2.5f;   // metres up for each metre out: where the land's skin starts to go deeper, and where it is deepest
         private const float GROUND_SPAN = 3f;       // metres either side over which the ground is averaged for the depth a hole opens from
@@ -262,6 +265,50 @@ namespace Game.Editor.WorldEditorV2.Data
                     }
                     if (shallow) Shallow++;
                 }
+        }
+
+        /// <summary>
+        /// Lays each hole's collar again from the terrain cells the bake cuts (<paramref name="cut"/>, CaveBake.Holes): out of the land
+        /// by HOLE_PROUD to HOLE_COVER metres past the nearest cut cell, then back under it over HOLE_TUCK. Measured from the cut
+        /// itself, not from the opening, the collar reaches past the cut's stepped edge whatever the opening's shape, so the edge is
+        /// always under it. Only the top HOLE_REDO metres of each column change; holes in slopes (no collar) are left alone.
+        /// </summary>
+        internal void Recollar(GroundAt ground, CaveMouths mouths, ICollection<Vector2Int> cut)
+        {
+            if (ground == null || mouths == null || cut.Count == 0) return;
+            var cells = new HashSet<Vector2Int>(cut);
+            for (var z = 0; z < Z; z++)
+                for (var x = 0; x < X; x++)
+                {
+                    var column = At(x, 0, z);
+                    var mouth = mouths.At(column.x, column.z);
+                    if (mouth == null || !mouth.InGround || mouth.Collar <= 0f || !ground(column.x, column.z, out var height)) continue;
+                    var outside = FromCut(cells, column.x, column.z, HOLE_COVER + HOLE_TUCK + 1f);
+                    var tuck = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(HOLE_COVER, HOLE_COVER + HOLE_TUCK, outside));
+                    var top = Mathf.Lerp(Mathf.Max(height, Averaged(ground, column, height)) + HOLE_PROUD, height - HOLE_DEEP, tuck);
+                    for (var y = 0; y < Y; y++)
+                    {
+                        var place = At(x, y, z);
+                        if (place.y < height - HOLE_REDO) continue;
+                        var i = Index(x, y, z);
+                        Values[i] = CaveShape.SmoothUnion(Open[i], top - place.y, HOLE_ROUND);
+                    }
+                }
+        }
+
+        // Metres from a place out to the nearest of the cut cells (1 m squares), seen from above: 0 in one; reach when none is nearer.
+        private static float FromCut(HashSet<Vector2Int> cells, float px, float pz, float reach)
+        {
+            var best = reach;
+            for (var cz = Mathf.FloorToInt(pz - reach); cz <= Mathf.FloorToInt(pz + reach); cz++)
+                for (var cx = Mathf.FloorToInt(px - reach); cx <= Mathf.FloorToInt(px + reach); cx++)
+                {
+                    if (!cells.Contains(new Vector2Int(cx, cz))) continue;
+                    var dx = Mathf.Max(0f, Mathf.Max(cx - px, px - (cx + 1)));
+                    var dz = Mathf.Max(0f, Mathf.Max(cz - pz, pz - (cz + 1)));
+                    best = Mathf.Min(best, Mathf.Sqrt(dx * dx + dz * dz));
+                }
+            return best;
         }
 
         // How many metres down the land drops for each metre square to it at a column (1 on the flat, more on a slope): heights
