@@ -2,7 +2,7 @@ using UnityEditor;
 
 namespace Game.Editor.WorldEditorV2.UI
 {
-    /// <summary>The natural things laid onto the exported tiles: water now; trees and other plants later.</summary>
+    /// <summary>The natural things laid onto the exported tiles: water, and the trees, bushes, boulders and logs of plant areas.</summary>
     internal sealed class EnvironmentEditorWindow : LocalTerrainEditorWindow
     {
         private const string TITLE = "Environment Editor";
@@ -12,6 +12,6 @@ namespace Game.Editor.WorldEditorV2.UI
         [MenuItem("Tools/Environment Editor")]
         private static void OpenWindow() => GetWindow<EnvironmentEditorWindow>(TITLE);
 
-        protected override LocalTerrainTool[] CreateTools() => new LocalTerrainTool[] { new WaterTool() };
+        protected override LocalTerrainTool[] CreateTools() => new LocalTerrainTool[] { new WaterTool(), new PlantTool() };
     }
 }

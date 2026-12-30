@@ -1,0 +1,233 @@
+using System;
+using System.Collections.Generic;
+using Game.Editor.TreeStudio;
+using UnityEngine;
+
+namespace Game.Editor.WorldEditorV2.Data
+{
+    /// <summary>What a plant area does: fills its outline with a placement preset, or clears what areas below it would place there.</summary>
+    internal enum PlantAreaMode { Fill = 0, Clear = 1 }
+
+    /// <summary>
+    /// Something put in place by hand in a tile scene, which Apply takes in before it builds the tile again
+    /// (TerrainTilePlantApply): a prefab added under an area's object there, or one the area placed that was moved, turned or
+    /// scaled. Apply puts it back in the same tile exactly so, whatever the area places.
+    /// </summary>
+    [Serializable]
+    internal sealed class PlacedPlant
+    {
+        /// <summary>Unique within its area, never reused.</summary>
+        public int ID;
+        /// <summary>The GUID of the prefab asset.</summary>
+        public string Prefab = "";
+        /// <summary>The tile whose scene holds it, which need not be the tile under it.</summary>
+        public Vector2Int Tile;
+        /// <summary>x = world X, y = world Z.</summary>
+        public Vector2 Position;
+        /// <summary>Metres above the ground, so it stays on the ground when the terrain is edited.</summary>
+        public float Lift;
+        public Quaternion Rotation = Quaternion.identity;
+        public Vector3 Scale = Vector3.one;
+    }
+
+    /// <summary>
+    /// An area drawn on the ground in the Environment Editor's Plants tab. A Fill area places the trees, bushes, boulders and logs of
+    /// one placement preset inside its outline; a Clear area keeps the areas below it out of its outline. Where areas overlap, the
+    /// one listed later is on top.
+    /// </summary>
+    [Serializable]
+    internal sealed class PlantArea
+    {
+        public int ID;
+        public string Name = "";
+        public PlantAreaMode Mode;
+        /// <summary>The GUID of the PlacementPreset asset; "" for a Clear area.</summary>
+        public string Preset = "";
+        /// <summary>Times every item's PerHectare in the preset.</summary>
+        public float Density = 1f;
+        /// <summary>Metres inside the outline over which fewer and fewer stand towards the edge; 0 for a hard edge.</summary>
+        public float Feather = PlantDocument.USUAL_FEATHER;
+        /// <summary>Another seed gives another layout with the same settings.</summary>
+        public int Seed = 1;
+        /// <summary>The sub-zone (ZoneLayout) it is filed under, for finding and sorting only; 0 for none. Changes nothing that is placed.</summary>
+        public int SubzoneID;
+        /// <summary>Corners of the outline in order (x = world X, y = world Z). The last joins the first.</summary>
+        public List<Vector2> Outline = new();
+        /// <summary>Spots (<see cref="Spot"/>) where something it placed was deleted or moved by hand: it places nothing there again.</summary>
+        public List<Vector2Int> Removed = new();
+        /// <summary>What was put in place by hand under its object.</summary>
+        public List<PlacedPlant> Placed = new();
+        public int NextPlacedID = 1;
+        /// <summary>Raised by "Forget hand edits": the tiles are built again without taking in what their scenes hold.</summary>
+        public int Forgotten;
+
+        /// <summary>A spot's key: the world X and Z in whole centimetres.</summary>
+        internal static Vector2Int Spot(Vector2 place) => new(Mathf.RoundToInt(place.x * 100f), Mathf.RoundToInt(place.y * 100f));
+
+        /// <summary>Whether it holds any hand edits.</summary>
+        internal bool Edited => Removed.Count > 0 || Placed.Count > 0;
+
+        internal Rect Bounds()
+        {
+            float minX = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxZ = float.MinValue;
+            foreach (var point in Outline)
+            {
+                minX = Mathf.Min(minX, point.x); maxX = Mathf.Max(maxX, point.x);
+                minZ = Mathf.Min(minZ, point.y); maxZ = Mathf.Max(maxZ, point.y);
+            }
+            return Rect.MinMaxRect(minX, minZ, maxX, maxZ);
+        }
+
+        /// <summary>Whether the place lies inside the outline (even-odd rule).</summary>
+        internal bool Contains(Vector2 place)
+        {
+            var inside = false;
+            for (int i = 0, j = Outline.Count - 1; i < Outline.Count; j = i++)
+            {
+                var a = Outline[i];
+                var b = Outline[j];
+                if ((a.y > place.y) != (b.y > place.y) && place.x < (b.x - a.x) * (place.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+            }
+            return inside;
+        }
+
+        /// <summary>Metres from a place to the nearest edge of the outline.</summary>
+        internal float Depth(Vector2 place)
+        {
+            var nearest = float.MaxValue;
+            for (int i = 0, j = Outline.Count - 1; i < Outline.Count; j = i++)
+            {
+                var a = Outline[j];
+                var along = Outline[i] - a;
+                var length = along.sqrMagnitude;
+                var t = length > 0f ? Mathf.Clamp01(Vector2.Dot(place - a, along) / length) : 0f;
+                nearest = Mathf.Min(nearest, (a + along * t - place).sqrMagnitude);
+            }
+            return Mathf.Sqrt(nearest);
+        }
+
+        /// <summary>Area inside the outline in square metres.</summary>
+        internal float Area()
+        {
+            var twice = 0d;
+            for (int i = 0, j = Outline.Count - 1; i < Outline.Count; j = i++)
+                twice += (double)Outline[j].x * Outline[i].y - (double)Outline[i].x * Outline[j].y;
+            return (float)Math.Abs(twice * 0.5d);
+        }
+
+        /// <summary>The region file it is saved in: that of its first corner.</summary>
+        internal Vector2Int Region() => RegionFiles.Of(Outline[0]);
+    }
+
+    /// <summary>The world's plant areas. PlantStore saves each in the file of the region its first corner lies in.</summary>
+    internal sealed class PlantDocument
+    {
+        internal const int FORMAT = 1;
+        internal const int MAX_NAME_LENGTH = 48;
+        internal const int MIN_POINTS = 3;
+        internal const int MAX_POINTS = 1024;
+        internal const float MAX_SPAN = RegionFiles.METRES;   // metres: the widest an outline may be, so an area's tiles are always found near it
+        internal const float MIN_DENSITY = 0.1f, MAX_DENSITY = 3f;
+        internal const float MAX_FEATHER = 50f, USUAL_FEATHER = 8f;
+        internal const int MAX_HAND_EDITS = 10000;   // removed spots, and placed things, in one area
+        internal const float MAX_LIFT = 100f;
+
+        internal int NextID = 1;
+        internal readonly List<PlantArea> Areas = new();
+        /// <summary>Where and how each area was last read or saved, so a save writes only the regions that changed.</summary>
+        internal readonly Dictionary<int, (Vector2Int Region, Hash128 Hash)> Saved = new();
+
+        internal PlantArea Find(int id) => Areas.Find(area => area.ID == id);
+
+        /// <summary>Adds an area on top of all others.</summary>
+        internal PlantArea Add(PlantAreaMode mode, IReadOnlyList<Vector2> outline)
+        {
+            var area = new PlantArea { ID = NextID++, Mode = mode, Seed = NextID * 7919, Outline = new List<Vector2>(outline) };
+            area.Name = mode == PlantAreaMode.Clear ? $"Clearing {area.ID}" : $"Area {area.ID}";
+            Areas.Add(area);
+            return area;
+        }
+
+        /// <summary>The reason the document breaks the rules, or null when it keeps them. Whether a preset exists is not a rule: a missing one is reported where it is placed.</summary>
+        internal string Problem()
+        {
+            if (NextID < 1) return "The next area ID is below 1.";
+            var seen = new HashSet<int>();
+            foreach (var area in Areas)
+            {
+                if (area == null || area.ID < 1 || area.ID >= NextID || !seen.Add(area.ID)) return "An area has a missing, duplicate or unissued ID.";
+                var name = $"Area {area.ID}";
+                if (area.Name == null || area.Name.Length > MAX_NAME_LENGTH) return $"{name} has an invalid name.";
+                if (!Enum.IsDefined(typeof(PlantAreaMode), area.Mode)) return $"{name} has an unknown mode.";
+                if (area.Preset == null || area.Mode == PlantAreaMode.Clear && area.Preset.Length > 0) return $"{name} has an invalid preset.";
+                if (!(area.Density >= MIN_DENSITY && area.Density <= MAX_DENSITY) || !(area.Feather >= 0f && area.Feather <= MAX_FEATHER))
+                    return $"{name} has a density or feather out of bounds.";
+                if (area.SubzoneID < 0) return $"{name} has an invalid sub-zone.";
+                if (area.Outline == null || area.Outline.Count < MIN_POINTS || area.Outline.Count > MAX_POINTS)
+                    return $"{name} needs {MIN_POINTS} to {MAX_POINTS} corners.";
+                foreach (var point in area.Outline)
+                    if (!float.IsFinite(point.x) || !float.IsFinite(point.y)) return $"{name} has a corner that is not a number.";
+                var bounds = area.Bounds();
+                if (bounds.width > MAX_SPAN || bounds.height > MAX_SPAN) return $"{name} is wider than {MAX_SPAN:0} m.";
+                if (area.Removed == null || area.Placed == null || area.Removed.Count > MAX_HAND_EDITS || area.Placed.Count > MAX_HAND_EDITS)
+                    return $"{name} has more than {MAX_HAND_EDITS} hand edits of one kind.";
+                if (area.Forgotten < 0) return $"{name} has a negative Forgotten count.";
+                var placedIDs = new HashSet<int>();
+                foreach (var placed in area.Placed)
+                {
+                    if (placed == null || placed.ID < 1 || placed.ID >= area.NextPlacedID || !placedIDs.Add(placed.ID)) return $"{name} has a hand-placed thing with a missing, duplicate or unissued ID.";
+                    if (string.IsNullOrEmpty(placed.Prefab)) return $"{name} has a hand-placed thing without a prefab.";
+                    var q = placed.Rotation;
+                    if (!float.IsFinite(placed.Position.x) || !float.IsFinite(placed.Position.y) || !(Mathf.Abs(placed.Lift) <= MAX_LIFT)
+                        || !float.IsFinite(q.x) || !float.IsFinite(q.y) || !float.IsFinite(q.z) || !float.IsFinite(q.w) || q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w < 0.5f
+                        || !(placed.Scale.x > 0f && placed.Scale.y > 0f && placed.Scale.z > 0f) || !float.IsFinite(placed.Scale.x + placed.Scale.y + placed.Scale.z))
+                        return $"{name} has a hand-placed thing with a position, rotation or scale out of bounds.";
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Adds to <paramref name="into"/> everything the Fill areas place inside <paramref name="window"/>: each area's spots
+        /// (PlacementLayout), less those inside an area listed after it, Fill or Clear, and less its Removed spots. Hand-placed
+        /// things (<see cref="PlantArea.Placed"/>) are not spots: Apply places them itself. <paramref name="preset"/> gives the preset of a
+        /// GUID, or null when it is missing or breaks its rules; such areas place nothing and are added to <paramref name="missing"/>.
+        /// </summary>
+        internal void Lay(Rect window, Func<string, PlacementPreset> preset, List<(PlantArea Area, PlacementLayout.Spot Spot)> into, HashSet<PlantArea> missing)
+        {
+            var spots = new List<PlacementLayout.Spot>();
+            var boxes = Areas.ConvertAll(area => area.Bounds());
+            for (var i = 0; i < Areas.Count; i++)
+            {
+                var area = Areas[i];
+                if (area.Mode != PlantAreaMode.Fill || !boxes[i].Overlaps(window)) continue;
+                var found = preset(area.Preset);
+                if (found == null)
+                {
+                    missing.Add(area);
+                    continue;
+                }
+                spots.Clear();
+                PlacementLayout.Lay(Layout(area, found), window, spots);
+                var removed = new HashSet<Vector2Int>(area.Removed);
+                foreach (var spot in spots)
+                    if (!Covered(i, spot.Position, boxes) && !removed.Contains(PlantArea.Spot(spot.Position))) into.Add((area, spot));
+            }
+        }
+
+        /// <summary>What PlacementLayout needs of an area.</summary>
+        internal static PlacementLayout.Area Layout(PlantArea area, PlacementPreset preset) => new()
+        {
+            Preset = preset, Seed = area.Seed, Density = area.Density, Feather = area.Feather, Bounds = area.Bounds(),
+            Inside = area.Contains, Depth = area.Depth
+        };
+
+        // Whether an area listed after the given one covers a place.
+        private bool Covered(int below, Vector2 place, List<Rect> boxes)
+        {
+            for (var k = below + 1; k < Areas.Count; k++)
+                if (boxes[k].Contains(place) && Areas[k].Contains(place)) return true;
+            return false;
+        }
+    }
+}
