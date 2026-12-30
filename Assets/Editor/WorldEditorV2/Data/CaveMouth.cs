@@ -44,6 +44,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float COLLAR_PER_RISE = 1.2f;                  // collar metres for each metre the land rises per metre at the mouth: a 1 m
                                                                      // terrain cell on a face spans that much height, and its cut must lie inside
         private const float OPENING_OUT = 4f;     // metres a mouth's opening runs on out of the land for the cliff meshes: past their buttresses
+        private const float SKIN_OVER = 1f;       // metres over the highest land round a walked-in mouth that the land's skin reaches
         private const float SKIN_RISE = 20f;      // metres over the way's roof that the land's skin may have to reach, up a cliff's face
 
         /// <summary>The way out's floor, from the lip in to the face, about every metre.</summary>
@@ -210,6 +211,15 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             var reach = mouth.Width + mouth.Height + RIM;
             found._region = Rect.MinMaxRect(low.x - reach, low.y - reach, high.x + reach, high.y + reach);
+            if (!hole)
+            {
+                // A cell cut through a steep face is a strip of terrain from its lowest corner to its highest, which may be far up the
+                // face over the opening: the land's skin has to reach the top of every one, or the sky shows through the strip.
+                var region = found._region;
+                for (var z = Mathf.FloorToInt(region.yMin); z <= Mathf.CeilToInt(region.yMax); z++)
+                    for (var x = Mathf.FloorToInt(region.xMin); x <= Mathf.CeilToInt(region.xMax); x++)
+                        if (ground(x, z, out var height)) found._skinTop = Mathf.Max(found._skinTop, height + SKIN_OVER);
+            }
             return found;
         }
 
