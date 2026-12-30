@@ -188,15 +188,16 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (field.Ours(middle)) return true;                                                    // the cave's walls, roofs and floors
                     if (!land(middle.x, middle.z, out _)) return false;                                       // the land's own skin: the terrain is there
                     var mouth = mouths?.At(middle.x, middle.z);
-                    if (mouth != null && (mouth.InGround || mouth.Air(middle) < mouth.Collar + COLLAR_SLACK)) return true;  // the collar round an opening:
-                                                                                                                        // all of it round a hole, where it lies under the land past its edge
+                    if (mouth != null && (mouth.InGround ? mouth.Collar > 0f : mouth.Air(middle) < mouth.Collar + COLLAR_SLACK)) return true;
+                                                                     // the collar round an opening: all of it round a hole in gentle ground,
+                                                                     // where it lies under the land past its edge
                     return skirt.Contains(new Vector2Int(Mathf.FloorToInt(middle.x), Mathf.FloorToInt(middle.z)));   // the skirt under the holes' edges
                 }
                 // The land's skin over the cuts and round them is painted like the land, as a cliff shell is; the cave's own
                 // surfaces as the cave.
                 // Round a hole the land's paint runs on over the collar's roll into the rim, down to HOLE_RIM_PAINT under the land, so
                 // the line between grass and rock is level, not the ragged edge of where the cave's own air takes over.
-                bool OnCollar(Vector3 place) => mouths?.At(place.x, place.z) is { InGround: true } && land(place.x, place.z, out var ground)
+                bool OnCollar(Vector3 place) => mouths?.At(place.x, place.z) is { InGround: true, Collar: > 0f } && land(place.x, place.z, out var ground)
                     && place.y > ground - HOLE_RIM_PAINT;
                 Vector2 PaintAt(Vector3 place, Vector3 normal) => (field.Ours(place) && !OnCollar(place)) || (water != null && water.Distance(place) < WATER_OURS)
                     ? Paint(place, normal, Daylight(cave, mouths, place), paths) : new Vector2(1f, 0f);
@@ -472,12 +473,24 @@ namespace Game.Editor.WorldEditorV2.Data
             return filled;
         }
 
-        // The terrain samples where no cliff mesh is built: none. Round every mouth, a hole in a slope as well as an opening through
-        // a face, the cliff mesh stays, leaves out exactly the cut cells and is calm over the collar (Openings), which covers its
-        // edge. Keeping it off the cut's cells as a region ended it in a staircase standing in the opening.
-        private static List<Vector2Int> Bare(List<Vector2Int> holes, CaveMouths mouths) => new List<Vector2Int>();
+        // The terrain samples where no cliff mesh is built: the corners of the cells cut over holes. At a mouth walked in through a
+        // face the cliff mesh stays, and leaves out only the mouth's own opening (Openings): on a steep face one cell of the
+        // terrain's plan is a strip metres tall, so keeping cliffs off cells would strip the face above the opening.
+        private static List<Vector2Int> Bare(List<Vector2Int> holes, CaveMouths mouths)
+        {
+            var samples = new HashSet<Vector2Int>();
+            foreach (var cell in holes)
+            {
+                var mouth = mouths.At(cell.x + 0.5f, cell.y + 0.5f);
+                if (mouth == null || !mouth.InGround) continue;
+                for (var dz = 0; dz <= 1; dz++)
+                    for (var dx = 0; dx <= 1; dx++)
+                        samples.Add(cell + new Vector2Int(dx, dz));
+            }
+            return new List<Vector2Int>(samples);
+        }
 
-        // The open air of every mouth, with its collar, for the cliff meshes to stay calm round.
+        // The open air of every mouth walked in through a face, for the cliff meshes to leave out.
         private static List<(CavePassage Passage, float Collar)> Openings(CaveMouths mouths)
         {
             var openings = new List<(CavePassage, float)>();

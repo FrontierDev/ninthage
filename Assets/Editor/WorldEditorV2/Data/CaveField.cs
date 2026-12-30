@@ -211,7 +211,9 @@ namespace Game.Editor.WorldEditorV2.Data
                             var upright = Mathf.Max(wayAtReference, reference - place.y);
                             var open = CaveShape.SmoothUnion(Mathf.Min(way, rest), upright, OPENING_ROUND);
                             Open[i] = open;
-                            Values[i] = CaveShape.SmoothUnion(open, top - place.y, HOLE_ROUND);
+                            Values[i] = mouth.Collar > 0f
+                                ? CaveShape.SmoothUnion(open, top - place.y, HOLE_ROUND)
+                                : Mathf.Min(open, height - CaveMouth.SKIN - place.y);   // a hole in a slope: the skin just under the land
                         }
                         continue;
                     }

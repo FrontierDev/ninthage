@@ -38,6 +38,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float PROUD = 0.5f;        // metres the collar of rock round an opening through a face stands out of the land
         internal const float COLLAR_DEEP = 0.3f;  // metres deeper than the land's skin that the collar's skin lies past its edge
         internal const float COLLAR_TUCK = 1.5f;  // metres, at the collar's edge, over which it sinks back under the land
+        private const float HOLE_COLLAR_SLOPE = 0.5f;                // metres up for each metre out (about 27 degrees): steeper ground round a hole has no collar
         private const float HOLE_COLLAR = 3f;                        // metres out from a hole's rim its collar reaches: past the cut grown a cell
         private const float COLLAR_LEAST = 4f, COLLAR_MOST = 7.5f;   // metres out from the opening's smooth shape the collar reaches, by how steep
                                                                      // the land is: past the walls' bumps (up to about 1.5 m out of it) and 2.5 m on
@@ -199,17 +200,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (ground(mouth.Floor.x - entrance.Outward.x * 2f, mouth.Floor.z - entrance.Outward.z * 2f, out var behind)
                 && ground(mouth.Floor.x + entrance.Outward.x * 2f, mouth.Floor.z + entrance.Outward.z * 2f, out var before))
                 rise = Mathf.Max(0f, (behind - before) / 4f);
-            if (hole)
-            {
-                // A hole in a slope: its collar widens with the slope's steepness, as through a face, to cover the taller steps of
-                // the cut and keep the cliff mesh calm round it.
-                rise = 0f;
-                if (ground(mouth.Floor.x + 2f, mouth.Floor.z, out var east) && ground(mouth.Floor.x - 2f, mouth.Floor.z, out var west)
-                    && ground(mouth.Floor.x, mouth.Floor.z + 2f, out var north) && ground(mouth.Floor.x, mouth.Floor.z - 2f, out var south))
-                    rise = new Vector2((east - west) / 4f, (north - south) / 4f).magnitude;
-                found.Collar = Mathf.Clamp(HOLE_COLLAR + COLLAR_PER_RISE * rise, HOLE_COLLAR, COLLAR_MOST);
-            }
-            else found.Collar = Mathf.Clamp(COLLAR_LEAST + COLLAR_PER_RISE * rise, COLLAR_LEAST, COLLAR_MOST);
+            if (!hole) found.Collar = Mathf.Clamp(COLLAR_LEAST + COLLAR_PER_RISE * rise, COLLAR_LEAST, COLLAR_MOST);
 
             var low = new Vector2(float.MaxValue, float.MaxValue);
             var high = new Vector2(float.MinValue, float.MinValue);
@@ -224,14 +215,27 @@ namespace Game.Editor.WorldEditorV2.Data
             // from its lowest corner to its highest, which may be far up the face over the opening, and round a hole the collar runs
             // out over the land metres past the rim. Where the cave's field stopped short of either, its skin ended in a straight edge.
             var area = found._region;
-            float landLow = float.MaxValue, landHigh = float.MinValue;
+            float landLow = float.MaxValue, landHigh = float.MinValue, slopes = 0f;
+            var counted = 0;
             for (var z = Mathf.FloorToInt(area.yMin); z <= Mathf.CeilToInt(area.yMax); z++)
                 for (var x = Mathf.FloorToInt(area.xMin); x <= Mathf.CeilToInt(area.xMax); x++)
                     if (ground(x, z, out var height))
                     {
                         landLow = Mathf.Min(landLow, height);
                         landHigh = Mathf.Max(landHigh, height);
+                        if (ground(x + 1, z, out var east) && ground(x, z + 1, out var north))
+                        {
+                            slopes += new Vector2(east - height, north - height).magnitude;
+                            counted++;
+                        }
                     }
+            if (hole)
+            {
+                // Only a hole in gentle ground has a collar (Fixes 8 and 10). A hole in a slope keeps its land's skin just under the
+                // land and the cliff mesh off its cut, as before them: there the collar, lifted over the slope's treads, stood over
+                // the land in slabs and in the opening.
+                found.Collar = counted > 0 && slopes / counted < HOLE_COLLAR_SLOPE ? HOLE_COLLAR : 0f;
+            }
             if (landLow <= landHigh)
             {
                 found._lowest = Mathf.Min(found._lowest, landLow - SKIN_UNDER);
@@ -252,22 +256,16 @@ namespace Game.Editor.WorldEditorV2.Data
         /// opens the land, so a chamber or another passage just under the ground there keeps its roof.
         /// </summary>
         /// <summary>
-        /// The way out's sections near the ground, for the cliff meshes to stay calm round (CaveHoles.Opening): through a face run
-        /// on OPENING_OUT metres out of the land; over a hole run on straight up OPENING_OUT metres past the land at its top.
+        /// For a mouth walked in through a face: its way out's sections near the ground, run on OPENING_OUT metres out of the land, for
+        /// the cliff meshes to leave out (CaveHoles.Opening). Null for a hole.
         /// </summary>
         internal CavePassage Opening
         {
             get
             {
-                if (_air.Sections.Count == 0) return null;
+                if (InGround || _air.Sections.Count == 0) return null;
                 var opening = new CavePassage();
                 opening.Sections.AddRange(_air.Sections);
-                if (InGround)
-                {
-                    var top = _air.Sections[_air.Sections.Count - 1];   // the section at the mouth, at the ground
-                    opening.Sections.Add(new CaveSection { Floor = top.Floor + Vector3.up * (top.Height + OPENING_OUT), Width = top.Width, Height = top.Height, Round = top.Round, Lean = top.Lean });
-                    return opening;
-                }
                 var last = _air.Sections[_air.Sections.Count - 1];
                 var outward = new Vector3(Outward.x, 0f, Outward.z).normalized;
                 opening.Sections.Add(new CaveSection { Floor = last.Floor + outward * OPENING_OUT, Width = last.Width, Height = last.Height, Round = last.Round, Lean = last.Lean });
