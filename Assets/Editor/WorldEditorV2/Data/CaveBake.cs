@@ -48,6 +48,7 @@ namespace Game.Editor.WorldEditorV2.Data
         };
         private const float THROUGH_REACH = 1f;         // metres: at a walked-in mouth a cell is cut where the land comes this near the cave's air;
                                                         // the collar (CaveMouth.Collar) covers the cut's edge, so a wide cut never shows
+        private const float HOLE_RIM_PAINT = 1f;        // metres under the land a hole's rim is painted as the land, down to a level line
         private const float WATER_OURS = 1.5f;          // metres from the water's edge within which the shell is the cave's own, however cut
 
         /// <summary>What a bake did and found.</summary>
@@ -103,6 +104,17 @@ namespace Game.Editor.WorldEditorV2.Data
             try
             {
                 EditorUtility.DisplayProgressBar("Bake cave", "Sampling the shape", 0.1f);
+                if (CaveGround.Stale(cave.ID))
+                {
+                    // Baked when the mouth still held heights round the way: the land is given back first, so the cave is built on
+                    // the land the terrain will keep, not on the old heights (its skin would stand over the land, in slabs).
+                    report.Notes.AddRange(CaveGround.Remove(cave));
+                    if (CaveGround.Stale(cave.ID))
+                    {
+                        report.Failure = "The land at the mouth could not be given back first, because the open scenes were not saved.";
+                        return report;
+                    }
+                }
                 var before = CaveGround.Before(cave.ID, WaterGround.Open());   // the land as it was before this cave shaped it
                 report.Notes.AddRange(CaveGraph.Build(cave, before));
                 if (cave.Entrances.Count == 0)
@@ -176,12 +188,17 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (field.Ours(middle)) return true;                                                    // the cave's walls, roofs and floors
                     if (!land(middle.x, middle.z, out _)) return false;                                       // the land's own skin: the terrain is there
                     var mouth = mouths?.At(middle.x, middle.z);
-                    if (mouth != null && mouth.Air(middle) < mouth.Collar + COLLAR_SLACK) return true;  // the collar round an opening, through a face or a hole
+                    if (mouth != null && (mouth.InGround || mouth.Air(middle) < mouth.Collar + COLLAR_SLACK)) return true;  // the collar round an opening:
+                                                                                                                        // all of it round a hole, where it lies under the land past its edge
                     return skirt.Contains(new Vector2Int(Mathf.FloorToInt(middle.x), Mathf.FloorToInt(middle.z)));   // the skirt under the holes' edges
                 }
                 // The land's skin over the cuts and round them is painted like the land, as a cliff shell is; the cave's own
                 // surfaces as the cave.
-                Vector2 PaintAt(Vector3 place, Vector3 normal) => field.Ours(place) || (water != null && water.Distance(place) < WATER_OURS)
+                // Round a hole the land's paint runs on over the collar's roll into the rim, down to HOLE_RIM_PAINT under the land, so
+                // the line between grass and rock is level, not the ragged edge of where the cave's own air takes over.
+                bool OnCollar(Vector3 place) => mouths?.At(place.x, place.z) is { InGround: true } && land(place.x, place.z, out var ground)
+                    && place.y > ground - HOLE_RIM_PAINT;
+                Vector2 PaintAt(Vector3 place, Vector3 normal) => (field.Ours(place) && !OnCollar(place)) || (water != null && water.Distance(place) < WATER_OURS)
                     ? Paint(place, normal, Daylight(cave, mouths, place), paths) : new Vector2(1f, 0f);
                 // Round the water the shell is made finer and laid on the channel and the lake's edge, cut into the rock.
                 var pieces = water != null

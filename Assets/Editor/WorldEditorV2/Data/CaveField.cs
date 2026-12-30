@@ -17,6 +17,10 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float NOISE_BROAD = 14f;      // metres across the broad bumps of the walls
         private const float NOISE_FINE = 5f;        // metres across the small ones
         private const float FINE_SHARE = 0.33f;     // how strong the small bumps are beside the broad ones
+        private const float HOLE_PROUD = 0.3f;      // metres a hole's collar stands out of the land: over the cut's 1 m steps, no more, so it reads as no berm
+        private const float HOLE_DEEP = 0.5f;       // metres under the land a hole's collar lies past its edge: past the 1.5 m shell's stray on a slope
+        private const float HOLE_TUCK = 2f;         // metres, at a hole collar's edge, over which it sinks back under the land
+        private const float HOLE_ROUND = 1.5f;      // metres over which a hole's collar rolls over into its rim
         private const float OPENING_ROUND = 1f;     // metres over which a hole's upright opening rounds into the way below it
         private const float STEEP_FROM = 0.7f, STEEP_FULL = 2.5f;   // metres up for each metre out: where the land's skin starts to go deeper, and where it is deepest
         private const float GROUND_SPAN = 3f;       // metres either side over which the ground is averaged for the depth a hole opens from
@@ -194,8 +198,8 @@ namespace Game.Editor.WorldEditorV2.Data
                         var atReference = new Vector3(column.x, reference, column.z);
                         var wayAtReference = Mathf.Max(Mathf.Min(Column(x, z, reference), mouth.Air(atReference)), mouth.Air(atReference) - wallReach);
                         var rim = Mathf.Min(wayAtReference, mouth.Air(new Vector3(column.x, height, column.z)));   // metres from the opening, out over the land
-                        var tuck = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(mouth.Collar - CaveMouth.COLLAR_TUCK, mouth.Collar, rim));
-                        var top = Mathf.Lerp(Mathf.Max(height, smooth) + CaveMouth.PROUD, height - CaveMouth.SKIN - CaveMouth.COLLAR_DEEP, tuck);
+                        var tuck = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(mouth.Collar - HOLE_TUCK, mouth.Collar, rim));
+                        var top = Mathf.Lerp(Mathf.Max(height, smooth) + HOLE_PROUD, height - HOLE_DEEP, tuck);
                         for (var y = 0; y < Y; y++)
                         {
                             var i = Index(x, y, z);
@@ -206,7 +210,7 @@ namespace Game.Editor.WorldEditorV2.Data
                             var upright = Mathf.Max(wayAtReference, reference - place.y);
                             var open = CaveShape.SmoothUnion(Mathf.Min(way, rest), upright, OPENING_ROUND);
                             Open[i] = open;
-                            Values[i] = CaveShape.SmoothUnion(open, top - place.y, OPENING_ROUND);
+                            Values[i] = CaveShape.SmoothUnion(open, top - place.y, HOLE_ROUND);
                         }
                         continue;
                     }

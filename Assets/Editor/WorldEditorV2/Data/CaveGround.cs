@@ -66,6 +66,13 @@ namespace Game.Editor.WorldEditorV2.Data
             Cache.Remove(PathOf(id));
         }
 
+        /// <summary>Whether a cave's ground file is from an older format with samples, which the land must be given back from before baking.</summary>
+        internal static bool Stale(int id)
+        {
+            var file = Read(PathOf(id));
+            return file.Format < FORMAT && file.Samples.Count > 0;
+        }
+
         /// <summary>The ground as it was before a cave shaped it, where it did; the ground as it is everywhere else. Null without ground.</summary>
         internal static GroundAt Before(int id, WaterGround ground)
         {
