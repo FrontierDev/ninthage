@@ -20,8 +20,9 @@ namespace Game.Editor.WorldEditorV2.Data
     internal static class CaveGround
     {
         internal const string FOLDER = CaveStore.FOLDER + "/Ground";
-        private const int FORMAT = 2;        // 1: the shape went into the smooth field and the detail was held off it; such a cave is
-                                             // laid no longer and is put right by baking it again
+        private const int FORMAT = 3;        // 1: the shape went into the smooth field and the detail was held off it; 2: a hold round
+                                             // the way kept the heights from the bake, stale after a re-export (straight-edged plates).
+                                             // Such a cave is laid no longer and is put right by baking it again
         private const float SAME = 0.005f;   // metres: a sample the mouth moves less than this, and does not hold, is the land's own
 
         [Serializable]
@@ -70,7 +71,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             if (ground == null) return null;
             var file = Read(PathOf(id));
-            if (file.Samples.Count == 0) return ground.Height;
+            if (file.Samples.Count == 0 || file.Format < FORMAT) return ground.Height;   // an older file's heights may be stale
             var written = new Dictionary<(int, int), float>();
             foreach (var sample in file.Samples) written[(sample.X, sample.Z)] = sample.Written;
             bool At(int x, int z, out float height) => written.TryGetValue((x, z), out height) || ground.Height(x, z, out height);
@@ -159,7 +160,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     shaped.Remove((x, z));
                     _laying.Remove((x, z));
                 }
-                return original.Smooth;   // the land's own: the shape is laid on its detail, not put into it
+                return smooth;   // the land's own, as the tile holds it now: the shape is laid on its detail, never put into it
             }
             bool Mark(int x, int z) => shaped.ContainsKey((x, z)) || before.Contains((x, z));
 
@@ -206,7 +207,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 z0 = Mathf.Min(z0, sample.Z);
                 z1 = Mathf.Max(z1, sample.Z);
             }
-            float Shape(int x, int z, float smooth, float written) => originals.TryGetValue((x, z), out var original) ? original.Smooth : smooth;
+            // Format 1 put the shape into the smooth field, so only its stored smooth field gives the land back; since then the
+            // tile's own smooth field is the land's, and the stored one may be older than a re-export.
+            float Shape(int x, int z, float smooth, float written) =>
+                old.Format == 1 && originals.TryGetValue((x, z), out var original) ? original.Smooth : smooth;
             bool Mark(int x, int z) => originals.ContainsKey((x, z));
             var report = TerrainTileReapply.Reshape(new RectInt(x0, z0, x1 - x0, z1 - z0), Shape, Mark);
             if (report.Cancelled)

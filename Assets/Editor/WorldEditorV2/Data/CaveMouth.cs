@@ -25,7 +25,6 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float LONGEST = 90f;        // the longest approach looked for
         private const float FACE_COVER = 1f;      // metres the land stands over the way's roof where its face is: the way runs under the hill from there
         private const float FLARE = 0.6f;         // how much wider than the passage a road may end beside the approach (times the width)
-        private const float HOLD_EDGE = 1.5f;     // metres over which the hold on the export's detail fades at its edges
         internal const float FACE_SLOPE = 30f;    // degrees the land must rise into the hill at a mouth for it to be walked in through a face, not a hole
         private const float FACE_RUN = 4f;        // metres either side of the mouth over which that is measured
         private const float AIR_DEPTH = 3f;       // metres under the ground the way out's roof may lie and still be part of the way out (more than ROOF_LEAST)
@@ -45,7 +44,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float COLLAR_PER_RISE = 1.2f;                  // collar metres for each metre the land rises per metre at the mouth: a 1 m
                                                                      // terrain cell on a face spans that much height, and its cut must lie inside
         private const float OPENING_OUT = 4f;     // metres a mouth's opening runs on out of the land for the cliff meshes: past their buttresses
-        private const float SKIN_OVER = 1f;       // metres over the highest land round a walked-in mouth that the land's skin reaches
+        private const float SKIN_OVER = 1f;       // metres over the highest land round a mouth that the cave's field reaches, past the collar's PROUD
+        private const float SKIN_UNDER = 3f;      // metres under the lowest land round a mouth that the cave's field reaches, under the skin's tuck
         private const float SKIN_RISE = 20f;      // metres over the way's roof that the land's skin may have to reach, up a cliff's face
 
         /// <summary>The way out's floor, from the lip in to the face, about every metre.</summary>
@@ -63,7 +63,6 @@ namespace Game.Editor.WorldEditorV2.Data
         private readonly CavePassage _air = new();     // the way out's sections there
         private Vector3 _inside;
         private float _width;
-        private float _holdReach;
         private float _faceAlong;
         private float _lowest, _skinTop;
         private Rect _region;
@@ -202,7 +201,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 rise = Mathf.Max(0f, (behind - before) / 4f);
             found.Collar = hole ? HOLE_COLLAR : Mathf.Clamp(COLLAR_LEAST + COLLAR_PER_RISE * rise, COLLAR_LEAST, COLLAR_MOST);
 
-            found._holdReach = mouth.Width * 0.5f + mouth.Height + SKIRT + 1f;
             var low = new Vector2(float.MaxValue, float.MaxValue);
             var high = new Vector2(float.MinValue, float.MinValue);
             foreach (var point in found._way)
@@ -212,14 +210,22 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             var reach = mouth.Width + mouth.Height + RIM;
             found._region = Rect.MinMaxRect(low.x - reach, low.y - reach, high.x + reach, high.y + reach);
-            if (!hole)
+            // The land's skin must reach over all the land round the mouth: through a steep face a cut cell is a strip of terrain
+            // from its lowest corner to its highest, which may be far up the face over the opening, and round a hole the collar runs
+            // out over the land metres past the rim. Where the cave's field stopped short of either, its skin ended in a straight edge.
+            var area = found._region;
+            float landLow = float.MaxValue, landHigh = float.MinValue;
+            for (var z = Mathf.FloorToInt(area.yMin); z <= Mathf.CeilToInt(area.yMax); z++)
+                for (var x = Mathf.FloorToInt(area.xMin); x <= Mathf.CeilToInt(area.xMax); x++)
+                    if (ground(x, z, out var height))
+                    {
+                        landLow = Mathf.Min(landLow, height);
+                        landHigh = Mathf.Max(landHigh, height);
+                    }
+            if (landLow <= landHigh)
             {
-                // A cell cut through a steep face is a strip of terrain from its lowest corner to its highest, which may be far up the
-                // face over the opening: the land's skin has to reach the top of every one, or the sky shows through the strip.
-                var region = found._region;
-                for (var z = Mathf.FloorToInt(region.yMin); z <= Mathf.CeilToInt(region.yMax); z++)
-                    for (var x = Mathf.FloorToInt(region.xMin); x <= Mathf.CeilToInt(region.xMax); x++)
-                        if (ground(x, z, out var height)) found._skinTop = Mathf.Max(found._skinTop, height + SKIN_OVER);
+                found._lowest = Mathf.Min(found._lowest, landLow - SKIN_UNDER);
+                found._skinTop = Mathf.Max(found._skinTop, landHigh + SKIN_OVER);
             }
             return found;
         }
@@ -273,29 +279,14 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal float Air(Vector3 place) => _air.Sections.Count > 1 ? CaveShape.Passage(_air, place) : CaveField.ROCK;
 
-        // How far a place is from the way out's line near the ground, seen from above.
-        private float FromWay(float x, float z)
-        {
-            var p = new Vector2(x, z);
-            var best = float.MaxValue;
-            for (var i = 0; i < _way.Count; i++)
-            {
-                var a = new Vector2(_way[i].x, _way[i].z);
-                var ab = new Vector2(_way[Mathf.Min(i + 1, _way.Count - 1)].x, _way[Mathf.Min(i + 1, _way.Count - 1)].z) - a;
-                var t = ab.sqrMagnitude > 1e-6f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude) : 0f;
-                best = Mathf.Min(best, (p - (a + ab * t)).magnitude);
-            }
-            return best;
-        }
-
         internal bool InRegion(Vector3 place) => _region.Contains(new Vector2(place.x, place.z));
 
         /// <summary>
-        /// The box the land's skin round a walked-in mouth may need, up the face over the opening; for a hole, nothing past the way.
+        /// The box the land's skin round a mouth may need: over all the land in its region, up a face over an opening or out over a hole's collar.
         /// </summary>
         internal Bounds SkinBounds()
         {
-            if (InGround || _air.Sections.Count == 0) return new Bounds(Lip, Vector3.zero);
+            if (_lowest > _skinTop) return new Bounds(Lip, Vector3.zero);
             var bounds = new Bounds(new Vector3(_region.center.x, (_lowest + _skinTop) * 0.5f, _region.center.y), Vector3.zero);
             bounds.Encapsulate(new Vector3(_region.xMin, _lowest - 3f, _region.yMin));
             bounds.Encapsulate(new Vector3(_region.xMax, _skinTop, _region.yMax));
@@ -308,13 +299,13 @@ namespace Game.Editor.WorldEditorV2.Data
         private float Across(Vector3 place) => (place.x - Face.x) * -Outward.z + (place.z - Face.z) * Outward.x;
 
         /// <summary>
-        /// The land's height at a place: always its height as it was (<paramref name="before"/>); the mouth changes no ground. hold,
-        /// 0 to 1, is how much of the export's detail is kept off the place: over the way out and the skirt round it, so the
-        /// terrain stays where the cave's skin under the cut's edges lies.
+        /// The land's height at a place: always its height as it was (<paramref name="before"/>). The mouth changes no ground and
+        /// holds none: the export's detail is deterministic, so the land the cave was baked on is the land the terrain keeps, and a
+        /// hold only kept stale heights (from before a re-export) in a patch round the way. hold is always 0.
         /// </summary>
         internal float Ground(float x, float z, float before, out float hold)
         {
-            hold = InRegion(new Vector3(x, 0f, z)) ? Mathf.Clamp01((_holdReach - FromWay(x, z)) / HOLD_EDGE) : 0f;
+            hold = 0f;
             return before;
         }
     }
