@@ -36,6 +36,12 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float RIM = 6f;             // metres more round a mouth's way out that its mouth may open the land
         private const float OPENING_LONGEST = 12f; // metres of way a mouth through a face opens at most: past that a way drawn along
                                                    // or above the land keeps its roof under the ground, as the bake's notes say
+        internal const float PROUD = 0.5f;        // metres the collar of rock round an opening through a face stands out of the land
+        internal const float COLLAR_DEEP = 0.3f;  // metres deeper than the land's skin that the collar's skin lies past its edge
+        internal const float COLLAR_TUCK = 1.5f;  // metres, at the collar's edge, over which it sinks back under the land
+        private const float COLLAR_LEAST = 2.5f, COLLAR_MOST = 6f;   // metres out from the opening the collar reaches, by how steep the land is
+        private const float COLLAR_PER_RISE = 1.2f;                  // collar metres for each metre the land rises per metre at the mouth: a 1 m
+                                                                     // terrain cell on a face spans that much height, and its cut must lie inside
         private const float OPENING_OUT = 4f;     // metres a mouth's opening runs on out of the land for the cliff meshes: past their buttresses
         private const float SKIN_RISE = 20f;      // metres over the way's roof that the land's skin may have to reach, up a cliff's face
 
@@ -187,6 +193,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
             }
             found._faceAlong = found.Along(found.Face);
+            var rise = 0f;
+            if (ground(mouth.Floor.x - entrance.Outward.x * 2f, mouth.Floor.z - entrance.Outward.z * 2f, out var behind)
+                && ground(mouth.Floor.x + entrance.Outward.x * 2f, mouth.Floor.z + entrance.Outward.z * 2f, out var before))
+                rise = Mathf.Max(0f, (behind - before) / 4f);
+            found.Collar = hole ? 0f : Mathf.Clamp(COLLAR_LEAST + COLLAR_PER_RISE * rise, COLLAR_LEAST, COLLAR_MOST);
 
             found._holdReach = mouth.Width * 0.5f + mouth.Height + SKIRT + 1f;
             var low = new Vector2(float.MaxValue, float.MaxValue);
@@ -229,6 +240,13 @@ namespace Game.Editor.WorldEditorV2.Data
                 return opening;
             }
         }
+
+        /// <summary>
+        /// For a mouth through a face: metres out from its opening (its way's smooth air) that the collar of rock round it reaches. The
+        /// cave's land skin stands PROUD out of the land there, so the terrain's and the cliff mesh's cut edges, a staircase of tall
+        /// steps on a face, lie behind it, and sinks back under the land over the collar's last COLLAR_TUCK metres, along a smooth line.
+        /// </summary>
+        internal float Collar { get; private set; }
 
         /// <summary>The height of the highest roof of a mouth's opening: the terrain over it is never filled in as part of its cut.</summary>
         internal float OpeningTop

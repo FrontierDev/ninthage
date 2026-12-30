@@ -233,6 +233,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 foreach (var path in Directory.GetFiles(FOLDER, "Cave_*.json"))
                 {
                     if (_laying != null && Path.GetFileName(path) == $"Cave_{_writing}.json") continue;
+                    if (!CaveStore.Owns(path)) continue;   // a cave that is gone shapes nothing
                     var file = Read(path);
                     if (file.Format < FORMAT) continue;   // baked the old way: put right by baking it again
                     foreach (var sample in file.Samples) Set(sample.X, sample.Z, sample.Height);

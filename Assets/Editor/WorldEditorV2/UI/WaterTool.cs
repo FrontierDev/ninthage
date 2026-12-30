@@ -191,7 +191,7 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             (pivot, eye) = (_pivot, _eye);
             var view = SceneView.lastActiveSceneView;
-            if (view == null) return false;
+            if (view == null || view.camera == null) return false;
             var camera = view.camera.transform.position;
             pivot = new Vector2(view.pivot.x, view.pivot.z);
             eye = new Vector2(camera.x, camera.z);

@@ -213,6 +213,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         // opening agree, and the land's skin, deeper on a steep face, carries the land's surface over the cut.
                         var skin = Mathf.Lerp(CaveMouth.SKIN, CaveMouth.STEEP_SKIN, Steepness(ground, column, height));
                         var across = Across(ground, column);
+                        var collar = mouth.Collar;
                         for (var y = 0; y < Y; y++)
                         {
                             var i = Index(x, y, z);
@@ -223,7 +224,10 @@ namespace Game.Editor.WorldEditorV2.Data
                             var rest = Mathf.Max(own, ROOF_LEAST - under);
                             var open = Mathf.Min(way, rest);
                             Open[i] = open;
-                            Values[i] = CaveShape.SmoothUnion(open, under - skin, OPENING_ROUND);
+                            // The collar: out of the land by PROUD round the opening, back under it at its edge, a little deeper than the skin
+                            // elsewhere, since the 1.5 m shell strays from the 1 m terrain and its edge must stay hidden.
+                            var tuck = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(collar - CaveMouth.COLLAR_TUCK, collar, mouth.Air(place)));
+                            Values[i] = CaveShape.SmoothUnion(open, under - Mathf.Lerp(-CaveMouth.PROUD, skin + CaveMouth.COLLAR_DEEP, tuck), OPENING_ROUND);
                         }
                         continue;
                     }

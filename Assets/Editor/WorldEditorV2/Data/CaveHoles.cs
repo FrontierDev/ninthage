@@ -31,6 +31,7 @@ namespace Game.Editor.WorldEditorV2.Data
         [Serializable]
         private sealed class OpeningFile
         {
+            public float Collar;
             public List<Section> Sections = new();
         }
 
@@ -41,6 +42,7 @@ namespace Game.Editor.WorldEditorV2.Data
             public float Width, Height, Round, Lean;
         }
 
+        private const float CALM_INSIDE = 1f;     // metres inside a collar's edge from which the cliff mesh's buttresses come back
         private const float OPENING_REACH = 8f;   // metres round an opening within which its distance is worked out; farther is "far"
 
         private static string PathOf(int id) => $"{FOLDER}/Cave_{id}.json";
@@ -64,13 +66,13 @@ namespace Game.Editor.WorldEditorV2.Data
         /// a face, cuts the cells in the terrain tiles, and fills in again the cells it cut before and no longer does (a tile's cliffs
         /// may cut some of those again at its next write).
         /// </summary>
-        internal static void Write(int id, List<Vector2Int> cells, List<Vector2Int> bare, IEnumerable<CavePassage> openings)
+        internal static void Write(int id, List<Vector2Int> cells, List<Vector2Int> bare, IEnumerable<(CavePassage Passage, float Collar)> openings)
         {
             var before = new HashSet<Vector2Int>(Read(id));
             var file = new HoleFile { Cells = cells, Bare = bare };
-            foreach (var passage in openings)
+            foreach (var (passage, collar) in openings)
             {
-                var opening = new OpeningFile();
+                var opening = new OpeningFile { Collar = collar };
                 foreach (var section in passage.Sections)
                     opening.Sections.Add(new Section { Floor = section.Floor, Width = section.Width, Height = section.Height, Round = section.Round, Lean = section.Lean });
                 file.Openings.Add(opening);
@@ -98,11 +100,14 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             if (!Directory.Exists(FOLDER)) return;
             foreach (var path in Directory.GetFiles(FOLDER, "Cave_*.json"))
+            {
+                if (!CaveStore.Owns(path)) continue;   // a cave that is gone cuts nothing
                 foreach (var cell in ReadFile(path).Cells)
                 {
                     int j = cell.x - originX, k = cell.y - originZ;
                     if (j >= 0 && k >= 0 && j < SIDE && k < SIDE) solid[k, j] = false;
                 }
+            }
         }
 
         /// <summary>
@@ -113,6 +118,8 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             if (!Directory.Exists(FOLDER)) return wet;
             foreach (var path in Directory.GetFiles(FOLDER, "Cave_*.json"))
+            {
+                if (!CaveStore.Owns(path)) continue;
                 foreach (var sample in ReadFile(path).Bare)
                 {
                     int j = sample.x - originX, k = sample.y - originZ;
@@ -120,6 +127,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     wet ??= new bool[side * side];
                     wet[k * side + j] = true;
                 }
+            }
             return wet;
         }
 
@@ -131,7 +139,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static Func<Vector3, float> Opening(int originX, int originZ)
         {
             if (!Directory.Exists(FOLDER)) return null;
-            var near = new List<(CavePassage Passage, Bounds Bounds)>();
+            var near = new List<(CavePassage Passage, Bounds Bounds, float Calm)>();
             var tile = new Rect(originX - TerrainTileCliffs.REACH, originZ - TerrainTileCliffs.REACH, SIDE + 2 * TerrainTileCliffs.REACH, SIDE + 2 * TerrainTileCliffs.REACH);
             foreach (var path in Directory.GetFiles(FOLDER, "Cave_*.json"))
             {
@@ -147,16 +155,17 @@ namespace Game.Editor.WorldEditorV2.Data
                         var size = Mathf.Max(section.Width, section.Height);
                         bounds.Encapsulate(new Bounds(section.Floor + Vector3.up * section.Height * 0.5f, Vector3.one * size));
                     }
-                    bounds.Expand(2f * OPENING_REACH);
-                    if (tile.Overlaps(Rect.MinMaxRect(bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z))) near.Add((passage, bounds));
+                    var calm = Mathf.Max(0f, opening.Collar - CALM_INSIDE);   // the cliff mesh stays calm over the collar, so no buttress pokes through it
+                    bounds.Expand(2f * (OPENING_REACH + calm));
+                    if (tile.Overlaps(Rect.MinMaxRect(bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z))) near.Add((passage, bounds, calm));
                 }
             }
             if (near.Count == 0) return null;
             return place =>
             {
                 var best = OPENING_REACH;
-                foreach (var (passage, bounds) in near)
-                    if (bounds.Contains(place)) best = Mathf.Min(best, CaveShape.Passage(passage, place));
+                foreach (var (passage, bounds, calm) in near)
+                    if (bounds.Contains(place)) best = Mathf.Min(best, CaveShape.Passage(passage, place) - calm);
                 return best;
             };
         }
