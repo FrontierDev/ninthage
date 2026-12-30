@@ -19,7 +19,7 @@ namespace Game.Editor.WorldEditorV2.Data
     internal sealed class CaveMouth
     {
         internal const float SKIN = 0.05f;        // metres under the terrain that the land's own surface lies in the cave's field
-        internal const float STEEP_SKIN = 0.6f;   // metres under it on ground as steep as a cliff, where a 1 m cell of terrain spans metres of height
+        internal const float STEEP_SKIN = 0.25f;   // metres under the land, square to it, of the land's skin on a steep face, where the 1.5 m shell strays most from the 1 m terrain
         internal const float SKIRT = 1f;          // metres round the cut that the land's skin is kept under the terrain, so its edge never shows (on a steep face one metre of plan is metres of height)
         private const float STEP = 1f;            // metres between the approach's sections
         private const float LONGEST = 90f;        // the longest approach looked for
@@ -34,6 +34,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float TAKE_REACH = 8f;      // metres past the lip, the face or a hole's rim within which a road's end belongs to the mouth
         private const float TAKE_SIDE = 4f;       // metres beside the approach within which it does
         private const float RIM = 6f;             // metres more round a mouth's way out that its mouth may open the land
+        private const float OPENING_LONGEST = 12f; // metres of way a mouth through a face opens at most: past that a way drawn along
+                                                   // or above the land keeps its roof under the ground, as the bake's notes say
         private const float OPENING_OUT = 4f;     // metres a mouth's opening runs on out of the land for the cliff meshes: past their buttresses
         private const float SKIN_RISE = 20f;      // metres over the way's roof that the land's skin may have to reach, up a cliff's face
 
@@ -148,7 +150,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 Lip = mouth.Floor, Outward = entrance.Outward, Node = entrance.Node, InGround = hole, _inside = sections[foot].Floor,
                 _width = mouth.Width, Drops = foot < sections.Count - 1, _lowest = float.MaxValue, _skinTop = float.MinValue,
             };
-            var breaking = true;   // the way out is still near the ground: its roof is no deeper than AIR_DEPTH under it
+            var walkedOut = 0f;    // metres along the way out from the mouth
+            var breaking = true;   // the way out is still near the ground: its roof is no deeper than AIR_DEPTH under it (FACE_COVER through a face)
             for (var i = sections.Count - 1; i >= 0; i--)
             {
                 var known = ground(sections[i].Floor.x, sections[i].Floor.z, out var height);
@@ -159,7 +162,11 @@ namespace Game.Editor.WorldEditorV2.Data
                     found._lowest = Mathf.Min(found._lowest, sections[i].Floor.y);
                     found._skinTop = Mathf.Max(found._skinTop, sections[i].Floor.y + sections[i].Height + SKIN_RISE);
                 }
-                breaking &= !known || height - (sections[i].Floor.y + sections[i].Height) <= AIR_DEPTH;
+                // Through a face the opening ends at the first section the land covers: past it the way is inside the hill, and a way that runs on
+                // along a face just under it keeps its roof under the ground like the rest of the cave, not opening the face.
+                if (i < sections.Count - 1) walkedOut += (sections[i].Floor - sections[i + 1].Floor).magnitude;
+                breaking &= !known || height - (sections[i].Floor.y + sections[i].Height) < (hole ? AIR_DEPTH : FACE_COVER);
+                breaking &= hole || walkedOut < OPENING_LONGEST;   // a way drawn on along the land opens only its first metres
                 if (known && height - sections[i].Floor.y > 2f * sections[i].Height + RIM) break;
             }
 

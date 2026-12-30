@@ -159,7 +159,8 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var i = 0; i < Values.Length; i++) Values[i] += push[i];
         }
 
-        // Nothing of the cave comes within ROOF_LEAST of the ground, so it never breaks out of the land away from the mouths. The
+        // Nothing of the cave comes within ROOF_LEAST of the ground (square to it, so up a face too), so it never breaks out of the
+        // land away from the mouths. The
         // land's surface itself is open air (SKIN under the ground), everywhere: the bake leaves that skin out of the shell but round
         // the cuts, so no wall of rock stands where one kind of column meets another. At every mouth only the way out's own air
         // comes through the land.
@@ -211,31 +212,47 @@ namespace Game.Editor.WorldEditorV2.Data
                         // OPENING_ROUND. The terrain is cut where this air comes through the land (CaveBake.Holes), so the cut and the
                         // opening agree, and the land's skin, deeper on a steep face, carries the land's surface over the cut.
                         var skin = Mathf.Lerp(CaveMouth.SKIN, CaveMouth.STEEP_SKIN, Steepness(ground, column, height));
+                        var across = Across(ground, column);
                         for (var y = 0; y < Y; y++)
                         {
                             var i = Index(x, y, z);
                             var place = At(x, y, z);
+                            var under = (height - place.y) / across;   // metres under the land, square to it
                             var own = Mathf.Min(Values[i], mouth.Air(place));
                             var way = Mathf.Max(own, mouth.Air(place) - wallReach);
-                            var rest = Mathf.Max(own, place.y - (height - ROOF_LEAST));
+                            var rest = Mathf.Max(own, ROOF_LEAST - under);
                             var open = Mathf.Min(way, rest);
                             Open[i] = open;
-                            Values[i] = CaveShape.SmoothUnion(open, height - skin - place.y, OPENING_ROUND);
+                            Values[i] = CaveShape.SmoothUnion(open, under - skin, OPENING_ROUND);
                         }
                         continue;
                     }
                     var shallow = false;
+                    var square = Across(ground, column);
                     for (var y = 0; y < Y; y++)
                     {
                         var i = Index(x, y, z);
                         var place = At(x, y, z);
-                        var closed = Mathf.Max(Values[i], place.y - (height - ROOF_LEAST));   // never nearer the sky than this
+                        var under = (height - place.y) / square;   // metres under the land, square to it, so a face counts as a roof
+                        var closed = Mathf.Max(Values[i], ROOF_LEAST - under);   // never nearer the sky than this
                         if (closed > Values[i] && Values[i] < 0f) shallow = true;
                         Open[i] = closed;
-                        Values[i] = Mathf.Min(closed, height - CaveMouth.SKIN - place.y);
+                        Values[i] = Mathf.Min(closed, under - CaveMouth.SKIN);
                     }
                     if (shallow) Shallow++;
                 }
+        }
+
+        // How many metres down the land drops for each metre square to it at a column (1 on the flat, more on a slope): heights
+        // under the land divided by this are distances to it, so a way just inside a cliff's face has its face as its roof, not the
+        // tens of metres of cliff over it, and the rock is kept whole between them. Without this a field cell looking up a face
+        // saw the sky over the land in front and the cave behind, and the face between them, thinner than a cell, was lost.
+        private static float Across(GroundAt ground, Vector3 column)
+        {
+            if (!ground(column.x + 1f, column.z, out var east) || !ground(column.x - 1f, column.z, out var west)
+                || !ground(column.x, column.z + 1f, out var north) || !ground(column.x, column.z - 1f, out var south)) return 1f;
+            float gx = (east - west) * 0.5f, gz = (north - south) * 0.5f;
+            return Mathf.Sqrt(1f + gx * gx + gz * gz);
         }
 
         // How steep the ground is at a column, 0 up to STEEP_FROM metres up for each metre out, 1 from STEEP_FULL (a cliff).
