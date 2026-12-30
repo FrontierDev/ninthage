@@ -39,7 +39,8 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float PROUD = 0.5f;        // metres the collar of rock round an opening through a face stands out of the land
         internal const float COLLAR_DEEP = 0.3f;  // metres deeper than the land's skin that the collar's skin lies past its edge
         internal const float COLLAR_TUCK = 1.5f;  // metres, at the collar's edge, over which it sinks back under the land
-        private const float COLLAR_LEAST = 2.5f, COLLAR_MOST = 6f;   // metres out from the opening the collar reaches, by how steep the land is
+        private const float COLLAR_LEAST = 4f, COLLAR_MOST = 7.5f;   // metres out from the opening's smooth shape the collar reaches, by how steep
+                                                                     // the land is: past the walls' bumps (up to about 1.5 m out of it) and 2.5 m on
         private const float COLLAR_PER_RISE = 1.2f;                  // collar metres for each metre the land rises per metre at the mouth: a 1 m
                                                                      // terrain cell on a face spans that much height, and its cut must lie inside
         private const float OPENING_OUT = 4f;     // metres a mouth's opening runs on out of the land for the cliff meshes: past their buttresses

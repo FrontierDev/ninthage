@@ -214,6 +214,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         var skin = Mathf.Lerp(CaveMouth.SKIN, CaveMouth.STEEP_SKIN, Steepness(ground, column, height));
                         var across = Across(ground, column);
                         var collar = mouth.Collar;
+                        var smooth = Averaged(ground, column, height);   // the collar fills the land's treads and hollows, so it has no ledges
                         for (var y = 0; y < Y; y++)
                         {
                             var i = Index(x, y, z);
@@ -224,10 +225,12 @@ namespace Game.Editor.WorldEditorV2.Data
                             var rest = Mathf.Max(own, ROOF_LEAST - under);
                             var open = Mathf.Min(way, rest);
                             Open[i] = open;
-                            // The collar: out of the land by PROUD round the opening, back under it at its edge, a little deeper than the skin
-                            // elsewhere, since the 1.5 m shell strays from the 1 m terrain and its edge must stay hidden.
+                            // The collar: out of the land by PROUD round the opening, over the land's treads and hollows filled in so it
+                            // has no ledges, and back under the land as it is at its edge, a little deeper than the skin elsewhere, since
+                            // the 1.5 m shell strays from the 1 m terrain and its edge must stay hidden.
                             var tuck = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(collar - CaveMouth.COLLAR_TUCK, collar, mouth.Air(place)));
-                            Values[i] = CaveShape.SmoothUnion(open, under - Mathf.Lerp(-CaveMouth.PROUD, skin + CaveMouth.COLLAR_DEEP, tuck), OPENING_ROUND);
+                            var surface = (Mathf.Lerp(Mathf.Max(height, smooth), height, tuck) - place.y) / across;
+                            Values[i] = CaveShape.SmoothUnion(open, surface - Mathf.Lerp(-CaveMouth.PROUD, skin + CaveMouth.COLLAR_DEEP, tuck), OPENING_ROUND);
                         }
                         continue;
                     }
