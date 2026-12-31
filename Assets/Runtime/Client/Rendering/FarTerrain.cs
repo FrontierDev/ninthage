@@ -13,7 +13,8 @@ namespace Game.Client.Rendering
     /// (World_Far Addressables group). Each of the LEVELS levels keeps a 512 x 512 height texture centred on the camera
     /// (4 m cells to 512 m cells, so 2 km to 262 km across), filled from the about 3 x 3 tiles of that level it covers and
     /// refilled when the camera has moved RECENTRE_CELLS cells, and a 512 x 512 BC1 colour texture filled block for block
-    /// from the colour tiles beside them (one texel per cell). A quadtree of 32 x 32-cell patches is chosen each frame (a
+    /// from the colour tiles beside them (one texel per cell). Two horizon textures (levels 3 and 5, 16 km and 65 km
+    /// across) hold, per cell, the horizon angle in 16 directions for the far mountain shadows. A quadtree of 32 x 32-cell patches is chosen each frame (a
     /// patch of level L splits while the camera is within RANGE_CELLS of the next level's cells) and drawn in one call with
     /// one shared grid mesh; the shader morphs each vertex toward the next two coarser levels with distance, so levels meet
     /// without cracks or popping. Where a chunk scene is loaded the far ground sinks out of sight under the real terrain.
@@ -25,7 +26,11 @@ namespace Game.Client.Rendering
         private const string MATERIAL_ADDRESS = "FarTerrain/Material";     // FarTerrainBake.MATERIAL_ADDRESS
         private const string TILE_ADDRESS = "FarTerrain/H_{0}_{1}_{2}";    // FarTerrainBake.TILE_ADDRESS
         private const string COLOUR_ADDRESS = "FarTerrain/C_{0}_{1}_{2}";  // FarTerrainBake.COLOUR_ADDRESS
-        private const int TILE_MAGIC = 0x54524146, INDEX_MAGIC = 0x58444946, VERSION = 3;   // FarTerrainBake
+        private const string HORIZON_ADDRESS = "FarTerrain/S_{0}_{1}_{2}"; // FarTerrainBake.HORIZON_ADDRESS
+        private const int TILE_MAGIC = 0x54524146, INDEX_MAGIC = 0x58444946, HORIZON_MAGIC = 0x524F4846, VERSION = 4;   // FarTerrainBake
+        private static readonly int[] HORIZON_LEVELS = { 3, 5 };                 // FarTerrainBake.HORIZON_LEVELS
+        private const int HORIZON_SLICES = 4;                                    // 16 directions, 4 per RGBA slice
+        private const int HORIZON_TILE_BYTES = HORIZON_SLICES * TILE_CELLS * TILE_CELLS * 4;
         private const int HEADER_BYTES = 5 * sizeof(int);
         public const int LEVELS = 8;
         public const int BASE_CELL_METRES = 4;
@@ -45,6 +50,8 @@ namespace Game.Client.Rendering
 
         private static readonly int HEIGHTS_ID = Shader.PropertyToID("_FarHeights");
         private static readonly int COLOURS_ID = Shader.PropertyToID("_FarColours");
+        private static readonly int HORIZON_ID = Shader.PropertyToID("_FarHorizon");
+        private static readonly int HORIZON_LEVEL_ID = Shader.PropertyToID("_FarHorizonLevel");
         private static readonly int LEVEL_ID = Shader.PropertyToID("_FarLevel");
         private static readonly int PATCHES_ID = Shader.PropertyToID("_FarPatches");
         private static readonly int HEIGHT_ID = Shader.PropertyToID("_FarHeight");
@@ -62,6 +69,11 @@ namespace Game.Client.Rendering
         }
 
         private readonly Level[] _levels = new Level[LEVELS];
+        private readonly Level[] _horizonLevels = new Level[2];   // their Texels are unused
+        private readonly Dictionary<(int, int, int), byte[]> _horizonTiles = new();
+        private readonly Dictionary<(int, int, int), AsyncOperationHandle<TextAsset>> _horizonLoads = new();
+        private readonly byte[] _horizonTexels = new byte[TEXTURE * TEXTURE * 4];
+        private readonly Vector4[] _horizonVectors = new Vector4[2];
         private readonly HashSet<(int, int)>[] _present = new HashSet<(int, int)>[LEVELS];
         private readonly Dictionary<(int, int, int), ushort[]> _tiles = new();
         private readonly Dictionary<(int, int, int), AsyncOperationHandle<TextAsset>> _loads = new();
@@ -78,6 +90,8 @@ namespace Game.Client.Rendering
         private Texture2DArray _colours;
         private Texture2D _staging;
         private Texture2D _seaColour;
+        private Texture2DArray _horizon;
+        private Texture2D _horizonStaging;
         private GraphicsBuffer _patchBuffer;
         private float _heightMin, _heightRange, _seaLevel;
         private ushort _sea;
@@ -100,6 +114,7 @@ namespace Game.Client.Rendering
                 _levels[level] = new Level();
                 _present[level] = new HashSet<(int, int)>();
             }
+            for (var h = 0; h < _horizonLevels.Length; h++) _horizonLevels[h] = new Level();
             _indexHandle = Addressables.LoadAssetAsync<TextAsset>(INDEX_ADDRESS);
             _materialHandle = Addressables.LoadAssetAsync<Material>(MATERIAL_ADDRESS);
         }
@@ -109,6 +124,9 @@ namespace Game.Client.Rendering
             foreach (var handle in _loads.Values)
                 if (handle.IsValid()) Addressables.Release(handle);
             _loads.Clear();
+            foreach (var handle in _horizonLoads.Values)
+                if (handle.IsValid()) Addressables.Release(handle);
+            _horizonLoads.Clear();
             foreach (var handle in _colourTiles.Values)
                 if (handle.IsValid()) Addressables.Release(handle);
             _colourTiles.Clear();
@@ -120,6 +138,8 @@ namespace Game.Client.Rendering
             if (_colours != null) Destroy(_colours);
             if (_staging != null) Destroy(_staging);
             if (_seaColour != null) Destroy(_seaColour);
+            if (_horizon != null) Destroy(_horizon);
+            if (_horizonStaging != null) Destroy(_horizonStaging);
         }
 
         private void Update()
@@ -135,6 +155,7 @@ namespace Game.Client.Rendering
             UpdateTiles();
             var filled = false;
             for (var level = 0; level < LEVELS; level++) filled |= UpdateLevel(level, eye, !filled);
+            for (var h = 0; h < _horizonLevels.Length; h++) filled |= UpdateHorizon(h, eye, !filled);
 
             _patches.Clear();
             GeometryUtility.CalculateFrustumPlanes(camera, _planes);
@@ -165,6 +186,14 @@ namespace Game.Client.Rendering
             }
             _properties.SetTexture(HEIGHTS_ID, _heights);
             _properties.SetTexture(COLOURS_ID, _colours);
+            for (var h = 0; h < _horizonLevels.Length; h++)
+            {
+                var cell = Cell(HORIZON_LEVELS[h]);
+                var state = _horizonLevels[h];
+                _horizonVectors[h] = new Vector4(state.Origin.x * cell + WORLD_OFFSET, state.Origin.y * cell + WORLD_OFFSET, 1f / cell, state.Ready ? 1f : 0f);
+            }
+            _properties.SetTexture(HORIZON_ID, _horizon);
+            _properties.SetVectorArray(HORIZON_LEVEL_ID, _horizonVectors);
             _properties.SetVectorArray(LEVEL_ID, _levelVectors);
             _properties.SetBuffer(PATCHES_ID, _patchBuffer);
             _properties.SetVector(HEIGHT_ID, new Vector4(_heightMin, _heightRange, _seaLevel, 0f));
@@ -217,6 +246,15 @@ namespace Game.Client.Rendering
             };
             _colours.Apply(false, true);
             _seaColour = SolidBlocks(SEA_COLOUR);
+            _horizon = new Texture2DArray(TEXTURE, TEXTURE, _horizonLevels.Length * HORIZON_SLICES, TextureFormat.RGBA32, false, true)
+            {
+                name = "Far Terrain Horizons",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+                hideFlags = HideFlags.DontSave
+            };
+            _horizon.Apply(false, true);
+            _horizonStaging = new Texture2D(TEXTURE, TEXTURE, TextureFormat.RGBA32, false, true) { hideFlags = HideFlags.DontSave };
             _staging = new Texture2D(TEXTURE, TEXTURE, TextureFormat.R16, false, true) { hideFlags = HideFlags.DontSave };
             _mesh = BuildMesh();
             _properties = new MaterialPropertyBlock();
@@ -377,6 +415,71 @@ namespace Game.Client.Rendering
             return true;
         }
 
+        // As UpdateLevel, for horizon level h: loads the horizon tiles its texture needs and fills its four slices (no
+        // horizon, so full sun, where a tile has no file). The horizon is a refinement, so the far ground draws without it.
+        private bool UpdateHorizon(int h, Vector2 eye, bool fill)
+        {
+            var state = _horizonLevels[h];
+            var level = HORIZON_LEVELS[h];
+            var cell = Cell(level);
+            var centre = new Vector2((state.Origin.x + TEXTURE / 2) * cell + WORLD_OFFSET, (state.Origin.y + TEXTURE / 2) * cell + WORLD_OFFSET);
+            var off = Mathf.Max(Mathf.Abs(eye.x - centre.x), Mathf.Abs(eye.y - centre.y)) / cell;
+            if (!state.Loading && (!state.Ready || off > RECENTRE_CELLS))
+            {
+                state.Wanted = new Vector2Int(Mathf.FloorToInt((eye.x - WORLD_OFFSET) / cell) - TEXTURE / 2, Mathf.FloorToInt((eye.y - WORLD_OFFSET) / cell) - TEXTURE / 2);
+                state.Loading = true;
+                ForEachTile(level, state.Wanted, (tx, ty) =>
+                {
+                    var key = (h, tx, ty);
+                    if (_present[level].Contains((tx, ty)) && !_horizonTiles.ContainsKey(key) && !_horizonLoads.ContainsKey(key))
+                        _horizonLoads[key] = Addressables.LoadAssetAsync<TextAsset>(string.Format(HORIZON_ADDRESS, level, tx, ty));
+                });
+            }
+            if (!state.Loading || !fill) return false;
+            var ready = true;
+            ForEachTile(level, state.Wanted, (tx, ty) => ready &= !_present[level].Contains((tx, ty)) || _horizonTiles.ContainsKey((h, tx, ty))
+                || (_horizonLoads.TryGetValue((h, tx, ty), out var handle) && handle.IsDone && handle.Status != AsyncOperationStatus.Succeeded));
+            if (!ready) return false;
+
+            const int TILE_TEXELS = TILE_CELLS * TILE_CELLS;
+            for (var slice = 0; slice < HORIZON_SLICES; slice++)
+            {
+                for (var v = 0; v < TEXTURE; v++)
+                {
+                    var gz = state.Wanted.y + v;
+                    var ty = FloorDiv(gz, TILE_CELLS);
+                    var u = 0;
+                    while (u < TEXTURE)
+                    {
+                        var gx = state.Wanted.x + u;
+                        var tx = FloorDiv(gx, TILE_CELLS);
+                        var first = gx - tx * TILE_CELLS;
+                        var run = Mathf.Min(TILE_CELLS - first, TEXTURE - u);
+                        var target = (v * TEXTURE + u) * 4;
+                        if (_horizonTiles.TryGetValue((h, tx, ty), out var tile))
+                            Buffer.BlockCopy(tile, HEADER_BYTES + (slice * TILE_TEXELS + (gz - ty * TILE_CELLS) * TILE_CELLS + first) * 4, _horizonTexels, target, run * 4);
+                        else Array.Clear(_horizonTexels, target, run * 4);
+                        u += run;
+                    }
+                }
+                _horizonStaging.SetPixelData(_horizonTexels, 0);
+                _horizonStaging.Apply(false, false);
+                Graphics.CopyTexture(_horizonStaging, 0, 0, _horizon, h * HORIZON_SLICES + slice, 0);
+            }
+            state.Origin = state.Wanted;
+            state.Ready = true;
+            state.Loading = false;
+
+            // Keep only the tiles this texture now covers.
+            var keep = new HashSet<(int, int, int)>();
+            ForEachTile(level, state.Origin, (tx, ty) => keep.Add((h, tx, ty)));
+            var drop = new List<(int, int, int)>();
+            foreach (var key in _horizonTiles.Keys)
+                if (key.Item1 == h && !keep.Contains(key)) drop.Add(key);
+            foreach (var key in drop) _horizonTiles.Remove(key);
+            return true;
+        }
+
         // The tiles whose samples 0..255 hold the texels of a level's texture at this origin.
         private static void ForEachTile(int level, Vector2Int origin, Action<int, int> action)
         {
@@ -460,8 +563,30 @@ namespace Game.Client.Rendering
                 else _tiles[key] = samples;
                 Addressables.Release(handle);
             }
-            if (finished == null) return;
-            foreach (var key in finished) _loads.Remove(key);
+            if (finished != null)
+                foreach (var key in finished) _loads.Remove(key);
+
+            finished = null;
+            foreach (var (key, handle) in _horizonLoads)
+            {
+                if (!handle.IsDone) continue;
+                (finished ??= new List<(int, int, int)>()).Add(key);
+                if (handle.Status == AsyncOperationStatus.Succeeded)
+                {
+                    var bytes = handle.Result.bytes;
+                    if (bytes.Length == HEADER_BYTES + HORIZON_TILE_BYTES && BitConverter.ToInt32(bytes, 0) == HORIZON_MAGIC
+                        && BitConverter.ToInt32(bytes, 4) == VERSION)
+                        _horizonTiles[key] = bytes;
+                }
+                Addressables.Release(handle);
+            }
+            if (finished != null)
+                foreach (var key in finished)
+                {
+                    // A tile that failed is recorded as empty, so its texture still fills (without shadow there).
+                    if (!_horizonTiles.ContainsKey(key)) _horizonTiles[key] = new byte[HEADER_BYTES + HORIZON_TILE_BYTES];
+                    _horizonLoads.Remove(key);
+                }
         }
 
         // Drops cached tiles no level's current or wanted texture needs.
