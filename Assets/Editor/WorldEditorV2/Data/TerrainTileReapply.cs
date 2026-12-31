@@ -34,6 +34,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float EDIT_THRESHOLD = 0.01f;                               // metres: a sample further than this from G was edited
         private const float INFLUENCE = 40f;                                      // metres: the detail pass changes heights this far from an edit
         private const float FEATHER = 8f;                                         // metres over which the new heights fade back to the old
+        private const int EDIT_SMOOTH = 8;                                        // metres: box radius an edit is smoothed over before it joins the smooth field
         private const float DERIVED_REACH = INFLUENCE + TerrainTileForm.REACH;    // metres: form map, meshes and paint follow heights this far
         private const float RESET_FADE = 24f;                                     // metres over which a neighbour's edits fade out towards a tile that was rolled back
         private const float FAR = 1e6f;
@@ -46,7 +47,8 @@ namespace Game.Editor.WorldEditorV2.Data
             internal TerrainData Data;
             internal Texture2D Source;
             internal float BaseY, Range;
-            internal float[] Smooth;    // R * R, world metres: the Source smooth field plus the edit
+            internal float[] Smooth;    // R * R, world metres: the Source smooth field, without the edit
+            internal float[] Edit;      // R * R, metres: how far the terrain stands from the heights the last Apply wrote
             internal float[] Current;   // R * R, world metres: the heights the terrain holds now
             internal bool[] Dirty;      // R * R: the sample was edited
             internal bool AnyDirty;
@@ -163,7 +165,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     EditorUtility.DisplayProgressBar("Applying export detail", $"{tile.X}, {tile.Y}", (float)count++ / tiles.Count);
                     if (tile.MarginOnly || !NearEdit(tiles, tile)) continue;
-                    if (!Rewrite(tiles, tile, detail, cliffs, tables, out var paintMask)) continue;
+                    if (!Rewrite(tiles, tile, detail, cliffs, tables, water, out var paintMask)) continue;
                     touched.Add((tile, paintMask));
                     report.Rewritten++;
                 }
@@ -194,7 +196,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     foreach (var edited in check[(tile.X, tile.Y)].Dirty)
                         if (edited) remaining++;
                 }
-                Debug.Log($"Apply Export Detail: {remaining} samples in {touched.Count} tile(s) still differ from the Source map (expected 0).");
+                if (remaining > 0) Debug.LogWarning($"Apply Export Detail: {remaining} samples in {touched.Count} tile(s) still differ from the Source map; the next Apply will take them for edits.");
             }
             finally
             {
@@ -322,7 +324,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     var mask = everything;
                     if (tile.MarginOnly) continue;
                     if (!targets.Contains(tile) && !NearDirty(tiles, tile, out mask)) continue;
-                    Refresh(tile.Terrain, tile.X, tile.Y, CurrentField(tiles, tile), mask, cliffs, tables);
+                    Refresh(tile.Terrain, tile.X, tile.Y, CurrentField(tiles, tile), mask, cliffs, tables,
+                        TerrainTileRoadApply.BodiesNear(water, new Vector2Int(tile.X, tile.Y)));
                     touched.Add((tile, mask));
                 }
                 report.Rewritten = targets.Count;
@@ -504,7 +507,7 @@ namespace Game.Editor.WorldEditorV2.Data
             {
                 X = x, Y = y, Terrain = terrain, Data = data, Source = source, MarginOnly = terrain == null,
                 BaseY = baseY, Range = data.size.y,
-                Smooth = new float[R * R], Current = new float[R * R], Dirty = new bool[R * R]
+                Smooth = new float[R * R], Edit = new float[R * R], Current = new float[R * R], Dirty = new bool[R * R]
             };
             // Without what water did to them: the Source map and the detail pass know nothing of water, which is applied again last.
             var heights = TerrainTileRoad.Ground(data);
@@ -519,7 +522,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     var edited = Mathf.Abs(current - written) > EDIT_THRESHOLD;
                     tile.Current[i] = current;
                     tile.Dirty[i] = edited;
-                    tile.Smooth[i] = edited ? smooth + (current - written) : smooth;
+                    tile.Smooth[i] = smooth;
+                    tile.Edit[i] = edited ? current - written : 0f;
                     tile.AnyDirty |= edited;
                 }
             // A margin tile is there for its ground alone. It is never rewritten, and an edit of its own waits until it is in scope.
@@ -565,10 +569,11 @@ namespace Game.Editor.WorldEditorV2.Data
         // Re-runs the detail pass for one tile over the 3 x 3 tiles around it and writes what changed. Returns false when no edit
         // is within DERIVED_REACH metres of the tile. paintMask (R x R, row = Z) marks the samples Auto-Paint must repaint.
         private static bool Rewrite(Dictionary<(int, int), Tile> tiles, Tile tile, in TerrainDetailSettings detail,
-            in CliffMeshSettings cliffs, TerrainPaintTables tables, out bool[] paintMask)
+            in CliffMeshSettings cliffs, TerrainPaintTables tables, WaterDocument water, out bool[] paintMask)
         {
             paintMask = null;
             var smooth = new float[SIDE * SIDE];
+            var edit = new float[SIDE * SIDE];
             var current = new float[SIDE * SIDE];
             var distance = new float[SIDE * SIDE];
             for (var a = 0; a < SIDE; a++)
@@ -584,6 +589,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         var s = (v - oz * CHUNK) * R + (u - ox * CHUNK);
                         smooth[i] = owner.Smooth[s];
+                        edit[i] = owner.Edit[s];
                         current[i] = owner.Current[s];
                         distance[i] = owner.Dirty[s] ? 0f : FAR;
                     }
@@ -592,11 +598,18 @@ namespace Game.Editor.WorldEditorV2.Data
                         // Beyond the loaded tiles: repeat this tile's nearest sample. It is never counted as an edit.
                         var s = Math.Clamp(v, 0, R - 1) * R + Math.Clamp(u, 0, R - 1);
                         smooth[i] = tile.Smooth[s];
+                        edit[i] = tile.Edit[s];
                         current[i] = tile.Current[s];
                         distance[i] = FAR;
                     }
                 }
             }
+
+            // The edit joins the smooth field smoothed over EDIT_SMOOTH metres. The heights it is measured against carry the detail
+            // of earlier runs, so an unsmoothed edit would put that detail into the smooth field and the pass would carve it a
+            // second time. Smoothed, each edit moves the land once and the pass puts its own detail on the result once.
+            SmoothEdit(edit);
+            for (var i = 0; i < smooth.Length; i++) smooth[i] += edit[i];
 
             Chamfer(distance);
             var nearest = FAR;
@@ -643,7 +656,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 EditorUtility.SetDirty(tile.Source);
             }
 
-            Refresh(tile.Terrain, tile.X, tile.Y, field, paintMask, cliffs, tables);
+            Refresh(tile.Terrain, tile.X, tile.Y, field, paintMask, cliffs, tables,
+                TerrainTileRoadApply.BodiesNear(water, new Vector2Int(tile.X, tile.Y)));
             return true;
         }
 
@@ -694,6 +708,35 @@ namespace Game.Editor.WorldEditorV2.Data
                 EditorUtility.SetDirty(paint);
             }
             EditorSceneManager.MarkSceneDirty(terrainObject.scene);
+        }
+
+        // A box mean of radius EDIT_SMOOTH metres over the mosaic, in place; the rim repeats its edge sample. Every tile that
+        // shares a sample reads the same neighbours around it, so they stay in step at their shared edges.
+        private static void SmoothEdit(float[] values)
+        {
+            const int W = 2 * EDIT_SMOOTH + 1;
+            var rows = new float[values.Length];
+            for (var a = 0; a < SIDE; a++)
+            {
+                var row = a * SIDE;
+                var sum = values[row] * EDIT_SMOOTH;
+                for (var b = 0; b <= EDIT_SMOOTH; b++) sum += values[row + b];
+                for (var b = 0; b < SIDE; b++)
+                {
+                    rows[row + b] = sum / W;
+                    sum += values[row + Math.Min(b + EDIT_SMOOTH + 1, SIDE - 1)] - values[row + Math.Max(b - EDIT_SMOOTH, 0)];
+                }
+            }
+            for (var b = 0; b < SIDE; b++)
+            {
+                var sum = rows[b] * EDIT_SMOOTH;
+                for (var a = 0; a <= EDIT_SMOOTH; a++) sum += rows[a * SIDE + b];
+                for (var a = 0; a < SIDE; a++)
+                {
+                    values[a * SIDE + b] = sum / W;
+                    sum += rows[Math.Min(a + EDIT_SMOOTH + 1, SIDE - 1) * SIDE + b] - rows[Math.Max(a - EDIT_SMOOTH, 0) * SIDE + b];
+                }
+            }
         }
 
         // Turns d (0 at an edited sample, FAR elsewhere) into the distance in metres to the nearest edited sample.

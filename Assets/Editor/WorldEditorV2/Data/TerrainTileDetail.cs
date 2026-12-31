@@ -77,11 +77,14 @@ namespace Game.Editor.WorldEditorV2.Data
     /// </summary>
     internal static class TerrainTileDetail
     {
-        internal const int VERSION = 16;
-        internal const int MARGIN = 60;                 // metres of smooth field around the tile. A detailed height is exact when the
-                                                        // field reaches 39 m past it (APRON_REACH, foot search, gully drain distance
-                                                        // and 1 m for the slope), and the form bake needs exact heights within
-                                                        // TerrainTileForm.REACH (20 m) of the tile.
+        internal const int VERSION = 17;
+        internal const int MARGIN = 76;                 // metres of smooth field around the tile. A detailed height is exact when the
+                                                        // field reaches about 52 m past it: the square shoulders search the smooth field
+                                                        // SHOULDER_DROP_REACH (48 m) down the fall line, plus a metre for sampling and
+                                                        // two for the median, more than the scree aprons' 44 m (APRON_REACH, foot
+                                                        // search, gully reach of about 18 m). The form bake needs exact heights within
+                                                        // TerrainTileForm.REACH (20 m) of the tile, so 72 m, and the cliff meshes
+                                                        // within TerrainTileCliffs.REACH (14 m). Raise this with any of those reaches.
         private const float BREAKUP_DEGREES = 6f;       // noise on the slope, so cliff edges are ragged
         private const float STRATA_WARP = 0.6f;         // band phase warp, as a fraction of the band height
         private const float RISER_FRACTION = 0.3f;      // share of each band spent rising; the rest is ledge

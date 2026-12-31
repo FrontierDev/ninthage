@@ -610,8 +610,9 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        // The water bodies near a tile, so that rebuilt cliffs keep clear of its rivers.
-        private static List<WaterBody> BodiesNear(WaterDocument water, Vector2Int tile)
+        // The water bodies near a tile, so that rebuilt cliffs keep clear of its rivers. Terrain edits rebuild cliffs too
+        // (TerrainTileReapply), so they ask for the same list.
+        internal static List<WaterBody> BodiesNear(WaterDocument water, Vector2Int tile)
         {
             if (water == null) return null;
             const float MARGIN = 64f;

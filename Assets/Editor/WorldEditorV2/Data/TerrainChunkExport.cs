@@ -820,7 +820,7 @@ namespace Game.Editor.WorldEditorV2.Data
         // (CaveHoles), and holes an earlier export cut are cleared. They stay clear of the rivers among bodies, if any.
         internal static void WriteCliffs(TerrainData data, string dataPath, int x, int y, float[] field, in CliffMeshSettings cliffs, IReadOnlyList<WaterBody> bodies = null)
         {
-            const int E = TerrainTileDetail.MARGIN;   // exact detailed heights reach 21 m past the tile, more than TerrainTileCliffs.REACH
+            const int E = TerrainTileDetail.MARGIN;   // exact detailed heights reach about 24 m past the tile, more than TerrainTileCliffs.REACH
             var mesh = PrepareMesh(data, dataPath, TerrainTileCliffs.MESH_NAME);
             var collision = PrepareMesh(data, dataPath, TerrainTileCliffs.COLLISION_NAME);
             const int side = HEIGHTMAP_RESOLUTION + 2 * E;
