@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
@@ -21,8 +22,11 @@ namespace Game.Editor.WorldEditorV2.Data
     /// is a colour tile, FarColour_*.png (256 x 256, one texel per cell, BC1 so 32 KB): at level 0 each texel is the mean
     /// over its 4 x 4 metres of the tile's painted colour (every paint material's mean albedo, weighted as the Control and
     /// Weights maps weigh it, shaded by the form map as the terrain shader shades it); each level up averages 2 x 2 texels.
-    /// The files, an index of them and the far terrain material go in the Addressables group World_Far, packed in bundles
-    /// of 8 x 8 tiles.
+    /// For far mountain shadows, every tile of levels 3 (32 m) and 5 (128 m) also has a horizon tile, FarHorizon_*.bytes:
+    /// for each cell, the angle above the horizontal of the highest ground seen in each of 16 compass directions, searched
+    /// out to 10 km (level 3) and 40 km (level 5) over the height pyramid. The far terrain shader compares the sun's
+    /// elevation with it, one lookup per pixel. The files, an index of them and the far terrain material go in the
+    /// Addressables group World_Far, packed in bundles of 8 x 8 tiles.
     /// </summary>
     internal static class FarTerrainBake
     {
@@ -37,8 +41,15 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const string TILE_ADDRESS = "FarTerrain/H_{0}_{1}_{2}"; // level, tile x, tile y
         internal const string COLOUR_ADDRESS = "FarTerrain/C_{0}_{1}_{2}";
         internal const string COLOUR_PREFIX = "FarColour_";
+        internal const string HORIZON_ADDRESS = "FarTerrain/S_{0}_{1}_{2}";
+        internal const int HORIZON_MAGIC = 0x524F4846;  // "FHOR"
+        internal const int DIRECTIONS = 16;             // compass directions, 22.5 degrees apart, clockwise from +Z
+        internal static readonly int[] HORIZON_LEVELS = { 3, 5 };
+        private static readonly float[] HORIZON_REACH = { 10000f, 40000f };   // metres searched, per horizon level
+        private const float HORIZON_STEP_GROWTH = 0.04f;   // each step is this share of the distance so far, at least one cell
+        private const float HORIZON_EYE = 2f;              // metres above the ground the angle is measured from
         private const string AVERAGE_SHADER_PATH = "Assets/Shaders/WorldEditorV2TerrainPaintPreview.compute";   // its AverageColours kernel
-        internal const int VERSION = 3;
+        internal const int VERSION = 4;
         internal const int LEVELS = 8;
         internal const int BASE_CELL_METRES = 4;
         internal const int TILE_CELLS = 256;
@@ -120,6 +131,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal static string FilePath(int level, int tx, int ty) => $"{FOLDER}/FarHeights_{level}_{tx}_{ty}.bytes";
         internal static string ColourPath(int level, int tx, int ty) => $"{FOLDER}/{COLOUR_PREFIX}{level}_{tx}_{ty}.png";
+        internal static string HorizonPath(int level, int tx, int ty) => $"{FOLDER}/FarHorizon_{level}_{tx}_{ty}.bytes";
 
         /// <summary>Bakes every tile whose inputs changed (or all of them with force), then the index and the Addressables
         /// entries. Returns a one-line report.</summary>
@@ -206,15 +218,16 @@ namespace Game.Editor.WorldEditorV2.Data
                 _tiles.Clear();
                 _colours.Clear();
                 _paints.Clear();
-                EditorUtility.UnloadUnusedAssetsImmediate();
             }
+            var horizons = 0;
+            if (!cancelled) horizons = BakeHorizons(levels, entries, force, ref cancelled);
             if (cancelled) return $"Far heights: {baked} tile(s) baked, {unchanged} unchanged, cancelled (index and Addressables not updated).";
 
             WriteIndex(levels, heightMin, heightRange, seaLevel);
             AssetDatabase.Refresh();
             var material = EnsureMaterial();
             var registered = Register(levels);
-            return $"Far heights: {baked} tile(s) baked, {unchanged} unchanged, {registered} in Addressables group {GROUP}"
+            return $"Far heights: {baked} tile(s) baked, {unchanged} unchanged, {horizons} horizon tile(s) baked, {registered} in Addressables group {GROUP}"
                 + (material ? "." : $". The shader '{SHADER_NAME}' is missing, so there is no far terrain material yet.");
         }
 
@@ -368,6 +381,129 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             _chunks[(x, y)] = samples;
             return samples;
+        }
+
+        // The horizon tiles whose height tiles (theirs and the 5 x 5 round them, which their search reaches) changed, or
+        // all of them with force. Returns how many were baked.
+        private static int BakeHorizons(List<(int, int)>[] levels, Dictionary<(int, int, int), Entry> entries, bool force, ref bool cancelled)
+        {
+            var baked = 0;
+            var horizonKeys = File.Exists(HorizonKeysPath) ? JsonUtility.FromJson<Manifest>(File.ReadAllText(HorizonKeysPath)) : new Manifest();
+            var recorded = new Dictionary<(int, int, int), Entry>();
+            foreach (var entry in horizonKeys.tiles) recorded[(entry.level, entry.x, entry.y)] = entry;
+            try
+            {
+                for (var h = 0; h < HORIZON_LEVELS.Length && !cancelled; h++)
+                {
+                    var level = HORIZON_LEVELS[h];
+                    var list = levels[level];
+                    for (var n = 0; n < list.Count; n++)
+                    {
+                        var (tx, ty) = list[n];
+                        if (EditorUtility.DisplayCancelableProgressBar("Far horizons", $"Level {level} tile {tx}, {ty}  ({n + 1} of {list.Count})", (float)n / list.Count))
+                        {
+                            cancelled = true;
+                            break;
+                        }
+                        var hash = new Hash128();
+                        hash.Append(VERSION);
+                        hash.Append(HORIZON_REACH[h]);
+                        for (var y = ty - 2; y <= ty + 2; y++)
+                            for (var x = tx - 2; x <= tx + 2; x++)
+                                hash.Append(entries.TryGetValue((level, x, y), out var below) && below.key != null ? below.key : "-");
+                        var key = hash.ToString();
+                        if (!recorded.TryGetValue((level, tx, ty), out var entry))
+                        {
+                            entry = new Entry { level = level, x = tx, y = ty };
+                            recorded[(level, tx, ty)] = entry;
+                            horizonKeys.tiles.Add(entry);
+                        }
+                        if (!force && entry.key == key && File.Exists(HorizonPath(level, tx, ty))) continue;
+                        WriteHorizon(level, tx, ty, HORIZON_REACH[h]);
+                        entry.key = key;
+                        baked++;
+                    }
+                }
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+                File.WriteAllText(HorizonKeysPath, JsonUtility.ToJson(horizonKeys));
+                _tiles.Clear();
+            }
+            return baked;
+        }
+
+        private static string HorizonKeysPath => FOLDER + "/FarHorizon.manifest.json";
+
+        // One horizon tile: for the centre of each of its 256 x 256 cells, the highest angle (degrees above the horizontal,
+        // at least 0) at which ground is seen in each of DIRECTIONS directions, out to reach metres, marching the same
+        // level's heights with steps that grow with distance. Stored as sqrt(angle / 90) in a byte, so low angles, where
+        // the sun sets, keep the finest steps. Layout: header (HORIZON_MAGIC, VERSION, level, tx, ty), then 4 slices of
+        // 256 x 256 RGBA bytes, slice s holding directions 4s..4s+3, row = Z.
+        private static void WriteHorizon(int level, int tx, int ty, float reach)
+        {
+            // Every height tile the search can reach, read before the threads start (they only read the dictionary).
+            float cell = BASE_CELL_METRES << level, tileMetres = cell * TILE_CELLS;
+            var span = Mathf.CeilToInt(reach / tileMetres);
+            var heights = new Dictionary<(int, int), ushort[]>();
+            for (var y = ty - span; y <= ty + span; y++)
+                for (var x = tx - span; x <= tx + span; x++)
+                {
+                    var tile = ReadTile(level, x, y);
+                    if (tile != null) heights[(x, y)] = tile;
+                }
+            TerrainChunkExport.TryReadHeightRange(out var heightMin, out var heightRange);
+            var seaLevel = TerrainChunkExport.ReadSeaLevel();
+            if (float.IsNaN(seaLevel)) seaLevel = heightMin;
+            var scale = heightRange / ushort.MaxValue;
+
+            float Height(float wx, float wz)
+            {
+                float gx = (wx + 128f) / cell, gz = (wz + 128f) / cell;
+                int ix = Mathf.FloorToInt(gx), iz = Mathf.FloorToInt(gz);
+                int cx = FloorDiv(ix, TILE_CELLS), cz = FloorDiv(iz, TILE_CELLS);
+                if (!heights.TryGetValue((cx, cz), out var tile)) return seaLevel;
+                int i = ix - cx * TILE_CELLS, k = iz - cz * TILE_CELLS;
+                float fx = gx - ix, fz = gz - iz;
+                var a = Mathf.Lerp(tile[k * SAMPLES + i], tile[k * SAMPLES + i + 1], fx);
+                var b = Mathf.Lerp(tile[(k + 1) * SAMPLES + i], tile[(k + 1) * SAMPLES + i + 1], fx);
+                return heightMin + Mathf.Lerp(a, b, fz) * scale;
+            }
+
+            var directions = new Vector2[DIRECTIONS];
+            for (var d = 0; d < DIRECTIONS; d++)
+            {
+                var angle = d * (2f * Mathf.PI / DIRECTIONS);
+                directions[d] = new Vector2(Mathf.Sin(angle), Mathf.Cos(angle));
+            }
+            const int TEXELS = TILE_CELLS * TILE_CELLS;
+            var bytes = new byte[HEADER_BYTES + 4 * TEXELS * 4];
+            Buffer.BlockCopy(new[] { HORIZON_MAGIC, VERSION, level, tx, ty }, 0, bytes, 0, HEADER_BYTES);
+            float originX = tx * tileMetres - 128f, originZ = ty * tileMetres - 128f;
+            Parallel.For(0, TILE_CELLS, k =>
+            {
+                for (var i = 0; i < TILE_CELLS; i++)
+                {
+                    float px = originX + (i + 0.5f) * cell, pz = originZ + (k + 0.5f) * cell;
+                    var eye = Height(px, pz) + HORIZON_EYE;
+                    for (var d = 0; d < DIRECTIONS; d++)
+                    {
+                        var best = 0f;   // tangent of the highest angle
+                        var distance = cell;
+                        while (distance <= reach)
+                        {
+                            var rise = Height(px + directions[d].x * distance, pz + directions[d].y * distance) - eye;
+                            best = Mathf.Max(best, rise / distance);
+                            distance += Mathf.Max(cell, distance * HORIZON_STEP_GROWTH);
+                        }
+                        var degrees = Mathf.Atan(best) * Mathf.Rad2Deg;
+                        bytes[HEADER_BYTES + ((d >> 2) * TEXELS + k * TILE_CELLS + i) * 4 + (d & 3)] =
+                            (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Sqrt(degrees / 90f) * 255f), 0, 255);
+                    }
+                }
+            });
+            File.WriteAllBytes(HorizonPath(level, tx, ty), bytes);
         }
 
         // Every paint material's mean albedo (linear), from the palette's albedo arrays at their smallest mip (the
@@ -629,6 +765,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var label = $"Far_{level}_{FloorDiv(x, REGION_TILES)}_{FloorDiv(y, REGION_TILES)}";
                     Add(FilePath(level, x, y), string.Format(TILE_ADDRESS, level, x, y), label);
                     Add(ColourPath(level, x, y), string.Format(COLOUR_ADDRESS, level, x, y), label);
+                    if (Array.IndexOf(HORIZON_LEVELS, level) >= 0) Add(HorizonPath(level, x, y), string.Format(HORIZON_ADDRESS, level, x, y), label);
                 }
             settings.SetDirty(AddressableAssetSettings.ModificationEvent.BatchModification, null, true, true);
             AssetDatabase.SaveAssets();

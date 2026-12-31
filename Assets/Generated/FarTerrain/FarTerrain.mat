@@ -25,6 +25,7 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
+    - _ColourScale: 0.9
     - _RockSlopeFull: 45
     - _RockSlopeStart: 32
     m_Colors:

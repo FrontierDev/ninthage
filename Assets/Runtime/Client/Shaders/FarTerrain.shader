@@ -6,7 +6,9 @@ Shader "Ninth Age/Far Terrain"
     // distance from _FarCamera, so every patch computes the same position and height for a shared point (no cracks).
     // Inside loaded chunks (_FarHole, _FarHoleMask) the ground sinks NA_FAR_HOLE_DROP metres under the real terrain.
     // The colour is the baked far colour (_FarColours, one BC1 texel per cell, sRGB), blended between levels like the
-    // normal. Lighting is the main light and ambient only; the atmospheric perspective pass adds haze from depth.
+    // normal. Lighting is the main light and ambient only; the main light is shadowed by the baked horizon (_FarHorizon:
+    // per cell, the horizon angle in 16 directions, levels 3 and 5), so mountains shade the ground behind them when the
+    // sun is low. The atmospheric perspective pass adds haze from depth.
     Properties
     {
         _ColourScale ("Colour brightness", Range(0.5, 2)) = 1
@@ -30,6 +32,9 @@ Shader "Ninth Age/Far Terrain"
     SAMPLER(sampler_FarHeights);
     TEXTURE2D_ARRAY(_FarColours);
     SAMPLER(sampler_FarColours);
+    TEXTURE2D_ARRAY(_FarHorizon);      // slices 4h..4h+3: horizon level h, directions 4s..4s+3 in RGBA, sqrt(degrees / 90)
+    SAMPLER(sampler_FarHorizon);
+    float4 _FarHorizonLevel[2];        // texel (0, 0) world x, z; 1 / cell; 1 when filled
     StructuredBuffer<float4> _FarPatches;
     float4 _FarLevel[NA_FAR_LEVELS];   // texel (0, 0) world x, z; 1 / cell; cell
     float4 _FarHeight;                 // height min, height range, sea level
@@ -137,6 +142,32 @@ Shader "Ninth Age/Far Terrain"
         return lerp(NAFarColourAt(input.positionWS.xz, l0), NAFarColourAt(input.positionWS.xz, l1), frac(lod)) * _ColourScale;
     }
 
+    #define NA_FAR_DIRECTIONS 16
+    #define NA_FAR_PENUMBRA_DEGREES 1.5
+
+    // How much of the sun reaches a place past the baked horizon (0 behind a mountain, 1 in the open).
+    half NAFarSunVisibility(float2 xz, float3 sunDirection)
+    {
+        float elevation = degrees(asin(clamp(sunDirection.y, -1.0, 1.0)));
+        float azimuth = atan2(sunDirection.x, sunDirection.z);
+        float a = (azimuth < 0.0 ? azimuth + 2.0 * PI : azimuth) / (2.0 * PI / NA_FAR_DIRECTIONS);
+        uint k0 = (uint)floor(a) % NA_FAR_DIRECTIONS;
+        uint k1 = (k0 + 1u) % NA_FAR_DIRECTIONS;
+        float t = frac(a);
+        float horizon = 0.0;
+        [unroll] for (uint h = 0u; h < 2u; h++)
+        {
+            float4 l = _FarHorizonLevel[h];
+            float2 uv = (xz - l.xy) * l.z / NA_FAR_TEXTURE;
+            if (l.w == 0.0 || any(uv < 0.0) || any(uv > 1.0)) continue;
+            float4 s0 = SAMPLE_TEXTURE2D_ARRAY_LOD(_FarHorizon, sampler_FarHorizon, uv, h * 4u + (k0 >> 2), 0);
+            float4 s1 = SAMPLE_TEXTURE2D_ARRAY_LOD(_FarHorizon, sampler_FarHorizon, uv, h * 4u + (k1 >> 2), 0);
+            float v = lerp(s0[k0 & 3u], s1[k1 & 3u], t);
+            horizon = max(horizon, v * v * 90.0);
+        }
+        return (half)smoothstep(-NA_FAR_PENUMBRA_DEGREES, NA_FAR_PENUMBRA_DEGREES, elevation - horizon);
+    }
+
     float3 NAFarNormal(NAFarVaryings input)
     {
         float lod = clamp(input.lod, 0.0, NA_FAR_LEVELS - 1.0);
@@ -169,7 +200,8 @@ Shader "Ninth Age/Far Terrain"
                 half3 albedo = NAFarColour(input);
 
                 Light sun = GetMainLight();
-                half3 light = sun.color * saturate(dot(n, sun.direction)) + SampleSH(n);
+                half visible = NAFarSunVisibility(input.positionWS.xz, sun.direction);
+                half3 light = sun.color * (saturate(dot(n, sun.direction)) * visible) + SampleSH(n);
                 return half4(albedo * light, 1.0);
             }
             ENDHLSL
