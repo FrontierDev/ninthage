@@ -67,11 +67,14 @@ namespace Game.Editor.WorldEditorV2.Data
     /// the region edge, and at the edge itself the mesh tucks TUCK metres inside the terrain, so the rock emerges from the
     /// ground along a ragged line instead of standing off it with a step; the skirt stays hidden inside the terrain. The 1 m mesh is also the
     /// collision mesh; with Fine, a separate 1 m collision mesh is built. Everything depends only on world position and the detailed field within REACH metres, so
-    /// neighbouring tiles agree at their shared edges.
+    /// neighbouring tiles agree at their shared edges when they were built from the same ground. They need not have been (an
+    /// export, an Apply of terrain edits and an Apply of roads each pass a slightly different field), and Unity simplifies each
+    /// tile's mesh on its own at a distance, so a tile never relies on its neighbour's mesh: it closes its own edge with a skirt,
+    /// and keeps the terrain along that edge.
     /// </summary>
     internal static class TerrainTileCliffs
     {
-        internal const int VERSION = 6;
+        internal const int VERSION = 7;
         internal const int REACH = 14;                  // metres of exact detailed heights needed around the tile: RING, the
                                                         // opening (2 OPEN_RADIUS), SLOPE_RADIUS and one for the slope, all used
         internal const string MESH_NAME = "Cliffs", COLLISION_NAME = "CliffCollision";
@@ -88,6 +91,10 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int SPAN = CELLS + 2 * RING;
         private const int HOLE_MARGIN = RING;           // cells of mesh kept between a cut-away cell and the edge of the covered
                                                         // region; RING is as far past the tile as the covered map reaches
+        private const int HOLE_EDGE = 3;                // cells along the tile's own edges that are never cut away: the neighbour's
+                                                        // mesh may meet this one a little apart, and the terrain then closes the gap
+        private const int MESH_LODS = 4;                // levels of detail Unity may make of the mesh (0 = the full mesh only). With
+                                                        // no limit it went down to about 64 indices for the whole tile
         private const float RELIEF_LEAST_METRES = 16f;  // the smallest ReliefSize used: its half-size shapes (8 m) still span two cells' drop
         private const float RELIEF_SMALL_SHARE = 0.3f;  // share of Relief taken by the half-size buttresses
         private const float RELIEF_FROM = 0.3f;         // the large buttress noise below this is a hollow (no push),
@@ -181,13 +188,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
             if (!any) return false;
 
-            // 2b. The terrain under the mesh is cut away, so that it is not drawn or shaded behind the rock: every covered
-            // cell at least HOLE_MARGIN cells inside the covered region. The mesh reaches that region's edge and drops a
-            // skirt there, so it still covers the opening, with metres to spare, where a distant LOD shrinks its border.
-            for (var ck = 0; ck < CELLS; ck++)
-                for (var cj = 0; cj < CELLS; cj++)
-                    solid[ck, cj] = !All(covered, SPAN, cj + RING, ck + RING, HOLE_MARGIN);
-
             // 3. Pushed positions on the 0.5 m vertex grid (one step past the tile for normals), computed once each.
             var settings = s;   // local functions cannot capture an in parameter
             var cache = new Vector3[(GRID + 2) * (GRID + 2)];
@@ -206,9 +206,93 @@ namespace Game.Editor.WorldEditorV2.Data
             // 4. The render mesh with normals and skirts; with Fine, also a 1 m collision mesh (otherwise collision stays
             // empty and the 1 m render mesh collides, its skirts hidden inside the terrain).
             Surface(mesh, covered, rendered, heightRange, originX, originZ, At, s.Fine ? 1 : SUB, true, caveCut);
-            MeshLodUtility.GenerateMeshLods(mesh, -1);
+            MeshLodUtility.GenerateMeshLods(mesh, MESH_LODS);
             if (s.Fine) Surface(collision, covered, rendered, heightRange, originX, originZ, At, SUB, false, caveCut);
+
+            // 5. The terrain under the mesh is cut away, so that it is not drawn or shaded behind the rock: every covered cell
+            // at least HOLE_MARGIN cells inside the covered region, that every level of detail of the mesh covers (a coarser
+            // level pulls the border in and can pinch a narrow crest away, and the sky showed through the hole there), and that
+            // is not within HOLE_EDGE cells of the tile's edge.
+            var under = Under(mesh);
+            for (var ck = 0; ck < CELLS; ck++)
+                for (var cj = 0; cj < CELLS; cj++)
+                {
+                    var inner = ck >= HOLE_EDGE && ck < CELLS - HOLE_EDGE && cj >= HOLE_EDGE && cj < CELLS - HOLE_EDGE;
+                    solid[ck, cj] = !(inner && under[ck * CELLS + cj] && All(covered, SPAN, cj + RING, ck + RING, HOLE_MARGIN));
+                }
             return true;
+        }
+
+        // Which tile cells every level of detail of the mesh covers seen from above, CELLS x CELLS (row = Z): all nine of a
+        // cell's points at 0.5 m lie inside one of the level's triangles. Reads the whole index buffer, which holds every level.
+        // When a level's range cannot be read, no cell counts as covered and the terrain stays whole, with a warning.
+        private static bool[] Under(Mesh mesh)
+        {
+            const int POINTS = 2 * CELLS + 1;
+            var under = new bool[CELLS * CELLS];
+            int[] indices;
+            int subStart, subCount, baseVertex;
+            using (var data = Mesh.AcquireReadOnlyMeshData(mesh))
+            {
+                var meshData = data[0];
+                if (meshData.indexFormat == IndexFormat.UInt32) indices = meshData.GetIndexData<int>().ToArray();
+                else
+                {
+                    var shorts = meshData.GetIndexData<ushort>();
+                    indices = new int[shorts.Length];
+                    for (var i = 0; i < indices.Length; i++) indices[i] = shorts[i];
+                }
+                var sub = meshData.GetSubMesh(0);
+                subStart = sub.indexStart;
+                subCount = sub.indexCount;
+                baseVertex = sub.baseVertex;
+            }
+            var ranges = new List<Vector2Int>();
+            foreach (var level in mesh.GetLods(0)) ranges.Add(new Vector2Int(subStart + (int)level.indexStart, (int)level.indexCount));
+            if (ranges.Count == 0) ranges.Add(new Vector2Int(subStart, subCount));
+
+            for (var i = 0; i < under.Length; i++) under[i] = true;
+            var vertices = mesh.vertices;
+            var inside = new bool[POINTS * POINTS];
+            foreach (var range in ranges)
+            {
+                if (range.x < 0 || range.x + range.y > indices.Length)
+                {
+                    Debug.LogWarning($"Cliff mesh: a level of detail lies outside the index buffer ({range.x} + {range.y} > {indices.Length}); the terrain under the mesh is left whole.");
+                    return new bool[CELLS * CELLS];
+                }
+                Array.Clear(inside, 0, inside.Length);
+                for (var t = range.x; t + 2 < range.x + range.y; t += 3)
+                    Mark(inside, POINTS, vertices[indices[t] + baseVertex], vertices[indices[t + 1] + baseVertex], vertices[indices[t + 2] + baseVertex]);
+                for (var ck = 0; ck < CELLS; ck++)
+                    for (var cj = 0; cj < CELLS; cj++)
+                    {
+                        var c = ck * CELLS + cj;
+                        for (var b = 0; b <= 2 && under[c]; b++)
+                            for (var a = 0; a <= 2 && under[c]; a++)
+                                under[c] = inside[(2 * ck + b) * POINTS + 2 * cj + a];
+                    }
+            }
+            return under;
+        }
+
+        // Sets every point of the 0.5 m grid (tile metres times two) that lies inside the triangle seen from above. Triangles
+        // seen edge-on from above set none.
+        private static void Mark(bool[] inside, int points, Vector3 a, Vector3 b, Vector3 c)
+        {
+            var area = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+            if (Mathf.Abs(area) < 1e-6f) return;
+            int j0 = Mathf.Max(0, Mathf.CeilToInt(2f * Mathf.Min(a.x, Mathf.Min(b.x, c.x)))), j1 = Mathf.Min(points - 1, Mathf.FloorToInt(2f * Mathf.Max(a.x, Mathf.Max(b.x, c.x))));
+            int k0 = Mathf.Max(0, Mathf.CeilToInt(2f * Mathf.Min(a.z, Mathf.Min(b.z, c.z)))), k1 = Mathf.Min(points - 1, Mathf.FloorToInt(2f * Mathf.Max(a.z, Mathf.Max(b.z, c.z))));
+            const float SLACK = -1e-4f;
+            for (var k = k0; k <= k1; k++)
+                for (var j = j0; j <= j1; j++)
+                {
+                    float px = 0.5f * j, pz = 0.5f * k;
+                    var w0 = ((b.x - px) * (c.z - pz) - (c.x - px) * (b.z - pz)) / area;   // share of a: the area of p, b, c
+                    var w1 = ((px - a.x) * (c.z - a.z) - (c.x - a.x) * (pz - a.z)) / area; // share of b: the area of a, p, c
+                    if (w0 >= SLACK && w1 >= SLACK && 1f - w0 - w1 >= SLACK) inside[k * points + j] = true;
+                }
         }
 
         // Fills mesh from every covered tile cell on the vertex grid every step (1 = 0.5 m, SUB = 1 m): positions pushed out
@@ -266,10 +350,13 @@ namespace Game.Editor.WorldEditorV2.Data
                     {
                         int hk = ck + RING, hj = cj + RING;
                         if (!covered[hk * SPAN + hj]) continue;
-                        if (!covered[hk * SPAN + hj - 1]) AddSkirt(vertices, normals, triangles, bases, index, size, cj * quads, ck * quads, 0, 1, quads, Vector3.left);
-                        if (!covered[hk * SPAN + hj + 1]) AddSkirt(vertices, normals, triangles, bases, index, size, (cj + 1) * quads, ck * quads, 0, 1, quads, Vector3.right);
-                        if (!covered[(hk - 1) * SPAN + hj]) AddSkirt(vertices, normals, triangles, bases, index, size, cj * quads, ck * quads, 1, 0, quads, Vector3.back);
-                        if (!covered[(hk + 1) * SPAN + hj]) AddSkirt(vertices, normals, triangles, bases, index, size, cj * quads, (ck + 1) * quads, 1, 0, quads, Vector3.forward);
+                        // Along the tile's own edge too, whatever this tile thinks is beyond it: where the neighbour's mesh
+                        // meets this one exactly the skirt is hidden inside the rock, and where it does not, the skirt closes
+                        // the gap down to the ground instead of leaving a slot through the face.
+                        if (cj == 0 || !covered[hk * SPAN + hj - 1]) AddSkirt(vertices, normals, triangles, bases, index, size, cj * quads, ck * quads, 0, 1, quads, Vector3.left);
+                        if (cj == CELLS - 1 || !covered[hk * SPAN + hj + 1]) AddSkirt(vertices, normals, triangles, bases, index, size, (cj + 1) * quads, ck * quads, 0, 1, quads, Vector3.right);
+                        if (ck == 0 || !covered[(hk - 1) * SPAN + hj]) AddSkirt(vertices, normals, triangles, bases, index, size, cj * quads, ck * quads, 1, 0, quads, Vector3.back);
+                        if (ck == CELLS - 1 || !covered[(hk + 1) * SPAN + hj]) AddSkirt(vertices, normals, triangles, bases, index, size, cj * quads, (ck + 1) * quads, 1, 0, quads, Vector3.forward);
                     }
 
             mesh.indexFormat = vertices.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;

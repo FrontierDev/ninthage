@@ -488,18 +488,24 @@ namespace Game.Editor.WorldEditorV2.Data
 
                 if (reshaped)
                 {
-                    const int E = TerrainTileDetail.MARGIN, SIDE = R + 2 * E;
-                    var own = after(x, z);
-                    var field = new float[SIDE * SIDE];
-                    for (var a = 0; a < SIDE; a++)
-                        for (var b = 0; b < SIDE; b++)
-                        {
-                            int v = a - E, u = b - E;
-                            int dz = v < 0 ? -1 : v >= R ? 1 : 0, dx = u < 0 ? -1 : u >= R ? 1 : 0;
-                            var source = dx == 0 && dz == 0 ? own : after(x + dx, z + dz);
-                            var height = source != null ? source[v - dz * CHUNK, u - dx * CHUNK] : own[Math.Clamp(v, 0, R - 1), Math.Clamp(u, 0, R - 1)];
-                            field[a * SIDE + b] = baseY + height * range;
-                        }
+                    // The field the export details the tile from, plus what roads and water did, so that this tile's cliffs meet
+                    // those of neighbours built by the export or by Apply. A tile with no Source map falls back to its heights.
+                    var field = TerrainTileReapply.PassField(x, z);
+                    if (field == null)
+                    {
+                        const int E = TerrainTileDetail.MARGIN, SIDE = R + 2 * E;
+                        var own = after(x, z);
+                        field = new float[SIDE * SIDE];
+                        for (var a = 0; a < SIDE; a++)
+                            for (var b = 0; b < SIDE; b++)
+                            {
+                                int v = a - E, u = b - E;
+                                int dz = v < 0 ? -1 : v >= R ? 1 : 0, dx = u < 0 ? -1 : u >= R ? 1 : 0;
+                                var source = dx == 0 && dz == 0 ? own : after(x + dx, z + dz);
+                                var height = source != null ? source[v - dz * CHUNK, u - dx * CHUNK] : own[Math.Clamp(v, 0, R - 1), Math.Clamp(u, 0, R - 1)];
+                                field[a * SIDE + b] = baseY + height * range;
+                            }
+                    }
                     TerrainTileReapply.Refresh(terrain, x, z, field, mask, cliffs, tables, bodies);
                 }
 

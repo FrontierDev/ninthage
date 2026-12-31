@@ -686,16 +686,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     var u = b - E;
                     var ox = FloorDiv(u, CHUNK_METRES);
+                    // A tile with no stored field (never exported, from another EDEN generation, or exported for the first time in
+                    // this run) keeps the field computed here, which is the one its own export details. Repeating this tile's edge
+                    // there instead gave its neighbour different ground along their shared edge.
                     var stored = StoredField(x + ox, y + oz);
-                    int lu = u - ox * CHUNK_METRES, lv = v - oz * CHUNK_METRES;
-                    if (stored == null)
-                    {
-                        // Beyond the exported tiles: this tile's nearest sample, the way Apply reads its own margin.
-                        stored = StoredField(x, y);
-                        lu = Math.Clamp(u, 0, R - 1);
-                        lv = Math.Clamp(v, 0, R - 1);
-                    }
-                    if (stored != null) field[a * side + b] = stored[lv * R + lu];
+                    if (stored != null) field[a * side + b] = stored[(v - oz * CHUNK_METRES) * R + (u - ox * CHUNK_METRES)];
                 }
             }
         }

@@ -35,7 +35,9 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float INFLUENCE = 40f;                                      // metres: the detail pass changes heights this far from an edit
         private const float FEATHER = 8f;                                         // metres over which the new heights fade back to the old
         private const int EDIT_SMOOTH = 8;                                        // metres: box radius an edit is smoothed over before it joins the smooth field
-        private const float DERIVED_REACH = INFLUENCE + TerrainTileForm.REACH;    // metres: form map, meshes and paint follow heights this far
+        private const float DERIVED_REACH = INFLUENCE + TerrainTileForm.REACH;    // metres: form map and paint follow heights this far
+        private const float DETAIL_REACH = 52f;                                   // metres: how far one smooth sample moves the detail pass's result
+        private const float MESH_REACH = DETAIL_REACH + EDIT_SMOOTH + TerrainTileCliffs.REACH;   // metres: cliff meshes follow an edit this far (74)
         private const float RESET_FADE = 24f;                                     // metres over which a neighbour's edits fade out towards a tile that was rolled back
         private const float FAR = 1e6f;
         private const float DIAGONAL = 1.4142135f;
@@ -324,7 +326,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     var mask = everything;
                     if (tile.MarginOnly) continue;
                     if (!targets.Contains(tile) && !NearDirty(tiles, tile, out mask)) continue;
-                    Refresh(tile.Terrain, tile.X, tile.Y, CurrentField(tiles, tile), mask, cliffs, tables,
+                    Refresh(tile.Terrain, tile.X, tile.Y, PassField(tile.X, tile.Y) ?? CurrentField(tiles, tile), mask, cliffs, tables,
                         TerrainTileRoadApply.BodiesNear(water, new Vector2Int(tile.X, tile.Y)));
                     touched.Add((tile, mask));
                 }
@@ -458,8 +460,78 @@ namespace Game.Editor.WorldEditorV2.Data
             EditorUtility.DisplayDialog("Roll Back Terrain Edits", message, "OK");
         }
 
+        /// <summary>
+        /// The field a pass rebuilds tile (x, z)'s form map and cliff meshes from (side SIDE, world metres), or null when the tile
+        /// has no Source map. It is the field the export details the tile from (each tile's stored smooth field, detailed, with
+        /// cave mouths laid) plus whatever roads and water have since done to each tile's ground. Two tiles built this way hold
+        /// the same values where their fields overlap, whichever pass built them, so their cliff meshes and form maps meet at the
+        /// shared edge. Reads every tile from its TerrainData asset, so Source maps must be final before it is called.
+        /// </summary>
+        internal static float[] PassField(int x, int z)
+        {
+            var owners = new Dictionary<(int, int), (float[] Smooth, float[,] Change)>();
+            (float[] Smooth, float[,] Change) Owner(int ox, int oz)
+            {
+                if (owners.TryGetValue((ox, oz), out var found)) return found;
+                (float[] Smooth, float[,] Change) result = (null, null);
+                var data = AssetDatabase.LoadAssetAtPath<TerrainData>(TerrainChunkExport.DataPath(x + ox, z + oz));
+                Texture2D source = null;
+                if (data != null && data.heightmapResolution == R)
+                    foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(AssetDatabase.GetAssetPath(data)))
+                        if (asset is Texture2D texture && texture.name == TerrainChunkExport.SOURCE_NAME) source = texture;
+                if (source != null && source.width == R && source.height == R)
+                {
+                    var pixels = source.GetPixelData<float>(0);
+                    var smooth = new float[R * R];
+                    for (var i = 0; i < smooth.Length; i++) smooth[i] = pixels[i * 2];
+                    // What roads and water did: the heights now less the bare ground under them, in metres.
+                    var change = data.GetHeights(0, 0, R, R);
+                    var ground = TerrainTileRoad.Ground(data);
+                    var range = data.size.y;
+                    for (var k = 0; k < R; k++)
+                        for (var j = 0; j < R; j++) change[k, j] = (change[k, j] - ground[k, j]) * range;
+                    result = (smooth, change);
+                }
+                owners[(ox, oz)] = result;
+                return result;
+            }
+
+            var own = Owner(0, 0);
+            if (own.Smooth == null) return null;
+            var field = new float[SIDE * SIDE];
+            var changes = new float[SIDE * SIDE];
+            for (var a = 0; a < SIDE; a++)
+            {
+                var v = a - E;
+                var oz = FloorDiv(v, CHUNK);
+                for (var b = 0; b < SIDE; b++)
+                {
+                    var u = b - E;
+                    var ox = FloorDiv(u, CHUNK);
+                    var owner = Owner(ox, oz);
+                    int lu = u - ox * CHUNK, lv = v - oz * CHUNK;
+                    if (owner.Smooth == null)
+                    {
+                        // Beyond the exported tiles: this tile's nearest sample, as Apply reads it there.
+                        owner = own;
+                        lu = Math.Clamp(u, 0, R - 1);
+                        lv = Math.Clamp(v, 0, R - 1);
+                    }
+                    field[a * SIDE + b] = owner.Smooth[lv * R + lu];
+                    changes[a * SIDE + b] = owner.Change[lv, lu];
+                }
+            }
+
+            var detail = TerrainDetailSettings.Load();
+            int originX = x * CHUNK - CHUNK / 2 - E, originZ = z * CHUNK - CHUNK / 2 - E;
+            var detailed = detail.Enabled ? TerrainTileDetail.Apply(field, SIDE, originX, originZ, detail) : field;
+            CaveGround.Lay(detailed, SIDE, originX, originZ);   // cave mouths, laid on the land after its detail, as the export does
+            for (var i = 0; i < detailed.Length; i++) detailed[i] += changes[i];
+            return detailed;
+        }
+
         // The tile's detailed field (side SIDE, world metres) taken straight from the heights the tiles hold, with no detail pass;
-        // beyond the loaded tiles it repeats this tile's nearest sample.
+        // beyond the loaded tiles it repeats this tile's nearest sample. Only for tiles PassField cannot build.
         private static float[] CurrentField(Dictionary<(int, int), Tile> tiles, Tile tile)
         {
             var field = new float[SIDE * SIDE];
@@ -530,6 +602,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (tile.MarginOnly)
             {
                 Array.Clear(tile.Dirty, 0, tile.Dirty.Length);
+                Array.Clear(tile.Edit, 0, tile.Edit.Length);   // not in its Source map, so not in the field the export would build
                 tile.AnyDirty = false;
             }
             tiles[(tile.X, tile.Y)] = tile;
@@ -567,7 +640,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // Re-runs the detail pass for one tile over the 3 x 3 tiles around it and writes what changed. Returns false when no edit
-        // is within DERIVED_REACH metres of the tile. paintMask (R x R, row = Z) marks the samples Auto-Paint must repaint.
+        // is within MESH_REACH metres of the tile. paintMask (R x R, row = Z) marks the samples Auto-Paint must repaint.
         private static bool Rewrite(Dictionary<(int, int), Tile> tiles, Tile tile, in TerrainDetailSettings detail,
             in CliffMeshSettings cliffs, TerrainPaintTables tables, WaterDocument water, out bool[] paintMask)
         {
@@ -615,7 +688,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var nearest = FAR;
             for (var k = 0; k < R; k++)
                 for (var j = 0; j < R; j++) nearest = Math.Min(nearest, distance[(k + E) * SIDE + j + E]);
-            if (nearest >= DERIVED_REACH) return false;
+            if (nearest >= MESH_REACH) return false;
 
             int originX = tile.X * CHUNK - CHUNK / 2 - E, originZ = tile.Y * CHUNK - CHUNK / 2 - E;
             var detailed = detail.Enabled ? TerrainTileDetail.Apply(smooth, SIDE, originX, originZ, detail) : (float[])smooth.Clone();
@@ -656,7 +729,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 EditorUtility.SetDirty(tile.Source);
             }
 
-            Refresh(tile.Terrain, tile.X, tile.Y, field, paintMask, cliffs, tables,
+            // The form map and cliffs come from detailed, not field: detailed is exactly what the export builds from these Source
+            // maps, so every tile, whichever pass built it last, has the same ground along a shared edge. field blends into
+            // heights read back from the terrain, which differ from it by rounding, by the feather and by older detail.
+            Refresh(tile.Terrain, tile.X, tile.Y, detailed, paintMask, cliffs, tables,
                 TerrainTileRoadApply.BodiesNear(water, new Vector2Int(tile.X, tile.Y)));
             return true;
         }
