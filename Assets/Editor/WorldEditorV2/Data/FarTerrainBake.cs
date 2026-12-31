@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
+using Unity.Collections;
 using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
@@ -68,6 +69,13 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float FORM_CAVITY_DARK = 0.70f, FORM_EDGE_LIGHT = 0.12f, FORM_GULLY_DARK = 0.80f, FORM_SPUR_LIGHT = 0.08f;
         private static readonly Vector3 SEA_COLOUR = new Vector3(0.020f, 0.045f, 0.060f);       // linear; where there is no chunk
         private static readonly Vector3 UNPAINTED_COLOUR = new Vector3(0.11f, 0.14f, 0.06f);    // linear; a chunk with no Control map
+        // Cliff rock (CliffArray.shader): under the cliff mesh, ground steeper than NA_CLIFF_ROCK_NONE_COS wears the local
+        // Rock face material instead of the painted ground beneath the mesh, all of it at NA_CLIFF_ROCK_FULL_COS.
+        private const string COLOUR_RULES = "cliff rock 1";   // changes every colour tile's key when the colour rules change
+        private const float CLIFF_ROCK_FULL_COS = 0.55f, CLIFF_ROCK_NONE_COS = 0.8f;
+        private const float CLIFF_ROCK_TONE = 0.92f;          // the rock path's mean mottling and self-shadow (RockSurface.hlsl)
+        private const string IDS_MAP_NAME = "IDs";            // TerrainChunkExport's per-tile id map: RGBAFloat, side 33
+        private const int IDS_SIDE = 33, IDS_MARGIN_METRES = 128;
 
         [Serializable]
         private sealed class Entry
@@ -88,6 +96,8 @@ namespace Game.Editor.WorldEditorV2.Data
         private static readonly Dictionary<(int, int, int), ushort[]> _tiles = new Dictionary<(int, int, int), ushort[]>();
         private static readonly Dictionary<(int, int, int), Vector3[]> _colours = new Dictionary<(int, int, int), Vector3[]>();
         private static readonly Dictionary<(int, int), Vector3[]> _paints = new Dictionary<(int, int), Vector3[]>();
+        private static float _heightMin, _heightRange = 1f;
+        private static uint[] _rockTable;
         private static Vector3[] _materialColours = Array.Empty<Vector3>();
 
         private sealed class ColourImport : AssetPostprocessor
@@ -142,7 +152,11 @@ namespace Game.Editor.WorldEditorV2.Data
             var seaLevel = TerrainChunkExport.ReadSeaLevel();
             if (float.IsNaN(seaLevel)) seaLevel = heightMin;
             var sea = Quantise(seaLevel, heightMin, heightRange);
-            var paletteKey = ReadMaterialColours();
+            var paletteKey = ReadMaterialColours() + "/" + COLOUR_RULES;
+            _heightMin = heightMin;
+            _heightRange = heightRange;
+            var tables = AssetDatabase.LoadAssetAtPath<TerrainPaintTables>(TerrainChunkExport.TABLES_PATH);
+            _rockTable = tables != null ? tables.RockTable : null;
 
             // Level 0 tiles hold an exported chunk; each level above holds the parents of the level below.
             var levels = new List<(int, int)>[LEVELS];
@@ -548,6 +562,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(TerrainChunkExport.DataPath(x, y)))
                     if (asset is Texture2D texture && texture.name == TerrainChunkExport.FORM_NAME) form = texture;
                 var formTexels = form != null && form.isReadable && form.width == R ? form.GetPixels32() : null;
+                var rock = CliffRock(data, TerrainChunkExport.DataPath(x, y), out var rockColours);
                 if (TerrainTileMaps.TryGetControl(data, out var control, out var weights) && control.isReadable && weights.isReadable
                     && control.width == R && weights.width == R)
                 {
@@ -569,6 +584,7 @@ namespace Game.Editor.WorldEditorV2.Data
                             }
                             colour = total > 0f ? colour / total : UNPAINTED_COLOUR;
                             if (formTexels != null) colour *= FormShade(formTexels[t]);
+                            if (rock != null && rock[v * S + u] > 0f) colour = Vector3.Lerp(colour, rockColours[v * S + u], rock[v * S + u]);
                             colours[v * S + u] = colour;
                         }
                 }
@@ -577,6 +593,95 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             _paints[(x, y)] = colours;
             return colours;
+        }
+
+        // How much of each 1 m cell of a chunk the cliff shader draws as rock (0..1, row = Z), and that rock's colour, or null
+        // when the chunk has no cliff mesh. A cell counts as under the mesh when a triangle's plan overlaps it: the mesh is cut
+        // at 1 m, so its triangles are about a cell wide. How much is rock follows the ground's slope there, as in the shader.
+        private static float[] CliffRock(TerrainData data, string dataPath, out Vector3[] colours)
+        {
+            colours = null;
+            Mesh mesh = null;
+            Texture2D ids = null;
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(dataPath))
+            {
+                if (asset is Mesh found && found.name == TerrainTileCliffs.MESH_NAME) mesh = found;
+                else if (asset is Texture2D texture && texture.name == IDS_MAP_NAME) ids = texture;
+            }
+            if (mesh == null || mesh.vertexCount == 0 || ids == null || !ids.isReadable || ids.width != IDS_SIDE || _rockTable == null
+                || _materialColours.Length == 0) return null;
+
+            const int S = TerrainChunkExport.CHUNK_METRES;
+            var covered = new bool[S * S];
+            var any = false;
+            using (var meshes = Mesh.AcquireReadOnlyMeshData(mesh))
+            {
+                var meshData = meshes[0];
+                var vertices = new NativeArray<Vector3>(meshData.vertexCount, Allocator.Temp);
+                meshData.GetVertices(vertices);
+                for (var sub = 0; sub < meshData.subMeshCount; sub++)
+                {
+                    var indices = new NativeArray<int>(meshData.GetSubMesh(sub).indexCount, Allocator.Temp);
+                    meshData.GetIndices(indices, sub);
+                    for (var t = 0; t + 2 < indices.Length; t += 3)
+                    {
+                        Vector3 a = vertices[indices[t]], b = vertices[indices[t + 1]], c = vertices[indices[t + 2]];
+                        int u0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, Mathf.Min(b.x, c.x))));
+                        int u1 = Mathf.Min(S - 1, Mathf.FloorToInt(Mathf.Max(a.x, Mathf.Max(b.x, c.x))));
+                        int v0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.z, Mathf.Min(b.z, c.z))));
+                        int v1 = Mathf.Min(S - 1, Mathf.FloorToInt(Mathf.Max(a.z, Mathf.Max(b.z, c.z))));
+                        for (var v = v0; v <= v1; v++)
+                            for (var u = u0; u <= u1; u++)
+                            {
+                                covered[v * S + u] = true;
+                                any = true;
+                            }
+                    }
+                    indices.Dispose();
+                }
+                vertices.Dispose();
+            }
+            if (!any) return null;
+
+            var idTexels = ids.GetPixels();
+            var shares = new float[S * S];
+            colours = new Vector3[S * S];
+            for (var v = 0; v < S; v++)
+                for (var u = 0; u < S; u++)
+                {
+                    var i = v * S + u;
+                    if (!covered[i]) continue;
+                    float nu = (u + 0.5f) / S, nv = (v + 0.5f) / S;
+                    var up = Mathf.Cos(data.GetSteepness(nu, nv) * Mathf.Deg2Rad);
+                    var share = 1f - Smooth(CLIFF_ROCK_FULL_COS, CLIFF_ROCK_NONE_COS, up);
+                    if (share <= 0f) continue;
+                    // The id map starts IDS_MARGIN_METRES before the chunk's corner, one texel every ID_SPACING metres.
+                    int ix = Mathf.Clamp(Mathf.RoundToInt((u + 0.5f + IDS_MARGIN_METRES) / TerrainRuleBake.ID_SPACING), 0, IDS_SIDE - 1);
+                    int iz = Mathf.Clamp(Mathf.RoundToInt((v + 0.5f + IDS_MARGIN_METRES) / TerrainRuleBake.ID_SPACING), 0, IDS_SIDE - 1);
+                    var id = StoneMaterial(idTexels[iz * IDS_SIDE + ix], _heightMin + data.GetInterpolatedHeight(nu, nv) / data.size.y * _heightRange);
+                    if (id < 0 || id >= _materialColours.Length) continue;
+                    shares[i] = share;
+                    colours[i] = _materialColours[id] * CLIFF_ROCK_TONE;
+                }
+            return shares;
+        }
+
+        // The palette id of the Rock face material at a place (NARuleStoneMaterial in TerrainRules.hlsl), or -1. texel is the
+        // id map's: G rock below the boundary, B rock above it, A the boundary height * 10 + 10000 (0 when there is none).
+        private static int StoneMaterial(Color texel, float height)
+        {
+            var boundary = texel.a / 10f - 1000f;
+            var entry = texel.a != 0f && height >= boundary ? Mathf.RoundToInt(texel.b) : Mathf.RoundToInt(texel.g);
+            var row = entry * TerrainRuleBake.ROCK_STRIDE;
+            if (row < 0 || row + TerrainRuleBake.ROCK_STRIDE > _rockTable.Length) return -1;
+            var word = _rockTable[row] != 0 ? _rockTable[row] : _rockTable[row + TerrainRuleBake.ROCK_STRIDE / 2];
+            return word == 0 ? -1 : (int)(word & 0xFFu);
+        }
+
+        private static float Smooth(float from, float to, float value)
+        {
+            var t = Mathf.Clamp01((value - from) / (to - from));
+            return t * t * (3f - 2f * t);
         }
 
         private static float FormShade(Color32 form)
