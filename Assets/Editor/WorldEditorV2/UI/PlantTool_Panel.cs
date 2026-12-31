@@ -9,18 +9,18 @@ using UnityEngine.UIElements;
 
 namespace Game.Editor.WorldEditorV2.UI
 {
-    // The Plants tab's panel: the areas near the view, the settings of the selected one, and Apply.
+    // The Wilderness tab's panel: the brush, the areas near the view, the settings of the selected one, and Bake.
     internal sealed partial class PlantTool
     {
         private const float LIST_NEAR = 1500f;   // areas listed within this of the view's pivot, while nothing is searched for
-        private const string SUGGESTED = "  (suggested)";
         private static readonly Color CLEAR_COLOUR = new(0.85f, 0.35f, 0.3f);
+        private static readonly Color WILD_COLOUR = new(0.35f, 0.75f, 0.4f);
 
         private Label _state;
         private ToolbarSearchField _search;
         private ScrollView _list;
         private VisualElement _details;
-        private Button _drawFill, _drawClear, _brush, _apply, _rebuild, _remove;
+        private Button _brush, _apply, _rebuild, _remove;
         private VisualElement _brushRow;
 
         internal override VisualElement Build()
@@ -30,17 +30,13 @@ namespace Game.Editor.WorldEditorV2.UI
             LocalTerrainUI.Pad(root.style, 8f, 8f);
 
             var header = LocalTerrainUI.Row();
-            header.Add(LocalTerrainUI.Heading("Plants"));
+            header.Add(LocalTerrainUI.Heading("Wilderness"));
             header.Add(LocalTerrainUI.Spring());
-            _drawFill = LocalTerrainUI.Button("Draw area", "Click corners on the ground, then press Enter. The area is filled with a placement preset from the Tree Studio.", () => StartDrawing(PlantAreaMode.Fill));
-            _drawClear = LocalTerrainUI.Button("Draw clearing", "An area that keeps the areas below it out: a glade, a camp, a path through a wood.", () => StartDrawing(PlantAreaMode.Clear));
-            _brush = LocalTerrainUI.Button("Brush", "Drag on the ground to paint the selected area larger, or a new area when none is selected. Hold Shift to rub out. Esc stops.", () =>
+            _brush = LocalTerrainUI.MainButton("Brush", "Drag on the ground to paint the selected area larger, or a new area when none is selected. Hold Shift to rub out. Esc stops.", () =>
             {
                 if (_brushing) StopBrushing();
                 else StartBrushing();
             });
-            header.Add(_drawFill);
-            header.Add(_drawClear);
             header.Add(_brush);
             root.Add(header);
             _brushRow = new VisualElement();
@@ -56,7 +52,7 @@ namespace Game.Editor.WorldEditorV2.UI
             root.Add(_state);
 
             var options = LocalTerrainUI.Row(true);
-            var dots = new Toggle("Planned spots") { value = _showDots, tooltip = "Shows where the selected area places things, near the view, before you apply." };
+            var dots = new Toggle("Planned spots") { value = _showDots, tooltip = "Shows where the selected area places things, near the view, before you bake." };
             dots.RegisterValueChangedCallback(changed =>
             {
                 _showDots = changed.newValue;
@@ -88,11 +84,11 @@ namespace Game.Editor.WorldEditorV2.UI
             var card = LocalTerrainUI.Card();
             card.style.marginTop = 6f;
             var buttons = LocalTerrainUI.Row(true);
-            _apply = LocalTerrainUI.MainButton("Apply", "Saves, then builds the tiles that changed areas reach. Apply again after roads, water or the ground change.", () => Apply(false));
-            _rebuild = LocalTerrainUI.Button("Rebuild all", "Builds every tile any area reaches.", () => Apply(false, true));
-            _remove = LocalTerrainUI.Button("Remove all", "Takes every plant off the tiles. The areas are kept.", () =>
+            _apply = LocalTerrainUI.MainButton("Bake", "Saves, then builds the tiles whose areas, or the sub-zones and mixes under them, changed. Uses the zones as saved in the Gameplay Editor. Bake again after roads, water or the ground change.", () => Apply(false));
+            _rebuild = LocalTerrainUI.Button("Rebake all", "Builds every tile any area reaches.", () => Apply(false, true));
+            _remove = LocalTerrainUI.Button("Remove all", "Takes every baked plant off the tiles. The areas are kept.", () =>
             {
-                if (EditorUtility.DisplayDialog("Plants", "Take every placed plant off the tiles? The areas are kept.", "Remove", "Cancel")) Apply(true);
+                if (EditorUtility.DisplayDialog("Wilderness", "Take every baked plant off the tiles? The areas are kept.", "Remove", "Cancel")) Apply(true);
             });
             buttons.Add(_apply);
             buttons.Add(_rebuild);
@@ -107,23 +103,20 @@ namespace Game.Editor.WorldEditorV2.UI
         private void Sync(bool details)
         {
             if (_list == null) return;
-            var hint = _drawing ? "Click corners on the ground. Backspace takes the last away, Enter finishes, Esc cancels."
-                : _brushing ? (Selected != null ? $"Drag to paint {Selected.Name} larger, Shift-drag to rub it out. A piece cut off from the rest is dropped. Esc stops." : "Drag to paint a new area. Esc stops.")
+            var hint = _brushing ? (Selected != null ? $"Drag to paint {Selected.Name} larger, Shift-drag to rub it out. A piece cut off from the rest is dropped. Esc stops. For a new area, stop the brush and click empty ground first." : "Drag to paint a new area. Esc stops.")
                 : null;
             _state.text = _error ?? hint ?? _status
-                ?? (_document == null ? "No plant areas are open."
-                    : _ground == null ? "Export terrain tiles to draw areas on them."
-                    : _presets.Count == 0 ? $"{_document.Areas.Count} areas. Make a placement preset in the Tree Studio to fill them."
-                    : $"{_document.Areas.Count} areas · {_presets.Count} presets");
-            var ready = _document != null && !_drawing && !_running;
-            _drawFill.SetEnabled(ready);
-            _drawClear.SetEnabled(ready);
-            _brush.SetEnabled(_document != null && !_drawing && !_running);
+                ?? (_document == null ? "No wilderness areas are open."
+                    : _ground == null ? "Export terrain tiles to paint wilderness on them."
+                    : _document.Areas.Count == 0 ? "Press Brush and paint where wilderness grows. What grows is set per sub-zone in the Gameplay Editor's Zones tab."
+                    : $"{_document.Areas.Count} areas");
+            var ready = _document != null && !_running;
+            _brush.SetEnabled(ready);
             _brush.text = _brushing ? "Stop brush" : "Brush";
             LocalTerrainUI.Show(_brushRow, _brushing);
             _apply.SetEnabled(ready);
             _rebuild.SetEnabled(ready);
-            _remove.SetEnabled(!_drawing && !_running && _applied != null);
+            _remove.SetEnabled(!_running && _applied != null);
             RefreshList();
             if (details) RefreshDetails();
         }
@@ -163,21 +156,16 @@ namespace Game.Editor.WorldEditorV2.UI
             }
         }
 
-        private string Note(PlantArea area)
-        {
-            var what = area.Mode == PlantAreaMode.Clear ? "Clearing" : PresetOf(area.Preset)?.name ?? "No preset";
-            return _applied != null && _applied.Contains(area.ID) ? what : $"{what} · not applied";
-        }
+        private string Note(PlantArea area) => _applied != null && _applied.Contains(area.ID) ? "" : "not baked";
 
-        private Color AreaColour(PlantArea area) =>
-            area.Mode == PlantAreaMode.Clear ? CLEAR_COLOUR : PresetOf(area.Preset)?.Swatch ?? Color.grey;
+        private static Color AreaColour(PlantArea area) => WILD_COLOUR;
 
         private void RefreshDetails()
         {
             if (_details == null) return;
             _details.Clear();
             var area = Selected;
-            if (area == null || _drawing) return;
+            if (area == null) return;
 
             var name = new TextField("Name") { isDelayed = true, maxLength = PlantDocument.MAX_NAME_LENGTH };
             LocalTerrainUI.Name(name.labelElement);
@@ -189,139 +177,88 @@ namespace Game.Editor.WorldEditorV2.UI
             });
             _details.Add(name);
 
-            var biomes = BiomesOf(area);
-            if (area.Mode == PlantAreaMode.Fill)
-            {
-                AddPresetChoice(area);
-                var look = LocalTerrainUI.Section("Fill");
-                LocalTerrainUI.Slider(look, "Density", "Times the preset's numbers a hectare.", PlantDocument.MIN_DENSITY, PlantDocument.MAX_DENSITY, 1f,
-                    () => area.Density, value =>
-                    {
-                        area.Density = value;
-                        Changed(false);
-                    });
-                LocalTerrainUI.Slider(look, "Feather", "Metres inside the edge over which fewer and fewer stand, so the area has no hard line.", 0f, PlantDocument.MAX_FEATHER, PlantDocument.USUAL_FEATHER,
-                    () => area.Feather, value =>
-                    {
-                        area.Feather = value;
-                        Changed(false);
-                    });
-                var seed = LocalTerrainUI.Row();
-                seed.Add(LocalTerrainUI.Muted($"Layout {area.Seed}"));
-                seed.Add(LocalTerrainUI.Spring());
-                seed.Add(LocalTerrainUI.Button("Another layout", "Same preset and settings, everything in other places.", () =>
+            var look = LocalTerrainUI.Section("Growth");
+            LocalTerrainUI.Slider(look, "Density", "Times the numbers a hectare of the sub-zones' mixes.", PlantDocument.MIN_DENSITY, PlantDocument.MAX_DENSITY, 1f,
+                () => area.Density, value =>
                 {
-                    area.Seed = (int)(new TreeRng(area.Seed).Next() % 1000000u) + 1;
-                    Changed();
-                }));
-                look.Add(seed);
-                _details.Add(look);
-            }
-            else _details.Add(LocalTerrainUI.Muted("A clearing: nothing of the areas below it is placed inside it."));
-
-            AddSubzoneChoice(area);
-
-            var facts = LocalTerrainUI.Section("Facts");
-            var hectares = area.Area() / 10000f;
-            LocalTerrainUI.Fact(facts, "Size", "Inside the outline.", () => $"{hectares:N1} ha, {area.Outline.Count} corners");
-            if (area.Mode == PlantAreaMode.Fill && PresetOf(area.Preset) is { } preset)
+                    area.Density = value;
+                    Changed(false);
+                });
+            LocalTerrainUI.Slider(look, "Feather", "Metres inside the edge over which fewer and fewer stand, so the area has no hard line.", 0f, PlantDocument.MAX_FEATHER, PlantDocument.USUAL_FEATHER,
+                () => area.Feather, value =>
+                {
+                    area.Feather = value;
+                    Changed(false);
+                });
+            var seed = LocalTerrainUI.Row();
+            seed.Add(LocalTerrainUI.Muted($"Layout {area.Seed}"));
+            seed.Add(LocalTerrainUI.Spring());
+            seed.Add(LocalTerrainUI.Button("Another layout", "Same mixes and settings, everything in other places.", () =>
             {
+                area.Seed = (int)(new TreeRng(area.Seed).Next() % 1000000u) + 1;
+                Changed();
+            }));
+            look.Add(seed);
+            _details.Add(look);
+
+            // What grows here: the sub-zones under the area and their mixes, which are edited in the Gameplay Editor.
+            var grows = LocalTerrainUI.Section("What grows here");
+            var under = SubzonesOf(area);
+            var hectares = area.Area() / 10000f;
+            var things = 0f;
+            foreach (var (zone, subzone, share) in under)
+            {
+                var row = LocalTerrainUI.Row();
+                if (subzone == null)
+                {
+                    row.Add(LocalTerrainUI.Muted($"{share:P0} in no sub-zone: nothing grows there."));
+                    grows.Add(row);
+                    continue;
+                }
+                var mix = _mixes.Get(subzone);
                 var each = 0f;
-                foreach (var item in preset.Items) each += item.PerHectare;
-                LocalTerrainUI.Fact(facts, "About", "Before slopes, water, roads and the areas above it take their share.", () => $"{each * area.Density * hectares:N0} things");
+                if (mix != null)
+                    foreach (var item in mix.Items) each += item.PerHectare;
+                things += each * area.Density * hectares * share;
+                row.Add(new Label($"{zone.Name} › {subzone.Name}") { style = { flexGrow = 1f } });
+                var note = LocalTerrainUI.Muted(mix == null ? $"{share:P0} · no mix: nothing grows" : $"{share:P0} · {mix.Items.Count} things");
+                if (mix == null) note.style.color = LocalTerrainUI.WarningColour;
+                row.Add(note);
+                grows.Add(row);
             }
+            if (_layout == null) grows.Add(LocalTerrainUI.Muted("The zones could not be read."));
+            grows.Add(LocalTerrainUI.Muted("Set what grows in each sub-zone in the Gameplay Editor's Zones tab, and save there."));
+            _details.Add(grows);
+
+            var biomes = BiomesOf(area);
+            var facts = LocalTerrainUI.Section("Facts");
+            LocalTerrainUI.Fact(facts, "Size", "Inside the outline.", () => $"{hectares:N1} ha, {area.Outline.Count} corners");
+            LocalTerrainUI.Fact(facts, "About", "Before slopes, water, roads and the areas above it take their share.", () => $"{things:N0} things");
             LocalTerrainUI.Fact(facts, "Biomes", "Under the area, in the World Editor's environmental data, the most common first.", () => biomes.Count > 0 ? string.Join(", ", biomes) : "Unknown");
-            LocalTerrainUI.Fact(facts, "Hand edits", "Things deleted or moved, and prefabs added, under the area's object in the tile scenes. Apply keeps them.",
+            LocalTerrainUI.Fact(facts, "Hand edits", "Things deleted or moved, and prefabs added, under the area's object in the tile scenes. Bake keeps them.",
                 () => area.Edited ? $"{area.Removed.Count:N0} taken out, {area.Placed.Count:N0} placed by hand" : "None");
             _details.Add(facts);
             if (area.Edited)
             {
                 var forget = LocalTerrainUI.Row(true);
                 forget.Add(LocalTerrainUI.Spring());
-                forget.Add(LocalTerrainUI.Button("Forget hand edits", "The next Apply builds the area's tiles as the area alone places them.", () => ForgetEdits(area)));
+                forget.Add(LocalTerrainUI.Button("Forget hand edits", "The next Bake builds the area's tiles as the area alone places them.", () => ForgetEdits(area)));
                 _details.Add(forget);
             }
 
-            var row = LocalTerrainUI.Row(true);
-            row.style.marginTop = 4f;
-            row.Add(LocalTerrainUI.Button("Up", "On top of the area above it, where they overlap.", () => Move(area, 1)));
-            row.Add(LocalTerrainUI.Button("Down", "Under the area below it.", () => Move(area, -1)));
-            row.Add(LocalTerrainUI.Button("Frame", "Shows the whole area in the Scene view.", () => Frame(area)));
-            row.Add(LocalTerrainUI.Spring());
-            row.Add(LocalTerrainUI.Button("Delete", "Deletes the area.", () => Delete(area)));
-            _details.Add(row);
+            var buttons = LocalTerrainUI.Row(true);
+            buttons.style.marginTop = 4f;
+            buttons.Add(LocalTerrainUI.Button("Up", "On top of the area above it, where they overlap.", () => Move(area, 1)));
+            buttons.Add(LocalTerrainUI.Button("Down", "Under the area below it.", () => Move(area, -1)));
+            buttons.Add(LocalTerrainUI.Button("Frame", "Shows the whole area in the Scene view.", () => Frame(area)));
+            buttons.Add(LocalTerrainUI.Spring());
+            buttons.Add(LocalTerrainUI.Button("Delete", "Deletes the area.", () => Delete(area)));
+            _details.Add(buttons);
+            LocalTerrainUI.Hint(_details, "Brush", "drag to paint the selected area larger, Shift-drag to rub it out");
             LocalTerrainUI.Hint(_details, "Drag", "a corner to move it");
             LocalTerrainUI.Hint(_details, "Ctrl-click", "a corner to delete it");
-            LocalTerrainUI.Hint(_details, "Click", "a dot on an edge to add a corner there");
-            LocalTerrainUI.Hint(_details, "In a tile scene", "move, delete or add prefabs under the area's object; Apply keeps them");
-        }
-
-        // The presets that belong where the area is come first, then all others.
-        private void AddPresetChoice(PlantArea area)
-        {
-            var suggested = Suggested(area);
-            var guids = new List<string>(suggested);
-            var names = suggested.ConvertAll(guid => PresetOf(guid)?.name + SUGGESTED);
-            foreach (var (guid, preset) in _presets)
-            {
-                if (suggested.Contains(guid)) continue;
-                guids.Add(guid);
-                names.Add(preset.name);
-            }
-            var at = guids.IndexOf(area.Preset);
-            if (at < 0)
-            {
-                guids.Insert(0, area.Preset);
-                names.Insert(0, area.Preset.Length == 0 ? "None" : "Missing preset");
-                at = 0;
-            }
-            for (var i = 0; i < names.Count; i++)
-                if (guids[i].Length > 0 && PresetOf(guids[i]) == null && i != at) names[i] = $"{names[i]} (breaks its rules)";
-            var field = new DropdownField("Preset", names, at)
-            {
-                tooltip = "Made in the Tree Studio. Those whose biomes or zones fit where the area is are suggested first; any preset can be used."
-            };
-            field.style.marginLeft = 0f;
-            LocalTerrainUI.Name(field.labelElement);
-            field.RegisterValueChangedCallback(changed =>
-            {
-                var index = names.IndexOf(changed.newValue);
-                if (index < 0 || guids[index] == area.Preset) return;
-                area.Preset = guids[index];
-                Changed();
-            });
-            _details.Add(field);
-        }
-
-        // The sub-zones near the area, the one that covers most of it first. For finding and sorting only.
-        private void AddSubzoneChoice(PlantArea area)
-        {
-            var ids = new List<int> { 0 };
-            var names = new List<string> { "None" };
-            foreach (var (zone, subzone, _) in SubzonesNear(area))
-            {
-                ids.Add(subzone.ID);
-                names.Add($"{zone.Name} › {subzone.Name}");
-            }
-            if (!ids.Contains(area.SubzoneID))
-            {
-                ids.Add(area.SubzoneID);
-                names.Add(SubzoneName(area.SubzoneID));
-            }
-            var field = new DropdownField("Sub-zone", names, ids.IndexOf(area.SubzoneID))
-            {
-                tooltip = "The Gameplay Editor's sub-zone this area is filed under, for bookkeeping. It changes nothing that is placed. Sub-zones near the area are offered."
-            };
-            field.style.marginLeft = 0f;
-            LocalTerrainUI.Name(field.labelElement);
-            field.RegisterValueChangedCallback(changed =>
-            {
-                var index = names.IndexOf(changed.newValue);
-                if (index < 0 || ids[index] == area.SubzoneID) return;
-                area.SubzoneID = ids[index];
-                Changed(false);
-            });
-            _details.Add(field);
+            LocalTerrainUI.Hint(_details, "Click", "a dot on an edge to add a corner there, or empty ground to select nothing");
+            LocalTerrainUI.Hint(_details, "In a tile scene", "move, delete or add prefabs under the area's object; Bake keeps them");
         }
 
         private void Frame(PlantArea area)

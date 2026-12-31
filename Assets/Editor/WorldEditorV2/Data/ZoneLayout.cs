@@ -23,6 +23,8 @@ namespace Game.Editor.WorldEditorV2.Data
         public int EnvironmentID;
         /// <summary>Corners of the outline in order (x = world X, y = world Z). The last joins the first.</summary>
         public List<Vector2> Outline = new();
+        /// <summary>What grows where wilderness is painted inside it (Environment Editor, Wilderness tab).</summary>
+        public WildMix Wilderness = new();
 
         internal Rect Bounds()
         {
@@ -179,6 +181,9 @@ namespace Game.Editor.WorldEditorV2.Data
                         return $"{name} needs {MIN_POINTS} to {MAX_POINTS} corners.";
                     foreach (var point in subzone.Outline)
                         if (!float.IsFinite(point.x) || !float.IsFinite(point.y)) return $"{name} has a corner that is not a number.";
+                    if (subzone.Wilderness == null) return $"{name} has no wilderness.";
+                    var wild = subzone.Wilderness.Problem();
+                    if (wild != null) return $"{name}: {wild}";
                 }
             }
             return null;

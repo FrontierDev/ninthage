@@ -8,8 +8,8 @@ using UnityEngine.Rendering;
 
 namespace Game.Editor.WorldEditorV2.UI
 {
-    // The Plants tab in the Scene view: the outlines of the areas near the view laid on the ground, the draft outline being drawn,
-    // the corners of the selected area, and dots where it will place things.
+    // The Wilderness tab in the Scene view: the outlines of the areas near the view laid on the ground, the brush, the corners of
+    // the selected area, and dots where it will place things.
     internal sealed partial class PlantTool
     {
         private const float NEAR = 3000f;          // outlines within this of the view's pivot
@@ -54,8 +54,7 @@ namespace Game.Editor.WorldEditorV2.UI
             try
             {
                 if (Event.current.type == EventType.Repaint) DrawAreas();
-                if (_drawing) DrawDraft(view);
-                else if (_brushing) Brush(view);
+                if (_brushing) Brush(view);
                 else
                 {
                     if (Selected is { } area) Edit(area, view);
@@ -96,8 +95,8 @@ namespace Game.Editor.WorldEditorV2.UI
             }
         }
 
-        // Where the selected area places things near the view, as the whole document lays them out: areas above it take their
-        // share. Slopes, water, roads and holes are only left out when it is applied.
+        // Where the selected area places things near the view, as the whole document lays them out with the saved sub-zones' mixes:
+        // areas above it take their share. Slopes, water, roads and holes are only left out when it is baked.
         private void LayDots(SceneView view)
         {
             _dotsStale = false;
@@ -105,21 +104,21 @@ namespace Game.Editor.WorldEditorV2.UI
             _dots.Clear();
             _dotsProblem = null;
             var area = Selected;
-            if (area == null || area.Mode != PlantAreaMode.Fill || _ground == null) return;
+            if (area == null || _ground == null || _layout == null) return;
             var window = new Rect(_dotsPivot.x - DOTS_NEAR, _dotsPivot.y - DOTS_NEAR, DOTS_NEAR * 2f, DOTS_NEAR * 2f);
-            var spots = new List<(PlantArea Area, PlacementLayout.Spot Spot)>();
-            try { _document.Lay(window, PresetOf, spots, new HashSet<PlantArea>()); }
+            var spots = new List<(PlantArea Area, LayoutSubzone Subzone, PlacementLayout.Spot Spot)>();
+            try { _document.Lay(window, _layout, _mixes.Get, spots); }
             catch (ArgumentException e)
             {
                 _dotsProblem = e.Message;
                 return;
             }
             var fallback = view.pivot.y;
-            foreach (var (owner, spot) in spots)
+            foreach (var (owner, subzone, spot) in spots)
             {
                 if (owner != area) continue;
                 if (_dots.Count >= MAX_DOTS) break;
-                var item = PresetOf(area.Preset).Items[spot.Item];
+                var item = _mixes.Get(subzone).Items[spot.Item];
                 var colour = item.Species switch
                 {
                     TreeSpecies => TREE_DOT,
@@ -150,55 +149,6 @@ namespace Game.Editor.WorldEditorV2.UI
                 Handles.color = Color.white;
                 Handles.Label(Lay(chosen.Bounds().center, _pivot.y), _dotsProblem);
             }
-        }
-
-        // Drawing a new outline: clicks add corners, Backspace takes the last away, Enter finishes and Esc cancels.
-        private void DrawDraft(SceneView view)
-        {
-            var now = Event.current;
-            if (now.type == EventType.Layout) HandleUtility.AddDefaultControl(GUIUtility.GetControlID(FocusType.Passive));
-            var fallback = view.pivot.y;
-            if (now.type == EventType.KeyDown)
-            {
-                if (now.keyCode == KeyCode.Return || now.keyCode == KeyCode.KeypadEnter)
-                {
-                    now.Use();
-                    StopDrawing(true);
-                }
-                else if (now.keyCode == KeyCode.Escape)
-                {
-                    now.Use();
-                    StopDrawing(false);
-                }
-                else if (now.keyCode == KeyCode.Backspace && _draft.Count > 0)
-                {
-                    now.Use();
-                    _draft.RemoveAt(_draft.Count - 1);
-                    view.Repaint();
-                }
-                return;
-            }
-            if (now.type == EventType.MouseMove)
-            {
-                view.Repaint();
-                return;
-            }
-            if (now.type == EventType.MouseDown && now.button == 0 && !now.alt)
-            {
-                now.Use();
-                if (_draft.Count < PlantDocument.MAX_POINTS) _draft.Add(Spot(now.mousePosition, fallback));
-                return;
-            }
-            if (now.type != EventType.Repaint) return;
-            var places = _draft.ConvertAll(point => Lay(point, fallback));
-            Handles.color = _drawMode == PlantAreaMode.Clear ? CLEAR_COLOUR : Color.white;
-            foreach (var place in places)
-                Handles.CubeHandleCap(0, place, Quaternion.identity, HandleUtility.GetHandleSize(place) * HANDLE_SIZE * 1.4f, EventType.Repaint);
-            if (places.Count > 1) Handles.DrawAAPolyLine(3f, places.ToArray());
-            if (places.Count == 0) return;
-            var mouse = Lay(Spot(now.mousePosition, fallback), fallback);
-            Handles.DrawDottedLine(places[^1], mouse, 4f);
-            if (places.Count > 1) Handles.DrawDottedLine(mouse, places[0], 4f);
         }
 
         // The selected area's corners: drag one to move it, Ctrl-click to delete it, click a dot on an edge to add one there.
@@ -244,7 +194,8 @@ namespace Game.Editor.WorldEditorV2.UI
             }
         }
 
-        // A plain click on the ground selects the area on top there. A click on no area is left to Unity.
+        // A plain click on the ground selects the area on top there. A click on no area selects nothing, so the brush paints a new
+        // one; with nothing selected, it is left to Unity.
         private void PickUnderMouse(SceneView view)
         {
             var now = Event.current;
@@ -258,6 +209,9 @@ namespace Game.Editor.WorldEditorV2.UI
                 Select(area.ID);
                 return;
             }
+            if (_selected == 0) return;
+            now.Use();
+            Select(0);
         }
 
         // A corner moved: the document changed, but the panel and the dots are left alone until the drag ends.

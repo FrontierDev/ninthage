@@ -12,8 +12,8 @@ using UnityEngine.SceneManagement;
 namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>
-    /// Applies the saved plant areas to the exported tiles: each tile's scene gets a Plants object at its root, with one child per
-    /// area that holds the prefabs it places there (PlantDocument.Lay). Nothing is placed in water or on the wet foot of a shore,
+    /// Bakes the saved wilderness areas into the exported tiles: each tile's scene gets a Plants object at its root, with one child
+    /// per area that holds the prefabs it places there, each spot with the mix of the sub-zone it lies in (PlantDocument.Lay). Nothing is placed in water or on the wet foot of a shore,
     /// on a road or within an item's room of it, in a hole of the terrain (cave mouths), or on ground steeper than an item's
     /// MaxSlope. Plants are the last layer: apply them again after roads, water or the ground change. What the tiles hold is
     /// recorded (<see cref="APPLIED_PATH"/>), so only the tiles a change reaches are built again.
@@ -79,20 +79,26 @@ namespace Game.Editor.WorldEditorV2.Data
         /// Throws <see cref="InvalidOperationException"/> when the export manifest is missing, and <see cref="InvalidDataException"/>
         /// when the record can't be read.
         /// </summary>
-        internal static Report Apply(PlantDocument document, bool everything = false)
+        internal static Report Apply(PlantDocument document, ZoneLayout layout, bool everything = false)
         {
             if (!File.Exists(TerrainChunkExport.MANIFEST_PATH)) throw new InvalidOperationException($"{TerrainChunkExport.MANIFEST_PATH} is missing: export the terrain first.");
             var report = new Report();
-            var presets = new Presets();
+            using var mixes = new Mixes();
             var wanted = new List<AppliedArea>();
             foreach (var area in document.Areas)
             {
-                var preset = area.Mode == PlantAreaMode.Fill ? presets.Get(area.Preset) : null;
-                var reach = preset != null ? PlacementLayout.Reach(preset) : 0f;
-                var text = AreaText(area) + "|" + (preset != null ? presets.Text(area.Preset) : "");
+                // The sub-zones under it, in order, with their outlines and mixes: any change to them may change what it places.
+                var reach = 0f;
+                var text = AreaText(area);
+                foreach (var subzone in PlantDocument.SubzonesUnder(area, layout))
+                {
+                    var preset = mixes.Get(subzone);
+                    if (preset != null) reach = Mathf.Max(reach, PlacementLayout.Reach(preset));
+                    text += "|" + mixes.Text(subzone);
+                }
                 wanted.Add(new AppliedArea { ID = area.ID, Hash = Hash128.Compute(text).ToString(), Tiles = TilesOf(area.Bounds(), reach) });
             }
-            Bring(document, presets, wanted, ReadRecord(), everything, report);
+            Bring(document, layout, mixes, wanted, ReadRecord(), everything, report);
             return report;
         }
 
@@ -100,7 +106,8 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static Report Remove(PlantDocument document)
         {
             var report = new Report();
-            Bring(document, new Presets(), new List<AppliedArea>(), ReadRecord(), true, report, new PlantDocument());
+            using var mixes = new Mixes();
+            Bring(document, null, mixes, new List<AppliedArea>(), ReadRecord(), true, report, new PlantDocument());
             return report;
         }
 
@@ -114,7 +121,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // Turns what the tiles hold, which is `record`, into `wanted`: hand edits are taken into `document`, and `placing` (document when null) is placed.
-        private static void Bring(PlantDocument document, Presets presets, List<AppliedArea> wanted, Record record, bool everything, Report report, PlantDocument placing = null)
+        private static void Bring(PlantDocument document, ZoneLayout layout, Mixes mixes, List<AppliedArea> wanted, Record record, bool everything, Report report, PlantDocument placing = null)
         {
             everything |= record.Build != BUILD;
             var was = record.Areas.ToDictionary(area => area.ID);
@@ -136,14 +143,13 @@ namespace Game.Editor.WorldEditorV2.Data
             record.Areas = wanted;
             record.Unfinished = tiles;
             WriteRecord(record);
-            var missing = new HashSet<PlantArea>();
             var empty = new HashSet<(StudioEntry, int)>();
             try
             {
                 for (var i = 0; i < tiles.Count; i++)
                 {
                     var tile = tiles[i];
-                    if (EditorUtility.DisplayCancelableProgressBar(report.Stopped ? "Stopping" : "Applying plants", $"World_{tile.x}_{tile.y}", (float)i / tiles.Count))
+                    if (EditorUtility.DisplayCancelableProgressBar(report.Stopped ? "Stopping" : "Baking wilderness", $"World_{tile.x}_{tile.y}", (float)i / tiles.Count))
                         report.Stopped = true;
                     if (report.Stopped)
                     {
@@ -151,7 +157,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         WriteRecord(record);
                         return;
                     }
-                    var note = Build(tile, document, placing ?? document, presets, missing, empty, report);
+                    var note = Build(tile, document, placing ?? document, layout, mixes, empty, report);
                     if (note != null) report.Notes.Add(note);
                     if ((i + 1) % RECORD_EVERY != 0) continue;
                     record.Unfinished = tiles.GetRange(i + 1, tiles.Count - i - 1);
@@ -165,15 +171,13 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             record.Unfinished = new List<Vector2Int>();
             WriteRecord(record);
-            foreach (var area in missing)
-                report.Notes.Add($"{area.Name}: its preset is missing or breaks its rules, so it places nothing.");
             foreach (var (species, form) in empty)
-                report.Notes.Add($"{species.name} ({PlacementPrefabs.Forms(species)[form]}): no prefabs are saved, so none were placed. Save them in the Tree Studio.");
+                report.Notes.Add($"{species.name} ({PlacementPrefabs.Forms(species)[form]}): no prefabs are saved, so none were placed. Make them in the Gameplay Editor's Zones tab or save them in the Tree Studio.");
         }
 
         // One tile's scene: hand edits in it taken into `document`, then its Plants object built again from `placing`. Saves the scene.
         // Returns null, or why the tile was skipped.
-        private static string Build(Vector2Int tile, PlantDocument document, PlantDocument placing, Presets presets, HashSet<PlantArea> missing, HashSet<(StudioEntry, int)> empty, Report report)
+        private static string Build(Vector2Int tile, PlantDocument document, PlantDocument placing, ZoneLayout layout, Mixes mixes, HashSet<(StudioEntry, int)> empty, Report report)
         {
             int x = tile.x, z = tile.y;
             var scenePath = TerrainChunkExport.ScenePath(x, z);
@@ -199,8 +203,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
 
                 var window = Rect.MinMaxRect((x - 0.5f) * CHUNK, (z - 0.5f) * CHUNK, (x + 0.5f) * CHUNK, (z + 0.5f) * CHUNK);
-                var spots = new List<(PlantArea Area, PlacementLayout.Spot Spot)>();
-                placing.Lay(window, presets.Get, spots, missing);
+                var spots = new List<(PlantArea Area, LayoutSubzone Subzone, PlacementLayout.Spot Spot)>();
+                placing.Lay(window, layout, mixes.Get, spots);
                 var built = new List<Built>();
                 var plants = new GameObject(OBJECT_NAME);
                 SceneManager.MoveGameObjectToScene(plants, scene);
@@ -212,10 +216,10 @@ namespace Game.Editor.WorldEditorV2.Data
                     holder.SetParent(plants.transform, false);
                     return holders[area] = holder;
                 }
-                foreach (var (area, spot) in spots)
+                foreach (var (area, subzone, spot) in spots)
                 {
-                    var item = presets.Get(area.Preset).Items[spot.Item];
-                    var prefabs = presets.Prefabs(item.Species, item.Form);
+                    var item = mixes.Get(subzone).Items[spot.Item];
+                    var prefabs = mixes.Prefabs(item.Species, item.Form);
                     if (prefabs.Count == 0)
                     {
                         empty.Add((item.Species, item.Form));
@@ -234,7 +238,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     foreach (var placed in area.Placed)
                     {
                         if (placed.Tile != tile) continue;
-                        var prefab = presets.Prefab(placed.Prefab);
+                        var prefab = mixes.Prefab(placed.Prefab);
                         if (prefab == null)
                         {
                             report.Notes.Add($"{area.Name}: a thing placed by hand on World_{x}_{z} has lost its prefab, so it was left out.");
@@ -491,22 +495,15 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        /// <summary>The presets of one run, read once by GUID, with their prefabs.</summary>
-        private sealed class Presets
+        /// <summary>The sub-zones' mixes of one run, each made once, with the prefabs of their things.</summary>
+        private sealed class Mixes : IDisposable
         {
-            private readonly Dictionary<string, PlacementPreset> _presets = new();
+            private readonly WildMixes _mixes = new();
             private readonly Dictionary<(StudioEntry, int), List<GameObject>> _prefabs = new();
-
-            /// <summary>The preset of a GUID, or null when it is missing or breaks its rules.</summary>
-            internal PlacementPreset Get(string guid)
-            {
-                if (_presets.TryGetValue(guid, out var preset)) return preset;
-                preset = string.IsNullOrEmpty(guid) ? null : AssetDatabase.LoadAssetAtPath<PlacementPreset>(AssetDatabase.GUIDToAssetPath(guid));
-                if (preset != null && preset.Problem() != null) preset = null;
-                return _presets[guid] = preset;
-            }
-
             private readonly Dictionary<string, GameObject> _byGuid = new();
+
+            /// <summary>The sub-zone's mix as a preset, or null when it grows nothing or breaks the rules.</summary>
+            internal PlacementPreset Get(LayoutSubzone subzone) => _mixes.Get(subzone);
 
             /// <summary>The prefab of a GUID, or null when it is missing.</summary>
             internal GameObject Prefab(string guid)
@@ -521,11 +518,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 return _prefabs[(species, form)] = PlacementPrefabs.Of(species, form);
             }
 
-            /// <summary>Text that changes when the preset, or the prefabs of any of its items, do.</summary>
-            internal string Text(string guid)
+            /// <summary>Text that changes when the sub-zone's outline or mix, or the prefabs of any of its things, do.</summary>
+            internal string Text(LayoutSubzone subzone)
             {
-                var preset = Get(guid);
-                var text = EditorJsonUtility.ToJson(preset);
+                var text = subzone.ID + ":" + JsonUtility.ToJson(new OutlineText { Outline = subzone.Outline }) + JsonUtility.ToJson(subzone.Wilderness);
+                var preset = Get(subzone);
+                if (preset == null) return text;
                 foreach (var item in preset.Items)
                 {
                     if (item.Species == null) continue;
@@ -535,6 +533,14 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
                 return text;
             }
+
+            public void Dispose() => _mixes.Dispose();
+        }
+
+        [Serializable]
+        private sealed class OutlineText
+        {
+            public List<Vector2> Outline;
         }
 
         // The tiles whose ground a rectangle, grown by `reach`, lies over.

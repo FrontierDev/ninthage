@@ -10,32 +10,29 @@ using UnityEngine;
 namespace Game.Editor.WorldEditorV2.UI
 {
     /// <summary>
-    /// The Plants tab of the Environment Editor: areas drawn as outlines on the exported terrain, each filled with the trees, bushes,
-    /// boulders and logs of a placement preset from the Tree Studio, or cleared of them. Saved by region in WorldAuthoring/Plants
-    /// (PlantStore) and put on the tiles by Apply (TerrainTilePlantApply). The list shows the areas near the Scene view, or every
-    /// area whose name holds the search text.
+    /// The Wilderness tab of the Environment Editor: wilderness painted with a brush on the exported terrain. What grows there is set
+    /// per sub-zone in the Gameplay Editor's Zones tab (LayoutSubzone.Wilderness); each spot takes the mix of the sub-zone it lies in.
+    /// Saved by region in WorldAuthoring/Plants (PlantStore) and baked into the tiles by Bake (TerrainTilePlantApply). The list shows
+    /// the areas near the Scene view, or every area whose name holds the search text.
     /// </summary>
     internal sealed partial class PlantTool : LocalTerrainTool
     {
-        private const float SUBZONE_NEAR = 500f;   // metres round an area within which a sub-zone is offered for it
         private const int SAMPLES_A_SIDE = 8;      // places looked at across an area's bounds, for its biomes and sub-zones
         private const int MAX_NOTES = 8;
 
         private PlantDocument _document;
-        private ZoneLayout _layout;                // read only: the sub-zones areas are filed under
+        private ZoneLayout _layout;                // read only: the sub-zones and their mixes, as saved
+        private WildMixes _mixes = new();          // the layout's mixes as presets, for the dots and facts
         private WaterGround _ground;
         private DateTime _groundStamp, _layoutStamp, _appliedStamp;
         private string _error, _status;
         private int _version, _savedVersion;
         private int _selected;
-        private bool _drawing, _running;
-        private PlantAreaMode _drawMode;
-        private readonly List<Vector2> _draft = new();
-        private readonly List<(string Guid, PlacementPreset Preset)> _presets = new();
+        private bool _running;
         private HashSet<int> _applied;             // the areas on the tiles; null when none
         private bool _showDots = true;
 
-        internal override string Title => "Plants";
+        internal override string Title => "Wilderness";
         internal override bool Dirty => _version != _savedVersion;
 
         private PlantArea Selected => _document?.Find(_selected);
@@ -53,14 +50,14 @@ namespace Game.Editor.WorldEditorV2.UI
             Undo.undoRedoPerformed -= OnUndo;
             _document = null;
             _layout = null;
+            _mixes.Dispose();
             _ground = null;
             ForgetScene();
         }
 
         internal override void Reload()
         {
-            _drawing = false;
-            _draft.Clear();
+            StopBrushing();
             try
             {
                 _document = PlantStore.Open();
@@ -72,7 +69,6 @@ namespace Game.Editor.WorldEditorV2.UI
                 _error = e.Message;
             }
             OpenLayout();
-            FindPresets();
             _ground = WaterGround.Open();
             _groundStamp = File.GetLastWriteTimeUtc(TerrainChunkExport.MANIFEST_PATH);
             _appliedStamp = default;
@@ -85,31 +81,19 @@ namespace Game.Editor.WorldEditorV2.UI
             SceneView.RepaintAll();
         }
 
-        // The zones are only read here, to file areas under sub-zones. A layout that can't be read leaves that out.
+        // The zones are only read here: their saved outlines and mixes decide what grows. A layout that can't be read grows nothing.
         private void OpenLayout()
         {
             _layoutStamp = File.GetLastWriteTimeUtc(ZoneLayoutStore.PATH);
+            _mixes.Dispose();
+            _mixes = new WildMixes();
             try { _layout = ZoneLayoutStore.Open(); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { _layout = null; }
-        }
-
-        // Every placement preset of the Tree Studio, by name.
-        private void FindPresets()
-        {
-            _presets.Clear();
-            foreach (var guid in AssetDatabase.FindAssets($"t:{nameof(PlacementPreset)}"))
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
             {
-                var preset = AssetDatabase.LoadAssetAtPath<PlacementPreset>(AssetDatabase.GUIDToAssetPath(guid));
-                if (preset != null) _presets.Add((guid, preset));
+                _layout = null;
+                _status = $"The zones could not be read, so nothing grows: {e.Message}";
             }
-            _presets.Sort((a, b) => string.CompareOrdinal(a.Preset.name, b.Preset.name));
-        }
-
-        private PlacementPreset PresetOf(string guid)
-        {
-            foreach (var (id, preset) in _presets)
-                if (id == guid) return preset.Problem() == null ? preset : null;
-            return null;
+            ForgetDots();
         }
 
         internal override bool Save()
@@ -125,21 +109,20 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
             {
-                EditorUtility.DisplayDialog("Plants", $"The plant areas could not be saved: {e.Message}", "OK");
+                EditorUtility.DisplayDialog("Wilderness", $"The wilderness areas could not be saved: {e.Message}", "OK");
                 return false;
             }
         }
 
         internal override void Focus()
         {
-            if (File.GetLastWriteTimeUtc(ZoneLayoutStore.PATH) != _layoutStamp) OpenLayout();
+            if (File.GetLastWriteTimeUtc(ZoneLayoutStore.PATH) != _layoutStamp) OpenLayout();   // sub-zones or their mixes were saved in the Gameplay Editor
             var stamp = File.GetLastWriteTimeUtc(TerrainChunkExport.MANIFEST_PATH);
             if (stamp != _groundStamp)
             {
                 _groundStamp = stamp;
                 _ground = WaterGround.Open();
             }
-            FindPresets();   // presets may have been made, renamed or changed in the Tree Studio
             RefreshApplied();
             ForgetScene();
             Sync(true);
@@ -148,11 +131,7 @@ namespace Game.Editor.WorldEditorV2.UI
 
         internal override void Update() { }
 
-        internal override void Leave()
-        {
-            StopDrawing(false);
-            StopBrushing();
-        }
+        internal override void Leave() => StopBrushing();
 
         private void Changed(bool details = true)
         {
@@ -171,54 +150,17 @@ namespace Game.Editor.WorldEditorV2.UI
             SceneView.RepaintAll();
         }
 
-        private void StartDrawing(PlantAreaMode mode)
+        // A new area from a brush stroke, on top of all others.
+        private void Make(IReadOnlyList<Vector2> outline)
         {
-            if (_document == null) return;
-            StopBrushing();
-            _drawing = true;
-            _drawMode = mode;
-            _draft.Clear();
-            Sync(true);
-            SceneView.RepaintAll();
-        }
-
-        // Finishing makes an area of the draft when it has enough corners; it is filed under the sub-zone that covers most of it,
-        // and a Fill area gets the preset suggested first there.
-        private void StopDrawing(bool keep)
-        {
-            if (!_drawing) return;
-            _drawing = false;
-            if (keep && _draft.Count >= PlantDocument.MIN_POINTS) Make(_drawMode, _draft);
-            _draft.Clear();
-            Sync(true);
-            SceneView.RepaintAll();
-        }
-
-        private void Make(PlantAreaMode mode, IReadOnlyList<Vector2> outline)
-        {
-            var area = _document.Add(mode, outline);
-            var bounds = area.Bounds();
-            if (bounds.width > PlantDocument.MAX_SPAN || bounds.height > PlantDocument.MAX_SPAN)
-            {
-                _document.Areas.Remove(area);
-                _status = $"An area can be at most {PlantDocument.MAX_SPAN:0} m across; draw it as two.";
-                return;
-            }
-            var subzones = SubzonesNear(area);
-            if (subzones.Count > 0 && subzones[0].Covered > 0) area.SubzoneID = subzones[0].Subzone.ID;
-            if (mode == PlantAreaMode.Fill)
-            {
-                var suggested = Suggested(area);
-                if (suggested.Count > 0) area.Preset = suggested[0];
-                else if (_presets.Count > 0) area.Preset = _presets[0].Guid;
-            }
+            var area = _document.Add(outline);
             _selected = area.ID;
             Changed();
         }
 
         private void Delete(PlantArea area)
         {
-            if (!EditorUtility.DisplayDialog("Plants", $"Delete {area.Name}? What it placed stays on the tiles until you apply.", "Delete", "Keep")) return;
+            if (!EditorUtility.DisplayDialog("Wilderness", $"Delete {area.Name}? What it placed stays on the tiles until you bake.", "Delete", "Keep")) return;
             _document.Areas.Remove(area);
             _selected = 0;
             Changed();
@@ -235,7 +177,7 @@ namespace Game.Editor.WorldEditorV2.UI
             Changed();
         }
 
-        #region Biomes, sub-zones and presets
+        #region Biomes and sub-zones
 
         // Places spread over an area's bounds that lie inside it, never none: its first corner when none of the grid does.
         private static List<Vector2> Samples(PlantArea area)
@@ -269,95 +211,74 @@ namespace Game.Editor.WorldEditorV2.UI
         }
 
         /// <summary>
-        /// The GUIDs of the presets that belong where an area is: those with one of its biomes, or with the zone of its sub-zone, in
-        /// their Homes. The best first: most of its biomes, then its zone, then by name.
+        /// The sub-zones on top under an area's sample places, with the share of places each covers, the most first. A null sub-zone
+        /// stands for the places in none.
         /// </summary>
-        private List<string> Suggested(PlantArea area)
+        private List<(LayoutZone Zone, LayoutSubzone Subzone, float Share)> SubzonesOf(PlantArea area)
         {
-            var biomes = BiomesOf(area);
-            string zone = null;
-            if (_layout != null && area.SubzoneID != 0 && _layout.FindSubzone(area.SubzoneID, out var found) != null) zone = found.Name;
-            var scored = new List<(string Guid, string Name, int Score)>();
-            foreach (var (guid, preset) in _presets)
-            {
-                var score = 0;
-                foreach (var biome in biomes)
-                    if (preset.Homes.Biomes.Contains(biome)) score += 2;
-                if (zone != null && preset.Homes.Zones.Contains(zone)) score += 1;
-                if (score > 0) scored.Add((guid, preset.name, score));
-            }
-            scored.Sort((a, b) => a.Score != b.Score ? b.Score.CompareTo(a.Score) : string.CompareOrdinal(a.Name, b.Name));
-            return scored.ConvertAll(entry => entry.Guid);
-        }
-
-        /// <summary>
-        /// The sub-zones an area can be filed under: those whose outline comes within <see cref="SUBZONE_NEAR"/> of its bounds. The best
-        /// first: most of the area's sample places inside it (Covered), then the nearest middle.
-        /// </summary>
-        private List<(LayoutZone Zone, LayoutSubzone Subzone, int Covered)> SubzonesNear(PlantArea area)
-        {
-            var near = new List<(LayoutZone Zone, LayoutSubzone Subzone, int Covered)>();
-            if (_layout == null) return near;
-            var bounds = area.Bounds();
-            var grown = Rect.MinMaxRect(bounds.xMin - SUBZONE_NEAR, bounds.yMin - SUBZONE_NEAR, bounds.xMax + SUBZONE_NEAR, bounds.yMax + SUBZONE_NEAR);
+            var counts = new Dictionary<LayoutSubzone, (LayoutZone Zone, int Count)>();
             var samples = Samples(area);
-            foreach (var zone in _layout.Zones)
-                foreach (var subzone in zone.Subzones)
+            var none = 0;
+            foreach (var place in samples)
+            {
+                LayoutZone zone = null;
+                var subzone = _layout?.Locate(place, out zone);
+                if (subzone == null)
                 {
-                    if (subzone.Outline.Count < ZoneLayout.MIN_POINTS || !subzone.Bounds().Overlaps(grown)) continue;
-                    var covered = 0;
-                    foreach (var place in samples)
-                        if (_layout.Locate(place, out _) == subzone) covered++;
-                    near.Add((zone, subzone, covered));
+                    none++;
+                    continue;
                 }
-            var middle = bounds.center;
-            near.Sort((a, b) => a.Covered != b.Covered ? b.Covered.CompareTo(a.Covered)
-                : (a.Subzone.Bounds().center - middle).sqrMagnitude.CompareTo((b.Subzone.Bounds().center - middle).sqrMagnitude));
-            return near;
-        }
-
-        private string SubzoneName(int id)
-        {
-            if (id == 0) return "None";
-            if (_layout == null) return $"Sub-zone {id} (zones could not be read)";
-            var subzone = _layout.FindSubzone(id, out var zone);
-            return subzone == null ? $"Sub-zone {id} (gone)" : $"{zone.Name} › {subzone.Name}";
+                counts[subzone] = (zone, counts.TryGetValue(subzone, out var was) ? was.Count + 1 : 1);
+            }
+            var found = new List<(LayoutZone Zone, LayoutSubzone Subzone, float Share)>();
+            foreach (var (subzone, (zone, count)) in counts) found.Add((zone, subzone, (float)count / samples.Count));
+            if (none > 0) found.Add((null, null, (float)none / samples.Count));
+            found.Sort((a, b) => b.Share.CompareTo(a.Share));
+            return found;
         }
 
         #endregion
 
-        // Drops the area's hand edits; its tiles are built again by the next Apply without taking in what their scenes hold.
+        // Drops the area's hand edits; its tiles are built again by the next Bake without taking in what their scenes hold.
         private void ForgetEdits(PlantArea area)
         {
-            if (!EditorUtility.DisplayDialog("Plants", $"Forget every hand edit of {area.Name}? The next Apply builds its tiles as the area alone places them.", "Forget", "Cancel")) return;
+            if (!EditorUtility.DisplayDialog("Wilderness", $"Forget every hand edit of {area.Name}? The next Bake builds its tiles as the area alone places them.", "Forget", "Cancel")) return;
             area.Removed.Clear();
             area.Placed.Clear();
             area.Forgotten++;
             Changed();
         }
 
-        #region Applying
+        #region Baking
 
-        // Saves first: what is put on the tiles is always what is in the files.
+        // Saves first: what is put on the tiles is always what is in the files, the saved zones included.
         private void Apply(bool remove, bool everything = false)
         {
-            StopDrawing(false);
             StopBrushing();
             if (Dirty && !Save()) return;
             _error = _status = null;
+            OpenLayout();
+            if (_layout == null && !remove)
+            {
+                // Baking without the zones would take every plant off the tiles.
+                _error = _status;
+                _status = null;
+                Sync(true);
+                return;
+            }
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             _running = true;
             try
             {
-                var report = remove ? TerrainTilePlantApply.Remove(_document) : TerrainTilePlantApply.Apply(_document, everything);
+                var report = remove ? TerrainTilePlantApply.Remove(_document) : TerrainTilePlantApply.Apply(_document, _layout, everything);
                 if (report.Edits > 0)
                 {
                     _version++;   // hand edits were taken in from the tile scenes
                     Save();
                 }
                 _status = (report.Stopped ? "Stopped before all of it was done: the rest waits for the next time.\n" : "")
-                    + (remove ? $"Plants removed from {report.Tiles:N0} tiles."
-                        : report.Tiles == 0 ? "The tiles already hold these areas: nothing had to be built."
+                    + (remove ? $"Wilderness removed from {report.Tiles:N0} tiles."
+                        : report.Tiles == 0 ? "The tiles already hold these areas and mixes: nothing had to be built."
                         : $"Built {report.Tiles:N0} tiles, with {report.Placed:N0} things on them.")
                     + (report.Edits > 0 ? $"\nKept {report.Edits:N0} hand edits from the tile scenes." : "")
                     + (report.Notes.Count > 0 ? "\n" + string.Join("\n", report.Notes.GetRange(0, Mathf.Min(report.Notes.Count, MAX_NOTES))) : "")

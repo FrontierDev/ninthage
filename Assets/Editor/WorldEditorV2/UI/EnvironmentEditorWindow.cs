@@ -2,7 +2,7 @@ using UnityEditor;
 
 namespace Game.Editor.WorldEditorV2.UI
 {
-    /// <summary>The natural things laid onto the exported tiles: water, and the trees, bushes, boulders and logs of plant areas.</summary>
+    /// <summary>The natural things laid onto the exported tiles: water, and the wilderness painted on them, where the trees, bushes, boulders and logs of each sub-zone grow.</summary>
     internal sealed class EnvironmentEditorWindow : LocalTerrainEditorWindow
     {
         private const string TITLE = "Environment Editor";

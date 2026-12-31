@@ -162,7 +162,11 @@ namespace Game.Editor.WorldEditorV2.UI
             }
             var subzone = SelectedSubzone;
             if (subzone == null) ZoneCard(zone);
-            else SubzoneCard(zone, subzone);
+            else
+            {
+                SubzoneCard(zone, subzone);
+                WildernessCard(subzone);
+            }
             Hints(subzone != null);
         }
 

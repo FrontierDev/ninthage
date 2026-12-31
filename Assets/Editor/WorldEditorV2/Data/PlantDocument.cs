@@ -5,9 +5,6 @@ using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
 {
-    /// <summary>What a plant area does: fills its outline with a placement preset, or clears what areas below it would place there.</summary>
-    internal enum PlantAreaMode { Fill = 0, Clear = 1 }
-
     /// <summary>
     /// Something put in place by hand in a tile scene, which Apply takes in before it builds the tile again
     /// (TerrainTilePlantApply): a prefab added under an area's object there, or one the area placed that was moved, turned or
@@ -31,26 +28,21 @@ namespace Game.Editor.WorldEditorV2.Data
     }
 
     /// <summary>
-    /// An area drawn on the ground in the Environment Editor's Plants tab. A Fill area places the trees, bushes, boulders and logs of
-    /// one placement preset inside its outline; a Clear area keeps the areas below it out of its outline. Where areas overlap, the
-    /// one listed later is on top.
+    /// A wilderness area painted on the ground in the Environment Editor's Wilderness tab. Each spot inside it takes the trees,
+    /// bushes, boulders and logs of the sub-zone it lies in (LayoutSubzone.Wilderness); outside every sub-zone with a mix, nothing
+    /// grows. Where areas overlap, the one listed later is on top: inside it, the areas below place nothing.
     /// </summary>
     [Serializable]
     internal sealed class PlantArea
     {
         public int ID;
         public string Name = "";
-        public PlantAreaMode Mode;
-        /// <summary>The GUID of the PlacementPreset asset; "" for a Clear area.</summary>
-        public string Preset = "";
-        /// <summary>Times every item's PerHectare in the preset.</summary>
+        /// <summary>Times every item's PerHectare in the sub-zones' mixes.</summary>
         public float Density = 1f;
         /// <summary>Metres inside the outline over which fewer and fewer stand towards the edge; 0 for a hard edge.</summary>
         public float Feather = PlantDocument.USUAL_FEATHER;
         /// <summary>Another seed gives another layout with the same settings.</summary>
         public int Seed = 1;
-        /// <summary>The sub-zone (ZoneLayout) it is filed under, for finding and sorting only; 0 for none. Changes nothing that is placed.</summary>
-        public int SubzoneID;
         /// <summary>Corners of the outline in order (x = world X, y = world Z). The last joins the first.</summary>
         public List<Vector2> Outline = new();
         /// <summary>Spots (<see cref="Spot"/>) where something it placed was deleted or moved by hand: it places nothing there again.</summary>
@@ -119,7 +111,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal Vector2Int Region() => RegionFiles.Of(Outline[0]);
     }
 
-    /// <summary>The world's plant areas. PlantStore saves each in the file of the region its first corner lies in.</summary>
+    /// <summary>The world's wilderness areas. PlantStore saves each in the file of the region its first corner lies in.</summary>
     internal sealed class PlantDocument
     {
         internal const int FORMAT = 1;
@@ -140,15 +132,15 @@ namespace Game.Editor.WorldEditorV2.Data
         internal PlantArea Find(int id) => Areas.Find(area => area.ID == id);
 
         /// <summary>Adds an area on top of all others.</summary>
-        internal PlantArea Add(PlantAreaMode mode, IReadOnlyList<Vector2> outline)
+        internal PlantArea Add(IReadOnlyList<Vector2> outline)
         {
-            var area = new PlantArea { ID = NextID++, Mode = mode, Seed = NextID * 7919, Outline = new List<Vector2>(outline) };
-            area.Name = mode == PlantAreaMode.Clear ? $"Clearing {area.ID}" : $"Area {area.ID}";
+            var area = new PlantArea { ID = NextID++, Seed = NextID * 7919, Outline = new List<Vector2>(outline) };
+            area.Name = $"Wilderness {area.ID}";
             Areas.Add(area);
             return area;
         }
 
-        /// <summary>The reason the document breaks the rules, or null when it keeps them. Whether a preset exists is not a rule: a missing one is reported where it is placed.</summary>
+        /// <summary>The reason the document breaks the rules, or null when it keeps them.</summary>
         internal string Problem()
         {
             if (NextID < 1) return "The next area ID is below 1.";
@@ -158,11 +150,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (area == null || area.ID < 1 || area.ID >= NextID || !seen.Add(area.ID)) return "An area has a missing, duplicate or unissued ID.";
                 var name = $"Area {area.ID}";
                 if (area.Name == null || area.Name.Length > MAX_NAME_LENGTH) return $"{name} has an invalid name.";
-                if (!Enum.IsDefined(typeof(PlantAreaMode), area.Mode)) return $"{name} has an unknown mode.";
-                if (area.Preset == null || area.Mode == PlantAreaMode.Clear && area.Preset.Length > 0) return $"{name} has an invalid preset.";
                 if (!(area.Density >= MIN_DENSITY && area.Density <= MAX_DENSITY) || !(area.Feather >= 0f && area.Feather <= MAX_FEATHER))
                     return $"{name} has a density or feather out of bounds.";
-                if (area.SubzoneID < 0) return $"{name} has an invalid sub-zone.";
                 if (area.Outline == null || area.Outline.Count < MIN_POINTS || area.Outline.Count > MAX_POINTS)
                     return $"{name} needs {MIN_POINTS} to {MAX_POINTS} corners.";
                 foreach (var point in area.Outline)
@@ -188,38 +177,54 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         /// <summary>
-        /// Adds to <paramref name="into"/> everything the Fill areas place inside <paramref name="window"/>: each area's spots
-        /// (PlacementLayout), less those inside an area listed after it, Fill or Clear, and less its Removed spots. Hand-placed
-        /// things (<see cref="PlantArea.Placed"/>) are not spots: Apply places them itself. <paramref name="preset"/> gives the preset of a
-        /// GUID, or null when it is missing or breaks its rules; such areas place nothing and are added to <paramref name="missing"/>.
+        /// Adds to <paramref name="into"/> everything the areas place inside <paramref name="window"/>. Each part of an area that lies in
+        /// a sub-zone (the one on top there, as ZoneLayout.Locate) is laid out with that sub-zone's mix (PlacementLayout), with the
+        /// area's density, feather and seed. Left out: spots inside an area listed after it, and its Removed spots. Hand-placed things
+        /// (<see cref="PlantArea.Placed"/>) are not spots: Apply places them itself. <paramref name="mix"/> gives a sub-zone's mix as a
+        /// preset, or null when it grows nothing. Throws ArgumentException when a part has too many group cells (PlacementLayout).
         /// </summary>
-        internal void Lay(Rect window, Func<string, PlacementPreset> preset, List<(PlantArea Area, PlacementLayout.Spot Spot)> into, HashSet<PlantArea> missing)
+        internal void Lay(Rect window, ZoneLayout layout, Func<LayoutSubzone, PlacementPreset> mix, List<(PlantArea Area, LayoutSubzone Subzone, PlacementLayout.Spot Spot)> into)
         {
+            if (layout == null) return;
             var spots = new List<PlacementLayout.Spot>();
             var boxes = Areas.ConvertAll(area => area.Bounds());
             for (var i = 0; i < Areas.Count; i++)
             {
                 var area = Areas[i];
-                if (area.Mode != PlantAreaMode.Fill || !boxes[i].Overlaps(window)) continue;
-                var found = preset(area.Preset);
-                if (found == null)
-                {
-                    missing.Add(area);
-                    continue;
-                }
-                spots.Clear();
-                PlacementLayout.Lay(Layout(area, found), window, spots);
+                if (!boxes[i].Overlaps(window)) continue;
                 var removed = new HashSet<Vector2Int>(area.Removed);
-                foreach (var spot in spots)
-                    if (!Covered(i, spot.Position, boxes) && !removed.Contains(PlantArea.Spot(spot.Position))) into.Add((area, spot));
+                foreach (var subzone in SubzonesUnder(area, layout))
+                {
+                    var preset = mix(subzone);
+                    if (preset == null) continue;
+                    var box = subzone.Bounds();
+                    var part = Rect.MinMaxRect(Mathf.Max(boxes[i].xMin, box.xMin), Mathf.Max(boxes[i].yMin, box.yMin), Mathf.Min(boxes[i].xMax, box.xMax), Mathf.Min(boxes[i].yMax, box.yMax));
+                    if (!part.Overlaps(window)) continue;
+                    spots.Clear();
+                    PlacementLayout.Lay(Layout(area, subzone, preset, layout, part), window, spots);
+                    foreach (var spot in spots)
+                        if (!Covered(i, spot.Position, boxes) && !removed.Contains(PlantArea.Spot(spot.Position))) into.Add((area, subzone, spot));
+                }
             }
         }
 
-        /// <summary>What PlacementLayout needs of an area.</summary>
-        internal static PlacementLayout.Area Layout(PlantArea area, PlacementPreset preset) => new()
+        /// <summary>The sub-zones whose outlines' bounds overlap an area's bounds, in the layout's order (the one on top last).</summary>
+        internal static List<LayoutSubzone> SubzonesUnder(PlantArea area, ZoneLayout layout)
         {
-            Preset = preset, Seed = area.Seed, Density = area.Density, Feather = area.Feather, Bounds = area.Bounds(),
-            Inside = area.Contains, Depth = area.Depth
+            var under = new List<LayoutSubzone>();
+            if (layout == null) return under;
+            var bounds = area.Bounds();
+            foreach (var zone in layout.Zones)
+                foreach (var subzone in zone.Subzones)
+                    if (subzone.Outline.Count >= ZoneLayout.MIN_POINTS && subzone.Bounds().Overlaps(bounds)) under.Add(subzone);
+            return under;
+        }
+
+        /// <summary>What PlacementLayout needs of the part of an area in one sub-zone: inside both, where that sub-zone is the one on top.</summary>
+        internal static PlacementLayout.Area Layout(PlantArea area, LayoutSubzone subzone, PlacementPreset preset, ZoneLayout layout, Rect part) => new()
+        {
+            Preset = preset, Seed = unchecked(area.Seed + subzone.ID * 7919), Density = area.Density, Feather = area.Feather, Bounds = part,
+            Inside = place => area.Contains(place) && layout.Locate(place, out _) == subzone, Depth = area.Depth
         };
 
         // Whether an area listed after the given one covers a place.

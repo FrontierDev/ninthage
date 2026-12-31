@@ -25,9 +25,9 @@ namespace Game.Editor.TreeStudio
     }
 
     /// <summary>
-    /// A placement preset: a named mix of trees, bushes, boulders and logs, and how they gather into loose groups with open ground
-    /// between them. Made and saved in the Tree Studio; the Environment Editor's Plants tab fills drawn areas with it
-    /// (PlacementLayout). <see cref="Homes"/> says where it belongs, so the Plants tab can suggest it there.
+    /// A placement preset: a mix of trees, bushes, boulders and logs, and how they gather into loose groups with open ground between
+    /// them, as PlacementLayout lays it out. Made from a sub-zone's wilderness mix (WildMixes) and never saved as an asset.
+    /// <see cref="Homes"/> is not used.
     /// </summary>
     public sealed class PlacementPreset : ScriptableObject
     {

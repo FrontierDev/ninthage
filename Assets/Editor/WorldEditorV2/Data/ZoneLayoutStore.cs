@@ -33,6 +33,10 @@ namespace Game.Editor.WorldEditorV2.Data
             layout.NextZoneID = file.NextZoneID;
             layout.NextSubzoneID = file.NextSubzoneID;
             layout.Zones.AddRange(file.Zones);
+            foreach (var zone in layout.Zones)
+                if (zone?.Subzones != null)
+                    foreach (var subzone in zone.Subzones)
+                        if (subzone != null) subzone.Wilderness ??= new WildMix();   // saved before sub-zones had a wilderness
             var problem = layout.Problem();
             if (problem != null) throw new InvalidDataException($"{path}: {problem}");
             return layout;
