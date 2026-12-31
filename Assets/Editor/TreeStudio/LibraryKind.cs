@@ -45,7 +45,7 @@ namespace Game.Editor.TreeStudio
             foreach (var guid in AssetDatabase.FindAssets($"t:{typeof(T).Name}"))
             {
                 var species = AssetDatabase.LoadAssetAtPath<T>(AssetDatabase.GUIDToAssetPath(guid));
-                if (Upgrade(species) | species.Settle())
+                if (Upgrade(species) | species.Settle() | species.RepairHomes())
                 {
                     EditorUtility.SetDirty(species);
                     AssetDatabase.SaveAssetIfDirty(species);
@@ -150,7 +150,7 @@ namespace Game.Editor.TreeStudio
         {
             var species = Add(starter.Name);
             starter.Set(species);
-            species.Settle();
+            species.UseUsualHomes();
             EditorUtility.SetDirty(species);
             return species;
         }
@@ -164,6 +164,7 @@ namespace Game.Editor.TreeStudio
             Directory.CreateDirectory(SPECIES_FOLDER);
             AssetDatabase.Refresh();
             var species = ScriptableObject.CreateInstance<T>();
+            species.Begin();   // before the asset exists: a library scan it sets off must not settle it while its type is still the default
             AssetDatabase.CreateAsset(species, AssetDatabase.GenerateUniqueAssetPath($"{SPECIES_FOLDER}/{name}.asset"));
             return species;
         }

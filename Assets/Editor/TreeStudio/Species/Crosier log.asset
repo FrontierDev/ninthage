@@ -16,11 +16,11 @@ MonoBehaviour:
   Variety: 1
   Homes:
     Biomes:
-    - Temperate deciduous forest
-    - Grassland
-    - Temperate rainforest
+    - Tropical rainforest
+    - Tropical seasonal forest
     Zones: []
   _settled: 1
+  _homesRepair: 1
   _savedAs: 
   Type: 6
   Invented: 1

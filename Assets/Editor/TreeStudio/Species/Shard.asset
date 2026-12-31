@@ -20,6 +20,7 @@ MonoBehaviour:
     - Cold desert
     Zones: []
   _settled: 1
+  _homesRepair: 1
   _savedAs: 
   LeafDark: {r: 0.21960784, g: 0.29803923, b: 0.32941177, a: 1}
   LeafMid: {r: 0.32156864, g: 0.41568628, b: 0.4392157, a: 1}

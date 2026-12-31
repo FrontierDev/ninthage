@@ -18,11 +18,13 @@ MonoBehaviour:
     Biomes:
     - Grassland
     - Temperate deciduous forest
+    - Temperate rainforest
     - Taiga
     - Tundra
     Zones: []
   _settled: 1
-  _savedAs: 
+  _homesRepair: 1
+  _savedAs: 881a5afdc98c06a5bce312820ca6820f
   Type: 1
   Invented: 0
   Recipe:

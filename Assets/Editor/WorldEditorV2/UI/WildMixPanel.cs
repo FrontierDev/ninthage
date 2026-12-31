@@ -48,15 +48,15 @@ namespace Game.Editor.WorldEditorV2.UI
 
             var species = LocalTerrainUI.Section("Species", false);
             species.Add(LocalTerrainUI.Muted(biomes.Count > 0
-                ? $"Picked for {string.Join(", ", biomes)}{(string.IsNullOrEmpty(zone) ? "" : $" and the zone {zone}")}, from where each grows in the Tree Studio. Untick any you don't want here."
-                : "The World Editor's biomes could not be read here, so only species set to grow in this zone are picked."));
+                ? $"The species set to grow in {string.Join(", ", biomes)}{(string.IsNullOrEmpty(zone) ? "" : $" or in {zone}")} (Tree Studio, where it grows). Untick any you don't want here."
+                : "The World Editor's biomes could not be read here, so only species set to grow in this zone are listed."));
             var suited = WildMix.Suited(WildMix.Library(), biomes, zone);
             foreach (var (kind, isKind) in KINDS)
             {
                 var ofKind = suited.FindAll(entry => isKind(entry));
                 var row = LocalTerrainUI.Row(true);
                 row.style.marginTop = 2f;
-                var label = new Label(kind) { style = { width = 70f } };
+                var label = new Label(kind) { style = { width = 70f, unityFontStyleAndWeight = FontStyle.Bold } };
                 row.Add(label);
                 if (ofKind.Count == 0)
                 {
@@ -67,8 +67,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 foreach (var entry in ofKind)
                 {
                     var guid = WildMix.Guid(entry);
-                    var toggle = new Toggle(entry.name) { value = !mix.Excluded.Contains(guid), tooltip = $"Whether {entry.name} grows here." };
-                    toggle.style.marginRight = 8f;
+                    var toggle = new Toggle { text = entry.name, value = !mix.Excluded.Contains(guid), tooltip = $"Whether {entry.name} grows here." };
+                    toggle.style.marginRight = 12f;
                     toggle.RegisterValueChangedCallback(change =>
                     {
                         mix.Excluded.Remove(guid);

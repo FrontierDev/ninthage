@@ -21,7 +21,8 @@ MonoBehaviour:
     - Tropical rainforest
     Zones: []
   _settled: 1
-  _savedAs: 
+  _homesRepair: 1
+  _savedAs: a4de47b15f2d798b2e9cd7b131ad4000
   LeafDark: {r: 0.19607843, g: 0.21960784, b: 0.10980392, a: 1}
   LeafMid: {r: 0.2901961, g: 0.3137255, b: 0.13333334, a: 1}
   LeafLight: {r: 0.42352942, g: 0.43137255, b: 0.17254902, a: 1}

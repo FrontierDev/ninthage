@@ -21,7 +21,8 @@ MonoBehaviour:
     - Temperate rainforest
     Zones: []
   _settled: 1
-  _savedAs: 
+  _homesRepair: 1
+  _savedAs: b799e1b796efd44234c3284e36c131cb
   Type: 0
   Invented: 0
   Recipe:

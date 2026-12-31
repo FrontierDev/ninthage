@@ -16,11 +16,11 @@ MonoBehaviour:
   Variety: 1
   Homes:
     Biomes:
-    - Temperate deciduous forest
-    - Grassland
+    - Wetland
     - Temperate rainforest
     Zones: []
   _settled: 1
+  _homesRepair: 1
   _savedAs: 
   LeafDark: {r: 0.14117648, g: 0.21568628, b: 0.21960784, a: 1}
   LeafMid: {r: 0.21176471, g: 0.3137255, b: 0.29803923, a: 1}

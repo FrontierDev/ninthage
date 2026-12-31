@@ -22,6 +22,7 @@ MonoBehaviour:
     Zones:
     - Upper Eldafryn
   _settled: 1
+  _homesRepair: 1
   _savedAs: 14946d14d5936e53e675703467acf70a
   LeafDark: {r: 0.17254902, g: 0.20392157, b: 0.11764706, a: 1}
   LeafMid: {r: 0.22745098, g: 0.25882354, b: 0.1254902, a: 1}

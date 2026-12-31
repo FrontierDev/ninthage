@@ -21,6 +21,7 @@ MonoBehaviour:
     - Tundra
     Zones: []
   _settled: 1
+  _homesRepair: 1
   _savedAs: 
   LeafDark: {r: 0.16470589, g: 0.21960784, b: 0.14117648, a: 1}
   LeafMid: {r: 0.23529412, g: 0.29803923, b: 0.16470589, a: 1}

@@ -17,11 +17,11 @@ MonoBehaviour:
   Homes:
     Biomes:
     - Grassland
-    - Temperate deciduous forest
-    - Taiga
-    - Tundra
+    - Savanna
+    - Cold desert
     Zones: []
   _settled: 1
+  _homesRepair: 1
   _savedAs: 
   Type: 3
   Invented: 0

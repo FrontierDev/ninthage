@@ -16,12 +16,12 @@ MonoBehaviour:
   Variety: 1
   Homes:
     Biomes:
+    - Taiga
     - Temperate deciduous forest
-    - Grassland
-    - Temperate rainforest
     Zones: []
   _settled: 1
-  _savedAs: 
+  _homesRepair: 1
+  _savedAs: 637ed63da0ea9b23f97de4eff6168914
   Type: 2
   Invented: 0
   Recipe:

@@ -59,31 +59,11 @@
                         }
                     ],
                     "Wilderness": {
-                        "GroupSpacing": 48.0,
-                        "GroupRadius": 14.0,
-                        "Clearings": 0.25,
-                        "Items": [
-                            {
-                                "Species": "ab82c4a7fcfcb2e4bb2255b139f4b9cd",
-                                "Form": 0,
-                                "Spot": 0,
-                                "PerHectare": 12.0,
-                                "Room": 6.008998394012451,
-                                "MaxSlope": 32.0,
-                                "LeastScale": 0.8999999761581421,
-                                "MostScale": 1.100000023841858
-                            },
-                            {
-                                "Species": "ab82c4a7fcfcb2e4bb2255b139f4b9cd",
-                                "Form": 1,
-                                "Spot": 1,
-                                "PerHectare": 3.0,
-                                "Room": 1.6695072650909424,
-                                "MaxSlope": 35.0,
-                                "LeastScale": 0.8999999761581421,
-                                "MostScale": 1.100000023841858
-                            }
-                        ]
+                        "Trees": 1,
+                        "Undergrowth": 1,
+                        "Rocks": 3,
+                        "Deadwood": 1,
+                        "Excluded": []
                     }
                 }
             ]

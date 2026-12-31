@@ -20,6 +20,7 @@ MonoBehaviour:
     - Temperate deciduous forest
     Zones: []
   _settled: 1
+  _homesRepair: 1
   _savedAs: 
   LeafDark: {r: 0.17254902, g: 0.21176471, b: 0.11764706, a: 1}
   LeafMid: {r: 0.24313726, g: 0.2901961, b: 0.14117648, a: 1}

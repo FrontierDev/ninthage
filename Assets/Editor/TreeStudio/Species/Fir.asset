@@ -20,6 +20,7 @@ MonoBehaviour:
     - Temperate rainforest
     Zones: []
   _settled: 1
+  _homesRepair: 1
   _savedAs: 
   LeafDark: {r: 0.13333334, g: 0.18039216, b: 0.12941177, a: 1}
   LeafMid: {r: 0.1882353, g: 0.24313726, b: 0.15294118, a: 1}

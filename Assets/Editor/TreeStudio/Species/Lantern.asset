@@ -20,6 +20,7 @@ MonoBehaviour:
     - Cursed
     Zones: []
   _settled: 1
+  _homesRepair: 1
   _savedAs: 
   LeafDark: {r: 0.11764706, g: 0.19607843, b: 0.1882353, a: 1}
   LeafMid: {r: 0.16470589, g: 0.28235295, b: 0.25882354, a: 1}

@@ -16,12 +16,11 @@ MonoBehaviour:
   Variety: 1
   Homes:
     Biomes:
-    - Grassland
-    - Temperate deciduous forest
-    - Taiga
-    - Tundra
+    - Hot desert
+    - Tropical seasonal forest
     Zones: []
   _settled: 1
+  _homesRepair: 1
   _savedAs: 
   Type: 13
   Invented: 1

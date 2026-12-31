@@ -20,6 +20,7 @@ MonoBehaviour:
     - Tropical seasonal forest
     Zones: []
   _settled: 1
+  _homesRepair: 1
   _savedAs: 
   LeafDark: {r: 0.15686275, g: 0.17254902, b: 0.22745098, a: 1}
   LeafMid: {r: 0.21176471, g: 0.2509804, b: 0.29803923, a: 1}

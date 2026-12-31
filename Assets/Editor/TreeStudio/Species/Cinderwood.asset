@@ -16,11 +16,11 @@ MonoBehaviour:
   Variety: 1
   Homes:
     Biomes:
-    - Temperate deciduous forest
-    - Grassland
-    - Temperate rainforest
+    - Hot desert
+    - Cursed
     Zones: []
   _settled: 1
+  _homesRepair: 1
   _savedAs: 
   LeafDark: {r: 0.16078432, g: 0.09019608, b: 0.09019608, a: 1}
   LeafMid: {r: 0.29803923, g: 0.13333334, b: 0.12156863, a: 1}
