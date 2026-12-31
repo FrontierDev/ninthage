@@ -5,15 +5,11 @@ Shader "Ninth Age/Far Terrain"
     // slice per level, texel (0, 0) at _FarLevel[l].xy. Each vertex morphs toward the next two coarser levels with ground
     // distance from _FarCamera, so every patch computes the same position and height for a shared point (no cracks).
     // Inside loaded chunks (_FarHole, _FarHoleMask) the ground sinks NA_FAR_HOLE_DROP metres under the real terrain.
-    // Lighting is the main light and ambient only; the atmospheric perspective pass adds haze from depth.
+    // The colour is the baked far colour (_FarColours, one BC1 texel per cell, sRGB), blended between levels like the
+    // normal. Lighting is the main light and ambient only; the atmospheric perspective pass adds haze from depth.
     Properties
     {
-        _GrassColor ("Grass", Color) = (0.20, 0.27, 0.12, 1)
-        _DryColor ("Dry ground", Color) = (0.33, 0.31, 0.22, 1)
-        _RockColor ("Rock", Color) = (0.36, 0.34, 0.31, 1)
-        _ShoreColor ("Below sea level", Color) = (0.06, 0.12, 0.15, 1)
-        _RockSlopeStart ("Rock from (degrees)", Range(0, 90)) = 32
-        _RockSlopeFull ("Rock full (degrees)", Range(0, 90)) = 45
+        _ColourScale ("Colour brightness", Range(0.5, 2)) = 1
     }
 
     HLSLINCLUDE
@@ -27,16 +23,13 @@ Shader "Ninth Age/Far Terrain"
     #define NA_FAR_HOLE_DROP 40.0
 
     CBUFFER_START(UnityPerMaterial)
-        half4 _GrassColor;
-        half4 _DryColor;
-        half4 _RockColor;
-        half4 _ShoreColor;
-        float _RockSlopeStart;
-        float _RockSlopeFull;
+        half _ColourScale;
     CBUFFER_END
 
     TEXTURE2D_ARRAY(_FarHeights);
     SAMPLER(sampler_FarHeights);
+    TEXTURE2D_ARRAY(_FarColours);
+    SAMPLER(sampler_FarColours);
     StructuredBuffer<float4> _FarPatches;
     float4 _FarLevel[NA_FAR_LEVELS];   // texel (0, 0) world x, z; 1 / cell; cell
     float4 _FarHeight;                 // height min, height range, sea level
@@ -128,6 +121,22 @@ Shader "Ninth Age/Far Terrain"
         return normalize(float3(-hx, 2.0 * c, -hz));
     }
 
+    // The baked colour at a place from one level's colour texture (texel centres at cell centres).
+    half3 NAFarColourAt(float2 xz, int level)
+    {
+        float4 l = _FarLevel[level];
+        float2 uv = (xz - l.xy) * l.z / NA_FAR_TEXTURE;
+        return SAMPLE_TEXTURE2D_ARRAY_LOD(_FarColours, sampler_FarColours, uv, level, 0).rgb;
+    }
+
+    half3 NAFarColour(NAFarVaryings input)
+    {
+        float lod = clamp(input.lod, 0.0, NA_FAR_LEVELS - 1.0);
+        int l0 = (int)floor(lod);
+        int l1 = min(l0 + 1, NA_FAR_LEVELS - 1);
+        return lerp(NAFarColourAt(input.positionWS.xz, l0), NAFarColourAt(input.positionWS.xz, l1), frac(lod)) * _ColourScale;
+    }
+
     float3 NAFarNormal(NAFarVaryings input)
     {
         float lod = clamp(input.lod, 0.0, NA_FAR_LEVELS - 1.0);
@@ -157,10 +166,7 @@ Shader "Ninth Age/Far Terrain"
             half4 Fragment(NAFarVaryings input) : SV_Target
             {
                 float3 n = NAFarNormal(input);
-                float slope = degrees(acos(saturate(n.y)));
-                half3 albedo = lerp(_GrassColor.rgb, _DryColor.rgb, saturate((slope - 15.0) / 15.0));
-                albedo = lerp(albedo, _RockColor.rgb, smoothstep(_RockSlopeStart, _RockSlopeFull, slope));
-                albedo = lerp(albedo, _ShoreColor.rgb, step(input.positionWS.y, _FarHeight.z + 0.5));
+                half3 albedo = NAFarColour(input);
 
                 Light sun = GetMainLight();
                 half3 light = sun.color * saturate(dot(n, sun.direction)) + SampleSH(n);

@@ -12,7 +12,8 @@ namespace Game.Client.Rendering
     /// Draws the terrain beyond the loaded chunk scenes, out to about 49 km, from the far height pyramid FarTerrainBake writes
     /// (World_Far Addressables group). Each of the LEVELS levels keeps a 512 x 512 height texture centred on the camera
     /// (4 m cells to 512 m cells, so 2 km to 262 km across), filled from the about 3 x 3 tiles of that level it covers and
-    /// refilled when the camera has moved RECENTRE_CELLS cells. A quadtree of 32 x 32-cell patches is chosen each frame (a
+    /// refilled when the camera has moved RECENTRE_CELLS cells, and a 512 x 512 BC1 colour texture filled block for block
+    /// from the colour tiles beside them (one texel per cell). A quadtree of 32 x 32-cell patches is chosen each frame (a
     /// patch of level L splits while the camera is within RANGE_CELLS of the next level's cells) and drawn in one call with
     /// one shared grid mesh; the shader morphs each vertex toward the next two coarser levels with distance, so levels meet
     /// without cracks or popping. Where a chunk scene is loaded the far ground sinks out of sight under the real terrain.
@@ -23,7 +24,8 @@ namespace Game.Client.Rendering
         private const string INDEX_ADDRESS = "FarTerrain/Index";           // FarTerrainBake.INDEX_ADDRESS
         private const string MATERIAL_ADDRESS = "FarTerrain/Material";     // FarTerrainBake.MATERIAL_ADDRESS
         private const string TILE_ADDRESS = "FarTerrain/H_{0}_{1}_{2}";    // FarTerrainBake.TILE_ADDRESS
-        private const int TILE_MAGIC = 0x54524146, INDEX_MAGIC = 0x58444946, VERSION = 2;   // FarTerrainBake
+        private const string COLOUR_ADDRESS = "FarTerrain/C_{0}_{1}_{2}";  // FarTerrainBake.COLOUR_ADDRESS
+        private const int TILE_MAGIC = 0x54524146, INDEX_MAGIC = 0x58444946, VERSION = 3;   // FarTerrainBake
         private const int HEADER_BYTES = 5 * sizeof(int);
         public const int LEVELS = 8;
         public const int BASE_CELL_METRES = 4;
@@ -38,8 +40,11 @@ namespace Game.Client.Rendering
         private const int CHUNK_METRES = 256;
         private const int HOLE_WINDOW = 5;              // chunks per side of the loaded-chunk mask round the camera's chunk
         private const int MAX_PATCHES = 4096;
+        private const int BLOCK = 4;                    // BC1 block side: texture origins and copies are whole blocks
+        private static readonly Color SEA_COLOUR = new(0.15f, 0.24f, 0.28f);   // sRGB; FarTerrainBake.SEA_COLOUR
 
         private static readonly int HEIGHTS_ID = Shader.PropertyToID("_FarHeights");
+        private static readonly int COLOURS_ID = Shader.PropertyToID("_FarColours");
         private static readonly int LEVEL_ID = Shader.PropertyToID("_FarLevel");
         private static readonly int PATCHES_ID = Shader.PropertyToID("_FarPatches");
         private static readonly int HEIGHT_ID = Shader.PropertyToID("_FarHeight");
@@ -60,6 +65,7 @@ namespace Game.Client.Rendering
         private readonly HashSet<(int, int)>[] _present = new HashSet<(int, int)>[LEVELS];
         private readonly Dictionary<(int, int, int), ushort[]> _tiles = new();
         private readonly Dictionary<(int, int, int), AsyncOperationHandle<TextAsset>> _loads = new();
+        private readonly Dictionary<(int, int, int), AsyncOperationHandle<Texture2D>> _colourTiles = new();   // held until evicted
         private readonly List<Vector4> _patches = new();
         private readonly Vector4[] _levelVectors = new Vector4[LEVELS];
         private readonly Plane[] _planes = new Plane[6];
@@ -69,7 +75,9 @@ namespace Game.Client.Rendering
         private Material _material;
         private Mesh _mesh;
         private Texture2DArray _heights;
+        private Texture2DArray _colours;
         private Texture2D _staging;
+        private Texture2D _seaColour;
         private GraphicsBuffer _patchBuffer;
         private float _heightMin, _heightRange, _seaLevel;
         private ushort _sea;
@@ -101,12 +109,17 @@ namespace Game.Client.Rendering
             foreach (var handle in _loads.Values)
                 if (handle.IsValid()) Addressables.Release(handle);
             _loads.Clear();
+            foreach (var handle in _colourTiles.Values)
+                if (handle.IsValid()) Addressables.Release(handle);
+            _colourTiles.Clear();
             if (_indexHandle.IsValid()) Addressables.Release(_indexHandle);
             if (_materialHandle.IsValid()) Addressables.Release(_materialHandle);
             _patchBuffer?.Release();
             if (_mesh != null) Destroy(_mesh);
             if (_heights != null) Destroy(_heights);
+            if (_colours != null) Destroy(_colours);
             if (_staging != null) Destroy(_staging);
+            if (_seaColour != null) Destroy(_seaColour);
         }
 
         private void Update()
@@ -151,6 +164,7 @@ namespace Game.Client.Rendering
                 _levelVectors[level] = new Vector4(origin.x * cell + WORLD_OFFSET, origin.y * cell + WORLD_OFFSET, 1f / cell, cell);
             }
             _properties.SetTexture(HEIGHTS_ID, _heights);
+            _properties.SetTexture(COLOURS_ID, _colours);
             _properties.SetVectorArray(LEVEL_ID, _levelVectors);
             _properties.SetBuffer(PATCHES_ID, _patchBuffer);
             _properties.SetVector(HEIGHT_ID, new Vector4(_heightMin, _heightRange, _seaLevel, 0f));
@@ -194,6 +208,15 @@ namespace Game.Client.Rendering
                 hideFlags = HideFlags.DontSave
             };
             _heights.Apply(false, true);
+            _colours = new Texture2DArray(TEXTURE, TEXTURE, LEVELS, TextureFormat.DXT1, false, false)
+            {
+                name = "Far Terrain Colours",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+                hideFlags = HideFlags.DontSave
+            };
+            _colours.Apply(false, true);
+            _seaColour = SolidBlocks(SEA_COLOUR);
             _staging = new Texture2D(TEXTURE, TEXTURE, TextureFormat.R16, false, true) { hideFlags = HideFlags.DontSave };
             _mesh = BuildMesh();
             _properties = new MaterialPropertyBlock();
@@ -229,6 +252,26 @@ namespace Game.Client.Rendering
             if (minX > maxX) return false;
             _dataTiles = new RectInt(minX, minY, maxX - minX + 1, maxY - minY + 1);
             return true;
+        }
+
+        // A TILE_CELLS square BC1 texture of one colour, copied where a level's texture covers a tile that has no file.
+        private static Texture2D SolidBlocks(Color colour)
+        {
+            var r = (ushort)Mathf.RoundToInt(Mathf.Clamp01(colour.r) * 31f);
+            var g = (ushort)Mathf.RoundToInt(Mathf.Clamp01(colour.g) * 63f);
+            var b = (ushort)Mathf.RoundToInt(Mathf.Clamp01(colour.b) * 31f);
+            var packed = (ushort)((r << 11) | (g << 5) | b);
+            var blocks = new byte[TILE_CELLS / BLOCK * (TILE_CELLS / BLOCK) * 8];
+            for (var i = 0; i < blocks.Length; i += 8)
+            {
+                // Both end colours the same and every index 0: the whole block is that colour.
+                blocks[i] = blocks[i + 2] = (byte)(packed & 0xFF);
+                blocks[i + 1] = blocks[i + 3] = (byte)(packed >> 8);
+            }
+            var texture = new Texture2D(TILE_CELLS, TILE_CELLS, TextureFormat.DXT1, false, false) { hideFlags = HideFlags.DontSave };
+            texture.SetPixelData(blocks, 0);
+            texture.Apply(false, true);
+            return texture;
         }
 
         // One GRID x GRID patch: vertex (i, 0, j) for grid corner (i, j); the shader places and shapes it.
@@ -311,19 +354,22 @@ namespace Game.Client.Rendering
             var off = Mathf.Max(Mathf.Abs(eye.x - centre.x), Mathf.Abs(eye.y - centre.y)) / cell;
             if (!state.Loading && (!state.Ready || off > RECENTRE_CELLS))
             {
-                state.Wanted = new Vector2Int(Mathf.FloorToInt((eye.x - WORLD_OFFSET) / cell) - TEXTURE / 2, Mathf.FloorToInt((eye.y - WORLD_OFFSET) / cell) - TEXTURE / 2);
+                state.Wanted = new Vector2Int(FloorDiv(Mathf.FloorToInt((eye.x - WORLD_OFFSET) / cell) - TEXTURE / 2, BLOCK) * BLOCK,
+                    FloorDiv(Mathf.FloorToInt((eye.y - WORLD_OFFSET) / cell) - TEXTURE / 2, BLOCK) * BLOCK);
                 state.Loading = true;
                 ForEachTile(level, state.Wanted, (tx, ty) => Request(level, tx, ty));
             }
             if (!state.Loading || !fill) return false;
             var ready = true;
-            ForEachTile(level, state.Wanted, (tx, ty) => ready &= !_present[level].Contains((tx, ty)) || _tiles.ContainsKey((level, tx, ty)));
+            ForEachTile(level, state.Wanted, (tx, ty) => ready &= !_present[level].Contains((tx, ty))
+                || (_tiles.ContainsKey((level, tx, ty)) && _colourTiles.TryGetValue((level, tx, ty), out var colour) && colour.IsDone));
             if (!ready) return false;
 
             Fill(level, state.Wanted, state.Texels);
             _staging.SetPixelData(state.Texels, 0);
             _staging.Apply(false, false);
             Graphics.CopyTexture(_staging, 0, 0, _heights, level, 0);
+            CopyColours(level, state.Wanted);
             state.Origin = state.Wanted;
             state.Ready = true;
             state.Loading = false;
@@ -362,10 +408,28 @@ namespace Game.Client.Rendering
             }
         }
 
+        // Copies the colour tiles' blocks a level's texture covers into its slice (the sea colour where a tile has none).
+        private void CopyColours(int level, Vector2Int origin)
+        {
+            ForEachTile(level, origin, (tx, ty) =>
+            {
+                int x0 = Mathf.Max(origin.x, tx * TILE_CELLS), x1 = Mathf.Min(origin.x + TEXTURE, (tx + 1) * TILE_CELLS);
+                int y0 = Mathf.Max(origin.y, ty * TILE_CELLS), y1 = Mathf.Min(origin.y + TEXTURE, (ty + 1) * TILE_CELLS);
+                Texture2D source = _seaColour;
+                if (_colourTiles.TryGetValue((level, tx, ty), out var handle) && handle.Status == AsyncOperationStatus.Succeeded
+                    && handle.Result != null && handle.Result.width == TILE_CELLS && handle.Result.format == TextureFormat.DXT1)
+                    source = handle.Result;
+                Graphics.CopyTexture(source, 0, 0, x0 - tx * TILE_CELLS, y0 - ty * TILE_CELLS, x1 - x0, y1 - y0,
+                    _colours, level, 0, x0 - origin.x, y0 - origin.y);
+            });
+        }
+
         private void Request(int level, int tx, int ty)
         {
             var key = (level, tx, ty);
-            if (!_present[level].Contains((tx, ty)) || _tiles.ContainsKey(key) || _loads.ContainsKey(key)) return;
+            if (!_present[level].Contains((tx, ty))) return;
+            if (!_colourTiles.ContainsKey(key)) _colourTiles[key] = Addressables.LoadAssetAsync<Texture2D>(string.Format(COLOUR_ADDRESS, level, tx, ty));
+            if (_tiles.ContainsKey(key) || _loads.ContainsKey(key)) return;
             _loads[key] = Addressables.LoadAssetAsync<TextAsset>(string.Format(TILE_ADDRESS, level, tx, ty));
         }
 
@@ -415,6 +479,14 @@ namespace Game.Client.Rendering
             foreach (var key in _tiles.Keys)
                 if (!keep.Contains(key)) drop.Add(key);
             foreach (var key in drop) _tiles.Remove(key);
+            drop.Clear();
+            foreach (var (key, handle) in _colourTiles)
+                if (!keep.Contains(key) && handle.IsDone) drop.Add(key);
+            foreach (var key in drop)
+            {
+                Addressables.Release(_colourTiles[key]);
+                _colourTiles.Remove(key);
+            }
         }
 
         // Which chunks of the HOLE_WINDOW x HOLE_WINDOW round the eye's chunk have their terrain loaded: there the far

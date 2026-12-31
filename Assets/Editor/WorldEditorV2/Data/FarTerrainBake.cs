@@ -5,6 +5,7 @@ using UnityEditor;
 using UnityEditor.AddressableAssets;
 using UnityEditor.AddressableAssets.Settings;
 using UnityEditor.AddressableAssets.Settings.GroupSchemas;
+using Game.Client.Rendering;
 using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.Data
@@ -16,8 +17,12 @@ namespace Game.Editor.WorldEditorV2.Data
     /// manual edits, roads and lakes are in them, and chunks with no TerrainData (open sea) read as sea level. Each sample of
     /// a higher level is a tent mean of the 3 x 3 samples of the level below round it, lifted halfway toward their highest,
     /// so coarse levels keep summits; two tiles compute a shared edge from the same samples, so they agree exactly. The far
-    /// terrain needs only about 3 x 3 tiles per level at once (about 10 MB), however far it draws. The files, an index of
-    /// them and the far terrain material go in the Addressables group World_Far, packed in bundles of 8 x 8 tiles.
+    /// terrain needs only about 3 x 3 tiles per level at once (about 10 MB), however far it draws. Beside each height tile
+    /// is a colour tile, FarColour_*.png (256 x 256, one texel per cell, BC1 so 32 KB): at level 0 each texel is the mean
+    /// over its 4 x 4 metres of the tile's painted colour (every paint material's mean albedo, weighted as the Control and
+    /// Weights maps weigh it, shaded by the form map as the terrain shader shades it); each level up averages 2 x 2 texels.
+    /// The files, an index of them and the far terrain material go in the Addressables group World_Far, packed in bundles
+    /// of 8 x 8 tiles.
     /// </summary>
     internal static class FarTerrainBake
     {
@@ -30,7 +35,10 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const string INDEX_ADDRESS = "FarTerrain/Index";        // Game.Client.Rendering.FarTerrain reads these three
         internal const string MATERIAL_ADDRESS = "FarTerrain/Material";
         internal const string TILE_ADDRESS = "FarTerrain/H_{0}_{1}_{2}"; // level, tile x, tile y
-        internal const int VERSION = 2;
+        internal const string COLOUR_ADDRESS = "FarTerrain/C_{0}_{1}_{2}";
+        internal const string COLOUR_PREFIX = "FarColour_";
+        private const string AVERAGE_SHADER_PATH = "Assets/Shaders/WorldEditorV2TerrainPaintPreview.compute";   // its AverageColours kernel
+        internal const int VERSION = 3;
         internal const int LEVELS = 8;
         internal const int BASE_CELL_METRES = 4;
         internal const int TILE_CELLS = 256;
@@ -44,6 +52,11 @@ namespace Game.Editor.WorldEditorV2.Data
         private const int REGION_TILES = 8;           // tiles per bundle side
         private const int CACHE_LIMIT = 256;
         private const int MANIFEST_SAVE_INTERVAL = 16;
+        private const int COLOUR_CACHE_LIMIT = 64;
+        // The terrain shader's form shading (NAApplyForm in TerrainArraySurface.hlsl), without the streaks and strata.
+        private const float FORM_CAVITY_DARK = 0.70f, FORM_EDGE_LIGHT = 0.12f, FORM_GULLY_DARK = 0.80f, FORM_SPUR_LIGHT = 0.08f;
+        private static readonly Vector3 SEA_COLOUR = new Vector3(0.020f, 0.045f, 0.060f);       // linear; where there is no chunk
+        private static readonly Vector3 UNPAINTED_COLOUR = new Vector3(0.11f, 0.14f, 0.06f);    // linear; a chunk with no Control map
 
         [Serializable]
         private sealed class Entry
@@ -62,6 +75,39 @@ namespace Game.Editor.WorldEditorV2.Data
 
         private static readonly Dictionary<(int, int), float[]> _chunks = new Dictionary<(int, int), float[]>();
         private static readonly Dictionary<(int, int, int), ushort[]> _tiles = new Dictionary<(int, int, int), ushort[]>();
+        private static readonly Dictionary<(int, int, int), Vector3[]> _colours = new Dictionary<(int, int, int), Vector3[]>();
+        private static readonly Dictionary<(int, int), Vector3[]> _paints = new Dictionary<(int, int), Vector3[]>();
+        private static Vector3[] _materialColours = Array.Empty<Vector3>();
+
+        private sealed class ColourImport : AssetPostprocessor
+        {
+            // Colour tiles import as 256 x 256 BC1 without mipmaps, sRGB, not readable: the far terrain copies them
+            // block for block into its colour textures.
+            private void OnPreprocessTexture()
+            {
+                if (!assetPath.StartsWith(FOLDER + "/" + COLOUR_PREFIX, StringComparison.Ordinal)) return;
+                var importer = (TextureImporter)assetImporter;
+                importer.textureType = TextureImporterType.Default;
+                importer.sRGBTexture = true;
+                importer.mipmapEnabled = false;
+                importer.isReadable = false;
+                importer.npotScale = TextureImporterNPOTScale.None;
+                importer.wrapMode = TextureWrapMode.Clamp;
+                importer.filterMode = FilterMode.Bilinear;
+                importer.alphaSource = TextureImporterAlphaSource.None;
+                importer.maxTextureSize = TILE_CELLS;
+                importer.textureCompression = TextureImporterCompression.Compressed;
+                importer.crunchedCompression = false;
+                importer.SetPlatformTextureSettings(new TextureImporterPlatformSettings
+                {
+                    name = "Standalone",
+                    overridden = true,
+                    maxTextureSize = TILE_CELLS,
+                    format = TextureImporterFormat.DXT1,
+                    textureCompression = TextureImporterCompression.Compressed
+                });
+            }
+        }
 
         [MenuItem("Window/Terrain Far/Bake Far Heights")]
         private static void BakeMenu() => Debug.Log(Bake(false));
@@ -73,6 +119,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private static void CheckMenu() => Debug.Log(CheckSeams());
 
         internal static string FilePath(int level, int tx, int ty) => $"{FOLDER}/FarHeights_{level}_{tx}_{ty}.bytes";
+        internal static string ColourPath(int level, int tx, int ty) => $"{FOLDER}/{COLOUR_PREFIX}{level}_{tx}_{ty}.png";
 
         /// <summary>Bakes every tile whose inputs changed (or all of them with force), then the index and the Addressables
         /// entries. Returns a one-line report.</summary>
@@ -83,6 +130,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var seaLevel = TerrainChunkExport.ReadSeaLevel();
             if (float.IsNaN(seaLevel)) seaLevel = heightMin;
             var sea = Quantise(seaLevel, heightMin, heightRange);
+            var paletteKey = ReadMaterialColours();
 
             // Level 0 tiles hold an exported chunk; each level above holds the parents of the level below.
             var levels = new List<(int, int)>[LEVELS];
@@ -126,14 +174,14 @@ namespace Game.Editor.WorldEditorV2.Data
                             break;
                         }
                         done++;
-                        var key = InputKey(level, tx, ty, heightMin, heightRange, seaLevel, entries);
+                        var key = InputKey(level, tx, ty, heightMin, heightRange, seaLevel, paletteKey, entries);
                         if (!entries.TryGetValue((level, tx, ty), out var recorded))
                         {
                             recorded = new Entry { level = level, x = tx, y = ty };
                             entries[(level, tx, ty)] = recorded;
                             manifest.tiles.Add(recorded);
                         }
-                        if (!force && recorded.key == key && File.Exists(FilePath(level, tx, ty)))
+                        if (!force && recorded.key == key && File.Exists(FilePath(level, tx, ty)) && File.Exists(ColourPath(level, tx, ty)))
                         {
                             unchanged++;
                             continue;
@@ -141,6 +189,10 @@ namespace Game.Editor.WorldEditorV2.Data
                         var samples = level == 0 ? BakeBase(tx, ty, heightMin, heightRange, sea) : BakeUp(level, tx, ty, sea);
                         WriteTile(level, tx, ty, samples);
                         _tiles[(level, tx, ty)] = samples;
+                        var colours = level == 0 ? ColourBase(tx, ty) : ColourUp(level, tx, ty);
+                        WriteColour(level, tx, ty, colours);
+                        if (_colours.Count >= COLOUR_CACHE_LIMIT) _colours.Clear();
+                        _colours[(level, tx, ty)] = colours;
                         recorded.key = key;
                         baked++;
                         if (baked % MANIFEST_SAVE_INTERVAL == 0) File.WriteAllText(MANIFEST_PATH, JsonUtility.ToJson(manifest));
@@ -152,6 +204,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 File.WriteAllText(MANIFEST_PATH, JsonUtility.ToJson(manifest));
                 _chunks.Clear();
                 _tiles.Clear();
+                _colours.Clear();
+                _paints.Clear();
                 EditorUtility.UnloadUnusedAssetsImmediate();
             }
             if (cancelled) return $"Far heights: {baked} tile(s) baked, {unchanged} unchanged, cancelled (index and Addressables not updated).";
@@ -209,10 +263,12 @@ namespace Game.Editor.WorldEditorV2.Data
 
         // Everything a tile's samples depend on. Level 0: the 5 x 5 chunks it reads (its own 4 x 4 and the next row and
         // column, for its last samples). Higher levels: the keys of the 4 x 4 tiles below it whose samples its filter reads.
-        private static string InputKey(int level, int tx, int ty, float heightMin, float heightRange, float seaLevel, Dictionary<(int, int, int), Entry> entries)
+        private static string InputKey(int level, int tx, int ty, float heightMin, float heightRange, float seaLevel, string paletteKey,
+            Dictionary<(int, int, int), Entry> entries)
         {
             var hash = new Hash128();
             hash.Append(VERSION);
+            hash.Append(paletteKey);
             hash.Append(level);
             hash.Append(heightMin);
             hash.Append(heightRange);
@@ -314,6 +370,170 @@ namespace Game.Editor.WorldEditorV2.Data
             return samples;
         }
 
+        // Every paint material's mean albedo (linear), from the palette's albedo arrays at their smallest mip (the
+        // AverageColours kernel the Texture Paint preview uses). Returns a key that changes when the palette does.
+        private static string ReadMaterialColours()
+        {
+            _materialColours = Array.Empty<Vector3>();
+            var tables = AssetDatabase.LoadAssetAtPath<TerrainPaintTables>(TerrainChunkExport.TABLES_PATH);
+            var palette = tables != null ? tables.Palette : null;
+            var shader = AssetDatabase.LoadAssetAtPath<ComputeShader>(AVERAGE_SHADER_PATH);
+            if (palette == null || palette.AlbedoHeight == null || palette.MaterialCount == 0 || shader == null) return "no palette";
+            var kernel = shader.FindKernel("AverageColours");
+            using var buffer = new ComputeBuffer(palette.MaterialCount, 4 * sizeof(float));
+            shader.SetTexture(kernel, "_AlbedoHeight", palette.AlbedoHeight);
+            shader.SetBuffer(kernel, "_MaterialColoursOut", buffer);
+            shader.SetInt("_MaterialCount", palette.MaterialCount);
+            shader.Dispatch(kernel, (palette.MaterialCount + 63) / 64, 1, 1);
+            var values = new Vector4[palette.MaterialCount];
+            buffer.GetData(values);
+            _materialColours = new Vector3[values.Length];
+            for (var i = 0; i < values.Length; i++) _materialColours[i] = values[i];
+            return palette.ContentHash;
+        }
+
+        // A chunk's painted colour at 1 m (256 x 256, row = Z, linear), or null when the chunk has no TerrainData. A chunk
+        // without a Control map is UNPAINTED_COLOUR.
+        private static Vector3[] ReadPaint(int x, int y)
+        {
+            if (_paints.TryGetValue((x, y), out var cached)) return cached;
+            if (_paints.Count >= CACHE_LIMIT)
+            {
+                _paints.Clear();
+                EditorUtility.UnloadUnusedAssetsImmediate();
+            }
+            Vector3[] colours = null;
+            var data = AssetDatabase.LoadAssetAtPath<TerrainData>(TerrainChunkExport.DataPath(x, y));
+            if (data != null)
+            {
+                const int R = TerrainChunkExport.HEIGHTMAP_RESOLUTION, S = TerrainChunkExport.CHUNK_METRES;
+                colours = new Vector3[S * S];
+                Texture2D form = null;
+                foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(TerrainChunkExport.DataPath(x, y)))
+                    if (asset is Texture2D texture && texture.name == TerrainChunkExport.FORM_NAME) form = texture;
+                var formTexels = form != null && form.isReadable && form.width == R ? form.GetPixels32() : null;
+                if (TerrainTileMaps.TryGetControl(data, out var control, out var weights) && control.isReadable && weights.isReadable
+                    && control.width == R && weights.width == R)
+                {
+                    var ids = control.GetPixels32();
+                    var shares = weights.GetPixels32();
+                    for (var v = 0; v < S; v++)
+                        for (var u = 0; u < S; u++)
+                        {
+                            var t = v * R + u;
+                            var colour = Vector3.zero;
+                            var total = 0f;
+                            for (var c = 0; c < 3; c++)
+                            {
+                                int id = ids[t][c];
+                                float share = shares[t][c];
+                                if (id >= _materialColours.Length || share <= 0f) continue;
+                                colour += _materialColours[id] * share;
+                                total += share;
+                            }
+                            colour = total > 0f ? colour / total : UNPAINTED_COLOUR;
+                            if (formTexels != null) colour *= FormShade(formTexels[t]);
+                            colours[v * S + u] = colour;
+                        }
+                }
+                else
+                    for (var i = 0; i < colours.Length; i++) colours[i] = UNPAINTED_COLOUR;
+            }
+            _paints[(x, y)] = colours;
+            return colours;
+        }
+
+        private static float FormShade(Color32 form)
+        {
+            var fine = form.r / 255f * 2f - 1f;
+            var broad = form.g / 255f * 2f - 1f;
+            return Mathf.Lerp(1f, FORM_CAVITY_DARK, Mathf.Clamp01(-fine)) * (1f + FORM_EDGE_LIGHT * Mathf.Clamp01(fine))
+                * Mathf.Lerp(1f, FORM_GULLY_DARK, Mathf.Clamp01(-broad)) * (1f + FORM_SPUR_LIGHT * Mathf.Clamp01(broad));
+        }
+
+        // A level 0 colour tile: texel (i, k) is the mean of the 4 x 4 one-metre colours of cell (i, k).
+        private static Vector3[] ColourBase(int tx, int ty)
+        {
+            var colours = new Vector3[TILE_CELLS * TILE_CELLS];
+            const int S = TerrainChunkExport.CHUNK_METRES;
+            for (var k = 0; k < TILE_CELLS; k++)
+                for (var i = 0; i < TILE_CELLS; i++)
+                {
+                    int cx = tx * TILE_CHUNKS + i / CHUNK_CELLS, cz = ty * TILE_CHUNKS + k / CHUNK_CELLS;
+                    var paint = ReadPaint(cx, cz);
+                    if (paint == null)
+                    {
+                        colours[k * TILE_CELLS + i] = SEA_COLOUR;
+                        continue;
+                    }
+                    int u0 = i % CHUNK_CELLS * BASE_CELL_METRES, v0 = k % CHUNK_CELLS * BASE_CELL_METRES;
+                    var sum = Vector3.zero;
+                    for (var v = 0; v < BASE_CELL_METRES; v++)
+                        for (var u = 0; u < BASE_CELL_METRES; u++)
+                            sum += paint[(v0 + v) * S + u0 + u];
+                    colours[k * TILE_CELLS + i] = sum / (BASE_CELL_METRES * BASE_CELL_METRES);
+                }
+            return colours;
+        }
+
+        // A colour tile of level >= 1: texel (i, k) is the mean of the 2 x 2 texels of the level below it covers.
+        private static Vector3[] ColourUp(int level, int tx, int ty)
+        {
+            var colours = new Vector3[TILE_CELLS * TILE_CELLS];
+            const int HALF = TILE_CELLS / 2;
+            for (var k = 0; k < TILE_CELLS; k++)
+                for (var i = 0; i < TILE_CELLS; i++)
+                {
+                    var below = Colours(level - 1, 2 * tx + i / HALF, 2 * ty + k / HALF);
+                    if (below == null)
+                    {
+                        colours[k * TILE_CELLS + i] = SEA_COLOUR;
+                        continue;
+                    }
+                    int u = i % HALF * 2, v = k % HALF * 2;
+                    colours[k * TILE_CELLS + i] = 0.25f * (below[v * TILE_CELLS + u] + below[v * TILE_CELLS + u + 1]
+                        + below[(v + 1) * TILE_CELLS + u] + below[(v + 1) * TILE_CELLS + u + 1]);
+                }
+            return colours;
+        }
+
+        private static Vector3[] Colours(int level, int tx, int ty)
+        {
+            if (_colours.TryGetValue((level, tx, ty), out var cached)) return cached;
+            if (_colours.Count >= COLOUR_CACHE_LIMIT) _colours.Clear();
+            Vector3[] colours = null;
+            var path = ColourPath(level, tx, ty);
+            if (File.Exists(path))
+            {
+                var texture = new Texture2D(2, 2, TextureFormat.RGB24, false, false);
+                if (texture.LoadImage(File.ReadAllBytes(path)) && texture.width == TILE_CELLS && texture.height == TILE_CELLS)
+                {
+                    var texels = texture.GetPixels32();
+                    colours = new Vector3[texels.Length];
+                    for (var i = 0; i < texels.Length; i++)
+                        colours[i] = new Vector3(Mathf.GammaToLinearSpace(texels[i].r / 255f), Mathf.GammaToLinearSpace(texels[i].g / 255f),
+                            Mathf.GammaToLinearSpace(texels[i].b / 255f));
+                }
+                UnityEngine.Object.DestroyImmediate(texture);
+            }
+            _colours[(level, tx, ty)] = colours;
+            return colours;
+        }
+
+        // 256 x 256 sRGB PNG, row 0 at the tile's min Z (as Unity loads it).
+        private static void WriteColour(int level, int tx, int ty, Vector3[] colours)
+        {
+            var texels = new Color32[colours.Length];
+            for (var i = 0; i < colours.Length; i++)
+                texels[i] = new Color32(Gamma(colours[i].x), Gamma(colours[i].y), Gamma(colours[i].z), 255);
+            var texture = new Texture2D(TILE_CELLS, TILE_CELLS, TextureFormat.RGB24, false, false);
+            texture.SetPixels32(texels);
+            File.WriteAllBytes(ColourPath(level, tx, ty), texture.EncodeToPNG());
+            UnityEngine.Object.DestroyImmediate(texture);
+        }
+
+        private static byte Gamma(float linear) => (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.LinearToGammaSpace(Mathf.Clamp01(linear)) * 255f), 0, 255);
+
         // Header: TILE_MAGIC, VERSION, level, tx, ty (ints); then SAMPLES x SAMPLES ushorts, row = Z. Little endian.
         private static void WriteTile(int level, int tx, int ty, ushort[] samples)
         {
@@ -405,8 +625,11 @@ namespace Game.Editor.WorldEditorV2.Data
             Add(MATERIAL_PATH, MATERIAL_ADDRESS, "FarIndex");
             for (var level = 0; level < LEVELS; level++)
                 foreach (var (x, y) in levels[level])
-                    Add(FilePath(level, x, y), string.Format(TILE_ADDRESS, level, x, y),
-                        $"Far_{level}_{FloorDiv(x, REGION_TILES)}_{FloorDiv(y, REGION_TILES)}");
+                {
+                    var label = $"Far_{level}_{FloorDiv(x, REGION_TILES)}_{FloorDiv(y, REGION_TILES)}";
+                    Add(FilePath(level, x, y), string.Format(TILE_ADDRESS, level, x, y), label);
+                    Add(ColourPath(level, x, y), string.Format(COLOUR_ADDRESS, level, x, y), label);
+                }
             settings.SetDirty(AddressableAssetSettings.ModificationEvent.BatchModification, null, true, true);
             AssetDatabase.SaveAssets();
             return count;
