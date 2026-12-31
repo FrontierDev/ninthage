@@ -240,11 +240,13 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>
         /// Adds to <paramref name="into"/> everything the areas place inside <paramref name="window"/>, each with its mix as a preset
         /// from <paramref name="mix"/> (null when nothing grows there): a sub-zone's fill where its sub-zone is the one on top, a painted
-        /// area where it lies outside every sub-zone and no painted area listed after it covers it. Removed spots are left out.
+        /// area where it lies outside every sub-zone and no painted area listed after it covers it. Removed spots are left out. With
+        /// <paramref name="height"/> (world Y of the ground at a world X and Z) the layout answers the ground (PlacementLayout.Area.Height).
         /// Hand-placed things (<see cref="PlantArea.Placed"/>) are not spots: Bake places them itself. Throws ArgumentException when
         /// an area has too many group cells in the window (PlacementLayout).
         /// </summary>
-        internal void Lay(Rect window, ZoneLayout layout, Func<PlantArea, PlacementPreset> mix, List<(PlantArea Area, PlacementLayout.Spot Spot)> into)
+        internal void Lay(Rect window, ZoneLayout layout, Func<PlantArea, PlacementPreset> mix, List<(PlantArea Area, PlacementLayout.Spot Spot)> into,
+            Func<float, float, float> height = null)
         {
             if (layout == null) return;
             var spots = new List<PlacementLayout.Spot>();
@@ -258,7 +260,9 @@ namespace Game.Editor.WorldEditorV2.Data
                 var preset = mix(area);
                 if (preset == null) continue;
                 spots.Clear();
-                PlacementLayout.Lay(Layout(area, subzone, preset, layout), window, spots);
+                var laying = Layout(area, subzone, preset, layout);
+                laying.Height = height;
+                PlacementLayout.Lay(laying, window, spots);
                 var removed = new HashSet<Vector2Int>(area.Removed);
                 foreach (var spot in spots)
                     if ((subzone != null || !Covered(i, spot.Position, boxes)) && !removed.Contains(PlantArea.Spot(spot.Position))) into.Add((area, spot));

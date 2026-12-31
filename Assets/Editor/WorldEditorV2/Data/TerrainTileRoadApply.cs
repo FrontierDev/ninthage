@@ -35,7 +35,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const string DECK_MATERIAL_PATH = "Assets/Materials/mat_road_deck.mat";
         private const string DECK_SHADER = "Ninth Age/Road Deck";
         // Raise this with every change to how roads shape, paint or build a tile: the next Apply then builds them all.
-        internal const int BUILD = 14;
+        internal const int BUILD = 15;
 
         private const int R = TerrainChunkExport.HEIGHTMAP_RESOLUTION;
         private const int CHUNK = TerrainChunkExport.CHUNK_METRES;

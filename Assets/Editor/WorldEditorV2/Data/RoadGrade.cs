@@ -109,7 +109,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal static float[] Apply(float[] ground, int side, int originX, int originZ, IReadOnlyList<Road> roads, IReadOnlyList<RoadBridge> bridges = null)
         {
             float[] result = null;
-            bool[] forced = null, hewn = null;
+            bool[] forced = null, hewn = null, graded = null;   // graded: samples within a road's reach, the only ones Limit may move
             // Of the surfaces at each sample: metres to the edge of all of them together and to that of the nearest, which road that is
             // and its verge; the sum of their heights and of what each counts for; and how far grading has faded in.
             float[] edge = null, own = null, verge = null, heights = null, weights = null, faded = null;
@@ -128,6 +128,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     result = (float[])ground.Clone();
                     forced = new bool[side * side];
                     hewn = new bool[side * side];
+                    graded = new bool[side * side];
                     edge = new float[side * side];
                     own = new float[side * side];
                     verge = new float[side * side];
@@ -184,6 +185,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     float t = along[s];
                     var here = new Vector2(originX + s % side, originZ + s / side);
                     if (RoadLayout.Past(road, i, t, here) || rings.Count > 0 && RoadLayout.InRing(rings, road, here)) continue;
+                    graded[s] = true;
                     RoadPoint p0 = course[i], p1 = course[i + 1];
                     var level = Mathf.Lerp(p0.Level, p1.Level, t);
                     var half = Mathf.Lerp(p0.HalfWidth, p1.HalfWidth, t);
@@ -268,7 +270,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 forced[s] = true;
                 result[s] = ground[s] + faded[s] * (heights[s] / weights[s] - ground[s]);
             }
-            Limit(result, forced, hewn, side);
+            Limit(result, forced, hewn, graded, side);
             return result;
         }
 
@@ -315,20 +317,22 @@ namespace Game.Editor.WorldEditorV2.Data
         // Where banks of different roads or a road and a tall old slope meet, the grade can step by several metres between two samples.
         // Sweeps over the field keep the change from one sample to the next within MAX_STEP, moving only samples that are not under
         // a road's surface: the bank becomes a steep slope instead of a wall. Hewn slopes may be steeper.
-        private static void Limit(float[] height, bool[] forced, bool[] hewn, int side)
+        // Only samples the grading reached are moved: the ground beyond keeps its own cliffs, so a tile with a road in reach and its
+        // neighbour without one still hold the same ground along their shared edge.
+        private static void Limit(float[] height, bool[] forced, bool[] hewn, bool[] graded, int side)
         {
             for (var round = 0; round < 6; round++)
             {
                 for (var z = 0; z < side; z++)
-                    for (var x = 0; x < side; x++) Pull(height, forced, hewn, z * side + x, x > 0 ? z * side + x - 1 : -1, z > 0 ? (z - 1) * side + x : -1);
+                    for (var x = 0; x < side; x++) Pull(height, forced, hewn, graded, z * side + x, x > 0 ? z * side + x - 1 : -1, z > 0 ? (z - 1) * side + x : -1);
                 for (var z = side - 1; z >= 0; z--)
-                    for (var x = side - 1; x >= 0; x--) Pull(height, forced, hewn, z * side + x, x < side - 1 ? z * side + x + 1 : -1, z < side - 1 ? (z + 1) * side + x : -1);
+                    for (var x = side - 1; x >= 0; x--) Pull(height, forced, hewn, graded, z * side + x, x < side - 1 ? z * side + x + 1 : -1, z < side - 1 ? (z + 1) * side + x : -1);
             }
         }
 
-        private static void Pull(float[] height, bool[] forced, bool[] hewn, int at, int a, int b)
+        private static void Pull(float[] height, bool[] forced, bool[] hewn, bool[] graded, int at, int a, int b)
         {
-            if (forced[at]) return;
+            if (forced[at] || !graded[at]) return;
             var step = hewn[at] ? MAX_HEWN_STEP : MAX_STEP;
             if (a >= 0) height[at] = Mathf.Clamp(height[at], height[a] - step, height[a] + step);
             if (b >= 0) height[at] = Mathf.Clamp(height[at], height[b] - step, height[b] + step);

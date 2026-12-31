@@ -28,7 +28,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const string APPLIED_PATH = TerrainChunkExport.SCENE_FOLDER + "/Plants.applied.json";
         internal const string BUILT_FOLDER = TerrainChunkExport.SCENE_FOLDER + "/Plants";
         // Raise this with every change to how plants are laid out or stood on a tile: the next Apply then builds them all.
-        internal const int BUILD = 1;
+        internal const int BUILD = 2;
 
         private const int CHUNK = TerrainChunkExport.CHUNK_METRES;
         private const int R = TerrainChunkExport.HEIGHTMAP_RESOLUTION;
@@ -236,7 +236,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
                 var window = Rect.MinMaxRect((x - 0.5f) * CHUNK, (z - 0.5f) * CHUNK, (x + 0.5f) * CHUNK, (z + 0.5f) * CHUNK);
                 var spots = new List<(PlantArea Area, PlacementLayout.Spot Spot)>();
-                placing.Lay(window, layout, mixes.Get, spots);
+                placing.Lay(window, layout, mixes.Get, spots, ground.Height);
                 var built = new List<Built>();
                 var plants = new GameObject(OBJECT_NAME);
                 SceneManager.MoveGameObjectToScene(plants, scene);
