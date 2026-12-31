@@ -40,7 +40,8 @@ Shader "Ninth Age/Far Terrain"
     float4 _FarHeight;                 // height min, height range, sea level
     float4 _FarCamera;                 // eye x, y, z
     float4 _FarHole;                   // window min x, z; chunk metres; chunks per side
-    int _FarHoleMask;
+    #define NA_FAR_HOLE_WORDS 8
+    float _FarHoleBits[NA_FAR_HOLE_WORDS];   // which chunks of the window are loaded: bit (z * side + x), 16 bits a float
     float4 _NAWorldOffset;             // the floating origin (ClientPositionManager): world = drawn position + this
 
     // Height in metres at a world place, from one level's texture (bilinear; exact on that level's grid).
@@ -71,14 +72,14 @@ Shader "Ninth Age/Far Terrain"
     bool NAFarInHole(float2 xz)
     {
         float size = _FarHole.w;
-        uint mask = (uint)_FarHoleMask;
         [unroll] for (int i = 0; i < 4; i++)
         {
             float2 p = xz + float2((i & 1) ? 0.5 : -0.5, (i & 2) ? 0.5 : -0.5);
             float2 c = floor((p - _FarHole.xy) / _FarHole.z);
             if (any(c < 0.0) || any(c >= size)) return false;
             uint bit = (uint)(c.y * size + c.x);
-            if (((mask >> bit) & 1u) == 0u) return false;
+            uint word = (uint)_FarHoleBits[bit >> 4];
+            if (((word >> (bit & 15u)) & 1u) == 0u) return false;
         }
         return true;
     }

@@ -266,12 +266,14 @@ namespace Game.Client.Rendering
             foreach (var key in _scratch) _loads.Remove(key);
         }
 
-        // Which chunks have their terrain (and so their real trees and rocks) loaded. True when that changed.
+        // Which chunks have their scene's terrain (and so their real trees and rocks) loaded. The terrain ring's copies
+        // have no trees or rocks, so they don't count. True when that changed.
         private bool LoadedChunksChanged()
         {
             _scratch.Clear();
             foreach (var terrain in Terrain.activeTerrains)
-                if (terrain != null && terrain.TryGetComponent<TerrainTileComponent>(out var tile)) _scratch.Add((tile.TileX, tile.TileZ));
+                if (terrain != null && !TerrainRing.IsVisual(terrain) && terrain.TryGetComponent<TerrainTileComponent>(out var tile))
+                    _scratch.Add((tile.TileX, tile.TileZ));
             var changed = _scratch.Count != _loadedChunks.Count;
             if (!changed)
                 foreach (var key in _scratch)

@@ -61,9 +61,11 @@ MonoBehaviour:
   m_BuildAddressablesWithPlayerBuild: 2
   m_overridePlayerVersion: '[UnityEditor.PlayerSettings.bundleVersion]'
   m_GroupAssets:
+  - {fileID: 11400000, guid: 0dd2a33377db43841a41c4cb907aae33, type: 2}
   - {fileID: 11400000, guid: 7010d607b97642a49b8508914b05da6e, type: 2}
   - {fileID: 11400000, guid: c4fd592dfecb8674ea862d8cc01c617e, type: 2}
   - {fileID: 11400000, guid: 94a5f4317fe4ed144b2877022fdbd237, type: 2}
+  - {fileID: 11400000, guid: b741c3a01e4b49145972c951836b2b92, type: 2}
   - {fileID: 11400000, guid: ba67a5d87da223e448c124f14bae42ce, type: 2}
   - {fileID: 11400000, guid: 41d698ff1c4dfb045a27af262dc01352, type: 2}
   - {fileID: 11400000, guid: b287dfe4041daa540979616400cbc6df, type: 2}
@@ -165,6 +167,8 @@ MonoBehaviour:
     - Far_7_0_0
     - FarObjectsIndex
     - FarObjects_5_4
+    - Far_0_4_4
+    - TerrainRingIndex
   m_SchemaTemplates: []
   m_GroupTemplateObjects:
   - {fileID: 11400000, guid: c4d03bf35580a7f4f83724ca43add311, type: 2}

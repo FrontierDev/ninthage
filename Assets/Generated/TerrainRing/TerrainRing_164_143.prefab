@@ -1,0 +1,134 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &8928244076998028739
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1787396625448446929}
+  - component: {fileID: 343443358609563460}
+  - component: {fileID: 6204767596171404016}
+  - component: {fileID: 502197648103660669}
+  m_Layer: 6
+  m_Name: TerrainRing_164_143
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 2147483647
+  m_IsActive: 1
+--- !u!4 &1787396625448446929
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8928244076998028739}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 41856, y: -232, z: 36480}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!218 &343443358609563460
+Terrain:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8928244076998028739}
+  m_Enabled: 1
+  serializedVersion: 6
+  m_TerrainData: {fileID: 15600000, guid: e0efa2cd59ac1d843850be8bf3951c2a, type: 2}
+  m_TreeDistance: 5000
+  m_TreeBillboardDistance: 50
+  m_TreeCrossFadeLength: 5
+  m_TreeMaximumFullLODCount: 50
+  m_DetailObjectDistance: 80
+  m_DetailObjectDensity: 1
+  m_HeightmapPixelError: 5
+  m_SplatMapDistance: 100000
+  m_HeightmapMinimumLODSimplification: 0
+  m_HeightmapMaximumLOD: 0
+  m_ShadowCastingMode: 2
+  m_DrawHeightmap: 1
+  m_DrawInstanced: 1
+  m_DrawTreesAndFoliage: 1
+  m_StaticShadowCaster: 0
+  m_IgnoreQualitySettings: 0
+  m_ReflectionProbeUsage: 1
+  m_MaterialTemplate: {fileID: 2100000, guid: 7b3afa393f33c7240bea855885700d64, type: 2}
+  m_BakeLightProbesForTrees: 1
+  m_PreserveTreePrototypeLayers: 0
+  m_DeringLightProbesForTrees: 1
+  m_ReceiveGI: 1
+  m_ScaleInLightmap: 0.1
+  m_LightmapParameters: {fileID: 15203, guid: 0000000000000000f000000000000000, type: 0}
+  m_GroupingID: 1
+  m_RenderingLayerMask: 1
+  m_AllowAutoConnect: 1
+  m_EnableHeightmapRayTracing: 1
+  m_EnableTreesAndDetailsRayTracing: 0
+  m_TreeMotionVectorModeOverride: 3
+--- !u!114 &6204767596171404016
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8928244076998028739}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6bbb5f96e54a3724b9a89567e825b2d5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Game.Shared::Game.Shared.Components.TerrainTileComponent
+  _tileX: 164
+  _tileZ: 143
+  _hasBeenEroded: 0
+  _lastErosionProfileUsed: 
+  _generationRevision: 60bfc94603c745ec921648b50cecf309
+  _showPOIMarker: 0
+  _poiLabel: 
+  _poiTextSize: 14
+  _poiColor: {r: 1, g: 0.75, b: 0, a: 1}
+--- !u!114 &502197648103660669
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8928244076998028739}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0393c561b36a4d9fbda116b883162d0d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Game.Client::Game.Client.Rendering.TerrainTilePaint
+  _fields: {fileID: -7473415719071703518, guid: e0efa2cd59ac1d843850be8bf3951c2a, type: 2}
+  _ids: {fileID: 3450962534055179243, guid: e0efa2cd59ac1d843850be8bf3951c2a, type: 2}
+  _origin: {x: 41856, y: 36480, z: 8, w: 33}
+  _idOrigin: {x: 41728, y: 36352, z: 16, w: 33}
+  _tables: {fileID: 11400000, guid: 181e5068fc9398c4089045dd7ea533d2, type: 2}
+  _control: {fileID: 2210209664639729727, guid: e0efa2cd59ac1d843850be8bf3951c2a, type: 2}
+  _weights: {fileID: 5071527316071717422, guid: e0efa2cd59ac1d843850be8bf3951c2a, type: 2}
+  _cover: {fileID: -5901244605764920618, guid: e0efa2cd59ac1d843850be8bf3951c2a, type: 2}
+  _form: {fileID: -5084503157628075501, guid: e0efa2cd59ac1d843850be8bf3951c2a, type: 2}
+  _cliffs: {fileID: 0}
+  _talus:
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  _boulders: []
+  _turf: {fileID: 0}
+  _road: {fileID: 0}
+  _roadWear: {fileID: 0}
+  _roadMaterials: {x: -1, y: -1}
+  _roadStones: {fileID: 0}
+  _roadCobbles: {fileID: 0}
+  _roadStoneRenderers: []

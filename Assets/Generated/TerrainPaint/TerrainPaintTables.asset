@@ -21,5 +21,5 @@ MonoBehaviour:
   - {x: 2, y: 40, z: 0.5, w: 900}
   - {x: -2, y: 40, z: 48, w: 0}
   _palette: {fileID: 11400000, guid: 70b1545c683d6df4d9a8dfc3c46841a3, type: 2}
-  _tablesKey: dc3391fde1cebceb0f0a4f09cb53de1336a72799d1a31259f894d181a113249c
+  _tablesKey: 5e5caf1f52cf1df61a98b4b1eb5e944c530509a02c3348d8276267dfdefaf83b
   _groundFlora: {fileID: 0}

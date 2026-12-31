@@ -43,7 +43,8 @@ namespace Game.Client.Rendering
         private const float RECENTRE_CELLS = 48f;       // a level's texture is refilled when the camera is this many cells off its centre
         private const float FAR_CLIP = 60000f;
         private const int CHUNK_METRES = 256;
-        private const int HOLE_WINDOW = 5;              // chunks per side of the loaded-chunk mask round the camera's chunk
+        private const int HOLE_WINDOW = 2 * TerrainRing.MOST_REACH + 3;   // chunks per side of the loaded-chunk mask round the camera's chunk (11)
+        private const int HOLE_WORDS = 8;               // the mask in floats of 16 bits each (exact), at least HOLE_WINDOW^2 bits
         private const int MAX_PATCHES = 4096;
         private const int BLOCK = 4;                    // BC1 block side: texture origins and copies are whole blocks
         private static readonly Color SEA_COLOUR = new(0.15f, 0.24f, 0.28f);   // sRGB; FarTerrainBake.SEA_COLOUR
@@ -57,7 +58,9 @@ namespace Game.Client.Rendering
         private static readonly int HEIGHT_ID = Shader.PropertyToID("_FarHeight");
         private static readonly int CAMERA_ID = Shader.PropertyToID("_FarCamera");
         private static readonly int HOLE_ID = Shader.PropertyToID("_FarHole");
-        private static readonly int HOLE_MASK_ID = Shader.PropertyToID("_FarHoleMask");
+        private static readonly int HOLE_BITS_ID = Shader.PropertyToID("_FarHoleBits");
+        private readonly float[] _holeBits = new float[HOLE_WORDS];
+        private readonly int[] _holeWords = new int[HOLE_WORDS];
         private static readonly int WORLD_OFFSET_ID = Shader.PropertyToID("_NAWorldOffset");   // ClientPositionManager's floating origin
 
         private sealed class Level
@@ -659,15 +662,18 @@ namespace Game.Client.Rendering
         {
             int cx = Mathf.FloorToInt((eye.x - WORLD_OFFSET) / CHUNK_METRES) - HOLE_WINDOW / 2;
             int cz = Mathf.FloorToInt((eye.y - WORLD_OFFSET) / CHUNK_METRES) - HOLE_WINDOW / 2;
-            var mask = 0;
+            Array.Clear(_holeWords, 0, HOLE_WORDS);
             foreach (var terrain in Terrain.activeTerrains)
             {
                 if (terrain == null || !terrain.TryGetComponent<TerrainTileComponent>(out var tile)) continue;
                 int u = tile.TileX - cx, v = tile.TileZ - cz;
-                if (u >= 0 && v >= 0 && u < HOLE_WINDOW && v < HOLE_WINDOW) mask |= 1 << (v * HOLE_WINDOW + u);
+                if (u < 0 || v < 0 || u >= HOLE_WINDOW || v >= HOLE_WINDOW) continue;
+                var bit = v * HOLE_WINDOW + u;
+                _holeWords[bit >> 4] |= 1 << (bit & 15);
             }
+            for (var i = 0; i < HOLE_WORDS; i++) _holeBits[i] = _holeWords[i];
             _properties.SetVector(HOLE_ID, new Vector4(cx * CHUNK_METRES + WORLD_OFFSET, cz * CHUNK_METRES + WORLD_OFFSET, CHUNK_METRES, HOLE_WINDOW));
-            _properties.SetInteger(HOLE_MASK_ID, mask);
+            _properties.SetFloatArray(HOLE_BITS_ID, _holeBits);
         }
 
         private static int FloorDiv(int value, int divisor) => value >= 0 ? value / divisor : -((-value + divisor - 1) / divisor);

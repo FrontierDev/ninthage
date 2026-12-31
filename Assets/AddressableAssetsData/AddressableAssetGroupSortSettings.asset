@@ -13,6 +13,7 @@ MonoBehaviour:
   m_Name: AddressableAssetGroupSortSettings
   m_EditorClassIdentifier: Unity.Addressables.Editor::UnityEditor.AddressableAssets.Settings.GroupSchemas.AddressableAssetGroupSortSettings
   sortOrder:
+  - 3f2e71c1888761c4b9e4234bb3eab6e7
   - 3a1af5d143d7ed54686d961a93371273
   - 20552afae4e893d47ad3268cd5b4ec1b
   - 65acb28beba443c42b6a2504f87a4dc7
