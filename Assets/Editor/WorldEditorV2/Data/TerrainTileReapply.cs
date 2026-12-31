@@ -23,7 +23,7 @@ namespace Game.Editor.WorldEditorV2.Data
     {
         internal struct Report
         {
-            internal int Edited, Rewritten, Painted, NoSource, NoExport;
+            internal int Edited, Rewritten, Painted, NoSource, NoExport, NeighbourMissing;
             internal bool PaintSkipped, Cancelled;
         }
 
@@ -95,6 +95,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 : $"Found edits in {report.Edited} tile(s). Rewrote {report.Rewritten} tile(s) (neighbours the edits reach included) and repainted {report.Painted}.";
             if (report.PaintSkipped) message += "\nNothing was repainted: TerrainTileAutoPaint.compute was not found.";
             if (report.NoSource > 0) message += $"\n{report.NoSource} tile(s) have no Source map and were skipped: export them again (Overwrite hand-edited discards their edits).";
+            if (report.NeighbourMissing > 0) message += $"\n{report.NeighbourMissing} tile(s) were left as they are: a tile next to them has no Source map, so their edge could not be matched to it. Export that tile again.";
             EditorUtility.DisplayDialog("Apply Export Detail To Edits", message, "OK");
         }
 
@@ -167,6 +168,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     EditorUtility.DisplayProgressBar("Applying export detail", $"{tile.X}, {tile.Y}", (float)count++ / tiles.Count);
                     if (tile.MarginOnly || !NearEdit(tiles, tile)) continue;
+                    if (MissingNeighbour(tiles, tile))
+                    {
+                        report.NeighbourMissing++;
+                        continue;
+                    }
                     if (!Rewrite(tiles, tile, detail, cliffs, tables, water, out var paintMask)) continue;
                     touched.Add((tile, paintMask));
                     report.Rewritten++;
@@ -261,18 +267,17 @@ namespace Game.Editor.WorldEditorV2.Data
         private static void AddMarginTile(Dictionary<(int, int), Tile> tiles, int x, int y)
         {
             if (tiles.ContainsKey((x, y))) return;
+            // Its scene may be open, but it is still only margin: its own neighbours beyond are not loaded, so rewriting it would
+            // build its far edge from a repeat of that edge, and its heights and cliffs would part from the tile beyond (a step of
+            // metres on a cliff). That is what happened when the open tiles reached past the ring of the tile Apply was run on.
             var scene = SceneManager.GetSceneByPath(TerrainChunkExport.ScenePath(x, y));
-            if (scene.IsValid() && scene.isLoaded)
-            {
-                var terrain = FindTerrain(scene);
-                if (terrain != null && AddTile(tiles, terrain)) return;
-            }
+            Terrain terrain = null;
+            if (scene.IsValid() && scene.isLoaded) terrain = FindTerrain(scene);
             var path = TerrainChunkExport.DataPath(x, y);
-            if (!File.Exists(path)) return;
-            var data = AssetDatabase.LoadAssetAtPath<TerrainData>(path);
+            var data = terrain != null ? terrain.terrainData : File.Exists(path) ? AssetDatabase.LoadAssetAtPath<TerrainData>(path) : null;
             // Every exported tile stands at the height range's foot, which the manifest records.
             if (data == null || !TerrainChunkExport.TryReadHeightRange(out var heightMin, out _)) return;
-            AddTile(tiles, null, x, y, data, heightMin);
+            AddTile(tiles, terrain, x, y, data, heightMin, true);
         }
 
         /// <summary>
@@ -562,12 +567,14 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             var component = terrain.GetComponent<TerrainTileComponent>();
             if (component == null) return false;
-            return AddTile(tiles, terrain, component.TileX, component.TileZ, terrain.terrainData, terrain.transform.position.y);
+            return AddTile(tiles, terrain, component.TileX, component.TileZ, terrain.terrainData, terrain.transform.position.y, false);
         }
 
         // Reads a tile's heights and Source map; false (and the tile is left out) when it has no usable Source map. terrain is null
-        // for a margin tile, one read from its TerrainData asset without opening its scene.
-        private static bool AddTile(Dictionary<(int, int), Tile> tiles, Terrain terrain, int x, int y, TerrainData data, float baseY)
+        // for a tile read from its TerrainData asset without opening its scene. A margin tile is never rewritten, whether its scene
+        // is open or not.
+        private static bool AddTile(Dictionary<(int, int), Tile> tiles, Terrain terrain, int x, int y, TerrainData data, float baseY,
+            bool marginOnly)
         {
             if (tiles.ContainsKey((x, y))) return true;
             Texture2D source = null;
@@ -577,7 +584,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
             var tile = new Tile
             {
-                X = x, Y = y, Terrain = terrain, Data = data, Source = source, MarginOnly = terrain == null,
+                X = x, Y = y, Terrain = terrain, Data = data, Source = source, MarginOnly = marginOnly,
                 BaseY = baseY, Range = data.size.y,
                 Smooth = new float[R * R], Edit = new float[R * R], Current = new float[R * R], Dirty = new bool[R * R]
             };
@@ -636,6 +643,17 @@ namespace Game.Editor.WorldEditorV2.Data
             for (var dz = -1; dz <= 1; dz++)
                 for (var dx = -1; dx <= 1; dx++)
                     if (tiles.TryGetValue((tile.X + dx, tile.Y + dz), out var other) && other.AnyDirty) return true;
+            return false;
+        }
+
+        // Whether one of the eight tiles round this one was exported but is not here (it has no usable Source map). Rewrite would
+        // then stand in a repeat of this tile's edge for its ground, and the two would part along their shared edge.
+        private static bool MissingNeighbour(Dictionary<(int, int), Tile> tiles, Tile tile)
+        {
+            for (var dz = -1; dz <= 1; dz++)
+                for (var dx = -1; dx <= 1; dx++)
+                    if ((dx != 0 || dz != 0) && !tiles.ContainsKey((tile.X + dx, tile.Y + dz))
+                        && File.Exists(TerrainChunkExport.DataPath(tile.X + dx, tile.Y + dz))) return true;
             return false;
         }
 

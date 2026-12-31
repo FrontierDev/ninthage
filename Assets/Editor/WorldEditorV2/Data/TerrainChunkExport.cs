@@ -41,7 +41,7 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const int HEIGHTMAP_RESOLUTION = 257;
         internal const int CHUNK_METRES = 256;
         internal const int HEIGHT_MARGIN_METRES = 32;
-        internal const int EXPORT_VERSION = 7;
+        internal const int EXPORT_VERSION = 8;   // 8: rewrites tiles whose edges Apply built with a neighbour missing (edits kept)
         internal const string ADDRESSABLE_GROUP = "World_Scenes";
         internal const string TERRAIN_OBJECT_NAME = "Terrain";
         internal const int GROUPING_ID = 1;
