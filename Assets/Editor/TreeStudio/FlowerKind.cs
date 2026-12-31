@@ -7,7 +7,7 @@ using UnityEngine.UIElements;
 namespace Game.Editor.TreeStudio
 {
     /// <summary>Flowers: known ones, and ones that exist nowhere. Each model is a patch of several stems.</summary>
-    internal sealed class FlowerKind : PlantKind<FlowerSpecies>
+    internal sealed class FlowerKind : BloomKind<FlowerSpecies>
     {
         private const float MAX_HEIGHT = 4f;   // metres
         private static readonly string[] FORMS = { "Patches" };
@@ -47,20 +47,9 @@ namespace Game.Editor.TreeStudio
             BuildHeads(panel, species, fields);
             BuildFoliage(panel, species, fields);
             BuildVariety(panel, species, fields, "Patches", "How many different patches this species has. Each one costs memory; turn and size add more variety for free.", "How far the patches differ in size, height and number of stems.");
-            BuildPetalColours(panel, species, fields);
+            BuildPetalColours(panel, species, fields, "Petals and glow");
             BuildLeaves(panel, species, fields);
-            BuildStemColours(panel, species, fields);
-        }
-
-        private static void BuildInvent(VisualElement panel, FlowerSpecies species, StudioFields fields)
-        {
-            var section = LocalTerrainUI.Section("Invent");
-            var row = LocalTerrainUI.Row(true);
-            row.Add(LocalTerrainUI.Button("New shape", "Grows a flower nobody planned. Press again for the next one, undo to go back.", () => fields.ChangeShape(species.InventShape)));
-            row.Add(LocalTerrainUI.Button("New colours", "Paints it in colours nobody planned. Press again for the next ones, undo to go back.", () => fields.ChangeLook(species.InventColours)));
-            section.Add(row);
-            section.Add(Note("Replaces this species. Press Duplicate first to keep it."));
-            panel.Add(section);
+            BuildStemColours(panel, species, fields, "Flowers have no colliders: players walk through them.");
         }
 
         private static void BuildPatch(VisualElement panel, FlowerSpecies species, StudioFields fields)
@@ -107,31 +96,6 @@ namespace Game.Editor.TreeStudio
             AddSlider(section, species, fields, "Leaves", "On each stem.", 1f, 12f, r => r.LeafCount, (r, v) => r.LeafCount = Mathf.RoundToInt(v));
             AddSlider(section, species, fields, "Leaf length", "Metres.", 0.02f, 2f, r => r.LeafLength, (r, v) => r.LeafLength = v);
             AddSlider(section, species, fields, "Leaf width", "Against the length.", 0.03f, 0.8f, r => r.LeafWidth, (r, v) => r.LeafWidth = v);
-            panel.Add(section);
-        }
-
-        private static void BuildPetalColours(VisualElement panel, FlowerSpecies species, StudioFields fields)
-        {
-            var section = LocalTerrainUI.Section("Petals and glow");
-            fields.Colour(section, "Petal foot", () => species.PetalFoot, c => species.PetalFoot = c);
-            fields.Colour(section, "Petal middle", () => species.PetalMid, c => species.PetalMid = c);
-            fields.Colour(section, "Petal tip", () => species.PetalTip, c => species.PetalTip = c);
-            fields.Look(section, "Stripe", "A line in the foot's colour down each petal.", 0f, 1f, 0f, () => species.Stripe, value => species.Stripe = value);
-            fields.Colour(section, "Heart, foot", () => species.HeartDark, c => species.HeartDark = c);
-            fields.Colour(section, "Heart, top", () => species.HeartLight, c => species.HeartLight = c);
-            fields.Colour(section, "Glow", () => species.Glow, c => species.Glow = c);
-            fields.Look(section, "Glow strength", "0 does not glow. The heart glows first. It lights nothing around it.", 0f, 4f, 0f, () => species.GlowStrength, value => species.GlowStrength = value);
-            fields.Look(section, "Glow spread", "How far the glow climbs from the heart into the petals.", 0f, 1f, 0f, () => species.GlowSpread, value => species.GlowSpread = value);
-            panel.Add(section);
-        }
-
-        private static void BuildStemColours(VisualElement panel, FlowerSpecies species, StudioFields fields)
-        {
-            var section = LocalTerrainUI.Section("Stems");
-            fields.Colour(section, "In shade", () => species.BarkDark, c => species.BarkDark = c);
-            fields.Colour(section, "In light", () => species.BarkLight, c => species.BarkLight = c);
-            section.Add(LocalTerrainUI.Button("Reset all colours", "Everything goes back to the starting colours of this type.", () => fields.ChangeLook(species.ResetColours)));
-            section.Add(Note("Flowers have no colliders: players walk through them."));
             panel.Add(section);
         }
 

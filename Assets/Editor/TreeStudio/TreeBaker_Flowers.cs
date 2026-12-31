@@ -3,7 +3,7 @@ using UnityEngine.Rendering;
 
 namespace Game.Editor.TreeStudio
 {
-    // Flowers: one material and one mesh a level, without textures.
+    // Flowers, and what water plants share with them: one material and one mesh a level, without textures.
     internal static partial class TreeBaker
     {
         internal const int FLOWER_BUILD = 1;         // raise it when the same settings give other flowers
@@ -25,7 +25,7 @@ namespace Game.Editor.TreeStudio
         private static readonly int GLOW_SPREAD = Shader.PropertyToID("_GlowSpread");
         private static readonly int STRIPE = Shader.PropertyToID("_Stripe");
 
-        private static Materials NewFlowerMaterials(FlowerSpecies species)
+        private static Materials NewFlowerMaterials(BloomSpecies species)
         {
             var shader = Shader.Find("Ninth Age/Flower");
             if (shader == null) return default;
@@ -34,7 +34,7 @@ namespace Game.Editor.TreeStudio
             return materials;
         }
 
-        private static void ColourFlowers(Material flowers, FlowerSpecies species)
+        private static void ColourFlowers(Material flowers, BloomSpecies species)
         {
             flowers.SetColor(DARK, species.LeafDark);
             flowers.SetColor(MID, species.LeafMid);
@@ -52,22 +52,27 @@ namespace Game.Editor.TreeStudio
             flowers.SetFloat(GLOW_SPREAD, species.GlowSpread);
             flowers.SetFloat(STRIPE, species.Stripe);
             flowers.SetFloat(WIND, species.Wind);
+            if (species is WaterSpecies plants) flowers.SetFloat(CURRENT, plants.Habit == WaterHabit.Submerged ? 1f : 0f);
             flowers.enableInstancing = true;
         }
 
         /// <summary>Builds one patch of flowers in the open scene, with meshes that are not saved anywhere.</summary>
-        internal static GameObject Build(FlowerRecipe recipe, string name, Materials materials)
+        internal static GameObject Build(FlowerRecipe recipe, string name, Materials materials) =>
+            BuildPatch(name, level => FlowerMesher.Build(recipe, level), recipe.Height, recipe.Height >= SHADOW_HEIGHT, materials);
+
+        // Size is the height, or the width of a flat patch: larger ones are seen from farther off.
+        private static GameObject BuildPatch(string name, System.Func<int, TreeMeshData> mesh, float size, bool shadow, Materials materials)
         {
             var root = new GameObject(name);
-            var farther = Mathf.Clamp(recipe.Height / USUAL_HEIGHT, 1f, MOST_FARTHER);
+            var farther = Mathf.Clamp(size / USUAL_HEIGHT, 1f, MOST_FARTHER);
             var metres = new[] { FLOWER_MID_METRES * farther, FLOWER_FAR_METRES * farther, FLOWER_CULL_METRES * farther };
             var lods = new LOD[FlowerMesher.LEVELS];
             for (var i = 0; i < lods.Length; i++)
             {
-                var renderer = AddRenderer(root.transform, FlowerMesh($"LOD{i}", FlowerMesher.Build(recipe, i)), ShadowCastingMode.Off, materials.Leaves);
+                var renderer = AddRenderer(root.transform, FlowerMesh($"LOD{i}", mesh(i)), ShadowCastingMode.Off, materials.Leaves);
                 lods[i] = new LOD(0.5f / (i + 1), new[] { renderer }) { fadeTransitionWidth = FADE_WIDTH };
             }
-            if (recipe.Height >= SHADOW_HEIGHT) AddRenderer(root.transform, FlowerMesh(SHADOW, FlowerMesher.Build(recipe, 1)), ShadowCastingMode.ShadowsOnly, materials.Leaves);
+            if (shadow) AddRenderer(root.transform, FlowerMesh(SHADOW, mesh(1)), ShadowCastingMode.ShadowsOnly, materials.Leaves);
             SetLevels(root, lods, metres);
             return root;
         }

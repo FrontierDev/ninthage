@@ -1,6 +1,6 @@
 Shader "Ninth Age/Flower"
 {
-    // Flowers of the Tree Studio: solid petals, hearts, stems and leaves in one draw. Colours are the material's; the mesh says
+    // Flowers and water plants of the Tree Studio: solid petals, hearts, stems and leaves in one draw. Colours are the material's; the mesh says
     // which part a face belongs to. Lighting is URP's own, as for the trees and the terrain. The heart can glow, and the petals with it.
     Properties
     {
@@ -26,6 +26,7 @@ Shader "Ninth Age/Flower"
         _Transmission("Light through petals", Range(0, 2)) = 1.2
         _WindAngle("Wind towards (degrees)", Range(0, 360)) = 60
         _WindStrength("Wind strength", Range(0, 1)) = 0.35
+        [Toggle] _Current("Under water: the current moves it", Float) = 0
     }
 
     SubShader

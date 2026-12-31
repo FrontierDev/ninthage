@@ -38,8 +38,11 @@ TreeVaryings TreeVertex(TreeAttributes input)
     float2 windTowards = float2(sin(angle), cos(angle));
     float windStrength = _WindStrength;
     NAWeatherWind(windTowards, windStrength);
-    output.positionWS = TransformObjectToWorld(input.positionOS.xyz)
-        + TreeWind(input.positionOS.xyz, input.baked.b, input.wind.x, input.wind.y, hash, _Time.y, windTowards, windStrength);
+    float3 sway = TreeWind(input.positionOS.xyz, input.baked.b, input.wind.x, input.wind.y, hash, _Time.y, windTowards, windStrength);
+#if defined(TREE_IN_WATER)
+    sway = TreeInWater(sway, input.positionOS.xyz, input.baked.b, input.wind.x, hash);
+#endif
+    output.positionWS = TransformObjectToWorld(input.positionOS.xyz) + sway;
     output.positionCS = TransformWorldToHClip(output.positionWS);
     output.normalWS = TransformObjectToWorldNormal(input.normalOS);
     output.baked = input.baked;

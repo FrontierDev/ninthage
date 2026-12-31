@@ -20,7 +20,7 @@ namespace Game.Editor.TreeStudio
         /// <summary>Other colours that nobody planned.</summary>
         public abstract void InventColours();
 
-        public sealed override void Invent()
+        public override void Invent()
         {
             InventShape();
             InventColours();

@@ -59,6 +59,10 @@ namespace Game.Editor.TreeStudio
         internal void Choice(VisualElement parent, string label, string tooltip, string[] names, Func<int> get, Action<int> set) =>
             AddChoice(parent, label, tooltip, names, get, value => ChangeShape(() => set(value)));
 
+        /// <summary>One of a few named choices that is saved, but leaves the shape as it is.</summary>
+        internal void LookChoice(VisualElement parent, string label, string tooltip, string[] names, Func<int> get, Action<int> set) =>
+            AddChoice(parent, label, tooltip, names, get, value => ChangeLook(() => set(value)));
+
         /// <summary>One of a few named choices that only says how the view shows things, and is not saved with them.</summary>
         internal void ViewChoice(VisualElement parent, string label, string tooltip, string[] names, Func<int> get, Action<int> set) =>
             AddChoice(parent, label, tooltip, names, get, value =>

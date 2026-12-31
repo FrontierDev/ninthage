@@ -36,6 +36,18 @@ float FlowerGlow(float part, float4 baked, float spread)
     return part > 2.5 ? lerp(0.45, 1.0, baked.g) : saturate(spread * 2.0 - baked.g);
 }
 
+// How the current moves a plant under water: slow waves that run down it from side to side, as weed trails in a stream.
+// Weight and phase are baked as for wind. Returns metres to add to the world position.
+float3 WaterSway(float3 positionOS, float weight, float phase, float hash, float time, float2 downstream, float strength)
+{
+    float own = hash * 6.2831 + phase * 1.5;
+    float run = positionOS.x * 2.6 + positionOS.y * 1.8;
+    float side = sin(time * 1.3 - run + own) * 0.7 + sin(time * 0.55 - run * 0.6 + own * 1.7) * 0.5;
+    float along = 0.35 + 0.3 * sin(time * 0.8 - run * 0.5 + own);
+    float2 push = (float2(-downstream.y, downstream.x) * side * 0.55 + downstream * along) * (strength * weight);
+    return float3(push.x, side * strength * weight * 0.12, push.y);
+}
+
 // A slow breath, at another moment for each patch.
 float FlowerPulse(float hash, float time)
 {

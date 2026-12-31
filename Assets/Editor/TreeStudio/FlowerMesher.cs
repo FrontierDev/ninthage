@@ -10,20 +10,21 @@ namespace Game.Editor.TreeStudio
     internal sealed class FlowerMesher
     {
         public const int LEVELS = 3;
-        private const float LEAF = 0f, STEM = 1f, PETAL = 2f, HEART = 3f;   // the shader knows these numbers
+        internal const float LEAF = 0f, STEM = 1f, PETAL = 2f, HEART = 3f;   // the shader knows these numbers
         private const float FLUTTER = 0.5f;
         private const int STEM_POINTS = 25;
         private const int MOST_VERTICES = 50000;   // of all heads together: a mesh holds 65535
 
-        private readonly TreeMeshData _mesh = new TreeMeshData();
+        private readonly TreeMeshData _mesh;
         private readonly FlowerRecipe _r;
         private readonly int _level;
         private readonly int _heads;     // on each stem, fewer than asked for when they would not fit into a mesh
         private readonly int _crowd;     // petals in the whole patch: the more there are, the plainer each one is
         private float _phase, _tone;     // of the stem that is growing
 
-        private FlowerMesher(FlowerRecipe r, int level)
+        private FlowerMesher(TreeMeshData mesh, FlowerRecipe r, int level)
         {
+            _mesh = mesh;
             _r = r;
             _level = level;
             int each = r.Petals * r.Layers * 6 + r.Threads * 10 + 12;
@@ -39,11 +40,24 @@ namespace Game.Editor.TreeStudio
 
         public static TreeMeshData Build(FlowerRecipe r, int level)
         {
-            FlowerMesher m = new FlowerMesher(r, level);
+            FlowerMesher m = new FlowerMesher(new TreeMeshData(), r, level);
             TreeRng rng = new TreeRng(r.Seed);
             float roll = rng.Range(0f, 6.283f);
             for (int i = 0; i < r.Stems; i++) m.GrowStem(i, roll, new TreeRng(r.Seed * 31 + i));
             return m._mesh;
+        }
+
+        /// <summary>
+        /// Adds one head with the petals of a recipe to the mesh of another plant, which is <paramref name="tall"/> metres high.
+        /// <paramref name="blown"/> is how far it has opened, against the recipe, and <paramref name="heads"/> how many the patch has
+        /// in all: the more there are, the plainer each one is.
+        /// </summary>
+        internal static void AddHead(TreeMeshData mesh, FlowerRecipe r, int level, Vector3 at, Vector3 way, float size, float blown, int heads, float tall, float phase, TreeRng rng)
+        {
+            FlowerRecipe one = r.Variant(0, 0f);
+            (one.Growth, one.Stems, one.Height) = (FlowerGrowth.Single, Mathf.Max(1, heads), tall);
+            FlowerMesher m = new FlowerMesher(mesh, one, level) { _phase = phase, _tone = rng.Value() };
+            m.AddHead(new Spot { At = at, Way = way }, size, blown, rng);
         }
 
         private void GrowStem(int index, float roll, TreeRng rng)
@@ -333,7 +347,7 @@ namespace Game.Editor.TreeStudio
         }
 
         // The direction that lies this far from an axis (radians), on the side given by the turn round it.
-        private static Vector3 Toward(Vector3 axis, float around, float tilt)
+        internal static Vector3 Toward(Vector3 axis, float around, float tilt)
         {
             Vector3 x = Vector3.Cross(axis, axis.y > 0.9f || axis.y < -0.9f ? Vector3.right : Vector3.up).normalized, y = Vector3.Cross(axis, x);
             return axis * Mathf.Cos(tilt) + (x * Mathf.Cos(around) + y * Mathf.Sin(around)) * Mathf.Sin(tilt);

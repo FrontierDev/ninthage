@@ -54,7 +54,7 @@ namespace Game.Editor.TreeStudio
             public ushort U, V, Phase, Card;
         }
 
-        /// <summary>The materials of one species: leaves, bark, and for trees the bark of the dead and fallen ones. Flowers have only the first.</summary>
+        /// <summary>The materials of one species: leaves, bark, and for trees the bark of the dead and fallen ones. Flowers and water plants have only the first.</summary>
         internal readonly struct Materials
         {
             public readonly Material Leaves, Bark, DeadBark;
@@ -84,7 +84,7 @@ namespace Game.Editor.TreeStudio
         /// <summary>New materials that are not saved anywhere, or an empty set when the tree shaders are missing.</summary>
         internal static Materials NewMaterials(PlantSpecies species)
         {
-            if (species is FlowerSpecies flowers) return NewFlowerMaterials(flowers);
+            if (species is BloomSpecies blooms) return NewFlowerMaterials(blooms);
             var leaves = Shader.Find("Ninth Age/Tree Foliage");
             var bark = Shader.Find("Ninth Age/Tree Bark");
             if (leaves == null || bark == null) return default;
@@ -99,9 +99,9 @@ namespace Game.Editor.TreeStudio
 
         internal static void Colour(Materials materials, PlantSpecies species)
         {
-            if (species is FlowerSpecies flowers)
+            if (species is BloomSpecies blooms)
             {
-                ColourFlowers(materials.Leaves, flowers);
+                ColourFlowers(materials.Leaves, blooms);
                 return;
             }
             materials.Leaves.SetColor(DARK, species.LeafDark);
