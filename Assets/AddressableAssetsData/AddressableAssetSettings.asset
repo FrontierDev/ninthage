@@ -163,6 +163,8 @@ MonoBehaviour:
     - Far_5_0_0
     - Far_6_0_0
     - Far_7_0_0
+    - FarObjectsIndex
+    - FarObjects_5_4
   m_SchemaTemplates: []
   m_GroupTemplateObjects:
   - {fileID: 11400000, guid: c4d03bf35580a7f4f83724ca43add311, type: 2}

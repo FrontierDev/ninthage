@@ -38,6 +38,9 @@ TreeVaryings TreeVertex(TreeAttributes input)
     float2 windTowards = float2(sin(angle), cos(angle));
     float windStrength = _WindStrength;
     NAWeatherWind(windTowards, windStrength);
+#if defined(NA_FAR_CAPTURE)
+    windStrength = 0.0;   // far impostors are captured standing still
+#endif
     float3 sway = TreeWind(input.positionOS.xyz, input.baked.b, input.wind.x, input.wind.y, hash, _Time.y, windTowards, windStrength);
 #if defined(TREE_IN_WATER)
     sway = TreeInWater(sway, input.positionOS.xyz, input.baked.b, input.wind.x, hash);

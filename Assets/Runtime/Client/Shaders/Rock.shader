@@ -253,6 +253,97 @@ Shader "Ninth Age/Rock"
             }
             ENDHLSL
         }
+
+        // Albedo and normal for the far impostor bake (FarObjectsBake), drawn only by the bake, never by a camera. The
+        // bake clears the tile maps, so the rock wears its own _RockMaterial.
+        Pass
+        {
+            Name "FarCapture"
+            Tags { "LightMode" = "FarCapture" }
+            Cull Back
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex RockVertex
+            #pragma fragment RockFarCaptureFragment
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #define NA_ARRAY_MESH
+            #include "TerrainArraySurface.hlsl"
+            #include "RockSurface.hlsl"
+
+            CBUFFER_START(UnityPerMaterial)
+                float _Picture;
+                float _Overgrown;
+                float _RockMaterial;
+                float _GroundMaterial;
+            CBUFFER_END
+
+            struct RockAttributes
+            {
+                float4 positionOS : POSITION;
+                float3 normalOS : NORMAL;
+                float4 baked : COLOR;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            struct RockVaryings
+            {
+                float4 positionCS : SV_POSITION;
+                float3 positionWS : TEXCOORD0;
+                float3 normalWS : TEXCOORD1;
+                float4 baked : TEXCOORD2;
+                nointerpolation uint2 materials : TEXCOORD3;   // rock, ground (palette ids)
+                float fogFactor : TEXCOORD4;
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+
+            // The palette ids a rock wears: the local rock's Rock face (else Scree) material from the tile's ID map, and the
+            // strongest ground material under its middle from the control map.
+            uint2 NARockMaterials()
+            {
+                if (_NATileIDOrigin.w <= 0.0) return uint2((uint)_RockMaterial, _GroundMaterial < 0.0 ? NA_RULE_MISSING : (uint)_GroundMaterial);
+                float3 middle = TransformObjectToWorld(float3(0.0, 0.0, 0.0)) + _NAWorldOffset.xyz;
+                int2 cell = (int2)round((middle.xz - _NATileIDOrigin.xy) / _NATileIDOrigin.z);
+                uint rock = NARuleStoneMaterial(middle, NADecodeRuleIDs(NALoadTileIDs(cell)));
+                uint ground = _NATileControlParams.w > 0.0 ? NAControlLookup(middle.xz).materials[0] : NA_RULE_MISSING;
+                if (rock == NA_RULE_MISSING) rock = ground == NA_RULE_MISSING ? 0u : ground;
+                return uint2(rock, ground);
+            }
+
+            RockVaryings RockVertex(RockAttributes input)
+            {
+                RockVaryings output = (RockVaryings)0;
+                UNITY_SETUP_INSTANCE_ID(input);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(output);
+                output.positionWS = TransformObjectToWorld(input.positionOS.xyz);
+                output.positionCS = TransformWorldToHClip(output.positionWS);
+                output.normalWS = TransformObjectToWorldNormal(input.normalOS);
+                output.baked = input.baked;
+                output.materials = NARockMaterials();
+                output.fogFactor = ComputeFogFactor(output.positionCS.z);
+                return output;
+            }
+
+            void RockFarCaptureFragment(RockVaryings input, out half4 albedo : SV_Target0, out half4 normal : SV_Target1)
+            {
+                NARock rock;
+                rock.positionWS = input.positionWS;
+                rock.normalWS = input.normalWS;
+                rock.baked = input.baked;
+                rock.rock = input.materials.x;
+                rock.ground = input.materials.y;
+                rock.picture = round(_Picture);
+                rock.overgrown = _Overgrown;
+                // Sun straight above, so the relief's own shadows don't fall one way in every view.
+                NATerrainArraySurface surface = NARockSurface(rock, float3(0.0, 1.0, 0.0));
+                albedo = half4(surface.albedo * sqrt(saturate(surface.occlusion)), 1.0h);
+                normal = half4(normalize(surface.normalWS) * 0.5 + 0.5, 1.0h);
+            }
+            ENDHLSL
+        }
     }
 
     Fallback "Hidden/Universal Render Pipeline/FallbackError"

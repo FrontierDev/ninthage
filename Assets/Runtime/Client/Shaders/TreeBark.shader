@@ -137,6 +137,34 @@ Shader "Ninth Age/Tree Bark"
             }
             ENDHLSL
         }
+
+        // Albedo and normal for the far impostor bake (FarObjectsBake), drawn only by the bake, never by a camera.
+        Pass
+        {
+            Name "FarCapture"
+            Tags { "LightMode" = "FarCapture" }
+            Cull Back
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex TreeVertex
+            #pragma fragment TreeFarCaptureFragment
+            #define NA_FAR_CAPTURE
+
+            #include "TreeBark.hlsl"
+
+            void TreeFarCaptureFragment(TreeVaryings input, out half4 albedo : SV_Target0, out half4 normal : SV_Target1)
+            {
+                float4 bark = SAMPLE_TEXTURE2D(_BarkMap, sampler_BarkMap, input.uvCard.xy);
+                float3 meshNormalWS = normalize(input.normalWS);
+                float3 normalWS = TreeBarkNormal(meshNormalWS, bark.gb, ddx(input.positionWS), ddy(input.positionWS), ddx(input.uvCard.xy), ddy(input.uvCard.xy));
+                float3 colour = lerp(_DarkColor.rgb, _LightColor.rgb, saturate(bark.r + (input.baked.a - 0.5) * 0.12)) * lerp(0.6, 1.0, input.baked.r);
+                albedo = half4(colour * sqrt(saturate(bark.a * input.baked.r)), 1.0h);
+                normal = half4(normalWS * 0.5 + 0.5, 1.0h);
+            }
+            ENDHLSL
+        }
     }
 
     Fallback "Hidden/Universal Render Pipeline/FallbackError"

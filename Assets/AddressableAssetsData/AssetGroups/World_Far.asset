@@ -69,11 +69,29 @@ MonoBehaviour:
     m_SerializedLabels:
     - Far_1_2_2
     FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 8bffd402d55b484468a84210a6893f1e
+    m_Address: FarObjects/Material
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - FarObjectsIndex
+    FlaggedDuringContentUpdateRestriction: 0
   - m_GUID: 92c7e90ef51c8524ab7c2467f5512768
     m_Address: FarTerrain/H_0_41_36
     m_ReadOnly: 0
     m_SerializedLabels:
     - Far_0_5_4
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 93b63b80c8da10c4c9c33280645687b8
+    m_Address: FarObjects/Index
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - FarObjectsIndex
+    FlaggedDuringContentUpdateRestriction: 0
+  - m_GUID: 9b920a952391b644aa284f156aafc20d
+    m_Address: FarObjects/T_41_36
+    m_ReadOnly: 0
+    m_SerializedLabels:
+    - FarObjects_5_4
     FlaggedDuringContentUpdateRestriction: 0
   - m_GUID: 9ea42bb85199c0f4cacc9bb8073090df
     m_Address: FarTerrain/S_3_5_4

@@ -97,6 +97,38 @@ namespace Game.Client.Rendering
         private ushort _sea;
         private RectInt _dataTiles;             // level 0 tiles that hold data
         private bool _started, _failed;
+        private readonly Vector4[] _sharedLevels = new Vector4[LEVELS];
+        private readonly Vector4[] _sharedHorizons = new Vector4[2];
+
+        /// <summary>The far terrain now drawing, or null. FarObjects stands its objects on its ground.</summary>
+        public static FarTerrain Current { get; private set; }
+
+        /// <summary>
+        /// Sets on another block what the far terrain shader reads for the ground and the horizon (_FarHeights, _FarLevel,
+        /// _FarHeight, _FarHorizon, _FarHorizonLevel), as they stand now. False until the far terrain has started.
+        /// </summary>
+        public bool Share(MaterialPropertyBlock block)
+        {
+            if (!_started) return false;
+            for (var level = 0; level < LEVELS; level++)
+            {
+                var cell = Cell(level);
+                var origin = _levels[level].Origin;
+                _sharedLevels[level] = new Vector4(origin.x * cell + WORLD_OFFSET, origin.y * cell + WORLD_OFFSET, 1f / cell, cell);
+            }
+            for (var h = 0; h < _horizonLevels.Length; h++)
+            {
+                var cell = Cell(HORIZON_LEVELS[h]);
+                var state = _horizonLevels[h];
+                _sharedHorizons[h] = new Vector4(state.Origin.x * cell + WORLD_OFFSET, state.Origin.y * cell + WORLD_OFFSET, 1f / cell, state.Ready ? 1f : 0f);
+            }
+            block.SetTexture(HEIGHTS_ID, _heights);
+            block.SetVectorArray(LEVEL_ID, _sharedLevels);
+            block.SetVector(HEIGHT_ID, new Vector4(_heightMin, _heightRange, _seaLevel, 0f));
+            block.SetTexture(HORIZON_ID, _horizon);
+            block.SetVectorArray(HORIZON_LEVEL_ID, _sharedHorizons);
+            return true;
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -109,6 +141,7 @@ namespace Game.Client.Rendering
 
         private void Start()
         {
+            Current = this;
             for (var level = 0; level < LEVELS; level++)
             {
                 _levels[level] = new Level();
@@ -121,6 +154,7 @@ namespace Game.Client.Rendering
 
         private void OnDestroy()
         {
+            if (Current == this) Current = null;
             foreach (var handle in _loads.Values)
                 if (handle.IsValid()) Addressables.Release(handle);
             _loads.Clear();

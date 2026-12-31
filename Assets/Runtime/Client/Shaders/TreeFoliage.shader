@@ -181,6 +181,34 @@ Shader "Ninth Age/Tree Foliage"
             }
             ENDHLSL
         }
+
+        // Albedo and normal for the far impostor bake (FarObjectsBake), drawn only by the bake, never by a camera.
+        Pass
+        {
+            Name "FarCapture"
+            Tags { "LightMode" = "FarCapture" }
+            Cull Off
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex TreeVertex
+            #pragma fragment TreeFarCaptureFragment
+            #define NA_FAR_CAPTURE
+
+            #include "TreeFoliage.hlsl"
+
+            void TreeFarCaptureFragment(TreeVaryings input, out half4 albedo : SV_Target0, out half4 normal : SV_Target1)
+            {
+                float leafTone = TreeCutLeaves(input);
+                float3 normalWS = normalize(input.normalWS);
+                float3 colour = TreeTint(input.fogHash.y) * TreeLeafAlbedo(input.baked.r, input.baked.a, leafTone, _DarkColor.rgb, _MidColor.rgb, _LightColor.rgb, _TipColor.rgb);
+                // The impostor has no ambient occlusion of its own, so a softened share of it goes into the colour.
+                albedo = half4(colour * sqrt(saturate(TreeLeafOcclusion(input.baked.r))), 1.0h);
+                normal = half4(normalWS * 0.5 + 0.5, 1.0h);
+            }
+            ENDHLSL
+        }
     }
 
     Fallback "Hidden/Universal Render Pipeline/FallbackError"
