@@ -206,6 +206,7 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             PoiKind.SpawnPoint => new Color(1f, 0.45f, 0.25f),
             PoiKind.ResurrectionPoint => new Color(0.45f, 0.8f, 1f),
+            PoiKind.StartingPoint => new Color(0.4f, 0.9f, 0.45f),
             _ => new Color(1f, 0.85f, 0.2f)
         };
 

@@ -44,7 +44,59 @@ namespace Game.Editor.Windows
                 return true;
             }
 
+            if (renderer == "StartingPointPoi")
+            {
+                DrawStartingPoint(property, label);
+                return true;
+            }
+
             return base.DrawCustomDefinitionField(renderer, property, label);
+        }
+
+        // A dropdown of the world's Starting points. Choosing one bakes it into the race's starting location at once.
+        private static void DrawStartingPoint(SerializedProperty property, GUIContent label)
+        {
+            Game.Editor.WorldEditorV2.Data.PoiDocument document;
+            try
+            {
+                document = Game.Editor.WorldEditorV2.Data.PoiStore.Open();
+            }
+            catch (System.IO.InvalidDataException exception)
+            {
+                EditorGUILayout.HelpBox($"The POI files cannot be read: {exception.Message}", MessageType.Error);
+                return;
+            }
+
+            var ids = new System.Collections.Generic.List<int> { 0 };
+            var names = new System.Collections.Generic.List<string> { "None" };
+            foreach (var point in document.Points)
+            {
+                if (point.Kind != Game.Editor.WorldEditorV2.Data.PoiKind.StartingPoint) continue;
+                ids.Add(point.ID);
+                names.Add($"{point.Name} (POI {point.ID})");
+            }
+
+            int current = ids.IndexOf(property.intValue);
+            if (current < 0)
+            {
+                ids.Add(property.intValue);
+                names.Add($"POI {property.intValue} (not a Starting point)");
+                current = ids.Count - 1;
+            }
+
+            EditorGUI.BeginChangeCheck();
+            int chosen = EditorGUILayout.Popup(label, current, names.ToArray());
+            if (EditorGUI.EndChangeCheck())
+            {
+                property.intValue = ids[chosen];
+                property.serializedObject.ApplyModifiedProperties();
+                Game.Editor.WorldEditorV2.Data.StartingPointSync.Run();
+            }
+
+            if (ids.Count == 1)
+                EditorGUILayout.HelpBox("No Starting point exists yet. Add one in the Gameplay Editor's POI tab.", MessageType.Info);
+            if (property.intValue == 0 && property.serializedObject.FindProperty("_isPlayable").boolValue)
+                EditorGUILayout.HelpBox("A playable race needs a Starting point.", MessageType.Warning);
         }
 
         private static void DrawCharacterSelectionBackgroundScene(SerializedProperty property, GUIContent label)

@@ -15,3 +15,5 @@ MonoBehaviour:
   _definitions:
   - {fileID: 11400000, guid: af1a27f3b6a4f114a9fd96ed39b9c178, type: 2}
   - {fileID: 11400000, guid: aa952c83c23076448aa19a4dc982402d, type: 2}
+  - {fileID: 11400000, guid: a4e8b49fe1159064ea74ed2d6fab6fc7, type: 2}
+  - {fileID: 11400000, guid: ee4fee8d536a0fb458edcfc600de6e55, type: 2}

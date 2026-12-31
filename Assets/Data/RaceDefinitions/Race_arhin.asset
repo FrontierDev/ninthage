@@ -45,7 +45,8 @@ MonoBehaviour:
   - _title: Adritan
     _icon: {fileID: 21300000, guid: 9440cb805e749b847964d545cb80528d, type: 3}
     _description: The maritime Adritan from the city-states of Pethergea.
-  _startingLocationID: wloc_test
+  _startingPointID: 1
+  _startingLocationID: wloc_start_1
   _startingReputations: []
   _baseStats:
   - definition: {fileID: 11400000, guid: b5b8745a1f11543488b8eaf186ecb884, type: 2}

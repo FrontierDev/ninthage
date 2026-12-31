@@ -1,0 +1,31 @@
+{
+    "Format": 1,
+    "Points": [
+        {
+            "ID": 1,
+            "Name": "Arhin Starting Point",
+            "Kind": 3,
+            "Position": {
+                "x": 42327.37109375,
+                "y": 37001.890625
+            },
+            "Lift": 0.10000000149011612,
+            "Yaw": 0.0,
+            "Radius": 0.0,
+            "Notes": "Starting point for Arhin race."
+        },
+        {
+            "ID": 2,
+            "Name": "Eldani Starting Point",
+            "Kind": 3,
+            "Position": {
+                "x": 42295.2578125,
+                "y": 37024.4140625
+            },
+            "Lift": 0.10000000149011612,
+            "Yaw": 0.0,
+            "Radius": 0.0,
+            "Notes": "Starting point for Eldani race"
+        }
+    ]
+}

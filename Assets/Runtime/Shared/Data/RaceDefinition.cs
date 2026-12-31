@@ -136,6 +136,12 @@ namespace Game.Shared.Data
         /// <summary>Gets the ordered cosmetic heritages for this race.</summary>
         public IReadOnlyList<HeritageDescription> Heritages => _heritages;
 
+        [DefinitionEditorField("Starting State", 10, 15, Label = "Starting Point", Renderer = "StartingPointPoi")]
+        [SerializeField]
+        private int _startingPointID;
+        /// <summary>Gets the ID of the Starting point POI this race begins at, or 0 for none. Sync Race Starting Points turns it into <see cref="StartingLocationID"/>.</summary>
+        public int StartingPointID => _startingPointID;
+
         [DefinitionEditorField("Starting State", 10, 20, Label = "Starting Location ID")]
         [SerializeField]
         private string _startingLocationID;

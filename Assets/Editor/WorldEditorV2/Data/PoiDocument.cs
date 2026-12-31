@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>What a point of interest is for. Kinds get their own settings in later issues; for now they differ only in name and colour.</summary>
-    internal enum PoiKind { Marker = 0, SpawnPoint = 1, ResurrectionPoint = 2 }
+    internal enum PoiKind { Marker = 0, SpawnPoint = 1, ResurrectionPoint = 2, StartingPoint = 3 }
 
     /// <summary>A place in the world that gameplay refers to, set on the exported ground in the Gameplay Editor's POI tab.</summary>
     [Serializable]
@@ -53,6 +53,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             PoiKind.SpawnPoint => "Spawn point",
             PoiKind.ResurrectionPoint => "Resurrection point",
+            PoiKind.StartingPoint => "Starting point",
             _ => "Marker"
         };
 
