@@ -10,11 +10,12 @@
                 "Undergrowth": 0,
                 "Rocks": 0,
                 "Deadwood": 0,
+                "Water": 0,
                 "Excluded": []
             },
             "Density": 1.0,
             "Feather": 0.0,
-            "Seed": 311429,
+            "Seed": 288404,
             "Outline": [
                 {
                     "x": 42138.265625,
@@ -71,11 +72,12 @@
                 "Undergrowth": 0,
                 "Rocks": 0,
                 "Deadwood": 0,
+                "Water": 0,
                 "Excluded": []
             },
             "Density": 1.0,
             "Feather": 0.0,
-            "Seed": 814122,
+            "Seed": 461562,
             "Outline": [
                 {
                     "x": 42301.9765625,

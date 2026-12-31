@@ -1,0 +1,56 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6d0cc2be0e8d43719bec5a2039cbcae5, type: 3}
+  m_Name: Buttercup
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.GroundSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Grassland
+    - Temperate deciduous forest
+    - Wetland
+    Zones: []
+  _settled: 1
+  _homesRepair: 1
+  _savedAs: 
+  Type: 1
+  Recipe:
+    Form: 0
+    Height: 0.24
+    HeadRadius: 0.034
+    StemRadius: 0.002
+    Petals: 5
+    Rings: 1
+    Point: 0
+    Cup: 0.75
+    Heart: 0.28
+    Nod: 0
+    Lean: 0.3
+    LeafLength: 0.08
+    Stripe: 0
+    Spots: 0
+    Stand: 0
+    Amount: 0.35
+    PatchSize: 8
+    Cluster: 0.3
+    Uneven: 0.5
+    Stiff: 0.3
+  Colours:
+    Foot: {r: 0.8392157, g: 0.627451, b: 0.09411765, a: 1}
+    Middle: {r: 0.93333334, g: 0.7372549, b: 0.14117648, a: 1}
+    Rim: {r: 0.972549, g: 0.83137256, b: 0.2901961, a: 1}
+    Heart: {r: 0.76862746, g: 0.5882353, b: 0.11764706, a: 1}
+    Stem: {r: 0.36078432, g: 0.42352942, b: 0.19607843, a: 1}
+    Under: {r: 0.32156864, g: 0.40784314, b: 0.17254902, a: 1}
+  _shapeSeed: 1001
+  _lookSeed: 1001

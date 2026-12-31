@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using Game.Editor.WorldEditorV2.UI;
 using UnityEditor;
 using UnityEngine;
@@ -21,7 +22,7 @@ namespace Game.Editor.TreeStudio
         static GroundKind()
         {
             foreach (GroundType type in Enum.GetValues(typeof(GroundType)))
-                STARTERS.Add(Starter(ObjectNames.NicifyVariableName(type.ToString()), type >= GroundType.Frostcup, species => species.SetType(type)));
+                STARTERS.Add(Starter(Regex.Replace(type.ToString(), "(?<=[a-z])(?=[A-Z])", " "), type >= GroundType.Frostcup, species => species.SetType(type)));
         }
 
         internal override string Title => "Ground flowers and mushrooms";

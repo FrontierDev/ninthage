@@ -63,6 +63,7 @@
                         "Undergrowth": 1,
                         "Rocks": 3,
                         "Deadwood": 1,
+                        "Water": 0,
                         "Excluded": [
                             "ab82c4a7fcfcb2e4bb2255b139f4b9cd",
                             "9420ccab5833d6a4ea28d6bbb22bfb44"
@@ -187,8 +188,14 @@
                         "Undergrowth": 1,
                         "Rocks": 3,
                         "Deadwood": 2,
+                        "Water": 3,
                         "Excluded": [
-                            "ab82c4a7fcfcb2e4bb2255b139f4b9cd"
+                            "ab82c4a7fcfcb2e4bb2255b139f4b9cd",
+                            "ff5d72eabb70fce46a4395c51f0fdcfd",
+                            "c998251d063b6b444baf69c81b137cde",
+                            "faf08c9c2c27694409b836c8116a8880",
+                            "f943d62dc6a60794f896102f09052d76",
+                            "6b85225b22d92424c9db2e2485d52905"
                         ]
                     }
                 }

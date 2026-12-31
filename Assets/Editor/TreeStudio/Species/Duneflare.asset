@@ -1,0 +1,54 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6d0cc2be0e8d43719bec5a2039cbcae5, type: 3}
+  m_Name: Duneflare
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.GroundSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Hot desert
+    Zones: []
+  _settled: 1
+  _homesRepair: 1
+  _savedAs: 
+  Type: 15
+  Recipe:
+    Form: 0
+    Height: 0.12
+    HeadRadius: 0.055
+    StemRadius: 0.004
+    Petals: 7
+    Rings: 2
+    Point: 1
+    Cup: 0.1
+    Heart: 0.18
+    Nod: 0
+    Lean: 0.3
+    LeafLength: 0.04
+    Stripe: 0.6
+    Spots: 0
+    Stand: 1
+    Amount: 0.25
+    PatchSize: 6
+    Cluster: 0.5
+    Uneven: 0.5
+    Stiff: 0.6
+  Colours:
+    Foot: {r: 0.4392157, g: 0.09411765, b: 0.15686275, a: 1}
+    Middle: {r: 0.80784315, g: 0.24313726, b: 0.17254902, a: 1}
+    Rim: {r: 0.9647059, g: 0.6039216, b: 0.27450982, a: 1}
+    Heart: {r: 0.22745098, g: 0.09411765, b: 0.13333334, a: 1}
+    Stem: {r: 0.5568628, g: 0.40784314, b: 0.2901961, a: 1}
+    Under: {r: 0.5803922, g: 0.5176471, b: 0.36078432, a: 1}
+  _shapeSeed: 15001
+  _lookSeed: 15001

@@ -1,0 +1,56 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6d0cc2be0e8d43719bec5a2039cbcae5, type: 3}
+  m_Name: Windflower
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.GroundSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Temperate deciduous forest
+    - Temperate rainforest
+    - Taiga
+    Zones: []
+  _settled: 1
+  _homesRepair: 1
+  _savedAs: 
+  Type: 6
+  Recipe:
+    Form: 0
+    Height: 0.16
+    HeadRadius: 0.04
+    StemRadius: 0.002
+    Petals: 6
+    Rings: 1
+    Point: 0.3
+    Cup: 0.35
+    Heart: 0.2
+    Nod: 0.15
+    Lean: 0.3
+    LeafLength: 0.09
+    Stripe: 0
+    Spots: 0
+    Stand: 1
+    Amount: 0.45
+    PatchSize: 9
+    Cluster: 0.5
+    Uneven: 0.5
+    Stiff: 0.3
+  Colours:
+    Foot: {r: 0.80784315, g: 0.74509805, b: 0.80784315, a: 1}
+    Middle: {r: 0.9254902, g: 0.9019608, b: 0.9019608, a: 1}
+    Rim: {r: 0.9647059, g: 0.9490196, b: 0.93333334, a: 1}
+    Heart: {r: 0.8392157, g: 0.69803923, b: 0.24313726, a: 1}
+    Stem: {r: 0.40784314, g: 0.2901961, b: 0.23529412, a: 1}
+    Under: {r: 0.27450982, g: 0.39215687, b: 0.1882353, a: 1}
+  _shapeSeed: 6001
+  _lookSeed: 6001

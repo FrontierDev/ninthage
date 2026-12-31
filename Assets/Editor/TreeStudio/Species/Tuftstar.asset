@@ -1,0 +1,56 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6d0cc2be0e8d43719bec5a2039cbcae5, type: 3}
+  m_Name: Tuftstar
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.GroundSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Tropical seasonal forest
+    - Savanna
+    - Tropical rainforest
+    Zones: []
+  _settled: 1
+  _homesRepair: 1
+  _savedAs: 
+  Type: 18
+  Recipe:
+    Form: 0
+    Height: 0.2
+    HeadRadius: 0.048
+    StemRadius: 0.003
+    Petals: 9
+    Rings: 2
+    Point: 0.9
+    Cup: -0.25
+    Heart: 0.34
+    Nod: 0
+    Lean: 0.3
+    LeafLength: 0.12
+    Stripe: 0
+    Spots: 0
+    Stand: 2
+    Amount: 0.35
+    PatchSize: 6
+    Cluster: 0.4
+    Uneven: 0.5
+    Stiff: 0.3
+  Colours:
+    Foot: {r: 0.47058824, g: 0.09411765, b: 0.34509805, a: 1}
+    Middle: {r: 0.80784315, g: 0.21176471, b: 0.47843137, a: 1}
+    Rim: {r: 0.95686275, g: 0.57254905, b: 0.6666667, a: 1}
+    Heart: {r: 0.95686275, g: 0.80784315, b: 0.3764706, a: 1}
+    Stem: {r: 0.30588236, g: 0.3764706, b: 0.20392157, a: 1}
+    Under: {r: 0.22745098, g: 0.38431373, b: 0.21176471, a: 1}
+  _shapeSeed: 18001
+  _lookSeed: 18001

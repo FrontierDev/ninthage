@@ -22,7 +22,7 @@ MonoBehaviour:
     Zones: []
   _settled: 1
   _homesRepair: 1
-  _savedAs: 
+  _savedAs: 77146d850aa6b9f276156abfbe443941
   LeafDark: {r: 0.1882353, g: 0.23529412, b: 0.13333334, a: 1}
   LeafMid: {r: 0.2901961, g: 0.34509805, b: 0.18039216, a: 1}
   LeafLight: {r: 0.43137255, g: 0.4627451, b: 0.22745098, a: 1}

@@ -1,0 +1,56 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6d0cc2be0e8d43719bec5a2039cbcae5, type: 3}
+  m_Name: Puffball
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.GroundSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Savanna
+    - Cold desert
+    - Grassland
+    Zones: []
+  _settled: 1
+  _homesRepair: 1
+  _savedAs: 
+  Type: 12
+  Recipe:
+    Form: 3
+    Height: 0.025
+    HeadRadius: 0.04
+    StemRadius: 0.016
+    Petals: 3
+    Rings: 1
+    Point: 0
+    Cup: 0.2
+    Heart: 0.25
+    Nod: 0
+    Lean: 0.1
+    LeafLength: 0
+    Stripe: 0
+    Spots: 0
+    Stand: 2
+    Amount: 0.2
+    PatchSize: 4
+    Cluster: 0.6
+    Uneven: 1
+    Stiff: 1
+  Colours:
+    Foot: {r: 0.74509805, g: 0.6666667, b: 0.53333336, a: 1}
+    Middle: {r: 0.8862745, g: 0.8392157, b: 0.7372549, a: 1}
+    Rim: {r: 0.9411765, g: 0.9098039, b: 0.83137256, a: 1}
+    Heart: {r: 0.8235294, g: 0.74509805, b: 0.627451, a: 1}
+    Stem: {r: 0.80784315, g: 0.74509805, b: 0.61960787, a: 1}
+    Under: {r: 0.78431374, g: 0.72156864, b: 0.5882353, a: 1}
+  _shapeSeed: 12001
+  _lookSeed: 12001

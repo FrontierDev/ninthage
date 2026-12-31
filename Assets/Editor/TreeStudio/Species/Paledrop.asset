@@ -1,0 +1,54 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6d0cc2be0e8d43719bec5a2039cbcae5, type: 3}
+  m_Name: Paledrop
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.GroundSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Cursed
+    Zones: []
+  _settled: 1
+  _homesRepair: 1
+  _savedAs: 
+  Type: 21
+  Recipe:
+    Form: 0
+    Height: 0.26
+    HeadRadius: 0.038
+    StemRadius: 0.003
+    Petals: 3
+    Rings: 1
+    Point: 1
+    Cup: 1.2
+    Heart: 0.3
+    Nod: 1
+    Lean: 0.8
+    LeafLength: 0
+    Stripe: 0
+    Spots: 0
+    Stand: 2
+    Amount: 0.35
+    PatchSize: 7
+    Cluster: 0.6
+    Uneven: 0.5
+    Stiff: 0.5
+  Colours:
+    Foot: {r: 0.76862746, g: 0.7058824, b: 0.74509805, a: 1}
+    Middle: {r: 0.8784314, g: 0.8392157, b: 0.84705883, a: 1}
+    Rim: {r: 0.95686275, g: 0.9254902, b: 0.9019608, a: 1}
+    Heart: {r: 0.6666667, g: 0.15686275, b: 0.21176471, a: 1}
+    Stem: {r: 0.6117647, g: 0.5254902, b: 0.5568628, a: 1}
+    Under: {r: 0.47058824, g: 0.43137255, b: 0.43137255, a: 1}
+  _shapeSeed: 21001
+  _lookSeed: 21001

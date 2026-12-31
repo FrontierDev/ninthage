@@ -1,0 +1,56 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6d0cc2be0e8d43719bec5a2039cbcae5, type: 3}
+  m_Name: Brown Cap
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.GroundSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Temperate deciduous forest
+    - Temperate rainforest
+    - Taiga
+    Zones: []
+  _settled: 1
+  _homesRepair: 1
+  _savedAs: 
+  Type: 9
+  Recipe:
+    Form: 1
+    Height: 0.09
+    HeadRadius: 0.04
+    StemRadius: 0.009
+    Petals: 8
+    Rings: 1
+    Point: 0
+    Cup: 0.6
+    Heart: 0.25
+    Nod: 0
+    Lean: 0.35
+    LeafLength: 0
+    Stripe: 0
+    Spots: 0
+    Stand: 1
+    Amount: 0.4
+    PatchSize: 3.5
+    Cluster: 0.9
+    Uneven: 0.9
+    Stiff: 1
+  Colours:
+    Foot: {r: 0.43137255, g: 0.25882354, b: 0.14901961, a: 1}
+    Middle: {r: 0.5647059, g: 0.36862746, b: 0.21960784, a: 1}
+    Rim: {r: 0.69803923, g: 0.50980395, b: 0.32941177, a: 1}
+    Heart: {r: 0.78431374, g: 0.6666667, b: 0.50980395, a: 1}
+    Stem: {r: 0.80784315, g: 0.7372549, b: 0.6039216, a: 1}
+    Under: {r: 0.76862746, g: 0.6745098, b: 0.50980395, a: 1}
+  _shapeSeed: 9001
+  _lookSeed: 9001
