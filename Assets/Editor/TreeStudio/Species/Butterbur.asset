@@ -1,0 +1,95 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3fb9533a0f1846009de1ae70dc5dc5a9, type: 3}
+  m_Name: Butterbur
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.WaterSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Temperate deciduous forest
+    - Temperate rainforest
+    - Grassland
+    Zones: []
+  _settled: 1
+  _homesRepair: 1
+  _savedAs: 
+  LeafDark: {r: 0.14901961, g: 0.21176471, b: 0.13333334, a: 1}
+  LeafMid: {r: 0.22745098, g: 0.29803923, b: 0.16470589, a: 1}
+  LeafLight: {r: 0.3372549, g: 0.40784314, b: 0.21176471, a: 1}
+  LeafTip: {r: 0.4627451, g: 0.50980395, b: 0.28235295, a: 1}
+  BarkDark: {r: 0.2901961, g: 0.21960784, b: 0.20392157, a: 1}
+  BarkLight: {r: 0.5254902, g: 0.40784314, b: 0.34509805, a: 1}
+  Wind: 0.35
+  PetalFoot: {r: 0.54901963, g: 0.39215687, b: 0.43137255, a: 1}
+  PetalMid: {r: 0.6901961, g: 0.5254902, b: 0.5411765, a: 1}
+  PetalTip: {r: 0.80784315, g: 0.6745098, b: 0.65882355, a: 1}
+  HeartDark: {r: 0.5882353, g: 0.47058824, b: 0.3529412, a: 1}
+  HeartLight: {r: 0.80784315, g: 0.6901961, b: 0.50980395, a: 1}
+  Glow: {r: 1, g: 1, b: 1, a: 1}
+  Stripe: 0
+  GlowStrength: 0
+  GlowSpread: 0
+  Recipe:
+    Seed: 3100
+    Form: 2
+    Stems: 11
+    Spread: 0.75
+    Height: 0.75
+    Hang: 0
+    StemRadius: 0.016
+    Lean: 0.35
+    Droop: 0.2
+    Wave: 0
+    Stream: 0
+    LeafCount: 6
+    LeafLength: 0.34
+    LeafWidth: 0.03
+    Cup: 0.25
+    Top: 0
+    TopShare: 0.6
+    TopSize: 0.25
+    TopRise: 0
+    Head:
+      Seed: 1
+      Stems: 8
+      Spread: 0.35
+      Height: 0.45
+      StemRadius: 0.005
+      Lean: 0.2
+      Nod: 0
+      Coil: 0
+      Growth: 0
+      Heads: 8
+      HeadSize: 0.07
+      Petals: 9
+      Layers: 1
+      PetalWidth: 0.4
+      Open: 0.9
+      Curl: 0
+      Point: 0
+      Twist: 0
+      Fold: 0
+      HeartSize: 0.35
+      HeartHeight: 0.6
+      Threads: 0
+      ThreadLength: 0.8
+      Leaves: 2
+      LeafCount: 3
+      LeafLength: 0.16
+      LeafWidth: 0.25
+  Type: 3
+  Habit: 0
+  LeastDepth: 0
+  MostDepth: 0
+  MostFlow: 2
+  Trails: 0

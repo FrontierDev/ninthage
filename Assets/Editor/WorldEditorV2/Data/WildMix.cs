@@ -11,7 +11,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
     /// <summary>
     /// What grows in a sub-zone (LayoutSubzone.Wilderness) or a painted wilderness area outside the sub-zones (PlantArea.Growth):
-    /// four amounts, nothing more. The species are picked from the Tree Studio's library by the biomes under the place and the
+    /// five amounts, nothing more. The species are picked from the Tree Studio's library by the biomes under the place and the
     /// species' "where it grows" (StudioHomes), less any left out by hand (<see cref="Excluded"/>); spacing, size, slope limits and
     /// grouping follow from the amounts (<see cref="Preset"/>).
     /// </summary>
@@ -31,17 +31,20 @@ namespace Game.Editor.WorldEditorV2.Data
         public int Rocks;
         /// <summary>0..3: logs and stumps, and dead and fallen trees where there are trees.</summary>
         public int Deadwood;
+        /// <summary>0..3: water herbs (gathered by herbalists) by the shore and in the water, and boulders and logs sunk in it where there are rocks or deadwood.</summary>
+        public int Water;
         /// <summary>GUIDs of species assets that would suit the place but are left out of it.</summary>
         public List<string> Excluded = new();
 
-        internal bool Grows => Trees != WildTrees.None || Undergrowth > 0 || Rocks > 0 || Deadwood > 0;
+        internal bool Grows => Trees != WildTrees.None || Undergrowth > 0 || Rocks > 0 || Deadwood > 0 || Water > 0;
 
         /// <summary>The reason the mix breaks the rules, or null when it keeps them.</summary>
         internal string Problem()
         {
             if (!Enum.IsDefined(typeof(WildTrees), Trees)) return "its trees setting is unknown.";
-            if (Undergrowth < 0 || Undergrowth > MOST_AMOUNT || Rocks < 0 || Rocks > MOST_AMOUNT || Deadwood < 0 || Deadwood > MOST_AMOUNT)
-                return "its undergrowth, rocks or deadwood is out of 0..3.";
+            if (Undergrowth < 0 || Undergrowth > MOST_AMOUNT || Rocks < 0 || Rocks > MOST_AMOUNT || Deadwood < 0 || Deadwood > MOST_AMOUNT
+                || Water < 0 || Water > MOST_AMOUNT)
+                return "its undergrowth, rocks, deadwood or water plants is out of 0..3.";
             if (Excluded == null || Excluded.Count > MOST_EXCLUDED || Excluded.Exists(string.IsNullOrEmpty)) return "its list of left-out species is invalid.";
             return null;
         }
@@ -127,6 +130,10 @@ namespace Game.Editor.WorldEditorV2.Data
         private static readonly float[] ROCK_SIZES = { 0.55f, 0.33f, 0.12f };                               // share by RockSize
         private static readonly float[] LOGS = { 0f, 1f, 3f, 7f }, DEAD = { 0f, 0.2f, 0.6f, 1.5f }, FALLEN = { 0f, 0.3f, 1f, 2.5f };   // by Deadwood
         private static readonly (int Form, float Share)[] LOG_FORMS = { ((int)LogForm.Broken, 0.45f), ((int)LogForm.Hollow, 0.2f), ((int)LogForm.Stump, 0.35f) };
+        // By Water: patches of water herbs a hectare of the ground that suits them (shared between the water species; each is a herb
+        // that herbalists gather, so they are few), and boulders and broken logs sunk in the water a hectare of it, where the mix has
+        // rocks or deadwood.
+        private static readonly float[] WATER_PLANTS = { 0f, 5f, 12f, 30f }, SUNKEN_ROCKS = { 0f, 4f, 10f, 24f }, SUNKEN_LOGS = { 0f, 1f, 3f, 6f };
         private const float LEAST_SCALE = 0.85f, MOST_SCALE = 1.15f;
 
         /// <summary>
@@ -160,6 +167,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var bushes = species.FindAll(entry => entry is BushSpecies);
             var rocks = species.FindAll(entry => entry is RockSpecies);
             var logs = species.FindAll(entry => entry is LogSpecies);
+            var water = species.FindAll(entry => entry is WaterSpecies);
             Share(treeKinds, (int)TreeForm.Grown, PresetSpot.InGroups, trees.PerHectare);
             if (wooded) Share(treeKinds, (int)TreeForm.Sapling, PresetSpot.AroundGroups, SAPLINGS[Undergrowth]);
             Share(bushes, 0, around, BUSHES[Undergrowth]);
@@ -170,6 +178,10 @@ namespace Game.Editor.WorldEditorV2.Data
                 Share(treeKinds, (int)TreeForm.Dead, PresetSpot.InGroups, DEAD[Deadwood]);
                 Share(treeKinds, (int)TreeForm.Fallen, PresetSpot.AroundGroups, FALLEN[Deadwood]);
             }
+            Share(water, 0, PresetSpot.Water, WATER_PLANTS[Water]);
+            if (Rocks > 0)
+                for (var size = 0; size < 2; size++) Share(rocks, size, PresetSpot.Water, SUNKEN_ROCKS[Water] * (size == 0 ? 0.65f : 0.35f));
+            if (Deadwood > 0) Share(logs, (int)LogForm.Broken, PresetSpot.Water, SUNKEN_LOGS[Water]);
             return preset;
         }
 

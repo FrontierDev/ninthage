@@ -429,6 +429,8 @@ namespace Game.Editor.WorldEditorV2.UI
                     + (report.PaintSkipped ? "\nThe new banks were not painted: TerrainTileAutoPaint.compute was not found." : "")
                     + (report.Notes.Count > 0 ? "\n" + string.Join("\n", report.Notes.GetRange(0, Mathf.Min(report.Notes.Count, MAX_NOTES))) : "")
                     + (report.Notes.Count > MAX_NOTES ? $"\nAnd {report.Notes.Count - MAX_NOTES:N0} more." : "");
+                var plants = TerrainTilePlantApply.Refresh();   // the ground under the wilderness changed: rebuild what no longer matches
+                if (plants != null) _status += "\n" + plants;
             }
             catch (Exception e) when (e is InvalidOperationException || e is InvalidDataException || e is IOException) { _error = e.Message; }
             finally { _running = false; }

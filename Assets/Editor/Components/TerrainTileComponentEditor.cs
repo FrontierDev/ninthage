@@ -207,6 +207,8 @@ namespace Game.Editor.Components
                 if (terrain != null) terrains.Add(terrain);
             }
             TerrainTileReapply.ShowReport(TerrainTileReapply.Apply(terrains));
+            var plants = TerrainTilePlantApply.Refresh();   // the ground changed: rebuild the wilderness that no longer matches
+            if (plants != null) Debug.Log(plants);
             GUIUtility.ExitGUI();   // the run opens, saves and closes scenes, so this inspector's targets may be gone
         }
 
@@ -220,6 +222,8 @@ namespace Game.Editor.Components
             }
             if (!TerrainTileReapply.ConfirmReset(terrains.Count, toExport)) return;
             TerrainTileReapply.ShowResetReport(TerrainTileReapply.Reset(terrains, toExport));
+            var plants = TerrainTilePlantApply.Refresh();
+            if (plants != null) Debug.Log(plants);
             GUIUtility.ExitGUI();
         }
     }

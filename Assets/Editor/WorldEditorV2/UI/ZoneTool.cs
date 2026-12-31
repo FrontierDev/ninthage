@@ -80,6 +80,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 ZoneLayoutStore.Save(_layout);
                 _savedVersion = _version;
                 RaiseStateChanged();
+                EditorApplication.delayCall -= RefreshWilderness;
+                EditorApplication.delayCall += RefreshWilderness;
                 return true;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -87,6 +89,13 @@ namespace Game.Editor.WorldEditorV2.UI
                 EditorUtility.DisplayDialog("Zones", $"The zones could not be saved: {e.Message}", "OK");
                 return false;
             }
+        }
+
+        // Saved zones change where wilderness grows or is kept clear: rebuild what no longer matches once the editor is free.
+        private static void RefreshWilderness()
+        {
+            var line = TerrainTilePlantApply.Refresh();
+            if (line != null) Debug.Log(line);
         }
 
         internal override void Focus()

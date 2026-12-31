@@ -1,4 +1,5 @@
 #pragma kernel GenerateGrass
+#pragma kernel GenerateFlora
 
 // Grows the blades of one terrain tile round the camera, once per distance level. Density comes from the Auto-Paint cover map.
 //
@@ -8,6 +9,7 @@
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
 #include "GrassBlade.hlsl"
+#include "GroundFlora.hlsl"
 #include "TerrainRules.hlsl"   // NAControlWarpedXZ, so blades stop where the terrain texture changes
 
 float4 _NAWorldOffset;   // the floating origin, set by the renderer
@@ -309,4 +311,149 @@ void GenerateGrass(uint3 id : SV_DispatchThreadID)
     blade.bend = GrassPack(bend);
     blade.groundGust = GrassPackGround(groundNormal.xz, gust * saturate(strength * 2.0), land);
     _Blades.Append(blade);
+}
+
+// ---- ground flowers and mushrooms ----
+
+AppendStructuredBuffer<FloraPlant> _FloraNear;
+AppendStructuredBuffer<FloraPlant> _FloraFar;
+StructuredBuffer<float4> _FloraKinds;       // FLORA_STRIDE vectors a kind; what matters here is in the last one and in w of 6 and 7
+StructuredBuffer<uint> _FloraHomes;         // FLORA_HOMES numbers a biome: how many kinds grow there, then which
+StructuredBuffer<uint> _FloraRegions;       // which materials are open soil, one bit each in 8 numbers, then the biome of each paint region (0 none)
+uint _FloraRegionCount;
+float4 _FloraView;                          // metres: where the near level ends, where all end; metres between places; density
+Texture2D<float4> _NATileIDs;               // R the paint region
+float4 _NATileIDOrigin;                     // its min X, min Z, metres a texel, texels a side
+Texture2D<float4> _NATileControl;           // material ids, a texel a metre
+Texture2D<float4> _NATileWeights;           // their weights; A wetness: 0.5 at the waterline, 1 under water
+
+#define FLORA_HOMES 16
+#define FLORA_BORDER 14.0           // metres over which biomes run into each other
+#define FLORA_STEEPEST 0.85         // slope past which nothing stands
+#define FLORA_OVER_GRASS 0.3        // metres
+#define FLORA_PIXELS 1.6            // heads are never drawn smaller than this
+
+// How much of the ground at a place is open soil: forest floor, dirt, mud, sand or snow, not grass, rock or scree.
+float FloraSoil(float2 localXZ, out float wetness)
+{
+    int3 texel = int3(clamp((int2)round(localXZ), 0, 256), 0);
+    uint3 ids = (uint3)round(_NATileControl.Load(texel).rgb * 255.0);
+    float4 weights = _NATileWeights.Load(texel);
+    wetness = weights.a;
+    float soil = 0.0;
+    [unroll]
+    for (uint i = 0u; i < 3u; i++)
+        soil += (_FloraRegions[ids[i] >> 5] >> (ids[i] & 31u)) & 1u ? weights[i] : 0.0;
+    return saturate(soil);
+}
+
+[numthreads(8, 8, 1)]
+void GenerateFlora(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_GridWindow.zw))
+        return;
+    uint2 cell = (uint2)_GridWindow.xy + id.xy;
+    uint seed = HashGrassCell(cell, 0x6a09e667u);
+    float2 localXZ = (float2(cell) + lerp(0.05, 0.95, float2(GrassRandom(seed, 1u), GrassRandom(seed, 2u)))) * _FloraView.z;
+    float2 deltaXZ = localXZ + _TerrainOrigin.xz - _CameraPosition.xz;
+    if (any(localXZ >= _TerrainSize.xz) || dot(deltaXZ, deltaXZ) > _FloraView.y * _FloraView.y)
+        return;
+
+    // The kinds of the biome, each in patches of its own; where patches meet the stronger one wins.
+    float2 absoluteXZ = localXZ + _TerrainOrigin.xz + _NAWorldOffset.xz;
+    float2 border = (float2(NARuleValueNoise(absoluteXZ / 9.0, 821u), NARuleValueNoise(absoluteXZ / 9.0, 822u)) - 0.5) * (2.0 * FLORA_BORDER);
+    int2 region2 = (int2)round((absoluteXZ + border - _NATileIDOrigin.xy) / _NATileIDOrigin.z);
+    uint region = (uint)round(_NATileIDs.Load(int3(clamp(region2, 0, (int)_NATileIDOrigin.w - 1), 0)).r);
+    uint biome = region < _FloraRegionCount ? _FloraRegions[8u + region] : 0u;
+    uint homes = biome * FLORA_HOMES, count = min(_FloraHomes[homes], FLORA_HOMES - 1u), kind = 0u;
+    float open = 0.12 * (1.0 - NARuleSS(0.3, 0.6, NARuleValueNoise(absoluteXZ / 37.0, 831u))) + 0.012 * float(count);    // wide stretches with few
+    float strongest = 0.0;
+    for (uint i = 1u; i <= count; i++)
+    {
+        uint other = _FloraHomes[homes + i];
+        float amount = _FloraKinds[other * FLORA_STRIDE + 6u].w, patch_ = max(_FloraKinds[other * FLORA_STRIDE + 7u].w, 0.5);
+        float field = 0.7 * NARuleValueNoise(absoluteXZ / patch_, 2000u + other * 7u) + 0.3 * NARuleValueNoise(absoluteXZ / (patch_ * 0.31), 2003u + other * 7u);
+        float strength = (field - lerp(0.72, 0.3, amount) - open) * 5.0;
+        if (strength > strongest)
+        {
+            strongest = strength;
+            kind = other;
+        }
+    }
+    if (GrassRandom(seed, 3u) >= saturate(strongest) * _FloraView.w)
+        return;
+
+    float4 numbers[FLORA_STRIDE];
+    [unroll]
+    for (uint n = 0u; n < FLORA_STRIDE; n++) numbers[n] = _FloraKinds[kind * FLORA_STRIDE + n];
+    FloraKind k = FloraRead(numbers);
+    float ground = numbers[9].x, cluster = numbers[9].y, uneven = numbers[9].z, stiff = numbers[9].w;
+
+    // Kinds that grow in clusters draw together round the middles of some tufts, and leave the others.
+    uint tuftSeed;
+    float2 outward = GrassTuft(absoluteXZ, tuftSeed);
+    if (GrassRandom(tuftSeed, 9u) < cluster * 0.65)
+        return;
+    localXZ -= outward * (cluster * 0.7);
+    absoluteXZ -= outward * (cluster * 0.7);
+    if (any(localXZ < 0.0) || any(localXZ >= _TerrainSize.xz))
+        return;
+
+    uint heightWidth, heightHeight;
+    _Heightmap.GetDimensions(heightWidth, heightHeight);
+    float2 dimensions = float2(heightWidth, heightHeight);
+    float2 turf = GrassTurfAt(localXZ);
+    if (turf.x < 0.0)
+        return;
+    float3 root = float3(localXZ.x, GrassGroundHeight(localXZ, dimensions) + turf.x - 0.01, localXZ.y);
+    float3 rootWS = root + _TerrainOrigin.xyz;
+    float away = length(_CameraPosition.xyz - rootWS);
+    // Each goes at a distance of its own, and shrinks over the last part of the way.
+    float gone = _FloraView.y * lerp(0.55, 1.0, GrassRandom(seed, 8u));
+    float grown = saturate((gone - away) / (0.2 * gone));
+    if (grown <= 0.02 || !GrassRootInsideFrustum(rootWS))
+        return;
+
+    // In grass, on open soil, or both; not under water, on roads or in holes.
+    float wetness;
+    float soil = FloraSoil(localXZ, wetness), grass = max(GrassDensityAt(localXZ).x, turf.x > 0.0 ? 1.0 : 0.0);
+    float fit = ground < 0.5 ? grass : (ground < 1.5 ? soil : max(grass, soil));
+    float2 road = NARoadPlants(absoluteXZ);
+    if ((wetness > 0.48 && turf.x <= 0.0) || GrassRandom(seed, 4u) >= fit * road.x)
+        return;
+    uint holesWidth, holesHeight;
+    _Holes.GetDimensions(holesWidth, holesHeight);
+    uint2 hole = min((uint2)(localXZ / _TerrainSize.xz * float2(holesWidth, holesHeight)), uint2(holesWidth - 1u, holesHeight - 1u));
+    if (_Holes.Load(int3(hole, 0)).r < 0.0005)
+        return;
+    float2 step = _TerrainSize.xz / (dimensions - 1.0);
+    float2 slope = float2(GrassGroundHeight(localXZ + float2(step.x, 0.0), dimensions) - GrassGroundHeight(localXZ - float2(step.x, 0.0), dimensions),
+        GrassGroundHeight(localXZ + float2(0.0, step.y), dimensions) - GrassGroundHeight(localXZ - float2(0.0, step.y), dimensions)) / (2.0 * step);
+    if (dot(slope, slope) > FLORA_STEEPEST * FLORA_STEEPEST)
+        return;
+
+    float size = lerp(1.0 - 0.55 * uneven, 1.0 + 0.35 * uneven, GrassRandom(seed, 5u)) * grown;
+    // Stems in grass grow until their heads stand above it, as they do in a meadow. Mushrooms stay as they are.
+    float height = k.height * size;
+    if (stiff < 0.95) height = lerp(height, max(height, FLORA_OVER_GRASS * grown * lerp(0.8, 1.25, GrassRandom(seed, 5u))), grass);
+    float angle = GrassRandom(seed, 6u) * TWO_PI;
+    float2 facing;
+    sincos(angle, facing.x, facing.y);
+    float2 lean = normalize(facing + outward * (cluster * 6.0)) * (k.lean * lerp(0.3, 1.0, GrassRandom(seed, 7u)));
+    // The gusts that pass over the grass.
+    float2 downwind = _GrassWind.xy;
+    float time = _GrassWind.w;
+    float gust = NARuleSS(0.32, 0.78, 0.7 * NARuleValueNoise((absoluteXZ - downwind * (time * 4.5)) / 11.0, 811u) + 0.3 * NARuleValueNoise((absoluteXZ - downwind * (time * 3.1)) / 2.7, 812u));
+    float tremble = sin(time * lerp(2.5, 4.5, GrassRandom(seed, 9u)) + GrassRandom(seed, 10u) * TWO_PI);
+    float2 bend = lean + (downwind * (0.1 + 0.6 * gust) + facing * (0.1 * tremble)) * (_GrassWind.z * (1.0 - stiff));
+
+    float radius = k.headRadius * size;
+    FloraPlant plant;
+    plant.rootHeight = float4(root, height * road.y);
+    plant.kindSeed = kind | ((HashGrass(seed + 11u) & 0xFFFFu) << 16);
+    plant.sizeWide = FloraPack(float2(size, clamp(FLORA_PIXELS * away * _CameraPosition.w * 0.5 * saturate(2.0 * grown) / max(radius, 1e-3), 1.0, 2.5)));
+    plant.bend = FloraPack(bend);
+    plant.turn = FloraPack(float2(GrassRandom(seed, 12u), 0.0));
+    if (away < _FloraView.x) _FloraNear.Append(plant);
+    else _FloraFar.Append(plant);
 }

@@ -13,12 +13,15 @@ namespace Game.Client.Rendering
         [SerializeField] private Vector4[] _rules;    // _NATerrainRules0..4
         [SerializeField] private TerrainMaterialPalette _palette;
         [SerializeField] private string _tablesKey;
+        [SerializeField] private GroundFloraTable _groundFlora;   // or none
 
         public uint[] RegionTable => _regionTable;
         public uint[] RockTable => _rockTable;
         public Vector4[] Rules => _rules;
         public TerrainMaterialPalette Palette => _palette;
         public string TablesKey => _tablesKey;
+        /// <summary>The ground flowers and mushrooms the Tree Studio saved, or null.</summary>
+        public GroundFloraTable GroundFlora => _groundFlora;
 
         /// <summary>
         /// A paint region's header: bits 0-7 its main ground cover (Grass 0, Dirt 1, Forest floor 2, Sand 3, Gravel 4, Mud 5,
@@ -38,6 +41,11 @@ namespace Game.Client.Rendering
             _rules = rules;
             _palette = palette;
             _tablesKey = tablesKey;
+        }
+
+        public void EditorAssignGroundFlora(GroundFloraTable groundFlora)
+        {
+            _groundFlora = groundFlora;
         }
 #endif
     }

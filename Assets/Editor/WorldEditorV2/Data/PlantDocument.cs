@@ -65,6 +65,15 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>Whether it holds any hand edits.</summary>
         internal bool Edited => Removed.Count > 0 || Placed.Count > 0;
 
+        /// <summary>The bounds its spots can fall in: a sub-zone's fill reaches half the blend band past its outline.</summary>
+        internal Rect LayBounds()
+        {
+            var bounds = Bounds();
+            if (FillsSubzone == 0) return bounds;
+            const float HALF = PlantDocument.BLEND * 0.5f;
+            return Rect.MinMaxRect(bounds.xMin - HALF, bounds.yMin - HALF, bounds.xMax + HALF, bounds.yMax + HALF);
+        }
+
         internal Rect Bounds()
         {
             float minX = float.MaxValue, minZ = float.MaxValue, maxX = float.MinValue, maxZ = float.MinValue;
@@ -129,6 +138,8 @@ namespace Game.Editor.WorldEditorV2.Data
         internal const float MAX_FEATHER = 50f, USUAL_FEATHER = 8f;
         internal const int MAX_HAND_EDITS = 10000;   // removed spots, and placed things, in one area
         internal const float MAX_LIFT = 100f;
+        internal const float BLEND = 60f;           // metres: the band where two sub-zones' wilderness hands over, half on each side of the edge
+        private const float SPREAD_PAD = 12f;       // metres round a window also laid out, so things just outside it can stop things inside
 
         internal int NextID = 1;
         // The sub-zone fills: their outlines may be as wide as the sub-zones'.
@@ -239,42 +250,131 @@ namespace Game.Editor.WorldEditorV2.Data
 
         /// <summary>
         /// Adds to <paramref name="into"/> everything the areas place inside <paramref name="window"/>, each with its mix as a preset
-        /// from <paramref name="mix"/> (null when nothing grows there): a sub-zone's fill where its sub-zone is the one on top, a painted
-        /// area where it lies outside every sub-zone and no painted area listed after it covers it. Removed spots are left out. With
-        /// <paramref name="height"/> (world Y of the ground at a world X and Z) the layout answers the ground (PlacementLayout.Area.Height).
-        /// Hand-placed things (<see cref="PlantArea.Placed"/>) are not spots: Bake places them itself. Throws ArgumentException when
-        /// an area has too many group cells in the window (PlacementLayout).
+        /// from <paramref name="mix"/> (null when nothing grows there): a sub-zone's fill where its sub-zone is the one on top, handing
+        /// over to the neighbouring sub-zone's fill across a band of <see cref="BLEND"/> metres, and a painted area where it lies
+        /// outside every sub-zone and no painted area listed after it covers it. Nothing stands inside another thing's room: where two
+        /// would, the one with the larger room stays. Removed spots are left out. With <paramref name="height"/> (world Y of the ground
+        /// at a world X and Z), <paramref name="shore"/> (the shore's Edge at a place) and <paramref name="water"/> the layout answers
+        /// the ground and the water (PlacementLayout.Area); without water nothing of PresetSpot.Water is laid. Hand-placed things (<see cref="PlantArea.Placed"/>) are not spots: Bake places them itself. Throws
+        /// ArgumentException when an area has too many group cells in the window (PlacementLayout).
         /// </summary>
         internal void Lay(Rect window, ZoneLayout layout, Func<PlantArea, PlacementPreset> mix, List<(PlantArea Area, PlacementLayout.Spot Spot)> into,
-            Func<float, float, float> height = null)
+            Func<float, float, float> height = null, Func<Vector2, float> shore = null, Func<Vector2, PlacementLayout.WaterAt> water = null)
         {
             if (layout == null) return;
+            var padded = Rect.MinMaxRect(window.xMin - SPREAD_PAD, window.yMin - SPREAD_PAD, window.xMax + SPREAD_PAD, window.yMax + SPREAD_PAD);
             var spots = new List<PlacementLayout.Spot>();
+            var laid = new List<(PlantArea Area, PlacementLayout.Spot Spot, float Room, int Order)>();
             var boxes = Areas.ConvertAll(area => area.Bounds());
+            var reaches = Areas.ConvertAll(area => area.LayBounds());
+            var presets = Areas.ConvertAll(area => mix(area));
+            var grows = new bool[Areas.Count];
+            for (var i = 0; i < Areas.Count; i++)
+                grows[i] = presets[i] != null && presets[i].Items.Count > 0 && (Areas[i].FillsSubzone == 0 || layout.FindSubzone(Areas[i].FillsSubzone, out _) != null);
             for (var i = 0; i < Areas.Count; i++)
             {
                 var area = Areas[i];
-                if (!boxes[i].Overlaps(window)) continue;
+                if (!grows[i] || !reaches[i].Overlaps(padded)) continue;
                 var subzone = area.FillsSubzone > 0 ? layout.FindSubzone(area.FillsSubzone, out _) : null;
-                if (area.FillsSubzone > 0 && subzone == null) continue;
-                var preset = mix(area);
-                if (preset == null) continue;
                 spots.Clear();
-                var laying = Layout(area, subzone, preset, layout);
+                var laying = Layout(area, subzone, presets[i], layout);
                 laying.Height = height;
-                PlacementLayout.Lay(laying, window, spots);
+                laying.Shore = shore;
+                laying.Water = water;
+                if (subzone != null)
+                {
+                    var index = i;
+                    laying.Inside = _ => true;
+                    laying.Share = place => Blend(index, place, layout, grows, reaches);
+                }
+                PlacementLayout.Lay(laying, padded, spots);
                 var removed = new HashSet<Vector2Int>(area.Removed);
                 foreach (var spot in spots)
-                    if ((subzone != null || !Covered(i, spot.Position, boxes)) && !removed.Contains(PlantArea.Spot(spot.Position))) into.Add((area, spot));
+                    if ((subzone != null || !Covered(i, spot.Position, boxes)) && !removed.Contains(PlantArea.Spot(spot.Position)))
+                        laid.Add((area, spot, presets[i].Items[spot.Item].Room, i));
             }
+            foreach (var (area, spot, _, _) in Spread(laid))
+                if (window.Contains(spot.Position)) into.Add((area, spot));
         }
 
-        /// <summary>The sub-zones whose outlines' bounds overlap an area's bounds, in the layout's order (the one on top last).</summary>
+        // The share of the spots of the fill Areas[index] kept at a place: all of them deep inside its sub-zone where it is the one on
+        // top, none outside, and across the band where it meets another sub-zone whose fill grows something, a smooth hand-over:
+        // each fill near the place weighs by how far inside its own outline the place lies, and takes that share of the whole.
+        private float Blend(int index, Vector2 place, ZoneLayout layout, bool[] grows, List<Rect> reaches)
+        {
+            const float HALF = BLEND * 0.5f;
+            var top = layout.Locate(place, out _);
+            var topFill = top != null ? Areas.FindIndex(area => area.FillsSubzone == top.ID) : -1;
+            var mine = Areas[index].FillsSubzone == top?.ID;
+            // Outside every sub-zone, in one whose fill grows nothing, or deep inside the one on top: no hand-over.
+            if (topFill < 0 || !grows[topFill] || Areas[topFill].Depth(place) >= HALF) return mine ? 1f : 0f;
+            float own = 0f, all = 0f;
+            for (var k = 0; k < Areas.Count; k++)
+            {
+                var other = Areas[k];
+                if (other.FillsSubzone == 0 || !grows[k] || !reaches[k].Contains(place)) continue;
+                var depth = other.Depth(place);
+                var signed = other.Contains(place) ? depth : -depth;
+                if (signed <= -HALF) continue;
+                var t = Mathf.Clamp01((signed + HALF) / BLEND);
+                var weight = t * t * (3f - 2f * t);
+                all += weight;
+                if (k == index) own = weight;
+            }
+            return all > 0f ? own / all : 0f;
+        }
+
+        // The spots with nothing inside another's room: the larger rooms first, then in the areas' order, then by place, so the same
+        // spots always win whatever window they were laid out in.
+        private static List<(PlantArea Area, PlacementLayout.Spot Spot, float Room, int Order)> Spread(List<(PlantArea Area, PlacementLayout.Spot Spot, float Room, int Order)> laid)
+        {
+            const float CELL = 4f;
+            laid.Sort((a, b) =>
+            {
+                if (a.Room != b.Room) return b.Room.CompareTo(a.Room);
+                if (a.Order != b.Order) return a.Order.CompareTo(b.Order);
+                return a.Spot.Position.x != b.Spot.Position.x ? a.Spot.Position.x.CompareTo(b.Spot.Position.x) : a.Spot.Position.y.CompareTo(b.Spot.Position.y);
+            });
+            var most = 0f;
+            foreach (var entry in laid) most = Mathf.Max(most, entry.Room);
+            var kept = new List<(PlantArea Area, PlacementLayout.Spot Spot, float Room, int Order)>();
+            var cells = new Dictionary<Vector2Int, List<int>>();
+            foreach (var entry in laid)
+            {
+                var place = entry.Spot.Position;
+                var reach = Mathf.CeilToInt((entry.Room + most) / CELL);
+                int cx = Mathf.FloorToInt(place.x / CELL), cz = Mathf.FloorToInt(place.y / CELL);
+                var free = true;
+                for (var dz = -reach; dz <= reach && free; dz++)
+                    for (var dx = -reach; dx <= reach && free; dx++)
+                    {
+                        if (!cells.TryGetValue(new Vector2Int(cx + dx, cz + dz), out var near)) continue;
+                        foreach (var k in near)
+                        {
+                            var limit = entry.Room + kept[k].Room;
+                            if ((kept[k].Spot.Position - place).sqrMagnitude < limit * limit * 0.98f)
+                            {
+                                free = false;
+                                break;
+                            }
+                        }
+                    }
+                if (!free) continue;
+                var key = new Vector2Int(cx, cz);
+                if (!cells.TryGetValue(key, out var list)) cells[key] = list = new List<int>();
+                list.Add(kept.Count);
+                kept.Add(entry);
+            }
+            return kept;
+        }
+
+        /// <summary>The sub-zones whose outlines' bounds overlap the bounds an area's spots can fall in (<see cref="PlantArea.LayBounds"/>),
+        /// in the layout's order (the one on top last).</summary>
         internal static List<LayoutSubzone> SubzonesUnder(PlantArea area, ZoneLayout layout)
         {
             var under = new List<LayoutSubzone>();
             if (layout == null) return under;
-            var bounds = area.Bounds();
+            var bounds = area.LayBounds();
             foreach (var zone in layout.Zones)
                 foreach (var subzone in zone.Subzones)
                     if (subzone.Outline.Count >= ZoneLayout.MIN_POINTS && subzone.Bounds().Overlaps(bounds)) under.Add(subzone);
@@ -284,7 +384,7 @@ namespace Game.Editor.WorldEditorV2.Data
         /// <summary>What PlacementLayout needs of an area: a sub-zone's fill has no feather, so neighbouring sub-zones meet without a gap.</summary>
         internal static PlacementLayout.Area Layout(PlantArea area, LayoutSubzone subzone, PlacementPreset preset, ZoneLayout layout) => new()
         {
-            Preset = preset, Seed = area.Seed, Density = area.Density, Feather = subzone != null ? 0f : area.Feather, Bounds = area.Bounds(),
+            Preset = preset, Seed = area.Seed, Density = area.Density, Feather = subzone != null ? 0f : area.Feather, Bounds = area.LayBounds(),
             Inside = subzone != null ? place => layout.Locate(place, out _) == subzone : place => area.Contains(place) && layout.Locate(place, out _) == null,
             Depth = area.Depth
         };

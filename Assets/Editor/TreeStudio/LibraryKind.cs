@@ -22,14 +22,23 @@ namespace Game.Editor.TreeStudio
 
         internal override string Noun => "species";
         internal sealed override IReadOnlyList<ScriptableObject> Items => _species;
+        protected IReadOnlyList<T> All => _species;
 
-        /// <summary>The prefab folders of the entries are in here.</summary>
+        /// <summary>The prefab folders of the entries are in here. Null for a kind without prefabs.</summary>
         protected abstract string PrefabFolder { get; }
 
         /// <summary>What to say when a model can't be made.</summary>
         protected abstract string Missing { get; }
 
         protected abstract string Save(T species);
+
+        /// <summary>Whether there is anything saved for a species, up to date or not.</summary>
+        protected virtual bool IsWritten(T species) => AssetDatabase.IsValidFolder($"{PrefabFolder}/{species.name}");
+
+        /// <summary>Runs after an entry was deleted.</summary>
+        protected virtual void Removed()
+        {
+        }
 
         /// <summary>A name for an entry nobody planned.</summary>
         protected virtual string NewName(int seed) => WildGrowth.Name(seed);
@@ -75,7 +84,7 @@ namespace Game.Editor.TreeStudio
             var problem = AssetDatabase.RenameAsset(AssetDatabase.GetAssetPath(item), name);
             if (problem.Length > 0) return problem;
             var folder = $"{PrefabFolder}/{old}";
-            if (AssetDatabase.IsValidFolder(folder))
+            if (HasPrefabs && AssetDatabase.IsValidFolder(folder))
             {
                 var pattern = $"_{Regex.Escape(old)}(?=_|$)";
                 foreach (var guid in AssetDatabase.FindAssets("", new[] { folder }))
@@ -106,10 +115,11 @@ namespace Game.Editor.TreeStudio
         {
             var paths = new List<string> { AssetDatabase.GetAssetPath(item) };
             var folder = $"{PrefabFolder}/{item.name}";
-            if (AssetDatabase.IsValidFolder(folder)) paths.Add(folder);
+            if (HasPrefabs && AssetDatabase.IsValidFolder(folder)) paths.Add(folder);
             var left = new List<string>();
             AssetDatabase.MoveAssetsToTrash(paths.ToArray(), left);
             Find();
+            Removed();
             return left.Count == 0 ? null : $"Unity could not delete {string.Join(" and ", left)}.";
         }
 
@@ -178,12 +188,13 @@ namespace Game.Editor.TreeStudio
 
         internal override int Count(ScriptableObject item, int form) => ((T)item).Variants;
 
-        internal sealed override bool NeedsSaving(ScriptableObject item) => ((T)item).NeedsSaving || !AssetDatabase.IsValidFolder($"{PrefabFolder}/{item.name}");
+        internal sealed override bool NeedsSaving(ScriptableObject item) => ((T)item).NeedsSaving || !IsWritten((T)item);
 
         internal sealed override string Save(ScriptableObject item, out string problem)
         {
+            Remark = null;
             var folder = Save((T)item);
-            problem = folder == null ? Missing : null;
+            problem = folder == null ? Missing : Remark;
             return folder;
         }
 

@@ -598,6 +598,8 @@ namespace Game.Editor.WorldEditorV2.UI
             {
                 _report = CaveBake.Bake(Open);
                 Save();   // the bake may have linked the cave to a road or river on the land
+                var plants = TerrainTilePlantApply.Refresh();   // the mouth reshaped the ground and cut holes: rebuild the wilderness there
+                if (plants != null) Debug.Log(plants);
             }
             catch (Exception exception) when (exception is IOException || exception is InvalidOperationException)
             {
@@ -618,6 +620,8 @@ namespace Game.Editor.WorldEditorV2.UI
             try
             {
                 notes = CaveBake.Remove(Open);
+                var plants = TerrainTilePlantApply.Refresh();   // the ground came back: rebuild the wilderness there
+                if (plants != null) Debug.Log(plants);
             }
             catch (InvalidOperationException exception)
             {

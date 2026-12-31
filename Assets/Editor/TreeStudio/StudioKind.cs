@@ -65,6 +65,18 @@ namespace Game.Editor.TreeStudio
         /// <summary>Whether the wind moves them.</summary>
         internal virtual bool Sways => true;
 
+        /// <summary>Whether entries are saved as prefabs, which can stand in a scene. Those of other kinds are drawn by the game itself.</summary>
+        internal virtual bool HasPrefabs => true;
+
+        /// <summary>Whether entries can belong to zones as well as to biomes.</summary>
+        internal virtual bool KnowsZones => true;
+
+        /// <summary>What the line under the view says about their cost, or null for that of the models shown.</summary>
+        internal virtual string Facts => null;
+
+        /// <summary>What there is to say about the last time something was saved or deleted, although it worked, or null.</summary>
+        internal string Remark { get; private protected set; }
+
         /// <summary>The tabs over the view: the forms every entry of this kind has.</summary>
         internal abstract IReadOnlyList<string> Forms { get; }
 

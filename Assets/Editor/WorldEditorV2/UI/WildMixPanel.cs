@@ -16,7 +16,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private static readonly (string Kind, Func<StudioEntry, bool> Is)[] KINDS =
         {
             ("Trees", entry => entry is TreeSpecies), ("Bushes", entry => entry is BushSpecies),
-            ("Boulders", entry => entry is RockSpecies), ("Logs", entry => entry is LogSpecies)
+            ("Boulders", entry => entry is RockSpecies), ("Logs", entry => entry is LogSpecies), ("Water herbs", entry => entry is WaterSpecies)
         };
 
         /// <summary>
@@ -45,6 +45,11 @@ namespace Game.Editor.WorldEditorV2.UI
                 mix.Deadwood = value;
                 changed();
             });
+            Choice(parent, "Water herbs", "Herbs for herbalists on the banks, at the water's edge, standing in, floating on and under the water, by each species' habit; and boulders and logs sunk in it where there are rocks or deadwood.", WildMix.AMOUNT_NAMES, mix.Water, value =>
+            {
+                mix.Water = value;
+                changed();
+            });
 
             var species = LocalTerrainUI.Section("Species", false);
             species.Add(LocalTerrainUI.Muted(biomes.Count > 0
@@ -56,7 +61,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 var ofKind = suited.FindAll(entry => isKind(entry));
                 var row = LocalTerrainUI.Row(true);
                 row.style.marginTop = 2f;
-                var label = new Label(kind) { style = { width = 70f, unityFontStyleAndWeight = FontStyle.Bold } };
+                var label = new Label(kind) { style = { width = 84f, unityFontStyleAndWeight = FontStyle.Bold } };
                 row.Add(label);
                 if (ofKind.Count == 0)
                 {

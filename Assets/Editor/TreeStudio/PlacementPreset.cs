@@ -4,8 +4,9 @@ using UnityEngine;
 
 namespace Game.Editor.TreeStudio
 {
-    /// <summary>Where in a group, or between the groups, something of a mix stands.</summary>
-    public enum PresetSpot { InGroups = 0, AroundGroups = 1, Between = 2 }
+    /// <summary>Where in a group, or between the groups, something of a mix stands. Water: laid by the shore and in the water, not by
+    /// the groups (water plants by their habit, sunken boulders and logs on the bed).</summary>
+    public enum PresetSpot { InGroups = 0, AroundGroups = 1, Between = 2, Water = 3 }
 
     /// <summary>One thing a mix places: a form of a tree, bush, boulder or log of the library, how often and how close.</summary>
     [Serializable]

@@ -6,7 +6,7 @@ using UnityEngine.UIElements;
 
 namespace Game.Editor.TreeStudio
 {
-    /// <summary>Plants beside, on and under water: known ones, and ones that exist nowhere. Each model is a patch of several stems.</summary>
+    /// <summary>Herbs beside, on and under water, for players to gather: known ones, and ones that exist nowhere. Each model is a patch of several stems.</summary>
     internal sealed class WaterKind : BloomKind<WaterSpecies>
     {
         private const float MAX_HEIGHT = 6f, MAX_DEPTH = 15f;   // metres
@@ -27,8 +27,8 @@ namespace Game.Editor.TreeStudio
                 STARTERS.Add(Starter(type.ToString(), type >= WaterType.Lampreed, species => species.SetType(type)));
         }
 
-        internal override string Title => "Water plants";
-        internal override string One => "water plant";
+        internal override string Title => "Water herbs";
+        internal override string One => "water herb";
         internal override IReadOnlyList<string> Forms => FORMS;
         protected override string PrefabFolder => TreeBaker.WATER_FOLDER;
         protected override PlantScene Scene => _scene;

@@ -294,6 +294,8 @@ namespace Game.Editor.WorldEditorV2.UI
                 (_applied, _appliedStamp) = (report.Applied, WaterStore.Saved(WaterStore.APPLIED_FOLDER));
                 _onTiles = _applied.Bodies.Count > 0 || _applied.Unfinished.Count > 0;
                 _look = true;
+                var plants = TerrainTilePlantApply.Refresh();   // the ground under the wilderness changed: rebuild what no longer matches
+                if (plants != null) _status += "\n" + plants;
             }
             catch (Exception e) when (e is InvalidOperationException || e is InvalidDataException || e is IOException) { _error = e.Message; }
             finally { _applying = false; }

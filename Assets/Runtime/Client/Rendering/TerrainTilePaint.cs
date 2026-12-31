@@ -202,6 +202,15 @@ namespace Game.Client.Rendering
             shader.SetFloat(TURF_SIDE, _turf != null ? _turf.width : 0f);
         }
 
+        /// <summary>Tells the ground flowers and mushrooms which region they are in and what the ground is made of. Only for tiles that have Control and Weights.</summary>
+        public void BindPaint(ComputeShader shader, int kernel)
+        {
+            shader.SetTexture(kernel, IDS, _ids);
+            shader.SetVector(ID_ORIGIN, _idOrigin);
+            shader.SetTexture(kernel, CONTROL, _control);
+            shader.SetTexture(kernel, WEIGHTS, _weights);
+        }
+
         // Tile min X, min Z, metres between texels and texels along a side; zero without roads.
         private Vector4 RoadParams()
         {

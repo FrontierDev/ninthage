@@ -6,7 +6,10 @@ using UnityEngine.UIElements;
 
 namespace Game.Editor.TreeStudio
 {
-    /// <summary>Flowers: known ones, and ones that exist nowhere. Each model is a patch of several stems.</summary>
+    /// <summary>
+    /// Herbs: flowers that players will gather, known ones and ones that exist nowhere. Each model is a patch of several stems and an
+    /// object of its own. Flowers that only dress the ground are a kind of their own (GroundKind).
+    /// </summary>
     internal sealed class FlowerKind : BloomKind<FlowerSpecies>
     {
         private const float MAX_HEIGHT = 4f;   // metres
@@ -24,8 +27,8 @@ namespace Game.Editor.TreeStudio
                 STARTERS.Add(Starter(type.ToString(), type >= FlowerType.Lantern, species => species.SetType(type)));
         }
 
-        internal override string Title => "Flowers";
-        internal override string One => "flower";
+        internal override string Title => "Herbs";
+        internal override string One => "herb";
         internal override IReadOnlyList<string> Forms => FORMS;
         protected override string PrefabFolder => TreeBaker.FLOWER_FOLDER;
         protected override PlantScene Scene => _scene;
@@ -49,7 +52,7 @@ namespace Game.Editor.TreeStudio
             BuildVariety(panel, species, fields, "Patches", "How many different patches this species has. Each one costs memory; turn and size add more variety for free.", "How far the patches differ in size, height and number of stems.");
             BuildPetalColours(panel, species, fields, "Petals and glow");
             BuildLeaves(panel, species, fields);
-            BuildStemColours(panel, species, fields, "Flowers have no colliders: players walk through them.");
+            BuildStemColours(panel, species, fields, "Herbs are for gathering, so each patch in the world is an object of its own. They have no colliders: players walk through them.");
         }
 
         private static void BuildPatch(VisualElement panel, FlowerSpecies species, StudioFields fields)

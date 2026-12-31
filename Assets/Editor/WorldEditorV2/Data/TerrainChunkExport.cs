@@ -235,6 +235,8 @@ namespace Game.Editor.WorldEditorV2.Data
             tables.EditorAssign(paint.Data.RegionTable, paint.Data.RockTable, PackRules(paint.Rules), paint.Palette, paint.Data.TablesKey);
             if (created) AssetDatabase.CreateAsset(tables, TABLES_PATH);
             else EditorUtility.SetDirty(tables);
+            var problem = TreeStudio.GroundFloraBaker.Attach(tables);
+            if (problem != null) Debug.LogWarning($"Ground flowers and mushrooms: {problem}");
             AssetDatabase.SaveAssets();
             return tables;
         }

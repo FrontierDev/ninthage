@@ -1,0 +1,94 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3fb9533a0f1846009de1ae70dc5dc5a9, type: 3}
+  m_Name: Veilweed
+  m_EditorClassIdentifier: Game.Editor::Game.Editor.TreeStudio.WaterSpecies
+  Variants: 4
+  Variety: 1
+  Homes:
+    Biomes:
+    - Tropical rainforest
+    - Cursed
+    Zones: []
+  _settled: 1
+  _homesRepair: 1
+  _savedAs: 
+  LeafDark: {r: 0.20392157, g: 0.10980392, b: 0.18039216, a: 1}
+  LeafMid: {r: 0.32156864, g: 0.16470589, b: 0.23529412, a: 1}
+  LeafLight: {r: 0.4627451, g: 0.24313726, b: 0.28235295, a: 1}
+  LeafTip: {r: 0.6431373, g: 0.39215687, b: 0.34509805, a: 1}
+  BarkDark: {r: 0.1882353, g: 0.10980392, b: 0.15686275, a: 1}
+  BarkLight: {r: 0.3529412, g: 0.20392157, b: 0.24313726, a: 1}
+  Wind: 0.35
+  PetalFoot: {r: 0.47058824, g: 0.23529412, b: 0.3137255, a: 1}
+  PetalMid: {r: 0.627451, g: 0.3529412, b: 0.39215687, a: 1}
+  PetalTip: {r: 0.80784315, g: 0.54901963, b: 0.50980395, a: 1}
+  HeartDark: {r: 0.8392157, g: 0.47058824, b: 0.3529412, a: 1}
+  HeartLight: {r: 1, g: 0.80784315, b: 0.5882353, a: 1}
+  Glow: {r: 1, g: 0.5882353, b: 0.3764706, a: 1}
+  Stripe: 0
+  GlowStrength: 1.4
+  GlowSpread: 0
+  Recipe:
+    Seed: 11100
+    Form: 0
+    Stems: 9
+    Spread: 0.5
+    Height: 2
+    Hang: 0
+    StemRadius: 0.01
+    Lean: 0.15
+    Droop: 0.3
+    Wave: 0.9
+    Stream: 0
+    LeafCount: 6
+    LeafLength: 0.7
+    LeafWidth: 0.16
+    Cup: 0
+    Top: 4
+    TopShare: 1
+    TopSize: 0.045
+    TopRise: 0
+    Head:
+      Seed: 1
+      Stems: 8
+      Spread: 0.35
+      Height: 0.45
+      StemRadius: 0.005
+      Lean: 0.2
+      Nod: 0
+      Coil: 0
+      Growth: 0
+      Heads: 8
+      HeadSize: 0.07
+      Petals: 9
+      Layers: 1
+      PetalWidth: 0.4
+      Open: 0.9
+      Curl: 0
+      Point: 0
+      Twist: 0
+      Fold: 0
+      HeartSize: 0.35
+      HeartHeight: 0.6
+      Threads: 0
+      ThreadLength: 0.8
+      Leaves: 2
+      LeafCount: 3
+      LeafLength: 0.16
+      LeafWidth: 0.25
+  Type: 11
+  Habit: 4
+  LeastDepth: 2.5
+  MostDepth: 8
+  MostFlow: 1
+  Trails: 0

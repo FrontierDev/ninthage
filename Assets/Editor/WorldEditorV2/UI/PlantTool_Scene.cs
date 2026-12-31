@@ -97,7 +97,8 @@ namespace Game.Editor.WorldEditorV2.UI
         }
 
         // Where the selected area places things near the view, as the whole document lays them out with the saved zones: sub-zones
-        // on top and painted areas above it take their share. Slopes, water, roads and holes are only left out when it is baked.
+        // on top and painted areas above it take their share, thinned on steep ground as Bake does. Water, roads, holes and the
+        // shore fringe only come in when it is baked.
         private void LayDots(SceneView view)
         {
             _dotsStale = false;
@@ -108,13 +109,14 @@ namespace Game.Editor.WorldEditorV2.UI
             if (area == null || _ground == null || _layout == null) return;
             var window = new Rect(_dotsPivot.x - DOTS_NEAR, _dotsPivot.y - DOTS_NEAR, DOTS_NEAR * 2f, DOTS_NEAR * 2f);
             var spots = new List<(PlantArea Area, PlacementLayout.Spot Spot)>();
-            try { _document.Lay(window, _layout, owner => _mixes.Get(owner, _layout), spots); }
+            var fallback = view.pivot.y;
+            float Height(float x, float z) => _ground.Height(x, z, out var height) ? height : fallback;
+            try { _document.Lay(window, _layout, owner => _mixes.Get(owner, _layout), spots, Height); }
             catch (ArgumentException e)
             {
                 _dotsProblem = e.Message;
                 return;
             }
-            var fallback = view.pivot.y;
             foreach (var (owner, spot) in spots)
             {
                 if (owner != area) continue;

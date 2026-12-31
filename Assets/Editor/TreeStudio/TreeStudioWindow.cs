@@ -24,6 +24,7 @@ namespace Game.Editor.TreeStudio
         private const long SCENE_DELAY_MS = 400;         // and those in the scene once it rests
         private const int NAME_LENGTH = 40;
         private const string DELETE_WARNING = "Its saved prefabs are deleted too, and any of them placed in a scene will be missing there. The files go to the recycle bin.";
+        private const string DELETE_WARNING_TABLE = "It disappears from the world. The file goes to the recycle bin.";
         private static readonly string[] LEVELS = { "Near", "Middle", "Far" };
         private static readonly string[] SORTS = { "Sorted by kind", "Sorted by biome", "Sorted by zone" };   // by LibrarySort
 
@@ -40,16 +41,16 @@ namespace Game.Editor.TreeStudio
         [SerializeField] private SceneLayout _layout;
         [SerializeField] private Vector3 _spot;
 
-        private readonly StudioKind[] _kinds = { new TreeKind(), new BushKind(), new FlowerKind(), new WaterKind(), new RockKind(), new LogKind() };
+        private readonly StudioKind[] _kinds = { new TreeKind(), new BushKind(), new FlowerKind(), new WaterKind(), new GroundKind(), new RockKind(), new LogKind() };
         private readonly StudioFields _fields = new();
         private readonly List<Action> _rows = new();                 // show the library's lines again
         private List<string> _zones = new();                         // the names of the Gameplay Editor's zones
         private StudioKind _kind;                                    // the kind of what is selected
         private StudioViewport _view;
-        private VisualElement _body, _library, _middle, _side, _forms, _bar, _settings, _dot;
+        private VisualElement _body, _library, _middle, _side, _forms, _bar, _settings, _dot, _sceneRow;
         private ScrollView _list;
         private Label _message, _facts, _state;
-        private Button _saveAll, _clear;
+        private Button _saveAll, _save, _clear;
         private IVisualElementScheduledItem _viewLater, _sceneLater;
 
         [MenuItem("Tools/Tree Studio")]
@@ -63,7 +64,7 @@ namespace Game.Editor.TreeStudio
             Undo.undoRedoPerformed += OnUndo;
             _fields.ShapeChanged += OnShapeChanged;
             _fields.LookChanged += OnLookChanged;
-            _fields.HomesChanged += ListItems;
+            _fields.HomesChanged += OnHomesChanged;
         }
 
         // Also runs before scripts reload. CreateGUI then shows everything again.
@@ -72,7 +73,7 @@ namespace Game.Editor.TreeStudio
             Undo.undoRedoPerformed -= OnUndo;
             _fields.ShapeChanged -= OnShapeChanged;
             _fields.LookChanged -= OnLookChanged;
-            _fields.HomesChanged -= ListItems;
+            _fields.HomesChanged -= OnHomesChanged;
             _view?.Dispose();
             _view = null;
             foreach (var kind in _kinds) kind.ClearScene();
@@ -138,6 +139,12 @@ namespace Game.Editor.TreeStudio
         {
             _kind.Recolour(_selected);
             _view.Repaint();
+            SyncState();
+        }
+
+        private void OnHomesChanged()
+        {
+            ListItems();
             SyncState();
         }
 
@@ -214,8 +221,8 @@ namespace Game.Editor.TreeStudio
             {
                 if (_selected != null) Select(_kind.Duplicate(_selected));
             }));
-            buttons.Add(LocalTerrainUI.Button("Delete", "Deletes the entry that is selected, with its saved prefabs.", DeleteSelected));
-            _saveAll = LocalTerrainUI.Button("Save all", "Writes the prefabs of every entry that has changed since they were last saved.", SaveAll);
+            buttons.Add(LocalTerrainUI.Button("Delete", "Deletes the entry that is selected, with its saved prefabs if it has any.", DeleteSelected));
+            _saveAll = LocalTerrainUI.Button("Save all", "Saves every entry that has changed since it was last saved, with its prefabs.", SaveAll);
             buttons.Add(_saveAll);
             _library.Add(buttons);
             return _library;
@@ -239,8 +246,9 @@ namespace Game.Editor.TreeStudio
             _bar.style.flexShrink = 0f;
             _middle.Add(_bar);
 
-            var scene = LocalTerrainUI.Row(true);
-            scene.style.marginTop = 4f;
+            var under = LocalTerrainUI.Row(true);
+            under.style.marginTop = 4f;
+            var scene = _sceneRow = LocalTerrainUI.Row(true);
             var where = LocalTerrainUI.Muted("In the open scene:");
             where.style.marginRight = 6f;
             scene.Add(where);
@@ -249,9 +257,10 @@ namespace Game.Editor.TreeStudio
             _clear = LocalTerrainUI.Button("Clear", "Takes them away again.", ClearScene);
             scene.Add(_clear);
             _facts = LocalTerrainUI.Muted("");
-            scene.Add(LocalTerrainUI.Spring());
-            scene.Add(_facts);
-            _middle.Add(scene);
+            under.Add(scene);
+            under.Add(LocalTerrainUI.Spring());
+            under.Add(_facts);
+            _middle.Add(under);
             _message = LocalTerrainUI.Muted("");
             _message.style.color = LocalTerrainUI.WarningColour;
             _middle.Add(_message);
@@ -280,10 +289,10 @@ namespace Game.Editor.TreeStudio
             row.Add(_dot);
             row.Add(_state);
             row.Add(LocalTerrainUI.Spring());
-            var save = LocalTerrainUI.MainButton("Save prefabs", "Writes every form with its distance levels, shadow mesh and colliders. Saving again updates the same prefabs, and everything already placed from them.", () => Save(_kind, _selected, true));
-            save.style.marginRight = 0f;
-            save.style.flexShrink = 0f;
-            row.Add(save);
+            _save = LocalTerrainUI.MainButton("Save prefabs", "Writes every form with its distance levels, shadow mesh and colliders. Saving again updates the same prefabs, and everything already placed from them.", () => Save(_kind, _selected, true));
+            _save.style.marginRight = 0f;
+            _save.style.flexShrink = 0f;
+            row.Add(_save);
             card.Add(row);
             _side.Add(card);
             return _side;
@@ -325,7 +334,7 @@ namespace Game.Editor.TreeStudio
                     break;
                 case LibrarySort.Zone:
                     foreach (var zone in AllZones()) ListGroup(zone, (_, homes) => homes.Zones.Contains(zone));
-                    ListGroup("No zone yet", (_, homes) => homes.Zones.Count == 0);
+                    ListGroup("No zone yet", (kind, homes) => kind.KnowsZones && homes.Zones.Count == 0);
                     break;
                 default:
                     foreach (var kind in _kinds)
@@ -394,13 +403,13 @@ namespace Game.Editor.TreeStudio
         private void DeleteSelected()
         {
             if (_selected == null) return;
-            if (!EditorUtility.DisplayDialog($"Delete {_selected.name}?", DELETE_WARNING, "Delete", "Cancel")) return;
+            if (!EditorUtility.DisplayDialog($"Delete {_selected.name}?", _kind.HasPrefabs ? DELETE_WARNING : DELETE_WARNING_TABLE, "Delete", "Cancel")) return;
             if (_inScene) ClearScene();
             var kind = _kind;
             var place = kind.Items.ToList().IndexOf(_selected);
             var problem = kind.Delete(_selected);
             Select(kind.Items.Count > 0 ? kind.Items[Mathf.Clamp(place, 0, kind.Items.Count - 1)] : null);
-            Say(problem);
+            Say(problem ?? (kind.HasPrefabs ? null : kind.Remark));
         }
 
         private void ShowAddMenu(Rect button)
@@ -440,7 +449,7 @@ namespace Game.Editor.TreeStudio
             if (_sort != LibrarySort.Kind) row.Add(LocalTerrainUI.Muted(kind.One));
             row.Add(LocalTerrainUI.Spring());
             var changed = LocalTerrainUI.Muted("Not saved");
-            changed.tooltip = "Its prefabs are missing or older than its settings.";
+            changed.tooltip = kind.HasPrefabs ? "Its prefabs are missing or older than its settings." : "The game still shows it as it was last saved, or not at all.";
             changed.style.color = LocalTerrainUI.WarningColour;
             changed.style.flexShrink = 0f;
             row.Add(changed);
@@ -486,11 +495,12 @@ namespace Game.Editor.TreeStudio
             var section = LocalTerrainUI.Section(_kind.Where);
             section.Add(LocalTerrainUI.Muted("Biomes"));
             _fields.Homes(section, StudioHomes.BIOMES, () => _kind.Homes(_selected).Biomes);
+            _settings.Add(section);
+            if (!_kind.KnowsZones) return;
             var zones = new SortedSet<string>(_zones);
             zones.UnionWith(_kind.Homes(_selected).Zones);
             section.Add(LocalTerrainUI.Muted(zones.Count > 0 ? "Zones" : "Zones that you name in the Gameplay Editor show up here."));
             _fields.Homes(section, zones, () => _kind.Homes(_selected).Zones);
-            _settings.Add(section);
         }
 
         // The entry's name. Renaming moves what it saved along with it.
@@ -567,7 +577,7 @@ namespace Game.Editor.TreeStudio
             BuildBar();
             _view.Pick(_model, _level);
             _view.PlayWind(_wind && _kind.Sways);
-            _facts.text = _view.Facts();
+            _facts.text = _kind.Facts ?? _view.Facts();
         }
 
         private void SyncState()
@@ -575,7 +585,10 @@ namespace Game.Editor.TreeStudio
             foreach (var row in _rows) row();
             var waiting = _kind.NeedsSaving(_selected);
             _dot.style.backgroundColor = waiting ? LocalTerrainUI.WarningColour : LocalTerrainUI.GoodColour;
-            _state.text = waiting ? "Prefabs are not up to date" : "Prefabs are up to date";
+            var what = _kind.HasPrefabs ? "Prefabs are" : "The game is";
+            _state.text = waiting ? $"{what} not up to date" : $"{what} up to date";
+            _save.text = _kind.HasPrefabs ? "Save prefabs" : "Save";
+            LocalTerrainUI.Show(_sceneRow, _kind.HasPrefabs);
             LocalTerrainUI.Show(_clear, _inScene);
             var others = false;
             foreach (var kind in _kinds)

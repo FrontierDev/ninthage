@@ -8,7 +8,7 @@ namespace Game.Client.Rendering
     /// Submits bounded GPU-generated grass for one exported terrain tile, at three distance levels. Density comes from the tile's
     /// Auto-Paint cover map, which the Texturing rules fill from the biome and geology, so grass grows where the grass slot shows
     /// and thins out across the dirt fringe. Tiles without a cover map (not yet Auto-Painted) get none. How the grass looks is set
-    /// on the grass material, for every tile at once.
+    /// on the grass material, for every tile at once. Ground flowers and mushrooms are drawn with it (GroundFloraTable).
     /// </summary>
     [RequireComponent(typeof(Terrain))]
     [DisallowMultipleComponent]
@@ -71,6 +71,7 @@ namespace Game.Client.Rendering
         private readonly Vector4[] _planeVectors = new Vector4[6];
         private Terrain _terrain;
         private TerrainTilePaint _paint;
+        private GroundFloraDrawer _flora;
         private GraphicsBuffer _indices;
         private GraphicsBuffer _arguments;
         private int _kernel;
@@ -252,12 +253,8 @@ namespace Game.Client.Rendering
                 _planeVectors[i] = new Vector4(n.x, n.y, n.z, _planes[i].distance);
             }
 
-            _generationShader.SetTexture(_kernel, HEIGHTMAP_ID, heightmap);
-            _generationShader.SetTexture(_kernel, COVER_ID, _paint.Cover);
+            BindTile(_kernel, heightmap, holes);
             _generationShader.SetVector(WORLD_OFFSET_ID, Shader.GetGlobalVector(WORLD_OFFSET_ID));
-            _paint.BindRoad(_generationShader, _kernel);
-            _paint.BindTurf(_generationShader, _kernel);
-            _generationShader.SetTexture(_kernel, HOLES_ID, holes);
             _generationShader.SetVector(SIZE_ID, new Vector4(size.x, size.y, size.z, 0f));
             _generationShader.SetVector(ORIGIN_ID, new Vector4(origin.x, origin.y, origin.z, 0f));
             float pixel = 2f / (camera.projectionMatrix.m11 * camera.pixelHeight);
@@ -280,34 +277,66 @@ namespace Game.Client.Rendering
 
             for (int level = 0; level < LEVELS; level++)
                 DrawLevel(level, spacing, margin, camera, origin, size, seenMin, seenMax);
+            DrawFlora(margin, camera, origin, size, seenMin, seenMax, heightmap, holes);
+        }
+
+        // The tile's maps, for one of the kernels.
+        private void BindTile(int kernel, Texture heightmap, Texture holes)
+        {
+            _generationShader.SetTexture(kernel, HEIGHTMAP_ID, heightmap);
+            _generationShader.SetTexture(kernel, COVER_ID, _paint.Cover);
+            _generationShader.SetTexture(kernel, HOLES_ID, holes);
+            _paint.BindRoad(_generationShader, kernel);
+            _paint.BindTurf(_generationShader, kernel);
+        }
+
+        // Sets the grid of cells the camera can see within a distance, and gives how many thread groups cover it. False when it sees none.
+        private bool SetWindow(float cell, float radius, float margin, Camera camera, Vector3 origin, Vector3 size, Vector3 seenMin, Vector3 seenMax, out Vector3Int groups, out Bounds bounds)
+        {
+            groups = default;
+            bounds = new Bounds();
+            Vector3 localCamera = camera.transform.position - origin;
+            float minX = Mathf.Max(localCamera.x - radius, seenMin.x, 0f), maxX = Mathf.Min(localCamera.x + radius, seenMax.x, size.x);
+            float minZ = Mathf.Max(localCamera.z - radius, seenMin.z, 0f), maxZ = Mathf.Min(localCamera.z + radius, seenMax.z, size.z);
+            if (minX >= maxX || minZ >= maxZ)
+                return false;
+
+            Vector3 reach = new Vector3(margin, margin, margin);
+            bounds.SetMinMax(origin + new Vector3(minX, 0f, minZ) - reach, origin + new Vector3(maxX, size.y, maxZ) + reach);
+            if (!GeometryUtility.TestPlanesAABB(_planes, bounds))
+                return false;
+
+            int x0 = Mathf.FloorToInt(minX / cell), z0 = Mathf.FloorToInt(minZ / cell);
+            int countX = Mathf.CeilToInt(maxX / cell) - x0, countZ = Mathf.CeilToInt(maxZ / cell) - z0;
+            _generationShader.SetVector(GRID_ID, new Vector4(x0, z0, countX, countZ));
+            groups = new Vector3Int((countX + THREAD_GROUP_SIZE - 1) / THREAD_GROUP_SIZE, (countZ + THREAD_GROUP_SIZE - 1) / THREAD_GROUP_SIZE, 1);
+            return true;
+        }
+
+        // Runs after the grass, which has set the camera and the wind.
+        private void DrawFlora(float margin, Camera camera, Vector3 origin, Vector3 size, Vector3 seenMin, Vector3 seenMax, Texture heightmap, Texture holes)
+        {
+            TerrainPaintTables tables = _paint.Tables;
+            if (tables == null || tables.GroundFlora == null || tables.GroundFlora.IsEmpty || _paint.Control == null || _paint.Weights == null)
+                return;
+            int kernel = GroundFloraDrawer.FindKernel(_generationShader);
+            if (kernel < 0 || !SetWindow(GroundFloraDrawer.SPACING, GroundFloraDrawer.VIEW_DISTANCE, margin, camera, origin, size, seenMin, seenMax, out Vector3Int groups, out Bounds bounds))
+                return;
+            BindTile(kernel, heightmap, holes);
+            _flora ??= new GroundFloraDrawer();
+            _flora.Draw(_generationShader, kernel, groups, _paint, camera, gameObject.layer, origin, bounds);
         }
 
         private void DrawLevel(int level, float spacing, float margin, Camera camera, Vector3 origin, Vector3 size, Vector3 seenMin, Vector3 seenMax)
         {
             float cell = spacing * (1 << level);
-            float radius = _ends[level];
-            Vector3 localCamera = camera.transform.position - origin;
-            float minX = Mathf.Max(localCamera.x - radius, seenMin.x, 0f), maxX = Mathf.Min(localCamera.x + radius, seenMax.x, size.x);
-            float minZ = Mathf.Max(localCamera.z - radius, seenMin.z, 0f), maxZ = Mathf.Min(localCamera.z + radius, seenMax.z, size.z);
-            if (minX >= maxX || minZ >= maxZ)
+            if (!SetWindow(cell, _ends[level], margin, camera, origin, size, seenMin, seenMax, out Vector3Int groups, out Bounds bounds))
                 return;
-
-            Vector3 reach = new Vector3(margin, margin, margin);
-            Bounds bounds = new Bounds();
-            bounds.SetMinMax(origin + new Vector3(minX, 0f, minZ) - reach, origin + new Vector3(maxX, size.y, maxZ) + reach);
-            if (!GeometryUtility.TestPlanesAABB(_planes, bounds))
-                return;
-
-            int x0 = Mathf.FloorToInt(minX / cell), z0 = Mathf.FloorToInt(minZ / cell);
-            int countX = Mathf.CeilToInt(maxX / cell) - x0, countZ = Mathf.CeilToInt(maxZ / cell) - z0;
 
             _blades[level].SetCounterValue(0);
             _generationShader.SetBuffer(_kernel, BLADES_ID, _blades[level]);
-            _generationShader.SetVector(GRID_ID, new Vector4(x0, z0, countX, countZ));
             _generationShader.SetVector(GENERATION_ID, new Vector4(spacing, level, margin, ROOT_EMBED));
-            _generationShader.Dispatch(_kernel,
-                (countX + THREAD_GROUP_SIZE - 1) / THREAD_GROUP_SIZE,
-                (countZ + THREAD_GROUP_SIZE - 1) / THREAD_GROUP_SIZE, 1);
+            _generationShader.Dispatch(_kernel, groups.x, groups.y, groups.z);
             GraphicsBuffer.CopyCount(_blades[level], _arguments,
                 level * GraphicsBuffer.IndirectDrawIndexedArgs.size + INSTANCE_COUNT_OFFSET);
 
@@ -345,6 +374,8 @@ namespace Game.Client.Rendering
             _arguments?.Dispose();
             _indices = null;
             _arguments = null;
+            _flora?.Dispose();
+            _flora = null;
         }
     }
 }

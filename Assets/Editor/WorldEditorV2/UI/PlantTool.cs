@@ -23,6 +23,7 @@ namespace Game.Editor.WorldEditorV2.UI
         private ZoneLayout _layout;                // read only: the sub-zones and their mixes, as saved
         private WildMixes _mixes = new();          // the areas' mixes as presets, for the dots and facts; made again after every change
         private WaterGround _ground;
+        private Func<bool> _busy;   // told to TerrainTilePlantApply.Busy while the tab is open
         private DateTime _groundStamp, _layoutStamp, _appliedStamp;
         private string _error, _status;
         private int _version, _savedVersion;
@@ -42,13 +43,24 @@ namespace Game.Editor.WorldEditorV2.UI
         {
             TerrainCallbacks.heightmapChanged += OnHeightsChanged;
             Undo.undoRedoPerformed += OnUndo;
+            _busy = () => Dirty;
+            TerrainTilePlantApply.Busy = _busy;
+            TerrainTilePlantApply.Refreshed += OnRefreshed;
             Reload();
+        }
+
+        // Another tool rebuilt the wilderness and saved the areas: read them again, unless this tab holds changes of its own.
+        private void OnRefreshed()
+        {
+            if (!Dirty && !_running) Reload();
         }
 
         internal override void Disable()
         {
             TerrainCallbacks.heightmapChanged -= OnHeightsChanged;
             Undo.undoRedoPerformed -= OnUndo;
+            if (TerrainTilePlantApply.Busy == _busy) TerrainTilePlantApply.Busy = null;
+            TerrainTilePlantApply.Refreshed -= OnRefreshed;
             _document = null;
             _layout = null;
             _mixes.Dispose();

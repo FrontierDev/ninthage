@@ -13,9 +13,15 @@ namespace Game.Editor.TreeStudio
     /// <item>Species: each species has its own slow field, so a stretch is mostly pine and the next mostly broadleaf; its saplings
     /// and dead trees follow it.</item>
     /// <item>Age: trees in the middle of a group are the largest, those at its edge the smallest.</item>
-    /// <item>Edges: undergrowth round the groups gathers at the edges of the stands, facing the open ground.</item>
+    /// <item>Edges: undergrowth round the groups gathers at the edges of the stands, and round each group in one or two clumps.</item>
     /// <item>Rocks: boulders of every size share one field, so they lie in rocky patches, large ones among small ones, not one here
     /// and one there.</item>
+    /// <item>Groups: on a staggered grid, each a little larger or smaller than the mix's radius, so they don't stand in rows.</item>
+    /// <item>Deadwood: dead and fallen trees stand deep in the stands; logs and stumps lie near them, and now and then a log lies
+    /// against a large boulder.</item>
+    /// <item>Shores: with <see cref="Area.Shore"/>, bushes and small boulders fringe the water.</item>
+    /// <item>Water: with <see cref="Area.Water"/>, water plants grow in beds where their habit, depth and the flow suit them, and
+    /// boulders and logs lie sunk on the bed.</item>
     /// <item>Ground: with <see cref="Area.Height"/>, trees and undergrowth thin out on steep ground and crests, and rocks thin out on
     /// flat ground, so they gather on slopes and ridges.</item>
     /// </list>
@@ -26,7 +32,16 @@ namespace Game.Editor.TreeStudio
     internal static class PlacementLayout
     {
         private const float RING = 1.6f;          // AroundGroups members stand between 1 and this many group radii from the middle
-        private const float MIDDLE_JITTER = 0.2f; // a group's middle lies within this share of the spacing from its cell's middle
+        private const float MIDDLE_JITTER = 0.3f; // a group's middle lies within this share of the spacing from its cell's middle (odd rows are
+                                                  // also shifted half a cell), so groups don't stand in rows
+        private const float LEAST_RADIUS = 0.8f, MOST_RADIUS = 1.2f;   // a group's radius, as shares of the mix's
+        private const float CLUMP_SPREAD = 0.6f;  // radians either side of a clump's direction that undergrowth round a group spreads over
+        private const float NEAR_DEADWOOD = 0.7f; // the chance a log or stump lies near a dead or fallen tree of its group, when there is one
+        private const float LOG_BY_BOULDER = 0.2f;   // the chance a log lies against a large boulder on the open ground
+        private const float FRINGE_CELL = 4f;     // metres: one place for a fringe thing in each cell of this size along a shore
+        private const float WET_WAVE = 28f;       // metres: the wavelength of the beds water plants grow in
+        private const float SLOW = 0.15f, FAST = 0.6f;   // metres a second: the least flow that counts as slow, and as fast
+        private const float FRINGE_FROM = 0.2f, FRINGE_TO = 0.7f;   // the shore's Edge (0 at the waterline, 1 where the shore ends) of the fringe
         private const int TRIES = 6;              // places tried for a member before it is left out
         private const int MOST_CELLS = 250000;    // cells of one item looked at in one call: past this the window is too large
         private const float STAND_WAVES = 6f;     // the stand field's wavelength, in group spacings
@@ -68,9 +83,28 @@ namespace Game.Editor.TreeStudio
             internal Func<Vector2, bool> Inside;    // whether a place lies inside the outline
             internal Func<Vector2, float> Depth;    // metres from a place inside to the nearest edge of the outline
             internal Func<float, float, float> Height;   // world Y of the ground at a world X and Z, or null for flat ground
+            internal Func<Vector2, float> Share;         // the share of the spots kept at a place, 0..1 (blends at sub-zone edges), or null for all
+            internal Func<Vector2, float> Shore;         // the shore's Edge at a place (WaterShore: 0 at the waterline, 1 where the shore
+                                                         // ends, 2 away from water), or null for no shore fringe
+            internal Func<Vector2, WaterAt> Water;       // the water at a place, or null: then nothing of PresetSpot.Water is laid
         }
 
-        private enum Kind { Tree, Undergrowth, Rock, Deadwood }
+        /// <summary>The water at a place, as the layout needs it.</summary>
+        internal readonly struct WaterAt
+        {
+            internal readonly float Edge;    // the shore's Edge (WaterShore): 0 at the waterline, 1 where the shore ends, below 0 under water, 2 away from water
+            internal readonly float Level;   // world Y of the water surface (0 away from water)
+            internal readonly float Depth;   // metres of water over the ground; 0 or less on dry ground
+            internal readonly float Flow;    // metres a second
+            internal readonly Vector2 Down;  // downstream, as a unit vector; zero in still water
+
+            internal WaterAt(float edge, float level, float depth, float flow, Vector2 down)
+            {
+                (Edge, Level, Depth, Flow, Down) = (edge, level, depth, flow, down);
+            }
+        }
+
+        private enum Kind { Tree, Undergrowth, Rock, Deadwood, Water }
 
         // What one call measures once: the clearing threshold of the stand field and the averages that keep the numbers a hectare.
         private sealed class Fields
@@ -78,8 +112,12 @@ namespace Game.Editor.TreeStudio
             internal float Threshold;          // stand field values below this are clearings
             internal float GroupFill;          // the average of Fill over the groups
             internal float EdgeShare;          // the average of EdgeWeight over the groups
+            internal float DeepShare;          // the average of DeepWeight over the groups
+            internal int[] Order;              // the items in the order a group takes them: trees, dead trees, fallen trees, logs, undergrowth
+            internal int Log = -1;             // the first broken or hollow log item, which may lie against a boulder; -1 for none
             internal List<int>[] Mates;        // by item: the items that differ from it only by species, itself included
             internal float RockKeep, LoneKeep; // the share of places the rocky and lone fields keep
+            internal float WetKeep;            // the share of places the beds of water plants keep
             internal int[] SpeciesOf;          // by item: the first item of the same species
             internal Kind[] Kinds;             // by item
         }
@@ -104,21 +142,29 @@ namespace Game.Editor.TreeStudio
             var groupsPerHectare = (1f - preset.Clearings) * 10000f / (spacing * spacing);
             var members = new List<(Vector2 Position, float Room)>();
             var weights = new float[items.Count];
-            int cx0 = Mathf.FloorToInt((look.xMin - reach) / spacing), cx1 = Mathf.FloorToInt((look.xMax + reach) / spacing);
-            int cz0 = Mathf.FloorToInt((look.yMin - reach) / spacing), cz1 = Mathf.FloorToInt((look.yMax + reach) / spacing);
+            // One cell more on each side: a middle may lie up to 0.8 of a cell past its own (jitter and the shift of odd rows).
+            int cx0 = Mathf.FloorToInt((look.xMin - reach) / spacing) - 1, cx1 = Mathf.FloorToInt((look.xMax + reach) / spacing) + 1;
+            int cz0 = Mathf.FloorToInt((look.yMin - reach) / spacing) - 1, cz1 = Mathf.FloorToInt((look.yMax + reach) / spacing) + 1;
             Check((long)(cx1 - cx0 + 1) * (cz1 - cz0 + 1));
+            var deadwood = new List<(Vector2 Position, float Room)>();
             for (var cz = cz0; cz <= cz1; cz++)
                 for (var cx = cx0; cx <= cx1; cx++)
                 {
-                    if (!Group(area, fields, cx, cz, out var middle, out var stand)) continue;
+                    if (!Group(area, fields, cx, cz, out var middle, out var stand, out var radius)) continue;
                     members.Clear();
+                    deadwood.Clear();
                     for (var i = 0; i < items.Count; i++) weights[i] = SpeciesWeight(area, fields, i, middle);
                     var fill = Fill(fields, stand) / fields.GroupFill;
                     var edge = EdgeWeight(fields, stand) / fields.EdgeShare;
-                    for (var i = 0; i < items.Count; i++)
+                    var deep = DeepWeight(fields, stand) / fields.DeepShare;
+                    // Undergrowth round a group gathers in one or two clumps on its edge, not in an even ring.
+                    var clumps = new TreeRng(Hash(area.Seed, cx, cz, 900));
+                    var clumpA = clumps.Range(0f, Mathf.PI * 2f);
+                    var clumpB = clumps.Chance(0.6f) ? clumpA + clumps.Range(1.6f, 4.7f) : clumpA;
+                    foreach (var i in fields.Order)
                     {
                         var item = items[i];
-                        if (item.Species == null || item.Spot == PresetSpot.Between || groupsPerHectare <= 0f) continue;
+                        if (item.Species == null || item.Spot == PresetSpot.Between || item.Spot == PresetSpot.Water || groupsPerHectare <= 0f) continue;
                         var random = new TreeRng(Hash(area.Seed, cx, cz, 1000 + i));
                         // Fuller deep in a stand; of the items that differ only by species, the one whose species rules here takes most of
                         // their share, so the group holds as many as before; undergrowth gathers at the stand's edge.
@@ -130,19 +176,35 @@ namespace Game.Editor.TreeStudio
                         }
                         var expected = together * weights[i] / weight * area.Density / groupsPerHectare * fill;
                         if (item.Spot == PresetSpot.AroundGroups && fields.Kinds[i] == Kind.Undergrowth) expected *= edge;
+                        if (fields.Kinds[i] == Kind.Deadwood) expected *= deep;
+                        var log = item.Species is LogSpecies;
                         var count = Mathf.FloorToInt(expected) + (random.Chance(expected - Mathf.Floor(expected)) ? 1 : 0);
                         for (var k = 0; k < count; k++)
                         {
                             var found = false;
                             var place = Vector2.zero;
                             var distance = 0f;
+                            // A log or stump lies near a dead or fallen tree of the group, when it has one, most of the time.
+                            var anchor = log && deadwood.Count > 0 && random.Chance(NEAR_DEADWOOD) ? deadwood[(int)(random.Next() % (uint)deadwood.Count)] : default;
                             for (var t = 0; t < TRIES && !found; t++)
                             {
                                 var angle = random.Range(0f, Mathf.PI * 2f);
-                                distance = item.Spot == PresetSpot.InGroups
-                                    ? preset.GroupRadius * Mathf.Sqrt(random.Value())
-                                    : preset.GroupRadius * random.Range(1f, RING);
-                                place = middle + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * distance;
+                                if (anchor.Room > 0f)
+                                {
+                                    place = anchor.Position + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * (anchor.Room + item.Room + random.Range(0.3f, 3f));
+                                    distance = (place - middle).magnitude;
+                                }
+                                else if (item.Spot == PresetSpot.AroundGroups && fields.Kinds[i] == Kind.Undergrowth)
+                                {
+                                    angle = (random.Chance(0.5f) ? clumpA : clumpB) + random.Range(-CLUMP_SPREAD, CLUMP_SPREAD);
+                                    distance = radius * random.Range(0.8f, RING);
+                                    place = middle + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * distance;
+                                }
+                                else
+                                {
+                                    distance = item.Spot == PresetSpot.InGroups ? radius * Mathf.Sqrt(random.Value()) : radius * random.Range(1f, RING);
+                                    place = middle + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * distance;
+                                }
                                 found = Free(members, place, item.Room);
                             }
                             var spot = Draw(i, item, place, random, out var keep);
@@ -150,8 +212,9 @@ namespace Game.Editor.TreeStudio
                             if (!found) continue;
                             // Taken whether or not it is kept, so a member never depends on the window, the outline or the ground.
                             members.Add((place, item.Room));
+                            if (fields.Kinds[i] == Kind.Deadwood && !log) deadwood.Add((place, item.Room));
                             if (!window.Contains(place) || !Keeps(area, place, keep) || !Suits(area, fields.Kinds[i], i, place)) continue;
-                            if (item.Spot == PresetSpot.InGroups) spot = Aged(spot, item, distance / Mathf.Max(preset.GroupRadius, 0.01f), age);
+                            if (item.Spot == PresetSpot.InGroups) spot = Aged(spot, item, distance / Mathf.Max(radius, 0.01f), age);
                             into.Add(spot);
                         }
                     }
@@ -175,30 +238,140 @@ namespace Game.Editor.TreeStudio
                         var random = new TreeRng(Hash(area.Seed, x, z, 5000 + i));
                         var place = new Vector2((x + random.Value()) * cell, (z + random.Value()) * cell);
                         var spot = Draw(i, item, place, random, out var keep);
-                        if (!window.Contains(place) || random.Value() >= Lone(area, rock, place) || InGroup(area, fields, place, item.Room)
+                        if (random.Value() >= Lone(area, rock, place) || InGroup(area, fields, place, item.Room)
                             || !Keeps(area, place, keep) || !Suits(area, fields.Kinds[i], i, place)) continue;
+                        if (window.Contains(place)) into.Add(spot);
+                        // Now and then a log lies against a large boulder (the log is kept by its own place, so either may be in the window).
+                        if (rock && item.Form == LARGE_ROCK && fields.Log >= 0 && random.Chance(LOG_BY_BOULDER)) Against(area, fields, i, place, random, window, into);
+                    }
+            }
+
+            if (area.Shore != null) Fringe(area, fields, look, window, into);
+            if (area.Water != null) Wet(area, fields, look, window, into);
+        }
+
+        private const int LARGE_ROCK = 2;   // PlacementPrefabs' rock forms: Small, Medium, Large
+
+        // A log lying against the boulder at `boulder`: just beyond both rooms, its length (forward) along the boulder's side.
+        private static void Against(Area area, Fields fields, int rock, Vector2 boulder, TreeRng random, Rect window, List<Spot> into)
+        {
+            var log = area.Preset.Items[fields.Log];
+            var angle = random.Range(0f, Mathf.PI * 2f);
+            var out1 = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+            var place = boulder + out1 * (area.Preset.Items[rock].Room + log.Room + 0.1f);
+            var spot = Draw(fields.Log, log, place, random, out var keep);
+            spot = new Spot(spot.Item, spot.Position, 180f - angle * Mathf.Rad2Deg + random.Range(-15f, 15f), spot.Scale, spot.Variant);
+            if (window.Contains(place) && Keeps(area, place, keep) && Suits(area, Kind.Deadwood, fields.Log, place)) into.Add(spot);
+        }
+
+        // Bushes and small boulders along the water: one place in each cell of a grid fixed to the world, kept on the dry part of the
+        // shore, more often near the waterline and in patches, as many as the mix's undergrowth and rocks allow.
+        private static void Fringe(Area area, Fields fields, Rect look, Rect window, List<Spot> into)
+        {
+            var items = area.Preset.Items;
+            var bushes = new List<int>();
+            var stones = new List<int>();
+            float bushAmount = 0f, stoneAmount = 0f;
+            for (var i = 0; i < items.Count; i++)
+            {
+                if (items[i].Species is BushSpecies) { bushes.Add(i); bushAmount += items[i].PerHectare; }
+                if (items[i].Species is RockSpecies && items[i].Form < LARGE_ROCK && items[i].Spot != PresetSpot.Water) { stones.Add(i); stoneAmount += items[i].PerHectare; }
+            }
+            if (bushes.Count == 0 && stones.Count == 0) return;
+            var bushChance = 0.5f * Mathf.Clamp01(bushAmount / 20f) * area.Density;
+            var stoneChance = 0.2f * Mathf.Clamp01(stoneAmount / 3f) * area.Density;
+            int x0 = Mathf.FloorToInt(look.xMin / FRINGE_CELL), x1 = Mathf.FloorToInt(look.xMax / FRINGE_CELL);
+            int z0 = Mathf.FloorToInt(look.yMin / FRINGE_CELL), z1 = Mathf.FloorToInt(look.yMax / FRINGE_CELL);
+            Check((long)(x1 - x0 + 1) * (z1 - z0 + 1));
+            for (var z = z0; z <= z1; z++)
+                for (var x = x0; x <= x1; x++)
+                {
+                    var random = new TreeRng(Hash(area.Seed, x, z, 8000));
+                    var place = new Vector2((x + random.Range(0.15f, 0.85f)) * FRINGE_CELL, (z + random.Range(0.15f, 0.85f)) * FRINGE_CELL);
+                    var pick = random.Value();
+                    var which = random.Next();
+                    if (!window.Contains(place)) continue;
+                    var edge = area.Shore(place);
+                    if (edge < FRINGE_FROM || edge > FRINGE_TO) continue;
+                    var near = (1f - Smooth(0.35f, FRINGE_TO, edge)) * Smooth(0.3f, 0.6f, Noise(area.Seed, 4, place, 30f));
+                    int index;
+                    if (pick < bushChance * near && bushes.Count > 0) index = bushes[(int)(which % (uint)bushes.Count)];
+                    else if (pick < (bushChance + stoneChance) * near && stones.Count > 0) index = stones[(int)(which % (uint)stones.Count)];
+                    else continue;
+                    var spot = Draw(index, items[index], place, random, out var keep);
+                    if (InGroup(area, fields, place, items[index].Room) || !Keeps(area, place, keep) || !Suits(area, fields.Kinds[index], index, place)) continue;
+                    into.Add(spot);
+                }
+        }
+
+        // Water plants, and boulders and logs sunk in the water: one place on each item's own grid, kept in the item's beds (a slow
+        // field of its species) where the water suits it. Weed that trails is turned with its local +X downstream.
+        private static void Wet(Area area, Fields fields, Rect look, Rect window, List<Spot> into)
+        {
+            var items = area.Preset.Items;
+            for (var i = 0; i < items.Count; i++)
+            {
+                var item = items[i];
+                var perHectare = item.PerHectare * area.Density / Mathf.Max(fields.WetKeep, 0.05f);
+                if (item.Species == null || item.Spot != PresetSpot.Water || perHectare <= 0f) continue;
+                var cell = 100f / Mathf.Sqrt(perHectare);
+                int x0 = Mathf.FloorToInt(look.xMin / cell), x1 = Mathf.FloorToInt(look.xMax / cell);
+                int z0 = Mathf.FloorToInt(look.yMin / cell), z1 = Mathf.FloorToInt(look.yMax / cell);
+                Check((long)(x1 - x0 + 1) * (z1 - z0 + 1));
+                for (var z = z0; z <= z1; z++)
+                    for (var x = x0; x <= x1; x++)
+                    {
+                        var random = new TreeRng(Hash(area.Seed, x, z, 6000 + i));
+                        var place = new Vector2((x + random.Value()) * cell, (z + random.Value()) * cell);
+                        var spot = Draw(i, item, place, random, out var keep);
+                        var bed = random.Value();
+                        if (!window.Contains(place) || bed >= Bed(area, fields, i, place)) continue;
+                        var water = area.Water(place);
+                        if (!Wets(item, water) || !Keeps(area, place, keep)) continue;
+                        if (item.Species is WaterSpecies { Trails: true } && water.Down != Vector2.zero)
+                            spot = new Spot(i, place, Mathf.Atan2(-water.Down.y, water.Down.x) * Mathf.Rad2Deg + random.Range(-12f, 12f), spot.Scale, spot.Variant);
                         into.Add(spot);
                     }
             }
         }
 
+        // The chance a place is in a bed of an item's species: beds of reeds, lilies and weed, and patches of sunken stones.
+        private static float Bed(Area area, Fields fields, int item, Vector2 place) => Smooth(0.4f, 0.7f, Noise(area.Seed, 300 + fields.SpeciesOf[item], place, WET_WAVE));
+
+        // Whether the water at a place suits an item: a water plant by its habit, depth and the flow it bears; a sunken boulder or log
+        // lies on the bed under 0.3 to 4 m of water.
+        private static bool Wets(PresetItem item, WaterAt water)
+        {
+            if (item.Species is not WaterSpecies plant) return water.Edge < 0f && water.Depth >= 0.3f && water.Depth <= 4f;
+            var flow = water.Flow < SLOW ? WaterFlow.Still : water.Flow < FAST ? WaterFlow.Slow : WaterFlow.Fast;
+            if (flow > plant.MostFlow) return false;
+            return plant.Habit switch
+            {
+                WaterHabit.Bank => water.Edge >= 0.2f && water.Edge <= 0.6f,
+                WaterHabit.Margin => water.Edge >= -0.1f && water.Edge <= 0.2f && water.Depth <= 0.1f,
+                _ => water.Edge < 0f && water.Depth >= plant.LeastDepth && water.Depth <= plant.MostDepth
+            };
+        }
+
         /// <summary>The metres beyond its outline's bounds within which an area's spots can change what is laid round them: groups whose middle lies outside still have members inside.</summary>
         internal static float Reach(PlacementPreset preset)
         {
-            var reach = preset.GroupRadius * RING;
-            foreach (var item in preset.Items) reach = Mathf.Max(reach, preset.GroupRadius * RING + item.Room);
+            var reach = preset.GroupRadius * MOST_RADIUS * RING;
+            foreach (var item in preset.Items) reach = Mathf.Max(reach, preset.GroupRadius * MOST_RADIUS * RING + item.Room);
             return reach;
         }
 
         // Whether the cell of the group grid holds a group (the stand field is above the clearing threshold at its middle), where its
         // middle is, and the stand field there.
-        private static bool Group(Area area, Fields fields, int cx, int cz, out Vector2 middle, out float stand)
+        private static bool Group(Area area, Fields fields, int cx, int cz, out Vector2 middle, out float stand, out float radius)
         {
             var random = new TreeRng(Hash(area.Seed, cx, cz, 0));
             var spacing = area.Preset.GroupSpacing;
+            var shift = (cz & 1) == 0 ? 0f : 0.5f;
             middle = new Vector2(
-                (cx + 0.5f + random.Range(-MIDDLE_JITTER, MIDDLE_JITTER)) * spacing,
+                (cx + 0.5f + shift + random.Range(-MIDDLE_JITTER, MIDDLE_JITTER)) * spacing,
                 (cz + 0.5f + random.Range(-MIDDLE_JITTER, MIDDLE_JITTER)) * spacing);
+            radius = area.Preset.GroupRadius * random.Range(LEAST_RADIUS, MOST_RADIUS);
             stand = Stand(area, middle);
             return stand >= fields.Threshold;
         }
@@ -207,11 +380,16 @@ namespace Game.Editor.TreeStudio
         private static bool InGroup(Area area, Fields fields, Vector2 place, float room)
         {
             var spacing = area.Preset.GroupSpacing;
-            var limit = area.Preset.GroupRadius + room;
             int cx = Mathf.FloorToInt(place.x / spacing), cz = Mathf.FloorToInt(place.y / spacing);
-            for (var dz = -1; dz <= 1; dz++)
-                for (var dx = -1; dx <= 1; dx++)
-                    if (Group(area, fields, cx + dx, cz + dz, out var middle, out _) && (middle - place).sqrMagnitude < limit * limit) return true;
+            // A middle lies from 0.2 to 1.3 cells past its cell's corner, and a radius reaches up to MOST_RADIUS of the mix's.
+            var cells = Mathf.CeilToInt((area.Preset.GroupRadius * MOST_RADIUS + room) / spacing) + 1;
+            for (var dz = -cells; dz <= cells; dz++)
+                for (var dx = -cells; dx <= cells; dx++)
+                {
+                    if (!Group(area, fields, cx + dx, cz + dz, out var middle, out _, out var radius)) continue;
+                    var limit = radius + room;
+                    if ((middle - place).sqrMagnitude < limit * limit) return true;
+                }
             return false;
         }
 
@@ -225,6 +403,9 @@ namespace Game.Editor.TreeStudio
 
         // How much undergrowth a group has for where it lies in its stand: all of it at the edge, a quarter deep inside.
         private static float EdgeWeight(Fields fields, float stand) => 1f - 0.75f * Smooth(fields.Threshold, fields.Threshold + EDGE_BAND, stand);
+
+        // How much deadwood a group has for where it lies in its stand: under half at the edge, half again as much deep inside.
+        private static float DeepWeight(Fields fields, float stand) => 0.4f + 1.1f * Smooth(fields.Threshold, fields.Threshold + EDGE_BAND, stand);
 
         // The weight of an item's species at a place: steep in its field, so where one species' field is high it rules and the others
         // are rare (about 30 times fewer from the lowest to the highest values).
@@ -255,6 +436,12 @@ namespace Game.Editor.TreeStudio
                         break;
                     }
             }
+            var order = new List<int>();
+            for (var i = 0; i < items.Count; i++) order.Add(i);
+            order.Sort((a, b) => Rank(items[a]) != Rank(items[b]) ? Rank(items[a]).CompareTo(Rank(items[b])) : a.CompareTo(b));
+            fields.Order = order.ToArray();
+            for (var i = 0; i < items.Count && fields.Log < 0; i++)
+                if (items[i].Species is LogSpecies && (items[i].Form == (int)LogForm.Broken || items[i].Form == (int)LogForm.Hollow)) fields.Log = i;
             for (var i = 0; i < items.Count; i++)
             {
                 fields.Mates[i] = new List<int>();
@@ -277,26 +464,42 @@ namespace Game.Editor.TreeStudio
             var sorted = (float[])stands.Clone();
             Array.Sort(sorted);
             fields.Threshold = sorted[Mathf.Clamp(Mathf.FloorToInt(area.Preset.Clearings * SAMPLES), 0, SAMPLES - 1)];
-            float fill = 0f, edge = 0f, rock = 0f, lone = 0f;
+            float fill = 0f, edge = 0f, deep = 0f, rock = 0f, lone = 0f, wet = 0f;
             var kept = 0;
             for (var k = 0; k < SAMPLES; k++)
             {
                 rock += Lone(area, true, places[k]);
                 lone += Lone(area, false, places[k]);
+                wet += Smooth(0.4f, 0.7f, Noise(area.Seed, 300, places[k], WET_WAVE));
                 if (stands[k] < fields.Threshold) continue;
                 fill += Fill(fields, stands[k]);
                 edge += EdgeWeight(fields, stands[k]);
+                deep += DeepWeight(fields, stands[k]);
                 kept++;
             }
             fields.GroupFill = kept > 0 ? fill / kept : 1f;
             fields.EdgeShare = kept > 0 ? edge / kept : 1f;
+            fields.DeepShare = kept > 0 ? deep / kept : 1f;
             fields.RockKeep = rock / SAMPLES;
             fields.LoneKeep = lone / SAMPLES;
+            fields.WetKeep = wet / SAMPLES;
             return fields;
         }
 
+        // The order a group takes its items in: those that lead (trees, then deadwood) before those that follow them.
+        private static int Rank(PresetItem item) => item.Species switch
+        {
+            TreeSpecies when item.Form == (int)TreeForm.Grown => 0,
+            TreeSpecies when item.Form == (int)TreeForm.Dead => 1,
+            TreeSpecies when item.Form == (int)TreeForm.Fallen => 2,
+            LogSpecies => 3,
+            TreeSpecies or BushSpecies => 4,
+            _ => 5
+        };
+
         private static Kind KindOf(PresetItem item) => item.Species switch
         {
+            WaterSpecies => Kind.Water,
             RockSpecies => Kind.Rock,
             BushSpecies => Kind.Undergrowth,
             LogSpecies => Kind.Deadwood,
@@ -379,11 +582,13 @@ namespace Game.Editor.TreeStudio
         private static bool Keeps(Area area, Vector2 place, float keep)
         {
             if (!area.Bounds.Contains(place) || !area.Inside(place)) return false;
-            if (area.Feather <= 0f) return true;
-            var depth = area.Depth(place);
-            if (depth >= area.Feather) return true;
-            var share = depth / area.Feather;
-            return keep < share * share * (3f - 2f * share);
+            var kept = area.Share != null ? area.Share(place) : 1f;
+            if (area.Feather > 0f)
+            {
+                var depth = area.Depth(place);
+                if (depth < area.Feather) kept *= Smooth(0f, 1f, depth / area.Feather);
+            }
+            return kept >= 1f || keep < kept;
         }
 
         private static Rect Overlap(Rect a, Rect b) => Rect.MinMaxRect(Mathf.Max(a.xMin, b.xMin), Mathf.Max(a.yMin, b.yMin), Mathf.Min(a.xMax, b.xMax), Mathf.Min(a.yMax, b.yMax));
