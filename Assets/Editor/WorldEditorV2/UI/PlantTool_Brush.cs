@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace Game.Editor.WorldEditorV2.UI
 {
-    // The Wilderness tab's brush: drag on the ground to paint the selected area larger, or a new area when none is selected; drag with
+    // The Wilderness tab's brush: drag on the ground to paint the selected painted area larger, or a new area when none is; drag with
     // Shift held to rub it out. Each stroke is turned into an outline when the mouse button is let go (PlantBrush).
     internal sealed partial class PlantTool
     {
@@ -86,7 +86,7 @@ namespace Game.Editor.WorldEditorV2.UI
         // The stroke changes the selected area, or makes a new one.
         private void Finish()
         {
-            var area = Selected;
+            var area = Painted;
             var outline = PlantBrush.Paint(area?.Outline, _stroke, _brushRadius, _erasing);
             _stroke.Clear();
             _status = null;

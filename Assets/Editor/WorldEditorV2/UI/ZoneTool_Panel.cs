@@ -165,7 +165,7 @@ namespace Game.Editor.WorldEditorV2.UI
             else
             {
                 SubzoneCard(zone, subzone);
-                WildernessCard(subzone);
+                WildernessCard(zone, subzone);
             }
             Hints(subzone != null);
         }

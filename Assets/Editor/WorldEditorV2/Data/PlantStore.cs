@@ -52,6 +52,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 foreach (var area in file.Areas)
                 {
                     if (area == null || area.Outline == null || area.Outline.Count == 0) throw new InvalidDataException($"{path} has an empty area.");
+                    area.Growth ??= new WildMix();   // saved before painted areas had their own growth
+                    area.Growth.Excluded ??= new List<string>();
                     if (area.Region() != region) throw new InvalidDataException($"Area {area.ID} is saved in {path}, but its first corner lies in another region.");
                     if (!found.TryAdd(area.ID, area)) throw new InvalidDataException($"Area {area.ID} is saved twice.");
                     document.Saved[area.ID] = (region, Hash128.Compute(JsonUtility.ToJson(area)));

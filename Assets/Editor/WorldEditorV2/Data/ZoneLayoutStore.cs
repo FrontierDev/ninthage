@@ -36,7 +36,11 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var zone in layout.Zones)
                 if (zone?.Subzones != null)
                     foreach (var subzone in zone.Subzones)
-                        if (subzone != null) subzone.Wilderness ??= new WildMix();   // saved before sub-zones had a wilderness
+                        if (subzone != null)
+                        {
+                            subzone.Wilderness ??= new WildMix();   // saved before sub-zones had a wilderness
+                            subzone.Wilderness.Excluded ??= new List<string>();
+                        }
             var problem = layout.Problem();
             if (problem != null) throw new InvalidDataException($"{path}: {problem}");
             return layout;

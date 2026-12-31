@@ -50,6 +50,7 @@ namespace Game.Editor.WorldEditorV2.Data
             internal float[] Current;   // R * R, world metres: the heights the terrain holds now
             internal bool[] Dirty;      // R * R: the sample was edited
             internal bool AnyDirty;
+            internal bool MarginOnly;   // read from its TerrainData alone, to stand in the margin of the tiles around it
         }
 
         [MenuItem("Window/Terrain Edits/Apply Export Detail To Loaded Tiles")]
@@ -161,7 +162,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 foreach (var tile in tiles.Values)
                 {
                     EditorUtility.DisplayProgressBar("Applying export detail", $"{tile.X}, {tile.Y}", (float)count++ / tiles.Count);
-                    if (!NearEdit(tiles, tile)) continue;
+                    if (tile.MarginOnly || !NearEdit(tiles, tile)) continue;
                     if (!Rewrite(tiles, tile, detail, cliffs, tables, out var paintMask)) continue;
                     touched.Add((tile, paintMask));
                     report.Rewritten++;
@@ -229,9 +230,19 @@ namespace Game.Editor.WorldEditorV2.Data
                         var neighbour = FindTerrain(scene);
                         if (neighbour != null) AddTile(tiles, neighbour);
                     }
+
+            // A second ring, read from the TerrainData assets alone. Every tile that may be rewritten is worked over a MARGIN metre
+            // margin of the ground around it, so all eight of its own neighbours have to be here. Without them that margin was a
+            // repeat of the tile's own edge, and its heights, cliff mesh, holes and form map near that edge came from ground that
+            // does not exist, which is what parts at the boundary.
+            foreach (var (x, y) in new List<(int, int)>(tiles.Keys))
+                for (var dz = -1; dz <= 1; dz++)
+                    for (var dx = -1; dx <= 1; dx++)
+                        AddMarginTile(tiles, x + dx, y + dz);
     
             foreach (var tile in tiles.Values)
             {
+                if (tile.MarginOnly) continue;
                 tiles.TryGetValue((tile.X - 1, tile.Y), out var left);
                 tiles.TryGetValue((tile.X + 1, tile.Y), out var right);
                 tiles.TryGetValue((tile.X, tile.Y + 1), out var top);
@@ -239,6 +250,25 @@ namespace Game.Editor.WorldEditorV2.Data
                 tile.Terrain.SetNeighbors(left?.Terrain, top?.Terrain, right?.Terrain, bottom?.Terrain);
             }
             return tiles;
+        }
+
+        // The tile at (x, y) as a margin tile, when it is not in the set already: its scene's terrain if that scene happens to be
+        // open, else its TerrainData asset, read without opening anything. Does nothing where the tile was never exported.
+        private static void AddMarginTile(Dictionary<(int, int), Tile> tiles, int x, int y)
+        {
+            if (tiles.ContainsKey((x, y))) return;
+            var scene = SceneManager.GetSceneByPath(TerrainChunkExport.ScenePath(x, y));
+            if (scene.IsValid() && scene.isLoaded)
+            {
+                var terrain = FindTerrain(scene);
+                if (terrain != null && AddTile(tiles, terrain)) return;
+            }
+            var path = TerrainChunkExport.DataPath(x, y);
+            if (!File.Exists(path)) return;
+            var data = AssetDatabase.LoadAssetAtPath<TerrainData>(path);
+            // Every exported tile stands at the height range's foot, which the manifest records.
+            if (data == null || !TerrainChunkExport.TryReadHeightRange(out var heightMin, out _)) return;
+            AddTile(tiles, null, x, y, data, heightMin);
         }
 
         /// <summary>
@@ -266,7 +296,8 @@ namespace Game.Editor.WorldEditorV2.Data
                 var tiles = Gather(scope, opened, ref report);
                 // What each tile rolls back to: a copy of its Source map now, or of the one the export wrote.
                 var goals = new Dictionary<Tile, float[]>();
-                foreach (var tile in tiles.Values) goals[tile] = toExport ? ExportedSource(tile) : tile.Source.GetPixelData<float>(0).ToArray();
+                foreach (var tile in tiles.Values)
+                    goals[tile] = tile.MarginOnly ? null : toExport ? ExportedSource(tile) : tile.Source.GetPixelData<float>(0).ToArray();
                 var targets = new HashSet<Tile>();
                 foreach (var terrain in scope)
                 {
@@ -279,7 +310,7 @@ namespace Game.Editor.WorldEditorV2.Data
 
                 // Heights first, for every tile, so each tile's margin sees its neighbours' final heights.
                 foreach (var tile in tiles.Values)
-                    if (goals[tile] != null) RollBack(tile, goals[tile], targets, toExport);
+                    if (!tile.MarginOnly && goals[tile] != null) RollBack(tile, goals[tile], targets, toExport);
 
                 var everything = new bool[R * R];
                 Array.Fill(everything, true);
@@ -289,6 +320,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 {
                     EditorUtility.DisplayProgressBar("Rolling back terrain", $"{tile.X}, {tile.Y}", (float)count++ / tiles.Count);
                     var mask = everything;
+                    if (tile.MarginOnly) continue;
                     if (!targets.Contains(tile) && !NearDirty(tiles, tile, out mask)) continue;
                     Refresh(tile.Terrain, tile.X, tile.Y, CurrentField(tiles, tile), mask, cliffs, tables);
                     touched.Add((tile, mask));
@@ -451,13 +483,18 @@ namespace Game.Editor.WorldEditorV2.Data
             return null;
         }
 
-        // Reads a tile's heights and Source map; false (and the tile is left out) when it has no usable Source map.
         private static bool AddTile(Dictionary<(int, int), Tile> tiles, Terrain terrain)
         {
             var component = terrain.GetComponent<TerrainTileComponent>();
             if (component == null) return false;
-            if (tiles.ContainsKey((component.TileX, component.TileZ))) return true;
-            var data = terrain.terrainData;
+            return AddTile(tiles, terrain, component.TileX, component.TileZ, terrain.terrainData, terrain.transform.position.y);
+        }
+
+        // Reads a tile's heights and Source map; false (and the tile is left out) when it has no usable Source map. terrain is null
+        // for a margin tile, one read from its TerrainData asset without opening its scene.
+        private static bool AddTile(Dictionary<(int, int), Tile> tiles, Terrain terrain, int x, int y, TerrainData data, float baseY)
+        {
+            if (tiles.ContainsKey((x, y))) return true;
             Texture2D source = null;
             foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(AssetDatabase.GetAssetPath(data)))
                 if (asset is Texture2D texture && texture.name == TerrainChunkExport.SOURCE_NAME) source = texture;
@@ -465,8 +502,8 @@ namespace Game.Editor.WorldEditorV2.Data
 
             var tile = new Tile
             {
-                X = component.TileX, Y = component.TileZ, Terrain = terrain, Data = data, Source = source,
-                BaseY = terrain.transform.position.y, Range = data.size.y,
+                X = x, Y = y, Terrain = terrain, Data = data, Source = source, MarginOnly = terrain == null,
+                BaseY = baseY, Range = data.size.y,
                 Smooth = new float[R * R], Current = new float[R * R], Dirty = new bool[R * R]
             };
             // Without what water did to them: the Source map and the detail pass know nothing of water, which is applied again last.
@@ -485,6 +522,12 @@ namespace Game.Editor.WorldEditorV2.Data
                     tile.Smooth[i] = edited ? smooth + (current - written) : smooth;
                     tile.AnyDirty |= edited;
                 }
+            // A margin tile is there for its ground alone. It is never rewritten, and an edit of its own waits until it is in scope.
+            if (tile.MarginOnly)
+            {
+                Array.Clear(tile.Dirty, 0, tile.Dirty.Length);
+                tile.AnyDirty = false;
+            }
             tiles[(tile.X, tile.Y)] = tile;
             return true;
         }

@@ -12,8 +12,9 @@ using UnityEngine.SceneManagement;
 namespace Game.Editor.WorldEditorV2.Data
 {
     /// <summary>
-    /// Bakes the saved wilderness areas into the exported tiles: each tile's scene gets a Plants object at its root, with one child
-    /// per area that holds the prefabs it places there, each spot with the mix of the sub-zone it lies in (PlantDocument.Lay). Nothing is placed in water or on the wet foot of a shore,
+    /// Bakes what grows into the exported tiles: each tile's scene gets a Plants object at its root, with one child per area (a
+    /// sub-zone's fill, or a painted wilderness area) that holds the prefabs it places there (PlantDocument.Lay). Missing prefabs of
+    /// the species the mixes pick are made first. Nothing is placed in water or on the wet foot of a shore,
     /// on a road or within an item's room of it, in a hole of the terrain (cave mouths), or on ground steeper than an item's
     /// MaxSlope. Plants are the last layer: apply them again after roads, water or the ground change. What the tiles hold is
     /// recorded (<see cref="APPLIED_PATH"/>), so only the tiles a change reaches are built again.
@@ -42,6 +43,7 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             internal int Tiles, Placed;                        // tiles built; things placed on them
             internal int Edits;                                // hand edits taken into the document: save it
+            internal int Made;                                 // species whose missing prefabs were made
             internal readonly List<string> Notes = new();      // one sentence per area, item or tile left out
             internal bool Stopped;                             // by the user, before all were done
         }
@@ -83,30 +85,60 @@ namespace Game.Editor.WorldEditorV2.Data
         {
             if (!File.Exists(TerrainChunkExport.MANIFEST_PATH)) throw new InvalidOperationException($"{TerrainChunkExport.MANIFEST_PATH} is missing: export the terrain first.");
             var report = new Report();
-            using var mixes = new Mixes();
+            MakeMissingPrefabs(document, layout, report);
+            using var mixes = new Mixes(layout);
             var wanted = new List<AppliedArea>();
             foreach (var area in document.Areas)
             {
-                // The sub-zones under it, in order, with their outlines and mixes: any change to them may change what it places.
-                var reach = 0f;
-                var text = AreaText(area);
+                // Its mix and the species picked for it, and the outlines of the sub-zones under it, which decide where it grows.
+                var preset = mixes.Get(area);
+                var text = AreaText(area) + "|" + mixes.Text(area);
                 foreach (var subzone in PlantDocument.SubzonesUnder(area, layout))
-                {
-                    var preset = mixes.Get(subzone);
-                    if (preset != null) reach = Mathf.Max(reach, PlacementLayout.Reach(preset));
-                    text += "|" + mixes.Text(subzone);
-                }
+                    text += "|" + subzone.ID + ":" + JsonUtility.ToJson(new OutlineText { Outline = subzone.Outline });
+                var reach = preset != null ? PlacementLayout.Reach(preset) : 0f;
                 wanted.Add(new AppliedArea { ID = area.ID, Hash = Hash128.Compute(text).ToString(), Tiles = TilesOf(area.Bounds(), reach) });
             }
             Bring(document, layout, mixes, wanted, ReadRecord(), everything, report);
             return report;
         }
 
+        // Saves the prefabs of every species a mix uses whose prefabs of a form it places are missing, as the Tree Studio's Save does.
+        private static void MakeMissingPrefabs(PlantDocument document, ZoneLayout layout, Report report)
+        {
+            var missing = new List<StudioEntry>();
+            using (var mixes = new WildMixes())
+                foreach (var area in document.Areas)
+                {
+                    var preset = mixes.Get(area, layout);
+                    if (preset == null) continue;
+                    foreach (var item in preset.Items)
+                        if (item.Species != null && !missing.Contains(item.Species) && PlacementPrefabs.Of(item.Species, item.Form).Count == 0) missing.Add(item.Species);
+                }
+            try
+            {
+                for (var i = 0; i < missing.Count; i++)
+                {
+                    EditorUtility.DisplayProgressBar("Making prefabs", missing[i].name, (float)i / missing.Count);
+                    var folder = missing[i] switch
+                    {
+                        TreeSpecies tree => TreeBaker.Save(tree),
+                        BushSpecies bush => TreeBaker.Save(bush),
+                        RockSpecies rock => TreeBaker.Save(rock),
+                        LogSpecies log => TreeBaker.Save(log),
+                        _ => null
+                    };
+                    if (folder == null) report.Notes.Add($"{missing[i].name}: its prefabs could not be made (its shaders are missing), so none is placed. Open the Tree Studio to see why.");
+                    else report.Made++;
+                }
+            }
+            finally { EditorUtility.ClearProgressBar(); }
+        }
+
         /// <summary>Takes every plant off the exported tiles. The areas are kept, and hand edits are first taken into them (<see cref="Report.Edits"/>).</summary>
         internal static Report Remove(PlantDocument document)
         {
             var report = new Report();
-            using var mixes = new Mixes();
+            using var mixes = new Mixes(null);
             Bring(document, null, mixes, new List<AppliedArea>(), ReadRecord(), true, report, new PlantDocument());
             return report;
         }
@@ -203,7 +235,7 @@ namespace Game.Editor.WorldEditorV2.Data
                 }
 
                 var window = Rect.MinMaxRect((x - 0.5f) * CHUNK, (z - 0.5f) * CHUNK, (x + 0.5f) * CHUNK, (z + 0.5f) * CHUNK);
-                var spots = new List<(PlantArea Area, LayoutSubzone Subzone, PlacementLayout.Spot Spot)>();
+                var spots = new List<(PlantArea Area, PlacementLayout.Spot Spot)>();
                 placing.Lay(window, layout, mixes.Get, spots);
                 var built = new List<Built>();
                 var plants = new GameObject(OBJECT_NAME);
@@ -216,9 +248,9 @@ namespace Game.Editor.WorldEditorV2.Data
                     holder.SetParent(plants.transform, false);
                     return holders[area] = holder;
                 }
-                foreach (var (area, subzone, spot) in spots)
+                foreach (var (area, spot) in spots)
                 {
-                    var item = mixes.Get(subzone).Items[spot.Item];
+                    var item = mixes.Get(area).Items[spot.Item];
                     var prefabs = mixes.Prefabs(item.Species, item.Form);
                     if (prefabs.Count == 0)
                     {
@@ -495,15 +527,18 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        /// <summary>The sub-zones' mixes of one run, each made once, with the prefabs of their things.</summary>
+        /// <summary>The areas' mixes of one run, each made once, with the prefabs of their things.</summary>
         private sealed class Mixes : IDisposable
         {
+            private readonly ZoneLayout _layout;
             private readonly WildMixes _mixes = new();
             private readonly Dictionary<(StudioEntry, int), List<GameObject>> _prefabs = new();
             private readonly Dictionary<string, GameObject> _byGuid = new();
 
-            /// <summary>The sub-zone's mix as a preset, or null when it grows nothing or breaks the rules.</summary>
-            internal PlacementPreset Get(LayoutSubzone subzone) => _mixes.Get(subzone);
+            internal Mixes(ZoneLayout layout) => _layout = layout;
+
+            /// <summary>The area's mix as a preset, or null when nothing grows there.</summary>
+            internal PlacementPreset Get(PlantArea area) => _mixes.Get(area, _layout);
 
             /// <summary>The prefab of a GUID, or null when it is missing.</summary>
             internal GameObject Prefab(string guid)
@@ -518,12 +553,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 return _prefabs[(species, form)] = PlacementPrefabs.Of(species, form);
             }
 
-            /// <summary>Text that changes when the sub-zone's outline or mix, or the prefabs of any of its things, do.</summary>
-            internal string Text(LayoutSubzone subzone)
+            /// <summary>Text that changes when the area's mix, the species picked for it, or their prefabs do.</summary>
+            internal string Text(PlantArea area)
             {
-                var text = subzone.ID + ":" + JsonUtility.ToJson(new OutlineText { Outline = subzone.Outline }) + JsonUtility.ToJson(subzone.Wilderness);
-                var preset = Get(subzone);
-                if (preset == null) return text;
+                var preset = Get(area);
+                if (preset == null) return "";
+                var text = EditorJsonUtility.ToJson(preset);
                 foreach (var item in preset.Items)
                 {
                     if (item.Species == null) continue;

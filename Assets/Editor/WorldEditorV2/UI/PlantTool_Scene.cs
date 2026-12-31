@@ -57,7 +57,7 @@ namespace Game.Editor.WorldEditorV2.UI
                 if (_brushing) Brush(view);
                 else
                 {
-                    if (Selected is { } area) Edit(area, view);
+                    if (Painted is { } area) Edit(area, view);
                     PickUnderMouse(view);
                 }
             }
@@ -80,7 +80,8 @@ namespace Game.Editor.WorldEditorV2.UI
             var fallback = view.pivot.y;
             foreach (var area in _document.Areas)
             {
-                if (!area.Bounds().Overlaps(near)) continue;
+                // A sub-zone's outline is drawn only while its fill is selected: the Gameplay Editor shows the sub-zones.
+                if (!area.Bounds().Overlaps(near) || area.FillsSubzone > 0 && area.ID != _selected) continue;
                 var loop = new List<Vector3>();
                 var outline = area.Outline;
                 for (var i = 0; i < outline.Count; i++)
@@ -95,8 +96,8 @@ namespace Game.Editor.WorldEditorV2.UI
             }
         }
 
-        // Where the selected area places things near the view, as the whole document lays them out with the saved sub-zones' mixes:
-        // areas above it take their share. Slopes, water, roads and holes are only left out when it is baked.
+        // Where the selected area places things near the view, as the whole document lays them out with the saved zones: sub-zones
+        // on top and painted areas above it take their share. Slopes, water, roads and holes are only left out when it is baked.
         private void LayDots(SceneView view)
         {
             _dotsStale = false;
@@ -106,19 +107,19 @@ namespace Game.Editor.WorldEditorV2.UI
             var area = Selected;
             if (area == null || _ground == null || _layout == null) return;
             var window = new Rect(_dotsPivot.x - DOTS_NEAR, _dotsPivot.y - DOTS_NEAR, DOTS_NEAR * 2f, DOTS_NEAR * 2f);
-            var spots = new List<(PlantArea Area, LayoutSubzone Subzone, PlacementLayout.Spot Spot)>();
-            try { _document.Lay(window, _layout, _mixes.Get, spots); }
+            var spots = new List<(PlantArea Area, PlacementLayout.Spot Spot)>();
+            try { _document.Lay(window, _layout, owner => _mixes.Get(owner, _layout), spots); }
             catch (ArgumentException e)
             {
                 _dotsProblem = e.Message;
                 return;
             }
             var fallback = view.pivot.y;
-            foreach (var (owner, subzone, spot) in spots)
+            foreach (var (owner, spot) in spots)
             {
                 if (owner != area) continue;
                 if (_dots.Count >= MAX_DOTS) break;
-                var item = _mixes.Get(subzone).Items[spot.Item];
+                var item = _mixes.Get(area, _layout).Items[spot.Item];
                 var colour = item.Species switch
                 {
                     TreeSpecies => TREE_DOT,
@@ -194,7 +195,7 @@ namespace Game.Editor.WorldEditorV2.UI
             }
         }
 
-        // A plain click on the ground selects the area on top there. A click on no area selects nothing, so the brush paints a new
+        // A plain click on the ground selects the painted area on top there (sub-zones' fills are chosen in the list). A click on no area selects nothing, so the brush paints a new
         // one; with nothing selected, it is left to Unity.
         private void PickUnderMouse(SceneView view)
         {
@@ -204,7 +205,7 @@ namespace Game.Editor.WorldEditorV2.UI
             for (var i = _document.Areas.Count - 1; i >= 0; i--)
             {
                 var area = _document.Areas[i];
-                if (!area.Bounds().Contains(spot) || !area.Contains(spot)) continue;
+                if (area.FillsSubzone > 0 || !area.Bounds().Contains(spot) || !area.Contains(spot)) continue;
                 now.Use();
                 Select(area.ID);
                 return;
