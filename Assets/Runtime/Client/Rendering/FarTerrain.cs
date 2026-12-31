@@ -58,6 +58,7 @@ namespace Game.Client.Rendering
         private static readonly int CAMERA_ID = Shader.PropertyToID("_FarCamera");
         private static readonly int HOLE_ID = Shader.PropertyToID("_FarHole");
         private static readonly int HOLE_MASK_ID = Shader.PropertyToID("_FarHoleMask");
+        private static readonly int WORLD_OFFSET_ID = Shader.PropertyToID("_NAWorldOffset");   // ClientPositionManager's floating origin
 
         private sealed class Level
         {
@@ -97,6 +98,7 @@ namespace Game.Client.Rendering
         private ushort _sea;
         private RectInt _dataTiles;             // level 0 tiles that hold data
         private bool _started, _failed;
+        private Vector3 _origin;                // world position of the render origin (the floating origin), this frame
         private readonly Vector4[] _sharedLevels = new Vector4[LEVELS];
         private readonly Vector4[] _sharedHorizons = new Vector4[2];
 
@@ -184,8 +186,11 @@ namespace Game.Client.Rendering
             if (camera == null) return;
             if (camera.farClipPlane < FAR_CLIP) camera.farClipPlane = FAR_CLIP;
 
+            // Everything here is in world metres; the client draws relative to a floating origin, so the camera's world place
+            // is its position plus _NAWorldOffset, and the shader takes the offset off again to draw.
             var position = camera.transform.position;
-            var eye = new Vector2(position.x, position.z);
+            _origin = Shader.GetGlobalVector(WORLD_OFFSET_ID);
+            var eye = new Vector2(position.x + _origin.x, position.z + _origin.z);
             UpdateTiles();
             var filled = false;
             for (var level = 0; level < LEVELS; level++) filled |= UpdateLevel(level, eye, !filled);
@@ -231,7 +236,7 @@ namespace Game.Client.Rendering
             _properties.SetVectorArray(LEVEL_ID, _levelVectors);
             _properties.SetBuffer(PATCHES_ID, _patchBuffer);
             _properties.SetVector(HEIGHT_ID, new Vector4(_heightMin, _heightRange, _seaLevel, 0f));
-            _properties.SetVector(CAMERA_ID, new Vector4(eye.x, position.y, eye.y, 0f));
+            _properties.SetVector(CAMERA_ID, new Vector4(eye.x, position.y + _origin.y, eye.y, 0f));
             SetHole(eye);
 
             var parameters = new RenderParams(_material)
@@ -391,7 +396,7 @@ namespace Game.Client.Rendering
         private void Select(int level, int nx, int nz, Vector2 eye)
         {
             float size = PatchMetres(level), x = nx * size + WORLD_OFFSET, z = nz * size + WORLD_OFFSET;
-            var bounds = new Bounds(new Vector3(x + 0.5f * size, _heightMin + 0.5f * _heightRange, z + 0.5f * size),
+            var bounds = new Bounds(new Vector3(x + 0.5f * size, _heightMin + 0.5f * _heightRange, z + 0.5f * size) - _origin,
                 new Vector3(size, _heightRange + 2f, size));
             if (!GeometryUtility.TestPlanesAABB(_planes, bounds)) return;
             if (level > 0 && Distance(eye, level, nx, nz) < Range(level - 1))

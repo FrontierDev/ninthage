@@ -56,6 +56,7 @@ Shader "Ninth Age/Far Objects"
     float4 _FarHorizonLevel[2];
     float4 _FarLevel[NA_FAR_LEVELS];
     float4 _FarHeight;
+    float4 _NAWorldOffset;   // the floating origin (ClientPositionManager): world = drawn position + this
 
     // As FarTerrain.shader: ground and water surface in metres from one level's texture.
     float2 NAFarSample(float2 xz, int level)
@@ -120,7 +121,8 @@ Shader "Ninth Age/Far Objects"
         float4 p = _FarProtos[proto];
 
         float2 xz = float2(o.x, o.z);
-        float d = distance(xz, _WorldSpaceCameraPos.xz);
+        float3 eye = _WorldSpaceCameraPos + _NAWorldOffset.xyz;   // all of this is in world metres
+        float d = distance(xz, eye.xz);
         float2 ground = NAFarGround(xz, d);
         float depth = max(ground.y - ground.x, _FarHeight.z - ground.x);
         if (depth > NA_FAR_UNDERWATER || d > _FarObjectRange.x)
@@ -131,7 +133,7 @@ Shader "Ninth Age/Far Objects"
 
         float2 offset = NAFarRotate(p.yw, c, s) * o.scale;
         float3 centre = float3(xz.x + offset.x, ground.x + p.z * o.scale, xz.y + offset.y);
-        float3 v = normalize(_WorldSpaceCameraPos - centre);
+        float3 v = normalize(eye - centre);
         float3 vo = float3(0.0, v.y, 0.0);
         vo.xz = NAFarRotate(v.xz, c, -s);   // the view in the prototype's own frame
 
@@ -146,7 +148,7 @@ Shader "Ninth Age/Far Objects"
 
         float size = p.x * o.scale;
         output.positionWS = centre + (rightWS * input.corner.x + upWS * input.corner.y) * size;
-        output.positionCS = TransformWorldToHClip(output.positionWS);
+        output.positionCS = TransformWorldToHClip(output.positionWS - _NAWorldOffset.xyz);
         output.local = input.corner.xy * 0.5 + 0.5;
 
         float2 grid = (NAFarHemiOct(vo) * 0.5 + 0.5) * (NA_FAR_VIEWS - 1.0);

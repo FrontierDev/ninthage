@@ -42,6 +42,7 @@ namespace Game.Client.Rendering
         private static readonly int OBJECTS_ID = Shader.PropertyToID("_FarObjects");
         private static readonly int PROTOS_ID = Shader.PropertyToID("_FarProtos");
         private static readonly int RANGE_ID = Shader.PropertyToID("_FarObjectRange");
+        private static readonly int WORLD_OFFSET_ID = Shader.PropertyToID("_NAWorldOffset");   // ClientPositionManager's floating origin
 
         // One loaded tile: its objects in world metres, read once and never changed (the worker reads them).
         private sealed class Tile
@@ -105,8 +106,10 @@ namespace Game.Client.Rendering
             if (!_started && !TryStart()) return;
             var camera = Camera.main;
             if (camera == null) return;
+            // Objects are kept in world metres; the camera's world place is its position plus the floating origin.
             var position = camera.transform.position;
-            var eye = new Vector2(position.x, position.z);
+            Vector3 origin = Shader.GetGlobalVector(WORLD_OFFSET_ID);
+            var eye = new Vector2(position.x + origin.x, position.z + origin.z);
 
             RequestTiles(eye);
             UpdateTiles();

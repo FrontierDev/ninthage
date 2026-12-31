@@ -41,6 +41,7 @@ Shader "Ninth Age/Far Terrain"
     float4 _FarCamera;                 // eye x, y, z
     float4 _FarHole;                   // window min x, z; chunk metres; chunks per side
     int _FarHoleMask;
+    float4 _NAWorldOffset;             // the floating origin (ClientPositionManager): world = drawn position + this
 
     // Height in metres at a world place, from one level's texture (bilinear; exact on that level's grid).
     float NAFarHeight(float2 xz, int level)
@@ -112,7 +113,7 @@ Shader "Ninth Age/Far Terrain"
 
         NAFarVaryings output;
         output.positionWS = float3(xz.x, h, xz.y);
-        output.positionCS = TransformWorldToHClip(output.positionWS);
+        output.positionCS = TransformWorldToHClip(output.positionWS - _NAWorldOffset.xyz);   // positionWS stays in world metres
         output.lod = level + a1 + a2;
         return output;
     }
