@@ -38,8 +38,31 @@ namespace Game.Client.UI
         public override void Show()
         {
             base.Show();
+            UpdateCreateButtons();
+        }
+
+        private void OnEnable()
+        {
+            if (_nameInput != null)
+                _nameInput.onValueChanged.AddListener(OnNameChanged);
+        }
+
+        private void OnDisable()
+        {
+            if (_nameInput != null)
+                _nameInput.onValueChanged.RemoveListener(OnNameChanged);
+        }
+
+        private void OnNameChanged(string _)
+        {
+            UpdateCreateButtons();
+        }
+
+        private void UpdateCreateButtons()
+        {
+            bool valid = TryGetCharacterNames(out _, out _);
             foreach (UI_CC_CreateButton createButton in GetComponentsInChildren<UI_CC_CreateButton>(true))
-                createButton.Hide();
+                createButton.SetAvailable(valid);
         }
 
         /// <summary>
@@ -49,6 +72,8 @@ namespace Game.Client.UI
         {
             if (_nameInput != null)
                 _nameInput.SetTextWithoutNotify(string.Empty);
+
+            UpdateCreateButtons();
         }
 
         /// <summary>Splits the presentation-only name input into two nonempty ASCII-space-separated parts.</summary>

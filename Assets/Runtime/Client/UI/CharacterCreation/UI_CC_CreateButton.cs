@@ -8,6 +8,13 @@ namespace Game.Client.UI
     /// </summary>
     public sealed class UI_CC_CreateButton : UI_Button
     {
+        /// <summary>Shows the button and sets whether it can be clicked.</summary>
+        public void SetAvailable(bool available)
+        {
+            Show();
+            button.interactable = available;
+        }
+
         /// <inheritdoc/>
         public override void OnClick(PointerEventData eventData)
         {

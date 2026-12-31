@@ -187,6 +187,26 @@ namespace Game.Server.Services
                 && (startingLocation.Purposes & WorldLocationPurpose.SafeReturn) != 0
                 ? startingLocation.DefinitionID
                 : null;
+            float startingHealth = 0f;
+            foreach (ClassResourceCurve curve in classDefinition.ResourceCurves)
+            {
+                if (curve.Resource != null
+                    && curve.Resource.DefinitionID == "health"
+                    && curve.Capacities != null
+                    && curve.Capacities.Count > 0)
+                {
+                    startingHealth = curve.Capacities[0];
+                    break;
+                }
+            }
+
+            if (!(startingHealth > 0f))
+            {
+                Debug.Error($"Class '{classDefinition.DefinitionID}' has no positive level 1 health in its resource curves.");
+                NotifyFailure(playerID, "invalid class configuration");
+                yield break;
+            }
+
             CharacterCreationPersistenceCommand command;
             try
             {
@@ -207,7 +227,11 @@ namespace Game.Server.Services
                         startingFacing.z,
                         startingFacing.w,
                         safeReturnLocationID),
-                    new[] { new CharacterCreationPersistenceCommand.InitialResource("injury", 0f) },
+                    new[]
+                    {
+                        new CharacterCreationPersistenceCommand.InitialResource("injury", 0f),
+                        new CharacterCreationPersistenceCommand.InitialResource("health", startingHealth)
+                    },
                     abilities.ToArray(),
                     weaponSkills.ToArray(),
                     reputations.ToArray(),

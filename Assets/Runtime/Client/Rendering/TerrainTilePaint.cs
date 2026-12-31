@@ -76,7 +76,12 @@ namespace Game.Client.Rendering
         {
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) return;
             var terrain = GetComponent<Terrain>();
-            if (terrain.materialTemplate == null || _fields == null || _ids == null || _tables == null) return;
+            if (terrain.materialTemplate == null || _fields == null || _ids == null || _tables == null)
+            {
+                Debug.LogWarning($"Terrain tile '{name}' is not painted: materialTemplate {(terrain.materialTemplate == null ? "missing" : "ok")}, "
+                    + $"fields {(_fields == null ? "missing" : "ok")}, ids {(_ids == null ? "missing" : "ok")}, tables {(_tables == null ? "missing" : "ok")}.", this);
+                return;
+            }
             TerrainPaintGlobals.Acquire(_tables);
             _acquired = true;
             PAINTED.Add(this);
@@ -166,6 +171,9 @@ namespace Game.Client.Rendering
             }
             else _block.SetVector(HEIGHT_PARAMS, Vector4.zero);
             terrain.SetSplatMaterialPropertyBlock(_block);
+            Debug.Log($"Terrain tile '{name}' painted: shader '{terrain.materialTemplate.shader.name}' (supported {terrain.materialTemplate.shader.isSupported}), "
+                + $"control {(_control != null)}, form {(_form != null)}, origin {_origin}, drawInstanced {terrain.drawInstanced}, "
+                + $"basemapDistance {terrain.basemapDistance}.", this);
             if (_cliffs != null) _cliffs.SetPropertyBlock(_block);
             if (_talus != null)
                 foreach (var talusRenderer in _talus)

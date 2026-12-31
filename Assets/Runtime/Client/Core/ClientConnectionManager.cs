@@ -1057,16 +1057,26 @@ namespace Game.Client
                     yield break;
                 }
 
+                float shownProgress = CHARACTER_LIST_READY_PROGRESS;
                 while (CharacterSelectionManager.IsCharacterBackgroundPreloadInProgress)
                 {
                     if (_connectionState != ConnectionState.Connected)
                         yield break;
 
+                    float preloadProgress = CharacterSelectionManager.CharacterBackgroundPreloadProgress;
                     float loadingProgress = Mathf.Lerp(
                         CHARACTER_LIST_READY_PROGRESS,
                         CHARACTER_BACKGROUNDS_READY_PROGRESS,
-                        CharacterSelectionManager.CharacterBackgroundPreloadProgress);
-                    LoadingScreen.Instance.SetProgress(loadingProgress);
+                        preloadProgress);
+                    if (loadingProgress < shownProgress)
+                    {
+                        Debug.Warning(
+                            $"Character-background preload progress went from {shownProgress:F3} down to {loadingProgress:F3} "
+                            + $"(preload fraction {preloadProgress:F3}); keeping the higher value.");
+                    }
+
+                    shownProgress = Mathf.Max(shownProgress, loadingProgress);
+                    LoadingScreen.Instance.SetProgress(shownProgress);
                     yield return null;
                 }
 
@@ -1109,6 +1119,7 @@ namespace Game.Client
                     yield break;
                 }
 
+                shownProgress = CHARACTER_BACKGROUNDS_READY_PROGRESS;
                 while (!sceneLoadOperation.isDone)
                 {
                     if (_connectionState != ConnectionState.Connected)
@@ -1120,7 +1131,8 @@ namespace Game.Client
                         CHARACTER_BACKGROUNDS_READY_PROGRESS,
                         1f,
                         normalizedProgress);
-                    LoadingScreen.Instance.SetProgress(loadingProgress);
+                    shownProgress = Mathf.Max(shownProgress, loadingProgress);
+                    LoadingScreen.Instance.SetProgress(shownProgress);
                     yield return null;
                 }
 

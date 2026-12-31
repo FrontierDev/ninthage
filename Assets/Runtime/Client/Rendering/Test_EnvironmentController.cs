@@ -262,6 +262,8 @@ namespace Game.Client.Rendering
 
         private SettingsSnapshot _previous;
         private Scene _scene;
+        private Scene _capturedScene;        // the active scene whose RenderSettings were captured at start
+        private Scene _renderSettingsScene;  // the active scene the skybox and sun were last set on
         private Material _sourceMaterial;
         private Material _ownedMaterial;
         private Light _capturedSun;
@@ -329,19 +331,20 @@ namespace Game.Client.Rendering
 
         private void Initialize()
         {
-            var activeScene = SceneManager.GetActiveScene();
-            if (!Application.isPlaying || !activeScene.IsValid() || !activeScene.isLoaded ||
-                gameObject.scene != activeScene || _sun == null || !_sun.isActiveAndEnabled ||
-                _sun.type != LightType.Directional || _sun.gameObject.scene != activeScene ||
+            var ownScene = gameObject.scene;
+            if (!ownScene.IsValid() || !ownScene.isLoaded || _sun == null || !_sun.isActiveAndEnabled ||
+                _sun.type != LightType.Directional || _sun.gameObject.scene != ownScene ||
                 _skyMaterial == null || _skyMaterial.shader == null ||
                 _skyMaterial.shader.name != "Ninth Age/Sky" || !HasRequiredProperties(_skyMaterial))
             {
-                Debug.LogError("Test environment requires Play Mode, an active standalone scene, an enabled directional light in that scene, and a Ninth Age/Sky material with all required properties.", this);
+                Debug.LogError("Environment controller requires an enabled directional light in its own scene and a Ninth Age/Sky material with all required properties.", this);
                 enabled = false;
                 return;
             }
 
-            _scene = activeScene;
+            _scene = ownScene;
+            _capturedScene = SceneManager.GetActiveScene();
+            _renderSettingsScene = _capturedScene;
             _sourceMaterial = _skyMaterial;
             _capturedSun = _sun;
             try
@@ -372,6 +375,8 @@ namespace Game.Client.Rendering
                 _capturedSun = null;
                 _previous = default;
                 _scene = default;
+                _capturedScene = default;
+                _renderSettingsScene = default;
                 enabled = false;
             }
         }
@@ -384,13 +389,14 @@ namespace Game.Client.Rendering
             if (_sourceMaterial == null || _skyMaterial != _sourceMaterial || _capturedSun == null ||
                 _sun != _capturedSun || !_capturedSun.isActiveAndEnabled ||
                 _capturedSun.type != LightType.Directional || _capturedSun.gameObject.scene != _scene ||
-                gameObject.scene != _scene || !_scene.isLoaded || SceneManager.GetActiveScene() != _scene)
+                gameObject.scene != _scene || !_scene.isLoaded)
             {
-                Debug.LogError("Test environment references or active scene changed; disabling and restoring the captured settings.", this);
+                Debug.LogError("Environment controller references or its scene changed; disabling and restoring the captured settings.", this);
                 enabled = false;
                 return;
             }
 
+            KeepRenderSettings();
             AdvanceClock(Time.deltaTime);
             UpdateWeather();
             ApplySettings();
@@ -402,6 +408,20 @@ namespace Game.Client.Rendering
             // (ApplySceneAmbient), so neither waits for Unity to rebuild the environment.
             var viewer = ViewCamera();
             _skyReflection?.Update(viewer != null ? viewer.transform.position : transform.position);
+        }
+
+        // RenderSettings belong to the active scene. When another scene becomes active, or something replaces
+        // the skybox or sun, set ours again and make the ambient light be written again.
+        private void KeepRenderSettings()
+        {
+            var active = SceneManager.GetActiveScene();
+            if (active == _renderSettingsScene && RenderSettings.skybox == _ownedMaterial && RenderSettings.sun == _capturedSun)
+                return;
+
+            _renderSettingsScene = active;
+            RenderSettings.skybox = _ownedMaterial;
+            RenderSettings.sun = _capturedSun;
+            _lastSceneAmbientTransmission = float.NaN;
         }
 
         private void OnDisable()
@@ -1335,7 +1355,7 @@ namespace Game.Client.Rendering
                             !_spatialCloudShadowsActive || !_movingCloudShadows || _cloudCookie != source ||
                             _capturedSun == null || _sun != _capturedSun || _capturedSun.cookie != source ||
                             !source.IsCreated() ||
-                            !_scene.isLoaded || SceneManager.GetActiveScene() != _scene ||
+                            !_scene.isLoaded ||
                             -_capturedSun.transform.forward.y < 0.20f ||
                             !_sunElevation.Equals(elevation) || !_sunAzimuth.Equals(azimuth) ||
                             !_capturedSun.transform.forward.Equals(direction))
@@ -1651,7 +1671,7 @@ namespace Game.Client.Rendering
             _sceneAmbientSun = Vector3.zero;
             _sceneAmbientSunUp = 0f;
             _lastSceneAmbientTransmission = float.NaN;
-            var sameScene = _scene.IsValid() && _scene.isLoaded && SceneManager.GetActiveScene() == _scene;
+            var sameScene = _capturedScene.IsValid() && _capturedScene.isLoaded && SceneManager.GetActiveScene() == _capturedScene;
             if (sameScene)
             {
                 RenderSettings.skybox = _previous.Skybox;
@@ -1694,6 +1714,8 @@ namespace Game.Client.Rendering
             _capturedSun = null;
             _previous = default;
             _scene = default;
+            _capturedScene = default;
+            _renderSettingsScene = default;
             _hasApplied = false;
             if (sameScene)
                 DynamicGI.UpdateEnvironment();
