@@ -9,18 +9,19 @@ namespace Game.Editor.WorldEditorV2.Data
     /// Talus for one exported tile: broken rocks (25-70 cm) along the foot of bare rock and on ledges under cliffs. They
     /// start from the same rock-foot band the Texturing rules paint as scree (TerrainRules.hlsl) and run out a few metres
     /// from it, never resting on ground steeper than about 45 degrees. Placement depends only on world position, the tile's
-    /// final heights and its form map, so a re-export gives the same rocks. The export stores each rock as its seed, ground
-    /// point and ground normal (TerrainTalusData); TerrainTalusRocks builds the draw meshes and the collision mesh from that
-    /// when the tile loads, so players can't walk through the rocks and the server stands on the same ones.
+    /// final heights and its form map, so a re-export gives the same rocks. The export stores each rock as its placement cell
+    /// only (TerrainTalusData); TerrainTalusRocks works out the rest from the cell and the tile's heights and builds the draw
+    /// meshes and the collision mesh when the tile loads, so players can't walk through the rocks and the server stands on
+    /// the same ones.
     /// </summary>
     internal static class TerrainTileTalus
     {
-        internal const int VERSION = 3;
+        internal const int VERSION = 4;
         internal const string DATA_NAME = "Talus Rocks";           // the TerrainTalusData sub-asset
         internal const string LEGACY_MESH_NAME = "Talus";          // VERSION 2 collision mesh sub-asset, removed on write
         internal const string LEGACY_SECTION_PREFIX = "Talus LOD"; // VERSION 2 section mesh sub-assets, removed on write
         private const int SIDE = 257;                   // heightmap and form map side
-        private const float CELL = 0.6f;                // metres between candidate rocks
+        private const float CELL = TerrainTalusRocks.CELL;
         private const int HOLE_CLEAR = 2;               // metres round a terrain hole (a cave's mouth) where no rock lies
         private const float MAX_CELL_SHARE = 0.45f;     // share of candidates kept where talus is full
         private const int MAX_ROCKS = 6000;             // per tile; past it the rest are dropped
@@ -52,7 +53,7 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         /// <summary>
-        /// The tile's talus rocks in the TerrainTalusData layout (seed, ground point, ground normal; terrain-local metres).
+        /// The tile's talus rocks in the TerrainTalusData layout (each rock's cell column and row, from TerrainTalusRocks.FirstCell).
         /// rendered is the tile's normalised 257 x 257 heights as the terrain stores them (row = Z) and heightRange its size
         /// Y; form is the tile's form map (TerrainTileForm); rockSlopeStart / rockSlopeFull are the Texturing rules' rock
         /// slope (degrees). originX/Z is the tile's min corner in world metres. solid, if given, is the tile's hole map
@@ -67,15 +68,13 @@ namespace Game.Editor.WorldEditorV2.Data
             var rocks = 0;
             var talus = TalusField(rendered, heightRange, form, rockSlopeStart, rockSlopeFull);
 
-            int c0x = Mathf.FloorToInt(originX / CELL) - 1, c0z = Mathf.FloorToInt(originZ / CELL) - 1;
+            int c0x = TerrainTalusRocks.FirstCell(originX), c0z = TerrainTalusRocks.FirstCell(originZ);
             int c1x = Mathf.CeilToInt((originX + SIDE - 1) / CELL) + 1, c1z = Mathf.CeilToInt((originZ + SIDE - 1) / CELL) + 1;
             for (var cz = c0z; cz <= c1z && rocks < MAX_ROCKS; cz++)
                 for (var cx = c0x; cx <= c1x && rocks < MAX_ROCKS; cx++)
                 {
-                    var seed = TerrainTalusRocks.Hash((uint)cx * 0x9E3779B1u ^ TerrainTalusRocks.Hash((uint)cz + 0x7F4A7C15u));
-                    float wx = (cx + Mathf.Lerp(0.05f, 0.95f, TerrainTalusRocks.Random01(seed, 1))) * CELL;
-                    float wz = (cz + Mathf.Lerp(0.05f, 0.95f, TerrainTalusRocks.Random01(seed, 2))) * CELL;
-                    float lx = wx - originX, lz = wz - originZ;
+                    var seed = TerrainTalusRocks.CellSeed(cx, cz);
+                    float lx = TerrainTalusRocks.CellPlace(cx, seed, 1, originX), lz = TerrainTalusRocks.CellPlace(cz, seed, 2, originZ);
                     if (lx < 0f || lz < 0f || lx >= SIDE - 1 || lz >= SIDE - 1) continue;   // each rock belongs to one tile
                     if (solid != null && NearHole(solid, lx, lz)) continue;                  // a cave's mouth opens here
 
@@ -84,13 +83,8 @@ namespace Game.Editor.WorldEditorV2.Data
                     var density = talus[Mathf.RoundToInt(lz) * SIDE + Mathf.RoundToInt(lx)] * (1f - Smooth(STEEP_FROM, STEEP_NONE, slope));
                     if (TerrainTalusRocks.Random01(seed, 3) >= density * MAX_CELL_SHARE) continue;
 
-                    writer.Write(seed);
-                    writer.Write(lx);
-                    writer.Write(Height(rendered, heightRange, lx, lz));
-                    writer.Write(lz);
-                    writer.Write(groundNormal.x);
-                    writer.Write(groundNormal.y);
-                    writer.Write(groundNormal.z);
+                    writer.Write((ushort)(cx - c0x));
+                    writer.Write((ushort)(cz - c0z));
                     rocks++;
                 }
             writer.Flush();
@@ -136,25 +130,8 @@ namespace Game.Editor.WorldEditorV2.Data
             return spread;
         }
 
-        // The ground normal at a terrain-local point, from heights 0.5 m either side.
-        private static Vector3 Normal(float[,] rendered, float heightRange, float lx, float lz)
-        {
-            var dx = Height(rendered, heightRange, lx + 0.5f, lz) - Height(rendered, heightRange, lx - 0.5f, lz);
-            var dz = Height(rendered, heightRange, lx, lz + 0.5f) - Height(rendered, heightRange, lx, lz - 0.5f);
-            return new Vector3(-dx, 1f, -dz).normalized;
-        }
-
-        // Terrain-local height (metres) at a terrain-local point, bilinear like the terrain's own surface along cell edges.
-        private static float Height(float[,] rendered, float heightRange, float lx, float lz)
-        {
-            lx = Mathf.Clamp(lx, 0f, SIDE - 1);
-            lz = Mathf.Clamp(lz, 0f, SIDE - 1);
-            int j = Mathf.Min((int)lx, SIDE - 2), k = Mathf.Min((int)lz, SIDE - 2);
-            float tx = lx - j, tz = lz - k;
-            var a = Mathf.Lerp(rendered[k, j], rendered[k, j + 1], tx);
-            var b = Mathf.Lerp(rendered[k + 1, j], rendered[k + 1, j + 1], tx);
-            return Mathf.Lerp(a, b, tz) * heightRange;
-        }
+        private static Vector3 Normal(float[,] rendered, float heightRange, float lx, float lz) =>
+            TerrainTalusRocks.GroundNormal(rendered, heightRange, lx, lz);
 
         private static float Smooth(float from, float to, float value)
         {

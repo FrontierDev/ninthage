@@ -871,12 +871,12 @@ namespace Game.Editor.WorldEditorV2.Data
                 talus.name = TerrainTileTalus.DATA_NAME;
                 AssetDatabase.AddObjectToAsset(talus, data);
             }
+            int originX = x * CHUNK_METRES - CHUNK_METRES / 2, originZ = y * CHUNK_METRES - CHUNK_METRES / 2;
             talus.EditorAssign(painted
                 ? TerrainTileTalus.Build(data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), data.size.y, form,
-                    rockSlopeStart, rockSlopeFull,
-                    x * CHUNK_METRES - CHUNK_METRES / 2, y * CHUNK_METRES - CHUNK_METRES / 2,
+                    rockSlopeStart, rockSlopeFull, originX, originZ,
                     data.GetHoles(0, 0, data.holesResolution, data.holesResolution))
-                : Array.Empty<byte>());
+                : Array.Empty<byte>(), originX, originZ);
             EditorUtility.SetDirty(talus);
         }
 
@@ -1131,7 +1131,9 @@ namespace Game.Editor.WorldEditorV2.Data
             var material = tile.Painted
                 ? AssetDatabase.LoadAssetAtPath<Material>(TALUS_MATERIAL_PATH)
                 : GraphicsSettings.currentRenderPipeline.defaultMaterial;
-            var geometry = TerrainTalusRocks.Generate(talus.Rocks, true);
+            var data = AssetDatabase.LoadAssetAtPath<TerrainData>(dataPath);
+            var geometry = TerrainTalusRocks.Generate(talus.Rocks, talus.OriginX, talus.OriginZ,
+                data.GetHeights(0, 0, HEIGHTMAP_RESOLUTION, HEIGHTMAP_RESOLUTION), data.size.y, true);
             const int S = TerrainTalusRocks.SECTIONS;
             var lod0 = new MeshFilter[S * S];
             var lod1 = new MeshFilter[S * S];

@@ -10,14 +10,16 @@ namespace Game.Client.Rendering
     /// on the MeshCollider of the Talus object, so players and the server stand on the rocks) and, outside batch mode, a full
     /// mesh (LOD0) and an 8-triangle mesh (LOD1) for each 32 m draw section, set on the section MeshFilters the export made.
     /// The meshes are never saved, so neither the scene nor the build stores them. In Play Mode the geometry is built and the
-    /// collision mesh cooked on a background thread; in Edit Mode it is built at once. Each rock's shape depends only on its
-    /// stored seed, ground point and normal, so the Editor, every client and the server build the same rocks.
+    /// collision mesh cooked on a background thread; in Edit Mode it is built at once. A rock is stored as its placement cell
+    /// only: its seed and place in the cell come from the cell, and the ground under it from the heights of the Terrain this
+    /// object sits under (its parent), so the Editor, every client and the server build the same rocks.
     /// </summary>
     [ExecuteAlways]
     [DisallowMultipleComponent]
     public sealed class TerrainTalusRocks : MonoBehaviour
     {
-        public const int ROCK_BYTES = 28;
+        public const int ROCK_BYTES = 4;
+        public const float CELL = 0.6f;                 // metres between candidate rocks (one rock at most per cell)
         public const int SECTION = 32;                  // metres per draw section side
         public const int SECTIONS = 256 / SECTION;      // sections per tile side
 
@@ -117,10 +119,24 @@ namespace Game.Client.Rendering
             Release();
         }
 
+        // The heights and height range of the Terrain this object sits under, or null without one.
+        private float[,] Heights(out float heightRange)
+        {
+            heightRange = 0f;
+            var parent = transform.parent;
+            if (parent == null || !parent.TryGetComponent<Terrain>(out var terrain) || terrain.terrainData == null) return null;
+            var terrainData = terrain.terrainData;
+            heightRange = terrainData.size.y;
+            var side = terrainData.heightmapResolution;
+            return terrainData.GetHeights(0, 0, side, side);
+        }
+
         private void BuildNow()
         {
             if (_data == null || _data.Count == 0) return;
-            var collision = Apply(Generate(_data.Rocks, true));
+            var heights = Heights(out var heightRange);
+            if (heights == null) return;
+            var collision = Apply(Generate(_data.Rocks, _data.OriginX, _data.OriginZ, heights, heightRange, true));
             if (_collider == null) return;
             _meshes.Add(collision);
             _collider.sharedMesh = null;
@@ -132,10 +148,13 @@ namespace Game.Client.Rendering
             var generation = ++_generation;
             if (_data == null || _data.Count == 0) return;
             var rocks = _data.Rocks;
+            int originX = _data.OriginX, originZ = _data.OriginZ;
+            var heights = Heights(out var heightRange);
+            if (heights == null) return;
             var render = !Application.isBatchMode;
 
             await Awaitable.BackgroundThreadAsync();
-            var geometry = Generate(rocks, render);
+            var geometry = Generate(rocks, originX, originZ, heights, heightRange, render);
             await Awaitable.MainThreadAsync();
             if (generation != _generation) return;
             var collision = Apply(geometry);
@@ -216,20 +235,56 @@ namespace Game.Client.Rendering
             return mesh;
         }
 
+        /// <summary>The first placement cell (column or row) a tile with this min corner (world metres) stores rocks from.</summary>
+        public static int FirstCell(int origin) => Mathf.FloorToInt(origin / CELL) - 1;
+
+        /// <summary>The seed of the placement cell at world column cx, row cz.</summary>
+        public static uint CellSeed(int cx, int cz) => Hash((uint)cx * 0x9E3779B1u ^ Hash((uint)cz + 0x7F4A7C15u));
+
+        /// <summary>Where in its cell a rock with this seed lies, in terrain-local metres of the tile with min corner origin.</summary>
+        public static float CellPlace(int cell, uint seed, uint salt, int origin) =>
+            (cell + Mathf.Lerp(0.05f, 0.95f, Random01(seed, salt))) * CELL - origin;
+
+        /// <summary>Terrain-local height (metres) at a terrain-local point, bilinear like the terrain's own surface along cell edges.
+        /// heights are normalised as the terrain stores them (row = Z), heightRange its size Y.</summary>
+        public static float GroundHeight(float[,] heights, float heightRange, float lx, float lz)
+        {
+            var side = heights.GetLength(0);
+            lx = Mathf.Clamp(lx, 0f, side - 1);
+            lz = Mathf.Clamp(lz, 0f, side - 1);
+            int j = Mathf.Min((int)lx, side - 2), k = Mathf.Min((int)lz, side - 2);
+            float tx = lx - j, tz = lz - k;
+            var a = Mathf.Lerp(heights[k, j], heights[k, j + 1], tx);
+            var b = Mathf.Lerp(heights[k + 1, j], heights[k + 1, j + 1], tx);
+            return Mathf.Lerp(a, b, tz) * heightRange;
+        }
+
+        /// <summary>The ground normal at a terrain-local point, from heights 0.5 m either side.</summary>
+        public static Vector3 GroundNormal(float[,] heights, float heightRange, float lx, float lz)
+        {
+            var dx = GroundHeight(heights, heightRange, lx + 0.5f, lz) - GroundHeight(heights, heightRange, lx - 0.5f, lz);
+            var dz = GroundHeight(heights, heightRange, lx, lz + 0.5f) - GroundHeight(heights, heightRange, lx, lz - 0.5f);
+            return new Vector3(-dx, 1f, -dz).normalized;
+        }
+
         /// <summary>
-        /// The geometry of every rock in rocks (TerrainTalusData layout). Without render only the collision mesh is filled.
+        /// The geometry of every rock in rocks (TerrainTalusData layout: cells counted from FirstCell of originX / originZ) on
+        /// the ground given by heights (normalised, row = Z) and heightRange. Without render only the collision mesh is filled.
         /// Uses no Unity object, so it may run on any thread.
         /// </summary>
-        public static Geometry Generate(byte[] rocks, bool render)
+        public static Geometry Generate(byte[] rocks, int originX, int originZ, float[,] heights, float heightRange, bool render)
         {
             var geometry = new Geometry();
             var corners = new Vector3[ICOSAHEDRON.Length];
             var lowCorners = new Vector3[OCTAHEDRON.Length];
+            int c0x = FirstCell(originX), c0z = FirstCell(originZ);
             for (var offset = 0; offset + ROCK_BYTES <= rocks.Length; offset += ROCK_BYTES)
             {
-                var seed = BitConverter.ToUInt32(rocks, offset);
-                var ground = new Vector3(BitConverter.ToSingle(rocks, offset + 4), BitConverter.ToSingle(rocks, offset + 8), BitConverter.ToSingle(rocks, offset + 12));
-                var groundNormal = new Vector3(BitConverter.ToSingle(rocks, offset + 16), BitConverter.ToSingle(rocks, offset + 20), BitConverter.ToSingle(rocks, offset + 24));
+                int cx = c0x + BitConverter.ToUInt16(rocks, offset), cz = c0z + BitConverter.ToUInt16(rocks, offset + 2);
+                var seed = CellSeed(cx, cz);
+                float lx = CellPlace(cx, seed, 1, originX), lz = CellPlace(cz, seed, 2, originZ);
+                var ground = new Vector3(lx, GroundHeight(heights, heightRange, lx, lz), lz);
+                var groundNormal = GroundNormal(heights, heightRange, lx, lz);
 
                 var size = Mathf.Lerp(SIZE_MIN, SIZE_MAX, Mathf.Pow(Random01(seed, 4), SIZE_BIAS));
                 var stretch = new Vector3(Mathf.Lerp(0.8f, 1.25f, Random01(seed, 5)),

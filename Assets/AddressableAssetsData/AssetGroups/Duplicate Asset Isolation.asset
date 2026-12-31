@@ -19,1147 +19,1147 @@ MonoBehaviour:
     m_Address: Assets/Art/Textures/Icons/stat_v2/ui_stat_health_v2.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 004801c02e7480b46adf14be53e604ff
     m_Address: Assets/Art/Textures/Icons/stat_v2/ui_stat_res_water_v2.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 0191f37fb93f8a24387c249e2ea0998c
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Body_Normal.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 04c280be427c1be4697b2dbf1ae8e28c
     m_Address: Assets/Data/SpellDefinitions/Spell_rift.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 054d31690a0aa2b4ca36ab9490a41860
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Materials_Humans/Face1.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 05aa1ee981ed6b34ea6486e8b67dc5a3
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Accessories_T_Normal.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 07cf1049b1c77d141b9e8263e6c560da
     m_Address: Assets/Data/TalentDefinitions/Talent_test2.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 07d4225cc2084214e9f420858da9526f
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Eyes_Metallic.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 087092adc27465a41a8f07804f3c0178
     m_Address: Assets/ThirdParty/Blink/Art/Animations/Movement/StrafeRight.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 08bb4a4a5a599ce40ac5ad80103acc24
     m_Address: Assets/Generated/Trees/Pine/mat_tree_Pine_leaves.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 0a7e590f3cf1d4ee8a8fab5b6eff09ef
     m_Address: Packages/com.unity.render-pipelines.universal/Shaders/Terrain/TerrainLitAdd.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 0b83c79588043114fb40a7245e0abefb
     m_Address: Assets/Art/Textures/Icons/aura/ui_aura_burn.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 0ce1539cf6aae7c4a885575f5d5b704e
     m_Address: Assets/Data/FactionDefinitions/Faction_hostile.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 103a7514ac4b9e14eac72cc7ac1e1042
     m_Address: Assets/Data/AuraDefinitions/Aura_chilled.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 137ad64b11c470f41bb28ddcf149511e
     m_Address: Assets/Data/SpellDefinitions/Spell_fireball.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 16933b4cbd0505b43bc21ccdf8db38f5
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Beard_1_Normal.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 1750f265b53721d4cac95bd6ec72087b
     m_Address: Assets/Art/Textures/Icons/stat_v2/ui_stat_mana_v2.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 181e5068fc9398c4089045dd7ea533d2
     m_Address: Assets/Generated/TerrainPaint/TerrainPaintTables.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 188f13958cc50b94ab9030e3ec732f6e
     m_Address: Assets/Art/Textures/Icons/spell/fighter/ui_spell_challenge.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 18b76ee1d2184c6a9d5ff2c96dcbf67b
     m_Address: Assets/Runtime/Client/Shaders/TerrainTalus.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 1a6384f6b94d5c94993e366e3c4f9f5d
     m_Address: Assets/Art/Textures/Icons/inv/sword2h/ui_inv_sword2h_1.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 1b785a40cb9ab8e42bd50b5a2ba605ce
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Materials_Humans/Eyebrows.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 1bc99e7b0e8960e489f2031c6c1d3455
     m_Address: Assets/Generated/Trees/Pine/mat_tree_Pine_bark_dead.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 1c0a26541c11bff42bdae31763ee737f
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_water_resistance.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 1c236ea871d080748b150dd784ebcf2c
     m_Address: Assets/Materials/tex_road_cobbles_1.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 1cdfe88fa577e304d9879a2bf325d5f6
     m_Address: Assets/Generated/Logs/Broadleaf log/mat_log_Broadleaf log.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 1d3d6f3c2a6b8214184a04e965eb31ea
     m_Address: Assets/Prefabs/Chunk Visibility Rule.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 1da532cca8ff9d542bf8578cad63da06
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Body_Metallic.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 1dde3213d1820ac4aa89cb4aa2537cea
     m_Address: Assets/Generated/Rocks/Boulder/mesh_rock_Boulder_small_4.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 1e404499397cbed4d825707e70f980a5
     m_Address: Assets/Data/TalentDefinitions/Talent_test.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 1e5c2d77de9d7e5469b9c4954b606400
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Face_1_AO.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 1f572724e896dd140a23b1e429cf039e
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_parry.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 1f5e1f35102e339459ae10bcf684ee2d
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Meshes_Humans/StylizedHumanMale_Face1.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 20a2ca5a620e4553bae4a844499184ac
     m_Address: Assets/Runtime/Client/Shaders/TreeFoliage.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 21322c8b137c66e49b86085d3c8161f6
     m_Address: Packages/com.unity.render-pipelines.universal/Shaders/Terrain/TerrainLitBase.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 215f7811a151aa9488cbdbed427d73e4
     m_Address: Assets/Generated/Rocks/Boulder/mesh_rock_Boulder_small_1.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 21aa258127d64f64b8a116048296da4a
     m_Address: Assets/Art/Textures/Icons/class/ui_class_sorcerer.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 2255221d850daf642981c1a4eedf85a1
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Meshes_Humans/HumanMale_Character.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 23a8707d3821acf42b4929bdc13c3200
     m_Address: Assets/ThirdParty/Blink/Art/Animations/Movement/RunRight.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 242021dfcc58c1a458f97ca8945ac575
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_mana_regen.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 2685092b2afd722428fda51439ea25ac
     m_Address: Assets/Materials/VFX/vfx_sorc_rift.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 27c391ca266f0304ca47faa39995c8b6
     m_Address: Assets/Data/SpellDefinitions/Spell_secondwind.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 2880a5c98f020b140b0fa0eaec60c639
     m_Address: Assets/ThirdParty/Blink/Art/Animations/Combat/Death.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 29868e73b638e48ca99a19ea58c48d90
     m_Address: Packages/com.unity.render-pipelines.universal/Shaders/Terrain/WavingGrassBillboard.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 2af2aeea4378419ca53061fdab195fdf
     m_Address: Assets/Data/ResourceDefinitions/Resource_mana.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 2b3b02d65d5a24a20a12332c4125d74b
     m_Address: Packages/com.unity.probuilder/Content/Material/Textures/Checker.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 2b8722774621290489629b8af9081387
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Materials_Humans/Beard1.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 2f70c3cc4ef41d3468cac32f6c48b741
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Beard_3_AO.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 2fe3f27a06fab9942b92f134a4692435
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Face_1_Normal.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 304ee4b1dc1672a45b84ab03247c4f84
     m_Address: Assets/Data/SpellDefinitions/Spell_chaosbolt.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 31321ba15b8f8eb4c954353edc038b1d
     m_Address: Packages/com.unity.render-pipelines.universal/Runtime/Materials/Lit.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 36e335017ad71d54fbb10842863188ae
     m_Address: Packages/com.unity.render-pipelines.core/Runtime/RenderPipelineResources/FallbackShader.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 372a4b406e6e437aa145c2b0f335172d
     m_Address: Assets/Runtime/Client/Shaders/TreeBark.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 38571c5fc4a16b844a189059ac711321
     m_Address: Assets/Generated/Rocks/Fieldstone/mesh_rock_Fieldstone_small_3.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 385ad83120284f141ab6bc1d7faee193
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Eyes_Normal.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 396e35def662294408cd5b5347bb02f3
     m_Address: Assets/Generated/Rocks/Fieldstone/mesh_rock_Fieldstone_medium_4.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 39ae67ede742d8c47ab9068a6d2707a4
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Materials_Humans/Accessories.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 39dc6c88edcc84a47a90557ce85ea574
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Hair_2_AO.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 39ef16070e88c6a46a878b948571090f
     m_Address: Assets/Data/DamageSchoolDefinitions/DamageSchool_chaos.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 3a0f616adc9ef8e4f93647ff46807b6f
     m_Address: Assets/Data/ClassDefinitions/Class_sorcerer.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 3c3e14c5c841f4345b097a5bf34cc7d7
     m_Address: Assets/Art/Textures/Icons/stat_v2/ui_stat_spell_v2.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 3f7dfff50c5cd0e49a1c1549780bdd1b
     m_Address: Assets/Generated/Trees/tex_tree_bark.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 410cf0b3dd7163448a8a191be7bfaec7
     m_Address: Assets/Data/ItemDefinitions/Item_test_2h.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 45ac3c136740bcf43aff9df5b4ceba0c
     m_Address: Assets/Generated/Bushes/Thicket/mesh_bush_Thicket_1.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 463fd56a83e612d4094e6f749d175a09
     m_Address: Assets/Generated/Trees/Pine/mesh_tree_Pine_3.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 46d72f33167510740b9552c318d8c4af
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Meshes_Humans/StylizedHumanMale_Sideburns1.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 4717b199010ca4cb3a8a7a465ec457d2
     m_Address: Packages/com.unity.probuilder/Content/Material/Checker.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 49d59a9115b5f4840b247e5ca314c8d8
     m_Address: Assets/Generated/Trees/Pine/mesh_tree_Pine_4.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 4a6ed3ae7a6905443a2bce4aa2358d17
     m_Address: Assets/Art/Textures/Icons/spell/fighter/ui_spell_cleave.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 4ae144e9f7cc1024789fec711c9fe589
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Meshes_Humans/StylizedHumanMale_Hair2.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 4b024ff4748b4ef589b2ec1a3320c6a9
     m_Address: Assets/Materials/mat_grass.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 4b7db25e4d8fd1c4b8edbd12aeb8536b
     m_Address: Assets/Art/Textures/Icons/stat_v2/ui_stat_ranged_v2.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 4cd14d76aaa7d34478ede6b5a5276860
     m_Address: Assets/Generated/Bushes/Shrub/mat_bush_Shrub_bark.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 4f3195f18bf449844bea07b01a1b60f1
     m_Address: Assets/Data/SpellDefinitions/Spell_heal.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 52b7c28d0182dc141b9da4fe0624a65c
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_melee_ap.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 52e1f4c8e6f4b8040ab20f48ae899a8a
     m_Address: Assets/Generated/Trees/Pine/mesh_tree_Pine_1.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 55295a45c3d658c44b42c8e67983b8db
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Armors_Humans/Meshes_ArmorsHumans/StarterArmor_HumanMale.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 582c4796f924ce545b5b222c916e9d61
     m_Address: Assets/Generated/Logs/tex_wood_relief_1.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 59da3c69373f83848982caa9273b34df
     m_Address: Assets/Generated/Rocks/Fieldstone/mesh_rock_Fieldstone_small_4.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 5be78b9f02b1f7547b20046ee12e80b8
     m_Address: Assets/Runtime/Server/Data/LootTable_test.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 5c09e7f80a68ab24fa9f147e7ef1aaeb
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Accessories_T_BaseColor2.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 5c1542a47c9dbfc4fa74c5cbe385b4d1
     m_Address: Assets/ThirdParty/Blink/Art/Animations/Movement/RunLeft.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 5c57b3f4539c09e4095004336b6477d3
     m_Address: Assets/Art/Splash/ui_cc_bg_duelist.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 5cb68890f76921141841ca8bcc555f0c
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Hair_1_BaseColor.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 5cbe9f2c3e4197f4297f3d7be3adc229
-    m_Address: Assets/Prefabs/Test/[PH] NPC Unit.prefab
+    m_Address: Assets/Prefabs/Test/PH NPC Unit.prefab
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 5d066ba4f82f410a85549141fce8d7a8
     m_Address: Assets/Runtime/Client/Shaders/Rock.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 5d9f78b86d69c40429af1cf10b87fbdc
     m_Address: Assets/Generated/Rocks/tex_rock_relief_1.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 5ed93a7a1cfa2b84bb985346f7c1df38
     m_Address: Assets/Art/Textures/Icons/talent/ui_tal_duel_asa3.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 5f11cc38fbdd449fad2a66d5d5511400
     m_Address: Assets/Runtime/Client/Shaders/TerrainStones.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 60384c9e5981ef448b2f0aa29c40da65
     m_Address: Assets/Art/Textures/ui_8x8_white.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 606c77f8177c3354c88d5ea3e4499d2b
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Accessories_T_AO.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 6364902d05644664c8ae18a650ea2aaf
     m_Address: Assets/Generated/Bushes/Thicket/mat_bush_Thicket_leaves.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 63c84aefdb7a4a12a147e51d3e71f001
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_melee_attack.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 63c84aefdb7a4a12a147e51d3e71f003
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_spell_attack.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 63c84aefdb7a4a12a147e51d3e71f00a
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_physical_resistance.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 63c84aefdb7a4a12a147e51d3e71f025
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_attack_vs_plant.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 65aceb821688847449cbad8f6eb6241d
     m_Address: Assets/ThirdParty/Blink/Art/Animations/Movement/Idle.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 6830f91aa93200f43adf85d7570efa9f
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Beard_3_Normal.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 698fcc1507cd7bb439f7af068d2fc844
     m_Address: Assets/Art/Textures/Icons/stat_v2/ui_stat_res_air_v2.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 69c1f799e772cb6438f56c23efccb782
     m_Address: Packages/com.unity.render-pipelines.universal/Shaders/Terrain/TerrainLit.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 6a4ce587421534048925a1c6648760d1
     m_Address: Assets/Art/Textures/Icons/aura/ui_aura_regen.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 6b46481ceab625345a92ff606233b7af
     m_Address: Assets/Generated/TerrainPaint/CliffArray.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 6b49bbdd20c485f429d90965b31eaca1
     m_Address: Assets/Art/Textures/Icons/talent/ui_talent_fire_1.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 6c31137d8ece2014d89c8874b65ab01f
     m_Address: Assets/Art/Textures/Icons/stat_v2/ui_stat_res_earth_v2.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 6c93c2186a6642e4386272101c5d5516
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Hair_2_BaseColor.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 6c9a630e98e5d534f84a7a4fc8613fd1
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Eyebrows_Normal.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 6cdeedc0c47c372409520b4d3481d3bf
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_fire_resistance.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 6d3585081dffc704bb0d87f796a02dc3
     m_Address: Assets/Art/Textures/Icons/spell/sorc/ui_spell_sorc_dimensionalrift.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 70b1545c683d6df4d9a8dfc3c46841a3
     m_Address: Assets/Generated/TerrainMaterials/9f9a8d1f239cd72d6f6af107d57caa5a795d675a8748059654e6f346c6cdd94d-5b2e8c116f9aafa3d39d37d69e077e734ddb4b977627fa5bedf3ab4c01a8309a/Palette.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 712253e5712b34d4798dda43152d1189
     m_Address: Assets/Generated/Rocks/Boulder/mat_rock_Boulder.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 7144ca39c8def44479cb396ea320624a
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Meshes_Humans/StylizedHumanMale_Eyebrow1.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 74809c74ff2be254a97a7b3274172bcf
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Eyes_AO.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 75d9a359e29667642bfd0e41768ae979
     m_Address: Assets/Art/Textures/Icons/inv/chest_heavy/inv_chest_h2.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 7726c302197b98f4ab78e0270ffc7b2f
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Materials_Humans/Eyes.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 795d7e2aa16edf544a19d9686ca095f6
     m_Address: Assets/ThirdParty/Blink/Art/Animations/Movement/RunBackwardLeft.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 7b3afa393f33c7240bea855885700d64
     m_Address: Assets/Generated/TerrainPaint/TerrainArray.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 7cf92d4881982f5488a4170ec7f8866d
     m_Address: Assets/ThirdParty/Blink/Art/Animations/Movement/StrafeLeft.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 7d702b58c096a0d4f8cf6bb5f13d86e7
     m_Address: Assets/Generated/TerrainMaterials/9f9a8d1f239cd72d6f6af107d57caa5a795d675a8748059654e6f346c6cdd94d-5b2e8c116f9aafa3d39d37d69e077e734ddb4b977627fa5bedf3ab4c01a8309a/AlbedoHeight.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 7edfc831b9d24dd299f230f08e575297
     m_Address: Assets/Data/ResourceDefinitions/Resource_instability.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 7f88ad52ccca24f4faa77fc5d8702d9f
     m_Address: Assets/Art/Textures/Icons/stat_v2/ui_stat_defence_v2.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 7f922437f53c5cb44b885ac8a021719e
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Face_1_Metallic.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 7ff664c019fca674eb1cff975ad43692
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_earth_resistance.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 7ffbf81c5a8e79747a6116566a64df21
     m_Address: Assets/Generated/Bushes/Shrub/mat_bush_Shrub_leaves.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 80cae643e91867740a38c0e4b9ae05ce
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Beard_1_Metallic.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 82de4db599c3dc747b5f3263948e914a
     m_Address: Assets/Prefabs/ChunkVisibilityRule.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 8547ec39534635c4289065e5c5033f43
     m_Address: Packages/com.unity.probuilder/Content/Shader/Standard Vertex Color.shadergraph
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 86d5f01b65fb52f46a32b15bcae95926
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Eyebrows_BaseColor.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 8758dcce90534d447a2730abdb6b12b4
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Beard_3_BaseColor.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 8844f68769da00841a4ed6131c61af35
     m_Address: Assets/Data/ItemDefinitions/Item_test_stackable.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 8a2e206b5d152dd4baa9ca8f0aab825c
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Materials_Humans/Beard3.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 8a758882b6dd7eb43a69d8900854804e
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_spell_ap.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 8a7bad620b5c15043ac577c0efb0f838
     m_Address: Assets/Data/SpellDefinitions/Spell_poisonarrow.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 8b78a38ab73774b44b442e195e8d2282
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Beard_1_BaseColor.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 8bf3d26c31a83dd4f9d99d05bdaa47e1
     m_Address: Assets/Art/Textures/Icons/spell/sorc/ui_spell_sorc_chaosbolt.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 8e8b464c96bca744498b38fea33d4440
     m_Address: Assets/Generated/Bushes/Shrub/mesh_bush_Shrub_2.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 8fbe92a9edfe6074e841d6dd1509bc59
     m_Address: Packages/com.unity.render-pipelines.universal/Shaders/Terrain/TerrainLitBasemapGen.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 900d45742e1b9ba4a85fe4cb9b1d98cc
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Beard_3_Metallic.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 90bed5d35ca2e2242b5dbe52bc58377c
     m_Address: Assets/Generated/Trees/Pine/mesh_tree_Pine_2.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 932e7f4b2b8c4094eb11fdb6f3c058af
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_air_resistance.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 933532a4fcc9baf4fa0491de14d08ed7
     m_Address: Packages/com.unity.render-pipelines.universal/Shaders/Lit.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 9419b955d46b30e4d81eac4e9d1b7966
     m_Address: Assets/Data/AuraDefinitions/Aura_test.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 943a8662f927436bb3a6087f1bb2c1e2
     m_Address: Assets/Runtime/Client/Shaders/GrassGeneration.compute
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 946bbdddb75b5314094b406ca4de4a43
     m_Address: Assets/Art/Textures/Icons/class/ui_class_duellist.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 94b6fe3e5e90446bbdda1f2ea8f81582
     m_Address: Assets/Runtime/Client/Shaders/Log.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 97583a90974b5fb4e802d9efd619f011
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Armors_Humans/Textures_ArmorsHumans/StarterArmor_BaseColor1.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 98e3d9b91b3203f4fac6c1a868e8d7c2
     m_Address: Assets/Data/TalentDefinitions/Talent_test3.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 990bb0b4fa58428d8d36af2dcd3ab0d3
     m_Address: Assets/Runtime/Client/Shaders/CliffArray.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 99492847b999055409f89feac71b17b3
     m_Address: Assets/Data/AuraBehaviours/Heal Attacker On Hit.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 9a99dff16321ae842a85df39fa0e9992
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Materials_Humans/EyesOuter.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 9ad94f6f35f70b34fbbd2849cf447245
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Armors_Humans/Textures_ArmorsHumans/StarterArmor_AO.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 9ae2fb8e01588b3439fc011662249965
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Hair_2_Normal.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 9b77a3ecd7218134b9b4f88fc7bf4e3d
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Eyebrows_Metallic.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 9c139c7528542164ca16a913e30b4f2c
     m_Address: Assets/Generated/Bushes/Shrub/mesh_bush_Shrub_1.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 9cf0ecea53738bf4c9b9b7f4d3c740a7
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Materials_Humans/Hair1.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 9e0863aab155418e9860f3166c83bb72
     m_Address: Assets/Data/ResourceDefinitions/Resource_health.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: 9f0392411b692414abe767bd677885ba
     m_Address: Assets/Generated/Rocks/Fieldstone/mesh_rock_Fieldstone_medium_3.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: a17985b88f8a9de4e9c6a6282748f3ef
     m_Address: Assets/Art/Textures/Icons/aura/ui_aura_bleed.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: a37b6cfbc494f02419871cd51cece089
     m_Address: Assets/Art/Textures/Icons/stat_v2/ui_stat_res_fire_v2.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: a61b60ffb43586e40adaba8c9f15351a
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Materials_Humans/Body.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: a6a9a066726b6844ca3ca6693862c64a
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_spirit_resistance.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: a6d7db1de2226af429da52cf7c2b1169
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Meshes_Humans/StylizedHumanMale_TopKnot.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: a75900ed839e8ff4e9bae58e4c430c45
     m_Address: Assets/Data/ClassBehaviours/Test Behaviour.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: ab2bb6566402b8d43a5ec0dcf31e9479
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Materials_Humans/Hair2.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: ad493abc4312e334894da03b7fcccf90
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_dodge.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: b08c7426f8254c3b83057311a36bc3f6
     m_Address: Assets/Runtime/Client/Shaders/TerrainArray.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: b09d851b76d92f144abcea300e30fa58
     m_Address: Assets/ThirdParty/Blink/Art/Animations/Movement/RunForward.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: b241e83218e039d4f8e8f604e62f8ab9
     m_Address: Assets/Materials/UI/ui_mat_player_hud_special.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: b30d205b3726a944ba26c6c6e24bec9a
     m_Address: Assets/Art/Textures/Icons/aura/ui_aura_haste.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: b405824caad0fdf408b504380bd7efd2
     m_Address: Assets/Data/AuraDefinitions/Aura_regen.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: b4892e1c78746294f8a24caf38aaf19a
     m_Address: Assets/Data/AuraDefinitions/Aura_burning.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: b5b8b0556071abf46886ebf5c8a1d67a
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Hair_1_Normal.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: b7d584c6d9ecb0444b04a10118e15a2f
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_hp_regen.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: b920a3532a8996e4db6bc37860114e90
     m_Address: Assets/Art/Textures/Icons/spell/sorc/ui_spell_sorc_windsofwisdom.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: bab987f8f6c4e7a4980b1d5a0339ddcb
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Hair_1_AO.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: bb70fcfe11cda0147a1ee94f1a5556e9
     m_Address: Assets/Generated/TerrainMaterials/9f9a8d1f239cd72d6f6af107d57caa5a795d675a8748059654e6f346c6cdd94d-5b2e8c116f9aafa3d39d37d69e077e734ddb4b977627fa5bedf3ab4c01a8309a/NormalSurface.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: bcfa9b194b97eb943b5953691f313e82
     m_Address: Assets/Art/Textures/Icons/stat_v2/ui_stat_res_phys_v2.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: bd95d05da092ee546bb149f526e4d054
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Armors_Humans/Materials_ArmorsHumans/StarterArmor_1.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: bfe6b713d9257bc4ebf727a0fe3e6a79
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Accessories_T_Metallic.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: c0bf095a1c369364580f9bb4e9ebc110
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Beard_1_AO.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: c0fc8be5ad7761a42bcbac745ad0da4e
     m_Address: Assets/Data/SpellDefinitions/Spell_rapidfire.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: c25edc3cdc2410044898eae4a58fe66d
     m_Address: Assets/Generated/Trees/Pine/mat_tree_Pine_bark.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: c35656503bb14ff4e8dc54799cfe796d
     m_Address: Assets/ThirdParty/Blink/Art/Animations/Movement/RunBackwardRight.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: c4220332113c53f40b2f01986b4dece5
     m_Address: Assets/ThirdParty/Blink/Art/Animations/Movement/RunBackward.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: c5ea810b02ecc064abac2f85f7b19c79
     m_Address: Assets/Generated/Rocks/Fieldstone/mat_rock_Fieldstone.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: c5ea9c32f6b9f7341851f1fa697ae392
     m_Address: Assets/Data/SpellDefinitions/Spell_cleave.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: ca6a1e6ff33892e4abc1dd9b0607a59f
     m_Address: Assets/Generated/TerrainPaint/TerrainTalus.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: ceb1d8f5319bc694385b47a27a3bcd4f
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Face_1_BaseColor.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: d0c588739cca47f44acc1f94c3b911e3
     m_Address: Assets/Art/Textures/Icons/aura/ui_aura_pois.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: d0d2bcde22232754eb3fa001ef4dc8a3
     m_Address: Assets/Data/ActorStatDefinitions/ActorStat_ranged_ap.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: d0e8b25c270db2842906f817206886ce
     m_Address: Assets/Runtime/Client/Shaders/ArcaneSlatePlayerHudBar.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: d1743472980acec48b44547e4eead58c
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Eyes_BaseColor.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: d2b4373218841b749b7ac1756779c8be
     m_Address: Assets/Prefabs/UI/Sorcerer Instability Bar.prefab
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: d393170f45a6d0149b602b763acf4cb7
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Meshes_Humans/StylizedHumanMale_Beard3.fbx
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: d3c3123dba89806428667d5a559ff7e3
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Body_AO.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: d4a7efd79932465182e5f6a9314c7d05
     m_Address: Assets/Runtime/Client/Shaders/StoneGeneration.compute
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: d4f3bc47b4894b20a8949c1dbefa0792
     m_Address: Assets/Data/ResourceDefinitions/Resource_energy.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: d627f7f6bdadf394c995cbd05a7ca084
     m_Address: Assets/Data/SpellDefinitions/Spell_frozenlance.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: d789459f8bdce2b448f4a1260fc81e08
     m_Address: Assets/Data/DamageSchoolDefinitions/DamageSchool_fire.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: db908c9fe4a953e48b2012ab87881eb4
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Armors_Humans/Textures_ArmorsHumans/StarterArmor_Metallic.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: dc52fff855c43084d8b4ac321e14dbaf
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Hair_1_Metallic.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: dcbf135932663c241b07ac631e967313
     m_Address: Assets/Data/SpellDefinitions/Spell_auto_attack.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: ddb6f7b526f51d040a75c74efba6fa4a
     m_Address: Assets/Data/DamageSchoolDefinitions/DamageSchool_physical.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: de79510178af0ac43835d81eb9a46f0b
     m_Address: Assets/Data/TalentBehaviours/Test.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: dea61810712aa9645957f7e8bb9d5727
     m_Address: Assets/Data/ClassBehaviours/Sorcerer Behaviour.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: dfd9b7648cd9b7b4cb35b423f471e176
     m_Address: Assets/Data/AuraDefinitions/Aura_poison.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: e177d5bb74558254481e153a0dd6a6de
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Armors_Humans/Textures_ArmorsHumans/StarterArmor_Normals.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: e18ac2a50040ac949820d13a194eebca
     m_Address: Assets/Art/Textures/Icons/talent/ui_tal_duel_asa1.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: e299f568caa8f924884328b3a7e709b0
     m_Address: Assets/Generated/Trees/Pine/mesh_tree_Pine_dead_2.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: e2b700135a4cfee4c82992bbb9875ba8
     m_Address: Assets/Prefabs/Test/ChunkScenes/Test Spawnable Object.prefab
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: e3447f5753edab74283e2490903ae427
     m_Address: Assets/Art/Splash/ui_cc_bg_sorcerer.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: e507fdfead5ca47e8b9a768b51c291a1
     m_Address: Packages/com.unity.render-pipelines.universal/Shaders/Terrain/WavingGrass.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: e5173c10d6a3234498917af3e21ed974
     m_Address: Assets/Art/Textures/Icons/stat_v2/ui_stat_melee_v2.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: e552b9ddb34582d4e848a45b66ae0469
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Hair_2_Metallic.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: e5ed81881ef72d34db37941fd9825f21
     m_Address: Assets/Generated/Trees/tex_tree_leaves.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: e6e9a19c3678ded42a3bc431ebef7dbd
     m_Address: Packages/com.unity.render-pipelines.universal/Shaders/Utils/FallbackError.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: e778c78263f82994096e8236f8a7293d
     m_Address: Assets/Data/ClassDefinitions/Class_duelist.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: e7e1b239532f200439e921398b6e5e82
     m_Address: Assets/Data/DamageSchoolDefinitions/DamageSchool_earth.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: e85f447199bddea428cde417daca3ca7
     m_Address: Assets/Data/SpellDefinitions/Spell_windsofwisdom.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: e9afd4073d6bf2041bb6db2850dcee83
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Body_BaseColor.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: ed58eff014bf0fe4aacae41597f52120
     m_Address: Assets/Generated/Logs/Broadleaf log/mesh_log_Broadleaf log_broken_1.asset
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: ed75d14683e10b441b276947072afa59
     m_Address: Assets/Art/Textures/Icons/stat_v2/ui_stat_res_spirit_v2.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: ee1f5a0081171cb4781cfef9d981872d
     m_Address: Assets/Art/Textures/Icons/spell/fighter/ui_spell_secondwind.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: ef96a17393aa88847ab9540e6a57bd36
     m_Address: Assets/Generated/Bushes/Thicket/mat_bush_Thicket_bark.mat
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: f28275ee80386aa409852beb5845d7ef
     m_Address: Assets/Art/Textures/Icons/aura/ui_aura_chill.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: f32e2c6ceee94834197211fd1b0c1e51
     m_Address: Assets/Runtime/Client/Shaders/RiftSurface.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: f3348c3f4b4326c47b4cd9b43124f7fa
     m_Address: Assets/ThirdParty/Blink/Art/Characters/Stylized/Humans/Textures_Humans/HM_Eyebrows_AO.png
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: f6783ab646d374f94b199774402a5144
     m_Address: Packages/com.unity.render-pipelines.universal/Shaders/Terrain/TerrainDetailLit.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: f82655adc74f47beb1c0bce424dfda16
     m_Address: Assets/Runtime/Client/Shaders/Grass.shader
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   - m_GUID: fbe7b10b55792ae428281edb0fdbace2
     m_Address: Assets/Data/Animators/PH_Player_Animator.controller
     m_ReadOnly: 0
     m_SerializedLabels: []
-    FlaggedDuringContentUpdateRestriction: 0
+    FlaggedDuringContentUpdateRestriction: 1
   m_ReadOnly: 0
   m_Settings: {fileID: 11400000, guid: bfee3dc530f3027419224e878ea9ccd9, type: 2}
   m_SchemaSet:
