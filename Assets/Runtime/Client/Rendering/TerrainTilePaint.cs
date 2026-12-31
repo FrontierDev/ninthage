@@ -57,6 +57,7 @@ namespace Game.Client.Rendering
         [SerializeField] private Renderer[] _roadStoneRenderers;   // the slabs and kerbs themselves, painted with the same block
 
         private static readonly List<TerrainTilePaint> PAINTED = new();   // the tiles that are bound now
+        private static bool s_stateLogged;
 
         private MaterialPropertyBlock _block;
         private bool _acquired;
@@ -174,6 +175,11 @@ namespace Game.Client.Rendering
             Debug.Log($"Terrain tile '{name}' painted: shader '{terrain.materialTemplate.shader.name}' (supported {terrain.materialTemplate.shader.isSupported}), "
                 + $"control {(_control != null)}, form {(_form != null)}, origin {_origin}, drawInstanced {terrain.drawInstanced}, "
                 + $"basemapDistance {terrain.basemapDistance}.", this);
+            if (!s_stateLogged)
+            {
+                s_stateLogged = true;
+                LogRenderingState(terrain);
+            }
             if (_cliffs != null) _cliffs.SetPropertyBlock(_block);
             if (_talus != null)
                 foreach (var talusRenderer in _talus)
@@ -188,6 +194,43 @@ namespace Game.Client.Rendering
         }
 
         /// <summary>Refills the property block and applies it again, after the control maps change.</summary>
+        private void LogRenderingState(Terrain terrain)
+        {
+            var data = terrain.terrainData;
+            var material = terrain.materialTemplate;
+            var centre = transform.position + new Vector3(data.size.x * 0.5f, 0f, data.size.z * 0.5f);
+            float low = float.MaxValue, high = float.MinValue;
+            for (var i = 0; i <= 8; i++)
+            {
+                for (var j = 0; j <= 8; j++)
+                {
+                    var h = terrain.SampleHeight(transform.position + new Vector3(data.size.x * i / 8f, 0f, data.size.z * j / 8f));
+                    low = Mathf.Min(low, h);
+                    high = Mathf.Max(high, h);
+                }
+            }
+
+            var heightmap = data.heightmapTexture;
+            var albedo = Shader.GetGlobalTexture("_NATerrainAlbedoHeight");
+            var normal = Shader.GetGlobalTexture("_NATerrainNormalSurface");
+            Debug.Log(
+                $"Terrain state: pipeline '{(GraphicsSettings.currentRenderPipeline != null ? GraphicsSettings.currentRenderPipeline.name : "none")}', "
+                + $"quality '{QualitySettings.names[QualitySettings.GetQualityLevel()]}'; "
+                + $"terrain enabled {terrain.enabled}, drawHeightmap {terrain.drawHeightmap}, materialType {terrain.materialType}, "
+                + $"size {data.size}, heights {low:F1}..{high:F1} m (relative to the tile), position {transform.position}, "
+                + $"heightmap {(heightmap != null ? $"{heightmap.width}x{heightmap.height} {heightmap.format}" : "none")}, "
+                + $"holes {data.holesResolution}, active terrains {Terrain.activeTerrains.Length}; "
+                + $"material '{material.name}' passes {material.passCount}, instancing {material.enableInstancing}, renderQueue {material.renderQueue}, "
+                + $"keywords [{string.Join(" ", material.shaderKeywords)}]; "
+                + $"arrays albedo {(albedo != null ? $"{albedo.dimension} {albedo.width}x{albedo.height}" : "none")}, "
+                + $"normal {(normal != null ? $"{normal.dimension} {normal.width}x{normal.height}" : "none")}; "
+                + $"maps fields {Describe(_fields)}, ids {Describe(_ids)}, control {Describe(_control)}, weights {Describe(_weights)}, form {Describe(_form)}; "
+                + $"world offset {Shader.GetGlobalVector("_NAWorldOffset")}, centre {centre}.", this);
+        }
+
+        private static string Describe(Texture2D texture)
+            => texture == null ? "none" : $"{texture.width}x{texture.height} {texture.format} readable {texture.isReadable}";
+
         public void Rebind()
         {
             if (_acquired) BindBlock(GetComponent<Terrain>());
