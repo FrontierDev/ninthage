@@ -72,8 +72,12 @@ namespace Game.Editor.WorldEditorV2.Data
         // Cliff rock (CliffArray.shader): under the cliff mesh, ground steeper than NA_CLIFF_ROCK_NONE_COS wears the local
         // Rock face material instead of the painted ground beneath the mesh, all of it at NA_CLIFF_ROCK_FULL_COS.
         private const string COLOUR_RULES = "cliff rock 1";   // changes every colour tile's key when the colour rules change
+        // Changes every tile's key when the height rules change: the cliff meshes stand proud of the terrain (their buttresses
+        // are pushed out up to Relief metres), so the far heights take the higher of the two.
+        private const string HEIGHT_RULES = "cliff heights 1";
         private const float CLIFF_ROCK_FULL_COS = 0.55f, CLIFF_ROCK_NONE_COS = 0.8f;
         private const float CLIFF_ROCK_TONE = 0.92f;          // the rock path's mean mottling and self-shadow (RockSurface.hlsl)
+        private static readonly int RELIEF_ID = Shader.PropertyToID("_RockRelief");
         private const string IDS_MAP_NAME = "IDs";            // TerrainChunkExport's per-tile id map: RGBAFloat, side 33
         private const int IDS_SIDE = 33, IDS_MARGIN_METRES = 128;
 
@@ -152,7 +156,7 @@ namespace Game.Editor.WorldEditorV2.Data
             var seaLevel = TerrainChunkExport.ReadSeaLevel();
             if (float.IsNaN(seaLevel)) seaLevel = heightMin;
             var sea = Quantise(seaLevel, heightMin, heightRange);
-            var paletteKey = ReadMaterialColours() + "/" + COLOUR_RULES;
+            var paletteKey = ReadMaterialColours() + "/" + COLOUR_RULES + "/" + HEIGHT_RULES;
             _heightMin = heightMin;
             _heightRange = heightRange;
             var tables = AssetDatabase.LoadAssetAtPath<TerrainPaintTables>(TerrainChunkExport.TABLES_PATH);
@@ -373,7 +377,8 @@ namespace Game.Editor.WorldEditorV2.Data
             return tile;
         }
 
-        // A chunk's heights in metres at 4 m spacing (64 x 64, row = Z), or null when the chunk has no TerrainData.
+        // A chunk's heights in metres at 4 m spacing (64 x 64, row = Z), or null when the chunk has no TerrainData. Where the
+        // chunk's cliff mesh stands over a sample, the sample is the mesh's top there (RaiseToCliffs).
         private static float[] ReadChunk(int x, int y, float heightMin, float heightRange)
         {
             if (_chunks.TryGetValue((x, y), out var cached)) return cached;
@@ -392,9 +397,57 @@ namespace Game.Editor.WorldEditorV2.Data
                 for (var v = 0; v < CHUNK_CELLS; v++)
                     for (var u = 0; u < CHUNK_CELLS; u++)
                         samples[v * CHUNK_CELLS + u] = heightMin + heights[v * BASE_CELL_METRES, u * BASE_CELL_METRES] * heightRange;
+                RaiseToCliffs(samples, TerrainChunkExport.DataPath(x, y), heightMin);
             }
             _chunks[(x, y)] = samples;
             return samples;
+        }
+
+        // Raises each 4 m sample under the chunk's cliff mesh to the mesh's highest surface over it. The mesh is in the terrain
+        // root's space: x, z from the chunk's corner, y above heightMin (TerrainChunkExport places the root at HeightMin).
+        private static void RaiseToCliffs(float[] samples, string dataPath, float heightMin)
+        {
+            Mesh mesh = null;
+            foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(dataPath))
+                if (asset is Mesh found && found.name == TerrainTileCliffs.MESH_NAME) mesh = found;
+            if (mesh == null || mesh.vertexCount == 0) return;
+            using var meshes = Mesh.AcquireReadOnlyMeshData(mesh);
+            var meshData = meshes[0];
+            var vertices = new NativeArray<Vector3>(meshData.vertexCount, Allocator.Temp);
+            meshData.GetVertices(vertices);
+            for (var sub = 0; sub < meshData.subMeshCount; sub++)
+            {
+                var indices = new NativeArray<int>(meshData.GetSubMesh(sub).indexCount, Allocator.Temp);
+                meshData.GetIndices(indices, sub);
+                for (var t = 0; t + 2 < indices.Length; t += 3)
+                    RaiseUnder(samples, vertices[indices[t]], vertices[indices[t + 1]], vertices[indices[t + 2]], heightMin);
+                indices.Dispose();
+            }
+            vertices.Dispose();
+        }
+
+        // Raises the samples a triangle covers in plan to its height there (barycentric). Triangles seen edge-on from above
+        // (skirts, vertical faces) cover no sample and are skipped.
+        private static void RaiseUnder(float[] samples, Vector3 a, Vector3 b, Vector3 c, float heightMin)
+        {
+            var area = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+            if (Mathf.Abs(area) < 1e-6f) return;
+            int u0 = Mathf.Max(0, Mathf.CeilToInt(Mathf.Min(a.x, Mathf.Min(b.x, c.x)) / BASE_CELL_METRES));
+            int u1 = Mathf.Min(CHUNK_CELLS - 1, Mathf.FloorToInt(Mathf.Max(a.x, Mathf.Max(b.x, c.x)) / BASE_CELL_METRES));
+            int v0 = Mathf.Max(0, Mathf.CeilToInt(Mathf.Min(a.z, Mathf.Min(b.z, c.z)) / BASE_CELL_METRES));
+            int v1 = Mathf.Min(CHUNK_CELLS - 1, Mathf.FloorToInt(Mathf.Max(a.z, Mathf.Max(b.z, c.z)) / BASE_CELL_METRES));
+            for (var v = v0; v <= v1; v++)
+                for (var u = u0; u <= u1; u++)
+                {
+                    float px = u * BASE_CELL_METRES, pz = v * BASE_CELL_METRES;
+                    var wa = ((b.x - px) * (c.z - pz) - (c.x - px) * (b.z - pz)) / area;
+                    var wb = ((c.x - px) * (a.z - pz) - (a.x - px) * (c.z - pz)) / area;
+                    var wc = 1f - wa - wb;
+                    if (wa < -1e-4f || wb < -1e-4f || wc < -1e-4f) continue;
+                    var y = heightMin + wa * a.y + wb * b.y + wc * c.y;
+                    var i = v * CHUNK_CELLS + u;
+                    if (y > samples[i]) samples[i] = y;
+                }
         }
 
         // The horizon tiles whose height tiles (theirs and the 5 x 5 round them, which their search reaches) changed, or
@@ -819,13 +872,32 @@ namespace Game.Editor.WorldEditorV2.Data
             }
         }
 
-        // The far terrain material, made once from the far terrain shader. False when the shader is not in the project.
+        // The far ground draws the near terrain's rock beds from the same relief pictures: the cliff material's.
+        private static void BindRelief(Material material)
+        {
+            if (!material.HasProperty(RELIEF_ID)) return;
+            var cliffs = AssetDatabase.LoadAssetAtPath<Material>(TerrainChunkExport.CLIFF_MATERIAL_PATH);
+            var relief = cliffs != null && cliffs.HasProperty(RELIEF_ID) ? cliffs.GetTexture(RELIEF_ID) : null;
+            if (relief == null || material.GetTexture(RELIEF_ID) == relief) return;
+            material.SetTexture(RELIEF_ID, relief);
+            EditorUtility.SetDirty(material);
+        }
+
+        // The far terrain material, made once from the far terrain shader, with the cliff material's relief pictures (bound
+        // again on every bake). False when the shader is not in the project.
         private static bool EnsureMaterial()
         {
-            if (AssetDatabase.LoadAssetAtPath<Material>(MATERIAL_PATH) != null) return true;
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(MATERIAL_PATH);
+            if (existing != null)
+            {
+                BindRelief(existing);
+                return true;
+            }
             var shader = Shader.Find(SHADER_NAME);
             if (shader == null) return false;
-            AssetDatabase.CreateAsset(new Material(shader) { name = "FarTerrain" }, MATERIAL_PATH);
+            var created = new Material(shader) { name = "FarTerrain" };
+            BindRelief(created);
+            AssetDatabase.CreateAsset(created, MATERIAL_PATH);
             return true;
         }
 

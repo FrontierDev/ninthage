@@ -19,8 +19,11 @@ namespace Game.Editor.WorldEditorV2.Data
     /// every other component taken off. A copy is remade only when its scene changed. Copies go in the World_Ring group,
     /// one bundle each; what a copy shares with its own scene (the TerrainData and its maps and meshes, water and road
     /// meshes) goes in World_ChunkData, one bundle per asset, so the scene and the copy load the same bundle and nothing is
-    /// stored twice. Menu: Window > Terrain Far > Bake Visual Terrain.
+    /// stored twice. A chunk's copy is remade by itself whenever its scene is saved (export, Apply, roads, water, hand edits),
+    /// so the copies never fall behind; the menu (Window > Terrain Far > Bake Visual Terrain) catches anything saved while
+    /// this was off, such as scenes changed outside Unity.
     /// </summary>
+    [InitializeOnLoad]
     internal static class TerrainRingBake
     {
         internal const string FOLDER = "Assets/Generated/TerrainRing";
@@ -52,6 +55,45 @@ namespace Game.Editor.WorldEditorV2.Data
             public List<Entry> entries = new List<Entry>();
         }
 
+        private static readonly HashSet<(int, int)> SAVED = new HashSet<(int, int)>();   // chunks saved since the last catch-up
+        private static bool _baking;
+
+        static TerrainRingBake() => EditorSceneManager.sceneSaved += OnSceneSaved;
+
+        // A saved chunk scene queues its chunk; one catch-up runs once Unity is idle, so an export of many tiles remakes
+        // their copies together afterwards.
+        private static void OnSceneSaved(Scene scene)
+        {
+            if (_baking || Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if (!TryChunk(scene.path, out var chunk)) return;
+            if (SAVED.Count == 0) EditorApplication.delayCall += CatchUp;
+            SAVED.Add(chunk);
+        }
+
+        private static void CatchUp()
+        {
+            if (SAVED.Count == 0) return;
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                SAVED.Clear();
+                return;
+            }
+            var only = new HashSet<(int, int)>(SAVED);
+            SAVED.Clear();
+            Debug.Log(Bake(false, only));
+        }
+
+        // The chunk a World_X_Y scene under the export folder holds.
+        private static bool TryChunk(string path, out (int, int) chunk)
+        {
+            chunk = default;
+            if (string.IsNullOrEmpty(path) || Path.GetDirectoryName(path)?.Replace('\\', '/') != TerrainChunkExport.SCENE_FOLDER) return false;
+            var parts = Path.GetFileNameWithoutExtension(path).Split('_');
+            if (parts.Length != 3 || parts[0] != "World" || !int.TryParse(parts[1], out var x) || !int.TryParse(parts[2], out var y)) return false;
+            chunk = (x, y);
+            return true;
+        }
+
         [MenuItem("Window/Terrain Far/Bake Visual Terrain")]
         private static void BakeMenu() => Debug.Log(Bake(false));
 
@@ -60,7 +102,9 @@ namespace Game.Editor.WorldEditorV2.Data
 
         internal static string PrefabPath(int x, int y) => $"{FOLDER}/TerrainRing_{x}_{y}.prefab";
 
-        internal static string Bake(bool force)
+        // Remakes the copies whose scenes changed (every copy with force). With only, remakes just those chunks' copies and
+        // leaves any other out-of-date copy, with its old key, for the next full bake.
+        internal static string Bake(bool force, HashSet<(int, int)> only = null)
         {
             var chunks = new List<(int, int)>(TerrainChunkExport.ReadExportedHashes().Keys);
             if (chunks.Count == 0) return "Visual terrain: the export holds no tiles.";
@@ -72,6 +116,7 @@ namespace Game.Editor.WorldEditorV2.Data
             if (File.Exists(KEYS_PATH))
                 foreach (var entry in JsonUtility.FromJson<Keys>(File.ReadAllText(KEYS_PATH)).entries) recorded[(entry.x, entry.y)] = entry.key;
 
+            _baking = true;
             var made = new List<(int, int)>();
             var keys = new Keys();
             int written = 0, missing = 0, done = 0;
@@ -90,7 +135,18 @@ namespace Game.Editor.WorldEditorV2.Data
                     if (!File.Exists(scenePath)) continue;
                     var key = AssetDatabase.GetAssetDependencyHash(scenePath).ToString() + VERSION;
                     var prefabPath = PrefabPath(x, y);
-                    if (force || !File.Exists(prefabPath) || !recorded.TryGetValue((x, y), out var old) || old != key)
+                    var hasOld = recorded.TryGetValue((x, y), out var old);
+                    var changed = force || !File.Exists(prefabPath) || !hasOld || old != key;
+                    if (changed && only != null && !only.Contains((x, y)))
+                    {
+                        if (File.Exists(prefabPath))
+                        {
+                            made.Add((x, y));
+                            keys.entries.Add(new Entry { x = x, y = y, key = hasOld ? old : "" });
+                        }
+                        continue;
+                    }
+                    if (changed)
                     {
                         if (!Make(scenePath, prefabPath, x, y))
                         {
@@ -105,6 +161,7 @@ namespace Game.Editor.WorldEditorV2.Data
             }
             finally
             {
+                _baking = false;
                 EditorUtility.ClearProgressBar();
                 File.WriteAllText(KEYS_PATH, JsonUtility.ToJson(keys));
             }

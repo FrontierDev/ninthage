@@ -22,12 +22,17 @@ Material:
   m_LockedProperties: 
   m_SavedProperties:
     serializedVersion: 3
-    m_TexEnvs: []
+    m_TexEnvs:
+    - _RockRelief:
+        m_Texture: {fileID: 18700000, guid: 5d9f78b86d69c40429af1cf10b87fbdc, type: 2}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _ColourScale: 0.9
     - _RockSlopeFull: 45
     - _RockSlopeStart: 32
+    - _Smoothness: 0.15
     m_Colors:
     - _DryColor: {r: 0.32999998, g: 0.30999997, b: 0.21999997, a: 1}
     - _GrassColor: {r: 0.19999996, g: 0.26999995, b: 0.11999995, a: 1}
