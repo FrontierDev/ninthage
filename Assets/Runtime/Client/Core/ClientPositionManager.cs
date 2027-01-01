@@ -84,6 +84,9 @@ namespace Game.Client
             {
                 _instance = null;
                 _initialized = false;
+                // Shader globals outlive Play mode. Without this the Scene view keeps the last floating origin, and every
+                // terrain lookup (control, field and ID maps) lands that far from the tile being drawn.
+                Shader.SetGlobalVector("_NAWorldOffset", Vector4.zero);
             }
         }
 

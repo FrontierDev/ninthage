@@ -42,7 +42,7 @@ float4 _GrassWind;          // XZ direction, strength 0..1, seconds
 #define GRASS_MUD_FROM 0.1      // how muddy it is there where blades start to thin out,
 #define GRASS_MUD_BARE 0.45     // and from where on none grow
 #define GRASS_MUD_HEIGHT 0.6    // how much shorter the last ones are
-#define GRASS_TUFT 0.42         // metres between tufts
+#define GRASS_TUFT 0.6         // metres between tufts
 #define GRASS_WIDEN 1.4         // how much wider the last blades are, for the ones that are gone
 #define GRASS_MIN_PIXELS 1.3    // blades are never drawn thinner than this, or they flicker
 
@@ -210,11 +210,11 @@ void GenerateGrass(uint3 id : SV_DispatchThreadID)
     if (away < from || away >= to || !GrassRootInsideFrustum(rootWS))
         return;
 
-    // Where this blade is gone; it shrinks over the last quarter of the way there.
+    // Where this blade is gone; it shrinks over the last part of the way there, slowly enough not to be noticed from a run.
     float gone = GrassRandom(seed, 8u);
     gone = rank == 0u ? _GrassDistances.x * lerp(0.35, 1.0, gone)
         : (rank == 1u ? lerp(_GrassDistances.x * 1.1, _GrassDistances.y, gone) : _GrassDistances.z * lerp(0.6, 1.0, gone));
-    float grown = saturate((gone - away) / (0.25 * gone));
+    float grown = saturate((gone - away) / (0.45 * gone));
     if (grown <= 0.02)
         return;
 
@@ -268,30 +268,37 @@ void GenerateGrass(uint3 id : SV_DispatchThreadID)
         GrassGroundHeight(localXZ + float2(0.0, step.y), dimensions) - GrassGroundHeight(localXZ - float2(0.0, step.y), dimensions)) / (2.0 * step);
     float3 groundNormal = normalize(float3(-slope.x, 1.0, -slope.y));
 
-    // Blades of a tuft are alike in height and colour and lean out from its middle, and tufts are taller in some places than others.
+    // The sward is combed: neighbours lean the same way, and a tuft spreads a little from its middle. Height, lean and colour change
+    // over tufts and patches, hardly from blade to blade, because that is what the eye takes for noise.
     uint tuftSeed;
     float2 outward = GrassTuft(absoluteXZ, tuftSeed);
     float tufting = _GrassShape.z;
-    float swell = 0.65 * NARuleValueNoise(absoluteXZ / 7.0, 801u) + 0.35 * NARuleValueNoise(absoluteXZ / 1.9, 802u);
+    float swell = 0.45 * NARuleValueNoise(absoluteXZ / 7.0, 801u) + 0.55 * NARuleValueNoise(absoluteXZ / 1.7, 802u);
     float height = lerp(_GrassHeightWidth.x, _GrassHeightWidth.y, GrassRandom(seed, 5u))
-        * lerp(1.0, lerp(0.65, 1.4, GrassRandom(tuftSeed, 3u)), tufting)
-        * lerp(1.0, lerp(0.45, 1.6, NARuleSS(0.25, 0.75, swell)), _GrassShape.w)
+        * lerp(1.0, lerp(0.8, 1.25, GrassRandom(tuftSeed, 3u)), tufting)
+        * lerp(1.0, lerp(0.7, 1.45, NARuleSS(0.25, 0.75, swell)), _GrassShape.w)
         * lerp(0.6, 1.0, density.x)   // grass gets shorter where it thins out
         * lerp(1.0, SEDGE_HEIGHT, density.y) * road.y * grown * lerp(1.0, GRASS_MUD_HEIGHT, mud);
 
     float angle = GrassRandom(seed, 4u) * TWO_PI;
     float2 facing;
     sincos(angle, facing.x, facing.y);
-    float2 lean = normalize(facing + outward * (tufting * 2.5 / GRASS_TUFT)) * lerp(_GrassShape.x, _GrassShape.y, GrassRandom(seed, 7u));
+    // The finest forms are left out where they would be no more than speckles.
+    float fine = 1.0 - NARuleSS(8.0, 26.0, away);
+    float2 combed = 2.0 * (float2(NARuleValueNoise(absoluteXZ / 3.7, 803u), NARuleValueNoise(absoluteXZ / 3.7, 804u)) - 0.5);
+    float2 ruffled = 1.1 * (float2(NARuleValueNoise(absoluteXZ / 1.3, 806u), NARuleValueNoise(absoluteXZ / 1.3, 807u)) - 0.5);
+    float2 comb = _GrassWind.xy * 0.35 + combed + ruffled;
+    float2 lean = normalize(comb + outward * (tufting * 1.3 / GRASS_TUFT) + facing * 0.4)
+        * lerp(_GrassShape.x, _GrassShape.y, lerp(GrassRandom(tuftSeed, 5u), GrassRandom(seed, 7u), 0.4));
 
-    // Gusts travel over the ground with the wind; between them a blade only trembles.
+    // Gusts travel over the ground with the wind; between them a tuft only sways.
     float2 downwind = _GrassWind.xy;
     float strength = _GrassWind.z, time = _GrassWind.w;
     float2 blown = absoluteXZ - downwind * (time * 4.5);
-    float gust = 0.7 * NARuleValueNoise(blown / 11.0, 811u) + 0.3 * NARuleValueNoise((absoluteXZ - downwind * (time * 3.1)) / 2.7, 812u);
+    float gust = 0.7 * NARuleValueNoise(blown / 11.0, 811u) + 0.3 * NARuleValueNoise((absoluteXZ - downwind * (time * 3.1)) / 5.3, 812u);
     gust = NARuleSS(0.32, 0.78, gust);
-    float tremble = sin(time * lerp(3.5, 6.0, GrassRandom(seed, 9u)) + GrassRandom(seed, 10u) * TWO_PI);
-    float2 bend = lean + downwind * (strength * (0.2 + 1.15 * gust)) + facing * (strength * (0.06 + 0.16 * gust) * tremble);
+    float tremble = sin(time * lerp(1.6, 2.6, GrassRandom(tuftSeed, 9u)) + (GrassRandom(tuftSeed, 10u) + 0.15 * GrassRandom(seed, 10u)) * TWO_PI);
+    float2 bend = lean + downwind * (strength * (0.2 + 1.15 * gust)) + lean * (strength * (0.1 + 0.3 * gust) * tremble);
     float bendAngle = length(bend);
     bend *= min(1.0, 1.35 / max(bendAngle, 1e-4));   // never flat on the ground
 
@@ -306,8 +313,13 @@ void GenerateGrass(uint3 id : SV_DispatchThreadID)
 
     GrassBlade blade;
     blade.rootHeight = float4(root, height);
-    blade.widthTint = GrassPack(float2(width, 0.4 * GrassRandom(tuftSeed, 4u) + 0.25 * GrassRandom(seed, 11u) + 0.35 * NARuleSS(0.25, 0.75, swell)));
-    blade.right = GrassPack(right);
+    float broad = NARuleValueNoise(absoluteXZ / 7.0, 801u);
+    float shape = lerp(broad, swell, lerp(0.4, 1.0, fine));
+    float patch_ = NARuleSS(0.2, 0.8, 0.7 * NARuleValueNoise(absoluteXZ / 9.0, 805u) + 0.3 * broad);
+    float hollow = 1.0 - NARuleSS(0.25, 0.75, shape) + 0.3 * fine * (NARuleSS(0.25, 0.8, length(outward) / GRASS_TUFT) - 0.5);
+    float2 sward = 0.35 * downwind + combed + ruffled * fine + downwind * (strength * 1.5 * gust);
+    blade.widthTint = GrassPackWidth(width, patch_ + 0.2 * fine * (GrassRandom(tuftSeed, 4u) - 0.5), hollow);
+    blade.rightSward = GrassPackRight(right, sward * 0.6);
     blade.bend = GrassPack(bend);
     blade.groundGust = GrassPackGround(groundNormal.xz, gust * saturate(strength * 2.0), land);
     _Blades.Append(blade);
@@ -330,7 +342,7 @@ Texture2D<float4> _NATileWeights;           // their weights; A wetness: 0.5 at 
 #define FLORA_HOMES 16
 #define FLORA_BORDER 14.0           // metres over which biomes run into each other
 #define FLORA_STEEPEST 0.85         // slope past which nothing stands
-#define FLORA_OVER_GRASS 0.3        // metres
+#define FLORA_OVER_GRASS 0.45       // metres
 #define FLORA_PIXELS 1.6            // heads are never drawn smaller than this
 
 // How much of the ground at a place is open soil: forest floor, dirt, mud, sand or snow, not grass, rock or scree.

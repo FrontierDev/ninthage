@@ -1,0 +1,49 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: mat_water_Bulrush
+  m_Shader: {fileID: 4800000, guid: 5886904e12e64720bc4f590e04ae90af, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs: []
+    m_Ints: []
+    m_Floats:
+    - _Current: 0
+    - _GlowSpread: 0
+    - _GlowStrength: 0
+    - _Stripe: 0
+    - _Transmission: 1.2
+    - _WindAngle: 60
+    - _WindStrength: 0.35
+    m_Colors:
+    - _DarkColor: {r: 0.14901961, g: 0.20392157, b: 0.13333334, a: 1}
+    - _GlowColor: {r: 1, g: 1, b: 1, a: 1}
+    - _HeartDarkColor: {r: 0.17254902, g: 0.10980392, b: 0.078431375, a: 1}
+    - _HeartLightColor: {r: 0.3372549, g: 0.21960784, b: 0.14117648, a: 1}
+    - _LightColor: {r: 0.32156864, g: 0.39215687, b: 0.21176471, a: 1}
+    - _MidColor: {r: 0.21960784, g: 0.2901961, b: 0.16470589, a: 1}
+    - _PetalFootColor: {r: 0.47058824, g: 0.3764706, b: 0.22745098, a: 1}
+    - _PetalMidColor: {r: 0.5882353, g: 0.4862745, b: 0.30588236, a: 1}
+    - _PetalTipColor: {r: 0.72156864, g: 0.627451, b: 0.43137255, a: 1}
+    - _StemDarkColor: {r: 0.23529412, g: 0.27450982, b: 0.17254902, a: 1}
+    - _StemLightColor: {r: 0.42352942, g: 0.45490196, b: 0.26666668, a: 1}
+    - _TipColor: {r: 0.45490196, g: 0.49411765, b: 0.27450982, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

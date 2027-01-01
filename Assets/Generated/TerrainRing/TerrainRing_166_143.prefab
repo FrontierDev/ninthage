@@ -166,5 +166,5 @@ MonoBehaviour:
   _roadWear: {fileID: 0}
   _roadMaterials: {x: -1, y: -1}
   _roadStones: {fileID: 0}
-  _roadCobbles: {fileID: 0}
+  _roadCobbles: {fileID: 2800000, guid: 1c236ea871d080748b150dd784ebcf2c, type: 2}
   _roadStoneRenderers: []

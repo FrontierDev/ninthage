@@ -203,12 +203,18 @@ MonoBehaviour:
   _origin: {x: 41856, y: 36992, z: 8, w: 33}
   _idOrigin: {x: 41728, y: 36864, z: 16, w: 33}
   _tables: {fileID: 11400000, guid: 181e5068fc9398c4089045dd7ea533d2, type: 2}
-  _control: {fileID: -7304373309749062869, guid: 2a1291a59c6f967429a6c201d292878a, type: 2}
-  _weights: {fileID: 6221524017553163293, guid: 2a1291a59c6f967429a6c201d292878a, type: 2}
-  _cover: {fileID: 3950211250078405621, guid: 2a1291a59c6f967429a6c201d292878a, type: 2}
+  _control: {fileID: 1952924175675270214, guid: 2a1291a59c6f967429a6c201d292878a, type: 2}
+  _weights: {fileID: 3804548404059236205, guid: 2a1291a59c6f967429a6c201d292878a, type: 2}
+  _cover: {fileID: -4885336852032730166, guid: 2a1291a59c6f967429a6c201d292878a, type: 2}
   _form: {fileID: 8479394431363755284, guid: 2a1291a59c6f967429a6c201d292878a, type: 2}
   _cliffs: {fileID: 5773953239877935158}
   _talus:
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
   - {fileID: 0}
   - {fileID: 0}
   - {fileID: 0}

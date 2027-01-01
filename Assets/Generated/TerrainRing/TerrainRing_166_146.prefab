@@ -31,7 +31,8 @@ Transform:
   m_LocalPosition: {x: 42368, y: -232, z: 37248}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
-  m_Children: []
+  m_Children:
+  - {fileID: 4876878946277591004}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!218 &612155423610170829
@@ -112,11 +113,11 @@ MonoBehaviour:
   _origin: {x: 42368, y: 37248, z: 8, w: 33}
   _idOrigin: {x: 42240, y: 37120, z: 16, w: 33}
   _tables: {fileID: 11400000, guid: 181e5068fc9398c4089045dd7ea533d2, type: 2}
-  _control: {fileID: -5343218197692750273, guid: f20360815cdccac4796f3a6d730721c1, type: 2}
-  _weights: {fileID: 4721753223262717170, guid: f20360815cdccac4796f3a6d730721c1, type: 2}
-  _cover: {fileID: -463126556583108153, guid: f20360815cdccac4796f3a6d730721c1, type: 2}
+  _control: {fileID: -2692243514759845187, guid: f20360815cdccac4796f3a6d730721c1, type: 2}
+  _weights: {fileID: -8133642887706725710, guid: f20360815cdccac4796f3a6d730721c1, type: 2}
+  _cover: {fileID: 781795962704107061, guid: f20360815cdccac4796f3a6d730721c1, type: 2}
   _form: {fileID: 6661516295953732322, guid: f20360815cdccac4796f3a6d730721c1, type: 2}
-  _cliffs: {fileID: 0}
+  _cliffs: {fileID: 8704582150205882490}
   _talus:
   - {fileID: 0}
   - {fileID: 0}
@@ -128,3 +129,93 @@ MonoBehaviour:
   _roadStones: {fileID: 0}
   _roadCobbles: {fileID: 0}
   _roadStoneRenderers: []
+--- !u!1 &6488720301835649293
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 4876878946277591004}
+  - component: {fileID: 3153360583335403298}
+  - component: {fileID: 8704582150205882490}
+  m_Layer: 6
+  m_Name: Cliffs
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &4876878946277591004
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6488720301835649293}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 3279466060331569185}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!33 &3153360583335403298
+MeshFilter:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6488720301835649293}
+  m_Mesh: {fileID: 8513890792023965596, guid: f20360815cdccac4796f3a6d730721c1, type: 2}
+--- !u!23 &8704582150205882490
+MeshRenderer:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6488720301835649293}
+  m_Enabled: 1
+  m_CastShadows: 1
+  m_ReceiveShadows: 1
+  m_DynamicOccludee: 1
+  m_StaticShadowCaster: 0
+  m_MotionVectors: 1
+  m_LightProbeUsage: 1
+  m_ReflectionProbeUsage: 1
+  m_RayTracingMode: 2
+  m_RayTraceProcedural: 0
+  m_RayTracingAccelStructBuildFlagsOverride: 0
+  m_RayTracingAccelStructBuildFlags: 1
+  m_SmallMeshCulling: 1
+  m_ForceMeshLod: -1
+  m_MeshLodSelectionBias: 0
+  m_RenderingLayerMask: 1
+  m_RendererPriority: 0
+  m_Materials:
+  - {fileID: 2100000, guid: 6b46481ceab625345a92ff606233b7af, type: 2}
+  m_StaticBatchInfo:
+    firstSubMesh: 0
+    subMeshCount: 0
+  m_StaticBatchRoot: {fileID: 0}
+  m_ProbeAnchor: {fileID: 0}
+  m_LightProbeVolumeOverride: {fileID: 0}
+  m_ScaleInLightmap: 1
+  m_ReceiveGI: 1
+  m_PreserveUVs: 0
+  m_IgnoreNormalsForChartDetection: 0
+  m_ImportantGI: 0
+  m_StitchLightmapSeams: 1
+  m_SelectedEditorRenderState: 3
+  m_MinimumChartSize: 4
+  m_AutoUVMaxDistance: 0.5
+  m_AutoUVMaxAngle: 89
+  m_LightmapParameters: {fileID: 0}
+  m_GlobalIlluminationMeshLod: 0
+  m_SortingLayerID: 0
+  m_SortingLayer: 0
+  m_SortingOrder: 0
+  m_MaskInteraction: 0
+  m_AdditionalVertexStreams: {fileID: 0}

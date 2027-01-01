@@ -26,6 +26,19 @@
             "Yaw": 0.0,
             "Radius": 0.0,
             "Notes": "Starting point for Eldani race"
+        },
+        {
+            "ID": 4,
+            "Name": "Alderwyn Village",
+            "Kind": 0,
+            "Position": {
+                "x": 42496.9453125,
+                "y": 36877.55078125
+            },
+            "Lift": 0.0,
+            "Yaw": 0.0,
+            "Radius": 0.0,
+            "Notes": ""
         }
     ]
 }

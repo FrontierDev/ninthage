@@ -1,6 +1,6 @@
 Shader "Ninth Age/Grass"
 {
-    // Blades from GrassGeneration.compute. A blade takes the colour of the lit ground at its root from the finished opaque picture,
+    // Blades from GrassGeneration.compute. A blade takes the colour of the lit ground round its root from the finished opaque picture,
     // so it is always lit, shadowed and tinted like the terrain it grows on, and then shades itself round that colour. Far off only
     // the ground's own colour is left, so the last blades melt into it.
     //
@@ -12,12 +12,12 @@ Shader "Ninth Age/Grass"
         _GrassViewDistance("View distance (m)", Range(15, 100)) = 60
 
         [Header(Blades)]
-        _GrassHeightMin("Shortest blade (m)", Range(0.05, 1)) = 0.18
-        _GrassHeightMax("Tallest blade (m)", Range(0.05, 1)) = 0.4
-        _GrassWidthMin("Narrowest blade (m)", Range(0.005, 0.1)) = 0.012
-        _GrassWidthMax("Widest blade (m)", Range(0.005, 0.1)) = 0.03
-        _GrassBendMin("Straightest blade (radians)", Range(0, 1.2)) = 0.15
-        _GrassBendMax("Most bent blade (radians)", Range(0, 1.2)) = 0.7
+        _GrassHeightMin("Shortest blade (m)", Range(0.05, 1)) = 0.34
+        _GrassHeightMax("Tallest blade (m)", Range(0.05, 1)) = 0.5
+        _GrassWidthMin("Narrowest blade (m)", Range(0.005, 0.1)) = 0.013
+        _GrassWidthMax("Widest blade (m)", Range(0.005, 0.1)) = 0.028
+        _GrassBendMin("Straightest blade (radians)", Range(0, 1.2)) = 0.45
+        _GrassBendMax("Most bent blade (radians)", Range(0, 1.2)) = 1.05
         _GrassTufting("Tufts", Range(0, 1)) = 0.7
         _GrassHeightVariation("Taller and shorter patches", Range(0, 1)) = 0.6
 
@@ -26,9 +26,10 @@ Shader "Ninth Age/Grass"
         _WindStrength("Wind strength without weather", Range(0, 1)) = 0.35
 
         [Header(Colour)]
-        _GrassRoot("Brightness at the root", Range(0.2, 1)) = 0.6
-        _GrassTip("Brightness at the tip", Range(1, 2)) = 1.45
-        _GrassForm("Light and shade between blades", Range(0, 1)) = 0.6
+        _GrassRoot("Brightness at the root", Range(0.2, 1)) = 0.85
+        _GrassTip("Brightness at the tip", Range(1, 2)) = 1.15
+        _GrassForm("Light and shade over the sward", Range(0, 1)) = 0.8
+        _GrassHollow("Shade in hollows", Range(0, 1)) = 0.45
         _GrassGlow("Sun shining through", Range(0, 2)) = 1.1
         _GrassSheen("Sheen of passing gusts", Range(0, 1)) = 0.35
         _GrassTint("Colour variation between tufts", Range(0, 1)) = 0.5
@@ -70,7 +71,7 @@ Shader "Ninth Age/Grass"
                 float _GrassHeightMin, _GrassHeightMax, _GrassWidthMin, _GrassWidthMax, _GrassBendMin, _GrassBendMax;
                 float _GrassTufting, _GrassHeightVariation;
                 float _WindAngle, _WindStrength;
-                float _GrassRoot, _GrassTip, _GrassForm, _GrassGlow, _GrassSheen, _GrassTint;
+                float _GrassRoot, _GrassTip, _GrassForm, _GrassHollow, _GrassGlow, _GrassSheen, _GrassTint;
             CBUFFER_END
 
             StructuredBuffer<GrassBlade> _Blades;
@@ -113,8 +114,28 @@ Shader "Ninth Age/Grass"
                     allowed += 0.15 * length(seen.xz);
                 if (abs(dot(seen, groundNormal)) > allowed)
                     return false;
-                colour = SAMPLE_TEXTURE2D_X_LOD(_CameraOpaqueTexture, sampler_LinearClamp, uv, 0).rgb;
+                // Between pixels, or the colour jumps from one to the next as the camera moves.
+                colour = SAMPLE_TEXTURE2D_X_LOD(_CameraOpaqueTexture, sampler_LinearClamp, inside, 0).rgb;
                 return true;
+            }
+
+            // The lit ground round a blade's root, averaged over more than a tuft. One place alone carries every speck of the ground's
+            // texture up into a blade, which makes a meadow look like noise.
+            bool GrassGroundAround(float3 groundWS, float3 groundNormal, float away, out float3 colour)
+            {
+                static const float2 PLACES[5] = { float2(0.0, 0.0), float2(1.0, 0.3), float2(-0.3, 1.0), float2(-1.0, -0.3), float2(0.3, -1.0) };
+                float reach = 0.3 + 0.02 * away;
+                float4 sum = 0.0;
+                [unroll]
+                for (int i = 0; i < 5; i++)
+                {
+                    float2 beside = PLACES[i] * reach;
+                    float3 there;
+                    if (GrassGround(groundWS + float3(beside.x, -dot(beside, groundNormal.xz) / max(groundNormal.y, 0.2), beside.y), groundNormal, 0.05 + 0.25 * length(beside), there))
+                        sum += float4(there, 1.0);
+                }
+                colour = sum.rgb / max(sum.a, 1.0);
+                return sum.a > 0.0;
             }
 
             // How much more green than red and blue a colour holds, for its brightness: grass has more of it than stone, peat or mud.
@@ -138,7 +159,7 @@ Shader "Ninth Age/Grass"
                 float3 groundNormal = float3(groundGust.x, sqrt(saturate(1.0 - dot(groundGust.xy, groundGust.xy))), groundGust.y);
                 float3 rootWS = blade.rootHeight.xyz + _TerrainOrigin.xyz;
                 float3 ground;
-                if (!GrassGround(rootWS + float3(0.0, _GrassDraw.y, 0.0), groundNormal, 0.05, ground))
+                if (!GrassGroundAround(rootWS + float3(0.0, _GrassDraw.y, 0.0), groundNormal, distance(rootWS, _WorldSpaceCameraPos), ground))
                     return output;
 
                 // At a stream's edge the root may stand among stones or in mud: the greenest of that and three places beside it is taken,
@@ -163,33 +184,35 @@ Shader "Ninth Age/Grass"
                 float side = t >= 1.0 ? 0.0 : ((v & 1u) != 0u ? 1.0 : -1.0);
 
                 // The blade is an arc of its full length, so bending it does not stretch it.
-                float2 widthTint = GrassUnpack(blade.widthTint);
+                float3 widthTint = GrassUnpackWidth(blade.widthTint);
                 float2 bend = GrassUnpack(blade.bend);
                 float angle = max(length(bend), 1e-3);
                 float2 towards = bend / angle;
                 float s, c;
                 sincos(angle * t, s, c);
                 float2 arc = float2(1.0 - c, s) * (blade.rootHeight.w / angle);
-                float2 across = GrassUnpack(blade.right);
+                float2 sward;
+                float2 across = GrassUnpackRight(blade.rightSward, sward);
                 float3 right = float3(across.x, 0.0, across.y);
                 float3 positionWS = rootWS + float3(towards.x * arc.x, arc.y, towards.y * arc.x)
                     + right * (side * 0.5 * widthTint.x * (1.0 - t * sqrt(t)));
                 output.positionCS = TransformWorldToHClip(positionWS);
 
-                // Shade round the ground's colour: dark between the roots, each side of a blade turned to or from the sun, light
-                // coming through the tips against the sun, and the pale undersides a gust turns up.
+                // Shade round the ground's colour. The light follows the sward as a whole, the way it is combed and blown, not each blade,
+                // and the shade lies in its hollows. Single blades show only up close.
                 float3 toView = _WorldSpaceCameraPos - positionWS;
                 float away = length(toView);
                 toView /= away;
-                float3 normal = normalize(cross(right, float3(towards.x * s, c, towards.y * s)));
-                normal = normalize((dot(normal, toView) < 0.0 ? -normal : normal) + right * (0.6 * side));
+                float close = 1.0 - smoothstep(3.0, 14.0, away);
+                float3 normal = normalize(groundNormal + float3(sward.x, 0.0, sward.y) * 0.8 + right * (0.2 * side * close));
                 float3 sun = _MainLightPosition.xyz;
-                float lit = (dot(normal, sun) + 1.2) / max(dot(groundNormal, sun) + 1.2, 0.4);
-                float through = pow(saturate(dot(-toView, sun)), 3.0) * t;
-                float3 shade = lerp(_GrassRoot, _GrassTip, t) * lerp(1.0, clamp(lit, 0.65, 1.4), _GrassForm);
+                float lit = (dot(normal, sun) + 0.9) / max(dot(groundNormal, sun) + 0.9, 0.4);
+                float through = pow(saturate(dot(-toView, sun)), 3.0) * lerp(0.6, t, close);
+                float3 shade = lerp(0.5 * (_GrassRoot + _GrassTip), lerp(_GrassRoot, _GrassTip, t), close) * lerp(1.0, clamp(lit, 0.6, 1.35), _GrassForm);
+                shade *= 1.0 + _GrassHollow * (0.25 - 0.75 * widthTint.z * lerp(1.0, 1.0 - 0.5 * t, close));
                 shade *= lerp(1.0, lerp(float3(0.80, 0.94, 0.82), float3(1.18, 1.08, 0.84), widthTint.y), _GrassTint);
-                shade += through * _GrassGlow * float3(1.1, 1.0, 0.45) + groundGust.z * t * t * _GrassSheen;
-                shade = lerp(shade, 1.0, smoothstep(0.1, 0.95, away / _GrassViewDistance));
+                shade += through * _GrassGlow * float3(1.1, 1.0, 0.45) + groundGust.z * lerp(0.35, t * t, close) * _GrassSheen;
+                shade = lerp(shade, 1.0, smoothstep(0.2, 0.9, away / _GrassViewDistance));
                 output.colour = (half3)(ground * shade);
                 return output;
             }

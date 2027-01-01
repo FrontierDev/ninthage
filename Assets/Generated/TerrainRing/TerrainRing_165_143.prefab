@@ -241,6 +241,8 @@ MonoBehaviour:
   - {fileID: 0}
   - {fileID: 0}
   - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
   _boulders: []
   _turf: {fileID: 0}
   _road: {fileID: 0}

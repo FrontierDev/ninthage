@@ -113,12 +113,16 @@ MonoBehaviour:
   _origin: {x: 41856, y: 37248, z: 8, w: 33}
   _idOrigin: {x: 41728, y: 37120, z: 16, w: 33}
   _tables: {fileID: 11400000, guid: 181e5068fc9398c4089045dd7ea533d2, type: 2}
-  _control: {fileID: -5595186368811526972, guid: b8cf4e8eee945a24695b13d96fc21f37, type: 2}
-  _weights: {fileID: -1986459284605771757, guid: b8cf4e8eee945a24695b13d96fc21f37, type: 2}
-  _cover: {fileID: 8792270284875279278, guid: b8cf4e8eee945a24695b13d96fc21f37, type: 2}
+  _control: {fileID: 1221541066106995509, guid: b8cf4e8eee945a24695b13d96fc21f37, type: 2}
+  _weights: {fileID: 7797225302803509675, guid: b8cf4e8eee945a24695b13d96fc21f37, type: 2}
+  _cover: {fileID: 2843485468379326042, guid: b8cf4e8eee945a24695b13d96fc21f37, type: 2}
   _form: {fileID: -4986795848831024720, guid: b8cf4e8eee945a24695b13d96fc21f37, type: 2}
   _cliffs: {fileID: 3801022556286731215}
   _talus:
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
   - {fileID: 0}
   - {fileID: 0}
   - {fileID: 0}

@@ -42,7 +42,7 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float DELL = 0.32f;               // metres by which the land leans in towards such a river,
         private const float DELL_REACH = 10f;           // over this many metres
         private const float SPREAD = 0.9f;              // metres the bed runs on under the banks of white water, whose edge the shader draws; less than EDGE
-        private const float CLIFF_CLEAR = 2f;           // metres beside a river kept free of cliff meshes, which stand out from the ground
+        private const float CLIFF_CLEAR = 2f;           // metres past another river's banks that a waterfall's cliff leaves standing (Held)
         private const float LIP = 1.6f;                 // metres inside the waterline over which the bed comes up to it
         private const float HARD_SIDES = 6f;            // degrees by which the hardest rock stands steeper than average, and the weakest lies flatter
         private const float HARD_BANK = 0.3f;           // the same for the height of the banks, as a share,
@@ -75,8 +75,16 @@ namespace Game.Editor.WorldEditorV2.Data
         private const float CLIFF_BOW = 0.2f;           // metres it stands forward per metre away from the water, for the first few
         private const float CLIFF_RAGGED = 4f;          // metres it is uneven by
         private const float HELD_FADE = 6f;             // metres past another river's banks by which it is cut in full
-        private const float LEDGE = 3.5f;               // metres from one ledge to the next on a cliff of level beds
-        private const float LEDGE_TREAD = 0.55f;        // share of a step that is its top
+        private const float LEDGE = 3.5f;               // metres from one ledge to the next on a cliff of level beds, on average
+        private const float BED_VARY = 0.8f;            // how much beds differ in thickness: steps gained or lost over BED_SPAN steps of
+        private const float BED_SPAN = 2.5f;            // height. Beds are 0.6 to 2.5 of LEDGE thick, and the warp always climbs
+        private const float TREAD_LEAST = 0.35f, TREAD_MOST = 0.75f;   // share of a bed that is its top, different for every bed
+        private const float FLIGHT_GAP = 16f;           // metres from one waterfall's foot to the next one's lip within which they are one flight
+        private const float GILL = 0.85f;               // how much of a gorge a flight of waterfalls stands in: nearly sheer walls, a little scree
+        private const float GILL_LEAD = 3f;             // metres above its first lip over which that ravine begins,
+        private const float GILL_RUN = 8f;              // and below its last foot over which it opens out (within the 9 m that keep upland turf away)
+        private const float MESH_CLEAR = 0.75f;         // metres beside a river's water kept free of cliff meshes. They tuck into the ground at
+                                                        // the edge of their region and come out of it about 2 m further in, so the water never meets one
         private const float FALL_BACK = 1.2f;           // metres the rock stands behind the falling water
 
         // Where a river comes over a waterfall, or out of its gorge, and the hillside on both sides ends in a cliff.
@@ -170,10 +178,11 @@ namespace Game.Editor.WorldEditorV2.Data
                 var rock = Rock(body.Course);
                 var metres = Metres(body.Course);
                 var even = Even(body.Course, metres);
-                var cliffs = Cliffs(body.Course, metres);
+                var walls = Gorges(body.Course, metres);
+                var cliffs = Cliffs(body.Course, metres, walls);
                 var sides = Sides(body.Course, metres, cliffs);
                 var held = cliffs.Count > 0 ? Held(body, bodies, side, originX, originZ) : null;
-                var heads = Heads(body.Course, metres);
+                var heads = Heads(walls, metres);
                 for (var z = 0; z < side; z++)
                     for (var x = 0; x < side; x++)
                     {
@@ -183,7 +192,7 @@ namespace Game.Editor.WorldEditorV2.Data
                         var t = lanes.Along[s];
                         var lift = Lift(into, main, s, Mathf.Lerp(body.Course[i].Level, body.Course[i + 1].Level, t));
                         if (heads[i] > 0f || heads[i + 1] > 0f) Bow(body.Course, metres, Mathf.Lerp(heads[i], heads[i + 1], t), Mathf.Abs(lanes.Aside[s]), originX + x, originZ + z, ref i, ref t);
-                        var height = Height(body.Course[i], body.Course[i + 1], rock[i], rock[i + 1], Mathf.Lerp(even[i], even[i + 1], t), sides[i], sides[i + 1], t, lanes.Aside[s], Mathf.Lerp(metres[i], metres[i + 1], t), cliffs, held != null ? 1f - held[s] : 1f, lift, originX + x, originZ + z, ground[s], out var share);
+                        var height = Height(body.Course[i], body.Course[i + 1], rock[i], rock[i + 1], Mathf.Lerp(even[i], even[i + 1], t), sides[i], sides[i + 1], t, lanes.Aside[s], Mathf.Lerp(metres[i], metres[i + 1], t), cliffs, held != null ? 1f - held[s] : 1f, lift, originX + x, originZ + z, ground[s], Mathf.Lerp(walls[i], walls[i + 1], t), out var share);
                         // Two rivers may share ground where they meet: the lower one wins.
                         carved[s] = Mathf.Min(carved[s], Mathf.Lerp(ground[s], height, share));
                     }
@@ -239,13 +248,13 @@ namespace Game.Editor.WorldEditorV2.Data
             foreach (var body in bodies)
             {
                 if (body.Kind != WaterKind.River) continue;
-                var lanes = Place(body.Course, RiverCourse.MAX_WIDTH + CLIFF_CLEAR + CUT_CLEAR, side, originX, originZ);
+                var lanes = Place(body.Course, RiverCourse.MAX_WIDTH + MESH_CLEAR + CUT_CLEAR, side, originX, originZ);
                 if (lanes == null) continue;
                 corridor ??= new bool[side * side];
                 for (var s = 0; s < corridor.Length; s++)
                 {
                     var i = lanes.Point[s];
-                    if (i >= 0 && Mathf.Abs(lanes.Aside[s]) <= Mathf.Lerp(body.Course[i].HalfWidth, body.Course[i + 1].HalfWidth, lanes.Along[s]) + CLIFF_CLEAR + CUT_CLEAR * Cut(body.Course[i], body.Course[i + 1], lanes.Along[s])) corridor[s] = true;
+                    if (i >= 0 && Mathf.Abs(lanes.Aside[s]) <= Mathf.Lerp(body.Course[i].HalfWidth, body.Course[i + 1].HalfWidth, lanes.Along[s]) + MESH_CLEAR + CUT_CLEAR * Cut(body.Course[i], body.Course[i + 1], lanes.Along[s])) corridor[s] = true;
                 }
             }
             return corridor;
@@ -258,7 +267,7 @@ namespace Game.Editor.WorldEditorV2.Data
             => RiverCourse.SmoothStep(0.3f, 0.7f, Mathf.Lerp(a.Sunk, b.Sunk, t)) * (1f - RiverCourse.SmoothStep(0f, 0.3f, Mathf.Lerp(a.Gorge, b.Gorge, t)));
 
         // The height of the river's ground at a place aside metres from its middle, and in share how much of it to use.
-        private static float Height(in RiverPoint a, in RiverPoint b, float rockA, float rockB, float even, Vector3 sideA, Vector3 sideB, float t, float aside, float metres, List<Cliff> cliffs, float free, float lift, int wx, int wz, float ground, out float share)
+        private static float Height(in RiverPoint a, in RiverPoint b, float rockA, float rockB, float even, Vector3 sideA, Vector3 sideB, float t, float aside, float metres, List<Cliff> cliffs, float free, float lift, int wx, int wz, float ground, float gorge, out float share)
         {
             float half = Mathf.Lerp(a.HalfWidth, b.HalfWidth, t), white = Mathf.Lerp(a.White, b.White, t), bend = Mathf.Lerp(a.Bend, b.Bend, t);
             float level = Mathf.Lerp(a.Level, b.Level, t) + lift, distance = Mathf.Abs(aside);
@@ -313,7 +322,6 @@ namespace Game.Editor.WorldEditorV2.Data
                 if (cliff.Drop <= 0f) open += taken;
                 if (past > 0f && past < face + 1f) worn = Mathf.Max(worn, cliff.Beds * high);
             }
-            var gorge = Mathf.Lerp(a.Gorge, b.Gorge, t);
             // Between gorge walls it follows the river itself: the ground above the next fall says nothing about the ground below it.
             side.x = Mathf.Lerp(side.x, level - lift, RiverCourse.SmoothStep(0f, 0.3f, gorge));
             float hard = Mathf.Lerp(a.Hard, b.Hard, t), rise = Mathf.Lerp(a.Rise, b.Rise, t), gravel = Gravel(Mathf.Lerp(a.Bar, b.Bar, t), outside);
@@ -352,13 +360,15 @@ namespace Game.Editor.WorldEditorV2.Data
             return Mathf.Lerp(height, Mathf.Max(Tread(height, LEDGE, wx, wz), Mathf.Min(height, level + 0.3f)), worn);
         }
 
-        // A height brought down to the top of the ledge it is on. Ledges lie at the same heights on both banks, as beds of rock do, and
-        // only waver a little.
+        // A height brought down to the top of the bed of rock it is on. Beds lie at the same heights on both banks, as beds of rock do,
+        // and only waver a little, but no two are alike: each is its own thickness, and its top its own share of it, so a stepped cliff
+        // is never an even staircase.
         private static float Tread(float height, float step, int wx, int wz)
         {
-            var steps = height / step + 0.35f * (Noise(wx / 12f, wz / 12f, 672u) - 0.5f);
+            var steps = height / step + BED_VARY * (Noise(height / (BED_SPAN * step), 0f, 678u) - 0.5f) + 0.35f * (Noise(wx / 12f, wz / 12f, 672u) - 0.5f);
             var whole = Mathf.Floor(steps);
-            return height + (whole + RiverCourse.SmoothStep(LEDGE_TREAD, 1f, steps - whole) - steps) * step;
+            var tread = Mathf.Lerp(TREAD_LEAST, TREAD_MOST, Noise(whole, 0f, 679u));   // at a whole number Noise is that bed's own value
+            return height + (whole + RiverCourse.SmoothStep(tread, 1f, steps - whole) - steps) * step;
         }
 
         // How much of the ground at each sample holds other rivers in, 0..1, or null when there are none near. A cliff leaves that standing.
@@ -382,13 +392,46 @@ namespace Game.Editor.WorldEditorV2.Data
             return held;
         }
 
-        // How much of a gorge every point of a course is in or close above, 0..1.
-        private static float[] Heads(List<RiverPoint> course, float[] metres)
+        // How much of a gorge or gill every point of a course is in or close above, 0..1.
+        private static float[] Heads(float[] walls, float[] metres)
         {
-            var heads = new float[course.Count];
+            var heads = new float[walls.Length];
             for (var i = heads.Length - 1; i >= 0; i--)
-                heads[i] = i + 1 < heads.Length ? Mathf.Max(course[i].Gorge, heads[i + 1] - (metres[i + 1] - metres[i]) / GORGE_HEAD_WIDTH) : course[i].Gorge;
+                heads[i] = i + 1 < heads.Length ? Mathf.Max(walls[i], heads[i + 1] - (metres[i + 1] - metres[i]) / GORGE_HEAD_WIDTH) : walls[i];
             return heads;
+        }
+
+        // How much of a gorge every point stands in, 0..1: the one its falls cut back (RiverPoint.Gorge), and the gill that a flight of
+        // waterfalls wears into the hillside wherever two or more come one close below the other. A gill's walls are nearly as sheer
+        // as a gorge's; they go up from every pool to meet the hillside, bow round every fall (Bow), and leave the hillside to both
+        // sides as it was. One cliff across the hillside at every fall of a flight made a staircase of cliffs.
+        private static float[] Gorges(List<RiverPoint> course, float[] metres)
+        {
+            var walls = new float[course.Count];
+            for (var i = 0; i < walls.Length; i++) walls[i] = course[i].Gorge;
+            // Every fall high enough for a cliff (as Cliffs finds them), from the top down: metres to its lip and to its foot.
+            var lips = new List<float>();
+            var feet = new List<float>();
+            for (var i = 0; i + 1 < course.Count; i++)
+            {
+                RiverPoint lip = course[i], next = course[i + 1];
+                if (next.Reach != RiverReach.Fall || lip.Level <= next.Level || (i > 0 && course[i - 1].Reach == RiverReach.Fall && course[i - 1].Level > lip.Level)) continue;
+                var foot = i + 1;
+                while (foot + 1 < course.Count && course[foot + 1].Reach == RiverReach.Fall && course[foot + 1].Level < course[foot].Level) foot++;
+                if (lip.Level - course[foot].Level < CLIFF_FROM) continue;
+                lips.Add(metres[i]);
+                feet.Add(metres[foot]);
+            }
+            for (var first = 0; first < lips.Count;)
+            {
+                var last = first;
+                while (last + 1 < lips.Count && lips[last + 1] - feet[last] < FLIGHT_GAP) last++;
+                if (last > first)
+                    for (var k = 0; k < walls.Length; k++)
+                        walls[k] = Mathf.Max(walls[k], GILL * RiverCourse.SmoothStep(lips[first] - GILL_LEAD, lips[first], metres[k]) * (1f - RiverCourse.SmoothStep(feet[last], feet[last] + GILL_RUN, metres[k])));
+                first = last + 1;
+            }
+            return walls;
         }
 
         // Makes a place beside a river take after the river a little further up it, the further from the water the more, which bows the
@@ -457,8 +500,9 @@ namespace Game.Editor.WorldEditorV2.Data
         }
 
         // The cliffs along a course, from its start down: one at every waterfall in rock that holds an edge, and one where a gorge ends.
-        // The rock decides how broad they are and whether they stand sheer or in steps.
-        private static List<Cliff> Cliffs(List<RiverPoint> course, float[] metres)
+        // The rock decides how broad they are and whether they stand sheer or in steps. A fall in a gorge or in the gill of a flight
+        // (from Gorges) has none: its walls are the gorge's.
+        private static List<Cliff> Cliffs(List<RiverPoint> course, float[] metres, float[] walls)
         {
             var cliffs = new List<Cliff>();
             // The most of a gorge there is within a few metres of a point, up the river or down it.
@@ -478,7 +522,7 @@ namespace Game.Editor.WorldEditorV2.Data
                     while (foot + 1 < course.Count && course[foot + 1].Reach == RiverReach.Fall && course[foot + 1].Level < course[foot].Level) foot++;
                     var fall = lip.Level - course[foot].Level;
                     // Between the walls of a gorge there is no hillside to cut.
-                    drop = height = fall * RiverCourse.SmoothStep(CLIFF_FROM, CLIFF_FULL, fall) * (1f - RiverCourse.SmoothStep(0f, 0.5f, Walls(foot, 1)));
+                    drop = height = fall * RiverCourse.SmoothStep(CLIFF_FROM, CLIFF_FULL, fall) * (1f - RiverCourse.SmoothStep(0f, 0.5f, Mathf.Max(Walls(foot, 1), walls[foot])));
                 }
                 // A gorge that runs straight on into the next one has no mouth.
                 else if (lip.Gorge >= GORGE_MOUTH && next.Gorge < GORGE_MOUTH && Walls(i + 1, 1) < GORGE_MOUTH) height = GORGE_MOUTH_HEIGHT * Mathf.Clamp01(2f * Walls(i, -1));

@@ -5,8 +5,8 @@
 struct GrassBlade
 {
     float4 rootHeight; // terrain-local xyz, blade height
-    uint widthTint;    // full base width in metres; colour of its tuft, 0..1
-    uint right;        // unit XZ direction the blade's width lies along
+    uint widthTint;    // full base width in metres as a 16-bit float; colour of its patch, and how deep it stands in a hollow of the sward, 0..1, 8 bits each
+    uint rightSward;   // angle of the XZ direction the blade's width lies along, 16 bits; X and Z of how the sward round it lies over, -1..1, 8 bits each
     uint bend;         // XZ direction the blade bends towards, times the angle at its tip in radians
     uint groundGust;   // X and Z of the ground normal, the gust passing over it, 0..1, and where its land lies, as 10, 10, 7 and 5 bits
 };
@@ -19,6 +19,32 @@ uint GrassPack(float2 v)
 float2 GrassUnpack(uint v)
 {
     return float2(f16tof32(v & 0xFFFFu), f16tof32(v >> 16));
+}
+
+uint GrassPackWidth(float width, float tint, float hollow)
+{
+    uint2 q = (uint2)(saturate(float2(tint, hollow)) * 255.0 + 0.5);
+    return f32tof16(width) | (q.x << 16) | (q.y << 24);
+}
+
+uint GrassPackRight(float2 right, float2 sward)
+{
+    uint2 q = (uint2)(saturate(sward * 0.5 + 0.5) * 255.0 + 0.5);
+    return (uint)(frac(atan2(right.y, right.x) / 6.2831853 + 1.0) * 65535.0 + 0.5) | (q.x << 16) | (q.y << 24);
+}
+
+float2 GrassUnpackRight(uint v, out float2 sward)
+{
+    sward = float2((v >> 16) & 255u, v >> 24) * (2.0 / 255.0) - 1.0;
+    float2 right;
+    sincos(float(v & 0xFFFFu) * (6.2831853 / 65535.0), right.y, right.x);
+    return right;
+}
+
+// Width, tint and hollow.
+float3 GrassUnpackWidth(uint v)
+{
+    return float3(f16tof32(v & 0xFFFFu), float((v >> 16) & 255u) / 255.0, float(v >> 24) / 255.0);
 }
 
 // land: the XZ direction in which the land lies that a blade at a stream's edge belongs to, or 0 for a blade that stands on its own land.
